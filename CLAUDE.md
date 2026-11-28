@@ -3,11 +3,11 @@
 ## Current Engineering Direction (28 November 2026)
 
 - **Shippable local product:** ScoreReader runs 100% offline with zero cloud models and zero internet access at runtime.
-- **Steps 1 to 7 complete at `eb78f11`:** ScoreReader reads notes, rests, exact onsets, and MusicXML `<time>` signatures on clean scans and Verovio engravings.
-- **Zero-leakage offline models:** Four compact pure-NumPy and OpenCV v3 models (`symnet.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz`, 560 KB total) replaced legacy `headnet.npz`. Training uses only synthetic engravings, five-font Verovio crops, and `clean_dev.json` crops.
-- **Honest evaluation and holdout split:** `bench/eval_f1.py` reports Note F1, Precision, Recall, Extra %, Rest F1, Onsets, and Meters on 52 Clean Dev scores and 26 Locked Clean Holdout scores.
-- **Verification record:** `docs/worklog.md` holds all Clean Dev milestones, Verovio results, external OMR benchmarks, and the single frozen Locked Clean Holdout verification.
-- **Regression tests:** Run `bench/test_suite.py` and `bench/drawn_check.py` and require 100% pass before each commit.
+- **Steps 1 to 7 and Round 4 complete:** ScoreReader reads notes, rests, exact onsets, MusicXML `<time>` signatures, repeat barlines (`repeats.py`), melisma slurs (`ties.py`), and multi-verse lyrics, and exports MusicXML or standalone ABC 2.1 (`abc_export.py`, `--abc`).
+- **Zero-leakage offline models:** Four compact pure-NumPy and OpenCV v3 models (`symnet.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz`, 559.7 KB total) replaced legacy `headnet.npz`. Training uses only synthetic engravings, five-font Verovio crops, and `clean_dev.json` crops.
+- **Honest evaluation and holdout split:** `bench/eval_f1.py` reports Note F1, Precision, Recall, Extra %, Rest F1, Onsets, Meters, optional `--lyrics` Syllable/Word F1, and optional `--unroll-repeats` on 52 Clean Dev scores and 26 Locked Clean Holdout scores.
+- **Verification record:** `docs/worklog.md` holds all Clean Dev milestones, 150-run Verovio results, external OMR benchmarks, and the single frozen Locked Clean Holdout verification.
+- **Regression tests:** Run `bench/test_suite.py` (13 tests, default and `--headnet off`), `bench/drawn_check.py`, `bench/staves_check.py`, and `bench/systems_check.py` before each commit.
 
 ## Goal
 

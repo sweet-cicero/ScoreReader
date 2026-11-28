@@ -32,6 +32,7 @@ Then, from the top folder of this repository:
 
 ```
 python -m scorereader hymn score.pdf --out out/my-hymn       # a whole hymn: every page, joined into one score
+python -m scorereader hymn score.pdf --abc --out out/my-hymn # also export standalone ABC 2.1 (.abc)
 python -m scorereader read page.png --out out/my-hymn        # one page
 python -m scorereader layers page.png --out out/check        # the page with its ink layers in colour
 python -m scorereader layout page.png --out out/check        # only the staves and systems, in about two seconds
@@ -119,7 +120,8 @@ Reading a scanned page, in the order the steps run:
 | `starts.py` | Reads the clef and the key signature at the start of each staff. |
 | `meter.py` | Finds and reads time signatures (numeric, common time, cut time, and mid-staff changes). |
 | `signs.py` | Reads the sharps, flats and naturals in front of notes. |
-| `ties.py` | Reads ties. |
+| `ties.py` | Reads ties and melisma slurs. |
+| `repeats.py` | Finds forward and backward repeat barlines. |
 | `triplets.py` | Finds the brackets of triplets. |
 | `rests.py` | Finds and reads whole, half, quarter, eighth, and sixteenth rests. |
 | `fermatas.py` | Finds fermatas, so that none is read as a note. |
@@ -144,6 +146,7 @@ Everything else:
 |---|---|
 | `vector.py` | Reads a PDF from notation software straight from its drawing. |
 | `hymn.py` | Joins the pages of a hymn into one score. |
+| `abc_export.py` | Exports joined scores to standalone ABC 2.1 (`--abc`). |
 | `cli.py` | The command line. |
 
 Outside the package:
@@ -157,17 +160,18 @@ Outside the package:
 
 ## Where it stands
 
-ScoreReader still requires proofreading before publication. The reader now extracts notes, rests, and time signatures
-offline without cloud models. On five-font clean and scan-degraded Verovio engravings, ScoreReader reaches about
-99.8% Staff F1, 100% Rest F1, and 100% time signature accuracy.
+ScoreReader still requires proofreading before publication. The reader now extracts notes, rests, time signatures,
+repeat barlines, slurs, and multi-verse lyrics offline without cloud models, and exports MusicXML or standalone ABC 2.1
+(`--abc`). On five-font clean and scan-degraded Verovio engravings, ScoreReader reaches about 99.8% Staff F1 (nearly
+100% clean) and 100% Rest, Repeat, Slur, and time signature accuracy.
 
 On a locked holdout set of 26 unseen clean choral scans, ScoreReader achieves about 98% Staff precision. On the same
 unseen set, ScoreReader reaches about 85% Rest F1 and about 89% printed time signature accuracy. Half of those unseen
 scores (13 of 26) reach 99% or higher Parts F1. On software-made notation PDFs, the vector reader reads about 99% of
 the notes.
 
-Slurs, repeats, heavy photocopies, and hand-copied scores remain open problems. The [worklog](docs/worklog.md)
-contains the full benchmark figures and known limits.
+Heavy photocopies and hand-copied scores remain open problems. The [worklog](docs/worklog.md) contains the full
+benchmark figures and known limits.
 
 ## Testing
 

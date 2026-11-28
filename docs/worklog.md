@@ -11345,3 +11345,19 @@ Aggregate holdout error summary (default mode):
 - **Symbol recognition generalizes cleanly:** Across 7,817 unseen staff notes, Staff precision reaches 98.33% with 33 extras (0.42%). Remaining errors total 20 pitch-only (0 octave), 48 length-only, and 9 both-wrong.
 - **Rests and time signatures generalize cleanly:** Unseen Rest precision reaches 96.83% (61 of 81 matched, 2 false positives) and printed meters reach 8 of 9 (88.9%).
 - **Layout and voice assignment dominate remaining errors:** Most remaining misses (1,280 staff) and part extras (294 versus 33 staff) occur on a few complex multi-system layouts.
+
+### 5. Round 4: Repeat Barlines, Multi-Voice Splitting, Slurs, Multi-Verse Lyrics, and Standalone ABC 2.1 Export
+
+Round 4 added five verified capabilities with zero holdout access and zero Clean Dev note regressions against Round 3 (`eb78f11`) and Step 3:
+
+- **Repeat barlines and mixed-system layout (`repeats.py`, `systems.py`, `hymn.py`):** Detects forward and backward repeat barlines (`|:`, `:|`, `:|:`) and emits MusicXML `<barline><repeat direction="forward|backward"/></barline>`.
+- **Multi-voice part splitting (`music.py`, `reader.py`):** Improved stemless whole-note, shared-stem, and homophonic voice assignment on two-part staves.
+- **Slur detection (`ties.py`):** Added `read_slurs()` separating cross-pitch phrase and melisma slurs from same-pitch ties and emitting combined `<tied>` and `<slur>` notations.
+- **Multi-verse lyrics, lyric/repeat scoring, and standalone ABC 2.1 export (`abc_export.py`, `cli.py`, `words.py`, `ocr.py`, `lyrics.py`, `bench/eval_f1.py`):** Added `--abc` exporting standard ABC 2.1 (`X:1`, `T:`, `M:`, `L:1/4`, `%%score`, `V:`, `K:`, aligned `[V:]` voice blocks, multi-verse `w:` lines, repeats, slurs, ties, chords, triplets), stacked multi-verse and melisma lyric handling, and `--lyrics` / `--unroll-repeats` in `bench/eval_f1.py`.
+- **Expanded tests (`bench/test_suite.py`, `bench/test_verovio_roundtrip.py`):** Expanded unit tests from 9 to 13 (`13/13 PASS` default and `--headnet off`) and Verovio five-font tests from 120 to 150 runs (`repeats_and_voltas`, `divisi_voice_crossing`, `slurs_and_melismas`).
+
+Verified Round 4 results:
+
+- **Verovio Five-Font (150 runs):** Staff F1 **99.80%** (Clean **99.98%**, Degraded **99.61%**), Parts F1 **99.73%** (Clean **99.95%**), Rest F1 **100.00%** (220/220), Repeat F1 **100.00%** (20/20, 0 FPs on 140 non-repeat runs), Slur F1 **100.00%** (40/40, 0 same-pitch FPs, 0 FPs on 140 non-slur runs), Onset Exact **99.93%** (Clean 100.00%), Meters **150/150**, and **143/150** 100%-perfect runs (**74/75** clean).
+- **Clean Dev (52 scores, 0 note regressions vs Round 3):** Parts F1 **92.10%** (P 93.37%, R 90.87%, Extra **576 [3.59%]** down from 588), Staff F1 **92.39%** (Extra 516), Rest F1 **88.33%** (227/278), Onsets Exact **72.00%** (+0.64 pp) / dt **99.08%**, Meters **22/25**, `>=99% F1` **24/52**, `>=99.9% F1` **16/52**. Repeat barlines detected on 5 genuine repeat scores with 0 FPs across 47 non-repeat scores.
+- **Core test suites:** `bench/test_suite.py` **13/13 PASS** (default and `--headnet off`), `bench/drawn_check.py` **100% PASS** (both modes), `bench/staves_check.py` **38/38**, `bench/systems_check.py` **37/38** (exact baseline), and 5-score Clean Dev `--tesseract --lyrics` baseline **92.63%** Syllable F1.
