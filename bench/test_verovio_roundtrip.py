@@ -38,10 +38,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bench.eval_f1 import (
+    STEPS,
     align_notes,
     align_rests,
+    frac,
     join_ties,
     match_staves,
+    musicxml_root,
     norm_meter,
     prf,
     read_musicxml,
@@ -80,6 +83,7 @@ def _n(
     beam1: str | None = None,
     beam2: str | None = None,
     tie: str | None = None,
+    slur: str | None = None,
     tuplet: str | None = None,
     time_mod: tuple[int, int] | None = None,
     lyric: str | None = None,
@@ -114,6 +118,10 @@ def _n(
         notations.append(f'<tied type="{tie}"/>')
     elif tie == 'both':
         notations.append('<tied type="stop"/><tied type="start"/>')
+    if slur in ('start', 'stop'):
+        notations.append(f'<slur type="{slur}" number="1"/>')
+    elif slur == 'both':
+        notations.append('<slur type="stop" number="1"/><slur type="start" number="1"/>')
     if tuplet in ('start', 'stop'):
         notations.append(f'<tuplet type="{tuplet}"/>')
     if notations:
@@ -121,6 +129,24 @@ def _n(
     if lyric:
         parts.append(f'<lyric number="1"><text>{lyric}</text></lyric>')
     parts.append('</note>')
+    return ''.join(parts)
+
+
+def _barline(
+    location: str,
+    bar_style: str | None = None,
+    repeat: str | None = None,
+    ending: tuple[str, str] | None = None,
+) -> str:
+    """Builds a MusicXML barline element with optional repeat or volta ending tags."""
+    parts = [f'<barline location="{location}">']
+    if bar_style:
+        parts.append(f'<bar-style>{bar_style}</bar-style>')
+    if ending:
+        parts.append(f'<ending number="{ending[0]}" type="{ending[1]}"/>')
+    if repeat:
+        parts.append(f'<repeat direction="{repeat}"/>')
+    parts.append('</barline>')
     return ''.join(parts)
 
 
@@ -212,7 +238,7 @@ def _satb_bar(
 
 
 def build_roundtrip_suite() -> list[dict[str, Any]]:
-    """Builds the 12-case programmatic ground-truth MusicXML benchmark suite."""
+    """Builds the 15-case programmatic ground-truth MusicXML benchmark suite."""
     cases: list[dict[str, Any]] = []
 
     # 1. SATB 4-part hymn in D major (+2 sharps), 4/4, ties across barline, 2nd/3rd chords
@@ -818,6 +844,182 @@ def build_roundtrip_suite() -> list[dict[str, Any]]:
         'features': ['satb', 'clef_g8vb', 'keysig_sharps', 'meter_4_4', 'beamed_8th'],
     })
 
+    # 13. Repeat barlines (forward + backward) with first and second volta endings in C major, 4/4
+    m13 = [
+        _satb_bar(
+            [_n('G', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('A', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('B', 4, 8, 'half', stem='up', voice=1, staff=1)],
+            [_n('E', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('G', 4, 8, 'half', stem='down', voice=2, staff=1)],
+            [_n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('D', 4, 8, 'half', stem='up', voice=5, staff=2)],
+            [_n('C', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('F', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('G', 3, 8, 'half', stem='down', voice=6, staff=2)],
+            16,
+            prefix=_attrs(divisions=4, fifths=0, time_sig=(4, 4, None), staves=2, clefs=[(1, 'G', 2), (2, 'F', 4)]),
+        ),
+        _satb_bar(
+            [_n('C', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('B', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('A', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('G', 4, 4, 'quarter', stem='up', voice=1, staff=1)],
+            [_n('G', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('G', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('E', 4, 4, 'quarter', stem='down', voice=2, staff=1)],
+            [_n('E', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('D', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2)],
+            [_n('C', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('G', 2, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('A', 2, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('C', 3, 4, 'quarter', stem='down', voice=6, staff=2)],
+            16,
+            prefix=_barline('left', bar_style='heavy-light', repeat='forward'),
+        ),
+        _satb_bar(
+            [_n('A', 4, 2, 'eighth', stem='up', voice=1, staff=1, beam1='begin'),
+             _n('B', 4, 2, 'eighth', stem='up', voice=1, staff=1, beam1='end'),
+             _n('C', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('B', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _r(4, 'quarter', voice=1, staff=1, display=('E', 5))],
+            [_n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('E', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('D', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _r(4, 'quarter', voice=2, staff=1, display=('E', 4))],
+            [_n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('G', 3, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('G', 3, 4, 'quarter', stem='up', voice=5, staff=2),
+             _r(4, 'quarter', voice=5, staff=2, display=('A', 3))],
+            [_n('F', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('C', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('G', 2, 4, 'quarter', stem='down', voice=6, staff=2),
+             _r(4, 'quarter', voice=6, staff=2, display=('A', 2))],
+            16,
+            prefix=_barline('left', ending=('1', 'start')),
+        ) + _barline('right', bar_style='light-heavy', repeat='backward', ending=('1', 'stop')),
+        _satb_bar(
+            [_n('D', 5, 8, 'half', stem='up', voice=1, staff=1),
+             _n('C', 5, 8, 'half', stem='up', voice=1, staff=1)],
+            [_n('G', 4, 8, 'half', stem='down', voice=2, staff=1),
+             _n('E', 4, 8, 'half', stem='down', voice=2, staff=1)],
+            [_n('B', 3, 8, 'half', stem='up', voice=5, staff=2),
+             _n('G', 3, 8, 'half', stem='up', voice=5, staff=2)],
+            [_n('G', 2, 8, 'half', stem='down', voice=6, staff=2),
+             _n('C', 3, 8, 'half', stem='down', voice=6, staff=2)],
+            16,
+            prefix=_barline('left', ending=('2', 'start')),
+        ) + _barline('right', ending=('2', 'discontinue')),
+    ]
+    cases.append({
+        'id': 'repeats_and_voltas',
+        'musicxml': _wrap(m13, 'Repeats and Voltas'),
+        'staves': 2,
+        'voices_per_staff': [2, 2],
+        'features': ['repeats', 'satb', 'meter_4_4', 'beamed_8th'],
+    })
+
+    # 14. SATB voice-splitting stress test: unison-to-divisi, voice-specific rests, and stemless whole notes
+    m14 = [
+        _satb_bar(
+            [_n('A', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('A', 4, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('C', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('B', 4, 4, 'quarter', alter=-1, stem='up', voice=1, staff=1)],
+            [_n('A', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('A', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('G', 4, 4, 'quarter', stem='down', voice=2, staff=1)],
+            [_n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('F', 3, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('G', 3, 4, 'quarter', stem='up', voice=5, staff=2)],
+            [_n('F', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('F', 3, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('A', 2, 4, 'quarter', stem='down', voice=6, staff=2),
+             _n('C', 3, 4, 'quarter', stem='down', voice=6, staff=2)],
+            16,
+            prefix=_attrs(divisions=4, fifths=-1, time_sig=(4, 4, None), staves=2, clefs=[(1, 'G', 2), (2, 'F', 4)]),
+        ),
+        _satb_bar(
+            [_n('C', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('D', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('C', 5, 4, 'quarter', stem='up', voice=1, staff=1),
+             _n('A', 4, 4, 'quarter', stem='up', voice=1, staff=1)],
+            [_r(8, 'half', voice=2, staff=1, display=('E', 4)),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1)],
+            [_n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('D', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2)],
+            [_n('F', 3, 8, 'half', stem='down', voice=6, staff=2),
+             _r(8, 'half', voice=6, staff=2, display=('A', 2))],
+            16,
+        ),
+        _satb_bar(
+            [_n('D', 5, 16, 'whole', voice=1, staff=1)],
+            [_n('A', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('G', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('F', 4, 4, 'quarter', stem='down', voice=2, staff=1),
+             _n('G', 4, 4, 'quarter', stem='down', voice=2, staff=1)],
+            [_n('C', 4, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('B', 3, 4, 'quarter', alter=-1, stem='up', voice=5, staff=2),
+             _n('A', 3, 4, 'quarter', stem='up', voice=5, staff=2),
+             _n('B', 3, 4, 'quarter', alter=-1, stem='up', voice=5, staff=2)],
+            [_n('C', 3, 16, 'whole', voice=6, staff=2)],
+            16,
+        ),
+        _satb_bar(
+            [_n('A', 4, 16, 'whole', voice=1, staff=1)],
+            [_n('F', 4, 16, 'whole', voice=2, staff=1)],
+            [_n('C', 4, 16, 'whole', voice=5, staff=2)],
+            [_n('F', 3, 16, 'whole', voice=6, staff=2)],
+            16,
+        ),
+    ]
+    cases.append({
+        'id': 'divisi_voice_crossing',
+        'musicxml': _wrap(m14, 'Divisi Voice Crossing'),
+        'staves': 2,
+        'voices_per_staff': [2, 2],
+        'features': ['satb', 'voice_splitting', 'rests_voice', 'keysig_flats', 'meter_4_4'],
+    })
+
+    # 15. Cross-pitch 2-to-4-note slurs and melismas alongside same-pitch ties (G major, 4/4)
+    m15 = [
+        _attrs(divisions=4, fifths=1, time_sig=(4, 4, None), staves=1, clefs=[(1, 'G', 2)])
+        + _n('G', 4, 4, 'quarter', stem='up', slur='start', lyric='Lord')
+        + _n('A', 4, 4, 'quarter', stem='up', slur='stop')
+        + _n('B', 4, 8, 'half', stem='down', tie='start', lyric='have'),
+        _n('B', 4, 4, 'quarter', stem='down', tie='stop')
+        + _n('A', 4, 2, 'eighth', stem='up', beam1='begin', slur='start', lyric='mer')
+        + _n('G', 4, 2, 'eighth', stem='up', beam1='end')
+        + _n('F', 4, 4, 'quarter', alter=1, stem='up', slur='stop')
+        + _n('G', 4, 4, 'quarter', stem='up', lyric='cy'),
+        _n('A', 4, 2, 'eighth', stem='down', beam1='begin', slur='start', lyric='up')
+        + _n('B', 4, 2, 'eighth', stem='down', beam1='continue')
+        + _n('C', 5, 2, 'eighth', stem='down', beam1='continue')
+        + _n('B', 4, 2, 'eighth', stem='down', beam1='end', slur='stop')
+        + _n('A', 4, 4, 'quarter', stem='up', tie='start', lyric='on')
+        + _n('A', 4, 4, 'quarter', stem='up', tie='stop'),
+        _n('G', 4, 4, 'quarter', stem='up', slur='start', lyric='us')
+        + _n('F', 4, 4, 'quarter', alter=1, stem='up', slur='stop')
+        + _n('G', 4, 8, 'half', stem='up', lyric='now'),
+    ]
+    cases.append({
+        'id': 'slurs_and_melismas',
+        'musicxml': _wrap(m15, 'Slurs and Melismas'),
+        'staves': 1,
+        'voices_per_staff': [1],
+        'features': ['slurs', 'ties', 'keysig_sharps', 'meter_4_4', 'beamed_8th'],
+    })
+
     return cases
 
 
@@ -886,6 +1088,108 @@ def run_scorereader_on_png(png_path: Path, title: str = 'roundtrip') -> tuple[st
     return res['musicxml'], time.time() - t0
 
 
+def _read_repeats_and_slurs_xml(path: Path) -> tuple[set[tuple[int, str]], list[list[tuple[Fraction, int, Fraction, int]]]]:
+    """Extracts unique (measure_index, direction) repeats and per-staff (start_on, start_midi, stop_on, stop_midi) slurs."""
+    if not path.exists():
+        return set(), []
+    try:
+        root = musicxml_root(path)
+    except Exception:
+        return set(), []
+
+    repeats: set[tuple[int, str]] = set()
+    staves_slurs: list[list[tuple[Fraction, int, Fraction, int]]] = []
+    for part in root.findall('part'):
+        divisions = 1
+        start = Fraction(0)
+        count = 1
+        by_staff: dict[int, list[tuple[Fraction, int, Fraction, int]]] = {}
+        open_slurs: dict[tuple[int, str], tuple[Fraction, int]] = {}
+        for m_idx, measure in enumerate(part.findall('measure')):
+            pos = Fraction(0)
+            furthest = Fraction(0)
+            last_on = Fraction(0)
+            for el in measure:
+                tag = el.tag
+                if tag == 'attributes':
+                    val = el.findtext('divisions')
+                    if val:
+                        divisions = max(1, int(round(float(val))))
+                    val = el.findtext('staves')
+                    if val:
+                        count = max(count, int(val))
+                elif tag == 'barline':
+                    for rep in el.findall('repeat'):
+                        direction = (rep.get('direction') or '').strip().lower()
+                        if direction in ('forward', 'backward'):
+                            repeats.add((m_idx, direction))
+                elif tag in ('backup', 'forward'):
+                    step = Fraction(int(round(float(el.findtext('duration') or 0))), divisions)
+                    pos = pos - step if tag == 'backup' else pos + step
+                    furthest = max(furthest, pos)
+                elif tag == 'note':
+                    if el.find('grace') is not None:
+                        continue
+                    dur = Fraction(int(round(float(el.findtext('duration') or 0))), divisions)
+                    if el.find('chord') is not None:
+                        onset = last_on
+                    else:
+                        onset = pos
+                        last_on = pos
+                        pos += dur
+                        furthest = max(furthest, pos)
+                    if el.find('cue') is not None or el.get('print-object') == 'no':
+                        continue
+                    staff = int(el.findtext('staff') or 1)
+                    count = max(count, staff)
+                    pitch = el.find('pitch')
+                    if pitch is None:
+                        continue
+                    midi = (
+                        12 * (int(pitch.findtext('octave')) + 1)
+                        + STEPS[pitch.findtext('step').strip().upper()]
+                        + int(round(float(pitch.findtext('alter') or 0)))
+                    )
+                    note_on = frac(start + onset)
+                    for slur_el in el.findall('notations/slur'):
+                        stype = (slur_el.get('type') or '').strip().lower()
+                        snum = (slur_el.get('number') or '1').strip()
+                        key = (staff, snum)
+                        if stype == 'stop' and key in open_slurs:
+                            s_on, s_midi = open_slurs.pop(key)
+                            by_staff.setdefault(staff, []).append((s_on, s_midi, note_on, midi))
+                        elif stype == 'start':
+                            open_slurs[key] = (note_on, midi)
+            start += max(furthest, pos)
+        for s_num in range(1, count + 1):
+            staves_slurs.append(by_staff.get(s_num, []))
+    return repeats, staves_slurs
+
+
+def _align_slurs(
+    exp_slurs: list[tuple[Fraction, int, Fraction, int]],
+    act_slurs: list[tuple[Fraction, int, Fraction, int]],
+) -> int:
+    """Matches expected and actual slur spans 1-to-1 by pitch endpoints and onset proximity."""
+    used: set[int] = set()
+    matched = 0
+    for s_on, s_midi, e_on, e_midi in exp_slurs:
+        best_j = None
+        best_dist = Fraction(999)
+        for j, (ps_on, ps_midi, pe_on, pe_midi) in enumerate(act_slurs):
+            if j in used or ps_midi != s_midi or pe_midi != e_midi:
+                continue
+            ds = abs(ps_on - s_on)
+            de = abs(pe_on - e_on)
+            if ds <= Fraction(1) and de <= Fraction(1) and (ds + de) < best_dist:
+                best_dist = ds + de
+                best_j = j
+        if best_j is not None:
+            used.add(best_j)
+            matched += 1
+    return matched
+
+
 def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff: list[int]) -> dict[str, Any]:
     """Evaluates predicted MusicXML against exact ground-truth MusicXML using bench/eval_f1.py helpers."""
     gt = read_musicxml(gt_xml_path)
@@ -905,11 +1209,15 @@ def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff
     pred_tokens = [reader_tokens(s) for s in pred_staves]
     chosen = match_staves(gt_tokens, pred_tokens)
 
+    gt_reps, gt_slurs = _read_repeats_and_slurs_xml(gt_xml_path)
+    pred_reps, pred_slurs = _read_repeats_and_slurs_xml(pred_xml_path)
+
     staff_sum = Counter()
     part_sum = Counter()
     len_conf = Counter()
     pitch_err = Counter()
     rest_matched = rest_exp = rest_act = 0
+    slur_matched = slur_exp = slur_act = slur_same_pitch = 0
 
     for row, exp_tok in enumerate(gt_tokens):
         idx = chosen[row]
@@ -932,6 +1240,14 @@ def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff
         rest_exp += re_n
         rest_act += ra_n
 
+        # Slur scoring on this staff
+        exp_sl = gt_slurs[row] if row < len(gt_slurs) else []
+        act_sl = pred_slurs[idx] if (idx is not None and idx < len(pred_slurs)) else []
+        slur_matched += _align_slurs(exp_sl, act_sl)
+        slur_exp += len(exp_sl)
+        slur_act += len(act_sl)
+        slur_same_pitch += sum(1 for sp in act_sl if sp[1] == sp[3])
+
         # Part-level scoring (split 2-voice SATB staves cleanly)
         n_v = voices_per_staff[row] if row < len(voices_per_staff) else 1
         if n_v <= 1:
@@ -947,6 +1263,12 @@ def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff
                 for k, v in psc.items():
                     if isinstance(v, int):
                         part_sum[k] += v
+
+    rep_matched = len(gt_reps & pred_reps)
+    rep_exp = len(gt_reps)
+    rep_act = len(pred_reps)
+    _, _, rep_f1 = prf(rep_matched, rep_exp, rep_act)
+    _, _, sl_f1 = prf(slur_matched, slur_exp, slur_act)
 
     # Opening meter and full unique meter sequence check
     gt_meters = [norm_meter(m) for m in gt['meters'] if norm_meter(m)]
@@ -969,6 +1291,14 @@ def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff
         'staff_f1': sf1,
         'parts_f1': pf1,
         'rests': {'matched': rest_matched, 'expected': rest_exp, 'actual': rest_act, 'f1': rf1},
+        'repeats': {'matched': rep_matched, 'expected': rep_exp, 'actual': rep_act, 'f1': rep_f1},
+        'slurs': {
+            'matched': slur_matched,
+            'expected': slur_exp,
+            'actual': slur_act,
+            'same_pitch': slur_same_pitch,
+            'f1': sl_f1,
+        },
         'onset_exact': onset_ex,
         'meter_expected': exp_m0,
         'meter_actual': act_m0,
@@ -1023,12 +1353,16 @@ def _eval_one_job(task: tuple[dict[str, Any], str, str, str, int]) -> dict[str, 
 
 
 def _aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    s_tot, p_tot, r_tot, lc, pe = Counter(), Counter(), Counter(), Counter(), Counter()
+    s_tot, p_tot, r_tot, rep_tot, sl_tot, lc, pe = (
+        Counter(), Counter(), Counter(), Counter(), Counter(), Counter(), Counter(),
+    )
     m_ok = m_tot = 0
     for r in rows:
         s_tot.update(r['staff'])
         p_tot.update(r['parts'])
         r_tot.update({k: v for k, v in r['rests'].items() if isinstance(v, int)})
+        rep_tot.update({k: v for k, v in r.get('repeats', {}).items() if isinstance(v, int)})
+        sl_tot.update({k: v for k, v in r.get('slurs', {}).items() if isinstance(v, int)})
         lc.update(r['len_conf'])
         pe.update(r['pitch_err'])
         if r['meter_ok'] is not None:
@@ -1037,6 +1371,8 @@ def _aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     sp, sr, sf1 = prf(s_tot['right'], s_tot['expected'], s_tot['read'])
     pp, pr, pf1 = prf(p_tot['right'], p_tot['expected'], p_tot['read'])
     rp, rr, rf1 = prf(r_tot['matched'], r_tot['expected'], r_tot['actual'])
+    rep_p, rep_r, rep_f1 = prf(rep_tot['matched'], rep_tot['expected'], rep_tot['actual'])
+    sl_p, sl_r, sl_f1 = prf(sl_tot['matched'], sl_tot['expected'], sl_tot['actual'])
     onset = s_tot['onset_exact'] / max(1, s_tot['right'])
     dt = s_tot['dt_ok'] / max(1, s_tot['dt_total'])
     return {
@@ -1044,6 +1380,8 @@ def _aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         'staff_f1': sf1, 'staff_prec': sp, 'staff_rec': sr, 'staff': dict(s_tot),
         'parts_f1': pf1, 'parts_prec': pp, 'parts_rec': pr, 'parts': dict(p_tot),
         'rest_f1': rf1, 'rest_prec': rp, 'rest_rec': rr, 'rests': dict(r_tot),
+        'repeat_f1': rep_f1, 'repeat_prec': rep_p, 'repeat_rec': rep_r, 'repeats': dict(rep_tot),
+        'slur_f1': sl_f1, 'slur_prec': sl_p, 'slur_rec': sl_r, 'slurs': dict(sl_tot),
         'onset_exact': onset, 'onset_dt': dt,
         'meter_ok': m_ok, 'meter_total': m_tot,
         'len_conf': dict(lc.most_common(10)),
@@ -1104,6 +1442,10 @@ def main() -> int:
     print(f"Overall Staff F1={overall['staff_f1']:6.2%} (P={overall['staff_prec']:6.2%} R={overall['staff_rec']:6.2%}) | "
           f"Parts F1={overall['parts_f1']:6.2%} | Rest F1={overall['rest_f1']:6.2%} ({overall['rests'].get('matched',0)}/{overall['rests'].get('expected',0)}, em={overall['rests'].get('actual',0)}) | "
           f"Onset={overall['onset_exact']:6.2%} | Meter={overall['meter_ok']}/{overall['meter_total']}")
+    rep_ov, sl_ov = overall['repeats'], overall['slurs']
+    if rep_ov.get('expected', 0) or rep_ov.get('actual', 0) or sl_ov.get('expected', 0) or sl_ov.get('actual', 0):
+        print(f"Repeats F1={overall['repeat_f1']:6.2%} ({rep_ov.get('matched',0)}/{rep_ov.get('expected',0)}, em={rep_ov.get('actual',0)}) | "
+              f"Slurs F1={overall['slur_f1']:6.2%} ({sl_ov.get('matched',0)}/{sl_ov.get('expected',0)}, em={sl_ov.get('actual',0)}, same_pitch={sl_ov.get('same_pitch',0)})")
 
     print('\n--- By Condition ---')
     by_cond = {}

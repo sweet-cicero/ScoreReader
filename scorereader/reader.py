@@ -25,10 +25,15 @@ from . import grammar as _grammar
 from . import headnet
 from . import rests as _rests_mod
 from .rests import block_rests, eighth_rests, in_rest, quarter_rests, rest_dot
+try:
+    from . import repeats as _repeats_mod
+except ImportError:
+    _repeats_mod = None
 from .signs import bar_signs, note_signs
 from .starts import read_start, read_starts
 from .symbols import line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, read_symbols, \
     ring_heads, slit_page, thin_heads, without_bar_pieces, without_end_marks, without_flag_curls, without_flag_loops, without_flag_strokes, without_flag_trails, without_flat_cells, without_clip_cells, without_grey_marks, without_f_marks, without_line_marks, without_p_bowls, without_row_letters, without_beam_pieces, without_bow_middles, without_stem_end_marks, without_top_loops, without_far_marks, without_stem_meets, without_dot_columns, without_stem_spans, without_joints, without_upright_holes, chord_wholes, dotless_wholes, grace_notes
+from . import ties as _ties_mod
 from .ties import read_ties
 from .triplets import mark_triplets
 from .words import cut_stems, word_bands, word_rows
@@ -445,7 +450,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         # A page of words only, or of another notation (Byzantine neumes): it holds no staff, so no notes.
         return {'musicxml': musicxml([[]], title), 'parts': [[]], 'notes': [], 'part_notes': [], 'title': title, 'staves': 0, 'systems': 0, 'key': 0, 'clefs': [],
                 'layers': None, 'heads': [], 'note_signs': [], 'starts': [], 'ends': [], 'bars': {}, 'signs': [],
-                'keys': [], 'staff_keys': [], 'ties': [], 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'times': []}
+                'keys': [], 'staff_keys': [], 'ties': [], 'slurs': [], 'repeats': {}, 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'times': []}
     if layers is None:
         layers = read_layers(grey, places)
         # The rows of the words: a stem ends where they begin, and a letter under a head is no stem.
@@ -699,6 +704,18 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
 
     # A tie: a bow from a head to the next head of its pitch.
     ties = read_ties(layers, heads, ties_before)
+    # Detect cross-pitch phrase and melisma slurs when scorereader.ties exposes read_slurs().
+    slurs = []
+    read_slurs_fn = getattr(_ties_mod, 'read_slurs', None)
+    if read_slurs_fn is not None:
+        for index, staff in enumerate(staves):
+            staff_heads = [head for head in heads if head['staff'] == index]
+            found_slurs = read_slurs_fn(layers, staff, staff_heads, bars.get(index, []))
+            if found_slurs:
+                slurs.extend(found_slurs)
+    # Detect forward and backward repeat barlines when scorereader.repeats exposes read_repeats().
+    read_repeats_fn = getattr(_repeats_mod, 'read_repeats', None) if _repeats_mod is not None else None
+    page_repeats = read_repeats_fn(layers, bars) if read_repeats_fn is not None else {}
     # Choir rule: in a system of three or more staves, a treble staff over the bass staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
     if width >= 3:
@@ -785,10 +802,41 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             rest['dot'] = True
     opening_meter, meter_changes = page_meter(layers, begin['starts'], times, ends)
     effective_meter = opening_meter or meter_before
+    prelim_beats = Fraction(effective_meter[0] * 4, effective_meter[1]) if effective_meter else None
     parts = [[] for _ in range(width)]
     notes, part_notes = [], []
-    plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space)
+    plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
+                                  bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
+    # Normalize single-stem homophonic part slots across all systems on the page to voice 1.
+    for slot in range(width):
+        slot_indices = [idx for idx, st in enumerate(staves) if st['number'] == slot]
+        slot_cols = [
+            [ev for ev in col if not ev.get('rest')]
+            for idx in slot_indices for bar in plans[idx] for col in bar
+        ]
+        slot_cols = [col for col in slot_cols if col]
+        if not slot_cols:
+            continue
+        two_v_cols = sum(1 for col in slot_cols if len({ev['voice'] for ev in col}) == 2)
+        v1_st = [ev['place'] for col in slot_cols
+                 if len({ev['voice'] for ev in col}) == 1 and col[0]['voice'] == 1
+                 for ev in col if ev['stem_x'] is not None]
+        v2_st = [ev['place'] for col in slot_cols
+                 if len({ev['voice'] for ev in col}) == 1 and col[0]['voice'] == 2
+                 for ev in col if ev['stem_x'] is not None]
+        is_homophonic = two_v_cols <= 0.12 * len(slot_cols) and (
+            (not v1_st and bool(v2_st))
+            or (bool(v1_st) and bool(v2_st) and (sum(v1_st) / len(v1_st)) < (sum(v2_st) / len(v2_st)))
+        )
+        if is_homophonic:
+            for idx in slot_indices:
+                for bar in plans[idx]:
+                    if all(len({ev['voice'] for ev in col if not ev.get('rest')}) <= 1 for col in bar):
+                        for col in bar:
+                            for ev in col:
+                                if not ev.get('rest'):
+                                    ev['voice'] = 1
     # Infer an opening meter on excerpt pages that have mid-page meter changes and no printed opening meter.
     infer_fn = getattr(_meter_mod, 'infer_opening_meter', None)
     if opening_meter is None and meter_before is None and meter_changes and infer_fn is not None:
@@ -814,7 +862,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 for ev in col:
                     head = ev.get('head') or {}
                     direction = 'up' if ev.get('voice') == 1 else 'down'
-                    st_match = next((s for s in head.get('stems', []) if s['direction'] == direction), None)
+                    stems = head.get('stems', [])
+                    st_match = next((s for s in stems if s['direction'] == direction),
+                                    stems[0] if len(stems) == 1 else None)
                     if st_match is not None and st_match.get('stemnet') is not None:
                         ev['stemnet'] = st_match['stemnet']
     # Music check: the voices of a system agree on the length of each step from column to column.
@@ -867,9 +917,26 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         first = len(parts[staff['number']])
         staff_edges = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - space]
         change_bars = {sum(1 for x in staff_edges if x < cx): m for cx, m in meter_changes.get(index, [])}
+        bar_slots = [sum(1 for x in staff_edges if x < bar_plan[0][0]['x']) if (bar_plan and bar_plan[0]) else num
+                     for num, bar_plan in enumerate(plan_with_rests)]
+        rep_fwd: set[int] = set()
+        rep_bwd: set[int] = set()
+        for raw_slot, rep_flags in (page_repeats.get(index) or {}).items():
+            if not bar_slots or not isinstance(rep_flags, dict):
+                continue
+            if rep_flags.get('forward'):
+                target = next((num for num, slot in enumerate(bar_slots) if slot >= raw_slot), len(bar_slots) - 1)
+                rep_fwd.add(target)
+            if rep_flags.get('backward'):
+                target = next((num for num in range(len(bar_slots) - 1, -1, -1) if bar_slots[num] <= raw_slot), 0)
+                rep_bwd.add(target)
         active_bar_meter = effective_meter
         for number, bar in enumerate(built):
             bar_entry = {'notes': bar, 'clef': clefs[index], 'key': keys[index]}
+            if number in rep_fwd:
+                bar_entry['repeat_forward'] = True
+            if number in rep_bwd:
+                bar_entry['repeat_backward'] = True
             if opening_meter is not None and staff['system'] == 0 and number == 0:
                 bar_entry['time'] = opening_meter
                 active_bar_meter = opening_meter
@@ -887,7 +954,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     continue
                 head = note.pop('head')
                 part_notes.append(note)
-                stem = next((s for s in head['stems'] if (s['direction'] == 'up') == (note['voice'] == 1)), None)
+                stems = head['stems']
+                stem = next((s for s in stems if (s['direction'] == 'up') == (note['voice'] == 1)),
+                            stems[0] if len(stems) == 1 else None)
                 conf = _grammar.note_confidence(note, head, stem, bar_sum_ok=bar_sum_ok)
                 notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
                                   agreed=note.get('agreed', False), votes=note.get('votes'), confidence=conf,
@@ -921,6 +990,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
             'ties_out': [[staves[head['staff']]['number'], int(round(head['place']))] for head in heads if head.get('tie_out')],
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
-            'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'words': words, 'triplets': triplets,
+            'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'slurs': slurs, 'repeats': page_repeats, 'words': words, 'triplets': triplets,
             'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
                       for index, start in enumerate(begin['starts'])]}

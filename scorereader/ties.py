@@ -989,3 +989,840 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> li
     if TIE_PAGE:
         _over_page(layers, heads, thin, {id(head): {stem['direction'] for stem in head['stems']} for head in heads}, before)
     return found
+
+
+SLUR_THIN = 0.46             # Maximum vertical stroke height of a slur in staff spaces.
+SLUR_MIN_SPAN = 1.35         # Minimum horizontal span of a slur arc in staff spaces.
+SLUR_MAX_SPAN = 30.0         # Maximum horizontal span of a slur arc in staff spaces.
+SLUR_MIN_BEND = 0.18         # Minimum sagitta for a short slur arc in staff spaces.
+SLUR_MIN_BEND_WIDE = 0.14    # Minimum sagitta for a wide slur arc (>= 4 staff spaces).
+SLUR_MAX_BEND = 3.5          # Maximum sagitta of a slur arc in staff spaces.
+SLUR_SMOOTH = 0.24           # Maximum parabola fit RMS as a share of sagitta.
+SLUR_BRIDGE_FREE = 0.45      # Maximum gap without an occluder when bridging fragments, in staff spaces.
+SLUR_BRIDGE_OCC = 2.4        # Maximum gap across a staff line, stem, or barline, in staff spaces.
+SLUR_EXTEND = 0.9            # Maximum hidden tip extension into an occluder, in staff spaces.
+
+
+def _slur_staff_index(layers: dict, staff: dict) -> int | None:
+    """Return the index of `staff` in `layers['staves']`, or None when not found."""
+    staves = layers.get('staves') or []
+    for index, item in enumerate(staves):
+        if item is staff:
+            return index
+    rows = staff.get('rows') or []
+    if rows:
+        for index, item in enumerate(staves):
+            other_rows = item.get('rows') or []
+            if other_rows and abs(other_rows[0] - rows[0]) <= 2.0 and abs(item.get('x0', 0) - staff.get('x0', 0)) <= 4.0:
+                return index
+    return None
+
+
+def _slur_voices(own: list[dict], space: float) -> tuple[dict[int, set[str]], bool]:
+    """Return the voice set for each head on a staff and whether the staff has two voices."""
+    voices: dict[int, set[str]] = {}
+    for one in own:
+        voices[id(one)] = {stem['direction'] for stem in one.get('stems') or ()}
+        if TIE_PARTNER and not one.get('stems'):
+            beside = [
+                (abs(other['cx'] - one['cx']), other)
+                for other in own
+                if len({stem['direction'] for stem in other.get('stems') or ()}) == 1
+                and (
+                    abs(other['cx'] - one['cx']) <= TIE_PARTNER[0] * space
+                    or (
+                        abs(round(other['place']) - round(one['place'])) <= 1
+                        and abs(other['cx'] - one['cx']) <= TIE_PARTNER[1] * space
+                    )
+                )
+            ]
+            if beside:
+                partner = min(beside, key=lambda item: item[0])[1]
+                voices[id(one)] = {'down' if partner['stems'][0]['direction'] == 'up' else 'up'}
+    dual_cols = 0
+    used_x: list[float] = []
+    for one in own:
+        if voices[id(one)] != {'up'}:
+            continue
+        if any(
+            other is not one and voices[id(other)] == {'down'} and abs(other['cx'] - one['cx']) <= 1.1 * space
+            for other in own
+        ):
+            if not any(abs(one['cx'] - prev) <= 0.8 * space for prev in used_x):
+                used_x.append(one['cx'])
+                dual_cols += 1
+    polyphonic = dual_cols >= 2 or (dual_cols >= 1 and len(own) <= 10)
+    return voices, polyphonic
+
+
+def _slur_mask(
+    layers: dict,
+    staff: dict,
+    own: list[dict],
+    bars: list[float],
+    space: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, int, int, int]:
+    """Build thin slur ink, occluder mask, and optional beam mask for one staff region."""
+    bare = layers['bare']
+    lines = layers['lines']
+    height, width = bare.shape
+    staves = layers.get('staves') or [staff]
+    rows = staff['rows']
+
+    prev_bot = max((s['rows'][4] for s in staves if s is not staff and s['rows'][4] < rows[0]), default=None)
+    next_top = min((s['rows'][0] for s in staves if s is not staff and s['rows'][0] > rows[4]), default=None)
+    top_candidates = [rows[0] - 2.5 * space] + [h['y0'] - 2.2 * space for h in own]
+    bot_candidates = [rows[4] + 2.5 * space] + [h['y1'] + 2.2 * space for h in own]
+    for head in own:
+        for stem in head.get('stems') or ():
+            top_candidates.append(stem['end'] - 1.6 * space)
+            bot_candidates.append(stem['end'] + 1.6 * space)
+    y_top = max(0, int(round(max(rows[0] - 6.0 * space, min(top_candidates)))))
+    y_bot = min(height, int(round(min(rows[4] + 6.0 * space, max(bot_candidates)))))
+    if prev_bot is not None:
+        y_top = max(y_top, int(round(prev_bot + 0.25 * space)))
+    if next_top is not None:
+        y_bot = min(y_bot, int(round(next_top - 0.25 * space)))
+    x_lo = max(0, int(round(min(h['x0'] for h in own) - 1.5 * space)))
+    x_hi = min(width, int(round(max(h['x1'] for h in own) + 1.5 * space)))
+    if y_bot <= y_top + 4 or x_hi <= x_lo + 4:
+        empty = np.zeros((0, 0), np.uint8)
+        return empty, empty, None, x_lo, y_top, 1
+
+    bare_roi = (bare[y_top:y_bot, x_lo:x_hi] > 0).astype(np.uint8)
+    lines_roi = (lines[y_top:y_bot, x_lo:x_hi] > 0).astype(np.uint8)
+    stems_layer = layers.get('stems')
+    stems_roi = (stems_layer[y_top:y_bot, x_lo:x_hi] > 0).astype(np.uint8) if stems_layer is not None else np.zeros_like(bare_roi)
+    ink_layer = layers.get('ink')
+    ink_roi = (ink_layer[y_top:y_bot, x_lo:x_hi] > 0).astype(np.uint8) if ink_layer is not None else (bare_roi | lines_roi)
+
+    clean_roi = bare_roi & (1 - stems_roi)
+    beam_layer = layers.get('beam')
+    beam_roi = None
+    if isinstance(beam_layer, np.ndarray) and beam_layer.shape == bare.shape:
+        beam_roi = cv2.dilate((beam_layer[y_top:y_bot, x_lo:x_hi] > 0).astype(np.uint8), np.ones((3, 3), np.uint8))
+        clean_roi = clean_roi & (1 - beam_roi)
+
+    roi_h, roi_w = clean_roi.shape
+    for word in layers.get('words') or ():
+        if word.get('few'):
+            continue
+        wy0 = max(0, int(word['top']) - 2 - y_top)
+        wy1 = min(roi_h, int(word['bottom']) + 2 - y_top)
+        wx0 = max(0, int(word['x0']) - 2 - x_lo)
+        wx1 = min(roi_w, int(word['x1']) + 2 - x_lo)
+        if wy1 > wy0 and wx1 > wx0:
+            clean_roi[wy0:wy1, wx0:wx1] = 0
+
+    occ_roi = ((lines_roi > 0) | (stems_roi > 0) | (ink_roi > 0)).astype(np.uint8)
+    bar_y0 = max(0, int(round(rows[0] - 0.3 * space)) - y_top)
+    bar_y1 = min(roi_h, int(round(rows[4] + 0.3 * space)) - y_top)
+    for bx in bars:
+        col = int(round(bx)) - x_lo
+        if 0 <= col < roi_w and bar_y1 > bar_y0:
+            c0, c1 = max(0, col - 1), min(roi_w, col + 2)
+            clean_roi[bar_y0:bar_y1, c0:c1] = 0
+            occ_roi[bar_y0:bar_y1, c0:c1] = 1
+
+    most = max(3, int(round(SLUR_THIN * space)) + 1)
+    _, core_roi = _thin(clean_roi, most + 1)
+    occ_roi = cv2.dilate(occ_roi, np.ones((3, 1), np.uint8))
+    return core_roi, occ_roi, beam_roi, x_lo, y_top, most
+
+
+def _trace_fragments(core_roi: np.ndarray, space: float, most: int) -> list[dict]:
+    """Trace unbranched horizontal curve fragments from thin ink column runs."""
+    roi_h, roi_w = core_roi.shape
+    max_dy = max(3.0, 0.24 * space)
+    min_cols = max(4, int(round(0.22 * space)))
+    active: list[dict] = []
+    finished: list[dict] = []
+
+    col_has = core_roi.any(axis=0)
+    for col in range(roi_w):
+        # Retire fragments whose last pixel is more than two columns behind.
+        still_active: list[dict] = []
+        for frag in active:
+            if col - frag['xs'][-1] > 2:
+                if len(frag['xs']) >= min_cols:
+                    finished.append(frag)
+            else:
+                still_active.append(frag)
+        active = still_active
+        if not col_has[col]:
+            continue
+
+        ys_on = np.flatnonzero(core_roi[:, col])
+        raw_runs: list[tuple[int, int]] = []
+        start = int(ys_on[0])
+        prev = start
+        for val in ys_on[1:]:
+            iv = int(val)
+            if iv != prev + 1:
+                raw_runs.append((start, prev))
+                start = iv
+            prev = iv
+        raw_runs.append((start, prev))
+
+        # Heal small internal toner pinholes inside one thin stroke without merging distinct strokes.
+        hole_gap = max(3, int(round(0.18 * space)))
+        merged_runs: list[tuple[int, int]] = []
+        for r0, r1 in raw_runs:
+            if merged_runs and (r0 - merged_runs[-1][1] - 1) <= hole_gap and (r1 - merged_runs[-1][0] + 1) <= most:
+                merged_runs[-1] = (merged_runs[-1][0], r1)
+            else:
+                merged_runs.append((r0, r1))
+
+        runs: list[tuple[float, int]] = []
+        for r0, r1 in merged_runs:
+            run_h = r1 - r0 + 1
+            if run_h <= most:
+                runs.append((0.5 * (r0 + r1), run_h))
+        if not runs:
+            continue
+
+        # Match active fragments greedily to runs in this column.
+        pairs: list[tuple[float, int, int]] = []
+        for fi, frag in enumerate(active):
+            dx = col - frag['xs'][-1]
+            pred_y = frag['ys'][-1]
+            if len(frag['xs']) >= 3:
+                slope = (frag['ys'][-1] - frag['ys'][-3]) / max(1, frag['xs'][-1] - frag['xs'][-3])
+                pred_y = frag['ys'][-1] + np.clip(slope, -1.2, 1.2) * dx
+            limit = max_dy if dx == 1 else max_dy * 1.35
+            for ri, (ry, _) in enumerate(runs):
+                dist = abs(ry - pred_y)
+                if dist <= limit and abs(ry - frag['ys'][-1]) <= limit * 1.25:
+                    pairs.append((dist + 0.35 * (dx - 1), fi, ri))
+        pairs.sort(key=lambda item: item[0])
+        used_f: set[int] = set()
+        used_r: set[int] = set()
+        for _, fi, ri in pairs:
+            if fi in used_f or ri in used_r:
+                continue
+            used_f.add(fi)
+            used_r.add(ri)
+            ry, rh = runs[ri]
+            active[fi]['xs'].append(col)
+            active[fi]['ys'].append(ry)
+            active[fi]['hs'].append(rh)
+
+        for ri, (ry, rh) in enumerate(runs):
+            if ri not in used_r:
+                active.append({'xs': [col], 'ys': [ry], 'hs': [rh]})
+
+    for frag in active:
+        if len(frag['xs']) >= min_cols:
+            finished.append(frag)
+
+    out: list[dict] = []
+    for frag in finished:
+        out.append({
+            'xs': np.asarray(frag['xs'], dtype=float),
+            'ys': np.asarray(frag['ys'], dtype=float),
+            'hs': np.asarray(frag['hs'], dtype=float),
+        })
+    out.sort(key=lambda item: float(item['xs'][0]))
+    return out
+
+
+def _end_slope(xs: np.ndarray, ys: np.ndarray, at_right: bool, space: float) -> float:
+    """Estimate the local slope dy/dx near the left or right end of a curve fragment."""
+    n = len(xs)
+    if n < 2:
+        return 0.0
+    win = min(n, max(5, int(round(0.6 * space))))
+    sx = xs[-win:] if at_right else xs[:win]
+    sy = ys[-win:] if at_right else ys[:win]
+    dx = sx[-1] - sx[0]
+    if dx < 1.0:
+        return 0.0
+    return float(np.polyfit(sx - sx[0], sy, 1)[0])
+
+
+def _bridge_fragments(frags: list[dict], occ_roi: np.ndarray, space: float) -> list[dict]:
+    """Merge curve fragments separated by pinholes, stems, barlines, or staff lines."""
+    if len(frags) < 2:
+        return frags
+    roi_h, roi_w = occ_roi.shape
+    max_free = SLUR_BRIDGE_FREE * space
+    max_occ = SLUR_BRIDGE_OCC * space
+    short_gap = 0.35 * space
+    band = max(3, int(round(0.24 * space)))
+    items = sorted(frags, key=lambda item: float(item['xs'][0]))
+    n = len(items)
+    left_slopes = [_end_slope(it['xs'], it['ys'], False, space) for it in items]
+    consumed = [False] * n
+    out: list[dict] = []
+
+    for i in range(n):
+        if consumed[i]:
+            continue
+        cur = items[i]
+        consumed[i] = True
+        while True:
+            xa1, ya1 = float(cur['xs'][-1]), float(cur['ys'][-1])
+            sa1 = _end_slope(cur['xs'], cur['ys'], True, space)
+            best_merge = None
+            for j in range(i + 1, n):
+                if consumed[j]:
+                    continue
+                b = items[j]
+                xb0, yb0 = float(b['xs'][0]), float(b['ys'][0])
+                gap = xb0 - xa1
+                if gap < -3.0:
+                    continue
+                if gap > max_occ:
+                    break
+                if abs(yb0 - ya1) > max(6.0, 0.45 * space + 1.15 * max(0.0, gap)):
+                    continue
+                sb0 = left_slopes[j]
+                if gap <= 0.0:
+                    # Handle a tiny overlap where a pinhole or speck split one curve across 1-3 columns.
+                    if abs(yb0 - ya1) > max(4.5, 0.34 * space) or abs(sa1 - sb0) > 0.75:
+                        continue
+                    keep_b = b['xs'] > xa1
+                    if not keep_b.any():
+                        continue
+                    c_xs = np.concatenate([cur['xs'], b['xs'][keep_b]])
+                    c_ys = np.concatenate([cur['ys'], b['ys'][keep_b]])
+                else:
+                    pred_b = ya1 + sa1 * gap
+                    pred_a = yb0 - sb0 * gap
+                    tol = max(4.5, 0.34 * space + 0.14 * gap)
+                    if abs(pred_b - yb0) > tol or abs(pred_a - ya1) > tol:
+                        continue
+                    if gap < short_gap:
+                        # Avoid dividing a small vertical pinhole step by a 1-5 px gap.
+                        if abs(sa1 - sb0) > 0.75:
+                            continue
+                    else:
+                        chord_slope = (yb0 - ya1) / gap
+                        if abs(sa1 - chord_slope) > 0.65 or abs(sb0 - chord_slope) > 0.65:
+                            continue
+                    if gap > max_free:
+                        cols = np.arange(int(round(xa1)) + 1, int(round(xb0)))
+                        if len(cols) == 0:
+                            continue
+                        hits = 0
+                        for col in cols:
+                            if col < 0 or col >= roi_w:
+                                continue
+                            t_g = (col - xa1) / gap
+                            y_est = int(round(ya1 + t_g * (yb0 - ya1)))
+                            y0, y1 = max(0, y_est - band), min(roi_h, y_est + band + 1)
+                            if y1 > y0 and occ_roi[y0:y1, col].any():
+                                hits += 1
+                        if hits < 0.68 * len(cols):
+                            continue
+                    c_xs = np.concatenate([cur['xs'], b['xs']])
+                    c_ys = np.concatenate([cur['ys'], b['ys']])
+                span = float(c_xs[-1] - c_xs[0])
+                if span < 4.0:
+                    continue
+                t = (c_xs - 0.5 * (c_xs[0] + c_xs[-1])) / (0.5 * span)
+                bend, lean, level = np.polyfit(t, c_ys, 2)
+                rms = float(np.sqrt(np.mean((c_ys - (bend * t ** 2 + lean * t + level)) ** 2)))
+                if rms > max(0.08 * space, 0.22 * abs(bend) + 0.05 * space) or rms > 0.16 * space:
+                    continue
+                # Reject joining two long fragments with opposite curvature signs.
+                opposite = False
+                for part in (cur, b):
+                    p_span = float(part['xs'][-1] - part['xs'][0])
+                    if p_span >= 1.2 * space and len(part['xs']) >= 10:
+                        pt = (part['xs'] - 0.5 * (part['xs'][0] + part['xs'][-1])) / (0.5 * p_span)
+                        pb = float(np.polyfit(pt, part['ys'], 2)[0])
+                        if abs(pb) >= 0.14 * space and pb * bend < 0:
+                            opposite = True
+                            break
+                if opposite:
+                    continue
+                score = max(0.0, gap) / space + 4.0 * (rms / space)
+                if best_merge is None or score < best_merge[0]:
+                    best_merge = (score, j)
+            if best_merge is None:
+                break
+            _, j = best_merge
+            b = items[j]
+            consumed[j] = True
+            keep_b = b['xs'] > float(cur['xs'][-1])
+            cur = {
+                'xs': np.concatenate([cur['xs'], b['xs'][keep_b]]),
+                'ys': np.concatenate([cur['ys'], b['ys'][keep_b]]),
+                'hs': np.concatenate([cur['hs'], b['hs'][keep_b]]),
+            }
+        out.append(cur)
+    return out
+
+
+def _extend_tip(
+    x_start: float,
+    y_start: float,
+    x_mid: float,
+    half: float,
+    bend: float,
+    lean: float,
+    level: float,
+    occ_roi: np.ndarray,
+    space: float,
+    step: int,
+) -> tuple[float, float]:
+    """Follow a slur tip into an occluder (staff line or stem) along its fitted parabola."""
+    roi_h, roi_w = occ_roi.shape
+    max_steps = int(round(SLUR_EXTEND * space))
+    best_x, best_y = x_start, y_start
+    misses = 0
+    for dist in range(1, max_steps + 1):
+        cx = int(round(x_start)) + step * dist
+        if cx < 0 or cx >= roi_w:
+            break
+        t = (cx - x_mid) / half
+        cy = float(bend * t * t + lean * t + level)
+        iy = int(round(cy))
+        y0, y1 = max(0, iy - 2), min(roi_h, iy + 3)
+        if y1 > y0 and occ_roi[y0:y1, cx].any():
+            best_x, best_y = float(cx), cy
+            misses = 0
+        else:
+            misses += 1
+            if misses >= 2:
+                break
+    return best_x, best_y
+
+
+def _fit_slur_arc(
+    frag: dict,
+    occ_roi: np.ndarray,
+    beam_roi: np.ndarray | None,
+    x_lo: int,
+    y_top: int,
+    space: float,
+) -> dict | None:
+    """Validate one candidate curve fragment as a smooth single-sided slur arc."""
+    xs, ys, hs = frag['xs'], frag['ys'], frag['hs']
+    span = float(xs[-1] - xs[0])
+    if not SLUR_MIN_SPAN * space <= span <= SLUR_MAX_SPAN * space or len(xs) < 10:
+        return None
+
+    # Require dense ink visibility across the arc span.
+    vis_ratio = len(xs) / max(1.0, span + 1.0)
+    if vis_ratio < 0.55:
+        return None
+    if vis_ratio < 0.72:
+        # Check that missing interior columns lie on occluders rather than blank paper.
+        roi_h, roi_w = occ_roi.shape
+        x_mid_r = 0.5 * (xs[0] + xs[-1])
+        half_r = 0.5 * span
+        t_tmp = (xs - x_mid_r) / half_r
+        b_tmp, l_tmp, v_tmp = np.polyfit(t_tmp, ys, 2)
+        seen_set = set(int(round(v)) for v in xs)
+        occ_cnt = 0
+        miss_cnt = 0
+        for col in range(int(round(xs[0])), int(round(xs[-1])) + 1):
+            if col in seen_set:
+                continue
+            miss_cnt += 1
+            tc = (col - x_mid_r) / half_r
+            iy = int(round(b_tmp * tc * tc + l_tmp * tc + v_tmp))
+            y0, y1 = max(0, iy - 3), min(roi_h, iy + 4)
+            if 0 <= col < roi_w and y1 > y0 and occ_roi[y0:y1, col].any():
+                occ_cnt += 1
+        if (len(xs) + occ_cnt) < 0.88 * (span + 1.0):
+            return None
+
+    x_mid_r = 0.5 * (float(xs[0]) + float(xs[-1]))
+    half_r = 0.5 * span
+    t = (xs - x_mid_r) / half_r
+    bend, lean, level = (float(val) for val in np.polyfit(t, ys, 2))
+    pred = bend * t * t + lean * t + level
+    resid = ys - pred
+    rms = float(np.sqrt(np.mean(resid * resid)))
+    max_err = float(np.max(np.abs(resid)))
+    high = abs(bend)
+
+    min_bend = SLUR_MIN_BEND_WIDE if span >= 4.0 * space else SLUR_MIN_BEND
+    if not min_bend * space <= high <= SLUR_MAX_BEND * space:
+        return None
+    if high > 0.45 * span + 0.30 * space:
+        return None
+    if abs(lean) > 3.2 * high + 0.9 * space:
+        return None
+    if rms > SLUR_SMOOTH * high + 0.04 * space or rms > 0.18 * space:
+        return None
+    if max_err > 0.65 * high + 0.14 * space:
+        return None
+
+    # Verify single-sided concavity relative to the chord across the interior.
+    inner = np.abs(t) <= 0.65
+    if int(inner.sum()) >= 4:
+        chord = lean * t[inner] + level + bend
+        signed = (chord - ys[inner]) * (1.0 if bend > 0 else -1.0)
+        if float((signed > -0.04 * space).mean()) < 0.88:
+            return None
+
+    # Reject thick blobs and club-ended strokes (beams or brackets).
+    med_thick = float(np.median(hs))
+    max_thick = float(np.max(hs))
+    if med_thick > 0.40 * space or max_thick > 0.52 * space:
+        return None
+    n_pts = len(hs)
+    edge_n = max(2, int(round(0.15 * n_pts)))
+    tip_thick = max(float(np.median(hs[:edge_n])), float(np.median(hs[-edge_n:])))
+    mid_thick = float(np.median(hs[edge_n:-edge_n])) if n_pts > 2 * edge_n else med_thick
+    if tip_thick > mid_thick + max(2.5, 0.12 * space) and tip_thick > 0.32 * space:
+        return None
+
+    # Reject strokes that lie on top of an existing beam mask.
+    if beam_roi is not None:
+        roi_h, roi_w = beam_roi.shape
+        ix = np.clip(np.rint(xs).astype(int), 0, roi_w - 1)
+        iy = np.clip(np.rint(ys).astype(int), 0, roi_h - 1)
+        if float((beam_roi[iy, ix] > 0).mean()) >= 0.35:
+            return None
+
+    ext_x0_r, ext_y0_r = _extend_tip(float(xs[0]), float(ys[0]), x_mid_r, half_r, bend, lean, level, occ_roi, space, -1)
+    ext_x1_r, ext_y1_r = _extend_tip(float(xs[-1]), float(ys[-1]), x_mid_r, half_r, bend, lean, level, occ_roi, space, 1)
+
+    return {
+        'px': xs + x_lo,
+        'py': ys + y_top,
+        'vis_x0': float(xs[0]) + x_lo,
+        'vis_y0': float(ys[0]) + y_top,
+        'vis_x1': float(xs[-1]) + x_lo,
+        'vis_y1': float(ys[-1]) + y_top,
+        'ext_x0': ext_x0_r + x_lo,
+        'ext_y0': ext_y0_r + y_top,
+        'ext_x1': ext_x1_r + x_lo,
+        'ext_y1': ext_y1_r + y_top,
+        'x_mid': x_mid_r + x_lo,
+        'half': half_r,
+        'span': span,
+        'bend': bend,
+        'lean': lean,
+        'level': level + y_top,
+        'rms': rms,
+        'vis_ratio': vis_ratio,
+        'side': 'above' if bend > 0 else 'below',
+    }
+
+
+def _slur_y_at(arc: dict, x: float) -> float:
+    """Evaluate the fitted slur parabola at page column `x`."""
+    t = (x - arc['x_mid']) / arc['half']
+    return float(arc['bend'] * t * t + arc['lean'] * t + arc['level'])
+
+
+def _slur_soft(layers: dict, arc: dict, one: dict, two: dict, staff: dict) -> bool:
+    """Return True when a candidate slur is a faint pencil mark on a printed page."""
+    if not TIE_SOFT or layers.get('black') is None or layers.get('ink') is None:
+        return False
+    ink, black, lines = layers['ink'], layers['black'], layers['lines']
+    height, width = ink.shape
+    clear = dark = 0
+    for px, py in zip(arc['px'], arc['py']):
+        col, row = int(round(px)), int(round(py))
+        if col < 0 or col >= width or lines[max(0, row - 3):min(height, row + 4), col].any():
+            continue
+        clear += 1
+        dark += bool(black[max(0, row - 2):min(height, row + 3), col].any())
+    space = float(staff.get('space') or layers['space'])
+    if clear < TIE_SOFT[1] * space or dark >= TIE_SOFT[0] * clear:
+        return False
+    for head in (one, two):
+        y0, x0 = max(0, int(head['y0'])), max(0, int(head['x0']))
+        y1, x1 = min(height, int(head['y1']) + 1), min(width, int(head['x1']) + 1)
+        if float(black[y0:y1, x0:x1].sum()) < TIE_SOFT[2] * float(ink[y0:y1, x0:x1].sum()):
+            return False
+    top = max(0, int(staff['rows'][0]) - 3)
+    bottom = min(height, int(staff['rows'][4]) + 4)
+    c0, c1 = max(0, int(arc['vis_x0'])), min(width, int(arc['vis_x1']) + 1)
+    line = lines[top:bottom, c0:c1] > 0
+    return float(black[top:bottom, c0:c1][line].sum()) >= TIE_SOFT[3] * max(1, int(line.sum()))
+
+
+def _head_anchor_cost(head: dict, tips: list[tuple[float, float]], side: str, is_start: bool, space: float) -> float | None:
+    """Compute attachment cost from a slur tip to a head or its matching stem, or None if invalid."""
+    cx, cy = float(head['cx']), float(head['cy'])
+    want_dir = 'up' if side == 'above' else 'down'
+    stem = next((s for s in head.get('stems') or () if s.get('direction') == want_dir), None)
+    best: float | None = None
+
+    for tip_x, tip_y in tips:
+        # Style 1: head-side attachment.
+        dx = tip_x - cx
+        if (is_start and -0.9 * space <= dx <= 1.25 * space) or (not is_start and -1.25 * space <= dx <= 0.9 * space):
+            dy = (cy - tip_y) if side == 'above' else (tip_y - cy)
+            if -0.25 * space <= dy <= 2.4 * space:
+                cost = abs(dx) / space + 0.55 * max(0.0, dy - 1.15 * space) / space + 0.45 * max(0.0, -dy) / space
+                if best is None or cost < best:
+                    best = cost
+
+        # Style 2: stem-side attachment (at the stem tip or beside the stem shaft).
+        if stem is not None:
+            sx, se = float(stem['x']), float(stem['end'])
+            x_lo = min(cx, sx) - (0.75 if is_start else 1.05) * space
+            x_hi = max(cx, sx) + (1.05 if is_start else 0.75) * space
+            if x_lo <= tip_x <= x_hi:
+                if side == 'above':
+                    in_y = (se - 1.3 * space) <= tip_y <= (cy - 0.15 * space)
+                    over = max(0.0, se - tip_y)
+                else:
+                    in_y = (cy + 0.15 * space) <= tip_y <= (se + 1.3 * space)
+                    over = max(0.0, tip_y - se)
+                if in_y:
+                    dist_x = min(abs(tip_x - sx), abs(tip_x - cx))
+                    cost = dist_x / space + 0.45 * (over / space) + 0.08
+                    if best is None or cost < best:
+                        best = cost
+    return best
+
+
+def _is_tie_arc(arc: dict, own: list[dict], space: float) -> bool:
+    """Return True when `arc` lies squarely between an already-tied same-pitch head pair."""
+    if abs(arc['lean']) > 0.65 * space:
+        return False
+    for index, one in enumerate(own):
+        if not one.get('tie_start'):
+            continue
+        place = round(one['place'])
+        for two in own[index + 1:]:
+            if two['x0'] - one['x1'] > TIE_FAR * space:
+                break
+            if not two.get('tie_stop') or round(two['place']) != place:
+                continue
+            if (
+                one['cx'] - 0.7 * space <= arc['vis_x0'] <= one['x1'] + 1.3 * space
+                and two['x0'] - 1.3 * space <= arc['vis_x1'] <= two['cx'] + 0.7 * space
+                and abs(arc['vis_y0'] - one['cy']) <= 1.8 * space
+                and abs(arc['vis_y1'] - two['cy']) <= 1.8 * space
+            ):
+                return True
+    return False
+
+
+def _is_fermata_arc(arc: dict, own: list[dict], ink: np.ndarray | None, space: float) -> bool:
+    """Return True when a short upper arch sits symmetrically over one note with a fermata dot."""
+    if arc['side'] != 'above' or arc['span'] > 2.4 * space:
+        return False
+    centered = [h for h in own if abs(h['cx'] - arc['x_mid']) <= 0.45 * space and h['cy'] > arc['level'] + 0.3 * space]
+    if not centered:
+        return False
+    if ink is None:
+        return False
+    height, width = ink.shape
+    y0 = max(0, int(round(arc['level'] + 0.15 * space)))
+    y1 = min(height, int(round(arc['level'] + 0.95 * space)))
+    x0 = max(0, int(round(arc['x_mid'] - 0.30 * space)))
+    x1 = min(width, int(round(arc['x_mid'] + 0.30 * space)))
+    if y1 <= y0 or x1 <= x0:
+        return False
+    dot_area = int((ink[y0:y1, x0:x1] > 0).sum())
+    return dot_area >= max(4, int(round(0.03 * space * space)))
+
+
+def _attach_slur(
+    arc: dict,
+    own: list[dict],
+    voices: dict[int, set[str]],
+    polyphonic: bool,
+    space: float,
+    staff_index: int | None,
+) -> dict | None:
+    """Match a validated slur arc to its start and stop heads on the staff."""
+    side = arc['side']
+    left_tips = [(arc['vis_x0'], arc['vis_y0']), (arc['ext_x0'], arc['ext_y0'])]
+    right_tips = [(arc['vis_x1'], arc['vis_y1']), (arc['ext_x1'], arc['ext_y1'])]
+
+    starts: list[tuple[float, dict]] = []
+    stops: list[tuple[float, dict]] = []
+    for head in own:
+        if arc['vis_x0'] >= head['x0'] - 0.9 * space:
+            c0 = _head_anchor_cost(head, left_tips, side, True, space)
+            if c0 is not None:
+                starts.append((c0, head))
+        if arc['vis_x1'] <= head['x1'] + 0.9 * space:
+            c1 = _head_anchor_cost(head, right_tips, side, False, space)
+            if c1 is not None:
+                stops.append((c1, head))
+    if not starts or not stops:
+        return None
+
+    best_match = None
+    for c0, one in starts:
+        v1 = voices[id(one)]
+        for c1, two in stops:
+            if two is one or two['cx'] - one['cx'] < 1.35 * space:
+                continue
+            head_span = two['cx'] - one['cx']
+            if arc['span'] < 0.45 * head_span or arc['span'] > head_span + 1.8 * space:
+                continue
+            v2 = voices[id(two)]
+            if polyphonic:
+                shared = v1 & v2
+                if not shared and v1 and v2:
+                    continue
+                pair_voices = shared or v1 or v2
+                voice_label = 'up' if 'up' in pair_voices else ('down' if 'down' in pair_voices else 'mono')
+            else:
+                pair_voices = set()
+                voice_label = 'mono'
+
+            # Reject attaching to an inner stacked voice when another voice sits closer to the slur.
+            buried = False
+            for end_head in (one, two):
+                end_v = voices[id(end_head)]
+                for other in own:
+                    if other is end_head or abs(other['cx'] - end_head['cx']) > 0.7 * space:
+                        continue
+                    if (side == 'above' and other['cy'] < end_head['cy'] - 0.55 * space) \
+                            or (side == 'below' and other['cy'] > end_head['cy'] + 0.55 * space):
+                        # Same-stem chord partner is allowed only if we pick the outer head of the chord.
+                        buried = True
+                        break
+                if buried:
+                    break
+            if buried:
+                continue
+
+            # Collect intervening notes of this voice and verify that the slur clears them.
+            mid_heads = [
+                h for h in own
+                if one['cx'] + 0.55 * space < h['cx'] < two['cx'] - 0.55 * space
+                and (not polyphonic or not pair_voices or not voices[id(h)] or bool(voices[id(h)] & pair_voices))
+            ]
+            clears = True
+            for mh in mid_heads:
+                yc = _slur_y_at(arc, mh['cx'])
+                if side == 'above' and (yc > mh['cy'] + 0.35 * space or mh['cy'] - yc > 6.5 * space):
+                    clears = False
+                    break
+                if side == 'below' and (yc < mh['cy'] - 0.35 * space or yc - mh['cy'] > 6.5 * space):
+                    clears = False
+                    break
+            if not clears:
+                continue
+
+            # Count distinct intervening onset columns.
+            mid_cols: list[float] = []
+            for mh in mid_heads:
+                if not any(abs(mh['cx'] - prev) <= 0.65 * space for prev in mid_cols):
+                    mid_cols.append(mh['cx'])
+
+            # Prefer matching the exact voice that agrees with the slur's side on polyphonic staves.
+            voice_pen = 0.0
+            if polyphonic:
+                want = 'up' if side == 'above' else 'down'
+                if want not in pair_voices:
+                    voice_pen = 0.65
+            gap_pen = 0.25 * max(0.0, head_span - arc['span']) / space
+            score = c0 + c1 + voice_pen + gap_pen
+            if best_match is None or score < best_match['score']:
+                best_match = {
+                    'score': score,
+                    'start': one,
+                    'stop': two,
+                    'staff': staff_index,
+                    'side': side,
+                    'voice': voice_label,
+                    'notes': len(mid_cols) + 2,
+                    'span': float(head_span / space),
+                    'mid_heads': mid_heads,
+                }
+
+    if best_match is None:
+        return None
+
+    one, two = best_match['start'], best_match['stop']
+    mid_heads = best_match.pop('mid_heads')
+    same_pitch = round(one['place']) == round(two['place'])
+    # Never classify a same-pitch adjacent tie pair as a slur.
+    if same_pitch:
+        has_diff_mid = any(round(mh['place']) != round(one['place']) for mh in mid_heads)
+        if not has_diff_mid or (one.get('tie_start') and two.get('tie_stop') and not mid_heads):
+            return None
+    # Reject a level tie bow between two adjacent heads whose degraded place drifted by half a step.
+    if (
+        not mid_heads
+        and abs(one['place'] - two['place']) <= 0.55
+        and abs(arc['vis_y0'] - arc['vis_y1']) <= 0.18 * space
+        and arc['vis_x0'] > one['x1'] + 0.15 * space
+        and arc['vis_x1'] < two['x0'] - 0.15 * space
+        and abs(arc['vis_y0'] - one['cy']) <= 1.6 * space
+    ):
+        return None
+    return best_match
+
+
+def read_slurs(layers: dict, staff: dict, heads: list[dict], bars: list[float]) -> list[dict]:
+    """Detect cross-pitch phrase and melisma slurs on one staff.
+
+    Sets ``head['slur_start'] = True`` and ``head['slur_stop'] = True`` on matched
+    start and stop heads without modifying ``tie_start`` or ``tie_stop``.
+    """
+    if not layers or layers.get('bare') is None or layers.get('lines') is None or not heads:
+        return []
+    staff_index = _slur_staff_index(layers, staff)
+    own = sorted(
+        (head for head in heads if staff_index is None or head.get('staff', staff_index) == staff_index),
+        key=lambda head: (head['cx'], head['cy']),
+    )
+    if len(own) < 2:
+        return []
+
+    space = float(staff.get('space') or layers.get('space') or 0.0)
+    if space <= 2.0:
+        return []
+    bar_xs = list(bars) if bars else []
+    voices, polyphonic = _slur_voices(own, space)
+    core_roi, occ_roi, beam_roi, x_lo, y_top, most = _slur_mask(layers, staff, own, bar_xs, space)
+    if core_roi.size == 0:
+        return []
+
+    frags = _trace_fragments(core_roi, space, most)
+    merged = _bridge_fragments(frags, occ_roi, space)
+
+    candidates: list[dict] = []
+    ink = layers.get('ink')
+    for frag in merged:
+        arc = _fit_slur_arc(frag, occ_roi, beam_roi, x_lo, y_top, space)
+        if arc is None:
+            continue
+        if _is_tie_arc(arc, own, space) or _is_fermata_arc(arc, own, ink, space):
+            continue
+        match = _attach_slur(arc, own, voices, polyphonic, space, staff_index)
+        if match is None:
+            continue
+        if _slur_soft(layers, arc, match['start'], match['stop'], staff):
+            continue
+        match['quality'] = match['score'] + 2.0 * (arc['rms'] / space)
+        candidates.append(match)
+
+    # Enforce non-overlapping slurs within the same voice (chained slurs share one head).
+    candidates.sort(key=lambda item: (item['quality'], -item['notes']))
+    chosen: list[dict] = []
+    for cand in candidates:
+        s0, s1 = cand['start']['cx'], cand['stop']['cx']
+        overlaps = False
+        for prev in chosen:
+            if prev['voice'] != cand['voice'] and prev['voice'] != 'mono' and cand['voice'] != 'mono':
+                continue
+            p0, p1 = prev['start']['cx'], prev['stop']['cx']
+            if s0 < p1 - 0.4 * space and p0 < s1 - 0.4 * space:
+                overlaps = True
+                break
+        if overlaps:
+            continue
+        cand['start']['slur_start'] = True
+        cand['stop']['slur_stop'] = True
+        chosen.append({
+            'start': cand['start'],
+            'stop': cand['stop'],
+            'staff': cand['staff'],
+            'side': cand['side'],
+            'voice': cand['voice'],
+            'notes': cand['notes'],
+            'span': cand['span'],
+        })
+
+    chosen.sort(key=lambda item: (item['start']['cx'], item['stop']['cx']))
+    return chosen

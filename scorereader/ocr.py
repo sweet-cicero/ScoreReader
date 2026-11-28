@@ -2149,22 +2149,24 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             bands = marked
         mend = bool(known) and _fits([(read(HIGH), band) for (read, _), band in zip(readers, bands)], grey, known)
         under: dict[int, list[tuple[list[dict], float]]] = {}
-        # The first row under a staff of each part: the word that its last hyphen leaves open.
+        # Track the open hyphenated word at row end per part and verse so multi-verse hymns carry across systems.
         opened: dict = before if MEND_PAGE and before is not None else {}
-        leaders: dict[int, object] = {}   # the rows that lead under their staff: the voice of each
+        leaders: dict[int, object] = {}   # maps band index to its opened-word key
         for number, ((read, more), band) in enumerate(zip(readers, bands)):
             # The rows under one staff, from the top (as scorereader.lyrics.set_under() gives a row to the staff over it).
             over = [index for index, staff in enumerate(layers.get('staves') or []) if staff['rows'][4] < band['top']]
             above = max(over, key=lambda index: layers['staves'][index]['rows'][4]) if over else None
             twin = band.get('twin') if TWIN else None
-            leads = above is not None and band.get('with') is None and twin is None and above not in under
-            voice = layers['staves'][above].get('number') if leads else None
-            if MEND_BEFORE and leads and opened.get(voice):
-                band = dict(band, carried=opened[voice])
+            tracks = above is not None and band.get('with') is None and twin is None
+            verse_num = len(under.get(above, [])) + 1 if tracks else 0
+            voice = layers['staves'][above].get('number') if tracks else None
+            vkey = voice if verse_num == 1 else ((voice, verse_num) if tracks else None)
+            if MEND_BEFORE and tracks and opened.get(vkey):
+                band = dict(band, carried=opened[vkey])
             row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, known, mend, ways, more)]
-            if leads:
-                opened[voice] = _open(row)
-                leaders[number] = voice
+            if tracks:
+                opened[vkey] = _open(row)
+                leaders[number] = vkey
             if twin is not None and twin < len(found):
                 # The other half of the row over it (see TWIN): the two readings are one row.
                 found[twin][:] = _twin_row(found[twin], row, bands[twin], band, grey, space, (page, twin))

@@ -89,6 +89,36 @@ def _staggered(letters: list[tuple], space: float, left: int, right: int) -> lis
     return rows
 
 
+def _split_stacked(band: dict, letters: list[tuple], space: float) -> list[dict]:
+    """Splits one tall word band into separate stacked verse rows when two or more overlapping baselines exist."""
+    height = band['bottom'] - band['top'] + 1
+    if not STAGGER or height < 1.65 * space:
+        return [band]
+    inside = [
+        (x, y, w, h) for x, y, w, h in letters
+        if y + h / 2 >= band['top'] and y + h / 2 <= band['bottom']
+        and x + w / 2 >= band['x0'] and x + w / 2 <= band['x1']
+    ]
+    if len(inside) < 2 * STAGGER[0]:
+        return [band]
+    parts = _staggered(inside, space, band['x0'], band['x1'])
+    if len(parts) < 2:
+        return [band]
+    parts.sort(key=lambda row: row['top'])
+    # Require vertical separation and horizontal overlap so stacked verses split without breaking refrains.
+    for first, second in zip(parts, parts[1:]):
+        if second['bottom'] - first['bottom'] < 0.70 * space:
+            return [band]
+        overlap = min(first['x1'], second['x1']) - max(first['x0'], second['x0'])
+        narrower = min(first['x1'] - first['x0'], second['x1'] - second['x0'])
+        if narrower <= 0 or overlap < 0.30 * narrower:
+            return [band]
+    return [
+        {'top': row['top'], 'bottom': row['bottom'], 'x0': band['x0'], 'x1': band['x1'], 'stacked': True}
+        for row in parts
+    ]
+
+
 def word_rows(layers: dict) -> list[dict]:
     """The rows of the words of a page for the step that reads the words: the bands of word_bands(), and with them
     the rows of a stretch where the rows stand staggered (STAGGER; 'own': True) and the row that each such row
@@ -142,8 +172,12 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
             while last + 1 < len(cover) and cover[last + 1] >= floor:
                 last += 1
             if LINE[2] * space <= last - first + 1 <= LINE[3] * space:
-                bands.append({'top': top + first, 'bottom': top + last,
-                              'x0': int(min(upper['x0'], lower['x0'])), 'x1': int(max(upper['x1'], lower['x1']))})
+                band = {'top': top + first, 'bottom': top + last,
+                        'x0': int(min(upper['x0'], lower['x0'])), 'x1': int(max(upper['x1'], lower['x1']))}
+                if staggered:
+                    bands.extend(_split_stacked(band, letters, space))
+                else:
+                    bands.append(band)
             elif last - first + 1 > LINE[3] * space:
                 high_stretch = True
             edge = int(0.3 * space)

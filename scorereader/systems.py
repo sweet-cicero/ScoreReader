@@ -24,7 +24,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .staves import _blank, ink_mask, line_ink, line_y
+from .staves import _blank, faint_lines, ink_mask, line_ink, line_y
 
 COVER = 0.6      # a joining line covers this share of the gap between two staves (measured: 0.73 to 1.00 for one
                  # system, 0.00 to 0.42 for two systems)
@@ -316,6 +316,31 @@ def group_staves(links: list[dict], count: int) -> list[list[int]]:
                 else:
                     alone.append(block[0])
             close()
+        elif len(sizes) >= 2 and any(len(block) >= 2 and block not in systems for block in blocks):
+            # Mixed-size opening-line systems on one page (for example 2-staff and 4-staff systems):
+            # keep distinct bracketed blocks apart when their boundary has no joining evidence.
+            merged_cuts = [block[-1] for block in blocks[:-1]
+                           if any(block[-1] in system[:-1] for system in systems)]
+            if merged_cuts and all(
+                links[cut]['opening'] < 0.45 and links[cut]['bars'] == 0 and weights[cut] <= 0
+                and (steps[cut] is None or steps[cut] < 0.35)
+                for cut in merged_cuts
+            ):
+                systems = list(blocks)
+        elif len(sizes) == 1:
+            # Split even-count solo staves (for example [1, 1, 2, 2]) when no link joins them and
+            # their note columns do not align, while keeping faded multi-staff systems intact.
+            split_systems: list[list[int]] = []
+            for system in systems:
+                if len(system) >= 2 and not any(sure[k] for k in system[:-1]) and all(
+                    links[k]['opening'] < 0.45 and links[k]['bars'] == 0 and weights[k] <= 0
+                    and steps[k] is not None and steps[k] < 0.30
+                    for k in system[:-1]
+                ):
+                    split_systems.extend([idx] for idx in system)
+                else:
+                    split_systems.append(system)
+            systems = split_systems
     drawn = [link['bars'] >= 2 for link in links if link['opening'] >= COVER]
     if LONE is not None and 2 * sum(drawn) > len(drawn):
         apart = []
@@ -360,6 +385,7 @@ def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) 
     if full < 2 or len(whole) == len(systems):
         return staves, systems
     ink = ink_mask(grey)
+    line_mask = ink | faint_lines(grey)
     height = ink.shape[0]
 
     def distance(first: int, second: int, line: int) -> float:
@@ -376,7 +402,7 @@ def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) 
         """The lost staff at place `second` of a system whose staff `anchor` stands at place `first`: (the ink on
         its lines, the staff), or (0, None) when the page shows no such staff."""
         space = anchor['space']
-        dash = line_ink(ink, max(5, int(0.5 * space)))
+        dash = line_ink(line_mask, max(5, int(0.5 * space)))
         xs = np.arange(int(anchor['left']), int(anchor['right']), 2)
         base = np.array([line_y(anchor['lines'][0], x) for x in xs])
         reach = int(LOST_SHIFT * space)

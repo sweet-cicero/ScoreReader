@@ -84,6 +84,9 @@ TIED_NOT = True         # the words of a column of notes are set under a note th
 RECITED = True          # a syllable that has no note of its own is sung on the note before it (a reciting note holds
 #                         many syllables, and a note that was not read must not cost its syllable): it is written
 #                         after that note's syllable. False: such a syllable is left out
+MELISMA_MAX = 6         # maximum continuation columns skipped inside one cross-pitch melisma slur
+VERSE_GAP = 2.6         # maximum gap between stacked verses in multiples of max(space, previous band height)
+RUBRIC_LABELS = ('chanter:', 'choir:', 'priest:', 'deacon:', 'reader:', 'clergy:')
 
 
 class Words(collections.Counter):
@@ -789,14 +792,79 @@ def read_words(glyphs: list[dict], lex: collections.Counter, shapes: list[dict] 
     return syllables
 
 
+def _melisma_columns(columns: list[list[int]], notes: list[dict],
+                     part_notes: list[dict] | None = None) -> list[bool]:
+    """Marks continuation columns inside a slur melisma or full-column tie so they do not take new syllables."""
+    count = len(columns)
+    melisma = [False] * count
+    if not count:
+        return melisma
+
+    def _flag(idx: int, key: str) -> bool:
+        if notes[idx].get(key):
+            return True
+        if part_notes is not None and idx < len(part_notes) and part_notes[idx].get(key):
+            return True
+        return False
+
+    def _primary(col: list[int]) -> int:
+        top = min(col, key=lambda at: (notes[at]['voice'], -notes[at]['midi']))
+        if TIED_NOT and _flag(top, 'tie_stop'):
+            struck = [at for at in col if not _flag(at, 'tie_stop')]
+            if struck:
+                top = min(struck, key=lambda at: (notes[at]['voice'], -notes[at]['midi']))
+        return top
+
+    primaries = [_primary(col) for col in columns]
+    for j, col in enumerate(columns):
+        # A column where every voice holds a tie from a prior note cannot start a new syllable.
+        if all(_flag(at, 'tie_stop') for at in col):
+            melisma[j] = True
+        top = primaries[j]
+        voice = notes[top]['voice']
+        starts_slur = any(notes[at]['voice'] == voice and _flag(at, 'slur_start') for at in col)
+        if not starts_slur:
+            continue
+        stop_col = None
+        limit = min(count - 1, j + MELISMA_MAX)
+        for k in range(j + 1, limit + 1):
+            if any(notes[at]['voice'] == voice and _flag(at, 'slur_stop') for at in columns[k]):
+                stop_col = k
+                break
+        if stop_col is not None:
+            for m in range(j + 1, stop_col + 1):
+                melisma[m] = True
+        elif count - 1 - j <= 3:
+            # Handle a short slur that continues across a system break at the end of a staff.
+            for m in range(j + 1, count):
+                melisma[m] = True
+    return melisma
+
+
+def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: float, row: list[dict]) -> bool:
+    """Returns True when a subsequent word row under a staff belongs to a stacked verse rather than a heading."""
+    prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
+    gap_prev = float(band['top'] - prev_band['bottom'])
+    if gap_prev > VERSE_GAP * prev_h:
+        return False
+    below = [st for st in staves if st['rows'][0] > band['bottom']]
+    if below:
+        gap_next = float(min(st['rows'][0] for st in below) - band['bottom'])
+        if gap_prev > 1.5 * space and gap_next < gap_prev:
+            return False
+    if row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
+        return False
+    return True
+
+
 def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
-    """Sets the syllables of a page under its notes: note['lyric'] and note['syllabic'] ('single', 'begin',
-    'middle' or 'end': where the syllable stands in its word, from the hyphens) in the notes and in the parts of what
-    read_page() gave. A row of words belongs to the staff over it (the first row under a staff holds the first
-    verse; only that one is set), and its syllables stand under the notes of that staff in their order, each under
-    the note that it is nearest to. A syllable with no note of its own is written after the syllable of the note
-    before it: 'Glo-ry to the Fa-ther' under one reciting note. A letter that has no name is written as '?', so
-    that a person sees where to mend the word. Returns how many notes got words."""
+    """Attaches syllables of a page under notes in result['notes'] and result['part_notes'].
+
+    Assigns verse 1 to note['lyric'] and note['syllabic'], and attaches all stacked verses
+    as (verse, text, syllabic) tuples in note['lyrics']. Skips continuation notes inside
+    melisma slurs (slur_start..slur_stop) so they do not steal the next syllable.
+    Returns the count of attached lyric entries.
+    """
     layers = result.get('layers')
     if not layers or not syllables:
         return 0
@@ -815,17 +883,19 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 + rows[number]
             rows[number] = []
     verse_of: dict[int, int] = {}
+    last_band_of: dict[int, dict] = {}
     count = 0
     for number in sorted(rows):
-        band = bands[number]
-        if not rows[number]:
+        if number >= len(bands) or not rows[number]:
             continue
+        band = bands[number]
         over = [index for index, staff in enumerate(staves) if staff['rows'][4] < band['top']]
         if not over:
             continue
         index = max(over, key=lambda index: staves[index]['rows'][4])
-        verse = verse_of.get(index, 0) + 1
-        verse_of[index] = verse
+        row = sorted(rows[number], key=lambda syllable: syllable['x0'])
+        if index in last_band_of and not _is_stacked_verse(band, last_band_of[index], staves, space, row):
+            continue
         columns: list[list[int]] = []
         for at in sorted((at for at, note in enumerate(result['notes']) if note['staff'] == index),
                          key=lambda at: result['notes'][at]['x']):
@@ -833,12 +903,21 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 columns[-1].append(at)
             else:
                 columns.append([at])
-        row = sorted(rows[number], key=lambda syllable: syllable['x0'])
         if not columns or not row:
             continue
+        verse = verse_of.get(index, 0) + 1
+        verse_of[index] = verse
+        last_band_of[index] = band
         places = [result['notes'][column[0]]['x'] for column in columns]
+        # Merge a margin verse number ('1.', '2.') onto the first syllable so it does not shift note alignment.
+        if len(row) >= 2 and re.match(r'^[1-9]\.?$', row[0]['text'].strip()):
+            w0 = min((row[0]['x0'] + row[0]['x1']) / 2, row[0]['x0'] + 1.5 * space)
+            w1 = min((row[1]['x0'] + row[1]['x1']) / 2, row[1]['x0'] + 1.5 * space)
+            if row[0]['x0'] < places[0] - 0.25 * space and abs(w1 - places[0]) < abs(w0 - places[0]):
+                row = [dict(row[1], text=f"{row[0]['text'].strip()} {row[1]['text']}")] + row[2:]
         # A short syllable stands with its middle under the note, a long one begins under it.
         wants = [min((syllable['x0'] + syllable['x1']) / 2, syllable['x0'] + 1.5 * space) for syllable in row]
+        melisma = _melisma_columns(columns, result['notes'], result.get('part_notes'))
         # The syllables and the notes keep their order: the pairs that stand nearest to each other in all.
         skip = UNDER * space
         cost = np.zeros((len(row) + 1, len(places) + 1))
@@ -846,13 +925,13 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
         for i in range(1, len(row) + 1):
             for j in range(1, len(places) + 1):
                 apart = abs(wants[i - 1] - places[j - 1])
-                cost[i, j] = min(cost[i, j - 1], cost[i - 1, j] + skip,
-                                 cost[i - 1, j - 1] + apart if apart <= skip else np.inf)
+                match_cost = (cost[i - 1, j - 1] + apart) if (apart <= skip and not melisma[j - 1]) else np.inf
+                cost[i, j] = min(cost[i, j - 1], cost[i - 1, j] + skip, match_cost)
         i, j = len(row), len(places)
         under: dict[int, int] = {}
         while i and j:
             apart = abs(wants[i - 1] - places[j - 1])
-            if apart <= skip and cost[i, j] == cost[i - 1, j - 1] + apart:
+            if apart <= skip and not melisma[j - 1] and cost[i, j] == cost[i - 1, j - 1] + apart:
                 under[i - 1] = j - 1
                 i, j = i - 1, j - 1
             elif cost[i, j] == cost[i, j - 1]:
@@ -913,6 +992,9 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 if verse == 1:
                     notes[top]['lyric'] = text
                     notes[top]['syllabic'] = syllabic
-                notes[top].setdefault('lyrics', []).append((verse, text, syllabic))
+                entries = notes[top].setdefault('lyrics', [])
+                entries[:] = [item for item in entries if item[0] != verse]
+                entries.append((verse, text, syllabic))
+                entries.sort(key=lambda item: item[0])
             count += 1
     return count

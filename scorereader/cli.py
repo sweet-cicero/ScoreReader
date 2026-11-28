@@ -1,7 +1,7 @@
 """The command: a page of a score in, its notes out. Everything runs on this computer.
 
-usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--abc] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--abc] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
        python -m scorereader layers <page.png | score.pdf> --out <folder> [--page N]
        python -m scorereader layout <page.png | score.pdf> --out <folder> [--page N]
 
@@ -167,9 +167,15 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', 
     return count
 
 
-def write_page(out: Path, name: str, result: dict) -> None:
-    """Writes what was read on a page that was read as an image: its notes as MusicXML and as a list."""
+def write_page(out: Path, name: str, result: dict, write_abc: bool = False) -> None:
+    """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
     (out / f'{name}.musicxml').write_text(result['musicxml'])
+    if write_abc and result.get('parts') is not None:
+        from .abc_export import to_abc  # noqa: PLC0415
+        (out / f'{name}.abc').write_text(
+            to_abc(result['parts'], result.get('title') or name, result.get('names')),
+            encoding='utf-8',
+        )
     (out / f'{name}.notes.json').write_text(json.dumps(
         {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
          'key': result['key'], 'clefs': result['clefs'], 'space': result['layers']['space']}))
@@ -178,7 +184,8 @@ def write_page(out: Path, name: str, result: dict) -> None:
 def read_one(command: str, source: Path, page: int, out: Path, name: str | None = None, drawing: str = 'auto',
              key_before: int | None = None, clefs_before: list[str] | None = None, key_hymn: int | None = None,
              looked: tuple | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
-             ties_before: list | None = None, meter_before: tuple | None = None) -> tuple[int, dict, dict | None]:
+             ties_before: list | None = None, meter_before: tuple | None = None,
+             write_abc: bool = False) -> tuple[int, dict, dict | None]:
     """Does `command` ('read', 'layers' or 'layout') on one page and writes its files to `out`. Returns the exit
     code, the summary that the command prints, and what the reader gave (None when nothing was read). `looked` is
     what a first look at the page gave already: (the drawing's result or None, what prepare() gave or None). With
@@ -193,6 +200,12 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     if result is not None:
         name = name or f'{source.stem}-p{page}'
         (out / f'{name}.musicxml').write_text(result['musicxml'])
+        if write_abc and result.get('parts') is not None:
+            from .abc_export import to_abc  # noqa: PLC0415
+            (out / f'{name}.abc').write_text(
+                to_abc(result['parts'], result.get('title') or name, result.get('names')),
+                encoding='utf-8',
+            )
         (out / f'{name}.notes.json').write_text(json.dumps(
             {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'], 'key': result['key'],
              'clefs': result['clefs'], 'drawing': True}))
@@ -228,7 +241,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             cv2.imwrite(str(out / f'{name}.layers.png'), picture(result['layers']))
             if lex or ocr:
                 summary['syllables'] = set_words([result], lex, shapes, name, ocr)
-            write_page(out, name, result)
+            write_page(out, name, result, write_abc=write_abc)
             summary.update(symbols='own', notes=len(result['notes']), key=result['key'], clefs=result['clefs'])
     summary['seconds'] = round(time.time() - start, 1)
     return 0, summary, result
@@ -250,7 +263,8 @@ def page_numbers(source: Path, wanted: str | None) -> list[int]:
 
 
 def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: str | None = None, drawing: str = 'auto',
-              key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False) -> tuple[int, dict]:
+              key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
+              write_abc: bool = False) -> tuple[int, dict]:
     """Reads the pages of a hymn in order and joins them: <name>.musicxml holds the whole hymn. Each page is also
     written as `read` writes it. The key signature holds for the whole hymn: a first look at every page lets the
     staves of all pages vote for it together. A page without a key signature has the key of the page before, and
@@ -302,6 +316,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 write_page(out, stem, result)
     parts, names = join_pages(read)
     (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+    if write_abc:
+        from .abc_export import to_abc  # noqa: PLC0415
+        (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
     summary = {'name': name, 'pages': told, 'parts': len(parts), 'bars': max(len(part) for part in parts),
                'notes': sum(len(result['notes']) for result in read),
                'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
@@ -337,6 +354,8 @@ def main(argv=None) -> int:
                              "alone (or SCOREREADER_HEADNET); its own weights ship with the reader")
     parser.add_argument('--key-before', type=int, default=None,
                         help='the key of the page before in the same hymn (sharps +, flats -), for a page that shows no key signature')
+    parser.add_argument('--abc', action='store_true',
+                        help='Write standalone ABC 2.1 notation to <name>.abc for read and hymn commands.')
     args = parser.parse_args(argv)
     shapes = args.shapes or setting('SHAPES')
     ocr = args.tesseract or setting('OCR') == 'tesseract'
@@ -352,13 +371,14 @@ def main(argv=None) -> int:
             parser.error('Tesseract is not installed on this computer; without --tesseract the reader needs no model')
     if args.command == 'hymn':
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
-                                  args.drawing, args.key_before, word_list(args.words), shapes, ocr)
+                                  args.drawing, args.key_before, word_list(args.words), shapes, ocr,
+                                  write_abc=args.abc)
     else:
         if len(args.source) > 1:
             parser.error(f'{args.command} takes one page; `hymn` reads several')
         code, summary, _ = read_one(args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
                                     args.key_before, lex=word_list(args.words) if args.command == 'read' else None, shapes=shapes,
-                                    ocr=ocr and args.command == 'read')
+                                    ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read')
     if summary:
         print(json.dumps(summary))
     return code

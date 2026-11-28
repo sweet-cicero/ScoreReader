@@ -201,7 +201,7 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                         free = note['onset'] + note['length']
                     elif not (at <= note['onset'] < onset and note['voice'] == min(other['voice'] for other in melody_notes)):
                         continue
-                    bar.append({key: value for key, value in dict(note, tie_start=False, tie_stop=False).items() if key != 'lyric'})
+                    bar.append({key: value for key, value in dict(note, tie_start=False, tie_stop=False, slur_start=False, slur_stop=False).items() if key != 'lyric'})
             elif onset > at and state.get('note') is not None:
                 piece = dict(state['note'], onset=at, length=onset - at, tie_stop=state.get('last') is not None, tie_start=False)
                 if state.get('last') is not None:
@@ -218,7 +218,7 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
 
 
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
-                  rests: list[dict] | None = None) -> list[list[list[dict]]]:
+                  rests: list[dict] | None = None, bar_beats: Fraction | None = None) -> list[list[list[dict]]]:
     """The notes and optional rests of a staff in bars and columns: each event has 'x', 'place', 'voice', 'head',
     'length', 'stem_x', and optional 'rest'. The events of a column begin together."""
     events = []
@@ -286,6 +286,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                     continue
                 if any(other.get('rest') for other in column):
                     continue
+                same_head = any(not other.get('rest') and other['head'] is event['head'] for other in column)
                 same_stem = any(other['voice'] == event['voice'] and other['stem_x'] is not None
                                 and event['stem_x'] is not None and abs(other['stem_x'] - event['stem_x']) <= 0.3 * space
                                 for other in column)
@@ -301,8 +302,13 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                                     and all(third is not one for one in column)
                                     and abs(third['x'] - event['x']) <= ONE_LINE_BACK[1] * space for third in measure))
                             for other in column)
+                whole_bar_pair = (len(measure) == 2 and event['stem_x'] is None and event['length'] >= 4
+                                  and len(column) == 1 and column[0]['stem_x'] is None and column[0]['length'] >= 4
+                                  and column[0]['place'] != event['place']
+                                  and abs(column[0]['x'] - event['x']) <= (
+                                      3.0 if (bar_beats is not None and bar_beats <= Fraction(4)) else 1.2) * space)
                 stemless = event['stem_x'] is None and all(other['stem_x'] is None for other in column) \
-                    and abs(column[0]['x'] - event['x']) <= COLUMN * space
+                    and (abs(column[0]['x'] - event['x']) <= COLUMN * space or whole_bar_pair)
                 partner = any(other is event.get('partner') or other.get('partner') is event for other in column)
                 # ... or the other way round: the lower voice at the left with its stem down at its left side, the
                 # upper voice at the right with its stem up at its right side, and the heads touch.
@@ -327,7 +333,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                     other['stem_x'] is None and other['head'].get('hollow') and abs(other['place'] - event['place']) <= 1
                     and 0 < event['x'] - other['x'] <= WHOLE_TWIN[0] * space
                     and event['head']['x0'] - other['head']['x1'] <= WHOLE_TWIN[1] * space for other in column)
-                if same_stem or other_voice or one_line or stemless or partner or touching or stacked or twin:
+                if same_head or same_stem or other_voice or one_line or stemless or partner or touching or stacked or twin:
                     column.append(event)
                     break
             else:
@@ -364,28 +370,114 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                     ev['agreed'] = True
     staff_voices = {ev['voice'] for cols in out for col in cols for ev in col if not ev.get('rest') and ev['stem_x'] is not None}
     if len(staff_voices) == 2:
+        # Remove spurious duplicate voice events on double-stemmed heads when another note already occupies that voice on the outer side.
+        for columns in out:
+            for column in columns:
+                by_head: dict[int, list[dict]] = {}
+                for ev in column:
+                    if not ev.get('rest'):
+                        by_head.setdefault(id(ev['head']), []).append(ev)
+                drop_ids: set[int] = set()
+                for hid, evs in by_head.items():
+                    if len(evs) != 2:
+                        continue
+                    v1_ev = next((ev for ev in evs if ev['voice'] == 1), None)
+                    v2_ev = next((ev for ev in evs if ev['voice'] == 2), None)
+                    if v1_ev is None or v2_ev is None:
+                        continue
+                    has_lower_v2 = any(not o.get('rest') and id(o['head']) != hid and o['voice'] == 2
+                                       and o['place'] < v2_ev['place'] for o in column)
+                    has_upper_v1 = any(not o.get('rest') and id(o['head']) != hid and o['voice'] == 1
+                                       and o['place'] > v1_ev['place'] for o in column)
+                    if has_lower_v2 and not has_upper_v1:
+                        drop_ids.add(id(v2_ev))
+                    elif has_upper_v1 and not has_lower_v2:
+                        drop_ids.add(id(v1_ev))
+                if drop_ids:
+                    column[:] = [ev for ev in column if id(ev) not in drop_ids]
+
+        prev_tie_voices: dict[int, int] = {}
         for columns in out:
             for column in columns:
                 notes_col = [ev for ev in column if not ev.get('rest')]
                 voices_col = {ev['voice'] for ev in notes_col}
-                if len(voices_col) != 1 or len(notes_col) < 2:
-                    continue
-                v = next(iter(voices_col))
-                hollows = [ev for ev in notes_col if ev['head'].get('hollow') and ev['length'] >= 2]
-                filleds = [ev for ev in notes_col if not ev['head'].get('hollow') and ev['length'] < 2]
-                if not (hollows and filleds):
-                    continue
-                h_ok = all(ev['head'].get('symnet') is None or float(ev['head']['symnet'][1]) + float(ev['head']['symnet'][2]) >= 0.85
-                           for ev in hollows)
-                f_ok = all(ev['head'].get('symnet') is None or float(ev['head']['symnet'][0]) >= 0.90
-                           for ev in filleds)
-                if not (h_ok and f_ok):
-                    continue
-                if (v == 1 and max(ev['place'] for ev in filleds) < min(ev['place'] for ev in hollows)) or \
-                   (v == 2 and min(ev['place'] for ev in filleds) > max(ev['place'] for ev in hollows)):
-                    for ev in filleds:
-                        ev['voice'] = 3 - v
-                        ev['stem_x'] = None
+                if len(voices_col) == 1 and len(notes_col) >= 2:
+                    v = next(iter(voices_col))
+                    hollows = [ev for ev in notes_col if ev['head'].get('hollow') and ev['length'] >= 2]
+                    filleds = [ev for ev in notes_col if not ev['head'].get('hollow') and ev['length'] < 2]
+                    if hollows and filleds:
+                        h_ok = all(ev['head'].get('symnet') is None or float(ev['head']['symnet'][1]) + float(ev['head']['symnet'][2]) >= 0.85
+                                   for ev in hollows)
+                        f_ok = all(ev['head'].get('symnet') is None or float(ev['head']['symnet'][0]) >= 0.90
+                                   for ev in filleds)
+                        if h_ok and f_ok:
+                            if (v == 1 and max(ev['place'] for ev in filleds) < min(ev['place'] for ev in hollows)) or \
+                               (v == 2 and min(ev['place'] for ev in filleds) > max(ev['place'] for ev in hollows)):
+                                for ev in filleds:
+                                    ev['voice'] = 3 - v
+                                    ev['stem_x'] = None
+                            elif (v == 2 and min(ev['place'] for ev in hollows) > max(ev['place'] for ev in filleds)) or \
+                                 (v == 1 and max(ev['place'] for ev in hollows) < min(ev['place'] for ev in filleds)):
+                                # A hollow note on the outer side of a filled chord grabbed the opposite voice stem.
+                                for ev in hollows:
+                                    ev['voice'] = 3 - v
+                                    ev['stem_x'] = None
+                                    sym = ev['head'].get('symnet')
+                                    if sym is not None and ev['length'] == Fraction(2) and (
+                                            float(sym[2]) >= 0.85 or (float(sym[2]) > float(sym[1]) and len(ev['head'].get('stems', [])) == 1)):
+                                        ev['length'] = Fraction(4)
+                                        ev['agreed'] = True
+
+                # Split pure stemless whole-note pairs, including side-by-side unison WHOLE_TWIN pairs.
+                if len(notes_col) == 2 and all(ev['stem_x'] is None and ev['length'] >= 4 for ev in notes_col) \
+                        and len({ev['voice'] for ev in notes_col}) == 1:
+                    first, second = notes_col[0], notes_col[1]
+                    if first['place'] != second['place']:
+                        high_ev, low_ev = (first, second) if first['place'] > second['place'] else (second, first)
+                        high_ev['voice'], low_ev['voice'] = 1, 2
+                    else:
+                        tied_ev = next((ev for ev in notes_col if ev['head'].get('tie_stop')), None)
+                        untied_ev = next((ev for ev in notes_col if ev is not tied_ev), None)
+                        if tied_ev is not None and untied_ev is not None and tied_ev['place'] in prev_tie_voices:
+                            pv = prev_tie_voices[tied_ev['place']]
+                            tied_ev['voice'] = pv
+                            untied_ev['voice'] = 3 - pv
+                        else:
+                            first['voice'], second['voice'] = 1, 2
+
+                # Keep stemless whole notes on the correct voice side in mixed stemmed and stemless columns.
+                stemmed_col = [ev for ev in notes_col if ev['stem_x'] is not None]
+                stemless_wholes = [ev for ev in notes_col if ev['stem_x'] is None and ev['length'] >= 4]
+                if stemmed_col and stemless_wholes:
+                    v1_st = [ev['place'] for ev in stemmed_col if ev['voice'] == 1]
+                    v2_st = [ev['place'] for ev in stemmed_col if ev['voice'] == 2]
+                    for ev in stemless_wholes:
+                        if v1_st and not v2_st and ev['place'] < min(v1_st):
+                            ev['voice'] = 2
+                        elif v2_st and not v1_st and ev['place'] > max(v2_st):
+                            ev['voice'] = 1
+
+                for ev in notes_col:
+                    if ev['head'].get('tie_start'):
+                        prev_tie_voices[ev['place']] = ev['voice']
+                    elif ev['place'] in prev_tie_voices and prev_tie_voices[ev['place']] == ev['voice']:
+                        prev_tie_voices.pop(ev['place'], None)
+
+            # When a bar opens with stacked stemless whole notes and later columns hold only one voice on one pitch side,
+            # keep all opening whole notes in the holding opposite voice.
+            if len(columns) >= 2:
+                first_notes = [ev for ev in columns[0] if not ev.get('rest')]
+                later_notes = [ev for col in columns[1:] for ev in col if not ev.get('rest')]
+                if len(first_notes) >= 2 and all(ev['stem_x'] is None and ev['length'] >= 4 for ev in first_notes) \
+                        and later_notes and all(ev['stem_x'] is not None for ev in later_notes):
+                    later_vs = {ev['voice'] for ev in later_notes}
+                    if len(later_vs) == 1:
+                        lv = next(iter(later_vs))
+                        if (lv == 1 and min(ev['place'] for ev in later_notes) > max(ev['place'] for ev in first_notes)) or \
+                           (lv == 2 and max(ev['place'] for ev in later_notes) < min(ev['place'] for ev in first_notes)):
+                            for ev in first_notes:
+                                ev['voice'] = 3 - lv
+
             bar_voices = {ev['voice'] for col in columns for ev in col if not ev.get('rest')}
             if len(bar_voices) < 2:
                 continue
@@ -718,6 +810,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     sign = event['head'].get('sign')
                     tie_stop = bool(event['head'].get('tie_stop'))
                     tie_start = bool(event['head'].get('tie_start'))
+                    slur_stop = bool(event['head'].get('slur_stop'))
+                    slur_start = bool(event['head'].get('slur_start'))
                     if sign is not None:
                         alters[pitch_key] = sign
                         alter = sign
@@ -736,6 +830,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                                   'head': event['head'], 'agreed': bool(event.get('agreed')),
                                   'tie_start': tie_start,
                                   'tie_stop': tie_stop,
+                                  'slur_start': slur_start,
+                                  'slur_stop': slur_stop,
                                   'votes': event.get('votes')})
             last_onset = onset
             last_shortest = min(event['length'] for event in column)
@@ -771,8 +867,13 @@ def _note_xml(note: dict, chord: bool) -> str:
             parts.append('<dot/>' * int(dot))
         if triplet:
             parts.append('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>')
-    if ties:
-        parts.append('<notations>' + ''.join(f'<tied type="{name}"/>' for name in ties) + '</notations>')
+    notations = [f'<tied type="{name}"/>' for name in ties]
+    if note.get('slur_stop'):
+        notations.append('<slur type="stop" number="1"/>')
+    if note.get('slur_start'):
+        notations.append('<slur type="start" number="1"/>')
+    if notations:
+        parts.append('<notations>' + ''.join(notations) + '</notations>')
     if note.get('lyrics'):
         for verse, text, syll in note['lyrics']:
             syllabic = f'<syllabic>{syll}</syllabic>' if syll else ''
@@ -832,6 +933,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 out.append(f'<attributes>{divisions}<key><fifths>{bar["key"]}</fifths></key>'
                            f'{time_xml}<clef><sign>{sign}</sign><line>{line}</line>{octave}</clef></attributes>')
                 shown = state
+            if bar.get('repeat_forward'):
+                out.append('<barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>')
             written = Fraction(0)
             for voice in (1, 2):
                 notes = sorted((note for note in bar['notes'] if note['voice'] == voice),
@@ -874,6 +977,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                         out.append(f'<forward><duration>{int((max(ends) - position) * DIVISIONS)}</duration></forward>')
                         position = max(ends)
                     written = position
+            if bar.get('repeat_backward'):
+                out.append('<barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>')
             out.append('</measure>')
         out.append('</part>')
     out.append('</score-partwise>')

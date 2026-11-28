@@ -1,62 +1,160 @@
 """Joins the pages of a hymn into one score.
 
-Each page is read alone (scorereader.reader for an image, scorereader.vector for a software-made PDF) and gives its
-parts: one list of bars for each staff of a system, from the top. The same staff of every system of every page is
-one part of the hymn. The pages follow each other bar after bar.
+Each page is read alone (scorereader.reader for an image, scorereader.vector for a software-made PDF)
+and gives its parts: one list of bars for each staff of a system, from the top. The same staff of
+every system of every page is one part of the hymn. The pages follow each other bar after bar.
 """
 from __future__ import annotations
 
 
+def _part_clef(bars_list: list[dict]) -> str | None:
+    """Returns the first defined clef of a part, or None when empty."""
+    return next((bar['clef'] for bar in bars_list if bar.get('clef')), None)
+
+
+def _clef_family(clef: str | None) -> str | None:
+    """Returns the base clef family ('G', 'F', 'C') so G and G8vb match as a fallback."""
+    if not clef:
+        return None
+    return clef[0]
+
+
+def _align_page_parts(
+    page_parts: list[list[dict]],
+    page_names: dict[int, str],
+    width: int,
+    ref_clefs: list[str | None],
+    ref_names: list[str | None],
+) -> dict[int, int]:
+    """Maps each source part index of a shorter page to a strictly increasing full-score part slot."""
+    count = len(page_parts)
+    if count == width:
+        return {i: i for i in range(width)}
+    if count == 0:
+        return {}
+
+    src_clefs = [_part_clef(part) for part in page_parts]
+
+    def _pair_score(src_idx: int, dst_slot: int) -> float:
+        score = -0.01 * dst_slot
+        src_name = page_names.get(src_idx)
+        dst_name = ref_names[dst_slot]
+        if src_name and dst_name and src_name == dst_name:
+            score += 100.0
+        sc, dc = src_clefs[src_idx], ref_clefs[dst_slot]
+        if sc and dc:
+            if sc == dc:
+                score += 20.0
+            elif _clef_family(sc) == _clef_family(dc):
+                score += 10.0
+        return score
+
+    # Dynamic programming over strictly increasing slot indices: dp[i][j] = best score placing
+    # source parts 0..i-1 inside destination slots 0..j-1.
+    neg_inf = -1e18
+    dp = [[neg_inf] * (width + 1) for _ in range(count + 1)]
+    take = [[False] * (width + 1) for _ in range(count + 1)]
+    for j in range(width + 1):
+        dp[0][j] = 0.0
+    for i in range(1, count + 1):
+        for j in range(i, width + 1):
+            skip_val = dp[i][j - 1]
+            use_val = dp[i - 1][j - 1] + _pair_score(i - 1, j - 1)
+            if use_val > skip_val:
+                dp[i][j] = use_val
+                take[i][j] = True
+            else:
+                dp[i][j] = skip_val
+
+    mapping: dict[int, int] = {}
+    i, j = count, width
+    while i > 0 and j > 0:
+        if take[i][j]:
+            mapping[i - 1] = j - 1
+            i -= 1
+            j -= 1
+        else:
+            j -= 1
+    return mapping
+
+
+def _pad_bar_meta(active_parts: list[list[dict]], bar_idx: int, clef: str, key: int) -> dict:
+    """Builds one empty padding bar synchronized with time and repeat barlines of active parts."""
+    entry: dict = {'notes': [], 'clef': clef, 'key': key}
+    present = [own[bar_idx] for own in active_parts if bar_idx < len(own)]
+    if not present:
+        return entry
+    bar_time = next((bar['time'] for bar in present if bar.get('time') is not None), None)
+    if bar_time is not None:
+        entry['time'] = bar_time
+    if all(bar.get('repeat_forward') for bar in present):
+        entry['repeat_forward'] = True
+    if all(bar.get('repeat_backward') for bar in present):
+        entry['repeat_backward'] = True
+    return entry
+
+
 def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
-    """The parts of a hymn from what was read on its pages, in order (each as read_page() or read_pdf_page() gives
-    it, with 'parts' and 'names'). Returns the parts and the names of the parts that have one.
+    """Joins the pages of a hymn into full-score parts and part names.
 
-    A page begins at the same bar in every part: where a part of a page has fewer bars than another (a bar line
-    was missed, or the page has no such staff), it gets empty bars at the page's end.
+    A page begins at the same bar in every part. When a part has fewer bars than another part on a
+    page (or the page omits that staff, as in a 1-staff verse before a 2-to-4-staff choir refrain),
+    the part receives empty padding bars at the end of the page.
 
-    A tie over the end of a page: each page marks its half (scorereader.ties.TIE_PAGE), the last note of a part with
-    'tie_start' and the first note of the part on the next page with 'tie_stop'. The tie holds where both pages
-    mark it at one pitch; a half without its other half is taken away, at the end of the hymn too."""
-    def _part_clef(bars_list: list[dict]) -> str | None:
-        return next((bar['clef'] for bar in bars_list if bar.get('clef')), None)
+    Cross-page ties stay active only when both adjacent pages mark the matching pitch half. Any
+    unmatched tie half is cleared, including at the end of the hymn.
+    """
+    if not pages:
+        return [], {}
+    width = max((len(page.get('parts') or []) for page in pages), default=0)
+    if width == 0:
+        return [], {}
 
-    width = max(len(page['parts']) for page in pages)
-    ref_page = max(pages, key=lambda page: len(page['parts']))
-    ref_clefs = [_part_clef(part) for part in ref_page['parts']]
+    # Gather reference clefs and names across all full-width pages.
+    ref_clefs: list[str | None] = [None] * width
+    ref_names: list[str | None] = [None] * width
+    for page in pages:
+        page_parts = page.get('parts') or []
+        if len(page_parts) != width:
+            continue
+        page_names = page.get('names') or {}
+        for idx in range(width):
+            if ref_clefs[idx] is None:
+                ref_clefs[idx] = _part_clef(page_parts[idx])
+            if ref_names[idx] is None and idx in page_names:
+                ref_names[idx] = page_names[idx]
+
     parts: list[list[dict]] = [[] for _ in range(width)]
     names: dict[int, str] = {}
     for page in pages:
-        names.update(page.get('names') or {})
-        bars = max((len(part) for part in page['parts']), default=0)
-        page_parts = page['parts']
-        if len(page_parts) == width:
-            mapping = {i: page_parts[i] for i in range(width)}
-        else:
-            # Align each staff of a shorter page to the full-score part with the matching clef.
-            mapping = {}
-            used: set[int] = set()
-            for own in page_parts:
-                clef = _part_clef(own)
-                slot = next((idx for idx in range(width) if idx not in used and ref_clefs[idx] == clef), None)
-                if slot is None:
-                    slot = next(idx for idx in range(width) if idx not in used)
-                used.add(slot)
-                mapping[slot] = own
+        page_parts = page.get('parts') or []
+        page_names = page.get('names') or {}
+        src_to_dst = _align_page_parts(page_parts, page_names, width, ref_clefs, ref_names)
+        for src_idx, dst_slot in src_to_dst.items():
+            if src_idx in page_names:
+                names[dst_slot] = page_names[src_idx]
+        mapping = {dst_slot: page_parts[src_idx] for src_idx, dst_slot in src_to_dst.items()}
+        bars = max((len(part) for part in page_parts), default=0)
+        fallback_key = page.get('key')
+        if fallback_key is None:
+            fallback_key = next(
+                (bar['key'] for own in page_parts for bar in own if 'key' in bar),
+                0,
+            )
         for number, part in enumerate(parts):
             own = mapping.get(number, [])
             _page_ties(part, own)
             part.extend(own)
-            last = part[-1] if part else {'clef': ref_clefs[number] or 'G', 'key': page.get('key', 0)}
-            part.extend({'notes': [], 'clef': last['clef'], 'key': last['key']} for _ in range(bars - len(own)))
+            last = part[-1] if part else {'clef': ref_clefs[number] or 'G', 'key': fallback_key}
+            for bar_idx in range(len(own), bars):
+                part.append(_pad_bar_meta(page_parts, bar_idx, last['clef'], last['key']))
     for part in parts:
         _page_ties(part, [])
     return parts, names
 
 
 def _page_ties(before: list[dict], after: list[dict]) -> None:
-    """Keeps the ties over the end of a page that both pages mark, in one part: `before` are its bars so far and
-    `after` the bars of the next page. A note of the last bar with 'tie_start' and no note of its pitch after it,
-    and a note of the first bar with 'tie_stop' and no note of its pitch before it, are the halves."""
+    """Keeps cross-page ties that both pages mark on the same pitch and clears unmatched halves."""
     last = [n for n in next((bar['notes'] for bar in reversed(before) if any(not x.get('rest') for x in bar['notes'])), [])
             if not n.get('rest')]
     first = [n for n in next((bar['notes'] for bar in after if any(not x.get('rest') for x in bar['notes'])), [])

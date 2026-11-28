@@ -52,27 +52,92 @@ def musicxml_root(path: Path) -> ET.Element:
     return root
 
 
-def read_musicxml(path: Path) -> dict:
-    """Reads notes, rests, and time signatures for each staff of a MusicXML file."""
+def _expand_repeat_measures(measures: list[dict]) -> list[int]:
+    """Expands MusicXML repeat barline and volta ending spans into a played measure index sequence."""
+    order: list[int] = []
+    count = len(measures)
+    if count == 0:
+        return order
+    max_steps = count * 4 + 16
+    section_start = 0
+    replayed: set[int] = set()
+    pass_num = 1
+    idx = 0
+    while idx < count and len(order) < max_steps:
+        m = measures[idx]
+        if m['repeat_forward'] and pass_num == 1:
+            section_start = idx
+        # Skip 1st-ending volta measures on the second pass of a repeated section.
+        if pass_num > 1 and m['ending_start'] and str(pass_num) not in m['ending_start']:
+            while idx < count:
+                cur = measures[idx]
+                if cur['ending_start'] and str(pass_num) in cur['ending_start']:
+                    break
+                if cur['ending_stop'] or cur['repeat_backward']:
+                    idx += 1
+                    break
+                idx += 1
+            continue
+        order.append(idx)
+        if m['repeat_backward'] and idx not in replayed:
+            replayed.add(idx)
+            pass_num = 2
+            idx = section_start
+            continue
+        if m['repeat_backward'] and idx in replayed:
+            pass_num = 1
+            section_start = idx + 1
+        idx += 1
+    return order
+
+
+def read_musicxml(path: Path, unroll_repeats: bool = False) -> dict:
+    """Reads notes, rests, lyrics, and time signatures for each staff of a MusicXML file."""
     root = musicxml_root(path)
     staves_notes: list[list[dict]] = []
     staves_rests: list[list[dict]] = []
     meters: list[str] = []
     length = Fraction(0)
+    has_unmatched_backward = False
     for part in root.findall('part'):
         divisions = 1
-        start = Fraction(0)
-        by_staff_notes: dict[int, list[dict]] = {}
-        by_staff_rests: dict[int, list[dict]] = {}
         count = 1
         clefs: dict[int, str] = {}
+        measures_data: list[dict] = []
+        seen_forward = False
         for measure in part.findall('measure'):
             position = Fraction(0)
             furthest = Fraction(0)
             last_onset = Fraction(0)
+            m_notes: dict[int, list[dict]] = {}
+            m_rests: dict[int, list[dict]] = {}
+            m_meters: list[str] = []
+            rep_fwd = False
+            rep_back = False
+            end_start: set[str] = set()
+            end_stop = False
             for element in measure:
                 tag = element.tag
-                if tag == 'attributes':
+                if tag == 'barline':
+                    rep = element.find('repeat')
+                    if rep is not None:
+                        direction = (rep.get('direction') or '').strip().lower()
+                        if direction == 'forward':
+                            rep_fwd = True
+                            seen_forward = True
+                        elif direction == 'backward':
+                            rep_back = True
+                            if not seen_forward:
+                                has_unmatched_backward = True
+                    ending = element.find('ending')
+                    if ending is not None:
+                        etype = (ending.get('type') or '').strip().lower()
+                        nums = {n.strip() for n in (ending.get('number') or '').split(',') if n.strip()}
+                        if etype == 'start':
+                            end_start.update(nums)
+                        elif etype in ('stop', 'discontinue'):
+                            end_stop = True
+                elif tag == 'attributes':
                     value = element.findtext('divisions')
                     if value:
                         divisions = max(1, int(round(float(value))))
@@ -88,11 +153,11 @@ def read_musicxml(path: Path) -> dict:
                         beats = (time_el.findtext('beats') or '').strip()
                         btype = (time_el.findtext('beat-type') or '').strip()
                         if symbol == 'common':
-                            meters.append('C')
+                            m_meters.append('C')
                         elif symbol == 'cut':
-                            meters.append('C|')
+                            m_meters.append('C|')
                         elif beats and btype:
-                            meters.append(f'{beats}/{btype}')
+                            m_meters.append(f'{beats}/{btype}')
                 elif tag in ('backup', 'forward'):
                     step = Fraction(int(round(float(element.findtext('duration') or 0))), divisions)
                     position = position - step if tag == 'backup' else position + step
@@ -114,8 +179,8 @@ def read_musicxml(path: Path) -> dict:
                     count = max(count, staff)
                     voice = (element.findtext('voice') or '1').strip()
                     if element.find('rest') is not None:
-                        by_staff_rests.setdefault(staff, []).append({
-                            'on': frac(start + onset), 'len': frac(duration), 'voice': voice,
+                        m_rests.setdefault(staff, []).append({
+                            'on': frac(onset), 'len': frac(duration), 'voice': voice,
                         })
                         continue
                     pitch = element.find('pitch')
@@ -126,17 +191,49 @@ def read_musicxml(path: Path) -> dict:
                             + int(round(float(pitch.findtext('alter') or 0))))
                     ties = [t.get('type') for t in element.findall('tie')]
                     ties += [t.get('type') for t in element.findall('notations/tied')]
-                    by_staff_notes.setdefault(staff, []).append({
-                        'on': frac(start + onset), 'len': frac(duration), 'midi': midi,
+                    note_lyrics: list[tuple[int, str, str]] = []
+                    for lyr in element.findall('lyric'):
+                        ltxt = (lyr.findtext('text') or '').strip()
+                        if ltxt:
+                            lnum_raw = (lyr.get('number') or '1').strip()
+                            lnum = int(lnum_raw) if lnum_raw.isdigit() else 1
+                            lsyll = (lyr.findtext('syllabic') or 'single').strip().lower()
+                            note_lyrics.append((lnum, ltxt, lsyll))
+                    entry = {
+                        'on': frac(onset), 'len': frac(duration), 'midi': midi,
                         'voice': voice, 'tie_start': 'start' in ties, 'tie_stop': 'stop' in ties,
                         'clef': clefs.get(staff, 'G'),
-                    })
-            start += max(furthest, position)
+                    }
+                    if note_lyrics:
+                        entry['lyrics'] = note_lyrics
+                    m_notes.setdefault(staff, []).append(entry)
+            measures_data.append({
+                'notes': m_notes, 'rests': m_rests, 'meters': m_meters,
+                'length': max(furthest, position),
+                'repeat_forward': rep_fwd, 'repeat_backward': rep_back,
+                'ending_start': end_start, 'ending_stop': end_stop,
+            })
+
+        order = _expand_repeat_measures(measures_data) if unroll_repeats else list(range(len(measures_data)))
+        by_staff_notes: dict[int, list[dict]] = {}
+        by_staff_rests: dict[int, list[dict]] = {}
+        start = Fraction(0)
+        for m_idx in order:
+            m = measures_data[m_idx]
+            meters.extend(m['meters'])
+            for st_num, nlist in m['notes'].items():
+                by_staff_notes.setdefault(st_num, []).extend(dict(n, on=frac(start + n['on'])) for n in nlist)
+            for st_num, rlist in m['rests'].items():
+                by_staff_rests.setdefault(st_num, []).extend(dict(r, on=frac(start + r['on'])) for r in rlist)
+            start += m['length']
         length = max(length, start)
         for staff in range(1, count + 1):
             staves_notes.append(by_staff_notes.get(staff, []))
             staves_rests.append(by_staff_rests.get(staff, []))
-    return {'notes': staves_notes, 'rests': staves_rests, 'meters': meters, 'length': length}
+    return {
+        'notes': staves_notes, 'rests': staves_rests, 'meters': meters,
+        'length': length, 'has_unmatched_backward': has_unmatched_backward,
+    }
 
 
 def join_ties(notes: list[dict]) -> list[dict]:
@@ -160,14 +257,15 @@ def join_ties(notes: list[dict]) -> list[dict]:
     return joined
 
 
-def read_case_outputs(folder: Path, case: dict) -> dict:
-    """Loads per-page MusicXML outputs (or joined hymn output) for one score."""
+def read_case_outputs(folder: Path, case: dict, unroll_repeats: bool = False) -> dict:
+    """Loads per-page MusicXML outputs (or joined hymn output for cross-page repeats) for one score."""
     staves_notes: list[list[dict]] = []
     staves_rests: list[list[dict]] = []
     meters: list[str] = []
     offset = Fraction(0)
     pages = case.get('page_stems') or [f"{case['id']}-p{p}" for p in case['pages']]
     found_pages = 0
+    unmatched_back = False
     for stem in pages:
         candidates = sorted(p for p in folder.glob(f'{stem}.*') if p.suffix.lower() in ('.musicxml', '.xml', '.mxl'))
         plain = [p for p in candidates if p.suffix.lower() != '.mxl']
@@ -178,9 +276,10 @@ def read_case_outputs(folder: Path, case: dict) -> dict:
         page_len = Fraction(0)
         for path in chosen:
             try:
-                parsed = read_musicxml(path)
+                parsed = read_musicxml(path, unroll_repeats=unroll_repeats)
             except Exception:
                 continue
+            unmatched_back = unmatched_back or bool(parsed.get('has_unmatched_backward'))
             meters.extend(parsed['meters'])
             for idx, notes in enumerate(parsed['notes']):
                 while len(staves_notes) <= idx:
@@ -192,6 +291,22 @@ def read_case_outputs(folder: Path, case: dict) -> dict:
                 staves_rests[idx].extend(dict(r, on=r['on'] + offset + page_len) for r in rests)
             page_len += parsed['length']
         offset += page_len
+
+    # Use joined hymn MusicXML when a multi-page hymn has a repeat spanning across pages.
+    joined_path = folder / f"{case['id']}.musicxml"
+    if unroll_repeats and unmatched_back and len(pages) > 1 and joined_path.exists():
+        try:
+            parsed = read_musicxml(joined_path, unroll_repeats=True)
+            return {
+                'notes': [join_ties(s) for s in parsed['notes']],
+                'rests': parsed['rests'],
+                'meters': parsed['meters'],
+                'found_pages': found_pages,
+                'expected_pages': len(pages),
+            }
+        except Exception:
+            pass
+
     return {
         'notes': [join_ties(s) for s in staves_notes],
         'rests': staves_rests,
@@ -500,8 +615,102 @@ def prf(right: int, expected: int, read: int) -> tuple[float, float, float]:
     return prec, rec, f1
 
 
-def score_case(folder: Path, case: dict, truth: dict) -> dict:
-    out = read_case_outputs(folder, case)
+def _norm_syl(text: str) -> str:
+    """Normalizes a syllable or word token to lowercase letters and apostrophes."""
+    clean = text.lower().replace('’', "'").replace('‘', "'")
+    return re.sub(r"[^a-z']+", '', clean).strip("'")
+
+
+def _join_whole_words(tokens: list[tuple[str, bool]]) -> list[str]:
+    """Reconstructs whole words from ordered (normalized_syllable, continues_word) pairs."""
+    words: list[str] = []
+    cur = ''
+    for syl, cont in tokens:
+        if not syl:
+            continue
+        cur += syl
+        if not cont:
+            words.append(cur)
+            cur = ''
+    if cur:
+        words.append(cur)
+    return words
+
+
+def truth_lyrics(truth: dict) -> tuple[list[str], list[str]]:
+    """Extracts expected normalized verse-1 syllables and whole words from a truth JSON dict."""
+    wpart = truth.get('words')
+    pnotes = truth.get('parts', {}).get(wpart, []) if wpart else []
+    if not any(n.get('syl') for n in pnotes):
+        for candidate in truth.get('parts', {}).values():
+            if any(n.get('syl') for n in candidate):
+                pnotes = candidate
+                break
+    pairs: list[tuple[str, bool]] = []
+    for n in sorted(pnotes, key=lambda x: frac(x.get('at', 0))):
+        raw = n.get('syl')
+        if not raw:
+            continue
+        cont = n.get('div') == '-'
+        pieces = [p for p in re.split(r'\s+', str(raw).strip()) if p]
+        for p_idx, piece in enumerate(pieces):
+            subs = [s for s in piece.split('-') if s]
+            for s_idx, sub in enumerate(subs):
+                tok = _norm_syl(sub)
+                if not tok:
+                    continue
+                is_last = (p_idx == len(pieces) - 1) and (s_idx == len(subs) - 1)
+                pairs.append((tok, cont if is_last else (s_idx < len(subs) - 1)))
+    return [tok for tok, _ in pairs], _join_whole_words(pairs)
+
+
+def reader_lyrics(notes: list[dict], verse: int = 1) -> tuple[list[str], list[str]]:
+    """Extracts actual normalized syllables and whole words for one verse from parsed MusicXML notes."""
+    pairs: list[tuple[str, bool]] = []
+    seen_onsets: set[tuple[Fraction, str]] = set()
+    for n in sorted(notes, key=lambda x: (x['on'], x['voice'], -x['midi'])):
+        v_entries = [item for item in n.get('lyrics', ()) if item[0] == verse]
+        if not v_entries:
+            continue
+        _, raw, syll = v_entries[0]
+        dedup_key = (n['on'], raw)
+        if dedup_key in seen_onsets:
+            continue
+        seen_onsets.add(dedup_key)
+        cont = syll in ('begin', 'middle')
+        pieces = [p for p in re.split(r'\s+', raw.strip()) if p]
+        for p_idx, piece in enumerate(pieces):
+            subs = [s for s in piece.split('-') if s]
+            for s_idx, sub in enumerate(subs):
+                tok = _norm_syl(sub)
+                if not tok:
+                    continue
+                is_last = (p_idx == len(pieces) - 1) and (s_idx == len(subs) - 1)
+                pairs.append((tok, cont if is_last else (s_idx < len(subs) - 1)))
+    return [tok for tok, _ in pairs], _join_whole_words(pairs)
+
+
+def align_strings(expected: list[str], actual: list[str]) -> tuple[int, int, int]:
+    """Computes exact LCS match count between two ordered token sequences."""
+    rows, cols = len(expected), len(actual)
+    if rows == 0 or cols == 0:
+        return 0, rows, cols
+    prev = [0] * (cols + 1)
+    for r in range(1, rows + 1):
+        exp_tok = expected[r - 1]
+        curr = [0] * (cols + 1)
+        for c in range(1, cols + 1):
+            if exp_tok == actual[c - 1]:
+                curr[c] = prev[c - 1] + 1
+            else:
+                curr[c] = prev[c] if prev[c] >= curr[c - 1] else curr[c - 1]
+        prev = curr
+    return prev[cols], rows, cols
+
+
+def score_case(folder: Path, case: dict, truth: dict, unroll_repeats: bool = False,
+               score_lyrics: bool = False) -> dict:
+    out = read_case_outputs(folder, case, unroll_repeats=unroll_repeats)
     layout = case['layout']
     # When LitChoir displays ['melody', 'ison'] on one UI staff but the reader emits separate melody and ison parts,
     # score both parts directly instead of dropping the ison part.
@@ -566,7 +775,7 @@ def score_case(folder: Path, case: dict, truth: dict) -> dict:
     act_meter = norm_meter(out['meters'][0]) if out['meters'] else None
     meter_status = None if exp_meter is None else (act_meter == exp_meter)
 
-    return {
+    record = {
         'id': case['id'],
         'kind': case.get('kind', 'clean'),
         'found_pages': out['found_pages'],
@@ -580,6 +789,27 @@ def score_case(folder: Path, case: dict, truth: dict) -> dict:
         'len_conf': len_conf,
         'pitch_err': pitch_err,
     }
+    if score_lyrics:
+        exp_syls, exp_words = truth_lyrics(truth)
+        words_part = truth.get('words')
+        target_staff_notes: list[dict] = []
+        for row, parts in enumerate(layout):
+            idx = chosen[row]
+            if idx is not None and words_part in parts:
+                target_staff_notes = staves[idx]
+                break
+        if not any(n.get('lyrics') for n in target_staff_notes) and staves:
+            best_s = max(staves, key=lambda s: sum(1 for n in s if n.get('lyrics')))
+            if any(n.get('lyrics') for n in best_s):
+                target_staff_notes = best_s
+        act_syls, act_words = reader_lyrics(target_staff_notes, verse=1)
+        sm, se, sa = align_strings(exp_syls, act_syls)
+        wm, we, wa = align_strings(exp_words, act_words)
+        record['lyrics'] = {
+            'syl_matched': sm, 'syl_expected': se, 'syl_actual': sa,
+            'word_matched': wm, 'word_expected': we, 'word_actual': wa,
+        }
+    return record
 
 
 def main() -> int:
@@ -591,6 +821,10 @@ def main() -> int:
     parser.add_argument('--kind', default=None, help='Filter cases by kind (e.g., printed)')
     parser.add_argument('--json-out', default=None, help='Optional path to write full JSON summary')
     parser.add_argument('--top', type=int, default=15, help='Number of worst cases to list')
+    parser.add_argument('--lyrics', action='store_true',
+                        help='Score Syllable F1, Precision, Recall, and Whole-Word accuracy against truth syl.')
+    parser.add_argument('--unroll-repeats', action='store_true',
+                        help='Expand MusicXML repeat barlines when evaluating repeat-heavy scores.')
     args = parser.parse_args()
 
     if args.manifest:
@@ -614,6 +848,7 @@ def main() -> int:
     tot_parts = Counter()
     tot_staff = Counter()
     tot_rests = Counter()
+    tot_lyrics = Counter()
     tot_len = Counter()
     tot_pitch = Counter()
     meter_ok = meter_total = 0
@@ -625,11 +860,13 @@ def main() -> int:
             print(f"MISSING truth: {tpath}", file=sys.stderr)
             continue
         truth = json.loads(tpath.read_text(encoding='utf-8'))
-        r = score_case(res_dir, case, truth)
+        r = score_case(res_dir, case, truth, unroll_repeats=args.unroll_repeats, score_lyrics=args.lyrics)
         results.append(r)
         tot_parts.update(r['parts'])
         tot_staff.update(r['staff'])
         tot_rests.update(r['rests'])
+        if args.lyrics and 'lyrics' in r:
+            tot_lyrics.update(r['lyrics'])
         tot_len.update(r['len_conf'])
         tot_pitch.update(r['pitch_err'])
         if r['meter_ok'] is not None:
@@ -657,6 +894,11 @@ def main() -> int:
     print(f"Rests       : F1={rf1:6.2%} | Prec={rp:6.2%} | Rec={rr:6.2%} | Matched={tot_rests['matched']}/{tot_rests['expected']} (emitted {tot_rests['actual']})")
     print(f"Onsets      : exact={onset_rate:6.2%} ({tot_staff['onset_exact']}/{tot_staff['right']}) | dt={dt_rate:6.2%} ({tot_staff['dt_ok']}/{tot_staff['dt_total']})")
     print(f"Meters      : {meter_ok}/{meter_total} ({(meter_ok / meter_total if meter_total else 0.0):.1%})")
+    if args.lyrics:
+        lp, lr, lf1 = prf(tot_lyrics['syl_matched'], tot_lyrics['syl_expected'], tot_lyrics['syl_actual'])
+        wp, wr, wf1 = prf(tot_lyrics['word_matched'], tot_lyrics['word_expected'], tot_lyrics['word_actual'])
+        print(f"Lyrics (syl): F1={lf1:6.2%} | Prec={lp:6.2%} | Rec={lr:6.2%} | Matched={tot_lyrics['syl_matched']}/{tot_lyrics['syl_expected']} (emitted {tot_lyrics['syl_actual']})")
+        print(f"Lyrics (wrd): Acc={wr:6.2%} | F1={wf1:6.2%} | Prec={wp:6.2%} | Matched={tot_lyrics['word_matched']}/{tot_lyrics['word_expected']} (emitted {tot_lyrics['word_actual']})")
     print(f"Scores      : >=99% F1: {f1_99}/{len(results)} | >=99.9% F1: {f1_999}/{len(results)} | (>=99% recall-only: {rec_99}/{len(results)})")
     print(f"\nStaff error breakdown: extra={tot_staff['extra']} missed={tot_staff['missed']} len_only={tot_staff['len_only']} pitch_only={tot_staff['pitch_only']} both={tot_staff['both_wrong']}")
     print(f"Pitch errors : {dict(tot_pitch)}")
@@ -687,6 +929,14 @@ def main() -> int:
             'length_confusions': dict(tot_len),
             'cases': [{k: (dict(v) if isinstance(v, Counter) else v) for k, v in r.items()} for r in results],
         }
+        if args.lyrics:
+            lp, lr, lf1 = prf(tot_lyrics['syl_matched'], tot_lyrics['syl_expected'], tot_lyrics['syl_actual'])
+            wp, wr, wf1 = prf(tot_lyrics['word_matched'], tot_lyrics['word_expected'], tot_lyrics['word_actual'])
+            summary['lyrics'] = {
+                'syl_f1': lf1, 'syl_precision': lp, 'syl_recall': lr,
+                'word_acc': wr, 'word_f1': wf1, 'word_precision': wp,
+                **dict(tot_lyrics),
+            }
         Path(args.json_out).write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
     return 0
 

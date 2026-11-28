@@ -37,13 +37,15 @@ def _dummy_staff(space: float = 20.0) -> dict:
 
 
 def _dummy_head(x: float, place: float, hollow: bool = False, direction: str | None = 'up', tails: int = 0,
-                dot: bool = False, sign: int | None = None, tie_start: bool = False, tie_stop: bool = False) -> dict:
+                dot: bool = False, sign: int | None = None, tie_start: bool = False, tie_stop: bool = False,
+                slur_start: bool = False, slur_stop: bool = False) -> dict:
     stems = [{'direction': direction, 'x': x + (10 if direction == 'up' else -10), 'end': 80.0}] if direction else []
     head = {
         'x0': int(x - 10), 'x1': int(x + 10), 'y0': 100, 'y1': 120, 'cx': float(x), 'cy': 110.0,
         'place': float(place), 'hollow': hollow, 'stems': stems,
         'tails': {direction: tails} if direction else {}, 'dot': dot,
         'tie_start': tie_start, 'tie_stop': tie_stop,
+        'slur_start': slur_start, 'slur_stop': slur_stop,
     }
     if sign is not None:
         head['sign'] = sign
@@ -280,6 +282,277 @@ def test_local_neural_models_and_grammar() -> None:
     assert bar[0][0]['length'] == Fraction(2), f'expected first note corrected to 2, got {bar[0][0]["length"]}'
 
 
+def test_musicxml_repeat_barlines() -> None:
+    """Verifies MusicXML repeat barline output and synthetic repeat detection."""
+    from scorereader.layers import read_layers
+    from scorereader.repeats import read_repeats
+
+    n0 = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 5, 'midi': 72}
+    n1 = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 5, 'midi': 74}
+    n2 = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'E', 'alter': 0, 'octave': 5, 'midi': 76}
+    parts = [[
+        {'notes': [n0], 'clef': 'G', 'key': 0, 'time': (4, 4, None)},
+        {'notes': [n1], 'clef': 'G', 'key': 0, 'repeat_forward': True},
+        {'notes': [n2], 'clef': 'G', 'key': 0, 'repeat_backward': True},
+    ]]
+    xml_text = musicxml(parts, 'repeat-test')
+    root = ET.fromstring(xml_text)
+    measures = root.findall('.//part/measure')
+    assert len(measures) == 3, f'expected 3 measures, got {len(measures)}'
+    assert measures[0].find('barline') is None, 'measure 1 must have no repeat barline'
+    fwd = measures[1].find("barline[@location='left']")
+    assert fwd is not None and fwd.findtext('bar-style') == 'heavy-light', f'missing forward barline: {xml_text}'
+    assert fwd.find('repeat').get('direction') == 'forward', f'wrong forward direction: {xml_text}'
+    bwd = measures[2].find("barline[@location='right']")
+    assert bwd is not None and bwd.findtext('bar-style') == 'light-heavy', f'missing backward barline: {xml_text}'
+    assert bwd.find('repeat').get('direction') == 'backward', f'wrong backward direction: {xml_text}'
+
+    # Draw a synthetic 1-staff image with a normal bar, forward repeat, and backward repeat.
+    sp = 24
+    w, h = 1500, 320
+    img = np.full((h, w), 255, np.uint8)
+    rows = [100 + k * sp for k in range(5)]
+    x0, x1 = 100, 1400
+    for y in rows:
+        cv2.line(img, (x0, y), (x1, y), 0, 2)
+    cv2.line(img, (x0, rows[0]), (x0, rows[4]), 0, 2)
+    # Normal interior bar at x=420 (must not trigger a repeat).
+    cv2.line(img, (420, rows[0]), (420, rows[4]), 0, 3)
+    # Forward repeat at x=760: thick bar, white gap, thin bar, and two dots in spaces 2 and 3.
+    cv2.rectangle(img, (754, rows[0]), (764, rows[4]), 0, -1)
+    cv2.rectangle(img, (772, rows[0]), (774, rows[4]), 0, -1)
+    cv2.circle(img, (787, rows[1] + sp // 2), 4, 0, -1)
+    cv2.circle(img, (787, rows[2] + sp // 2), 4, 0, -1)
+    # Backward repeat at x=1120: two dots, thin bar, white gap, and thick bar.
+    cv2.circle(img, (1103, rows[1] + sp // 2), 4, 0, -1)
+    cv2.circle(img, (1103, rows[2] + sp // 2), 4, 0, -1)
+    cv2.rectangle(img, (1116, rows[0]), (1118, rows[4]), 0, -1)
+    cv2.rectangle(img, (1126, rows[0]), (1136, rows[4]), 0, -1)
+    cv2.line(img, (x1, rows[0]), (x1, rows[4]), 0, 2)
+
+    places = [{'lines': [np.array(rows, dtype=float)], 'x': [(float(x0), float(x1))], 'top': 40, 'bottom': 260}]
+    layers = read_layers(img, places)
+    found = read_repeats(layers, {0: [420.0, 764.0, 1126.0]})
+    assert found == {0: {2: {'forward': True, 'backward': True}}}, f'unexpected synthetic repeats: {found}'
+
+
+def test_musicxml_slurs_and_ties() -> None:
+    """Verifies MusicXML slur output, combined tie+slur notations, and slur detection without tie overwrite."""
+    from scorereader.layers import read_layers
+    from scorereader.ties import read_slurs
+
+    staff = _dummy_staff()
+    heads = [
+        _dummy_head(260, -2, tie_start=True),                        # G4 tied start
+        _dummy_head(360, -2, tie_stop=True, slur_start=True),        # G4 tied stop + slur start
+        _dummy_head(460, -1),                                        # A4 slur middle
+        _dummy_head(560, 0, slur_stop=True),                         # B4 slur stop
+    ]
+    built = build_staff(staff, heads, [], 'G', 0, 20.0)
+    notes = built[0]
+    assert notes[1]['tie_stop'] is True and notes[1]['slur_start'] is True, f'flags dropped: {notes[1]}'
+    assert notes[3]['slur_stop'] is True and notes[3]['tie_stop'] is False, f'slur_stop missing: {notes[3]}'
+
+    xml_text = musicxml([[{'notes': notes, 'clef': 'G', 'key': 0, 'time': (4, 4, None)}]], 'slur-test')
+    root = ET.fromstring(xml_text)
+    xml_notes = root.findall('.//measure/note')
+    assert len(xml_notes) == 4, f'expected 4 notes, got {len(xml_notes)}'
+    n1_notations = xml_notes[1].findall('notations')
+    assert len(n1_notations) == 1, 'combined tie and slur must share one <notations> element'
+    assert n1_notations[0].find("tied[@type='stop']") is not None, f'missing tied stop: {xml_text}'
+    assert n1_notations[0].find("slur[@type='start']") is not None, f'missing slur start: {xml_text}'
+    assert xml_notes[3].find("notations/slur[@type='stop']") is not None, f'missing slur stop: {xml_text}'
+
+    # Draw a synthetic 1-staff image with a 3-note cross-pitch slur and an adjacent same-pitch tie.
+    sp = 24
+    w, h = 1100, 320
+    img = np.full((h, w), 255, np.uint8)
+    rows = [110 + k * sp for k in range(5)]
+    x0, x1 = 80, 1020
+    for y in rows:
+        cv2.line(img, (x0, y), (x1, y), 0, 2)
+
+    def _draw_head_with_stem(cx: int, place: int) -> dict:
+        cy = int(round(rows[2] - place * sp / 2))
+        rx, ry = int(0.55 * sp), int(0.42 * sp)
+        cv2.ellipse(img, (cx, cy), (rx, ry), -15, 0, 360, 0, -1, cv2.LINE_AA)
+        sx = cx + rx - 1
+        cv2.line(img, (sx, cy), (sx, cy - int(3.0 * sp)), 0, 2)
+        return {
+            'staff': 0, 'cx': float(cx), 'cy': float(cy),
+            'x0': cx - rx, 'x1': cx + rx, 'y0': cy - ry, 'y1': cy + ry,
+            'place': float(place), 'hollow': False,
+            'stems': [{'direction': 'up', 'x': float(sx), 'end': float(cy - int(3.0 * sp))}],
+            'tails': {'up': 0}, 'dot': False, 'tie_start': False, 'tie_stop': False,
+        }
+
+    syn_heads = [
+        _draw_head_with_stem(240, -2),
+        _draw_head_with_stem(340, -1),
+        _draw_head_with_stem(440, 0),
+        _draw_head_with_stem(620, -2),
+        _draw_head_with_stem(730, -2),
+    ]
+    syn_heads[3]['tie_start'] = True
+    syn_heads[4]['tie_stop'] = True
+    # Draw a curved cross-pitch slur under heads 0..2.
+    slur_pts = np.array([
+        [int(240 + t * 200), int(syn_heads[0]['cy'] + (1.0 - t) * 18 + t * (-6) + 28 * 4 * t * (1.0 - t))]
+        for t in np.linspace(0.0, 1.0, 40)
+    ], dtype=np.int32)
+    cv2.polylines(img, [slur_pts], False, 0, 3, cv2.LINE_AA)
+    # Draw a level same-pitch tie bow under heads 3..4.
+    tie_pts = np.array([
+        [int(635 + t * 80), int(syn_heads[3]['cy'] + 16 + 10 * 4 * t * (1.0 - t))]
+        for t in np.linspace(0.0, 1.0, 25)
+    ], dtype=np.int32)
+    cv2.polylines(img, [tie_pts], False, 0, 2, cv2.LINE_AA)
+
+    places = [{'lines': [np.array(rows, dtype=float)], 'x': [(float(x0), float(x1))], 'top': 40, 'bottom': 280}]
+    layers = read_layers(img, places)
+    found_slurs = read_slurs(layers, layers['staves'][0], syn_heads, [])
+    assert len(found_slurs) == 1, f'expected 1 cross-pitch slur, got {len(found_slurs)}'
+    assert syn_heads[0].get('slur_start') is True and syn_heads[2].get('slur_stop') is True, 'slur endpoints wrong'
+    assert syn_heads[3]['tie_start'] is True and syn_heads[4]['tie_stop'] is True, 'tie flags were altered'
+    assert not syn_heads[3].get('slur_start') and not syn_heads[4].get('slur_stop'), 'tie misclassified as slur'
+
+
+def test_standalone_abc_export() -> None:
+    """Verifies standard ABC 2.1 headers, voice alignment, repeats, slurs, ties, triplets, chords, and lyrics."""
+    from scorereader.abc_export import to_abc
+
+    def _note(on: Fraction, ln: Fraction, voice: int, step: str, octv: int, midi: int,
+              alter: int = 0, **extra) -> dict:
+        ev = {
+            'onset': on, 'length': ln, 'voice': voice, 'step': step,
+            'alter': alter, 'octave': octv, 'midi': midi,
+        }
+        ev.update(extra)
+        return ev
+
+    # Staff 0 (G major, treble, 2 voices): chords, slurs, ties, triplets, repeats, and 2-verse lyrics.
+    p0_bar0 = {
+        'clef': 'G', 'key': 1, 'time': (4, 4, None), 'system': 0, 'repeat_forward': True,
+        'notes': [
+            _note(Fraction(0), Fraction(1), 1, 'G', 4, 67, slur_start=True,
+                  lyrics=[(1, 'Lord', 'single'), (2, 'Save', 'single')]),
+            _note(Fraction(0), Fraction(1), 1, 'B', 4, 71),
+            _note(Fraction(1), Fraction(1), 1, 'A', 4, 69, slur_stop=True),
+            _note(Fraction(2), Fraction(1), 1, 'B', 4, 71, tie_start=True,
+                  lyrics=[(1, 'mer', 'begin'), (2, 'thy', 'single')]),
+            _note(Fraction(3), Fraction(1), 1, 'B', 4, 71, tie_stop=True),
+            _note(Fraction(0), Fraction(2), 2, 'D', 4, 62),
+            {'onset': Fraction(2), 'length': Fraction(2), 'voice': 2, 'rest': True},
+        ],
+    }
+    p0_bar1 = {
+        'clef': 'G', 'key': 1, 'time': (4, 4, None), 'system': 0, 'repeat_backward': True,
+        'notes': [
+            _note(Fraction(0), Fraction(1, 3), 1, 'C', 5, 72, lyrics=[(1, 'cy', 'end'), (2, 'own', 'single')]),
+            _note(Fraction(1, 3), Fraction(1, 3), 1, 'B', 4, 71),
+            _note(Fraction(2, 3), Fraction(1, 3), 1, 'A', 4, 69),
+            _note(Fraction(1), Fraction(3), 1, 'G', 4, 67, lyrics=[(1, 'now', 'single'), (2, 'now', 'single')]),
+            _note(Fraction(0), Fraction(4), 2, 'D', 4, 62),
+        ],
+    }
+    # Staff 1 (Tenor G8vb, 1 voice) verifying clef=treble-8 and bar alignment.
+    p1_bar0 = {
+        'clef': 'G8vb', 'key': 1, 'time': (4, 4, None), 'system': 0, 'repeat_forward': True,
+        'notes': [
+            _note(Fraction(0), Fraction(2), 1, 'G', 3, 55),
+            _note(Fraction(2), Fraction(2), 1, 'D', 4, 62),
+        ],
+    }
+    p1_bar1 = {
+        'clef': 'G8vb', 'key': 1, 'time': (4, 4, None), 'system': 0, 'repeat_backward': True,
+        'notes': [
+            _note(Fraction(0), Fraction(4), 1, 'B', 3, 59),
+        ],
+    }
+
+    abc_text = to_abc([[p0_bar0, p0_bar1], [p1_bar0, p1_bar1]], title='Choral Test', names={0: 'SA', 1: 'Tenor'})
+    lines = abc_text.splitlines()
+    assert lines[0] == 'X:1' and lines[1] == 'T:Choral Test', f'bad ABC header: {lines[:4]}'
+    assert 'M:4/4' in lines and 'L:1/4' in lines and 'K:G' in lines, f'missing core ABC headers:\n{abc_text}'
+    assert '%%litchoir' not in abc_text, f'disallowed custom directive in ABC:\n{abc_text}'
+    assert not any(ln.rstrip().endswith('\\') for ln in lines), f'disallowed backslash continuation:\n{abc_text}'
+    assert any(ln.startswith('%%score ') for ln in lines), f'missing %%score:\n{abc_text}'
+    assert any('clef=treble ' in ln or ln.endswith('clef=treble') for ln in lines), f'missing treble clef:\n{abc_text}'
+    assert any('clef=treble-8' in ln for ln in lines), f'missing treble-8 clef:\n{abc_text}'
+    assert '|:' in abc_text and ':|' in abc_text, f'missing repeat barlines:\n{abc_text}'
+    assert '(3' in abc_text, f'missing triplet marker:\n{abc_text}'
+    assert '[' in abc_text and ']' in abc_text, f'missing chord brackets:\n{abc_text}'
+    assert 'z2' in abc_text, f'missing half rest z2:\n{abc_text}'
+    assert '(' in abc_text and ')' in abc_text and '-' in abc_text, f'missing slur or tie:\n{abc_text}'
+
+    # Verify matching music line and bar counts across all [V:...] voice blocks plus multi-verse w: lines.
+    blocks: dict[str, list[str]] = {}
+    cur_v = None
+    w_lines: list[str] = []
+    for ln in lines:
+        if ln.startswith('[V:') and ln.endswith(']'):
+            cur_v = ln
+            blocks[cur_v] = []
+        elif ln.startswith('w: '):
+            w_lines.append(ln)
+        elif cur_v is not None and ln.strip():
+            blocks[cur_v].append(ln)
+    assert len(blocks) == 3, f'expected 3 voice blocks (P1V1, P1V2, P2), got {list(blocks)}'
+    line_counts = {len(v) for v in blocks.values()}
+    assert line_counts == {1}, f'voice blocks have mismatched line counts: {blocks}'
+    assert len(w_lines) == 2, f'expected 2 verse w: lines, got {w_lines}'
+    assert 'Lord _' in w_lines[0] and 'mer-' in w_lines[0], f'bad verse 1 melisma/hyphen: {w_lines[0]}'
+    assert 'Save _' in w_lines[1], f'bad verse 2 melisma: {w_lines[1]}'
+
+
+def test_melisma_aware_multi_verse_lyrics() -> None:
+    """Verifies stacked multi-verse lyrics, margin verse numbers, heading rejection, and slur melisma skipping."""
+    from scorereader.lyrics import set_under
+
+    staves = [_dummy_staff()]
+    bands = [
+        {'top': 210, 'bottom': 230, 'x0': 100, 'x1': 1500},
+        {'top': 240, 'bottom': 260, 'x0': 100, 'x1': 1500},
+        {'top': 340, 'bottom': 360, 'x0': 100, 'x1': 1500},  # detached heading beyond VERSE_GAP
+    ]
+    # Five notes: notes 0..2 form a 3-note melisma slur, followed by notes 3 and 4.
+    base_notes = [
+        {'staff': 0, 'x': 300.0, 'voice': 1, 'midi': 67, 'onset': Fraction(0), 'length': Fraction(1),
+         'step': 'G', 'alter': 0, 'octave': 4, 'slur_start': True},
+        {'staff': 0, 'x': 380.0, 'voice': 1, 'midi': 69, 'onset': Fraction(1), 'length': Fraction(1),
+         'step': 'A', 'alter': 0, 'octave': 4},
+        {'staff': 0, 'x': 460.0, 'voice': 1, 'midi': 71, 'onset': Fraction(2), 'length': Fraction(1),
+         'step': 'B', 'alter': 0, 'octave': 4, 'slur_stop': True},
+        {'staff': 0, 'x': 560.0, 'voice': 1, 'midi': 69, 'onset': Fraction(3), 'length': Fraction(1),
+         'step': 'A', 'alter': 0, 'octave': 4},
+        {'staff': 0, 'x': 660.0, 'voice': 1, 'midi': 67, 'onset': Fraction(4), 'length': Fraction(1),
+         'step': 'G', 'alter': 0, 'octave': 4},
+    ]
+    notes = [dict(n) for n in base_notes]
+    part_notes = [dict(n) for n in base_notes]
+    result = {'layers': {'staves': staves, 'words': bands, 'space': 20.0}, 'notes': notes, 'part_notes': part_notes}
+    syllables = [
+        {'band': (0, 0), 'x0': 290.0, 'x1': 315.0, 'text': 'Lord', 'join': False},
+        {'band': (0, 0), 'x0': 545.0, 'x1': 575.0, 'text': 'have', 'join': False},
+        {'band': (0, 0), 'x0': 645.0, 'x1': 675.0, 'text': 'now', 'join': False},
+        {'band': (0, 1), 'x0': 250.0, 'x1': 268.0, 'text': '2.', 'join': False},
+        {'band': (0, 1), 'x0': 290.0, 'x1': 318.0, 'text': 'Save', 'join': False},
+        {'band': (0, 1), 'x0': 550.0, 'x1': 572.0, 'text': 'us', 'join': False},
+        {'band': (0, 1), 'x0': 645.0, 'x1': 675.0, 'text': 'now', 'join': False},
+        {'band': (0, 2), 'x0': 290.0, 'x1': 340.0, 'text': 'Tone', 'join': False},
+    ]
+    set_under(result, syllables, 0)
+    assert notes[0].get('lyrics') == [(1, 'Lord', 'single'), (2, '2. Save', 'single')], f'bad note 0 lyrics: {notes[0]}'
+    assert notes[1].get('lyrics') is None and notes[2].get('lyrics') is None, (
+        f'melisma continuation notes stole syllables: {notes[1:3]}')
+    assert notes[3].get('lyrics') == [(1, 'have', 'single'), (2, 'us', 'single')], f'bad note 3 lyrics: {notes[3]}'
+    assert notes[4].get('lyrics') == [(1, 'now', 'single'), (2, 'now', 'single')], f'bad note 4 lyrics: {notes[4]}'
+    assert all(all(v != 3 for v, _, _ in (n.get('lyrics') or [])) for n in notes), 'detached heading attached as verse 3'
+    xml_text = musicxml([[{'notes': part_notes, 'clef': 'G', 'key': 0}]], 'melisma-verses')
+    assert '<lyric number="1">' in xml_text and '<lyric number="2">' in xml_text
+    assert '<lyric number="3">' not in xml_text
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_musicxml_chord_cursor_unequal_lengths,
@@ -290,6 +563,10 @@ TESTS = [
     test_multi_dpi_synthetic_staves_and_notes,
     test_end_to_end_synthetic_meter_and_rests,
     test_local_neural_models_and_grammar,
+    test_musicxml_repeat_barlines,
+    test_musicxml_slurs_and_ties,
+    test_standalone_abc_export,
+    test_melisma_aware_multi_verse_lyrics,
 ]
 
 
