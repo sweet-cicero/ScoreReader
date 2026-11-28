@@ -892,6 +892,38 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # It is a part of its own after the melody; its notes are in no list of notes, so no syllable is set under them.
     drone, holding = [], {}
     places = voice_places(staves, plans) if REST_VOICE else {}
+    staff_holds: dict[int, list[dict]] = {}
+    if holds:
+        staff_head_xs: dict[int, list[dict]] = {idx: [] for idx in range(len(staves))}
+        for h in heads:
+            staff_head_xs.setdefault(h['staff'], []).append(h)
+        for hold in holds:
+            hx = float(hold['x'])
+            dome = bool(hold.get('dome', True))
+            best: tuple[float, int] | None = None
+            for st_idx, st in enumerate(staves):
+                if not (st['x0'] - 2.0 * space <= hx <= st['x1'] + 2.0 * space):
+                    continue
+                r0, r4 = float(st['rows'][0]), float(st['rows'][4])
+                if dome:
+                    if not (r0 - 8.0 * space <= hold['bottom'] <= r4 + 1.5 * space):
+                        continue
+                    v_gap = max(0.0, r0 - float(hold['bottom'])) + (0.1 * (float(hold['bottom']) - r0) if hold['bottom'] > r0 else 0.0)
+                else:
+                    if not (r0 - 1.5 * space <= hold['top'] <= r4 + 8.0 * space):
+                        continue
+                    v_gap = max(0.0, float(hold['top']) - r4) + (0.1 * (r4 - float(hold['top'])) if hold['top'] < r4 else 0.0)
+                has_head = any(
+                    abs(float(h['cx']) - hx) <= 1.2 * space
+                    and (h['cy'] > hold['top'] - 0.5 * space if dome else h['cy'] < hold['bottom'] + 0.5 * space)
+                    for h in staff_head_xs.get(st_idx, [])
+                )
+                if not has_head:
+                    continue
+                if best is None or v_gap < best[0]:
+                    best = (v_gap, st_idx)
+            if best is not None:
+                staff_holds.setdefault(best[1], []).append(hold)
     for index, staff in enumerate(staves):
         staff_rests = [r for r in all_rests if r['staff'] == index]
         # Exclude blocks trapped between stems (ties printed into staff lines).
@@ -914,6 +946,34 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                               'clef': clefs[index], 'key': keys[index]})
         quiet = voice_rests(staff, built, plan_with_rests, bars[index], leftover_rests, space,
                             places.get(staff['number'])) if REST_VOICE else {}
+        if staff_holds.get(index):
+            built_notes = [n for bar in built for n in bar if not n.get('rest')]
+            for hold in staff_holds[index]:
+                hx = float(hold['x'])
+                dome = bool(hold.get('dome', True))
+                cands = [
+                    n for n in built_notes
+                    if abs(float(n['x']) - hx) <= 1.2 * space
+                    and (n['head']['cy'] > hold['top'] - 0.5 * space if dome else n['head']['cy'] < hold['bottom'] + 0.5 * space)
+                ]
+                if not cands:
+                    continue
+                target_x = min(cands, key=lambda n: abs(float(n['x']) - hx))['x']
+                col_notes = [n for n in cands if abs(float(n['x']) - target_x) <= 0.6 * space]
+                col_voices = {int(n['voice']) for n in col_notes}
+                has_opposite = any(
+                    other is not hold and bool(other.get('dome', True)) != dome
+                    and abs(float(other['x']) - hx) <= 1.2 * space
+                    for other in staff_holds[index]
+                )
+                if len(col_voices) > 1 and has_opposite:
+                    want_voice = 1 if dome else 2
+                    for n in col_notes:
+                        if int(n['voice']) == want_voice:
+                            n['fermata'] = True
+                else:
+                    for n in col_notes:
+                        n['fermata'] = True
         first = len(parts[staff['number']])
         staff_edges = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - space]
         change_bars = {sum(1 for x in staff_edges if x < cx): m for cx, m in meter_changes.get(index, [])}

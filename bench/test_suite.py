@@ -501,8 +501,105 @@ def test_standalone_abc_export() -> None:
     line_counts = {len(v) for v in blocks.values()}
     assert line_counts == {1}, f'voice blocks have mismatched line counts: {blocks}'
     assert len(w_lines) == 2, f'expected 2 verse w: lines, got {w_lines}'
-    assert 'Lord _' in w_lines[0] and 'mer-' in w_lines[0], f'bad verse 1 melisma/hyphen: {w_lines[0]}'
-    assert 'Save _' in w_lines[1], f'bad verse 2 melisma: {w_lines[1]}'
+    assert 'Lord _ mer- *' in w_lines[0] and 'cy * * now' in w_lines[0], f'bad verse 1 melisma/hyphen: {w_lines[0]}'
+    assert 'Save _ thy _' in w_lines[1] and 'own * * now' in w_lines[1], f'bad verse 2 melisma: {w_lines[1]}'
+    assert '(3c/2B/2A/2' in abc_text, f'expected 3-note triplet (3c/2B/2A/2 in:\n{abc_text}'
+    assert ':| |:' not in abc_text and '(3:2:1' not in abc_text, f'legacy ABC bug present in:\n{abc_text}'
+
+
+def test_abc_export_edge_cases() -> None:
+    """Verifies ABC 2.1 edge cases (all-rest w:, (3:2:2, ::, padding, overlaps, fermata, grace acc, slur close, %)."""
+    from bench.test_abc_roundtrip import NEGATIVE_ABC_SAMPLES, assert_roundtrip, build_synthetic_fixtures, parse_abc
+    from scorereader.abc_export import _split_rest_durations, to_abc
+
+    assert _split_rest_durations(Fraction(14, 3)) == [Fraction(4), Fraction(2, 3)]
+    assert _split_rest_durations(Fraction(16, 3)) == [Fraction(4), Fraction(4, 3)]
+
+    for name, parts, title, names, substrings in build_synthetic_fixtures():
+        abc_text = to_abc(parts, title=title, names=names)
+        for sub in substrings:
+            assert sub in abc_text, f'{name}: missing {sub!r} in:\n{abc_text}'
+        parsed = parse_abc(abc_text)
+        assert_roundtrip(parts, parsed, title=title)
+
+    # Also test same-onset rest-vs-note overlap, rest fermata forwarding, and dangling tie_start before rest.
+    overlap_parts = [[
+        {
+            'clef': 'G', 'key': 0, 'time': (4, 4, None), 'system': 0,
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'rest': True},
+                {'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'step': 'C', 'alter': -1, 'octave': 4, 'midi': 59, 'tie_start': True},
+                {'onset': Fraction(2), 'length': Fraction(2), 'voice': 1, 'rest': True, 'fermata': True},
+            ],
+        },
+        {
+            'clef': 'G', 'key': 0, 'time': (4, 4, None), 'system': 0,
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 4, 'midi': 60},
+            ],
+        },
+    ]]
+    ov_abc = to_abc(overlap_parts, title='Same Onset Rest Note')
+    assert '!fermata!z2' in ov_abc and '_C2- !fermata!z2 | C4 |]' in ov_abc, f'bad overlap/fermata/tie-rest:\n{ov_abc}'
+    ov_parsed = parse_abc(ov_abc)
+    assert_roundtrip(overlap_parts, ov_parsed, title='Same Onset Rest Note')
+    assert len(ov_parsed['voices']['P1']['bars'][0]['pitched_events']) == 1, f'note dropped at onset 0:\n{ov_abc}'
+    assert ov_parsed['voices']['P1']['bars'][0]['events'][1]['fermata'] is True, f'rest fermata lost:\n{ov_abc}'
+    assert ov_parsed['voices']['P1']['bars'][1]['pitched_events'][0]['notes'][0]['alter'] == 0, (
+        f'dangling tie_start leaked alter across rest:\n{ov_abc}'
+    )
+
+    # Negative checks: strict parser rejects all invalid ABC 2.1 constructs.
+    for neg_name, bad in NEGATIVE_ABC_SAMPLES:
+        try:
+            parse_abc(bad)
+        except AssertionError:
+            continue
+        raise AssertionError(f'parse_abc failed to reject invalid ABC ({neg_name}):\n{bad}')
+
+    # Cross-voice [M:...] mismatch must fail even with strict_meter=False.
+    try:
+        parse_abc(
+            'X:1\nT:Bad\nM:4/4\nL:1/4\n%%score P1 P2\nV:P1 clef=treble\nV:P2 clef=bass\nK:C\n'
+            '[V:P1]\nG4 | [M:3/4] A3 |]\n[V:P2]\nC,4 | D,3 |]\n',
+            strict_meter=False,
+        )
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('parse_abc(..., strict_meter=False) failed to reject cross-voice [M:...] mismatch')
+
+
+def test_fermata_note_tagging() -> None:
+    """Verifies read_page() tags notes under fermata holds with fermata=True and exports !fermata! in ABC."""
+    from scorereader.abc_export import to_abc
+
+    sp = 24
+    img = np.full((340, 900), 255, np.uint8)
+    rows = [120 + k * sp for k in range(5)]
+    x0, x1 = 80, 820
+    for y in rows:
+        cv2.line(img, (x0, y), (x1, y), 0, 2)
+    cv2.line(img, (x0, rows[0]), (x0, rows[4]), 0, 2)
+    cv2.line(img, (x1, rows[0]), (x1, rows[4]), 0, 2)
+    nx, ny = 300, rows[2]
+    cv2.ellipse(img, (nx, ny), (int(0.68 * sp), int(0.45 * sp)), -15, 0, 360, 0, -1, cv2.LINE_AA)
+    cv2.ellipse(img, (nx, ny), (int(0.42 * sp), int(0.22 * sp)), -15, 0, 360, 255, -1, cv2.LINE_AA)
+    arc_w, arc_h = int(1.2 * sp), int(1.1 * sp)
+    arc_cy = rows[0] - int(0.5 * sp)
+    cv2.ellipse(img, (nx, arc_cy), (arc_w, arc_h), 0, 180, 360, 0, 4, cv2.LINE_AA)
+    cv2.circle(img, (nx, arc_cy - int(0.35 * sp)), int(0.2 * sp), 0, -1, cv2.LINE_AA)
+
+    staves = find_staves(img)
+    assert len(staves) == 1, f'expected 1 staff, got {len(staves)}'
+    systems = find_systems(img, staves)
+    page, places = clean_page(img, staves, systems)
+    res = read_page(page, places, title='Fermata Check')
+    assert res['fermatas'], f'expected detected fermata hold, got {res["fermatas"]}'
+    assert any(n.get('fermata') for n in res['notes']), f'note missing fermata=True: {res["notes"]}'
+    assert any(n.get('fermata') for bar in res['parts'][0] for n in bar['notes']), 'part note missing fermata=True'
+    abc_text = to_abc(res['parts'], title='Fermata Check', names=res['names'])
+    assert '!fermata!' in abc_text, f'to_abc() missing !fermata!:\n{abc_text}'
 
 
 def test_melisma_aware_multi_verse_lyrics() -> None:
@@ -566,6 +663,8 @@ TESTS = [
     test_musicxml_repeat_barlines,
     test_musicxml_slurs_and_ties,
     test_standalone_abc_export,
+    test_abc_export_edge_cases,
+    test_fermata_note_tagging,
     test_melisma_aware_multi_verse_lyrics,
 ]
 

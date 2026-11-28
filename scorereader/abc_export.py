@@ -87,7 +87,59 @@ def _is_triplet_len(length: Fraction) -> bool:
         return False
     drawn = val * Fraction(3, 2)
     den = drawn.denominator
-    return (den & (den - 1)) == 0 and drawn.numerator in (1, 2, 3, 4, 6, 7, 8)
+    return (den & (den - 1)) == 0 and drawn <= Fraction(4) and drawn.numerator in (1, 2, 3, 4, 6, 7, 8)
+
+
+_STD_REST_DURS: tuple[Fraction, ...] = (
+    Fraction(4), Fraction(3), Fraction(2), Fraction(3, 2), Fraction(1),
+    Fraction(3, 4), Fraction(1, 2), Fraction(3, 8), Fraction(1, 4),
+    Fraction(1, 8), Fraction(1, 16),
+)
+
+
+def _is_valid_abc_dur(length: Fraction) -> bool:
+    """Returns True when length can be rendered as a single valid ABC 2.1 note/rest token."""
+    val = _frac(length)
+    if val <= 0:
+        return False
+    if _is_triplet_len(val):
+        return True
+    den = val.denominator
+    return (den & (den - 1)) == 0 and val <= Fraction(4) and val.numerator in (1, 2, 3, 4, 6, 7, 8)
+
+
+def _split_rest_durations(length: Fraction) -> list[Fraction]:
+    """Decomposes any positive rest duration into valid standard and/or triplet ABC rest chunks."""
+    rem = _frac(length)
+    if rem <= 0:
+        return []
+    if _is_triplet_len(rem) or (rem in _STD_REST_DURS):
+        return [rem]
+    out: list[Fraction] = []
+    if rem > Fraction(4):
+        while rem > Fraction(4):
+            out.append(Fraction(4))
+            rem -= Fraction(4)
+        out.extend(_split_rest_durations(rem))
+        return out
+    if rem.denominator % 3 == 0:
+        d3 = rem.denominator // 3
+        if (d3 & (d3 - 1)) == 0:
+            q, r = divmod(rem.numerator, 3)
+            main_part = Fraction(q, d3)
+            trip_part = Fraction(r, rem.denominator)
+            if main_part > 0:
+                out.extend(_split_rest_durations(main_part))
+            if trip_part > 0:
+                out.extend(_split_rest_durations(trip_part))
+            return out
+    for unit in _STD_REST_DURS:
+        while rem >= unit:
+            out.append(unit)
+            rem -= unit
+    if rem > 0:
+        out.append(rem)
+    return out
 
 
 def _abc_pitch(step: str, octave: int) -> str:
@@ -107,6 +159,7 @@ def _escape_lyric(text: str) -> str:
     clean = clean.replace('*', '\\*')
     clean = clean.replace('-', '\\-')
     clean = clean.replace('|', '\\|')
+    clean = clean.replace('%', '\\%')
     return clean.replace(' ', '~')
 
 
@@ -145,6 +198,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'onset': onset,
                 'length': _frac(item['length']),
                 'rest': True,
+                'fermata': bool(item.get('fermata')),
                 'notes': [],
                 'graces': [],
             })
@@ -250,11 +304,12 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
 
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                       state: dict, verse_nums: list[int],
-                      verse_state: dict[int, dict]) -> tuple[str, dict[int, list[str]]]:
+                      verse_state: dict[int, dict],
+                      synced_time: tuple | None = None) -> tuple[str, dict[int, list[str]]]:
     """Renders one bar of one voice and returns (abc_music, {verse: [lyric_tokens]})."""
     bar_key = int(bar.get('key', state['key']))
     bar_clef = str(bar.get('clef', state['clef']))
-    bar_time = bar.get('time')
+    bar_time = synced_time if synced_time is not None else bar.get('time')
     prefix_fields: list[str] = []
     if bar_key != state['key']:
         prefix_fields.append(f'[K:{_key_str(bar_key)}]')
@@ -270,82 +325,150 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     key_map = key_alters(bar_key)
     bar_alters: dict[tuple[str, int], int] = {}
     tied_in: dict[tuple[str, int], int] = dict(state['tied_alters'])
-    next_tied: dict[tuple[str, int], int] = {}
 
-    # Fill leading or internal gaps with explicit rests so timelines stay exact.
-    timeline: list[dict] = []
-    pos = Fraction(0)
-    for ev in events:
-        if ev['onset'] > pos:
+    def _append_rest_span(start: Fraction, span: Fraction) -> None:
+        cur = start
+        pieces = _split_rest_durations(span)
+        if len(pieces) == 2 and _is_triplet_len(pieces[1]) and timeline and _is_triplet_len(timeline[-1]['length']):
+            pieces = [pieces[1], pieces[0]]
+        for piece in pieces:
             timeline.append({
-                'onset': pos,
-                'length': ev['onset'] - pos,
+                'onset': cur,
+                'length': piece,
                 'rest': True,
                 'notes': [],
                 'graces': [],
             })
-        timeline.append(ev)
-        pos = max(pos, ev['onset'] + ev['length'])
-    if not timeline:
-        timeline.append({
-            'onset': Fraction(0),
-            'length': fallback_dur if fallback_dur > 0 else Fraction(4),
-            'rest': True,
-            'notes': [],
-            'graces': [],
-        })
+            cur += piece
+
+    # Fill leading/internal gaps, resolve same-voice overlaps, and pad trailing incomplete bars.
+    timeline: list[dict] = []
+    pos = Fraction(0)
+    for ev in events:
+        ev_copy = dict(ev)
+        ev_on = ev_copy['onset']
+        ev_len = ev_copy['length']
+        if ev_len <= 0:
+            continue
+        if ev_on > pos:
+            _append_rest_span(pos, ev_on - pos)
+            pos = ev_on
+        elif ev_on < pos:
+            if ev_copy['rest']:
+                rem = ev_on + ev_len - pos
+                if rem > 0:
+                    _append_rest_span(pos, rem)
+                    pos += rem
+                continue
+            while timeline and timeline[-1]['rest'] and timeline[-1]['onset'] >= ev_on:
+                timeline.pop()
+            pos = timeline[-1]['onset'] + timeline[-1]['length'] if timeline else Fraction(0)
+            if ev_on > pos:
+                _append_rest_span(pos, ev_on - pos)
+                pos = ev_on
+            if ev_on < pos:
+                prev = timeline[-1] if timeline else None
+                if prev is not None and ev_on > prev['onset']:
+                    cut = ev_on - prev['onset']
+                    if prev['rest']:
+                        timeline.pop()
+                        _append_rest_span(prev['onset'], cut)
+                        pos = ev_on
+                    elif _is_valid_abc_dur(cut):
+                        prev['length'] = cut
+                        pos = ev_on
+                    else:
+                        rem = ev_on + ev_len - pos
+                        if rem > 0 and _is_valid_abc_dur(rem):
+                            ev_copy['onset'] = pos
+                            ev_copy['length'] = rem
+                        else:
+                            continue
+                else:
+                    rem = ev_on + ev_len - pos
+                    if rem > 0 and _is_valid_abc_dur(rem):
+                        ev_copy['onset'] = pos
+                        ev_copy['length'] = rem
+                    else:
+                        continue
+        if ev_copy['rest'] and not _is_valid_abc_dur(ev_copy['length']):
+            _append_rest_span(ev_copy['onset'], ev_copy['length'])
+            pos = ev_copy['onset'] + ev_copy['length']
+        else:
+            timeline.append(ev_copy)
+            pos = ev_copy['onset'] + ev_copy['length']
+
+    target_dur = fallback_dur if fallback_dur > 0 else Fraction(4)
+    if pos < target_dur:
+        _append_rest_span(pos, target_dur - pos)
+        pos = target_dur
 
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
     idx = 0
     while idx < len(timeline):
-        # Detect consecutive triplet runs and emit (3 with drawn lengths.
+        # Detect consecutive triplet runs and emit (3, (3:2:2, or (3:2:1 with drawn lengths.
         if _is_triplet_len(timeline[idx]['length']):
-            run_end = idx
+            run_end = idx + 1
+            run_sum = timeline[idx]['length']
             while run_end < len(timeline) and _is_triplet_len(timeline[run_end]['length']) and run_end - idx < 3:
+                if run_end - idx == 2 and run_sum.denominator % 3 != 0:
+                    break
+                run_sum += timeline[run_end]['length']
                 run_end += 1
             run = timeline[idx:run_end]
             if len(run) == 3:
                 tuplet_prefix = '(3'
-                drawn_override = True
-            elif len(run) == 2 and (run[0]['length'] + run[1]['length']).denominator % 3 != 0:
+            elif len(run) == 2:
                 tuplet_prefix = '(3:2:2'
-                drawn_override = True
             else:
                 tuplet_prefix = '(3:2:1'
-                drawn_override = True
             group_parts: list[str] = []
             for pos_in_run, ev in enumerate(run):
-                ev_len = ev['length'] * Fraction(3, 2) if drawn_override else ev['length']
-                part = _render_single_event(ev, ev_len, bar_alters, key_map, tied_in, next_tied, state, verse_nums, verse_state, bar_lyrics)
+                ev_len = ev['length'] * Fraction(3, 2)
+                part = _render_single_event(ev, ev_len, bar_alters, key_map, tied_in, state, verse_nums, verse_state, bar_lyrics)
                 if pos_in_run == 0:
-                    part = tuplet_prefix + part
+                    ins = 0
+                    while ins < len(part) and part[ins] == '(':
+                        ins += 1
+                    if ins < len(part) and part[ins] == '{':
+                        end_g = part.find('}', ins + 1)
+                        if end_g != -1:
+                            ins = end_g + 1
+                    part = part[:ins] + tuplet_prefix + part[ins:]
                 group_parts.append(part)
             tokens.append(''.join(group_parts))
             idx = run_end
             continue
 
         ev = timeline[idx]
-        part = _render_single_event(ev, ev['length'], bar_alters, key_map, tied_in, next_tied, state, verse_nums, verse_state, bar_lyrics)
+        part = _render_single_event(ev, ev['length'], bar_alters, key_map, tied_in, state, verse_nums, verse_state, bar_lyrics)
         tokens.append(part)
         idx += 1
 
-    state['tied_alters'] = next_tied
+    state['tied_alters'] = tied_in
     return ' '.join(tokens), bar_lyrics
 
 
 def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[str, int], int],
                          key_map: dict[int, int], tied_in: dict[tuple[str, int], int],
-                         next_tied: dict[tuple[str, int], int], state: dict,
+                         state: dict,
                          verse_nums: list[int], verse_state: dict[int, dict],
                          bar_lyrics: dict[int, list[str]]) -> str:
     """Renders a single rest, note, or chord and appends aligned lyric tokens."""
     if ev['rest']:
-        return f'z{_abc_duration(draw_len)}'
+        tied_in.clear()
+        ferm = '!fermata!' if ev.get('fermata') else ''
+        return f'{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
     slur_start = any(n.get('slur_start') for n in notes)
     slur_stop = any(n.get('slur_stop') for n in notes)
+    has_fermata = any(n.get('fermata') for n in notes)
+    is_tied_cont = all(
+        n.get('tie_stop') and (str(n['step']).strip().upper(), int(n['octave'])) in tied_in
+        for n in notes
+    )
 
     grace_str = ''
     if ev['graces']:
@@ -356,15 +479,23 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
             g_alt = int(g.get('alter', 0))
             g_idx = STEPS.index(g_step) if g_step in STEPS else 0
             g_cur = bar_alters.get((g_step, g_oct), key_map.get(g_idx, 0))
-            g_acc = ALTER_PREFIX.get(max(-2, min(2, g_alt)), '') if g_alt != g_cur else ''
+            if g_alt != g_cur:
+                g_acc = ALTER_PREFIX.get(max(-2, min(2, g_alt)), '')
+                bar_alters[(g_step, g_oct)] = g_alt
+            else:
+                g_acc = ''
             g_tokens.append(f'{g_acc}{_abc_pitch(g_step, g_oct)}')
         grace_str = '{/' + ''.join(g_tokens) + '}'
 
+    had_open_slur = state['slur_depth'] > 0
     open_paren = ''
     if slur_start:
         open_paren = '('
         state['slur_depth'] += 1
 
+    fermata_str = '!fermata!' if has_fermata else ''
+
+    next_tied: dict[tuple[str, int], int] = {}
     if len(notes) == 1:
         n = notes[0]
         body = _format_note_token(n, bar_alters, key_map, tied_in, dur_override=draw_len, include_tie=False)
@@ -372,8 +503,6 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
         pkey = (str(n['step']).strip().upper(), int(n['octave']))
         if n.get('tie_start'):
             next_tied[pkey] = int(n.get('alter', 0))
-        else:
-            next_tied.pop(pkey, None)
     else:
         all_tied = all(n.get('tie_start') for n in notes)
         inner = []
@@ -385,20 +514,22 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
             pkey = (str(n['step']).strip().upper(), int(n['octave']))
             if n.get('tie_start'):
                 next_tied[pkey] = int(n.get('alter', 0))
-            else:
-                next_tied.pop(pkey, None)
         body = '[' + ''.join(inner) + ']' + _abc_duration(draw_len)
         tie_suffix = '-' if all_tied else ''
+    tied_in.clear()
+    tied_in.update(next_tied)
 
     close_paren = ''
-    if slur_stop and state['slur_depth'] > 0:
+    closed_slur = False
+    if slur_stop and had_open_slur:
         close_paren = ')'
         state['slur_depth'] -= 1
+        closed_slur = True
 
     # Align one lyric slot per sung note or chord across every active verse.
     if verse_nums:
         ev_lyr = _event_lyrics(ev)
-        is_tied_cont = all(n.get('tie_stop') for n in notes)
+        in_slur = state['slur_depth'] > 0 or closed_slur
         for vnum in verse_nums:
             vinfo = verse_state[vnum]
             if vnum in ev_lyr:
@@ -408,12 +539,18 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                     tok += '-'
                 bar_lyrics[vnum].append(tok)
                 vinfo['started'] = True
-            elif is_tied_cont or state['slur_depth'] > 0 or slur_stop or vinfo['started']:
-                bar_lyrics[vnum].append('_' if vinfo['started'] else '*')
+                vinfo['hyphen'] = syll in ('begin', 'middle')
+            elif vinfo['started'] and (is_tied_cont or in_slur):
+                if is_tied_cont and vinfo.get('hyphen') and not in_slur:
+                    bar_lyrics[vnum].append('*')
+                else:
+                    bar_lyrics[vnum].append('_')
+                    vinfo['hyphen'] = False
             else:
                 bar_lyrics[vnum].append('*')
+                vinfo['hyphen'] = False
 
-    return f'{open_paren}{grace_str}{body}{close_paren}{tie_suffix}'
+    return f'{open_paren}{grace_str}{fermata_str}{body}{close_paren}{tie_suffix}'
 
 
 def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
@@ -421,7 +558,7 @@ def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
     back = bool(bar.get('repeat_backward'))
     fwd_next = bool(next_bar.get('repeat_forward')) if next_bar is not None else False
     if back and fwd_next:
-        return ':| |:'
+        return '::'
     if back:
         return ':|'
     if is_last:
@@ -429,6 +566,73 @@ def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
     if fwd_next:
         return '|:'
     return '|'
+
+
+def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
+    """Inserts close_str after the last pitched note/chord (before any '-' tie or trailing rests)."""
+    i = 0
+    n = len(text)
+    insert_at: int | None = None
+    while i < n:
+        ch = text[i]
+        if ch == '{':
+            end = text.find('}', i + 1)
+            i = n if end == -1 else end + 1
+            continue
+        if ch == '!':
+            end = text.find('!', i + 1)
+            i = n if end == -1 else end + 1
+            continue
+        if ch == '[':
+            if i + 2 < n and text[i + 2] == ':' and text[i + 1] in 'KMVP':
+                end = text.find(']', i + 1)
+                i = n if end == -1 else end + 1
+                continue
+            end = text.find(']', i + 1)
+            if end == -1:
+                i += 1
+                continue
+            i = end + 1
+            while i < n and text[i] in '0123456789/':
+                i += 1
+            while i < n and text[i] == ')':
+                i += 1
+            insert_at = i
+            if i < n and text[i] == '-':
+                i += 1
+            continue
+        if ch == '(' and i + 1 < n and text[i + 1].isdigit():
+            i += 2
+            while i < n and text[i] in '0123456789:':
+                i += 1
+            continue
+        if ch in 'zZxX':
+            i += 1
+            while i < n and text[i] in '0123456789/':
+                i += 1
+            continue
+        acc_start = i
+        if ch in '^_=':
+            if i + 1 < n and text[i + 1] == ch and ch in '^_':
+                i += 2
+            else:
+                i += 1
+        if i < n and text[i] in 'ABCDEFGabcdefg':
+            i += 1
+            while i < n and text[i] in "',":
+                i += 1
+            while i < n and text[i] in '0123456789/':
+                i += 1
+            while i < n and text[i] == ')':
+                i += 1
+            insert_at = i
+            if i < n and text[i] == '-':
+                i += 1
+            continue
+        i = acc_start + 1
+    if insert_at is None:
+        return None
+    return text[:insert_at] + close_str + text[insert_at:]
 
 
 def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | None = None) -> str:
@@ -442,7 +646,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
     Returns:
       Valid standalone ABC 2.1 text ending with a newline.
     """
-    clean_title = re.sub(r'\s+', ' ', title.strip()) if title else 'Untitled'
+    clean_title = re.sub(r'\s+', ' ', title.strip()).replace('%', '\\%') if title and title.strip() else 'Untitled'
     non_empty_parts = [bars if bars else [{'notes': [], 'clef': 'G', 'key': 0}] for bars in parts]
     if not non_empty_parts:
         return '\n'.join(['X:1', f'T:{clean_title}', 'M:none', 'L:1/4', 'K:C']) + '\n'
@@ -458,11 +662,23 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
         ]
         padded.append(pad_bars)
 
-    # Determine initial meter and key from the first bar that sets them.
-    init_time = next(
-        (bar['time'] for bars in padded for bar in bars if bar.get('time') is not None),
-        None,
-    )
+    # Determine initial meter and key from the first bar that sets them across any part.
+    init_time = None
+    for b_idx in range(total_bars):
+        cands0 = [part[b_idx]['time'] for part in padded if part[b_idx].get('time') is not None]
+        if cands0:
+            ends0 = [
+                _frac(item.get('onset', 0)) + _frac(item.get('length', 0))
+                for part in padded
+                for item in list(part[b_idx].get('notes', [])) + list(part[b_idx].get('rests', []))
+                if _frac(item.get('length', 0)) > 0
+            ]
+            if ends0:
+                ref0 = max(ends0)
+                init_time = next((t for t in cands0 if _meter_beats(t) == ref0), cands0[0])
+            else:
+                init_time = cands0[0]
+            break
     init_key = int(padded[0][0].get('key', 0)) if padded and padded[0] else 0
 
     # Discover active voices per staff part and build voice metadata.
@@ -476,7 +692,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
         })
         if not used_voices:
             used_voices = [1]
-        part_name = (names or {}).get(p_idx, f'Staff {p_idx + 1}').replace('"', "'")
+        part_name = (names or {}).get(p_idx, f'Staff {p_idx + 1}').replace('"', "'").replace('%', '\\%')
         init_clef = str(bars[0].get('clef', 'G'))
         if len(used_voices) == 1:
             vid = f'P{p_idx + 1}'
@@ -513,16 +729,26 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
                     vset.add(1)
         voice_verses[spec['id']] = sorted(vset)
 
-    # Precompute reference duration per bar across all parts.
+    # Precompute reference duration and synchronized meter per bar across all parts (preserving pickup bars).
     bar_durs: list[Fraction] = []
+    bar_meters: list[tuple | None] = []
     cur_meter = init_time
     for b_idx in range(total_bars):
-        for part in padded:
-            if part[b_idx].get('time') is not None:
-                cur_meter = part[b_idx]['time']
-                break
-        dur = max(_bar_duration(part[b_idx], cur_meter) for part in padded)
-        bar_durs.append(dur)
+        ends = [
+            _frac(item.get('onset', 0)) + _frac(item.get('length', 0))
+            for part in padded
+            for item in list(part[b_idx].get('notes', [])) + list(part[b_idx].get('rests', []))
+            if _frac(item.get('length', 0)) > 0
+        ]
+        cands = [part[b_idx]['time'] for part in padded if part[b_idx].get('time') is not None]
+        if cands:
+            if ends:
+                ref_dur = max(ends)
+                cur_meter = next((t for t in cands if _meter_beats(t) == ref_dur), cands[0])
+            else:
+                cur_meter = cands[0]
+        bar_meters.append(cur_meter)
+        bar_durs.append(max(ends) if ends else _meter_beats(cur_meter))
 
     # Build ABC 2.1 header.
     lines: list[str] = [
@@ -554,7 +780,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
         for spec in voice_specs
     }
     verse_states = {
-        spec['id']: {v: {'started': False} for v in voice_verses[spec['id']]}
+        spec['id']: {v: {'started': False, 'hyphen': False} for v in voice_verses[spec['id']]}
         for spec in voice_specs
     }
 
@@ -566,6 +792,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
         vnums = voice_verses[vid]
         vstate = voice_states[vid]
         lstate = verse_states[vid]
+        voice_header_idx = len(lines)
         lines.append(f'[V:{vid}]')
         for b_start, b_end in slices:
             bar_strs: list[str] = []
@@ -573,10 +800,31 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
             for b_idx in range(b_start, b_end):
                 bar = bars[b_idx]
                 next_bar = bars[b_idx + 1] if b_idx + 1 < total_bars else None
-                music_str, b_lyr = _render_bar_voice(bar, spec['voice'], bar_durs[b_idx], vstate, vnums, lstate)
-                # Close any open slur cleanly at the end of the final bar of the piece.
+                music_str, b_lyr = _render_bar_voice(
+                    bar, spec['voice'], bar_durs[b_idx], vstate, vnums, lstate,
+                    synced_time=bar_meters[b_idx],
+                )
+                # Close any open slur cleanly on the last pitched note/chord before trailing rests/tie.
                 if b_idx + 1 == total_bars and vstate['slur_depth'] > 0:
-                    music_str = music_str + (')' * vstate['slur_depth'])
+                    close_str = ')' * vstate['slur_depth']
+                    patched = _close_trailing_slur_in_bar(music_str, close_str)
+                    if patched is not None:
+                        music_str = patched
+                    else:
+                        for prev_b in range(len(bar_strs) - 1, -1, -1):
+                            patched_prev = _close_trailing_slur_in_bar(bar_strs[prev_b], close_str)
+                            if patched_prev is not None:
+                                bar_strs[prev_b] = patched_prev
+                                patched = patched_prev
+                                break
+                        if patched is None:
+                            for ln_idx in range(len(lines) - 1, voice_header_idx, -1):
+                                if lines[ln_idx].startswith('w:'):
+                                    continue
+                                patched_ln = _close_trailing_slur_in_bar(lines[ln_idx], close_str)
+                                if patched_ln is not None:
+                                    lines[ln_idx] = patched_ln
+                                    break
                     vstate['slur_depth'] = 0
                 lead = '|: ' if (b_idx == b_start and bar.get('repeat_forward')) else ''
                 trail = _bar_end_marker(bar, next_bar, is_last=(b_idx + 1 == total_bars))
@@ -584,14 +832,19 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
                 if b_idx + 1 == b_end and next_bar is not None:
                     if trail == '|:':
                         trail = '|'
-                    elif trail == ':| |:':
+                    elif trail == '::':
                         trail = ':|'
                 bar_strs.append(f'{lead}{music_str} {trail}')
                 for v in vnums:
-                    verse_bar_tokens[v].append(' '.join(b_lyr[v]) if b_lyr[v] else '*')
+                    verse_bar_tokens[v].append(' '.join(b_lyr[v]) if b_lyr[v] else '')
             lines.append(' '.join(bar_strs))
-            for v in vnums:
+            last_active_idx = -1
+            for idx_v, v in enumerate(vnums):
                 if any(tok not in ('*', '_') for seg in verse_bar_tokens[v] for tok in seg.split()):
-                    lines.append('w: ' + ' | '.join(verse_bar_tokens[v]))
+                    last_active_idx = idx_v
+            if last_active_idx >= 0:
+                for v in vnums[:last_active_idx + 1]:
+                    w_body = re.sub(r' +', ' ', ' | '.join(verse_bar_tokens[v])).strip()
+                    lines.append('w: ' + w_body)
 
     return '\n'.join(lines) + '\n'
