@@ -11361,3 +11361,37 @@ Verified Round 4 results:
 - **Verovio Five-Font (150 runs):** Staff F1 **99.80%** (Clean **99.98%**, Degraded **99.61%**), Parts F1 **99.73%** (Clean **99.95%**), Rest F1 **100.00%** (220/220), Repeat F1 **100.00%** (20/20, 0 FPs on 140 non-repeat runs), Slur F1 **100.00%** (40/40, 0 same-pitch FPs, 0 FPs on 140 non-slur runs), Onset Exact **99.93%** (Clean 100.00%), Meters **150/150**, and **143/150** 100%-perfect runs (**74/75** clean).
 - **Clean Dev (52 scores, 0 note regressions vs Round 3):** Parts F1 **92.10%** (P 93.37%, R 90.87%, Extra **576 [3.59%]** down from 588), Staff F1 **92.39%** (Extra 516), Rest F1 **88.33%** (227/278), Onsets Exact **72.00%** (+0.64 pp) / dt **99.08%**, Meters **22/25**, `>=99% F1` **24/52**, `>=99.9% F1` **16/52**. Repeat barlines detected on 5 genuine repeat scores with 0 FPs across 47 non-repeat scores.
 - **Core test suites:** `bench/test_suite.py` **13/13 PASS** (default and `--headnet off`), `bench/drawn_check.py` **100% PASS** (both modes), `bench/staves_check.py` **38/38**, `bench/systems_check.py` **37/38** (exact baseline), and 5-score Clean Dev `--tesseract --lyrics` baseline **92.63%** Syllable F1.
+
+## Round 5: Zero-Leakage Splits & Honest Baselines (28 November 2026)
+
+Milestone M1 establishes deterministic, zero-leakage `base_id`-grouped Dev/Holdout splits for pre-existing non-clean scanned scores (`bench/scan_categories.json`, `bench/export_eval_splits.mjs`) and records honest Round 5 baselines from `357c6fa` (`bench/run_manifest.py`, `bench/eval_f1.py`) without touching or running any locked holdout split.
+
+### 1. Zero-Leakage Dev/Holdout Split Summary (`out/eval/`)
+
+The 215 pre-existing non-clean scanned scores (303 `scanned: true` minus 80 in `clean-pages.json`, 1 `old: true`, and 7 post-wide-test `nativity-paraclesis`) were deterministically classified into 27 `thick` (printed thick/blurred/grey/poor photocopies) and 188 `hand` (hand-copied/hand-drawn) in `bench/scan_categories.json`. Three `base_id`s (3 scores) overlapping `clean_holdout.json` were excluded from all new splits, all `in_kit` and `clean_dev` `base_id`s were forced into Dev, and remaining `base_id`s were assigned globally using `sha256("scoreread-v1:" + base_id)` so no `base_id` crosses Dev and Holdout:
+
+| Split (`out/eval/<split>.json`) | Scores | Unique `base_id`s | Pages | Truth Notes | Truth Rests | `in_kit` | Status |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `clean_dev` | 52 | 46 | 99 | 16,265 | 461 | 14 | Active Dev (unchanged) |
+| `clean_holdout` | 26 | 24 | 52 | 8,432 | 138 | 0 | Locked Holdout (untouched) |
+| `thick_dev` | 15 | 12 | 25 | 5,167 | 163 | 1 | Active Dev |
+| `thick_holdout` | 10 | 10 | 22 | 4,023 | 60 | 0 | Locked Holdout (uninspected/unexecuted) |
+| `hand_dev` | 124 | 99 | 218 | 27,276 | 1,723 | 19 | Active Dev |
+| `hand_holdout` | 63 | 48 | 88 | 11,883 | 510 | 0 | Locked Holdout (uninspected/unexecuted) |
+
+Self-assertions verified `dev_holdout_overlap=0`, `clean_holdout_new_overlap=0`, and `holdout_in_kit=0`, while `clean_dev.json` and `clean_holdout.json` SHA-256 digests remained identical.
+
+### 2. Honest Round 5 Dev Baselines (`357c6fa`, `bench/eval_f1.py`)
+
+| Split (Mode) | Scores | Parts F1 (P / R) | Parts Extra % | Staff F1 (P / R) | Rest F1 (Matched / P) | Onsets (Exact / dt) | Meters | `>=99%` / `>=99.9%` F1 | `--lyrics` Syl F1 (P / R) | `--lyrics` Word Acc / F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `clean_dev` (`--tesseract`) | 52 | **92.10%** (93.37 / 90.87) | 3.59% (576) | **92.39%** (93.94 / 90.90) | **88.33%** (227/278, 96.19%) | 72.00% / 99.08% | 22/25 | 24/52 \| 16/52 | **84.48%** (84.89 / 84.09) | 80.95% / 81.17% |
+| `thick_dev` (default) | 15 | **79.71%** (83.99 / 75.84) | 3.83% (197) | **83.89%** (89.38 / 79.04) | **60.00%** (69/152, 88.46%) | 25.15% / 93.92% | 7/12 | 0/15 \| 0/15 | — | — |
+| `thick_dev` (`--tesseract`) | 15 | **79.71%** (83.99 / 75.84) | 3.83% (197) | **83.89%** (89.38 / 79.04) | **60.00%** (69/152, 88.46%) | 25.15% / 93.92% | 7/12 | 0/15 \| 0/15 | **70.77%** (77.95 / 64.80) | 63.56% / 67.52% |
+| `hand_dev` (default) | 124 | **65.92%** (65.96 / 65.89) | 14.22% (3,848) | **72.95%** (81.38 / 66.10) | **9.19%** (77/1567, 71.30%) | 15.40% / 86.51% | 60/85 | 2/124 \| 1/124 | — | — |
+| `hand_dev` (`--tesseract`) | 124 | **65.92%** (65.96 / 65.89) | 14.22% (3,848) | **72.95%** (81.38 / 66.10) | **9.19%** (77/1567, 71.30%) | 15.40% / 86.51% | 60/85 | 2/124 \| 1/124 | **73.79%** (76.31 / 71.43) | 67.20% / 68.72% |
+
+Notes:
+- `clean_dev --tesseract` establishes the first full 52-score `--lyrics` baseline (`3,308/3,934` syllables matched; `2,345/2,897` whole words matched).
+- `hand_dev --tesseract` completed `123/124` scores cleanly; `wedding-service--s2` raised `cv2.error: !_src.empty() in function 'morphologyEx'` inside `scorereader/ocr.py:_no_held` after per-page MusicXML output had already been written (captured honestly for M5).
+

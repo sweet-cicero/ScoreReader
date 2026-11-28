@@ -1,0 +1,1298 @@
+{
+  "about": "Deterministic thick vs hand-copied classification of the 215 pre-existing non-clean scanned LitChoir scores (303 scanned minus 80 in clean-pages.json, 1 old=true, 7 post-wide-test nativity-paraclesis).",
+  "total": 215,
+  "thick_count": 27,
+  "hand_count": 188,
+  "scores": [
+    {
+      "id": "all-saints-koinonikon",
+      "base_id": "all-saints-koinonikon",
+      "category": "hand",
+      "basis": "kit: poor; visual: hand-copied"
+    },
+    {
+      "id": "all-saints-kontakion",
+      "base_id": "all-saints-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "annunciation-troparion",
+      "base_id": "annunciation-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-antiphon",
+      "base_id": "ascension-antiphon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "ascension-antiphon--s2",
+      "base_id": "ascension-antiphon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "ascension-antiphon--s3",
+      "base_id": "ascension-antiphon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "ascension-antiphon-moderato",
+      "base_id": "ascension-antiphon-moderato",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.264 sp)"
+    },
+    {
+      "id": "ascension-holy-fathers",
+      "base_id": "ascension-holy-fathers",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-holy-fathers--s2",
+      "base_id": "ascension-holy-fathers",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-koinonikon",
+      "base_id": "ascension-koinonikon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "ascension-koinonikon-voronkoff",
+      "base_id": "ascension-koinonikon-voronkoff",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "ascension-kontakion",
+      "base_id": "ascension-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-kontakion--s2",
+      "base_id": "ascension-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-megalynarion",
+      "base_id": "ascension-megalynarion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "ascension-troparion",
+      "base_id": "ascension-troparion",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "ascension-troparion--s2",
+      "base_id": "ascension-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "baptism-as-many",
+      "base_id": "baptism-as-many",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "blessed-be-bortniansky--s2",
+      "base_id": "blessed-be-bortniansky",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "blessed-be-serbian",
+      "base_id": "blessed-be-serbian",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "blessed-be-serbian--s2",
+      "base_id": "blessed-be-serbian",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "carol-alleluia-christ-is-born",
+      "base_id": "carol-alleluia-christ-is-born",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed G. Schirmer photocopy (0.255 sp)"
+    },
+    {
+      "id": "carol-gladly-sing",
+      "base_id": "carol-gladly-sing",
+      "category": "thick",
+      "basis": "visual+metrics: thick dark printed G. Schirmer photocopy (0.336 sp)"
+    },
+    {
+      "id": "carol-joy-in-bethlehem",
+      "base_id": "carol-joy-in-bethlehem",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "carol-star-in-the-heavens",
+      "base_id": "carol-star-in-the-heavens",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "cherubic-kastorsky",
+      "base_id": "cherubic-kastorsky",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.230 sp)"
+    },
+    {
+      "id": "cherubic-voronkoff",
+      "base_id": "cherubic-voronkoff",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "cherubic-voronkoff--s2",
+      "base_id": "cherubic-voronkoff",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "cherubic-znamenny--s2",
+      "base_id": "cherubic-znamenny",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.537 sp)"
+    },
+    {
+      "id": "communion-mystical-supper",
+      "base_id": "communion-mystical-supper",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "communion-receive-me-today--s2",
+      "base_id": "communion-receive-me-today",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "cross-troparion--s2",
+      "base_id": "cross-troparion",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "dormition-koinonikon",
+      "base_id": "dormition-koinonikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-kontakion",
+      "base_id": "dormition-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-lamentations",
+      "base_id": "dormition-lamentations",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-lamentations-stasis-2",
+      "base_id": "dormition-lamentations-stasis-2",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-lamentations-stasis-3",
+      "base_id": "dormition-lamentations-stasis-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-megalynarion",
+      "base_id": "dormition-megalynarion",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "dormition-megalynarion-repose",
+      "base_id": "dormition-megalynarion-repose",
+      "category": "hand",
+      "basis": "kit: by hand; visual: hand-copied"
+    },
+    {
+      "id": "dormition-troparion",
+      "base_id": "dormition-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-troparion--s2",
+      "base_id": "dormition-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "dormition-troparion--s3",
+      "base_id": "dormition-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "forerunner-beheading-kontakion",
+      "base_id": "forerunner-beheading-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "forerunner-nativity-apolytikion--s2",
+      "base_id": "forerunner-nativity-apolytikion",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed +BBE 2004 engraving (0.230 sp)"
+    },
+    {
+      "id": "forerunner-nativity-kontakion",
+      "base_id": "forerunner-nativity-kontakion",
+      "category": "hand",
+      "basis": "kit: by hand; visual: hand-copied"
+    },
+    {
+      "id": "forerunner-nativity-megalynarion",
+      "base_id": "forerunner-nativity-megalynarion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "forerunner-synaxis-troparion",
+      "base_id": "forerunner-synaxis-troparion",
+      "category": "hand",
+      "basis": "kit: by hand; visual: hand-copied"
+    },
+    {
+      "id": "hierarchical-cherubic-kastorsky",
+      "base_id": "hierarchical-cherubic-kastorsky",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.230 sp)"
+    },
+    {
+      "id": "hierarchical-preserve",
+      "base_id": "hierarchical-preserve",
+      "category": "thick",
+      "basis": "visual+metrics: dark grey printed photocopy (med_bg=167, 0.231 sp)"
+    },
+    {
+      "id": "hierarchical-ye-holy-martyrs",
+      "base_id": "hierarchical-ye-holy-martyrs",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.194 sp)"
+    },
+    {
+      "id": "holy-saturday-megalynarion",
+      "base_id": "holy-saturday-megalynarion",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "koinonikon-black-long",
+      "base_id": "koinonikon-black-long",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "koinonikon-rimsky-korsakov",
+      "base_id": "koinonikon-rimsky-korsakov",
+      "category": "thick",
+      "basis": "visual+metrics: thick dense printed Rimsky-Korsakov (0.247 sp)"
+    },
+    {
+      "id": "koinonikon-sing-song",
+      "base_id": "koinonikon-sing-song",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "koinonikon-sing-song--s2",
+      "base_id": "koinonikon-sing-song",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "koinonikon-sing-song--s3",
+      "base_id": "koinonikon-sing-song",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "kontakion-sundays-o-protection",
+      "base_id": "kontakion-sundays-o-protection",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-1",
+      "base_id": "lamentations-canon-ode-1",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-3",
+      "base_id": "lamentations-canon-ode-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-4",
+      "base_id": "lamentations-canon-ode-4",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-5",
+      "base_id": "lamentations-canon-ode-5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-6",
+      "base_id": "lamentations-canon-ode-6",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-7",
+      "base_id": "lamentations-canon-ode-7",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-8",
+      "base_id": "lamentations-canon-ode-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-canon-ode-9",
+      "base_id": "lamentations-canon-ode-9",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-god-is-the-lord",
+      "base_id": "lamentations-god-is-the-lord",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-stasis-1",
+      "base_id": "lamentations-stasis-1",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-stasis-2",
+      "base_id": "lamentations-stasis-2",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-stasis-3",
+      "base_id": "lamentations-stasis-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lamentations-troparia",
+      "base_id": "lamentations-troparia",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "lazarus-koinonikon-unknown",
+      "base_id": "lazarus-koinonikon-unknown",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lazarus-kontakion",
+      "base_id": "lazarus-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lazarus-megalynarion",
+      "base_id": "lazarus-megalynarion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lent-climacus",
+      "base_id": "lent-climacus",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "lent-mary-of-egypt",
+      "base_id": "lent-mary-of-egypt",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lent-palamas",
+      "base_id": "lent-palamas",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "lent-thy-pure-image",
+      "base_id": "lent-thy-pure-image",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "lent-who-is-so-great",
+      "base_id": "lent-who-is-so-great",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-all-mankind",
+      "base_id": "liturgy-all-mankind",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-blessed-is-he",
+      "base_id": "liturgy-blessed-is-he",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-blessed-is-he--s2",
+      "base_id": "liturgy-blessed-is-he",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "liturgy-dismissal",
+      "base_id": "liturgy-dismissal",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-entrance-hymn",
+      "base_id": "liturgy-entrance-hymn",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.237 sp)"
+    },
+    {
+      "id": "liturgy-first-antiphon",
+      "base_id": "liturgy-first-antiphon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-gospel-alleluia",
+      "base_id": "liturgy-gospel-alleluia",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-gospel-alleluia--s2",
+      "base_id": "liturgy-gospel-alleluia",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "liturgy-him-who-blesses",
+      "base_id": "liturgy-him-who-blesses",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-holy-holy--s2",
+      "base_id": "liturgy-holy-holy",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick smeared printed (0.219 sp)"
+    },
+    {
+      "id": "liturgy-litanies",
+      "base_id": "liturgy-litanies",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-litanies--s2",
+      "base_id": "liturgy-litanies",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "liturgy-lords-prayer-responses",
+      "base_id": "liturgy-lords-prayer-responses",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-lords-prayer-responses--s2",
+      "base_id": "liturgy-lords-prayer-responses",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "liturgy-new-commandment",
+      "base_id": "liturgy-new-commandment",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "liturgy-one-is-holy",
+      "base_id": "liturgy-one-is-holy",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-only-begotten",
+      "base_id": "liturgy-only-begotten",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "liturgy-second-antiphon",
+      "base_id": "liturgy-second-antiphon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "megalynarion-bortniansky--s2",
+      "base_id": "megalynarion-bortniansky",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "megalynarion-kievan",
+      "base_id": "megalynarion-kievan",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.221 sp)"
+    },
+    {
+      "id": "megalynarion-warren-morgan",
+      "base_id": "megalynarion-warren-morgan",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "megalynarion-warren-morgan--s2",
+      "base_id": "megalynarion-warren-morgan",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "megalynarion-warren-morgan--s3",
+      "base_id": "megalynarion-warren-morgan",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "megalynarion-zakkak--s2",
+      "base_id": "megalynarion-zakkak",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick smeared printed"
+    },
+    {
+      "id": "memorial-memory-eternal",
+      "base_id": "memorial-memory-eternal",
+      "category": "thick",
+      "basis": "worklog: thick stroke; visual: thick blurred small print (0.309 sp)"
+    },
+    {
+      "id": "myrrh-pious-joseph",
+      "base_id": "myrrh-pious-joseph",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "myrrh-verily-the-angel",
+      "base_id": "myrrh-verily-the-angel",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "nativity-exapostilarion--s2",
+      "base_id": "nativity-exapostilarion",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick blurred printed (0.250 sp)"
+    },
+    {
+      "id": "nativity-forefeast-apolytikion",
+      "base_id": "nativity-forefeast-apolytikion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "nativity-forefeast-kontakion",
+      "base_id": "nativity-forefeast-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "nativity-koinonikon-fixed",
+      "base_id": "nativity-koinonikon-fixed",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "non-liturgical-praise-ye--s2",
+      "base_id": "non-liturgical-praise-ye",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed Soroka (0.361 sp)"
+    },
+    {
+      "id": "orthros-doxastikon-t8--s2",
+      "base_id": "orthros-doxastikon-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-doxastikon-t8--s3",
+      "base_id": "orthros-doxastikon-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-doxology-t8--s2",
+      "base_id": "orthros-doxology-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-having-risen--s2",
+      "base_id": "orthros-having-risen",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-praises-t8--s2",
+      "base_id": "orthros-praises-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-theotokion-t8--s2",
+      "base_id": "orthros-theotokion-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-theotokion-t8--s3",
+      "base_id": "orthros-theotokion-t8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "orthros-today-is-salvation--s2",
+      "base_id": "orthros-today-is-salvation",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-antiphon",
+      "base_id": "palm-antiphon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-buried",
+      "base_id": "palm-buried",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-buried--s2",
+      "base_id": "palm-buried",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-entrance",
+      "base_id": "palm-entrance",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-hosanna--s2",
+      "base_id": "palm-hosanna",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-hosanna--s3",
+      "base_id": "palm-hosanna",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "palm-koinonikon",
+      "base_id": "palm-koinonikon",
+      "category": "hand",
+      "basis": "kit: by hand; visual: hand-copied"
+    },
+    {
+      "id": "pascha-al-masih-qam",
+      "base_id": "pascha-al-masih-qam",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-al-masih-qam-tone5",
+      "base_id": "pascha-al-masih-qam-tone5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-angel-cried-believers",
+      "base_id": "pascha-angel-cried-believers",
+      "category": "thick",
+      "basis": "worklog: grey copy; visual: thick grey printed Balakirev (0.235 sp)"
+    },
+    {
+      "id": "pascha-angel-cried-lady",
+      "base_id": "pascha-angel-cried-lady",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed Balakirev engraving (0.307 sp)"
+    },
+    {
+      "id": "pascha-as-many--s2",
+      "base_id": "pascha-as-many",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-1",
+      "base_id": "pascha-canon-ode-1",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-3",
+      "base_id": "pascha-canon-ode-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-4",
+      "base_id": "pascha-canon-ode-4",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-5",
+      "base_id": "pascha-canon-ode-5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-6",
+      "base_id": "pascha-canon-ode-6",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-7",
+      "base_id": "pascha-canon-ode-7",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-8",
+      "base_id": "pascha-canon-ode-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-8--s2",
+      "base_id": "pascha-canon-ode-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-canon-ode-9",
+      "base_id": "pascha-canon-ode-9",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-christ-is-risen",
+      "base_id": "pascha-christ-is-risen",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-christ-is-risen-stomp",
+      "base_id": "pascha-christ-is-risen-stomp",
+      "category": "hand",
+      "basis": "kit: poor; visual: hand-copied"
+    },
+    {
+      "id": "pascha-chrysostom",
+      "base_id": "pascha-chrysostom",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-come-take-light--s2",
+      "base_id": "pascha-come-take-light",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-cristo-ha-resucitado",
+      "base_id": "pascha-cristo-ha-resucitado",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-doxastikon",
+      "base_id": "pascha-doxastikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-doxastikon--s2",
+      "base_id": "pascha-doxastikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-entrance",
+      "base_id": "pascha-entrance",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-khristos-aneste",
+      "base_id": "pascha-khristos-aneste",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-kontakion-men",
+      "base_id": "pascha-kontakion-men",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-kontakion-men--s2",
+      "base_id": "pascha-kontakion-men",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-praises-t5--s2",
+      "base_id": "pascha-praises-t5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-stichera",
+      "base_id": "pascha-stichera",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-stichera--s2",
+      "base_id": "pascha-stichera",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pascha-thy-resurrection--s2",
+      "base_id": "pascha-thy-resurrection",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pentecost-antiphon",
+      "base_id": "pentecost-antiphon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pentecost-entrance",
+      "base_id": "pentecost-entrance",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pentecost-koinonikon",
+      "base_id": "pentecost-koinonikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pentecost-kontakion",
+      "base_id": "pentecost-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "pentecost-troparion",
+      "base_id": "pentecost-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "presentation-theotokos-koinonikon",
+      "base_id": "presentation-theotokos-koinonikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "presentation-theotokos-troparion",
+      "base_id": "presentation-theotokos-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-1--s2",
+      "base_id": "resurrection-troparion-1",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-1--s3",
+      "base_id": "resurrection-troparion-1",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-2--s2",
+      "base_id": "resurrection-troparion-2",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-2--s3",
+      "base_id": "resurrection-troparion-2",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-3--s2",
+      "base_id": "resurrection-troparion-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-3--s3",
+      "base_id": "resurrection-troparion-3",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-4--s2",
+      "base_id": "resurrection-troparion-4",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-4--s3",
+      "base_id": "resurrection-troparion-4",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-5--s2",
+      "base_id": "resurrection-troparion-5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-5--s3",
+      "base_id": "resurrection-troparion-5",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-6--s2",
+      "base_id": "resurrection-troparion-6",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-6--s3",
+      "base_id": "resurrection-troparion-6",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-7--s2",
+      "base_id": "resurrection-troparion-7",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-7--s3",
+      "base_id": "resurrection-troparion-7",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-8--s2",
+      "base_id": "resurrection-troparion-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-8--s3",
+      "base_id": "resurrection-troparion-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "resurrection-troparion-8--s4",
+      "base_id": "resurrection-troparion-8",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "saint-nicholas-hymn",
+      "base_id": "saint-nicholas-hymn",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "samaritan-megalynarion",
+      "base_id": "samaritan-megalynarion",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed Balakirev engraving (0.307 sp)"
+    },
+    {
+      "id": "saturday-of-souls-troparion",
+      "base_id": "saturday-of-souls-troparion",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "st-basil-champion-leader--s2",
+      "base_id": "st-basil-champion-leader",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "st-basil-in-thee-rejoiceth",
+      "base_id": "st-basil-in-thee-rejoiceth",
+      "category": "thick",
+      "basis": "worklog: thick copy; visual: thick printed (0.244 sp)"
+    },
+    {
+      "id": "st-basil-in-thee-rejoiceth--s2",
+      "base_id": "st-basil-in-thee-rejoiceth",
+      "category": "thick",
+      "basis": "visual+metrics: dark grey photo of printed engraving (med_bg=103, 0.208 sp)"
+    },
+    {
+      "id": "theophany-koinonikon",
+      "base_id": "theophany-koinonikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-kontakion",
+      "base_id": "theophany-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-kontakion--s2",
+      "base_id": "theophany-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-megalynarion",
+      "base_id": "theophany-megalynarion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-megalynarion--s2",
+      "base_id": "theophany-megalynarion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-troparion",
+      "base_id": "theophany-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "theophany-troparion--s2",
+      "base_id": "theophany-troparion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "thomas-koinonikon",
+      "base_id": "thomas-koinonikon",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "thomas-troparion",
+      "base_id": "thomas-troparion",
+      "category": "hand",
+      "basis": "kit: old copy; visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-antiphon",
+      "base_id": "transfiguration-antiphon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-antiphon-moderato",
+      "base_id": "transfiguration-antiphon-moderato",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed engraving, twin of ascension-antiphon-moderato (0.207 sp)"
+    },
+    {
+      "id": "transfiguration-forefeast",
+      "base_id": "transfiguration-forefeast",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-koinonikon",
+      "base_id": "transfiguration-koinonikon",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-koinonikon-voronkoff",
+      "base_id": "transfiguration-koinonikon-voronkoff",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-kontakion",
+      "base_id": "transfiguration-kontakion",
+      "category": "hand",
+      "basis": "kit: by hand; visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-kontakion--s2",
+      "base_id": "transfiguration-kontakion",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "transfiguration-magnificat",
+      "base_id": "transfiguration-magnificat",
+      "category": "hand",
+      "basis": "metadata+visual: hand-copied"
+    },
+    {
+      "id": "triodion-cheesefare",
+      "base_id": "triodion-cheesefare",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "triodion-prodigal",
+      "base_id": "triodion-prodigal",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "triodion-prodigal--s2",
+      "base_id": "triodion-prodigal",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "triodion-publican",
+      "base_id": "triodion-publican",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "triodion-publican--s2",
+      "base_id": "triodion-publican",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "trisagion-oldziey",
+      "base_id": "trisagion-oldziey",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "trisagion-soroka",
+      "base_id": "trisagion-soroka",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed Soroka engraving (0.190 sp, 5px)"
+    },
+    {
+      "id": "trisagion-soroka--s2",
+      "base_id": "trisagion-soroka",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed Soroka engraving (0.178 sp, 5px)"
+    },
+    {
+      "id": "trisagion-soroka--s3",
+      "base_id": "trisagion-soroka",
+      "category": "thick",
+      "basis": "visual+metrics: thick printed Soroka engraving (0.184 sp, 5px)"
+    },
+    {
+      "id": "trisagion-tchaikovsky--s2",
+      "base_id": "trisagion-tchaikovsky",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "troparia-eanswythe",
+      "base_id": "troparia-eanswythe",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "troparia-eanswythe--s2",
+      "base_id": "troparia-eanswythe",
+      "category": "thick",
+      "basis": "worklog: poor copy; visual: grey skewed printed photocopy (0.784 sp)"
+    },
+    {
+      "id": "troparia-holy-fathers",
+      "base_id": "troparia-holy-fathers",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "wedding-come-bless",
+      "base_id": "wedding-come-bless",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    },
+    {
+      "id": "wedding-service--s2",
+      "base_id": "wedding-service",
+      "category": "hand",
+      "basis": "visual: hand-copied"
+    }
+  ]
+}
