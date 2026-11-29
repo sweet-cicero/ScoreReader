@@ -2040,7 +2040,69 @@ def run_synthetic_suite(use_external: bool = True, verbose: bool = False) -> int
         verify_with_music21(abc_ferm, parsed_f)
     if verbose:
         print('  PASS synthetic fx_live_fermata_image')
-    return len(fixtures) + 1
+    # Multi-page 3-verse hymn round-trip via hymn.join_pages() -> to_abc() -> parse_abc() + Verovio/music21
+    from scorereader.hymn import join_pages
+
+    p1_s0 = [
+        {'clef': 'G', 'key': 1, 'time': (4, 4, None), 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(1), 1, 'G', 4,
+                         lyrics=[(1, 'Come', 'single'), (2, 'Sing', 'single'), (3, 'Praise', 'single')])]},
+        {'clef': 'G', 'key': 1, 'system': 0,
+         'notes': [
+             _note(Fraction(0), Fraction(1), 1, 'A', 4, slur_start=True,
+                   lyrics=[(1, 'hal', 'begin'), (2, 'glo', 'begin'), (3, 'mer', 'begin')]),
+             _note(Fraction(1), Fraction(1), 1, 'B', 4),
+             _note(Fraction(2), Fraction(1), 1, 'A', 4, slur_stop=True),
+             _note(Fraction(3), Fraction(1), 1, 'G', 4, tie_start=True,
+                   lyrics=[(1, 'le', 'middle'), (2, 'ry', 'end'), (3, 'cy', 'end')]),
+         ]},
+    ]
+    p1_s1 = [
+        {'clef': 'F', 'key': 1, 'time': (4, 4, None), 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(1), 1, 'G', 3)]},
+        {'clef': 'F', 'key': 1, 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(4), 1, 'D', 3)]},
+    ]
+    p2_s0 = [
+        {'clef': 'G', 'key': 1, 'time': (4, 4, None), 'system': 0,
+         'notes': [
+             _note(Fraction(0), Fraction(2), 1, 'G', 4, tie_stop=True),
+             _note(Fraction(2), Fraction(2), 1, 'A', 4,
+                   lyrics=[(1, 'lu', 'middle'), (2, 'to', 'single'), (3, 'on', 'single')]),
+         ]},
+        {'clef': 'G', 'key': 1, 'system': 0,
+         'notes': [], 'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}]},
+        {'clef': 'G', 'key': 1, 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(4), 1, 'G', 4,
+                         lyrics=[(1, 'ia', 'end'), (2, 'God', 'single'), (3, 'us', 'single')])]},
+    ]
+    p2_s1 = [
+        {'clef': 'F', 'key': 1, 'time': (4, 4, None), 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(4), 1, 'G', 3)]},
+        {'clef': 'F', 'key': 1, 'system': 0,
+         'notes': [], 'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}]},
+        {'clef': 'F', 'key': 1, 'system': 0,
+         'notes': [_note(Fraction(0), Fraction(4), 1, 'G', 3)]},
+    ]
+    joined_parts, joined_names = join_pages([
+        {'parts': [p1_s0, p1_s1], 'names': {0: 'Melody', 1: 'Bass'}},
+        {'parts': [p2_s0, p2_s1], 'names': {0: 'Melody', 1: 'Bass'}},
+    ])
+    abc_mv = to_abc(joined_parts, title='Multiverse Multipages', names=joined_names)
+    for w_sub in (
+        'w: Come | hal- _ _ le- | * lu- | | ia',
+        'w: Sing | glo- _ _ ry | _ to | | God',
+        'w: Praise | mer- _ _ cy | _ on | | us',
+    ):
+        assert w_sub in abc_mv, f'missing expected 3-verse w: line {w_sub!r} in:\n{abc_mv}'
+    parsed_mv = parse_abc(abc_mv)
+    assert_roundtrip(joined_parts, parsed_mv, title='Multiverse Multipages')
+    if use_external:
+        verify_with_verovio(abc_mv, parsed_mv)
+        verify_with_music21(abc_mv, parsed_mv)
+    if verbose:
+        print('  PASS synthetic fx_m5_multipage_3verse_hymn')
+    return len(fixtures) + 2
 
 
 def run_dev_musicxml_sweep(dev_dirs: list[Path], use_external: bool = True, verbose: bool = False) -> int:

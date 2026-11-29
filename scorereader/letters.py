@@ -26,7 +26,11 @@ def row_glyphs(layers: dict, band: dict) -> list[dict]:
     ink = layers['ink']
     high = band['bottom'] - band['top'] + 1
     y0, y1 = max(0, band['top'] - high), min(ink.shape[0], band['bottom'] + high)
+    if band['x1'] <= band['x0'] or y1 <= y0:
+        return []
     crop = (ink[y0:y1, band['x0']:band['x1']] > 0).astype(np.uint8)
+    if crop.size == 0:
+        return []
     count, labels, stats, _ = cv2.connectedComponentsWithStats(crop, connectivity=8)
     pieces = []
     for label in range(1, count):
@@ -67,9 +71,16 @@ def line_metrics(glyphs: list[dict]) -> tuple[int, int | None]:
     bottoms = np.array([glyph['y1'] for glyph in glyphs])
     values, counts = np.unique(bottoms, return_counts=True)
     base = max((sum(c for v, c in zip(values, counts) if abs(v - value) <= 1), value) for value in values)[1]
-    least = 0.3 * (base - min(glyph['y0'] for glyph in glyphs))
+    least = 0.3 * (base - float(np.percentile([glyph['y0'] for glyph in glyphs], 5)))
     heights = np.array([glyph['y1'] - glyph['y0'] + 1 for glyph in glyphs
                         if abs(glyph['y1'] - base) <= 2 and glyph['y1'] - glyph['y0'] > least])
+    if len(heights) < 4:
+        med_h = float(np.median([glyph['y1'] - glyph['y0'] + 1 for glyph in glyphs]))
+        tol = max(2, int(round(0.15 * med_h)))
+        wider = np.array([glyph['y1'] - glyph['y0'] + 1 for glyph in glyphs
+                          if abs(glyph['y1'] - base) <= tol and glyph['y1'] - glyph['y0'] > least])
+        if len(wider) > len(heights):
+            heights = wider
     if not len(heights):
         return int(base), None
     values, counts = np.unique(heights, return_counts=True)

@@ -328,6 +328,8 @@ FEW_DASHES = (0.25, 0.25, 1.5, 0.3, 0.85)   # a row of few words (words.SPARSE) 
 #                          down. Read in the place of the second look, the picture without a hand's dashes was read
 #                          otherwise around them, and a row of words was lost (None: off)
 FEW_SIZE = 500             # the sizes of that last look are coded under -FEW_SIZE (-540: 40 px high)
+ENH_CLAHE = 200            # lazy pre-OCR CLAHE fallback encoded as -(ENH_CLAHE + size)
+ENH_OTSU = 300             # lazy pre-OCR Otsu + despeckle fallback encoded as -(ENH_OTSU + size)
 HELD = (1.2, 0.25, 0.35)   # the line of a held syllable is taken out of the picture before Tesseract
 #                          reads the row: a level line this many times as long as the band is high or longer, this
 #                          share of the band's height thick at most, that lies this near the band's lower edge
@@ -367,6 +369,19 @@ FIRST = (50, 80)         # the first row under a staff holds the first verse. Wh
 #                          letters than the first number (of 100, the picture as it is) and as sure of the next row
 #                          under the staff as the second, the first row is stray ink (a note by hand, a heading)
 #                          and the next row holds the words. A first row with no letter at all is stray too
+_DYNAMIC_TOKENS = frozenset({
+    'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mf', 'mp', 'fp', 'sf', 'sfz', 'sfp',
+    'rf', 'rfz', 'cresc', 'crescendo', 'decresc', 'decrescendo', 'dim', 'dimin', 'diminuendo',
+    'rit', 'ritard', 'ritardando', 'rall', 'rallentando', 'accel', 'accelerando',
+    'allarg', 'allargando', 'tempo', 'a', 'e', 'con', 'moto', 'brio', 'molto', 'poco',
+    'piu', 'meno', 'legato', 'leggiero', 'possibile', 'staccato', 'tenuto', 'ten',
+    'marcato', 'dolce', 'espress', 'espressivo', 'vivace', 'andante', 'andantino',
+    'moderato', 'allegro', 'allegretto', 'adagio', 'largo', 'larghetto', 'lento',
+    'presto', 'prestissimo', 'grave', 'maestoso', 'cantabile', 'sostenuto', 'sempre',
+    'subito', 'simile', 'fine', 'unison', 'solo', 'tutti', 'div', 'divisi', 'unis',
+    'tacet', 'attacca', 'da', 'capo', 'dal', 'segno', 'al', 'coda', 'semzanl',
+})
+_STRICT_MUSICAL = _DYNAMIC_TOKENS - {'a', 'e', 'con', 'al', 'da', 'grave', 'fine', 'ten'}
 TWIN = (1.0, 0.5, 128)     # one row that the page prints at two heights (scorereader.words.HEIGHTS) is read as two rows,
 #                          and their readings are joined: each keeps the syllables in its own columns (its letters, and
 #                          this many staff spaces past them, at most to the middle between the two rows' letters), and
@@ -1382,6 +1397,8 @@ def _mend(syllables: list[dict], known: dict[str, int], mended: list | None = No
 def _no_dashes(crop: np.ndarray, top: float, bottom: float, first: int) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """The picture of a row of few words without its dashes, and the columns of each dash in the page (see
     FEW_DASHES). `top` and `bottom` are the band's edges in the picture, which begins at the page's column `first`."""
+    if crop.size == 0:
+        return crop, []
     high = max(1.0, bottom - top)
     flat, narrow, wide, upper, lower = FEW_DASHES
     count, _, stats, _ = cv2.connectedComponentsWithStats((crop < 128).astype(np.uint8), connectivity=8)
@@ -1413,6 +1430,8 @@ def _no_held(crop: np.ndarray, top: float, bottom: float) -> np.ndarray:
     """The picture of a row without the lines of held syllables. `top` and `bottom` are the band's edges in the
     picture. Tesseract reads such a line as a row of signs, and the word beside it wrongly."""
     high = bottom - top
+    if crop.size == 0 or high <= 0:
+        return crop
     ink = (crop < 128).astype(np.uint8)
     long = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(3, int(HELD[0] * high))), np.uint8))
     count, labels, boxes, _ = cv2.connectedComponentsWithStats(long, connectivity=8)
@@ -1436,6 +1455,8 @@ def _no_cross(crop: np.ndarray, around: np.ndarray, down: int, top: float, botto
     no other ink hangs on it. A letter that a stem touches keeps every stroke. And a slur, which is long, bent and
     thin where it runs, goes but for the letters that hang on it."""
     high = bottom - top
+    if crop.size == 0 or around.size == 0 or high <= 0:
+        return crop
     ink = (around < 128).astype(np.uint8)
     rows = ink.shape[0]
     first, last = max(0, int(top) + down), min(rows, int(bottom) + down + 1)
@@ -1714,6 +1735,84 @@ def _words_row(words: list[tuple[str, float, float, float]]) -> bool:
     return count > 0 and sum(number * sure for number, sure in letters) / count >= ROW
 
 
+def _is_dynamic_only(row: list[dict]) -> bool:
+    """Whether a row consists solely of musical dynamic/tempo/expression markings."""
+    if not row:
+        return False
+    toks = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+    toks = [t for t in toks if t]
+    if not toks:
+        return False
+    if all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks):
+        return True
+    if len(toks) <= 4 and not any(s.get('join') for s in row) \
+            and toks[-1] in ('p', 'pp', 'ppp', 'f', 'ff', 'fff', 'mf', 'mp', 'fp', 'sfz', 'cresc', 'dim', 'rit') \
+            and sum(len(t) <= 1 or t in _STRICT_MUSICAL for t in toks) >= len(toks) - 1:
+        return True
+    return False
+
+
+def _lyric_sane(words: list[tuple[str, float, float, float]], row: list[dict],
+                min_chars: int = 4, min_vowel_words: int = 1) -> bool:
+    """Rejects musical expression/tempo/dynamic markings and consonant/punctuation garbage."""
+    if not row or _is_dynamic_only(row):
+        return False
+    toks = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+    toks = [t for t in toks if t]
+    if not toks:
+        return False
+    total_alpha = sum(len(t) for t in toks)
+    if total_alpha < min_chars:
+        return False
+    word_toks = [
+        ''.join(re.sub(r'[^a-z]', '', p['text'].lower()) for p in w)
+        for w in _read_words(row)
+    ]
+    syl_vowel_toks = [t for t in toks if len(t) >= 2 and any(c in VOWELS for c in t)]
+    word_vowel_toks = [t for t in word_toks if len(t) >= 2 and any(c in VOWELS for c in t)]
+    if max(len(word_vowel_toks), len(syl_vowel_toks)) < min_vowel_words:
+        return False
+    raw_non_bar = sum(len(w[0].strip('|')) for w in words if w[0].strip('|'))
+    if raw_non_bar > 0 and total_alpha < 0.45 * raw_non_bar:
+        return False
+    return True
+
+
+def _alpha_len(row: list[dict]) -> int:
+    return sum(sign.isalpha() for s in row for sign in s.get('text', ''))
+
+
+def _resize_scaled(src: np.ndarray, scale: float) -> np.ndarray:
+    """Scales `src` by `scale`, clamping target width/height to >= 1 to avoid OpenCV empty-dsize errors."""
+    if src.size == 0:
+        return src
+    h, w = src.shape[:2]
+    interp = cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA
+    if w * scale >= 1.0 and h * scale >= 1.0:
+        return cv2.resize(src, None, fx=scale, fy=scale, interpolation=interp)
+    dw = max(1, int(round(w * scale)))
+    dh = max(1, int(round(h * scale)))
+    return cv2.resize(src, (dw, dh), interpolation=interp)
+
+
+def _enhance_crop(src: np.ndarray, tall: int, band_height: float, mode: str) -> np.ndarray:
+    """Applies lazy pre-OCR enhancement (CLAHE or Otsu+despeckle) to a crop scaled to `tall`."""
+    if src.size == 0:
+        return src
+    scale = tall / max(1.0, band_height)
+    if mode == 'clahe':
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(src)
+        return _resize_scaled(clahe, scale)
+    scaled = _resize_scaled(src, scale)
+    _, otsu = cv2.threshold(scaled, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    count, lbl, stats, _ = cv2.connectedComponentsWithStats((otsu == 0).astype(np.uint8), connectivity=8)
+    if count > 1:
+        drop = np.zeros(count, dtype=bool)
+        drop[1:] = stats[1:, cv2.CC_STAT_AREA] < 6
+        otsu[drop[lbl]] = 255
+    return otsu
+
+
 def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, band: dict,
               known: dict[str, int], mend: bool = True, alone: bool = False, mending: bool = True,
               agreed: frozenset[str] | set[str] = frozenset(), alike=None, short=None,
@@ -1727,11 +1826,16 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
     if SOLID:
         words = _no_solid(words, grey, band)
     unsure = alone or not _words_row(words)       # alone: no reading of the picture as it is gave a row of words
-    if (unsure or band.get('few')) and not (known and ROW_HELD):
-        return [], -1.0, False
     letters = [(sum(sign.isalpha() for sign in text), sure) for text, _, _, sure in words]
     count = sum(number for number, _ in letters)
     sure = sum(number * sure for number, sure in letters) / count if count else 0.0
+    if unsure or band.get('few'):
+        if known:
+            if not ROW_HELD:
+                return [], -1.0, False
+        else:
+            if sure < 30.0 or (band.get('few') and sure < 35.0):
+                return [], -1.0, False
     stray = False
     if CLEF and band.get('clef') is not None:
         # After the row is judged as a row of words and how sure Tesseract is of it is taken: a stray word that
@@ -1755,6 +1859,24 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         for syllable in row:
             syllable['read'] = syllable['text']         # the piece as it was read (see 'cut' in _parted)
         if not known:
+            if _is_dynamic_only(row):
+                return [], -1.0, False, spared
+            if unsure or band.get('few'):
+                lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
+                if band.get('few'):
+                    if len(lettered) == 1 and lettered[0].endswith(':'):
+                        return [], -1.0, False, spared
+                    if not _lyric_sane(words, row, min_chars=3, min_vowel_words=1):
+                        return [], -1.0, False, spared
+                elif ROW is None or sure >= ROW:
+                    need_v = 2 if (alone and len(words) > 2) else 1
+                    if not _lyric_sane(words, row, min_chars=4, min_vowel_words=need_v):
+                        return [], -1.0, False, spared
+                else:
+                    toks3 = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+                    if not _lyric_sane(words, row, min_chars=6, min_vowel_words=2) \
+                            or sum(len(t) >= 3 and any(c in VOWELS for c in t) for t in toks3) < 2:
+                        return [], -1.0, False, spared
             return row, sure, False, spared
         if ENDS:
             row = _ends(row, known, mend, band.get('carried', '') if MEND_BEFORE else '')
@@ -1768,7 +1890,11 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                 row = _mend_pair(row, known, mended, band.get('carried', '') if MEND_BEFORE else '')
             row = _mend(row, known, mended, agreed, alike, band.get('carried', ''), first_file)
         held, total = _held(row, known)
-        if unsure and (total < ROW_HELD[1] or _held(row, known, ROW_HELD[2])[0] < ROW_HELD[0] * total):
+        held_min = _held(row, known, ROW_HELD[2])[0]
+        if unsure and not (
+            (total >= ROW_HELD[1] and held_min >= ROW_HELD[0] * total)
+            or (sure >= 30.0 and total >= 8 and held_min >= 0.40 * total)
+        ):
             return [], -1.0, False, spared
         lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
         if band.get('few') and (mended or not 0 < total == held or (len(lettered) == 1 and lettered[0].endswith(':'))):
@@ -1831,9 +1957,19 @@ def _twin_row(first: list[dict], second: list[dict], upper: dict, lower: dict, g
     return sorted(kept, key=lambda syllable: syllable['x0'])
 
 
+def _vowel_words(row: list[dict]) -> int:
+    """Counts words in a row that have >= 2 alpha letters and at least one vowel."""
+    count = 0
+    for word in _read_words(row):
+        letters = ''.join(sign for part in word for sign in part['text'].lower() if sign.isalpha())
+        if len(letters) >= 2 and any(sign in VOWELS for sign in letters):
+            count += 1
+    return count
+
+
 def _stray_first(rows: list[tuple[list[dict], float]]) -> bool:
     """Whether the first of the rows under one staff is stray ink and the next one holds the words (see FIRST).
-    Each row: its syllables, and how sure Tesseract is of the row as it is (_sure)."""
+    Each row: its syllables, and how sure Tesseract is of the winning reading."""
     if not FIRST or len(rows) < 2:
         return False
     (first, sure), (second, other) = rows[:2]
@@ -1841,7 +1977,34 @@ def _stray_first(rows: list[tuple[list[dict], float]]) -> bool:
     def letters(row: list[dict]) -> bool:
         return any(sign.isalpha() for syllable in row for sign in syllable['text'])
 
-    return letters(second) and (not letters(first) or (sure < FIRST[0] and other >= FIRST[1]))
+    def clean_one_letter_lyric(row: list[dict], conf: float) -> bool:
+        if conf < 70.0:
+            return False
+        words = _read_words(row)
+        if not words:
+            return False
+        alpha_words = [''.join(c for p in w for c in p['text'].lower() if c.isalpha()) for w in words]
+        if not alpha_words or not all(t in ('o', 'i', 'a') for t in alpha_words):
+            return False
+        for s in row:
+            txt = s['text'].strip()
+            if not txt or not any(c.isalpha() for c in txt):
+                return False
+            if not all(c.isalpha() or c in ",.!?;:'\"’“-" for c in txt):
+                return False
+        return True
+
+    if not letters(second):
+        return False
+    if not letters(first):
+        return True
+    if clean_one_letter_lyric(first, sure):
+        return False
+    if sure < FIRST[0] and (other >= FIRST[1] or (other >= 65.0 and _vowel_words(second) >= 3)):
+        return True
+    if sure < 60.0 and other >= 80.0 and _vowel_words(first) <= 1 and len(first) >= 4 and _vowel_words(second) >= 4:
+        return True
+    return _vowel_words(first) == 0 and _vowel_words(second) >= 2
 
 
 def _fits(rows: list[tuple[list[tuple[str, float, float, float]], dict]], grey: np.ndarray, known: dict[str, int]) -> bool:
@@ -2023,9 +2186,14 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                        and min(right, last) - max(left, first) > 0.5 * min(right - left, last - first)
                        for other, first, last, _ in read(size)) for size in sizes)
 
-    for size in (HIGH,) + tuple(AGAIN or ()) + tuple(more):
+    raw_passed = False
+    for number, size in enumerate((HIGH,) + tuple(AGAIN or ()) + tuple(more)):
         if FEW_DASHES and size < -FEW_SIZE and best is not None and best[1] >= 0:
             break             # a row without its dashes is read only where no other reading is a row (see FEW_DASHES)
+        if number == 1 + len(AGAIN or ()):
+            raw_passed = (best is not None and best[1] >= ROW) if ROW is not None else (best is not None and best[1] >= 0)
+        if not known and raw_passed and -FEW_SIZE < size <= -ENH_CLAHE:
+            continue
         again = size < 0 or bool(SECOND and size >= SECOND)      # a second look: another picture or another file
         second = again and size > 0
         row, fit, whole = _text_row(read(size), grey, band, known, mend, again and (best is None or best[1] < 0),
@@ -2040,7 +2208,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         rows.append(row)
         if (again and CROSS_LIST and not mend and best is not None and best[1] >= 0
                 and not (known and _held(row, known)[0] > _held(best[0], known)[0])):
-            continue
+            if not (not known and ROW is not None and best[1] < ROW <= fit and _alpha_len(row) >= 0.75 * _alpha_len(best[0])):
+                continue
         if second and SECOND_MORE and best is not None and best[1] >= 0:
             (held, total), (old, before) = _held(row, known, SECOND_MORE), _held(best[0], known, SECOND_MORE)
             if not (total - held < before - old and held >= old):
@@ -2097,6 +2266,9 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             top, bottom = max(0, int(band['top'] - ROOM[0] * space)), min(height, int(band['bottom'] + ROOM[0] * space) + 1)
             first, last = max(0, int(band['x0'] - ROOM[1] * space)), min(width, int(band['x1'] + ROOM[1] * space) + 1)
             part = grey[top:bottom, first:last]
+            if band['bottom'] <= band['top'] or band['x1'] <= band['x0'] or part.size == 0:
+                readers.append((lambda size: [], ()))
+                continue
             if HELD:
                 part = _no_held(part, band['top'] - top, band['bottom'] - top)
             bare = None
@@ -2119,13 +2291,27 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     files = None
                     if SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
                         picture, tall, files = part, size % SECOND, others[size // SECOND - 1]
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        crop = _resize_scaled(picture, scale)
                     elif size < -FEW_SIZE:             # the picture without the dashes of a row of few words
                         picture, tall = clear, -size - FEW_SIZE
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        crop = _resize_scaled(picture, scale)
+                    elif -FEW_SIZE <= size <= -ENH_OTSU:
+                        tall = -size - ENH_OTSU
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'otsu')
+                    elif -ENH_OTSU < size <= -ENH_CLAHE:
+                        tall = -size - ENH_CLAHE
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'clahe')
                     else:
                         picture, tall = (part, size) if size > 0 else (bare, -size)
-                    scale = tall / max(1.0, band['bottom'] - band['top'])
-                    crop = cv2.resize(picture, None, fx=scale, fy=scale,
-                                      interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        crop = _resize_scaled(picture, scale)
+                    if crop.size == 0:
+                        seen[size] = []
+                        return seen[size]
                     edge = tall // 2
                     crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
                     seen[size] = [(text, first + (left - edge) / scale, first + (right - edge) / scale, sure)
@@ -2135,6 +2321,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 return seen[size]
 
             readers.append((read, (() if bare is None else tuple(-size for size in (HIGH,) + tuple(AGAIN or ())))
+                            + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH))
                             + (tuple(SECOND * (file + 1) + size for file in range(len(others))
                                      for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
                             + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))))
@@ -2149,17 +2336,75 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             bands = marked
         mend = bool(known) and _fits([(read(HIGH), band) for (read, _), band in zip(readers, bands)], grey, known)
         under: dict[int, list[tuple[list[dict], float]]] = {}
+        under_meta: dict[int, list[tuple[int, dict, object, tuple, bool]]] = {}
+        under_bands: dict[int, dict] = {}
         # Track the open hyphenated word at row end per part and verse so multi-verse hymns carry across systems.
         opened: dict = before if MEND_PAGE and before is not None else {}
         leaders: dict[int, object] = {}   # maps band index to its opened-word key
-        for number, ((read, more), band) in enumerate(zip(readers, bands)):
-            # The rows under one staff, from the top (as scorereader.lyrics.set_under() gives a row to the staff over it).
-            over = [index for index, staff in enumerate(layers.get('staves') or []) if staff['rows'][4] < band['top']]
-            above = max(over, key=lambda index: layers['staves'][index]['rows'][4]) if over else None
+        staves = layers.get('staves') or []
+        found = [[] for _ in bands]
+
+        def band_above(band: dict) -> int | None:
+            over = [index for index, staff in enumerate(staves) if staff['rows'][4] < band['top']]
+            return max(over, key=lambda index: staves[index]['rows'][4]) if over else None
+
+        def flush_staff(above_idx: int, pre_opened: dict) -> None:
+            rows = under.get(above_idx)
+            if not rows:
+                return
+            if _stray_first(rows):
+                rows[0][0].clear()
+                voice = staves[above_idx].get('number')
+                meta = under_meta.get(above_idx, [])
+                surviving_idx = [i for i, (r, _) in enumerate(rows) if i > 0 and r]
+                if MEND_BEFORE and known and mend and surviving_idx:
+                    first_i = surviving_idx[0]
+                    num_1, band_1, read_1, more_1, has_twin_1 = meta[first_i]
+                    if not has_twin_1 and pre_opened.get(voice) != pre_opened.get((voice, 2)):
+                        band_re = dict(band_1)
+                        if pre_opened.get(voice):
+                            band_re['carried'] = pre_opened[voice]
+                        else:
+                            band_re.pop('carried', None)
+                        found[num_1][:] = [
+                            dict(syllable, band=(page, num_1))
+                            for syllable in _pick(read_1, grey, band_re, known, mend, ways, more_1)
+                        ]
+                surviving = [r for r, _ in rows[1:] if r]
+                for v_idx, s_row in enumerate(surviving, 1):
+                    vk = voice if v_idx == 1 else (voice, v_idx)
+                    opened[vk] = _open(s_row)
+                for k in range(len(surviving) + 1, len(rows) + 1):
+                    opened.pop(voice if k == 1 else (voice, k), None)
+
+        # Group bands in top-to-bottom staff order (preserving band index within each staff) so that
+        # _stray_first() and `opened` carryover finalize per staff before the next system of the same voice.
+        grouped = [(band_above(band), number, read, more, band)
+                   for number, ((read, more), band) in enumerate(zip(readers, bands))]
+        grouped.sort(key=lambda item: (-1.0, -1, item[1]) if item[0] is None
+                     else (staves[item[0]]['rows'][4], item[0], item[1]))
+        prev_above: int | None = None
+        pre_opened: dict = dict(opened)
+        for above, number, read, more, band in grouped:
+            if above != prev_above:
+                if prev_above is not None:
+                    flush_staff(prev_above, pre_opened)
+                prev_above = above
+                pre_opened = dict(opened)
             twin = band.get('twin') if TWIN else None
             tracks = above is not None and band.get('with') is None and twin is None
+            if tracks and above in under_bands:
+                prev_band = under_bands[above]
+                prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
+                gap_prev = float(band['top'] - prev_band['bottom'])
+                if gap_prev < -0.25 * prev_h or gap_prev > 2.6 * prev_h:
+                    tracks = False
+                else:
+                    below = [st for st in staves if st['rows'][0] > band['bottom']]
+                    if below and gap_prev > 1.5 * space and min(st['rows'][0] for st in below) - band['bottom'] < gap_prev:
+                        tracks = False
             verse_num = len(under.get(above, [])) + 1 if tracks else 0
-            voice = layers['staves'][above].get('number') if tracks else None
+            voice = staves[above].get('number') if tracks else None
             vkey = voice if verse_num == 1 else ((voice, verse_num) if tracks else None)
             if MEND_BEFORE and tracks and opened.get(vkey):
                 band = dict(band, carried=opened[vkey])
@@ -2172,11 +2417,19 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 found[twin][:] = _twin_row(found[twin], row, bands[twin], band, grey, space, (page, twin))
                 if twin in leaders:
                     opened[leaders[twin]] = _open(found[twin])
+                    for meta_list in under_meta.values():
+                        for idx_m, item_m in enumerate(meta_list):
+                            if item_m[0] == twin:
+                                meta_list[idx_m] = (*item_m[:4], True)
                 row = []
-            if row and above is not None and band.get('with') is None:
-                under.setdefault(above, []).append((row, _sure(read(HIGH))))
-            found.append(row)
-        for rows in under.values():
-            if _stray_first(rows):
-                rows[0][0].clear()
+            if row and above is not None and band.get('with') is None and tracks:
+                row_letters = sum(sum(c.isalpha() for c in s['text']) for s in row)
+                win_sure = (sum(sum(c.isalpha() for c in s['text']) * s.get('sure', 0.0) for s in row) / row_letters
+                            if row_letters else _sure(read(HIGH)))
+                under.setdefault(above, []).append((row, win_sure))
+                under_meta.setdefault(above, []).append((number, band, read, more, False))
+                under_bands[above] = band
+            found[number] = row
+        if prev_above is not None:
+            flush_staff(prev_above, pre_opened)
     return [syllable for row in found for syllable in row]

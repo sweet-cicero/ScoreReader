@@ -83,9 +83,11 @@ def _staggered(letters: list[tuple], space: float, left: int, right: int) -> lis
         boxes = [letters[index] for index in np.flatnonzero(members)]
         head = min(y for _, y, _, _ in boxes)
         if LINE[2] * space <= line + under * space - head <= LINE[3] * space:
-            rows.append({'top': int(head), 'bottom': int(line + under * space),
-                         'x0': max(left, int(min(x for x, _, _, _ in boxes) - past * space)),
-                         'x1': min(right, int(max(x + w for x, _, w, _ in boxes) + past * space)), 'own': True})
+            x0 = max(left, int(min(x for x, _, _, _ in boxes) - past * space))
+            x1 = min(right, int(max(x + w for x, _, w, _ in boxes) + past * space))
+            if x1 > x0:
+                rows.append({'top': int(head), 'bottom': int(line + under * space),
+                             'x0': x0, 'x1': x1, 'own': True})
     return rows
 
 
@@ -107,7 +109,7 @@ def _split_stacked(band: dict, letters: list[tuple], space: float) -> list[dict]
     parts.sort(key=lambda row: row['top'])
     # Require vertical separation and horizontal overlap so stacked verses split without breaking refrains.
     for first, second in zip(parts, parts[1:]):
-        if second['bottom'] - first['bottom'] < 0.70 * space:
+        if second['top'] < first['bottom'] - 0.25 * space or second['bottom'] - first['bottom'] < 1.15 * space:
             return [band]
         overlap = min(first['x1'], second['x1']) - max(first['x0'], second['x0'])
         narrower = min(first['x1'] - first['x0'], second['x1'] - second['x0'])
@@ -198,9 +200,40 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
         if STAGGER and staggered and high_stretch:
             # The letters between these two staves that stand in no row: with the stretch, the short rows beside it.
             found = [band for band in bands if top <= band['top'] < bottom]
+            left, right = int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))
             rest = [(x, y, w, h) for x, y, w, h in letters if y >= top and y + h <= bottom
+                    and x + w > left and x < right
                     and not any(band['top'] <= y + h / 2 <= band['bottom'] for band in found)]
-            bands.extend(_staggered(rest, space, int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))))
+            bands.extend(_staggered(rest, space, left, right))
+        if staggered and top >= upper['rows'][4] and not any(top <= band['top'] < bottom for band in bands):
+            # Fallback for tall handwritten or wide connected/cursive lyric CCs when strict band detection found nothing.
+            left, right = int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))
+            relaxed = [
+                (int(x), int(y), int(w), int(h)) for x, y, w, h, _ in stats[1:count]
+                if y >= top and y + h <= bottom and x + w > left and x < right
+                and 0.28 * space <= h <= 2.8 * space and w <= 18.0 * space and w <= 10.0 * h
+            ]
+            if upper is not lower or len(relaxed) >= 4:
+                rcover = np.zeros(bottom - top, dtype=int)
+                for _, y, w, h in relaxed:
+                    weight = min(6, max(1, int(round(w / (0.9 * space))))) if w > 2.2 * space else 1
+                    rcover[y - top:y + h - top] += weight
+                edge = int(0.3 * space)
+                least = SPARSE or 4
+                while True:
+                    rpeak = int(rcover.argmax()) if rcover.size else 0
+                    if not rcover.size or rcover[rpeak] < least:
+                        break
+                    rfloor = max(2, LINE[1] * rcover[rpeak])
+                    rfirst = rlast = rpeak
+                    while rfirst > 0 and rcover[rfirst - 1] >= rfloor:
+                        rfirst -= 1
+                    while rlast + 1 < len(rcover) and rcover[rlast + 1] >= rfloor:
+                        rlast += 1
+                    if LINE[2] * space <= rlast - rfirst + 1 <= 2.8 * space and right > left:
+                        bands.append({'top': top + rfirst, 'bottom': top + rlast,
+                                      'x0': left, 'x1': right, 'few': True})
+                    rcover[max(0, rfirst - edge):rlast + edge + 1] = 0
         if BESIDE and staggered:
             _beside([band for band in bands if top <= band['top'] < bottom], letters,
                     bow if HEIGHTS and top >= upper['rows'][4] else None, space)
@@ -236,9 +269,13 @@ def _beside(bands: list[dict], letters: list[tuple], bow=None, space: float = 0.
         if (high < start or low > end) and second['top'] - first['bottom'] <= HEIGHTS[0] * tall:
             second['twin'], second['reach'] = first, (int(start), int(end), int(low), int(high))
             if low > end:
-                second['x0'] = max(second['x0'], int(low - HEIGHTS[1] * space))
+                x0 = max(second['x0'], int(low - HEIGHTS[1] * space))
+                if x0 < second['x1']:
+                    second['x0'] = x0
             else:
-                second['x1'] = min(second['x1'], int(high + HEIGHTS[1] * space))
+                x1 = min(second['x1'], int(high + HEIGHTS[1] * space))
+                if x1 > second['x0']:
+                    second['x1'] = x1
     for band in bands[1:]:
         if not (band.get('own') or first.get('own')):
             continue

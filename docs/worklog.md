@@ -11437,5 +11437,26 @@ Milestone M4 hardens multi-system layout detection, cross-page part alignment, c
 | `thick_dev` | 15 | **80.89%** (**+0.64 pp** vs 80.25%) | 3,986/5,145 / 199 | **85.08%** (**+0.65 pp** vs 84.43%) | 3,879/4,804 | **60.00%** (**+1.03 pp** vs 58.97%; 69/152, em=78) | — | 7/12 | — |
 | `hand_dev` | 124 | **72.58%** (**+0.16 pp** vs 72.42%) | 20,631/27,064 / 4,613 | **80.06%** (**+0.14 pp** vs 79.92%) | 19,949/26,277 | **10.03%** (+0.03 pp; 84/1567, em=108) | — | 60/85 | — |
 
+### 5. M5: Multi-Verse OCR, Word Band Recovery & Lyrics Syllable F1 (29 November 2026)
+
+Milestone M5 improves multi-verse OCR, word-band recovery, and lyrics alignment across clean, thick photocopy, and hand-copied scans (including resolving the M1 `wedding-service--s2` empty-crop crash so `hand_dev` completes `124/124` cleanly) while keeping `scorereader/*.npz` untouched (`689,438 B < 1 MiB`), zero PyTorch runtime, and all locked holdout splits uninspected and unexecuted:
+
+- **OCR, word-band, and lyrics upgrades (`scorereader/{words,ocr,lyrics,letters,music}.py`, `bench/{test_suite,test_abc_roundtrip}.py`):**
+  - `words.py`: Added `[left, right]` bounds clamping in `_staggered()`/`_beside()`, non-overlap checks in `_split_stacked()`, and a `staggered=True`-only cursive/tall word-row fallback leaving `word_bands(staggered=False)` bit-for-bit unchanged.
+  - `ocr.py`: Added empty-crop and `_resize_scaled()` guards (fixing the `wedding-service--s2` `cv2.error` crash), lazy CLAHE/Otsu+despeckle crop enhancement fallbacks, `_lyric_sane()` / `_is_dynamic_only()` gating, `_stray_first()` clean 1-letter lyric preservation (`'O'`, `'I'`, `'A'` at `sure >= 70.0`), and top-to-bottom per-staff `flush_staff()` carryover synchronization in `read_rows()`.
+  - `lyrics.py`: Added `_is_stacked_verse()` overlap/dynamic guards (shared `_STRICT_MUSICAL` excluding `'a'`, `'e'`, `'con'`, `'al'`, `'da'`, `'grave'`, `'fine'`, `'ten'`), rubric skipping, contiguous `1..N` verse numbering, and recited empty-`under` recovery in `set_under()`.
+  - `letters.py` & `music.py`: Added empty-crop guard in `row_glyphs()` + 5th-percentile `line_metrics()` fallback (`letters.py`), and stripped `'lyric'`/`'lyrics'`/`'syllabic'` from copied unison/ison notes in `held()` (`music.py`).
+  - `bench/test_suite.py` & `bench/test_abc_roundtrip.py`: Added 5 M5 regression unit tests (`20 -> 25` tests) and `fx_m5_multipage_3verse_hymn` ABC 2.1 round-trip fixture.
+- **Verified M5 results (`out/tools/omr-bench/verovio-venv/bin/python`, zero PyTorch, `.npz` weights unchanged at `689,438 B`):**
+  - **Suites & layout checks:** `bench/test_suite.py` **25/25 PASS** (default & `SCOREREADER_HEADNET=off`), `bench/test_abc_roundtrip.py` **PASS** (`18+190+15+2`, `0 failed`), `bench/drawn_check.py` **6/6 ok**, `bench/staves_check.py` **38/38**, `bench/systems_check.py` **37/38**.
+  - **Verovio Five-Font (150 runs):** Staff F1 **99.82%** (`P=99.84%`, `R=99.80%`), Parts F1 **99.73%**, Rest/Repeat/Slur F1 **100.00%** (`220/220` / `20/20` / `40/40`), Onset **99.82%**, Meter **150/150**.
+
+| Split (`--tesseract --lyrics`) | Scores | Parts F1 (vs M4 `8906f9d`) | Staff F1 | Rest F1 (vs M4) | Meters | `>=99%` / `>=99.9%` F1 | Syl F1 (vs M1 Baseline) | Word Acc (vs M1) | Word F1 (vs M1) |
+|---|---:|---|---:|---|---:|---:|---|---|---|
+| `thick_dev` | 15/15 | **80.89%** (0.00 pp) | **85.08%** | **60.00%** (0.00 pp; 69/152) | 7/12 | — | **74.27%** (**+3.50 pp** vs 70.77%) | **68.50%** (**+4.94 pp**) | **69.43%** (**+1.91 pp**) |
+| `hand_dev` | 124/124 (exit 0) | **72.58%** (0.00 pp) | **80.06%** | **10.03%** (0.00 pp; 84/1567) | 60/85 | — | **74.67%** (**+0.88 pp** vs 73.79%) | **69.39%** (**+2.19 pp**) | **69.06%** (**+0.34 pp**) |
+| `clean_dev` | 52/52 | **92.10%** (0.00 pp) | **92.39%** | **88.33%** (0.00 pp; 227/278) | 22/25 | **25/52** \| **16/52** | **85.30%** (**+0.82 pp** vs 84.48%) | **82.36%** (**+1.41 pp**) | **81.49%** (**+0.32 pp**) |
+
+
 
 

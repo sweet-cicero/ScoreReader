@@ -201,7 +201,8 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                         free = note['onset'] + note['length']
                     elif not (at <= note['onset'] < onset and note['voice'] == min(other['voice'] for other in melody_notes)):
                         continue
-                    bar.append({key: value for key, value in dict(note, tie_start=False, tie_stop=False, slur_start=False, slur_stop=False).items() if key != 'lyric'})
+                    bar.append({key: value for key, value in dict(note, tie_start=False, tie_stop=False, slur_start=False, slur_stop=False).items()
+                                if key not in ('lyric', 'lyrics', 'syllabic')})
             elif onset > at and state.get('note') is not None:
                 piece = dict(state['note'], onset=at, length=onset - at, tie_stop=state.get('last') is not None, tie_start=False)
                 if state.get('last') is not None:

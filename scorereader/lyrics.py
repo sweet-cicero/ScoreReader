@@ -87,6 +87,19 @@ RECITED = True          # a syllable that has no note of its own is sung on the 
 MELISMA_MAX = 6         # maximum continuation columns skipped inside one cross-pitch melisma slur
 VERSE_GAP = 2.6         # maximum gap between stacked verses in multiples of max(space, previous band height)
 RUBRIC_LABELS = ('chanter:', 'choir:', 'priest:', 'deacon:', 'reader:', 'clergy:')
+_DYNAMIC_TOKENS = frozenset({
+    'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mf', 'mp', 'fp', 'sf', 'sfz', 'sfp',
+    'rf', 'rfz', 'cresc', 'crescendo', 'decresc', 'decrescendo', 'dim', 'dimin', 'diminuendo',
+    'rit', 'ritard', 'ritardando', 'rall', 'rallentando', 'accel', 'accelerando',
+    'allarg', 'allargando', 'tempo', 'a', 'e', 'con', 'moto', 'brio', 'molto', 'poco',
+    'piu', 'meno', 'legato', 'leggiero', 'possibile', 'staccato', 'tenuto', 'ten',
+    'marcato', 'dolce', 'espress', 'espressivo', 'vivace', 'andante', 'andantino',
+    'moderato', 'allegro', 'allegretto', 'adagio', 'largo', 'larghetto', 'lento',
+    'presto', 'prestissimo', 'grave', 'maestoso', 'cantabile', 'sostenuto', 'sempre',
+    'subito', 'simile', 'fine', 'unison', 'solo', 'tutti', 'div', 'divisi', 'unis',
+    'tacet', 'attacca', 'da', 'capo', 'dal', 'segno', 'al', 'coda', 'semzanl',
+})
+_STRICT_MUSICAL = _DYNAMIC_TOKENS - {'a', 'e', 'con', 'al', 'da', 'grave', 'fine', 'ten'}
 
 
 class Words(collections.Counter):
@@ -845,6 +858,8 @@ def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: fl
     """Returns True when a subsequent word row under a staff belongs to a stacked verse rather than a heading."""
     prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
     gap_prev = float(band['top'] - prev_band['bottom'])
+    if gap_prev < -0.25 * prev_h:
+        return False
     if gap_prev > VERSE_GAP * prev_h:
         return False
     below = [st for st in staves if st['rows'][0] > band['bottom']]
@@ -853,6 +868,16 @@ def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: fl
         if gap_prev > 1.5 * space and gap_next < gap_prev:
             return False
     if row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
+        return False
+    toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+    toks = [t for t in toks if t]
+    if not toks:
+        return False
+    if all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks):
+        return False
+    if len(toks) <= 4 and not any(s.get('join') for s in row) \
+            and toks[-1] in ('p', 'pp', 'ppp', 'f', 'ff', 'fff', 'mf', 'mp', 'fp', 'sfz', 'cresc', 'dim', 'rit') \
+            and sum(len(t) <= 1 or t in _STRICT_MUSICAL for t in toks) >= len(toks) - 1:
         return False
     return True
 
@@ -894,7 +919,10 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             continue
         index = max(over, key=lambda index: staves[index]['rows'][4])
         row = sorted(rows[number], key=lambda syllable: syllable['x0'])
-        if index in last_band_of and not _is_stacked_verse(band, last_band_of[index], staves, space, row):
+        if index in last_band_of:
+            if not _is_stacked_verse(band, last_band_of[index], staves, space, row):
+                continue
+        elif row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
             continue
         columns: list[list[int]] = []
         for at in sorted((at for at, note in enumerate(result['notes']) if note['staff'] == index),
@@ -905,9 +933,6 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 columns.append([at])
         if not columns or not row:
             continue
-        verse = verse_of.get(index, 0) + 1
-        verse_of[index] = verse
-        last_band_of[index] = band
         places = [result['notes'][column[0]]['x'] for column in columns]
         # Merge a margin verse number ('1.', '2.') onto the first syllable so it does not shift note alignment.
         if len(row) >= 2 and re.match(r'^[1-9]\.?$', row[0]['text'].strip()):
@@ -956,11 +981,12 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
         texts: dict[int, str] = {}
         first: dict[int, int] = {}       # for each note with words: its first and its last syllable in the row
         final: dict[int, int] = {}
-        last, before, begun = None, '', 0
+        last, before, begun, end_at = None, '', 0, 0
         for at, syllable in enumerate(row):
             text = syllable['text'].strip(".,'")
             if not text:
                 continue
+            end_at = at
             link = '-' if at and row[at - 1].get('join') else ' '
             if at in under:
                 last = under[at]
@@ -976,6 +1002,31 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             else:
                 texts[last] += link + text
                 final[last] = at
+        if not texts and before and RECITED and columns:
+            usable = [j for j in range(len(columns)) if not melisma[j]]
+            if usable:
+                row_x0, row_x1 = row[begun]['x0'], row[end_at]['x1']
+                best_j = min(usable, key=lambda j: (
+                    0.0 if row_x0 <= places[j] <= row_x1
+                    else min(abs(places[j] - row_x0), abs(places[j] - row_x1))
+                ))
+                dist = (0.0 if row_x0 <= places[best_j] <= row_x1
+                        else min(abs(places[best_j] - row_x0), abs(places[best_j] - row_x1)))
+                limit = (12.0 if any(s.get('join') for s in row) else 8.0) * space
+                toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+                toks = [t for t in toks if t]
+                has_vowel_word = any(len(t) >= 2 and any(c in 'aeiouy' for c in t) for t in toks)
+                is_rubric = bool(row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS)
+                is_dyn = bool(toks and all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks))
+                if dist <= limit and has_vowel_word and not is_rubric and not is_dyn:
+                    texts[best_j] = before
+                    first[best_j] = begun
+                    final[best_j] = end_at
+        if not texts:
+            continue
+        verse = verse_of.get(index, 0) + 1
+        verse_of[index] = verse
+        last_band_of[index] = band
         for j, text in texts.items():
             column = columns[j]
             top = min(column, key=lambda at: (result['notes'][at]['voice'], -result['notes'][at]['midi']))

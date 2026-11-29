@@ -917,6 +917,307 @@ def test_m4_worker2_regression_fixes() -> None:
             f'floating block rest not rescued by mate: {rescued}')
 
 
+def test_m5_bounds_and_empty_crop_guards() -> None:
+    """Verify word_rows x0>x1 prevention, ocr empty-crop guards, and letters.row_glyphs empty-crop guard."""
+    from scorereader import letters, ocr, words
+
+    space = 12.0
+    bare = np.zeros((320, 600), dtype=np.uint8)
+    # Create a high-stretch gap between staff 0 (x=150..400) and staff 1 (x=150..400),
+    # placing a tall stretch inside [150, 400] and a staggered letter cluster strictly OUTSIDE [150, 400] (at x=480..560).
+    for k in range(6):
+        bare[80:115, 170 + k * 24:182 + k * 24] = 1
+        bare[80:95, 170 + k * 24:182 + k * 24] = 1
+    for k in range(6):
+        bare[82:96, 460 + k * 14:469 + k * 14] = 1  # strictly right of x1=400
+        bare[100:114, 40 + k * 14:49 + k * 14] = 1  # strictly left of x0=150
+    layers = {
+        'bare': bare,
+        'ink': bare.copy(),
+        'grey': np.where(bare > 0, np.uint8(0), np.uint8(255)),
+        'space': space,
+        'staves': [
+            {'rows': [20.0 + i * space for i in range(5)], 'x0': 150.0, 'x1': 400.0, 'space': space, 'number': 0},
+            {'rows': [180.0 + i * space for i in range(5)], 'x0': 150.0, 'x1': 400.0, 'space': space, 'number': 1},
+        ],
+    }
+    rows = words.word_rows(layers)
+    assert all(b['x1'] > b['x0'] and b['bottom'] > b['top'] for b in rows), f'invalid bounds in word_rows: {rows}'
+    # Direct _staggered check with out-of-bounds letters must skip x1 <= x0.
+    oob = [(480 + k * 12, 90, 8, 12) for k in range(6)]
+    assert words._staggered(oob, space, 150, 400) == []
+
+    # Empty-crop guards in ocr and letters must never raise cv2.error.
+    empty_w = np.full((24, 0), 255, dtype=np.uint8)
+    empty_h = np.full((0, 40), 255, dtype=np.uint8)
+    assert ocr._no_held(empty_w, 5, 17).size == 0
+    assert ocr._no_held(empty_h, 5, 17).size == 0
+    assert ocr._no_held(np.full((24, 40), 255, dtype=np.uint8), 10, 10).shape == (24, 40)
+    assert ocr._no_cross(empty_w, np.full((60, 0), 255, dtype=np.uint8), 10, 5, 17, space).size == 0
+    out_d, dashes = ocr._no_dashes(empty_w, 5, 17, 100)
+    assert out_d.size == 0 and dashes == []
+    assert letters.row_glyphs(layers, {'top': 80, 'bottom': 95, 'x0': 400, 'x1': 350}) == []
+    assert letters.row_glyphs(layers, {'top': 900, 'bottom': 910, 'x0': 150, 'x1': 350}) == []
+
+
+def test_m5_word_rows_recovery_and_invariance() -> None:
+    """Verify _split_stacked non-overlap, word_rows tall/cursive recovery, and word_bands bit-for-bit invariance."""
+    from scorereader import words
+
+    space = 20.0
+    # 1. Single tall jittery band (10px baseline jitter) must NOT be split into overlapping duplicate bands.
+    jitter_letters = []
+    for k in range(12):
+        y = 100 + (0 if k % 2 == 0 else 10)
+        jitter_letters.append((120 + k * 25, y, 14, 24))
+    tall_band = {'top': 100, 'bottom': 142, 'x0': 100, 'x1': 500}
+    assert words._split_stacked(tall_band, jitter_letters, space) == [tall_band]
+
+    # 2. Genuine two-verse stacked band (>= 1.15*space separation, non-overlapping) MUST split.
+    stacked_letters = (
+        [(120 + k * 24, 100, 12, 18) for k in range(6)]
+        + [(120 + k * 24, 134, 12, 18) for k in range(6)]
+    )
+    stacked_band = {'top': 100, 'bottom': 158, 'x0': 100, 'x1': 500}
+    split_out = words._split_stacked(stacked_band, stacked_letters, space)
+    assert len(split_out) == 2 and split_out[1]['top'] >= split_out[0]['bottom'] - 0.25 * space
+
+    # 3. Inter-staff gap with wide cursive connected CC (w=7*space) + tall handwritten CC (h=2.3*space):
+    #    word_bands(staggered=False) stays empty/identical (zero impact on cut_stems), while word_rows recovers a few=True band.
+    bare = np.zeros((380, 700), dtype=np.uint8)
+    bare[235:260, 180:320] = 1  # wide cursive connected word: w=140 = 7.0*space, h=25 = 1.25*space
+    bare[224:270, 350:370] = 1  # tall handwritten letter: w=20, h=46 = 2.3*space
+    bare[110:190, 250:252] = 1  # stem extending toward gap
+    layers = {
+        'bare': bare,
+        'ink': bare.copy(),
+        'grey': np.where(bare > 0, np.uint8(0), np.uint8(255)),
+        'space': space,
+        'staves': [
+            {'rows': [40.0 + i * space for i in range(5)], 'x0': 100.0, 'x1': 600.0, 'space': space, 'number': 0},
+            {'rows': [300.0 + i * space for i in range(5)], 'x0': 100.0, 'x1': 600.0, 'space': space, 'number': 1},
+        ],
+    }
+    assert words.word_bands(layers, staggered=False) == []
+    rows = words.word_rows(layers)
+    assert len(rows) == 1 and rows[0].get('few') is True and rows[0]['x0'] == 100 and rows[0]['x1'] == 600
+    assert words.word_bands(layers, staggered=False) == []
+    # Verify cut_stems using word_bands vs baseline (0 cuts).
+    heads = [{'cy': 110.0, 'stems': [{'x': 251.0, 'direction': 'down', 'end': 190}]}]
+    assert words.cut_stems(layers, heads, words.word_bands(layers)) == 0
+
+
+def test_m5_ocr_sanity_stray_first_and_opened() -> None:
+    """Verify _lyric_sane dynamic rejection, _stray_first lexical filter, and opened carryover realignment."""
+    from scorereader import ocr
+
+    # 1. Dynamic/tempo & consonant garbage rejected; real lyrics accepted.
+    assert not ocr._lyric_sane([('pp', 10, 30, 80.0)], [{'text': 'pp', 'join': False}])
+    assert not ocr._lyric_sane([('molto', 10, 50, 90.0), ('rit.', 55, 90, 90.0)],
+                               [{'text': 'molto', 'join': False}, {'text': 'rit.', 'join': False}])
+    assert not ocr._lyric_sane([('Vivace', 10, 60, 80.0), ('e', 65, 75, 80.0), ('leggiero', 80, 140, 80.0)],
+                               [{'text': 'Vivace', 'join': False}, {'text': 'e', 'join': False}, {'text': 'leggiero', 'join': False}])
+    assert not ocr._lyric_sane([('4d', 10, 30, 80.0), ('4', 35, 45, 80.0), ('d', 50, 60, 80.0)],
+                               [{'text': '4d', 'join': False}, {'text': 'd', 'join': False}])
+    assert ocr._lyric_sane([('A-', 10, 30, 60.0), ('men.', 32, 70, 60.0)],
+                           [{'text': 'A', 'join': True}, {'text': 'men.', 'join': False}], min_chars=3)
+    assert ocr._lyric_sane([('Lord', 10, 50, 50.0), ('have', 55, 95, 50.0), ('mer-cy', 100, 160, 50.0)],
+                           [{'text': 'Lord', 'join': False}, {'text': 'have', 'join': False},
+                            {'text': 'mer', 'join': True}, {'text': 'cy', 'join': False}])
+
+    # 2. _stray_first rejects no-vowel stray ink even when sure >= 50 and next row < 80.
+    stray = ([{'text': 'I,', 'join': False}, {'text': 'Nv;', 'join': False}, {'text': 'l', 'join': False}], 53.6)
+    real = ([{'text': 'Lord', 'join': False}, {'text': 'Je', 'join': True}, {'text': 'sus', 'join': False},
+             {'text': 'Christ', 'join': False}], 69.5)
+    assert ocr._stray_first([stray, real]) is True
+    assert ocr._stray_first([real, real]) is False
+
+    # 3. Mocked read_rows verifying _stray_first clears row 0 and realigns `opened` carryover to surviving verse 1.
+    layers = {
+        'grey': np.full((320, 600), 255, dtype=np.uint8),
+        'space': 20.0,
+        'staves': [{'rows': [40.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0}],
+        'words': [
+            {'top': 140, 'bottom': 160, 'x0': 80, 'x1': 520},
+            {'top': 170, 'bottom': 192, 'x0': 80, 'x1': 520},
+        ],
+    }
+    orig_avail, orig_line = ocr.available, ocr._line
+    try:
+        ocr.available = lambda: True
+
+        def fake_line(crop, folder, name, files=None):
+            if '_0_' in name:
+                return [('I,', 50, 70, 54.0), ('Nv;', 80, 110, 54.0), ('l', 120, 130, 54.0)]
+            return [('Lord', 50, 110, 72.0), ('glo-', 120, 190, 72.0)]
+
+        ocr._line = fake_line
+        carried_out: dict = {}
+        syls = ocr.read_rows(layers, page=0, lex=None, before=carried_out)
+        assert [s['text'] for s in syls if s.get('text')] == ['Lord', 'glo'], f'unexpected syls: {syls}'
+        assert carried_out.get(0) == 'glo', f'opened carryover not realigned after _stray_first: {carried_out}'
+        assert (0, 2) not in carried_out, f'stale (0, 2) carryover leaked: {carried_out}'
+    finally:
+        ocr.available = orig_avail
+        ocr._line = orig_line
+
+
+def test_m5_multiverse_stacking_and_recited_under() -> None:
+    """Verify _is_stacked_verse guards, rubric verse-1 skip, recited empty-under recovery, and ison lyric stripping."""
+    from scorereader.lyrics import _is_stacked_verse, set_under
+    from scorereader.music import held
+
+    staves = [
+        _dummy_staff(0),
+        {'rows': [360.0 + k * 20.0 for k in range(5)], 'x0': 100.0, 'x1': 1600.0, 'space': 20.0, 'number': 1},
+    ]
+    space = 20.0
+    prev = {'top': 210, 'bottom': 230, 'x0': 100, 'x1': 1500}
+    # Overlapping duplicate rejected.
+    assert not _is_stacked_verse({'top': 218, 'bottom': 238, 'x0': 100, 'x1': 1500}, prev, staves, space,
+                                 [{'text': 'Lord', 'join': False}])
+    # Dynamic-only trailing band rejected.
+    assert not _is_stacked_verse({'top': 240, 'bottom': 260, 'x0': 100, 'x1': 1500}, prev, staves, space,
+                                 [{'text': 'molto', 'join': False}, {'text': 'rit.', 'join': False}])
+    # Detached heading near next staff rejected.
+    assert not _is_stacked_verse({'top': 310, 'bottom': 330, 'x0': 100, 'x1': 1500}, prev, staves, space,
+                                 [{'text': 'Tone', 'join': False}, {'text': '4', 'join': False}])
+    # Valid 3rd and 4th stacked verses accepted.
+    v3 = {'top': 265, 'bottom': 285, 'x0': 100, 'x1': 1500}
+    v4 = {'top': 292, 'bottom': 312, 'x0': 100, 'x1': 1500}
+    assert _is_stacked_verse(v3, {'top': 238, 'bottom': 258, 'x0': 100, 'x1': 1500}, staves, space,
+                             [{'text': 'Grant', 'join': False}, {'text': 'us', 'join': False}])
+    assert _is_stacked_verse(v4, v3, staves, space,
+                             [{'text': 'Now', 'join': False}, {'text': 'and', 'join': False}])
+
+    # set_under: skip spoken rubric on verse 1, keep contiguous 1..N verse numbers, and recover recited empty-under.
+    bands = [
+        {'top': 205, 'bottom': 225, 'x0': 100, 'x1': 1500},  # band 0: spoken rubric -> skipped
+        {'top': 232, 'bottom': 252, 'x0': 100, 'x1': 1500},  # band 1: recited phrase >3*space from note -> becomes verse 1
+        {'top': 258, 'bottom': 278, 'x0': 100, 'x1': 1500},  # band 2: verse 2 aligned directly under notes
+    ]
+    base_notes = [
+        {'staff': 0, 'x': 300.0, 'voice': 1, 'midi': 67, 'onset': Fraction(0), 'length': Fraction(2), 'step': 'G', 'alter': 0, 'octave': 4},
+        {'staff': 0, 'x': 420.0, 'voice': 1, 'midi': 69, 'onset': Fraction(2), 'length': Fraction(2), 'step': 'A', 'alter': 0, 'octave': 4},
+    ]
+    notes = [dict(n) for n in base_notes]
+    part_notes = [dict(n) for n in base_notes]
+    result = {'layers': {'staves': staves[:1], 'words': bands, 'space': space}, 'notes': notes, 'part_notes': part_notes}
+    syllables = [
+        {'band': (0, 0), 'x0': 120.0, 'x1': 200.0, 'text': 'Deacon:', 'join': False},
+        {'band': (0, 0), 'x0': 210.0, 'x1': 290.0, 'text': 'Wisdom.', 'join': False},
+        {'band': (0, 1), 'x0': 510.0, 'x1': 570.0, 'text': 'Glo-ry', 'join': False},  # 90px = 4.5*space > UNDER=3.0*space
+        {'band': (0, 1), 'x0': 580.0, 'x1': 610.0, 'text': 'to', 'join': False},
+        {'band': (0, 1), 'x0': 620.0, 'x1': 660.0, 'text': 'God', 'join': False},
+        {'band': (0, 2), 'x0': 290.0, 'x1': 315.0, 'text': 'Save', 'join': False},
+        {'band': (0, 2), 'x0': 410.0, 'x1': 435.0, 'text': 'us', 'join': False},
+    ]
+    set_under(result, syllables, 0)
+    assert notes[1].get('lyric') == 'Glo-ry to God', f'recited empty-under failed: {notes[1]}'
+    assert notes[0].get('lyrics') == [(2, 'Save', 'single')] and notes[1].get('lyrics') == [(1, 'Glo-ry to God', 'single'), (2, 'us', 'single')]
+
+    # music.held() unison copy must strip 'lyric', 'lyrics', and 'syllabic'.
+    melody = [[{
+        'x': 100.0, 'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4, 'midi': 67,
+        'lyric': 'Lord', 'syllabic': 'single', 'lyrics': [(1, 'Lord', 'single')],
+    }]]
+    ison_bars = held(melody, [[{'x': 0.0, 'unison': True}]], lambda ev: None, space, {'unison': True})
+    assert ison_bars == [[{'x': 100.0, 'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4,
+                           'midi': 67, 'tie_start': False, 'tie_stop': False, 'slur_start': False, 'slur_stop': False}]]
+
+
+def test_m5_challenger_edge_case_remediation() -> None:
+    """Verify narrow-tall crop resize floor, multi-system _stray_first+opened carryover, and dynamic/1-letter edge cases."""
+    from scorereader import lyrics, ocr
+
+    # 1. Narrow-tall (500, 3) crop in _enhance_crop and read_rows must clamp width >= 1 (no !dsize.empty()).
+    narrow = np.full((500, 3), 200, dtype=np.uint8)
+    assert ocr._enhance_crop(narrow, 40, 500.0, 'clahe').shape == (40, 1)
+    assert ocr._enhance_crop(narrow, 40, 500.0, 'otsu').shape == (40, 1)
+    narrow_layers = {
+        'grey': np.full((600, 100), 255, dtype=np.uint8),
+        'space': 0.5,
+        'staves': [{'rows': [1.0, 2.0, 3.0, 4.0, 5.0], 'x0': 0.0, 'x1': 100.0, 'space': 0.5, 'number': 0}],
+        'words': [{'top': 10, 'bottom': 500, 'x0': 0, 'x1': 1}],
+    }
+    orig_avail, orig_line, orig_pick = ocr.available, ocr._line, ocr._pick
+    try:
+        ocr.available = lambda: True
+        ocr._line = lambda *a, **kw: []
+        assert ocr.read_rows(narrow_layers) == []
+    finally:
+        ocr.available = orig_avail
+        ocr._line = orig_line
+
+    # 2. Multi-system same-voice _stray_first + opened carryover:
+    #    System 1 stray row 0 ('Tr-') must not leak into System 2, and System 1 must not overwrite System 2's final `before`.
+    ms_layers = {
+        'grey': np.full((500, 600), 255, dtype=np.uint8),
+        'space': 20.0,
+        'staves': [
+            {'rows': [40.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+            {'rows': [240.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+        ],
+        'words': [
+            {'top': 140, 'bottom': 160, 'x0': 80, 'x1': 520},
+            {'top': 170, 'bottom': 192, 'x0': 80, 'x1': 520},
+            {'top': 360, 'bottom': 382, 'x0': 80, 'x1': 520},
+        ],
+    }
+    seen_carried: dict[int, object] = {}
+    try:
+        ocr.available = lambda: True
+
+        def fake_ms_line(crop, folder, name, files=None):
+            if '_0_' in name:
+                return [('zz', 200, 240, 45.0), ('Tr-', 250, 290, 45.0)]
+            if '_1_' in name:
+                return [('Lord', 50, 110, 85.0), ('glo-', 120, 190, 85.0)]
+            return [('ri-', 50, 110, 85.0), ('ous', 120, 190, 85.0)]
+
+        def spy_pick(read, grey, band, known, mend=True, ways=None, more=()):
+            seen_carried[band['top']] = band.get('carried')
+            return orig_pick(read, grey, band, known, mend, ways, more)
+
+        ocr._line = fake_ms_line
+        ocr._pick = spy_pick
+        carried_out: dict = {}
+        syls = ocr.read_rows(ms_layers, page=0, lex=None, before=carried_out)
+        assert seen_carried.get(360) == 'glo', f'System 2 received wrong carryover: {seen_carried}'
+        assert carried_out == {0: ''}, f'System 1 overwrote System 2 end-of-page carryover: {carried_out}'
+        assert [s['text'] for s in syls] == ['Lord', 'glo', 'ri', 'ous'], f'unexpected syls: {syls}'
+    finally:
+        ocr.available = orig_avail
+        ocr._line = orig_line
+        ocr._pick = orig_pick
+
+    # 3. _is_dynamic_only accepts English hymn words ('From the grave', 'grave', 'a fine', 'ten') while rejecting dynamics,
+    #    and _stray_first preserves high-confidence 1-letter lyric rows ('O', 'I', 'A').
+    for phrase in (
+        [{'text': 'From', 'join': False}, {'text': 'the', 'join': False}, {'text': 'grave', 'join': False}],
+        [{'text': 'grave', 'join': False}],
+        [{'text': 'a', 'join': False}, {'text': 'fine', 'join': False}],
+        [{'text': 'ten', 'join': False}],
+    ):
+        assert not ocr._is_dynamic_only(phrase), f'false dynamic rejection: {phrase}'
+        assert lyrics._is_stacked_verse({'top': 240, 'bottom': 260, 'x0': 100, 'x1': 500},
+                                        {'top': 210, 'bottom': 230, 'x0': 100, 'x1': 500}, [], 20.0, phrase)
+    for dyn in (
+        [{'text': 'pp', 'join': False}],
+        [{'text': 'cresc.', 'join': False}],
+        [{'text': 'molto', 'join': False}, {'text': 'rit.', 'join': False}],
+        [{'text': 'a', 'join': False}, {'text': 'tempo', 'join': False}],
+        [{'text': 'Vivace', 'join': False}, {'text': 'e', 'join': False},
+         {'text': 'leggiero', 'join': False}, {'text': 'possibile', 'join': False}],
+    ):
+        assert ocr._is_dynamic_only(dyn), f'dynamic marking missed: {dyn}'
+
+    second_row = ([{'text': 'Praise', 'join': False}, {'text': 'the', 'join': False}, {'text': 'Lord', 'join': False}], 85.0)
+    assert ocr._stray_first([([{'text': 'O', 'join': False}], 85.0), second_row]) is False
+    assert ocr._stray_first([([{'text': 'I', 'join': False}], 75.0), second_row]) is False
+    assert ocr._stray_first([([{'text': 'O~', 'join': False}], 85.0), second_row]) is True
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_musicxml_chord_cursor_unequal_lengths,
@@ -938,6 +1239,11 @@ TESTS = [
     test_m4_hymn_pairing_and_cluster_merge,
     test_m4_grammar_partial_step_and_triplet,
     test_m4_worker2_regression_fixes,
+    test_m5_bounds_and_empty_crop_guards,
+    test_m5_word_rows_recovery_and_invariance,
+    test_m5_ocr_sanity_stray_first_and_opened,
+    test_m5_multiverse_stacking_and_recited_under,
+    test_m5_challenger_edge_case_remediation,
 ]
 
 
