@@ -974,20 +974,29 @@ def _strokes(up: np.ndarray, joined: np.ndarray, free: np.ndarray, space: float,
         # The page shows how wide its stems are: the long strokes. A short stroke that is much wider is no stem; it
         # is the ink of two slanted heads, one over the other.
         long = [stroke['width'] for stroke in strokes if stroke['slim'] and stroke['y1'] - stroke['y0'] + 1 >= 2.5 * space]
+        thick_fallback = len(long) < 8
+        if thick_fallback:
+            long = [stroke['width'] for stroke in strokes
+                    if stroke['width'] <= 0.85 * space and stroke['y1'] - stroke['y0'] + 1 >= 2.5 * space]
         if len(long) >= 8:
             usual = float(np.median(long))
+            if thick_fallback and usual >= 0.30 * space:
+                slim_lim = max(SLIM * space, min(0.85 * space, 2.2 * usual + 1))
+                for stroke in strokes:
+                    stroke['slim'] = bool(stroke['width'] <= slim_lim)
+            limit_usual = max(0.28 * space, STEM_USUAL[1] * usual + 1)
             for stroke in strokes:
                 if stroke['slim'] and stroke['y1'] - stroke['y0'] + 1 < STEM_USUAL[0] * space \
-                        and stroke['width'] > STEM_USUAL[1] * usual + 1:
+                        and stroke['width'] > limit_usual:
                     stroke['slim'] = False
             if STEM_OWN:
                 thin = 1.6 * usual + 2
                 for stroke in strokes:
                     seen = stroke['runs'][stroke['runs'] > 0]
-                    if stroke['slim'] and stroke['width'] > STEM_USUAL[1] * usual + 1 and len(seen) \
+                    if stroke['slim'] and stroke['width'] > limit_usual and len(seen) \
                             and (seen <= thin).mean() >= STEM_OWN:
                         stroke['width'] = float(np.median(seen[seen <= thin]))
-                    elif STEM_BESIDE and stroke['slim'] and stroke['width'] > STEM_USUAL[1] * usual + 1 and len(seen):
+                    elif STEM_BESIDE and stroke['slim'] and stroke['width'] > limit_usual and len(seen):
                         own = stem_beside(stroke, thin, space, holes)
                         if own is not None and own['end'] >= STEM_BESIDE[0] and own['inner'] <= STEM_BESIDE[1] \
                                 and own['beside'] >= STEM_BESIDE[2] and stroke['y1'] - stroke['y0'] + 1 <= STEM_BESIDE[3] * space:

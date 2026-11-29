@@ -296,9 +296,13 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             looked.append((source, page, stem, (result, ready)))
     whole = hymn_key(shown)
     read, told, stems = [], [], []
+    clefs_by_width: dict[int, list[str]] = {}
     clefs_before = ties_before = meter_before = None
     for source, page, stem, first in looked:
-        code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, clefs_before, whole, first,
+        _, ready = first
+        page_width = max((len(s) for s in ready['systems']), default=0) if ready and ready.get('systems') else None
+        page_clefs_before = clefs_by_width.get(page_width, clefs_before) if page_width else clefs_before
+        code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, whole, first,
                                          ties_before=ties_before, meter_before=meter_before)
         ties_before = result.get('ties_out') if result is not None else None
         told.append(dict(summary, source=str(source), page=page, read=result is not None))
@@ -306,7 +310,10 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             read.append(result)
             stems.append(stem)
             key_before = result['key']
-            clefs_before = result.get('system_clefs') or clefs_before
+            sc = result.get('system_clefs')
+            if sc:
+                clefs_by_width[len(sc)] = sc
+                clefs_before = sc
             meter_before = result.get('meter') or meter_before
     if not read:
         return 1, {'name': name, 'pages': told}

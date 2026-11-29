@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
-from .music import ACROSS, TYPES
+from .music import ACROSS, TYPES, merge_close_clusters
 
 STEP_CANDIDATES = (
     Fraction(1, 4),
@@ -315,6 +315,7 @@ def _bar_clusters(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
             else:
                 best['cells'].append((x, index, column))
                 best['x'] = sum(c[0] for c in best['cells']) / len(best['cells'])
+        clusters = merge_close_clusters(clusters, space)
 
         active_bar_staves = {cell[1] for cl in clusters for cell in cl['cells']}
         bar_rests = [
@@ -377,8 +378,11 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
         bar_rests = item['rests']
         shared_rest = item['shared_rest']
 
-        # Skip bars containing triplets (handled explicitly by triplets.py).
-        if any(ev['length'].denominator % 3 == 0 for cl in clusters for _, _, col in cl['cells'] for ev in col):
+        triplet_steps = {
+            s_idx for s_idx, cl in enumerate(clusters)
+            if any(ev['length'].denominator % 3 == 0 for _, _, col in cl['cells'] for ev in col)
+        }
+        if len(triplet_steps) == n_steps:
             continue
 
         # Detect staves that have only one voice per column in this bar so stem-direction
@@ -419,12 +423,11 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                     # Only track spans with a definite following note in the bar.
                     long_spans.append((s0, s1, evs))
 
-        # For very long barless chant lines (> 24 columns), run local per-column cross-voice
-        # neural resolution without meter balance so unmeasured chant is never forced.
-        if n_steps > 24:
-            if bar_target is not None:
-                continue
+        def _resolve_local() -> int:
+            local_changed = 0
             for s in range(n_steps):
+                if s in triplet_steps:
+                    continue
                 groups_s = step_groups[s]
                 if len(groups_s) < 2:
                     continue
@@ -457,7 +460,15 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                         ev['length'] = best_cand
                         ev['agreed'] = True
                         ev['grammar'] = True
-                        changed += 1
+                        local_changed += 1
+            return local_changed
+
+        # For very long barless chant lines (> 24 columns), run local per-column cross-voice
+        # neural resolution without meter balance so unmeasured chant is never forced.
+        if n_steps > 24:
+            if bar_target is not None:
+                continue
+            changed += _resolve_local()
             continue
 
         # Determine plausible candidate durations per step (one vote per voice, not per chord head).
@@ -474,6 +485,7 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                 raw_step[s] = max(obs, key=lambda d: (voice_lens.count(d), -float(d)))
 
         if any(d is None for d in raw_step):
+            changed += _resolve_local()
             continue
         raw_seq = tuple(d for d in raw_step if d is not None)
         raw_sum = sum(raw_seq, Fraction(0)) + shared_rest
@@ -498,6 +510,9 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
         cands_per_step: list[list[Fraction]] = []
         neural_unanimous = False
         for s in range(n_steps):
+            if s in triplet_steps:
+                cands_per_step.append([raw_step[s]])
+                continue
             obs = obs_per_step[s]
             pool = set(obs)
             if use_meter or len(obs) == 1:
@@ -527,10 +542,11 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                     for grp in groups_s
                 )
             local_scores.append(sc)
-            # Break voice-count ties in raw_step using local visual log-likelihood.
-            obs = obs_per_step[s]
-            voice_lens = counts_per_step[s]
-            raw_step[s] = max(obs, key=lambda d: (voice_lens.count(d), local_scores[s][d]))
+            if s not in triplet_steps:
+                # Break voice-count ties in raw_step using local visual log-likelihood.
+                obs = obs_per_step[s]
+                voice_lens = counts_per_step[s]
+                raw_step[s] = max(obs, key=lambda d: (voice_lens.count(d), local_scores[s][d]))
 
         raw_seq = tuple(d for d in raw_step if d is not None)
         raw_sum = sum(raw_seq, Fraction(0)) + shared_rest

@@ -685,6 +685,238 @@ def test_headnet_fallback_and_holdout_guard() -> None:
     assert _validate_dev_manifest(Path('out/eval/clean_dev.json'), {'split': 'clean_dev'}) == 'clean_dev'
 
 
+def test_m4_layout_guards_and_steep_tilt() -> None:
+    """Reject edge-fragment/thick-border false staves, recover steep-tilt staves, and guard system links."""
+    from scorereader.staves import find_staves, _line_thickness
+    from scorereader.systems import find_systems, group_staves
+
+    space = 20.0
+    h, w = 900, 1400
+    flat = np.zeros((h, w), dtype=np.uint8)
+    # Short 4.5-space edge fragment near top-left (must be rejected even with ink marks).
+    for x in range(80, 170):
+        for k in range(5):
+            y = 40 + k * int(space)
+            flat[y:y + 3, x] = 255
+    cv2.circle(flat, (125, 80), 8, 255, -1)
+    # Two real staves separated by > 14 * space: staff 1 at slope 0.048 (survives pass 1),
+    # staff 2 at slope 0.065 with thin 1px lines (erased in pass 1, recovered by steep-tilt fallback).
+    for k in range(5):
+        for x in range(180, 1280):
+            y1 = int(round(160 + k * space + 0.048 * (x - 180)))
+            if 0 <= y1 < h - 3:
+                flat[y1:y1 + 4, x] = 255
+            y2 = int(round(580 + k * space + 0.065 * (x - 180)))
+            if 0 <= y2 < h - 1:
+                flat[y2, x] = 255
+    for x_note in range(280, 1180, 140):
+        y1_n = int(round(160 + 2 * space + 0.048 * (x_note - 180)))
+        cv2.circle(flat, (x_note, y1_n), 8, 255, -1)
+        cv2.line(flat, (x_note + 7, y1_n), (x_note + 7, y1_n - 45), 255, 2)
+        y2_n = int(round(580 + 2 * space + 0.065 * (x_note - 180)))
+        cv2.circle(flat, (x_note, y2_n), 8, 255, -1)
+        cv2.line(flat, (x_note + 7, y2_n), (x_note + 7, y2_n - 45), 255, 2)
+    found = find_staves(255 - flat)
+    assert len(found) == 2, f'expected 2 real staves (fragment rejected, steep tilt recovered), got {len(found)}: {found}'
+    assert all(st['right'] - st['left'] >= 6.0 * st['space'] for st in found)
+
+    # Thick border lines (> 0.52 * space) must fail _line_thickness guard.
+    thick = np.zeros((300, 800), dtype=np.uint8)
+    lines = []
+    for k in range(5):
+        y = 60 + k * 20
+        thick[y - 6:y + 6, 100:700] = 255
+        lines.append([(100.0, float(y)), (700.0, float(y))])
+    assert _line_thickness(thick, {'lines': lines, 'left': 100.0, 'right': 700.0}) > 0.52 * 20.0
+
+    # Interior margin smudge guard: left vertical smudge between staves 1 and 2 with bars=0, aligned <= APART,
+    # step < 0.15 must not merge [2, 2] -> [4].
+    sys_img = np.full((660, 1100), 255, dtype=np.uint8)
+    staves_4 = []
+    for y0 in (80, 200, 380, 500):
+        st_lines = []
+        for k in range(5):
+            y = y0 + k * 20
+            cv2.line(sys_img, (100, y), (1000, y), 0, 2)
+            st_lines.append([(100.0, float(y)), (1000.0, float(y))])
+        staves_4.append({'left': 100.0, 'right': 1000.0, 'space': 20.0, 'lines': st_lines})
+    # Pair (0,1) and (2,3) have continuous left barline + aligned single-staff barlines; pair (1,2) has misaligned
+    # barlines and notes plus a continuous left margin smudge at x=100.
+    cv2.line(sys_img, (100, 80), (100, 580), 0, 3)
+    for bx in (320, 560, 800):
+        cv2.line(sys_img, (bx, 80), (bx, 160), 0, 2)
+        cv2.line(sys_img, (bx, 200), (bx, 280), 0, 2)
+    for bx in (410, 650, 800):
+        cv2.line(sys_img, (bx, 380), (bx, 460), 0, 2)
+        cv2.line(sys_img, (bx, 500), (bx, 580), 0, 2)
+    for x in (200, 460, 680, 900):
+        cv2.circle(sys_img, (x, 120), 7, 0, -1)
+        cv2.circle(sys_img, (x, 240), 7, 0, -1)
+        cv2.circle(sys_img, (x + 55, 420), 7, 0, -1)
+        cv2.circle(sys_img, (x + 55, 540), 7, 0, -1)
+    assert find_systems(sys_img, staves_4) == [[0, 1], [2, 3]], (
+        f'smudge link wrongly merged systems: {find_systems(sys_img, staves_4)}')
+
+    # Short trailing ending staff guard: short trailing staff with weak left line after 1-staff systems stays separate.
+    short_img = np.full((540, 1100), 255, dtype=np.uint8)
+    staves_short = []
+    for y0, right_x in ((80, 1000), (230, 1000), (380, 420)):
+        st_lines = []
+        for k in range(5):
+            y = y0 + k * 20
+            cv2.line(short_img, (100, y), (right_x, y), 0, 2)
+            st_lines.append([(100.0, float(y)), (float(right_x), float(y))])
+        staves_short.append({'left': 100.0, 'right': float(right_x), 'space': 20.0, 'lines': st_lines})
+    # Weak partial vertical streak (0.20 of gap) at x=100 between staff 1 and short trailing staff 2.
+    cv2.line(short_img, (100, 310), (100, 330), 0, 3)
+    assert find_systems(short_img, staves_short) == [[0], [1], [2]], (
+        f'short ending staff wrongly merged: {find_systems(short_img, staves_short)}')
+    # Unconnected negative link must split instead of collapsing into one group.
+    neg_links = [{'opening': 0.0, 'bars': 0, 'weight': -2, 'same': True, 'sure': False}]
+    assert group_staves(neg_links, 2) == [[0], [1]], f'negative link group_staves failed: {group_staves(neg_links, 2)}'
+
+
+def test_m4_hymn_pairing_and_cluster_merge() -> None:
+    """Verify mixed-width hymn pairing outermost tie-break and close-cluster merge."""
+    from scorereader.hymn import join_pages
+    from scorereader.music import merge_close_clusters
+
+    # Outermost tie-break: ['G', 'F'] against ['G', 'G', 'F', 'F'] maps F to outer bass slot 3 (not 2).
+    pages_mixed = [
+        {'names': {}, 'parts': [[{'notes': [], 'clef': c, 'key': 0}] for c in ['G', 'G', 'F', 'F']]},
+        {'names': {}, 'parts': [
+            [{'notes': [{'x': 1}], 'clef': 'G', 'key': 0}],
+            [{'notes': [{'x': 2}], 'clef': 'F', 'key': 0}],
+        ]},
+        {'names': {}, 'parts': [[{'notes': [], 'clef': c, 'key': 0}] for c in ['G', 'G', 'F', 'F']]},
+    ]
+    joined, _ = join_pages(pages_mixed)
+    assert len(joined) == 4
+    # Bass on the 2-staff page should land in slot 3 (outer bass), not slot 2 (tenor).
+    assert len(joined[3]) == 3 and joined[3][1]['notes'] == [{'x': 2}], f'bass mapped wrong slot: {joined}'
+    assert len(joined[2]) == 3 and joined[2][1]['notes'] == [], f'tenor should be padded empty: {joined[2]}'
+
+    # Second-pass close disjoint cluster merge within 1.45 * space (beyond ACROSS * space = 0.9 * space).
+    clusters = [
+        {'x': 100.0, 'cells': [(100.0, 0, []), (100.0, 1, [])]},
+        {'x': 140.0, 'cells': [(140.0, 0, [])]},
+        {'x': 165.0, 'cells': [(165.0, 1, [])]},  # dx=25 = 1.25 * 20
+        {'x': 220.0, 'cells': [(220.0, 0, []), (220.0, 1, [])]},
+    ]
+    merged = merge_close_clusters(clusters, 20.0)
+    assert len(merged) == 3 and {c[1] for c in merged[1]['cells']} == {0, 1}, f'failed merge: {merged}'
+
+    far = [
+        {'x': 140.0, 'cells': [(140.0, 0, [])]},
+        {'x': 172.0, 'cells': [(172.0, 1, [])]},  # dx=32 = 1.60 * 20 > 1.45 * 20
+    ]
+    assert len(merge_close_clusters(far, 20.0)) == 2
+
+
+def test_m4_grammar_partial_step_and_triplet() -> None:
+    """Partial empty step_groups resolve populated steps, and triplet steps stay frozen in mixed bars."""
+    from scorereader.grammar import solve_system_durations
+
+    def _ev(x: float, dur: Fraction, sym_probs, voice: int = 1):
+        h = {'symnet': sym_probs, 'hole': 0.25 if dur >= 2 else 0.0, 'hollow': dur >= 2, 'stems': []}
+        st = {'x': x + 5, 'direction': 1, 'tails': 0, 'beam_only': False, 'marks': []}
+        h['stems'] = [st]
+        return {'x': x, 'length': dur, 'voice': voice, 'head': h, 'place': 4, 'stem_x': x + 5}
+
+    sym_hollow = np.array([0.02, 0.98] + [0.0] * 17, dtype=np.float32)
+    sym_filled = np.array([0.98, 0.02] + [0.0] * 17, dtype=np.float32)
+    # Step 0 disagrees (1 vs 2) with overwhelming SymNet evidence for hollow 2; step 1 is empty due to rest on staff 1;
+    # step 2 is a triplet (1/3) that must stay frozen.
+    ev_a = _ev(100.0, Fraction(1), sym_hollow)
+    ev_b = _ev(100.0, Fraction(2), sym_hollow)
+    ev_c = _ev(150.0, Fraction(1), sym_filled)
+    ev_trip = _ev(200.0, Fraction(1, 3), sym_filled)
+    plans = {
+        0: [[[ev_a], [ev_c], [ev_trip]]],
+        1: [[[ev_b], [ev_trip]]],
+    }
+    rests = [{'staff': 1, 'x': 150.0, 'middle': 0.0, 'kind': 'other'}]
+    bars = {0: [], 1: []}
+    solve_system_durations(plans, bars, space=20.0, rests=rests, meter=None, is_first_system=True)
+    assert ev_a['length'] == Fraction(2), f'partial step_groups did not resolve ev_a: {ev_a["length"]}'
+    assert ev_trip['length'] == Fraction(1, 3), f'triplet duration was mutated: {ev_trip["length"]}'
+
+
+def test_m4_worker2_regression_fixes() -> None:
+    """Verify thick_fallback gating in layers._strokes, floating-block mate rescue in rests, and M3 _cuts range."""
+    from scorereader import headnet
+    from scorereader.layers import _strokes
+    from scorereader.page import _cuts
+    from scorereader.rests import neural_rest_candidates
+
+    space = 20.0
+    h, w = 160, 500
+    # 1a. >= 8 slim stems (width=11 <= 0.62*20=12.4): thick_fallback is False, so width=15 stays non-slim.
+    up_a = np.zeros((h, w), dtype=np.uint8)
+    for k in range(8):
+        x0 = 20 + k * 35
+        up_a[20:90, x0:x0 + 11] = 1
+    up_a[20:90, 320:335] = 1  # width=15 > 0.62*20=12.4
+    strokes_a, _ = _strokes(up_a, up_a, up_a, space)
+    by_x_a = sorted(strokes_a, key=lambda s: s['x'])
+    assert len(by_x_a) == 9 and by_x_a[-1]['slim'] is False, f'slim_lim wrongly expanded with >=8 slim stems: {by_x_a[-1]}'
+
+    # 1b. < 8 slim stems (2 slim + 8 width=14): thick_fallback is True and expands slim_lim so width=14 becomes slim.
+    up_b = np.zeros((h, w), dtype=np.uint8)
+    for k in range(2):
+        x0 = 20 + k * 35
+        up_b[20:90, x0:x0 + 11] = 1
+    for k in range(8):
+        x0 = 100 + k * 35
+        up_b[20:90, x0:x0 + 14] = 1
+    strokes_b, _ = _strokes(up_b, up_b, up_b, space)
+    assert len(strokes_b) == 10 and all(s['slim'] for s in strokes_b), (
+        f'thick_fallback failed to recover thick stems: {[s["slim"] for s in strokes_b]}')
+
+    # 2. _cuts() keeps [0.5*gap, 0.9*gap] range so ink near 0.78*gap (below staff 0) is not forced above 0.70*gap.
+    cut_img = np.full((340, 400), 255, dtype=np.uint8)
+    staves_cut = []
+    for y0 in (40, 220):
+        st_lines = []
+        for k in range(5):
+            y = y0 + k * 20
+            cut_img[y:y + 2, 40:360] = 0
+            st_lines.append([(40.0, float(y)), (360.0, float(y))])
+        staves_cut.append({'left': 40.0, 'right': 360.0, 'space': 20.0, 'lines': st_lines})
+    # gap = 220 - 120 = 100; paint ink band across 170..195 (0.50..0.75 gap), leaving 196..210 (0.76..0.90 gap) clean.
+    cut_img[170:196, 40:360] = 0
+    cuts = _cuts(cut_img, staves_cut, [[0], [1]])
+    assert cuts[0][1] > 76.0, f'_cuts failed to reach [0.5*gap, 0.9*gap] clean row: {cuts}'
+
+    # 3. Floating block rest (hangs=False, sits=False) is rejected standalone and rescued only by high-confidence mate.
+    if headnet.weights() is not None:
+        r_h, r_w = 340, 500
+        ink = np.zeros((r_h, r_w), dtype=np.uint8)
+        rows0 = [40.0 + k * space for k in range(5)]
+        rows1 = [200.0 + k * space for k in range(5)]
+        # Floating rectangular block centered in space 1 of staff 0 (y=46..54: clears line 0=40 and line 1=60).
+        ink[47:54, 295:323] = 1
+        grey = np.where(ink > 0, np.uint8(0), np.uint8(255))
+        lyr = {
+            'grey': grey,
+            'ink': ink,
+            'bare': ink.copy(),
+            'free': ink.copy(),
+            'lines': np.zeros_like(ink),
+            'space': space,
+            'staves': [
+                {'rows': rows0, 'x0': 50.0, 'x1': 450.0, 'space': space, 'thick': 2.0, 'system': 0, 'number': 0},
+                {'rows': rows1, 'x0': 50.0, 'x1': 450.0, 'space': space, 'thick': 2.0, 'system': 0, 'number': 1},
+            ],
+        }
+        solo = neural_rest_candidates(lyr, [100.0, 100.0], [], {0: [], 1: []}, [], threshold=0.35)
+        assert solo == [], f'floating block rest accepted without mate: {solo}'
+        mate = [{'staff': 1, 'x': 309.0, 'kind': 'block', 'length': Fraction(4), 'middle': -1.5, 'hangs': True, 'sits': False}]
+        rescued = neural_rest_candidates(lyr, [100.0, 100.0], [], {0: [], 1: []}, mate, threshold=0.35)
+        assert len(rescued) == 1 and rescued[0]['staff'] == 0 and rescued[0]['kind'] == 'block', (
+            f'floating block rest not rescued by mate: {rescued}')
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_musicxml_chord_cursor_unequal_lengths,
@@ -702,6 +934,10 @@ TESTS = [
     test_fermata_note_tagging,
     test_melisma_aware_multi_verse_lyrics,
     test_headnet_fallback_and_holdout_guard,
+    test_m4_layout_guards_and_steep_tilt,
+    test_m4_hymn_pairing_and_cluster_merge,
+    test_m4_grammar_partial_step_and_triplet,
+    test_m4_worker2_regression_fixes,
 ]
 
 

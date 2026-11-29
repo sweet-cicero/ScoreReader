@@ -186,6 +186,10 @@ def joined(ink: np.ndarray, upper: dict, lower: dict) -> dict:
             and link['step'] <= OPEN_WEAK[1]:
         # The bracket and the clef of the next system reach into a narrow gap, at another left end: no opening line.
         link['weak'], link['opening'] = link['opening'], 0.0
+    if link['opening'] >= COVER and bars == 0 and link['aligned'] is not None and link['aligned'] <= APART \
+            and link['step'] is not None and link['step'] < 0.15:
+        # Interior margin smudge: bar lines and note columns both show two independent systems.
+        link['shadow'], link['opening'] = True, 0.0
     link['weight'] = weigh(link)
     link['same'] = link['weight'] > 0
     return link
@@ -260,6 +264,8 @@ def group_staves(links: list[dict], count: int) -> list[list[int]]:
     for size in range(1, min(count, 6) + 1):
         together = [(index + 1) % size != 0 for index in range(count - 1)]
         if any(weight == 2 and not same for weight, same in zip(weights, together)):
+            continue
+        if not any(sure) and any(weight < 0 and same for weight, same in zip(weights, together)):
             continue
         score = sum(weight if same else -weight for weight, same in zip(weights, together))
         # Two staves that nothing joins are put into one system only against a cost, and a last system that is
@@ -365,6 +371,16 @@ def find_systems(grey: np.ndarray, staves: list[dict]) -> list[list[int]]:
     links = [joined(ink, staves[index], staves[index + 1]) for index in range(count - 1)]
     if SHADOW:
         shadows(ink, staves, links)
+    widths = [st['right'] - st['left'] for st in staves]
+    med_w = float(np.median(widths)) if widths else 0.0
+    for k, link in enumerate(links):
+        if OPEN_WEAK and COVER <= link['opening'] < OPEN_WEAK[0] and link['bars'] == 0 \
+                and link['step'] is None and (link['aligned'] is None or link['aligned'] <= APART) \
+                and (staves[k + 1]['right'] - staves[k + 1]['left']) < 0.55 * med_w \
+                and all(links[j]['weight'] <= 0 for j in range(k)):
+            link['weak'], link['opening'] = link['opening'], 0.0
+            link['weight'] = weigh(link)
+            link['same'] = link['weight'] > 0
     return group_staves(links, count)
 
 

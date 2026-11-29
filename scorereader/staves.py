@@ -74,9 +74,10 @@ def staff_space(flat: np.ndarray) -> float:
         centres = (rows[starts] + rows[ends]) / 2
         steps = np.diff(centres)
         # A staff gives four equal steps in a row.
+        min_space = max(4.0, 11.5 * scale)
         for k in range(len(steps) - 3):
             four = steps[k:k + 4]
-            if 4 <= four.min() and four.max() < max_space and four.max() - four.min() <= 0.25 * four.mean() + 1:
+            if min_space <= four.min() and four.max() < max_space and four.max() - four.min() <= 0.25 * four.mean() + 1:
                 votes[int(round(four.mean()))] += 1
     if votes.sum() == 0:
         return 0.0
@@ -211,6 +212,41 @@ def find_staves(grey: np.ndarray) -> list[dict]:
         if not any(_same_place(staff, other) for other in kept):
             kept.append(staff)
     kept = _ends_on(both, _without_false(flat, kept))
+    if kept:
+        slopes = []
+        for s in kept:
+            pts = s['lines'][0]
+            if len(pts) >= 2 and pts[-1][0] > pts[0][0]:
+                slopes.append((pts[-1][1] - pts[0][1]) / (pts[-1][0] - pts[0][0]))
+        med_slope = float(np.median(slopes)) if slopes else 0.0
+        if abs(med_slope) >= 0.045:
+            h_img, w_img = grey.shape
+            med_sp = float(np.median([s['space'] for s in kept]))
+            ys_mid = sorted(line_y(s['lines'][0], (s['left'] + s['right']) / 2) for s in kept)
+            gaps = [ys_mid[0]] + [b - a for a, b in zip(ys_mid, ys_mid[1:])] + [h_img - ys_mid[-1]]
+            if max(gaps) >= 14.0 * med_sp:
+                cx = w_img / 2.0
+                mat = np.array([[1.0, 0.0, 0.0], [-med_slope, 1.0, med_slope * cx]], dtype=np.float32)
+                deskew = cv2.warpAffine(grey, mat, (w_img, h_img), flags=cv2.INTER_LINEAR, borderValue=255)
+                d_dark = ink_mask(deskew)
+                d_both = d_dark | faint_lines(deskew)
+                d_flat = line_ink(d_both, init_run)
+                d_found = [(_support(d_flat, st) * (1.0 if look else FAINT_EDGE), -look, st)
+                           for look, grp in enumerate((_find(d_dark, d_dark), _find(d_both, d_dark))) for st in grp]
+                d_kept: list[dict] = []
+                for _, _, st in sorted(d_found, key=lambda item: item[:2], reverse=True):
+                    if not any(_same_place(st, other) for other in d_kept):
+                        d_kept.append(st)
+                d_kept = _ends_on(d_both, _without_false(d_flat, d_kept))
+                for st in d_kept:
+                    st['lines'] = [[[x, round(y + med_slope * (x - cx), 2)] for x, y in pts] for pts in st['lines']]
+                    if not any(_same_place(st, other) for other in kept):
+                        kept.append(st)
+    if kept and max(s['right'] - s['left'] for s in kept) < 0.20 * grey.shape[1]:
+        return []
+    if kept and max(s['right'] - s['left'] for s in kept) < 0.35 * grey.shape[1] \
+            and float(np.median([s['space'] for s in kept])) < 14.0 * _dpi_scale(grey.shape[1]):
+        return []
     return sorted(kept, key=lambda staff: line_y(staff['lines'][0], (staff['left'] + staff['right']) / 2))
 
 
@@ -237,21 +273,43 @@ def _ends_on(ink: np.ndarray, staves: list[dict]) -> list[dict]:
     return kept
 
 
+def _line_thickness(flat: np.ndarray, staff: dict) -> float:
+    """Median vertical run thickness (px) along the staff lines in `flat`."""
+    height = flat.shape[0]
+    xs = np.linspace(staff['left'], staff['right'], 25).astype(int)
+    runs = []
+    for points in staff['lines']:
+        for x in xs:
+            y = int(round(line_y(points, int(x))))
+            if not (0 <= y < height) or not flat[y, x]:
+                continue
+            y0, y1 = y, y
+            while y0 > 0 and flat[y0 - 1, x]:
+                y0 -= 1
+            while y1 + 1 < height and flat[y1 + 1, x]:
+                y1 += 1
+            runs.append(y1 - y0 + 1)
+    return float(np.median(runs)) if runs else 0.0
+
+
 def _without_false(flat: np.ndarray, staves: list[dict]) -> list[dict]:
     """Drops what is no staff: the level strokes of an ornament, of a title in large type or of the edge of a book
     in a photo. Its five 'lines' stand at uneven gaps, and one of them has ink along a part of its length only.
     Measured on 3,663 staves of 484 scans: all 22 such finds were false; a real staff that a hand ruled unevenly
     (gaps up to 1.35 times) stays."""
-    if not UNEVEN:
-        return staves
     kept = []
     for staff in staves:
-        middle = (staff['left'] + staff['right']) / 2
-        rows = [line_y(points, middle) for points in staff['lines']]
-        gaps = [low - high for high, low in zip(rows, rows[1:])]
-        columns = max(1.0, (staff['right'] - staff['left']) / 4)
-        if max(gaps) > UNEVEN[0] * max(1e-6, min(gaps)) and _support(flat, staff) < UNEVEN[1] * columns:
+        if staff['right'] - staff['left'] < 6.0 * staff['space']:
             continue
+        if _line_thickness(flat, staff) > 0.52 * staff['space']:
+            continue
+        if UNEVEN:
+            middle = (staff['left'] + staff['right']) / 2
+            rows = [line_y(points, middle) for points in staff['lines']]
+            gaps = [low - high for high, low in zip(rows, rows[1:])]
+            columns = max(1.0, (staff['right'] - staff['left']) / 4)
+            if max(gaps) > UNEVEN[0] * max(1e-6, min(gaps)) and _support(flat, staff) < UNEVEN[1] * columns:
+                continue
         kept.append(staff)
     return kept
 
@@ -352,6 +410,8 @@ def _find(ink: np.ndarray, dark: np.ndarray) -> list[dict]:
         if not dense:
             continue
         columns = [dense[0], dense[-1]]
+        if columns[-1] - columns[0] < 6.0 * space:
+            continue
         staves.append({'left': int(columns[0]), 'right': int(columns[-1]), 'space': space,
                        'lines': [[[round(x, 1), round(y, 2)] for x, y in points] for points in lines]})
     # What stands on a staff is dark: pale lines beside the rows of a pale staff are no music.

@@ -589,6 +589,45 @@ def full_sum(sums: list[Fraction], share: float | None = None) -> Fraction | Non
     return best if sums.count(best) >= (BAR_FULL[0] if share is None else share) * len(sums) else None
 
 
+def merge_close_clusters(clusters: list[dict], space: float) -> list[dict]:
+    """Second-pass order-preserving merge for adjacent disjoint-staff clusters within 1.45 * space."""
+    if len(clusters) < 2:
+        return clusters
+    max_dx = 1.45 * space
+    max_span = 1.65 * space
+    merged = True
+    while merged:
+        merged = False
+        best_pair = None
+        best_dx = max_dx + 1.0
+        staves_of = [{c[1] for c in cl['cells']} for cl in clusters]
+        for i in range(len(clusters) - 1):
+            dx = abs(clusters[i + 1]['x'] - clusters[i]['x'])
+            if dx > max_dx or (staves_of[i] & staves_of[i + 1]):
+                continue
+            comb = clusters[i]['cells'] + clusters[i + 1]['cells']
+            xs = [c[0] for c in comb]
+            if max(xs) - min(xs) > max_span:
+                continue
+            if i > 0 and not (staves_of[i - 1] & staves_of[i]) and abs(clusters[i]['x'] - clusters[i - 1]['x']) <= dx:
+                continue
+            if i + 2 < len(clusters) and not (staves_of[i + 1] & staves_of[i + 2]) and abs(clusters[i + 2]['x'] - clusters[i + 1]['x']) < dx:
+                continue
+            if dx < best_dx:
+                best_dx = dx
+                best_pair = i
+        if best_pair is not None:
+            i = best_pair
+            comb = clusters[i]['cells'] + clusters[i + 1]['cells']
+            clusters[i] = {
+                'x': sum(c[0] for c in comb) / len(comb),
+                'cells': comb,
+            }
+            clusters.pop(i + 1)
+            merged = True
+    return clusters
+
+
 def _bar_steps(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[float]], space: float,
                rests: list[dict] | None, full: Fraction | None = None, steady: Fraction | None = None):
     """The steps of each bar of one system, for agree_lengths: (votes, resting, spans, sure). `votes` holds for each
@@ -625,6 +664,7 @@ def _bar_steps(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[fl
             else:
                 best['cells'].append((x, index, column))
                 best['x'] = sum(cell[0] for cell in best['cells']) / len(best['cells'])
+        clusters = merge_close_clusters(clusters, space)
         where = {}
         for number, cluster in enumerate(clusters):
             for x, index, column in cluster['cells']:

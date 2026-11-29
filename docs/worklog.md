@@ -11415,4 +11415,27 @@ Milestone M3 removes the unused `scorereader/headnet.npz` file (`headnet.py:weig
 | `thick_dev` | 15 | **80.25%** (**+0.54 pp** vs 79.71%) | 3.73% (192) | **84.43%** (**+0.54 pp** vs 83.89%) | 58.97% (69/152, em=82) | 29.06% / 94.12% | 7/12 | 0/15 \| 0/15 |
 | `hand_dev` | 124 | **72.42%** (**+6.50 pp** vs 65.92%) | 17.04% (4,612) | **79.92%** (**+6.97 pp** vs 72.95%) | **10.00%** (+0.81 pp; 84/1567, em=113) | 18.70% / 93.06% | 60/85 | 2/124 \| 1/124 |
 
+### 4. M4: Multi-System Layout, Voice Splitting & Rhythm Hardening (29 November 2026)
+
+Milestone M4 hardens multi-system layout detection, cross-page part alignment, cross-staff chord clustering, stem/rhythm resolution, and floating-rest gating across clean, thick photocopy, and hand-copied scans while leaving all four `scorereader/*.npz` models untouched (`689,438 B < 1 MiB`), zero PyTorch runtime, and all locked holdout splits uninspected and unexecuted:
+
+- **Layout, voice-splitting, and rhythm upgrades (`scorereader/{staves,systems,hymn,cli,layers,music,grammar,rests,reader}.py`, `bench/test_suite.py`):**
+  - `staves.py`: Added DPI-scaled `min_space`, steep-tilt deskew fallback (`abs(med_slope) >= 0.045`, `max(gaps) >= 14.0 * med_sp`), `_line_thickness` rejection (`> 0.52 * space`), and minimum-width/tiny-space guards.
+  - `systems.py`: Suppressed interior margin smudges (`bars == 0`, `aligned <= APART`, `step < 0.15`), rejected negative-link groupings when `not any(sure)`, and suppressed weak short trailing staves (`< 0.55 * med_w`).
+  - `hymn.py` & `cli.py`: Added majority-vote `ref_clefs`, outermost bass tie-breaking in `_align_page_parts`, and width-keyed `clefs_by_width` propagation across mixed-width pages.
+  - `layers.py`: Added `thick_fallback` (`len(long) < 8`) stem-width recovery before expanding `long`/`slim_lim` thresholds on thick ink scans.
+  - `music.py` & `grammar.py`: Added order-preserving `merge_close_clusters` across staves (`1.45 * space`, span `<= 1.65 * space`), `triplet_steps` freezing in mixed-triplet bars, and `_resolve_local()` fallback for long (`n_steps > 24`) or partial bars.
+  - `rests.py` & `reader.py`: Added `needs_mate` cross-staff gating for floating block rests (excluding them from anchors), low-`p_head` non-head noise filtering, `crossed_unwitnessed` stem downgrades for unwitnessed cross-slur beams, and `opening_meter` placement on `number == 0`.
+  - `bench/test_suite.py`: Added 4 M4 regression unit tests (`16 -> 20` tests).
+- **Verified M4 results (`out/tools/omr-bench/verovio-venv/bin/python`, zero PyTorch, `.npz` weights unchanged at `689,438 B`):**
+  - **Suites & layout checks:** `bench/test_suite.py` **20/20 PASS** (default & `SCOREREADER_HEADNET=off`), `bench/drawn_check.py` **PASS (6/6)**, `bench/test_abc_roundtrip.py` **PASS** (`synthetic=17, dev_scores=190, live_pages=15, cli=2`), `bench/staves_check.py` **38/38**, `bench/systems_check.py` **37/38**.
+  - **Verovio Five-Font (150 runs):** Staff F1 **99.82%**, Parts F1 **99.73%**, Rest F1 **100.00%** (`220/220`), Repeats F1 **100.00%** (`20/20`), Slurs F1 **100.00%** (`40/40`), Meters **150/150**.
+
+| Split | Scores | Parts F1 (vs M3 `0056018`) | Parts Right / Extra | Staff F1 (vs M3 `0056018`) | Staff Right | Rest F1 (vs M3; Matched / Emitted) | Onset Exact | Meters | `>=99%` / `>=99.9%` F1 |
+|---|---:|---|---:|---|---:|---|---:|---:|---:|
+| `clean_dev` | 52 | **92.10%** (+0.01 pp vs 92.09%) | 14,569/16,033 / 576 | **92.39%** (+0.01 pp vs 92.38%) | 14,160/15,578 | **88.33%** (227/278, em=236) | 71.92% | 22/25 | **25/52** \| **16/52** |
+| `thick_dev` | 15 | **80.89%** (**+0.64 pp** vs 80.25%) | 3,986/5,145 / 199 | **85.08%** (**+0.65 pp** vs 84.43%) | 3,879/4,804 | **60.00%** (**+1.03 pp** vs 58.97%; 69/152, em=78) | — | 7/12 | — |
+| `hand_dev` | 124 | **72.58%** (**+0.16 pp** vs 72.42%) | 20,631/27,064 / 4,613 | **80.06%** (**+0.14 pp** vs 79.92%) | 19,949/26,277 | **10.03%** (+0.03 pp; 84/1567, em=108) | — | 60/85 | — |
+
+
 

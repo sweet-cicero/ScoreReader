@@ -650,6 +650,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 continue
             if p_head < 0.02 and top_cls >= 4 and p_top >= 0.90:
                 continue
+            if not strong_hollow and ((top_cls == 18 and p_top >= 0.85 and p_head < 0.15)
+                                      or (p_head < 0.12 and top_cls >= 4 and p_top >= 0.85)):
+                continue
             if not head.get('dot'):
                 if strong_hollow:
                     if (p_head < 0.015
@@ -780,10 +783,15 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 marks = stem.get('marks', [])
                 unwitnessed = any(m.get('beam') and not m.get('witness') for m in marks)
                 has_beam_mark = any(m.get('beam') for m in marks)
+                beam_sides = {m.get('right') for m in marks if m.get('beam')}
+                crossed_unwitnessed = len(beam_sides) == 2 and unwitnessed and float(sp[0]) > float(sp[1])
                 if cur_t == 0 and not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04:
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
-                elif cur_t == 1 and (stem.get('beam_only') or unwitnessed) and float(sp[0]) >= 0.93 and float(sp[1]) <= 0.05 and not head.get('triplet'):
+                elif cur_t == 1 and (
+                    ((stem.get('beam_only') or unwitnessed) and float(sp[0]) >= 0.93 and float(sp[1]) <= 0.05)
+                    or (stem.get('beam_only') and crossed_unwitnessed)
+                ) and not head.get('triplet'):
                     # Only hard-downgrade weak or unwitnessed beam marks before grammar; preserve real flags and witnessed beams.
                     head.setdefault('tails', {})[direction] = 0
                     head['stemnet_flip'] = True
@@ -1003,7 +1011,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 bar_entry['repeat_forward'] = True
             if number in rep_bwd:
                 bar_entry['repeat_backward'] = True
-            if opening_meter is not None and staff['system'] == 0 and number == 0:
+            if opening_meter is not None and not parts[staff['number']] and number == 0:
                 bar_entry['time'] = opening_meter
                 active_bar_meter = opening_meter
             elif number in change_bars:

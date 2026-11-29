@@ -6,6 +6,8 @@ every system of every page is one part of the hymn. The pages follow each other 
 """
 from __future__ import annotations
 
+from collections import Counter
+
 
 def _part_clef(bars_list: list[dict]) -> str | None:
     """Returns the first defined clef of a part, or None when empty."""
@@ -36,7 +38,7 @@ def _align_page_parts(
     src_clefs = [_part_clef(part) for part in page_parts]
 
     def _pair_score(src_idx: int, dst_slot: int) -> float:
-        score = -0.01 * dst_slot
+        score = 0.01 * dst_slot if (src_idx == count - 1 and count >= 2) else -0.01 * dst_slot
         src_name = page_names.get(src_idx)
         dst_name = ref_names[dst_slot]
         if src_name and dst_name and src_name == dst_name:
@@ -110,8 +112,8 @@ def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
     if width == 0:
         return [], {}
 
-    # Gather reference clefs and names across all full-width pages.
-    ref_clefs: list[str | None] = [None] * width
+    # Gather reference clefs (majority vote) and names across all full-width pages.
+    clef_votes: list[Counter] = [Counter() for _ in range(width)]
     ref_names: list[str | None] = [None] * width
     for page in pages:
         page_parts = page.get('parts') or []
@@ -119,10 +121,12 @@ def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
             continue
         page_names = page.get('names') or {}
         for idx in range(width):
-            if ref_clefs[idx] is None:
-                ref_clefs[idx] = _part_clef(page_parts[idx])
+            pc = _part_clef(page_parts[idx])
+            if pc is not None:
+                clef_votes[idx][pc] += 1
             if ref_names[idx] is None and idx in page_names:
                 ref_names[idx] = page_names[idx]
+    ref_clefs: list[str | None] = [votes.most_common(1)[0][0] if votes else None for votes in clef_votes]
 
     parts: list[list[dict]] = [[] for _ in range(width)]
     names: dict[int, str] = {}

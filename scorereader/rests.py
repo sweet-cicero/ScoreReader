@@ -727,13 +727,16 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         lines = [rows[0] + step * (rows[4] - rows[0]) / 4 for step in range(-2, 7)]
         hangs = any(-HANG[0] * space <= y - line <= HANG[1] * space for line in lines)
         sits = any(SIT[0] * space <= y + high - line <= SIT[1] * space for line in lines)
+        sits_thick = any(0.0 <= y + high - line <= 0.35 * space for line in lines) or any(
+            -0.25 * space <= y - line <= 0.15 * space for line in lines
+        )
         # Reject horizontal slurs hanging directly under the top staff line (rows[0]).
         if hangs and not sits and -2.15 <= middle <= -1.45:
             continue
         cands.append({
             'staff': index, 'x': (bx0 + bx1) / 2.0, 'cy': at, 'x0': bx0, 'x1': bx1, 'top': y, 'bottom': y + high,
-            'middle': middle, 'is_block': True, 'hangs': hangs, 'sits': sits,
-            'block_length': _block_length(box, y, high, rows, hangs, sits, bwide),
+            'middle': middle, 'is_block': True, 'hangs': hangs, 'sits': sits, 'sits_thick': sits_thick,
+            'bwide': bwide, 'block_length': _block_length(box, y, high, rows, hangs, sits, bwide),
             'has_swing': False, 'slim_swing': False,
         })
 
@@ -751,12 +754,18 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         if cand['is_block']:
             if cls_idx not in (4, 5):
                 continue
+            p_block = float(probs[4] + probs[5])
+            if not (cand['hangs'] or cand['sits']):
+                if not (abs(cand['middle']) <= 1.85 and p_block >= 0.95
+                        and cand.get('bwide', 0.0) >= 0.95 * space and cand.get('sits_thick')):
+                    if p_block < min(threshold, 0.38):
+                        continue
+                    cand['needs_mate'] = True
             if (abs(cand['middle']) <= 1.85 and cand['hangs'] != cand['sits']
                     and abs(cand['middle'] - round(cand['middle'])) < 0.15):
                 # Reject horizontal slurs/ties straddling an interior staff line rather than sitting above or hanging below it.
                 continue
-            p_block = float(probs[4] + probs[5])
-            if p_block >= threshold:
+            if p_block >= threshold or cand.get('needs_mate'):
                 if cand['hangs'] != cand['sits']:
                     cls_idx = 4 if cand['hangs'] else 5
                 else:
@@ -787,13 +796,13 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
     # Build system-level mate tables: high-confidence rests (existing + >= threshold) and mid-confidence candidates.
     high_anchors = list(existing)
     for cand, cls_idx, prob, _ in scored:
-        if prob >= threshold:
+        if prob >= threshold and not cand.get('needs_mate'):
             kind, _ = _NEURAL_REST_MAP[cls_idx]
             high_anchors.append({'staff': cand['staff'], 'x': cand['x'], 'kind': kind})
     mid_anchors = [
         {'staff': cand['staff'], 'x': cand['x'], 'kind': _NEURAL_REST_MAP[cls_idx][0]}
         for cand, cls_idx, prob, _ in scored
-        if prob >= min(threshold, 0.48)
+        if prob >= min(threshold, 0.48) and not cand.get('needs_mate')
     ]
 
     def _has_mate(staff_idx: int, x_pos: float, kind: str, pool: list[dict], tol: float) -> bool:
@@ -807,35 +816,38 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
     found: list[dict] = []
     for cand, cls_idx, prob, probs in scored:
         kind, length = _NEURAL_REST_MAP[cls_idx]
-        keep = prob >= threshold
-        if not keep and cls_idx == 6 and prob >= min(threshold, 0.56) and abs(cand['middle']) <= 0.35:
-            # Accept centered slim quarter rests above 0.56 (0 FPs across zero-rest Clean Dev scores).
-            keep = True
-        if not keep and cls_idx == 6 and cand.get('has_swing') and prob >= min(threshold, 0.78) and abs(cand['middle']) <= 1.35:
-            # Accept geometrically verified zigzag quarter rests inside the staff above 0.78.
-            keep = True
-        if not keep and prob >= min(threshold, 0.38):
-            # Accept rests corroborated directly above or below a high-confidence mate rest on the same system.
-            if _has_mate(cand['staff'], cand['x'], kind, high_anchors, 0.85):
+        if cand.get('needs_mate'):
+            keep = prob >= min(threshold, 0.38) and _has_mate(cand['staff'], cand['x'], kind, high_anchors, 0.85)
+        else:
+            keep = prob >= threshold
+            if not keep and cls_idx == 6 and cand.get('has_swing') and prob >= min(threshold, 0.56) and abs(cand['middle']) <= 0.35:
+                # Accept centered slim zig-zag quarter rests above 0.56.
                 keep = True
-        if not keep and prob >= min(threshold, 0.48):
-            # Accept mid-confidence rests corroborated by a same-kind mate candidate on the same system.
-            if _has_mate(cand['staff'], cand['x'], kind, mid_anchors, 0.95):
+            if not keep and cls_idx == 6 and cand.get('has_swing') and prob >= min(threshold, 0.78) and abs(cand['middle']) <= 1.35:
+                # Accept geometrically verified zigzag quarter rests inside the staff above 0.78.
                 keep = True
-        if not keep and cls_idx == 6 and cand.get('slim_swing') and abs(cand['middle']) <= 0.45:
-            # Rescue slim zig-zag quarter rests paired directly above or below a high-confidence mate quarter rest.
-            p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
-            if p_head < 0.20 and _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.85):
-                keep = True
-        if not keep and cls_idx == 6 and cand.get('zig_swing') and abs(cand['middle']) <= 0.90 and float(probs[6]) >= 0.14:
-            # Rescue barline-adjacent zig-zag quarter rests directly corroborated by a mate quarter rest.
-            p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
-            if p_head < 0.32 and _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.70):
-                keep = True
-        if keep and cls_idx == 6 and abs(cand['middle']) > 2.15:
-            # Out-of-staff quarter rests (middle outside [-2.15, 2.15]) must be corroborated by a system mate.
-            if not _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.95):
-                keep = False
+            if not keep and prob >= min(threshold, 0.38):
+                # Accept rests corroborated directly above or below a high-confidence mate rest on the same system.
+                if _has_mate(cand['staff'], cand['x'], kind, high_anchors, 0.85):
+                    keep = True
+            if not keep and prob >= min(threshold, 0.48):
+                # Accept mid-confidence rests corroborated by a same-kind mate candidate on the same system.
+                if _has_mate(cand['staff'], cand['x'], kind, mid_anchors, 0.95):
+                    keep = True
+            if not keep and cls_idx == 6 and cand.get('slim_swing') and abs(cand['middle']) <= 0.45:
+                # Rescue slim zig-zag quarter rests paired directly above or below a high-confidence mate quarter rest.
+                p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
+                if p_head < 0.20 and _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.85):
+                    keep = True
+            if not keep and cls_idx == 6 and cand.get('zig_swing') and abs(cand['middle']) <= 0.90 and float(probs[6]) >= 0.14:
+                # Rescue barline-adjacent zig-zag quarter rests directly corroborated by a mate quarter rest.
+                p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
+                if p_head < 0.32 and _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.70):
+                    keep = True
+            if keep and cls_idx == 6 and abs(cand['middle']) > 2.15:
+                # Out-of-staff quarter rests (middle outside [-2.15, 2.15]) must be corroborated by a system mate.
+                if not _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.95):
+                    keep = False
         if not keep:
             continue
         # Prevent duplicate overlapping detections inside this neural batch.
