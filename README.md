@@ -13,7 +13,7 @@ Three things shape how it is built:
 - It runs on your own computer. Nothing is uploaded, and it needs no account and no network.
 - Rules and four small local models read the music. The program measures the ink on the page and applies music
   notation rules. Four local NumPy and OpenCV models (`symnet.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz`) total
-  about 560 KB. These models classify symbols, stem tails, time signatures, and accidentals. The option
+  about 673 KB. These models classify symbols, stem tails, time signatures, and accidentals. The option
   `--headnet off` disables all four models and reads by rules alone.
 - It shows its work. One command paints the page with each kind of ink in its own colour, so you can see at a
   glance what was taken for a staff line, a stem or a note head.

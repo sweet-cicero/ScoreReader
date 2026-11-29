@@ -72,6 +72,119 @@ def test_tied_accidental_across_barline() -> None:
         f'following untied note in bar 2 should revert to key signature: alter={bar2_next["alter"]}')
 
 
+def test_tied_accidental_mismatch_broken() -> None:
+    """Conflicting accidentals break invalid ties on both halves while preserving courtesy and valid sibling ties."""
+    from scorereader.abc_export import to_abc
+    from scorereader.ties import read_ties
+    from bench.test_abc_roundtrip import assert_roundtrip, parse_abc
+
+    staff = _dummy_staff()
+
+    # 1. Same-bar D4 -> Db4 in bass clef K:D (reproduces hand_dev/carol-joy-in-bethlehem Bug 1)
+    h1 = _dummy_head(200, 7, hollow=True, sign=None, tie_start=True)
+    h2 = _dummy_head(320, 7, hollow=True, sign=-1, tie_stop=True)
+    built_1 = build_staff(staff, [h1, h2], [], 'F', 2, 20.0)
+    assert len(built_1) == 1 and len(built_1[0]) == 2
+    n0, n1 = built_1[0]
+    assert (n0['step'], n0['alter'], n0['tie_start']) == ('D', 0, False), f'expected broken tie_start: {n0}'
+    assert (n1['step'], n1['alter'], n1['tie_stop']) == ('D', -1, False), f'expected broken tie_stop: {n1}'
+    # Source heads must NOT be mutated
+    assert h1['tie_start'] is True and h2['tie_stop'] is True
+    parts_1 = [[{'notes': built_1[0], 'clef': 'F', 'key': 2, 'time': (4, 4, None)}]]
+    xml_1 = musicxml(parts_1, 'mismatch-same-bar')
+    assert '<tie' not in xml_1, f'unexpected <tie in XML:\n{xml_1}'
+    parsed_1 = parse_abc(to_abc(parts_1, 'mismatch-same-bar'), strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(parts_1, parsed_1, title='mismatch-same-bar')
+
+    # 2. Cross-bar natural (sign=0) canceling K:D sharp (F#4 -> =F4)
+    heads_2 = [
+        _dummy_head(200, -3, hollow=True, sign=None),
+        _dummy_head(320, -3, hollow=True, sign=None, tie_start=True),
+        _dummy_head(500, -3, hollow=True, sign=0, tie_stop=True),
+        _dummy_head(620, -3, hollow=True, sign=None),
+    ]
+    built_2 = build_staff(staff, heads_2, [400.0], 'G', 2, 20.0)
+    assert (built_2[0][1]['alter'], built_2[1][0]['alter']) == (1, 0)
+    assert built_2[0][1]['tie_start'] is False and built_2[1][0]['tie_stop'] is False
+    parts_2 = [[
+        {'notes': built_2[0], 'clef': 'G', 'key': 2, 'time': (4, 4, None)},
+        {'notes': built_2[1], 'clef': 'G', 'key': 2},
+    ]]
+    parse_abc(to_abc(parts_2, 'mismatch-cross-bar'), strict_meter=True, strict_note_durs=True)
+
+    # 3. Chord with mixed valid (B4->B4) + invalid (D4->Db4) ties on the same stem
+    heads_3 = [
+        _dummy_head(200, 0, hollow=True, sign=None, tie_start=True),   # B4 tied
+        _dummy_head(200, -5, hollow=True, sign=None, tie_start=True),  # D4 -> Db4 broken
+        _dummy_head(320, 0, hollow=True, sign=None, tie_stop=True),
+        _dummy_head(320, -5, hollow=True, sign=-1, tie_stop=True),
+    ]
+    built_3 = build_staff(staff, heads_3, [], 'G', 0, 20.0)
+    b4_start = next(n for n in built_3[0] if n['x'] == 200.0 and n['step'] == 'B')
+    d4_start = next(n for n in built_3[0] if n['x'] == 200.0 and n['step'] == 'D')
+    b4_stop = next(n for n in built_3[0] if n['x'] == 320.0 and n['step'] == 'B')
+    d4_stop = next(n for n in built_3[0] if n['x'] == 320.0 and n['step'] == 'D')
+    assert b4_start['tie_start'] is True and b4_stop['tie_stop'] is True
+    assert d4_start['tie_start'] is False and d4_stop['tie_stop'] is False
+    parts_3 = [[{'notes': built_3[0], 'clef': 'G', 'key': 0, 'time': (4, 4, None)}]]
+    parsed_3 = parse_abc(to_abc(parts_3, 'mixed-chord-tie'), strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(parts_3, parsed_3, title='mixed-chord-tie')
+
+    # 4. Preserved valid courtesy flat in K:F (Bb4 sign=None -> Bb4 sign=-1 across barline)
+    heads_4 = [
+        _dummy_head(200, 0, hollow=True, sign=None),
+        _dummy_head(320, 0, hollow=True, sign=None, tie_start=True),
+        _dummy_head(500, 0, hollow=True, sign=-1, tie_stop=True),
+        _dummy_head(620, 0, hollow=True, sign=None),
+    ]
+    built_4 = build_staff(staff, heads_4, [400.0], 'G', -1, 20.0)
+    assert built_4[0][1]['alter'] == -1 and built_4[1][0]['alter'] == -1
+    assert built_4[0][1]['tie_start'] is True and built_4[1][0]['tie_stop'] is True
+    parts_4 = [[
+        {'notes': built_4[0], 'clef': 'G', 'key': -1, 'time': (4, 4, None)},
+        {'notes': built_4[1], 'clef': 'G', 'key': -1},
+    ]]
+    parsed_4 = parse_abc(to_abc(parts_4, 'courtesy-flat'), strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(parts_4, parsed_4, title='courtesy-flat')
+
+    # 5. Chained 3-note tie (D4 -> Db4 -> Db4): link 1 broken, link 2 preserved
+    heads_5 = [
+        _dummy_head(180, 7, hollow=False, sign=None, tie_start=True),
+        _dummy_head(280, 7, hollow=False, sign=-1, tie_start=True, tie_stop=True),
+        _dummy_head(380, 7, hollow=True, sign=None, tie_stop=True),
+    ]
+    built_5 = build_staff(staff, heads_5, [], 'F', 2, 20.0)
+    c0, c1, c2 = built_5[0]
+    assert c0['tie_start'] is False and c1['tie_stop'] is False
+    assert c1['tie_start'] is True and c2['tie_stop'] is True
+    assert (c0['alter'], c1['alter'], c2['alter']) == (0, -1, -1)
+    parts_5 = [[{'notes': built_5[0], 'clef': 'F', 'key': 2, 'time': (4, 4, None)}]]
+    parse_abc(to_abc(parts_5, 'chain-3-tie'), strict_meter=True, strict_note_durs=True)
+
+    # 6. Direct ties.read_ties() explicit differing-sign check on a synthetic bow
+    bare = np.zeros((280, 400), dtype=np.uint8)
+    for x in range(112, 209):
+        t = (x - 160.0) / 48.0
+        y = int(round(126.0 - 10.0 * (1.0 - t * t)))
+        bare[y - 1:y + 1, x] = 1
+    zero = np.zeros_like(bare)
+    synth_layers = {
+        'space': 20.0, 'bare': bare, 'lines': zero, 'ink': bare, 'black': bare,
+        'grey': np.where(bare > 0, 0, 255).astype(np.uint8),
+        'staves': [_dummy_staff(20.0)], 'words': [],
+    }
+    same_a = dict(_dummy_head(100, 0, sign=1), staff=0, cy=140.0)
+    same_b = dict(_dummy_head(220, 0, sign=1), staff=0, cy=140.0)
+    found_same = read_ties(synth_layers, [same_a, same_b])
+    assert len(found_same) == 1 and same_a['tie_start'] and same_b['tie_stop'], 'synthetic bow should link matching signs'
+
+    diff_a = dict(_dummy_head(100, 0, sign=1), staff=0, cy=140.0)
+    diff_b = dict(_dummy_head(220, 0, sign=0), staff=0, cy=140.0)
+    found_diff = read_ties(synth_layers, [diff_a, diff_b])
+    assert found_diff == [] and not diff_a['tie_start'] and not diff_b['tie_stop'], (
+        f'differing explicit signs should not tie: {found_diff}')
+
+
 def test_musicxml_chord_cursor_unequal_lengths() -> None:
     """MusicXML writes valid durations and backup offsets when a chord has two different note lengths."""
     note_hi = {'onset': Fraction(0), 'length': Fraction(1), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 5, 'midi': 72}
@@ -1254,8 +1367,338 @@ def test_cli_abc_e2e_smoke() -> None:
             assert_roundtrip(parts, parsed, title=name)
 
 
+def test_cli_missing_or_invalid_pdf_exit2() -> None:
+    """Missing/corrupt PDFs, out-of-range --page, and malformed --pages exit cleanly with code 2 and no traceback."""
+    import subprocess
+    import tempfile
+    from PIL import Image
+    from bench.drawn_check import draw as draw_check
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        corrupt_pdf = tmp_dir / 'corrupt.pdf'
+        corrupt_pdf.write_bytes(b'%PDF-not-a-valid-file\n')
+        valid_pdf = tmp_dir / 'onepage.pdf'
+        Image.fromarray(draw_check(space=20)).convert('RGB').save(valid_pdf, 'PDF', resolution=300.0)
+        missing_pdf = tmp_dir / 'missing.pdf'
+        missing_png = tmp_dir / 'missing.png'
+        env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1')
+
+        def run_cli(args: list[str]) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, '-m', 'scorereader', *args],
+                cwd=str(ROOT), capture_output=True, text=True, env=env, check=False,
+            )
+
+        open_cases = [
+            ['read', str(missing_pdf), '--out', str(tmp_dir / 'r_miss_pdf')],
+            ['read', str(missing_pdf), '--out', str(tmp_dir / 'r_miss_pdf_abc'), '--abc'],
+            ['hymn', str(missing_pdf), '--out', str(tmp_dir / 'h_miss_pdf')],
+            ['hymn', str(missing_pdf), '--out', str(tmp_dir / 'h_miss_pdf_abc'), '--abc'],
+            ['read', str(missing_png), '--out', str(tmp_dir / 'r_miss_png'), '--abc'],
+            ['hymn', str(missing_png), '--out', str(tmp_dir / 'h_miss_png'), '--abc'],
+            ['read', str(corrupt_pdf), '--out', str(tmp_dir / 'r_corrupt')],
+            ['read', str(corrupt_pdf), '--out', str(tmp_dir / 'r_corrupt_abc'), '--abc'],
+            ['hymn', str(corrupt_pdf), '--out', str(tmp_dir / 'h_corrupt')],
+            ['hymn', str(corrupt_pdf), '--out', str(tmp_dir / 'h_corrupt_abc'), '--abc'],
+            ['read', str(valid_pdf), '--page', '99', '--out', str(tmp_dir / 'r_p99')],
+            ['read', str(valid_pdf), '--page', '99', '--out', str(tmp_dir / 'r_p99_abc'), '--abc'],
+            ['hymn', str(valid_pdf), '--pages', '99', '--out', str(tmp_dir / 'h_p99'), '--abc'],
+        ]
+        for args in open_cases:
+            proc = run_cli(args)
+            assert proc.returncode == 2, f'{args}: expected exit 2, got {proc.returncode}\nstderr={proc.stderr}'
+            assert 'Traceback' not in proc.stderr, f'{args}: unexpected traceback:\n{proc.stderr}'
+            assert 'CalledProcessError' not in proc.stderr, f'{args}: unexpected CalledProcessError:\n{proc.stderr}'
+            assert 'cannot open' in proc.stderr, f'{args}: missing clean error message:\n{proc.stderr}'
+
+        arg_cases = [
+            ['read', str(valid_pdf), '--page', '0', '--out', str(tmp_dir / 'r_p0'), '--abc'],
+            ['hymn', str(valid_pdf), '--pages', 'bad', '--out', str(tmp_dir / 'h_bad'), '--abc'],
+            ['hymn', str(valid_pdf), '--pages', '5-2', '--out', str(tmp_dir / 'h_rev'), '--abc'],
+            ['hymn', str(valid_pdf), '--pages', '0', '--out', str(tmp_dir / 'h_zero'), '--abc'],
+            ['hymn', str(valid_pdf), '--pages', '', '--out', str(tmp_dir / 'h_empty'), '--abc'],
+        ]
+        for args in arg_cases:
+            proc = run_cli(args)
+            assert proc.returncode == 2, f'{args}: expected exit 2, got {proc.returncode}\nstderr={proc.stderr}'
+            assert 'Traceback' not in proc.stderr, f'{args}: unexpected traceback:\n{proc.stderr}'
+            assert 'ValueError' not in proc.stderr, f'{args}: unexpected ValueError:\n{proc.stderr}'
+
+
+def test_m6_adversarial_fixes() -> None:
+    """Regression tests for Tier 5 fixes: multi-voice _page_ties, read_page tie sync, flat_paper guard, ABC clef/dur/name."""
+    from PIL import Image, ImageDraw, ImageFont
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import assert_roundtrip, parse_abc, verify_with_music21, verify_with_verovio
+
+    # 1a. Multi-voice _page_ties: end-of-hymn dangling tie cleared, cross-page valid tie preserved, wrong-voice match cleared.
+    v1_tie = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 4,
+              'midi': 62, 'tie_start': True, 'tie_stop': False}
+    v2_restrike = {'onset': Fraction(2), 'length': Fraction(2), 'voice': 2, 'step': 'D', 'alter': 0, 'octave': 4,
+                   'midi': 62, 'tie_start': False, 'tie_stop': False}
+    end_parts, _ = join_pages([{'parts': [[{'notes': [dict(v1_tie), dict(v2_restrike)], 'clef': 'G', 'key': 0}]]}])
+    assert end_parts[0][0]['notes'][0]['tie_start'] is False, 'end-of-hymn voice 1 tie_start was not cleared'
+
+    v1_cont = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 4,
+               'midi': 62, 'tie_start': False, 'tie_stop': True}
+    cross_parts, _ = join_pages([
+        {'parts': [[{'notes': [dict(v1_tie), dict(v2_restrike)], 'clef': 'G', 'key': 0}]]},
+        {'parts': [[{'notes': [dict(v1_cont)], 'clef': 'G', 'key': 0}]]},
+    ])
+    assert cross_parts[0][0]['notes'][0]['tie_start'] is True and cross_parts[0][1]['notes'][0]['tie_stop'] is True
+
+    v1_no_stop = dict(v1_cont, tie_stop=False)
+    v2_wrong_stop = {'onset': Fraction(0), 'length': Fraction(4), 'voice': 2, 'step': 'D', 'alter': 0, 'octave': 4,
+                     'midi': 62, 'tie_start': False, 'tie_stop': True}
+    mismatch_voice_parts, _ = join_pages([
+        {'parts': [[{'notes': [dict(v1_tie)], 'clef': 'G', 'key': 0}]]},
+        {'parts': [[{'notes': [v1_no_stop, v2_wrong_stop], 'clef': 'G', 'key': 0}]]},
+    ])
+    assert mismatch_voice_parts[0][0]['notes'][0]['tie_start'] is False, 'cross-voice false match kept tie_start'
+    assert mismatch_voice_parts[0][1]['notes'][1]['tie_stop'] is False, 'cross-voice false match kept tie_stop'
+
+    # 1b. Rendered 2-system read_page() cross-system F#4 -> F4 mismatch (both direct and with all-rest boundary bar):
+    #     parts, part_notes, and notes must stay 100% in sync (zero desync).
+    music_font = Path('/usr/share/fonts/noto/NotoMusic-Regular.ttf')
+    assert music_font.exists(), 'required NotoMusic font missing'
+    for with_rest_bar in (False, True):
+        sp = 24
+        w, h = 1500, 760
+        img = np.full((h, w), 255, np.uint8)
+        x0, x1 = 140, 1360
+        for y_top in (140, 440):
+            rows = [y_top + k * sp for k in range(5)]
+            for y in rows:
+                cv2.line(img, (x0, y), (x1, y), 0, 2)
+            cv2.line(img, (x0, rows[0]), (x0, rows[4]), 0, 3)
+            cv2.line(img, (x1, rows[0]), (x1, rows[4]), 0, 3)
+        pil = Image.fromarray(img)
+        draw = ImageDraw.Draw(pil)
+        f_music = ImageFont.truetype(str(music_font), int(4.0 * sp))
+        for y_top in (140, 440):
+            draw.text((x0 + int(1.6 * sp), y_top + 2 * sp - int(0.1 * sp)), '\U0001D11E', font=f_music, fill=0, anchor='mm')
+        f4_y0 = 140 + int(3.5 * sp)
+        fx0 = x1 - int(5.0 * sp)
+        img = np.array(pil)
+        sh_x = fx0 - int(2.2 * sp)
+        cv2.line(img, (sh_x - 5, f4_y0 - int(1.2 * sp)), (sh_x - 5, f4_y0 + int(1.3 * sp)), 0, 2)
+        cv2.line(img, (sh_x + 5, f4_y0 - int(1.3 * sp)), (sh_x + 5, f4_y0 + int(1.2 * sp)), 0, 2)
+        cv2.line(img, (sh_x - 10, f4_y0 - int(0.35 * sp)), (sh_x + 10, f4_y0 - int(0.50 * sp)), 0, 4)
+        cv2.line(img, (sh_x - 10, f4_y0 + int(0.50 * sp)), (sh_x + 10, f4_y0 + int(0.35 * sp)), 0, 4)
+
+        def _put_whole(x: int, y: int) -> None:
+            cv2.ellipse(img, (x, y), (int(0.70 * sp), int(0.46 * sp)), -15, 0, 360, 0, -1, cv2.LINE_AA)
+            cv2.ellipse(img, (x, y), (int(0.42 * sp), int(0.22 * sp)), -15, 0, 360, 255, -1, cv2.LINE_AA)
+
+        def _put_half(x: int, y: int) -> None:
+            cv2.ellipse(img, (x, y), (int(0.65 * sp), int(0.45 * sp)), -20, 0, 360, 0, -1, cv2.LINE_AA)
+            cv2.ellipse(img, (x, y), (int(0.42 * sp), int(0.22 * sp)), -20, 0, 360, 255, -1, cv2.LINE_AA)
+            cv2.line(img, (x + int(0.58 * sp), y), (x + int(0.58 * sp), y - int(3.2 * sp)), 0, 3)
+
+        _put_half(x0 + int(10.0 * sp), 140 + 3 * sp)
+        _put_half(fx0, f4_y0)
+        pts_out = np.array(
+            [[int(fx0 + 20 + t * (x1 - 4 - (fx0 + 20))), int(f4_y0 + 18 + 6 * np.sin(np.pi * t * 0.5))]
+             for t in np.linspace(0, 1, 40)],
+            np.int32,
+        )
+        cv2.polylines(img, [pts_out], False, 0, 2, cv2.LINE_AA)
+
+        f4_y1 = 440 + int(3.5 * sp)
+        if with_rest_bar:
+            wrest_x = x0 + int(6.5 * sp)
+            cv2.rectangle(img, (wrest_x - int(0.6 * sp), 440 + sp),
+                          (wrest_x + int(0.6 * sp), 440 + sp + int(0.48 * sp)), 0, -1)
+            bar_s1 = x0 + int(11.0 * sp)
+            cv2.line(img, (bar_s1, 440), (bar_s1, 440 + 4 * sp), 0, 3)
+            fx1 = x0 + int(15.5 * sp)
+            bow_left = bar_s1 + 6
+        else:
+            fx1 = x0 + int(7.0 * sp)
+            bow_left = x0 + int(3.5 * sp)
+        _put_whole(fx1, f4_y1)
+        pts_in = np.array(
+            [[int(bow_left + t * (fx1 - 22 - bow_left)), int(f4_y1 + 18 + 6 * np.sin(np.pi * (0.5 + 0.5 * t)))]
+             for t in np.linspace(0, 1, 40)],
+            np.int32,
+        )
+        cv2.polylines(img, [pts_in], False, 0, 2, cv2.LINE_AA)
+
+        staves = find_staves(img)
+        systems = find_systems(img, staves)
+        page, places = clean_page(img, staves, systems)
+        res = read_page(page, places)
+        assert len(res['ties']) == 1, f'with_rest_bar={with_rest_bar}: expected 1 detected break tie, got {res["ties"]}'
+        part_sigs = [(n['step'], n['alter'], n['tie_start'], n['tie_stop'])
+                     for bar in res['parts'][0] for n in bar['notes'] if not n.get('rest')]
+        pn_sigs = [(n['step'], n['alter'], n['tie_start'], n['tie_stop']) for n in res['part_notes']]
+        n_sigs = [(n['step'], n['alter'], n['tie_start'], n['tie_stop']) for n in res['notes']]
+        assert part_sigs == [('G', 0, False, False), ('F', 1, False, False), ('F', 0, False, False)], (
+            f'with_rest_bar={with_rest_bar}: unexpected part_sigs {part_sigs}')
+        assert pn_sigs == part_sigs and n_sigs == part_sigs, (
+            f'with_rest_bar={with_rest_bar}: desync parts={part_sigs} part_notes={pn_sigs} notes={n_sigs}')
+
+    # 2. flat_paper tiny / 1px image guard
+    for shape in ((3, 3), (4, 4), (1, 1000), (1000, 3), (0, 10)):
+        tiny = np.full(shape, 200, dtype=np.uint8)
+        out = flat_paper(tiny)
+        assert out.shape == shape, f'flat_paper bad shape for {shape}: {out.shape}'
+
+    # 3. Bass-clef inline key change emits [K:D clef=bass], preserving F clef in Verovio + music21 + roundtrip.
+    bass_parts = [[
+        {'clef': 'F', 'key': 0, 'time': (4, 4, None), 'notes': [
+            {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 3, 'midi': 48},
+        ]},
+        {'clef': 'F', 'key': 2, 'time': (4, 4, None), 'notes': [
+            {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'F', 'alter': 1, 'octave': 3, 'midi': 54},
+        ]},
+    ]]
+    bass_abc = to_abc(bass_parts, title='Bass Key Change')
+    assert '[K:D clef=bass]' in bass_abc, f'missing combined [K:D clef=bass] in:\n{bass_abc}'
+    bass_parsed = parse_abc(bass_abc, strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(bass_parts, bass_parsed, title='Bass Key Change')
+    verify_with_verovio(bass_abc, bass_parsed)
+    verify_with_music21(bass_abc, bass_parsed)
+    try:
+        import verovio  # type: ignore
+    except ImportError:
+        verovio = None
+    if verovio is not None:
+        from bench.test_abc_roundtrip import _get_verovio_tk, project_single_voice_abc
+        tk = _get_verovio_tk()
+        assert tk is not None and tk.loadData(project_single_voice_abc(bass_abc, 'P1', for_verovio=True))
+        mei_root = ET.fromstring(tk.getMEI())
+        ns = {'m': 'http://www.music-encoding.org/ns/mei'}
+        clefs_mei = [(c.get('shape'), c.get('line')) for c in mei_root.findall('.//m:clef', ns)]
+        assert clefs_mei == [('F', '4'), ('F', '4')], f'Verovio reset bass clef on key change: {clefs_mei}'
+
+    # 4. Overlapping 6-beat (D6) and 8-beat (D8) notes in M:4/2
+    overlap_68_parts = [[
+        {'clef': 'G', 'key': 0, 'time': (4, 2, None), 'notes': [
+            {'onset': Fraction(0), 'length': Fraction(3), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 4, 'midi': 60},
+            {'onset': Fraction(2), 'length': Fraction(6), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 4, 'midi': 62},
+        ]},
+        {'clef': 'G', 'key': 0, 'time': (4, 2, None), 'notes': [
+            {'onset': Fraction(0), 'length': Fraction(8), 'voice': 1, 'step': 'E', 'alter': 0, 'octave': 4, 'midi': 64},
+        ]},
+    ]]
+    abc_68 = to_abc(overlap_68_parts, title='Overlap 6 and 8')
+    assert 'D6' in abc_68 and 'E8' in abc_68, f'expected D6 and E8 in:\n{abc_68}'
+    parsed_68 = parse_abc(abc_68, strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(overlap_68_parts, parsed_68, title='Overlap 6 and 8')
+    verify_with_verovio(abc_68, parsed_68)
+    verify_with_music21(abc_68, parsed_68)
+
+    # 5. Multiline part name collapsed cleanly in V: header
+    multiline_abc = to_abc(
+        [[{'clef': 'G', 'key': 0, 'time': (4, 4, None), 'notes': [
+            {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'C', 'alter': 0, 'octave': 4, 'midi': 60},
+        ]}]],
+        title='Multiline Name',
+        names={0: 'Soprano\nAlto'},
+    )
+    assert 'name="Soprano Alto"' in multiline_abc, f'multiline name not collapsed:\n{multiline_abc}'
+    parse_abc(multiline_abc, strict_meter=True, strict_note_durs=True)
+
+
+def test_m6_ocr_multiverse_carryover() -> None:
+    """Verify rejected empty bands preserve opened[vkey] (2A) and _stray_first re-picks promoted Verse 2+ (2B)."""
+    from scorereader import ocr
+
+    lex = {
+        'glorious': 10, 'beautiful': 10, 'praise': 10, 'lord': 10,
+        'the': 10, 'save': 10, 'us': 10, 'now': 10,
+    }
+    orig_avail, orig_line = ocr.available, ocr._line
+    try:
+        ocr.available = lambda: True
+
+        # Probe 2A: rejected empty band (row == []) between System 0 and System 1 Verse 1 must NOT wipe opened[0].
+        layers_2a = {
+            'grey': np.full((520, 600), 255, dtype=np.uint8),
+            'space': 20.0,
+            'staves': [
+                {'rows': [40.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+                {'rows': [260.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+            ],
+            'words': [
+                {'top': 140, 'bottom': 162, 'x0': 80, 'x1': 520},   # band 0: sys 0 V1 ('lord beau-')
+                {'top': 360, 'bottom': 380, 'x0': 80, 'x1': 520},   # band 1: sys 1 rejected junk ('zzq' -> row == [])
+                {'top': 390, 'bottom': 412, 'x0': 80, 'x1': 520},   # band 2: sys 1 real V1 ('xful praise' / 'tiful praise')
+            ],
+        }
+
+        def fake_line_2a(crop, folder, name, files=None):
+            parts = name.split('_')
+            b_idx, sz = int(parts[1]), int(parts[2])
+            if b_idx == 0:
+                return [('lord', 120, 180, 90.0), ('beau-', 260, 340, 90.0)]
+            if b_idx == 1:
+                return [('zzq', 120, 160, 25.0)]
+            if sz == ocr.HIGH:
+                return [('xful', 120, 180, 50.0), ('praise', 260, 360, 90.0)]
+            return [('tiful', 120, 180, 55.0), ('praise', 260, 360, 60.0)]
+
+        ocr._line = fake_line_2a
+        syls_2a = ocr.read_rows(layers_2a, page=0, lex=lex, before={})
+        texts_2a = [(s['band'][1], s['text']) for s in syls_2a]
+        assert texts_2a == [(0, 'lord'), (0, 'beau'), (2, 'tiful'), (2, 'praise')], (
+            f'Probe 2A failed (rejected band wiped opened[vkey]): {texts_2a}')
+
+        # Probe 2B: _stray_first drops row 0 on System 1 -> BOTH promoted Verse 1 and promoted Verse 2 keep MEND_BEFORE.
+        layers_2b = {
+            'grey': np.full((600, 600), 255, dtype=np.uint8),
+            'space': 20.0,
+            'staves': [
+                {'rows': [40.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+                {'rows': [260.0 + i * 20.0 for i in range(5)], 'x0': 50.0, 'x1': 550.0, 'space': 20.0, 'number': 0},
+            ],
+            'words': [
+                {'top': 140, 'bottom': 162, 'x0': 80, 'x1': 520},   # band 0: sys 0 V1 ('lord beau-')
+                {'top': 170, 'bottom': 192, 'x0': 80, 'x1': 520},   # band 1: sys 0 V2 ('save glo-')
+                {'top': 360, 'bottom': 380, 'x0': 80, 'x1': 520},   # band 2: sys 1 stray row 0 ('Tr- x')
+                {'top': 390, 'bottom': 412, 'x0': 80, 'x1': 520},   # band 3: sys 1 V1 ('xful praise' -> 'tiful')
+                {'top': 420, 'bottom': 442, 'x0': 80, 'x1': 520},   # band 4: sys 1 V2 ('xous praise' -> 'rious')
+            ],
+        }
+
+        def fake_line_2b(crop, folder, name, files=None):
+            parts = name.split('_')
+            b_idx, sz = int(parts[1]), int(parts[2])
+            if b_idx == 0:
+                return [('lord', 120, 180, 90.0), ('beau-', 260, 340, 90.0)]
+            if b_idx == 1:
+                return [('save', 120, 180, 90.0), ('glo-', 260, 340, 90.0)]
+            if b_idx == 2:
+                return [('Tr-', 120, 160, 45.0), ('x', 260, 290, 45.0)]
+            if b_idx == 3:
+                if sz == ocr.HIGH:
+                    return [('xful', 120, 180, 50.0), ('praise', 260, 360, 90.0)]
+                return [('tiful', 120, 180, 55.0), ('praise', 260, 360, 60.0)]
+            if sz == ocr.HIGH:
+                return [('xous', 120, 180, 50.0), ('praise', 260, 360, 90.0)]
+            return [('rious', 120, 180, 55.0), ('praise', 260, 360, 60.0)]
+
+        ocr._line = fake_line_2b
+        carried_2b: dict = {}
+        syls_2b = ocr.read_rows(layers_2b, page=0, lex=lex, before=carried_2b)
+        texts_2b = [(s['band'][1], s['text']) for s in syls_2b]
+        assert texts_2b == [
+            (0, 'lord'), (0, 'beau'),
+            (1, 'save'), (1, 'glo'),
+            (3, 'tiful'), (3, 'praise'),
+            (4, 'rious'), (4, 'praise'),
+        ], f'Probe 2B failed (promoted Verse 2+ lost MEND_BEFORE): {texts_2b}'
+        assert carried_2b == {0: '', (0, 2): ''}, f'unexpected carried_2b: {carried_2b}'
+    finally:
+        ocr.available = orig_avail
+        ocr._line = orig_line
+
+
 TESTS = [
     test_tied_accidental_across_barline,
+    test_tied_accidental_mismatch_broken,
     test_musicxml_chord_cursor_unequal_lengths,
     test_musicxml_rests_and_time_signature,
     test_c_clef_pitch,
@@ -1281,6 +1724,9 @@ TESTS = [
     test_m5_multiverse_stacking_and_recited_under,
     test_m5_challenger_edge_case_remediation,
     test_cli_abc_e2e_smoke,
+    test_cli_missing_or_invalid_pdf_exit2,
+    test_m6_adversarial_fixes,
+    test_m6_ocr_multiverse_carryover,
 ]
 
 

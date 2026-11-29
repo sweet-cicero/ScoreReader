@@ -72,6 +72,8 @@ def flat_paper(grey: np.ndarray) -> np.ndarray:
     grey around each place, taken over pieces larger than any mark of ink; each place is then set against its paper.
     A page with white paper is given back as it is."""
     step = 8
+    if grey.size == 0 or min(grey.shape[:2]) < step * 2:
+        return grey
     small = cv2.resize(grey, None, fx=1 / step, fy=1 / step, interpolation=cv2.INTER_AREA)
     scale = 1.0 if 2100 <= grey.shape[1] <= 2900 else min(2.5, max(0.4, grey.shape[1] / 2550.0))
     size = max(3, int(round(PAPER_PIECE * scale)) // step) | 1

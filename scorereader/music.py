@@ -823,13 +823,14 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
         measures = staff_columns(staff, heads, bars, space, rests=rests)
     base = key_alters(key)
     out = []
-    tied_alters: dict[tuple[int, int], int] = {}
+    tied_alters: dict[tuple[int, tuple[int, int]], int] = {}
+    active_ties: dict[tuple[int, tuple[int, int]], tuple[int, dict]] = {}
     for columns in measures:
         free = {1: Fraction(0), 2: Fraction(0)}
         last_onset, last_shortest = None, None
         notes = []
         alters = dict(base)
-        next_tied: dict[tuple[int, int], int] = {}
+        next_tied: dict[tuple[int, tuple[int, int]], int] = {}
         for column in columns:
             onset = max(free[voice] for voice in {event['voice'] for event in column})
             if last_onset is not None and onset <= last_onset:
@@ -848,6 +849,7 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     # this voice's column too.
                     name = (MIDDLE[clef] + event['place']) % 7
                     pitch_key = (name, event['place'])
+                    tie_key = (voice, pitch_key)
                     sign = event['head'].get('sign')
                     tie_stop = bool(event['head'].get('tie_stop'))
                     tie_start = bool(event['head'].get('tie_start'))
@@ -856,27 +858,37 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     if sign is not None:
                         alters[pitch_key] = sign
                         alter = sign
-                    elif tie_stop and pitch_key in tied_alters and pitch_key not in alters:
+                    elif tie_stop and tie_key in tied_alters and pitch_key not in alters:
                         # Carry the accidental of a note tied across the barline without changing later untied notes.
-                        alter = tied_alters[pitch_key]
+                        alter = tied_alters[tie_key]
                     else:
                         alter = alters.get(pitch_key, alters.get(name, 0))
-                    if tie_start:
-                        next_tied[pitch_key] = alter
-                    else:
-                        next_tied.pop(pitch_key, None)
+                    if tie_stop and tie_key in active_ties:
+                        prev_alter, prev_note = active_ties[tie_key]
+                        if alter != prev_alter:
+                            # Notes on the same diatonic place with differing accidentals cannot be tied.
+                            prev_note['tie_start'] = False
+                            tie_stop = False
                     step, alter, octave, midi = pitch_of(event['place'], clef, alter)
-                    notes.append({'onset': onset, 'length': length, 'voice': voice, 'step': step, 'alter': alter,
-                                  'octave': octave, 'midi': midi, 'x': event['x'], 'place': event['place'],
-                                  'head': event['head'], 'agreed': bool(event.get('agreed')),
-                                  'tie_start': tie_start,
-                                  'tie_stop': tie_stop,
-                                  'slur_start': slur_start,
-                                  'slur_stop': slur_stop,
-                                  'votes': event.get('votes')})
+                    note = {'onset': onset, 'length': length, 'voice': voice, 'step': step, 'alter': alter,
+                            'octave': octave, 'midi': midi, 'x': event['x'], 'place': event['place'],
+                            'head': event['head'], 'agreed': bool(event.get('agreed')),
+                            'tie_start': tie_start,
+                            'tie_stop': tie_stop,
+                            'slur_start': slur_start,
+                            'slur_stop': slur_stop,
+                            'votes': event.get('votes')}
+                    if tie_start:
+                        next_tied[tie_key] = alter
+                        active_ties[tie_key] = (alter, note)
+                    else:
+                        next_tied.pop(tie_key, None)
+                        active_ties.pop(tie_key, None)
+                    notes.append(note)
             last_onset = onset
             last_shortest = min(event['length'] for event in column)
         tied_alters = next_tied
+        active_ties = {k: v for k, v in active_ties.items() if k in next_tied}
         out.append(notes)
     return out
 

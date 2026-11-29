@@ -105,7 +105,11 @@ def _is_valid_abc_dur(length: Fraction) -> bool:
     if _is_triplet_len(val):
         return True
     den = val.denominator
-    return (den & (den - 1)) == 0 and val <= Fraction(4) and val.numerator in (1, 2, 3, 4, 6, 7, 8)
+    if (den & (den - 1)) != 0:
+        return False
+    return (val <= Fraction(4) and val.numerator in (1, 2, 3, 4, 6, 7, 8)) or val in {
+        Fraction(6), Fraction(8), Fraction(12),
+    }
 
 
 def _split_rest_durations(length: Fraction) -> list[Fraction]:
@@ -311,12 +315,18 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     bar_clef = str(bar.get('clef', state['clef']))
     bar_time = synced_time if synced_time is not None else bar.get('time')
     prefix_fields: list[str] = []
-    if bar_key != state['key']:
-        prefix_fields.append(f'[K:{_key_str(bar_key)}]')
+    key_changed = bar_key != state['key']
+    clef_changed = bar_clef != state['clef']
+    if key_changed and not clef_changed and _clef_str(bar_clef) != 'treble':
+        prefix_fields.append(f'[K:{_key_str(bar_key)} clef={_clef_str(bar_clef)}]')
         state['key'] = bar_key
-    if bar_clef != state['clef']:
-        prefix_fields.append(f'[K:clef={_clef_str(bar_clef)}]')
-        state['clef'] = bar_clef
+    else:
+        if key_changed:
+            prefix_fields.append(f'[K:{_key_str(bar_key)}]')
+            state['key'] = bar_key
+        if clef_changed:
+            prefix_fields.append(f'[K:clef={_clef_str(bar_clef)}]')
+            state['clef'] = bar_clef
     if bar_time is not None and bar_time != state['time']:
         prefix_fields.append(f'[M:{_meter_str(bar_time)}]')
         state['time'] = bar_time
@@ -391,7 +401,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                         ev_copy['length'] = rem
                     else:
                         continue
-        if ev_copy['rest'] and not _is_valid_abc_dur(ev_copy['length']):
+        if ev_copy['rest'] and (ev_copy['length'] > Fraction(4) or not _is_valid_abc_dur(ev_copy['length'])):
             _append_rest_span(ev_copy['onset'], ev_copy['length'])
             pos = ev_copy['onset'] + ev_copy['length']
         else:
@@ -692,7 +702,10 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
         })
         if not used_voices:
             used_voices = [1]
-        part_name = (names or {}).get(p_idx, f'Staff {p_idx + 1}').replace('"', "'").replace('%', '\\%')
+        raw_name = (names or {}).get(p_idx)
+        part_name = re.sub(
+            r'\s+', ' ', str(raw_name if raw_name is not None else f'Staff {p_idx + 1}')
+        ).strip().replace('"', "'").replace('%', '\\%')
         init_clef = str(bars[0].get('clef', 'G'))
         if len(used_voices) == 1:
             vid = f'P{p_idx + 1}'

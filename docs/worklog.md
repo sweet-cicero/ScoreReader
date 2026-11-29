@@ -11457,6 +11457,39 @@ Milestone M5 improves multi-verse OCR, word-band recovery, and lyrics alignment 
 | `hand_dev` | 124/124 (exit 0) | **72.58%** (0.00 pp) | **80.06%** | **10.03%** (0.00 pp; 84/1567) | 60/85 | — | **74.67%** (**+0.88 pp** vs 73.79%) | **69.39%** (**+2.19 pp**) | **69.06%** (**+0.34 pp**) |
 | `clean_dev` | 52/52 | **92.10%** (0.00 pp) | **92.39%** | **88.33%** (0.00 pp; 227/278) | 22/25 | **25/52** \| **16/52** | **85.30%** (**+0.82 pp** vs 84.48%) | **82.36%** (**+1.41 pp**) | **81.49%** (**+0.32 pp**) |
 
+### 6. Round 5 Final Summary & Milestone M6 (29 November 2026)
+
+Milestone M6 integrates all Round 5 deliverables (M1 zero-leakage splits & baselines, M2 ABC 2.1 fixes & round-trip verifier `fbad351`, E2E 4-tier opaque-box suite `0be9845`, M3 v4 `<1 MB` local models `0056018`, M4 multi-system layout & voice splitting `8906f9d`, M5 multi-verse OCR & lyrics `8c55e21`), resolves E2E and Tier 5 adversarial findings without touching or executing any locked holdout split (`clean_holdout.json`, `thick_holdout.json`, `hand_holdout.json`), and passes whole-project forensic auditing (**CLEAN**):
+
+- **M6 Phase 1 E2E fixes (`ties.py`, `music.py`, `reader.py`, `cli.py`, `bench/{test_suite,test_abc_e2e}.py`):**
+  - **Tied accidental mismatch (`ties.py`, `music.py`, `reader.py`):** Added `_explicit_sign_conflict()` in `ties.py` and `(voice, pitch_key)` `active_ties` reconciliation in `music.py:build_staff()` so invalid same-place ties with differing accidentals (`alter != prev_alter`) break cleanly on built notes without mutating `event['head']` or dropping courtesy accidentals (`hand_dev/carol-joy-in-bethlehem` now passes `test_abc_e2e.py --full-dev` with `strict_m=True`).
+  - **CLI PDF & `--pages` validation (`cli.py`):** Guarded missing/non-file/corrupt PDFs, out-of-range `--page` / `--pages`, and malformed `--pages` specs (`_parse_pages`) in `load()`, `drawn()`, and `main()` to exit cleanly with code `2` and zero tracebacks while preserving `render()` raising `CalledProcessError` for `bench/external_omr.py`.
+  - **Phase 1 live verification:** `bench/test_abc_e2e.py --full-dev --jobs 10` passed **112/112** (`Tier 1: 45/45, Tier 2: 43/43, Tier 3: 8/8, Tier 4: 16/16`) and `bench/test_abc_e2e.py --full-dev --all-dev --tier 4 --jobs 10` passed **191/191** live Dev scores (`strict_meter=True` passed 95, relaxed 96; `strict_note_durs=True` passed 161, relaxed 30).
+- **M6 Phase 2 Tier 5 adversarial hardening (`hymn.py`, `reader.py`, `ocr.py`, `page.py`, `abc_export.py`, `bench/{test_suite,test_abc_roundtrip}.py`):**
+  - **B1 — Cross-system & multi-voice ties (`hymn.py`, `reader.py`):** Filtered `_page_ties` by matching `voice` in `going`/`coming`/boundary matching, passed full prior bars + built bars across system breaks (handling interior all-rest boundary bars), and synchronized `note_pairs` (`parts`/`part_notes`/`notes`) after the grace-note loop.
+  - **B2 — Multi-verse OCR carryover (`ocr.py`):** Gated `if tracks and row:` so rejected empty bands do not clear `opened[vkey]`, and propagated `MEND_BEFORE` + twin-row context across all promoted verses (`surviving_idx`) in `flush_staff()` after `_stray_first` clears row 0.
+  - **B3 — Tiny/1px image guard (`page.py`):** Guarded `flat_paper(grey)` on empty arrays and `min(grey.shape[:2]) < step * 2` (`< 16 px`) before `cv2.resize(..., fx=1/8, fy=1/8)`.
+  - **B4 — Non-treble clef preservation on key changes (`abc_export.py`, `bench/test_abc_roundtrip.py`):** Emitted combined `[K:<key> clef=<clef>]` on non-treble key-only changes (preserving Verovio 6.4.1 `bass`/`alto`/`treble-8` clefs while keeping separate `[K:<key>] [K:clef=<clef>]` on simultaneous key+clef changes) and added inline `[K:<key> clef=<clef>]` support to `parse_abc`.
+  - **B5 & M1 — Long note durations & voice-name sanitization (`abc_export.py`, `bench/test_abc_roundtrip.py`):** Supported `{Fraction(6), Fraction(8), Fraction(12)}` single-note durations in `_is_valid_abc_dur`/`_is_valid_drawn_dur` while keeping `> Fraction(4)` rest splitting (`z4 z2`), replaced `bad_note_dur_6` (valid in `M:3/2`) with genuinely invalid `bad_note_dur_5`/`bad_note_dur_10` in `NEGATIVE_ABC_SAMPLES`, and collapsed newlines/whitespace in `part_name` before emitting `V:` headers.
+  - **Regression closure:** Added `test_tied_accidental_mismatch_broken`, `test_cli_missing_or_invalid_pdf_exit2`, `test_m6_adversarial_fixes`, and `test_m6_ocr_multiverse_carryover` in `bench/test_suite.py` (**30/30 PASS**).
+
+#### Verified Round 5 Final Matrix (Phase 3 Reviewer, Challenger & Forensic Auditor)
+
+| Dimension / Suite | Scope / Condition | Verified Final Result |
+|---|---|---|
+| **Zero-leakage splits (`out/eval/`)** | Base-hymn deduplicated (`clean_dev` 52, `thick_dev` 15, `hand_dev` 124) | `dev_holdout_overlap=0`, `clean_holdout_new_overlap=0`, `holdout_in_kit=0`; all locked holdouts (`clean_holdout` 26, `thick_holdout` 10, `hand_holdout` 63) & `clean_all.json` untouched (`sha256sum` unchanged) |
+| **v4 local models (`scorereader/*.npz`)** | Pure-NumPy/OpenCV (`accnet` 77,460 B, `stemnet` 106,044 B, `symnet` 399,829 B, `timenet` 106,105 B) | **689,438 B (< 1 MiB)**, zero PyTorch in `verovio-venv` or `scorereader/`, `SCOREREADER_HEADNET=off` / `--headnet off` -> **0 `.npz` opens** (`strace`), **100% offline** (`ZERO_INET_SYSCALLS` + socket-block CLI exit `0`) |
+| **`clean_dev` (`eval_f1.py --lyrics`)** | 52/52 scores (`--tesseract --jobs 10`) | Parts F1 **92.11%** (+0.01 pp vs 92.10%; Extra 575 [3.59%], `25/52 >=99%`, `16/52 >=99.9%`), Staff F1 **92.41%** (+0.02 pp), Rest F1 **88.33%** (227/278, P=96.19%), Onset **71.91% / 99.09%**, Meter **22/25**, **Syl F1 85.30%** (+0.82 pp vs 84.48%), Word Acc/F1 **82.36% / 81.49%** (+1.41 / +0.32 pp) |
+| **`thick_dev` (`eval_f1.py --lyrics`)** | 15/15 scores (`--tesseract --jobs 10`) | Parts F1 **80.89%** (**+1.18 pp** vs 79.71%), Staff F1 **85.08%** (**+1.19 pp** vs 83.89%), Rest F1 **60.00%** (69/152, P=88.46%), Onset **28.56% / 94.44%** (+3.41 / +0.52 pp), Meter **7/12**, **Syl F1 74.27%** (**+3.50 pp** vs 70.77%), Word Acc/F1 **68.50% / 69.43%** (+4.94 / +1.91 pp) |
+| **`hand_dev` (`eval_f1.py --lyrics`)** | 124/124 scores, exit `0` (vs M1 crash) | Parts F1 **72.58%** (**+6.66 pp** vs 65.92%), Staff F1 **80.06%** (**+7.11 pp** vs 72.95%), Rest F1 **10.03%** (+0.84 pp; 84/1,567, P=77.78%), Onset **19.24% / 93.11%** (+3.84 / +6.60 pp), Meter **60/85**, **Syl F1 74.67%** (**+0.88 pp** vs 73.79%), Word Acc/F1 **69.39% / 69.06%** (+2.19 / +0.34 pp) |
+| **Verovio Five-Font (`test_verovio_roundtrip.py`)** | 150 runs (5 SMuFL fonts, clean & degraded) | Staff F1 **99.82%** (Clean **99.98%**, Degraded **99.66%**), Parts F1 **99.73%** (Clean **99.95%**, Degraded **99.50%**), Rest **100.00%** (220/220), Repeat **100.00%** (20/20), Slur **100.00%** (40/40, `same_pitch=0`), Onset **99.82%**, Meter **150/150** |
+| **ABC 2.1 round-trip (`test_abc_roundtrip.py`)** | Synthetic, cached dev, live dev pages, CLI | **PASS** (`synthetic=18, dev_scores=190, live_pages=15, cli=2`, 0 failed) |
+| **ABC 2.1 E2E (`test_abc_e2e.py`)** | 4-tier opaque-box + Tier 5 adversarial probes | `--in-repo-only`: **106/106 PASS**; `--full-dev`: **112/112 PASS** (Tier 1 `45/45`, Tier 2 `43/43`, Tier 3 `8/8`, Tier 4 `16/16`); Tier 5 probes (B1–B5, M1, Obs 2): **ALL PASS** |
+| **External OMR (`test_external_omr.py`)** | Offline 5-engine benchmark | **5/5 PASS** (`291.9s`; `scorereader` 1.54s / 44 notes vs `legato`, `oemer`, `smt_fp`, `smt_sys`) |
+| **Unit, drawn & layout suites** | Default & `SCOREREADER_HEADNET=off` | `test_suite.py`: **30/30 PASS** (default & `HEADNET=off`); `drawn_check.py`: **6/6 ok**; `staves_check.py`: **38/38**; `systems_check.py`: **37/38** (exact baseline) |
+| **Whole-Project Forensic Audit** | `scorereader/`, `bench/`, `tools/`, `357c6fa..HEAD` | **CLEAN** (zero hardcoded outputs, zero facades, zero `torch`/network imports, strict holdout safety) |
+
+
 
 
 

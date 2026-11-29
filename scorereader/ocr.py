@@ -2336,7 +2336,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             bands = marked
         mend = bool(known) and _fits([(read(HIGH), band) for (read, _), band in zip(readers, bands)], grey, known)
         under: dict[int, list[tuple[list[dict], float]]] = {}
-        under_meta: dict[int, list[tuple[int, dict, object, tuple, bool]]] = {}
+        under_meta: dict[int, list[tuple[int, dict, object, tuple, object]]] = {}
         under_bands: dict[int, dict] = {}
         # Track the open hyphenated word at row end per part and verse so multi-verse hymns carry across systems.
         opened: dict = before if MEND_PAGE and before is not None else {}
@@ -2358,18 +2358,24 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 meta = under_meta.get(above_idx, [])
                 surviving_idx = [i for i, (r, _) in enumerate(rows) if i > 0 and r]
                 if MEND_BEFORE and known and mend and surviving_idx:
-                    first_i = surviving_idx[0]
-                    num_1, band_1, read_1, more_1, has_twin_1 = meta[first_i]
-                    if not has_twin_1 and pre_opened.get(voice) != pre_opened.get((voice, 2)):
-                        band_re = dict(band_1)
-                        if pre_opened.get(voice):
-                            band_re['carried'] = pre_opened[voice]
-                        else:
-                            band_re.pop('carried', None)
-                        found[num_1][:] = [
-                            dict(syllable, band=(page, num_1))
-                            for syllable in _pick(read_1, grey, band_re, known, mend, ways, more_1)
-                        ]
+                    for v_idx, i in enumerate(surviving_idx, 1):
+                        old_vk = (voice, i + 1)
+                        new_vk = voice if v_idx == 1 else (voice, v_idx)
+                        if (pre_opened.get(old_vk) or '') != (pre_opened.get(new_vk) or ''):
+                            num_i, band_i, read_i, more_i, twin_i = meta[i]
+                            band_re = dict(band_i)
+                            if pre_opened.get(new_vk):
+                                band_re['carried'] = pre_opened[new_vk]
+                            else:
+                                band_re.pop('carried', None)
+                            repicked = [
+                                dict(syllable, band=(page, num_i))
+                                for syllable in _pick(read_i, grey, band_re, known, mend, ways, more_i)
+                            ]
+                            if twin_i is not None:
+                                twin_row, twin_band = twin_i
+                                repicked = _twin_row(repicked, twin_row, band_re, twin_band, grey, space, (page, num_i))
+                            found[num_i][:] = repicked
                 surviving = [r for r, _ in rows[1:] if r]
                 for v_idx, s_row in enumerate(surviving, 1):
                     vk = voice if v_idx == 1 else (voice, v_idx)
@@ -2409,25 +2415,26 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             if MEND_BEFORE and tracks and opened.get(vkey):
                 band = dict(band, carried=opened[vkey])
             row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, known, mend, ways, more)]
-            if tracks:
+            if tracks and row:
                 opened[vkey] = _open(row)
                 leaders[number] = vkey
             if twin is not None and twin < len(found):
                 # The other half of the row over it (see TWIN): the two readings are one row.
+                twin_raw = list(row)
                 found[twin][:] = _twin_row(found[twin], row, bands[twin], band, grey, space, (page, twin))
                 if twin in leaders:
                     opened[leaders[twin]] = _open(found[twin])
                     for meta_list in under_meta.values():
                         for idx_m, item_m in enumerate(meta_list):
                             if item_m[0] == twin:
-                                meta_list[idx_m] = (*item_m[:4], True)
+                                meta_list[idx_m] = (*item_m[:4], (twin_raw, band))
                 row = []
             if row and above is not None and band.get('with') is None and tracks:
                 row_letters = sum(sum(c.isalpha() for c in s['text']) for s in row)
                 win_sure = (sum(sum(c.isalpha() for c in s['text']) * s.get('sure', 0.0) for s in row) / row_letters
                             if row_letters else _sure(read(HIGH)))
                 under.setdefault(above, []).append((row, win_sure))
-                under_meta.setdefault(above, []).append((number, band, read, more, False))
+                under_meta.setdefault(above, []).append((number, band, read, more, None))
                 under_bands[above] = band
             found[number] = row
         if prev_above is not None:

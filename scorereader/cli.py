@@ -79,15 +79,20 @@ def render(path, page: int, stem) -> None:
     huge = size is not None and max(float(size.group(1)), float(size.group(2))) / 72 > PAGE_MAX
     scale = ['-scale-to', str(PAGE_LONG)] if huge else ['-r', '300']
     subprocess.run(['pdftoppm', *scale, '-gray', '-f', str(page), '-l', str(page), '-singlefile', '-png', str(path),
-                    str(stem)], check=True)
+                    str(stem)], check=True, stderr=subprocess.PIPE)
 
 
 def load(path: Path, page: int) -> tuple:
     """The page as a grey image, and a name for its output files."""
     if path.suffix.lower() == '.pdf':
+        if page < 1 or not path.is_file():
+            return None, f'{path.stem}-p{page}'
         with tempfile.TemporaryDirectory() as folder:
             stem = Path(folder) / 'page'
-            render(path, page, stem)
+            try:
+                render(path, page, stem)
+            except (subprocess.CalledProcessError, OSError):
+                return None, f'{path.stem}-p{page}'
             grey = cv2.imread(str(stem) + '.png', cv2.IMREAD_GRAYSCALE)
         return grey, f'{path.stem}-p{page}'
     return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE), path.stem
@@ -112,13 +117,17 @@ def prepare(source: Path, page: int) -> dict | None:
 def drawn(source: Path, page: int, name: str | None) -> dict | None:
     """What the drawing of a PDF page gives, when notation software wrote it: no image is read. None for a scan,
     and when pdfplumber is not installed (the page is then read as an image)."""
-    if source.suffix.lower() != '.pdf':
+    if source.suffix.lower() != '.pdf' or not source.is_file():
         return None
     try:
         from .vector import read_pdf_page  # noqa: PLC0415
         return read_pdf_page(source, page, title=name or '')
-    except ImportError:
+    except (ImportError, OSError):
         return None
+    except Exception as exc:
+        if type(exc).__module__.startswith(('pdfminer', 'pdfplumber')):
+            return None
+        raise
 
 
 def word_list(path: str | None):
@@ -247,16 +256,27 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     return 0, summary, result
 
 
+def _parse_pages(wanted: str) -> list[int]:
+    if not re.fullmatch(r'\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*', wanted):
+        raise ValueError(f'invalid --pages value: {wanted!r}')
+    pages = []
+    for piece in wanted.split(','):
+        first, sep, last = piece.partition('-')
+        lo = int(first)
+        hi = int(last) if sep else lo
+        if lo < 1 or hi < lo:
+            raise ValueError(f'invalid --pages range: {piece!r}')
+        pages.extend(range(lo, hi + 1))
+    return pages
+
+
 def page_numbers(source: Path, wanted: str | None) -> list[int]:
     """The pages of a source to read: those of `wanted` ('2-4' or '1,3,5'), or all pages of a PDF. An image is one page."""
+    if wanted is not None:
+        pages = _parse_pages(wanted)
+        return [1] if source.suffix.lower() != '.pdf' else pages
     if source.suffix.lower() != '.pdf':
         return [1]
-    if wanted:
-        pages = []
-        for piece in wanted.split(','):
-            first, _, last = piece.partition('-')
-            pages.extend(range(int(first), int(last or first) + 1))
-        return pages
     told = subprocess.run(['pdfinfo', str(source)], capture_output=True, text=True).stdout
     count = re.search(r'Pages:\s+(\d+)', told)
     return list(range(1, int(count.group(1)) + 1)) if count else [1]
@@ -377,12 +397,19 @@ def main(argv=None) -> int:
         if not available():
             parser.error('Tesseract is not installed on this computer; without --tesseract the reader needs no model')
     if args.command == 'hymn':
+        if args.pages is not None:
+            try:
+                _parse_pages(args.pages)
+            except ValueError as exc:
+                parser.error(str(exc))
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
                                   args.drawing, args.key_before, word_list(args.words), shapes, ocr,
                                   write_abc=args.abc)
     else:
         if len(args.source) > 1:
             parser.error(f'{args.command} takes one page; `hymn` reads several')
+        if args.page < 1:
+            parser.error('--page must be >= 1')
         code, summary, _ = read_one(args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
                                     args.key_before, lex=word_list(args.words) if args.command == 'read' else None, shapes=shapes,
                                     ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read')

@@ -699,6 +699,12 @@ def _half(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict, la
     return best
 
 
+def _explicit_sign_conflict(one: dict, two: dict) -> bool:
+    """Return True when both heads carry explicit differing accidentals (cannot be a tie)."""
+    s1, s2 = one.get('sign'), two.get('sign')
+    return s1 is not None and s2 is not None and s1 != s2
+
+
 def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict) -> list[tuple[dict, dict]]:
     """The ties over the end of a line: (the last head of its voice on a staff, the first head of that staff in the
     next system, at the same place)."""
@@ -738,7 +744,7 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
                 mirror = dict(two, x0=width - 1 - two['x1'], x1=width - 1 - two['x0'], dot=False)
                 come = _half(flipped, flipped_lines, flipped_words, mirror, width - 1 - int(staves[target]['x0']), space)
                 tied = come is not None and come['long'] >= TIE_BREAK[7] and come['seen'] >= TIE_BREAK[8]
-            if tied:
+            if tied and not _explicit_sign_conflict(one, two):
                 found.append((one, two))
                 if TIE_BREAK_BOTH and ways == {'up', 'down'} and len(voices[id(two)]) < 2:
                     for other in theirs:
@@ -747,7 +753,7 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
                                 and not other.get('tie_stop'):
                             mirror = dict(other, x0=width - 1 - other['x1'], x1=width - 1 - other['x0'], dot=False)
                             come = _half(flipped, flipped_lines, flipped_words, mirror, width - 1 - int(staves[target]['x0']), space)
-                            if come is not None and come['long'] >= TIE_BREAK[7] and come['seen'] >= TIE_BREAK[8]:
+                            if not _explicit_sign_conflict(one, other) and come is not None and come['long'] >= TIE_BREAK[7] and come['seen'] >= TIE_BREAK[8]:
                                 found.append((one, other))
                             break
     return found
@@ -949,7 +955,7 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> li
             tied = _bow(thin, lines, one, two, space, core, swell, layers, staff_bar, own) \
                 or bool(TIE_LINE and _in_line(layers, one, two, space)) \
                 or (bold is not None and _way(bold, lines, one, two, space, False, TIE_BOLD))
-            if tied:
+            if tied and not _explicit_sign_conflict(one, two):
                 one['tie_start'] = True
                 two['tie_stop'] = True
                 found.append((one, two))
@@ -957,7 +963,7 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> li
                     for other in own[number + 1:]:
                         if other is not two and round(other['place']) == place and voices[id(other)] != voices[id(two)] \
                                 and 0 <= other['x0'] - two['x1'] <= TIE_BOTH * space and not other.get('tie_stop'):
-                            if _bow(thin, lines, one, other, space, core, swell, layers):
+                            if not _explicit_sign_conflict(one, other) and _bow(thin, lines, one, other, space, core, swell, layers):
                                 other['tie_stop'] = True
                                 found.append((one, other))
                             break

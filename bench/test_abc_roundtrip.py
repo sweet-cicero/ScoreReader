@@ -87,6 +87,8 @@ def _is_valid_drawn_dur(raw_dur: Fraction, strict_durs: bool = True) -> bool:
     if (den & (den - 1)) != 0:
         return False
     if strict_durs:
+        if raw_dur in (Fraction(6), Fraction(8), Fraction(12)):
+            return True
         if raw_dur > Fraction(4) or raw_dur.numerator not in (1, 2, 3, 4, 6, 7, 8):
             return False
     return True
@@ -490,17 +492,21 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if end == -1:
                             raise AssertionError(f'Unclosed inline field in {b_content!r}')
                         field = b_content[i + 1:end]
-                        if field.startswith('K:clef='):
-                            cname = field[7:]
-                            if cname not in _CLEF_TO_CODE:
-                                raise AssertionError(f'Unknown inline clef {field!r}')
-                            cur_clef = _CLEF_TO_CODE[cname]
-                        elif field.startswith('K:'):
-                            kname = field[2:]
-                            if kname not in _KEY_TO_FIFTHS:
-                                raise AssertionError(f'Unknown inline key {field!r}')
-                            cur_key = _KEY_TO_FIFTHS[kname]
-                            key_map = key_alters(cur_key)
+                        if field.startswith('K:'):
+                            tokens_k = field[2:].split()
+                            if not tokens_k:
+                                raise AssertionError(f'Empty inline K: field {field!r}')
+                            for tok_k in tokens_k:
+                                if tok_k.startswith('clef='):
+                                    cname = tok_k[5:]
+                                    if cname not in _CLEF_TO_CODE:
+                                        raise AssertionError(f'Unknown inline clef {field!r}')
+                                    cur_clef = _CLEF_TO_CODE[cname]
+                                else:
+                                    if tok_k not in _KEY_TO_FIFTHS:
+                                        raise AssertionError(f'Unknown inline key {field!r}')
+                                    cur_key = _KEY_TO_FIFTHS[tok_k]
+                                    key_map = key_alters(cur_key)
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
                         i = end + 1
@@ -1008,7 +1014,7 @@ def assert_roundtrip(parts: list[list[dict]], parsed_abc: dict, title: str = '')
                                     ev_c['onset'], ev_c['length'] = pos, rem
                                 else:
                                     continue
-                    if ev_c['rest'] and not _is_valid_abc_dur(ev_c['length']):
+                    if ev_c['rest'] and (ev_c['length'] > Fraction(4) or not _is_valid_abc_dur(ev_c['length'])):
                         _push_rest(ev_c['onset'], ev_c['length'])
                         pos = ev_c['onset'] + ev_c['length']
                     else:
@@ -1893,7 +1899,8 @@ NEGATIVE_ABC_SAMPLES: list[tuple[str, str]] = [
     ('bad_bar_sum_single_voice_4_4_has_5', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG4 | A5 |]\n'),
     ('bad_bar_sum_both_voices_4_4_have_5', 'X:1\nT:Bad\nM:4/4\nL:1/4\n%%score (P1V1 P1V2)\nV:P1V1 clef=treble\nV:P1V2 clef=treble\nK:C\n[V:P1V1]\nG5 |]\n[V:P1V2]\nC5 |]\n'),
     ('bad_note_dur_5_4', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG5/4 A11/4 |]\n'),
-    ('bad_note_dur_6', 'X:1\nT:Bad\nM:6/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG6 |]\n'),
+    ('bad_note_dur_5', 'X:1\nT:Bad\nM:5/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG5 |]\n'),
+    ('bad_note_dur_10', 'X:1\nT:Bad\nM:5/2\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG10 |]\n'),
     ('bad_note_dur_non_pow2_1_3_without_tuplet', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG/3 A/3 B/3 C3 |]\n'),
     ('bad_3_2_1_on_2_notes', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n(3:2:1G/2 A/2 z3 |]\n'),
     ('bad_adj_3_2_1_no_space', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n(3:2:1G/2(3:2:1A/2 z3 |]\n'),

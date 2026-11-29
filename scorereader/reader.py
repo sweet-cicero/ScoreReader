@@ -15,6 +15,7 @@ import numpy as np
 
 from .drone import letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
+from .hymn import _page_ties
 from .layers import read_layers
 from .meter import COMMON_ROWS, mid_signs, page_meter
 from . import meter as _meter_mod
@@ -819,6 +820,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     prelim_beats = Fraction(effective_meter[0] * 4, effective_meter[1]) if effective_meter else None
     parts = [[] for _ in range(width)]
     notes, part_notes = [], []
+    note_pairs: list[tuple[dict, dict]] = []
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
@@ -989,6 +991,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     for n in col_notes:
                         n['fermata'] = True
         first = len(parts[staff['number']])
+        if first > 0 and built:
+            _page_ties(parts[staff['number']][:first], [{'notes': b} for b in built])
         staff_edges = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - space]
         change_bars = {sum(1 for x in staff_edges if x < cx): m for cx, m in meter_changes.get(index, [])}
         bar_slots = [sum(1 for x in staff_edges if x < bar_plan[0][0]['x']) if (bar_plan and bar_plan[0]) else num
@@ -1040,6 +1044,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                         'sign': head.get('sign'), 'stems': [s['direction'] for s in head['stems']],
                                         'stem': {'x': float(stem['x']), 'end': float(stem['end']), 'tails': head['tails'].get(stem['direction'], 0),
                                                  'marks': stem.get('marks', [])} if stem else None}))
+                note_pairs.append((note, notes[-1]))
         for grace in (grace for grace in graces if grace['staff'] == index):
             later = [(number, note) for number, bar in enumerate(built) for note in bar
                      if not note.get('rest') and note['x'] > grace['cx']]
@@ -1052,6 +1057,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx'])})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
+    for pn, rn in note_pairs:
+        rn['tie_start'] = pn.get('tie_start', False)
+        rn['tie_stop'] = pn.get('tie_stop', False)
     names = {}
     if any(bar['notes'] for bar in drone):
         parts.append(drone)

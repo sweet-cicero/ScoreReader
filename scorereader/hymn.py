@@ -164,14 +164,16 @@ def _page_ties(before: list[dict], after: list[dict]) -> None:
     first = [n for n in next((bar['notes'] for bar in after if any(not x.get('rest') for x in bar['notes'])), [])
              if not n.get('rest')]
     going = [note for note in last if note.get('tie_start')
-             and not any(other['midi'] == note['midi'] and other['onset'] > note['onset'] for other in last)]
+             and not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1)
+                         and other['onset'] > note['onset'] for other in last)]
     coming = [note for note in first if note.get('tie_stop')
-              and not any(other['midi'] == note['midi'] and other['onset'] < note['onset'] for other in first)]
+              and not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1)
+                          and other['onset'] < note['onset'] for other in first)]
     if not before:
         return
     for note in going:
-        if not any(other['midi'] == note['midi'] for other in coming):
+        if not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1) for other in coming):
             note['tie_start'] = False
     for note in coming:
-        if not any(other['midi'] == note['midi'] for other in going):
+        if not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1) for other in going):
             note['tie_stop'] = False

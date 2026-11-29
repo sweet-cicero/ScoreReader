@@ -1419,14 +1419,16 @@ def run_tier2(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
     def t2_f1_missing_file_read_exit2() -> str:
         p = run_cli(['read', str(t2_dir / 'does_not_exist.png'), '--out', str(t2_dir / 'neg_miss_r'), '--abc'])
         assert p.returncode == 2, f'expected 2, got {p.returncode}'
-        return 'exit 2'
+        p_pdf = run_cli(['read', str(t2_dir / 'does_not_exist.pdf'), '--out', str(t2_dir / 'neg_miss_r_pdf'), '--abc'])
+        assert p_pdf.returncode == 2, f'expected 2 for missing pdf, got {p_pdf.returncode}'
+        return 'png->exit 2, pdf->exit 2'
 
     def t2_f1_missing_file_hymn_exit2() -> str:
         p_png = run_cli(['hymn', str(t2_dir / 'does_not_exist.png'), '--out', str(t2_dir / 'neg_miss_h_png'), '--abc'])
         assert p_png.returncode == 2, f'expected 2 for missing png, got {p_png.returncode}'
         p_pdf = run_cli(['hymn', str(t2_dir / 'does_not_exist.pdf'), '--out', str(t2_dir / 'neg_miss_h_pdf'), '--abc'])
-        assert p_pdf.returncode in (1, 2), f'expected non-zero for missing pdf, got {p_pdf.returncode}'
-        return f'png->exit 2, pdf->exit {p_pdf.returncode}'
+        assert p_pdf.returncode == 2, f'expected 2 for missing pdf, got {p_pdf.returncode}'
+        return 'png->exit 2, pdf->exit 2'
 
     def t2_f1_multi_source_read_exit2() -> str:
         p = run_cli(['read', str(sample_png), str(blank_png), '--out', str(t2_dir / 'neg_multi'), '--abc'])
@@ -1448,8 +1450,8 @@ def run_tier2(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
 
     def t2_f1_out_of_range_page_exit2() -> str:
         p = run_cli(['read', str(sample_pdf), '--page', '99', '--out', str(t2_dir / 'neg_p99'), '--abc'])
-        assert p.returncode in (1, 2), f'expected 1 or 2, got {p.returncode}'
-        return f'exit {p.returncode}'
+        assert p.returncode == 2, f'expected 2, got {p.returncode}'
+        return 'exit 2'
 
     for name, fn in (
         ('t2_f1_blank_png_read_exit1', t2_f1_blank_png_read_exit1),
