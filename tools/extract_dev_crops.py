@@ -52,6 +52,7 @@ from scorereader.fermatas import fermatas
 from scorereader.layers import read_layers
 from scorereader.meter import mid_signs
 from scorereader.music import key_alters
+from scorereader.repeats import read_repeats
 from scorereader.rests import block_rests, eighth_rests, neural_rest_candidates, quarter_rests
 from scorereader.signs import note_signs
 from scorereader.starts import read_starts
@@ -109,9 +110,21 @@ def _rest_cls_for_truth_len(ln: Fraction) -> str | None:
     return None
 
 
-def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.ndarray], list[int], list[str], Counter]:
-    """Extracts verified symbol crops for one Clean Dev case."""
-    case, truth_dir_s, res_dir_s, max_noise_per_page, seed = task
+def _validate_dev_manifest(mpath: Path, manifest: dict) -> str:
+    """Strictly rejects any holdout or combined (_all) manifest."""
+    path_s = str(mpath).lower()
+    split = str(manifest.get('split', ''))
+    split_l = split.lower()
+    if 'holdout' in path_s or '_all' in path_s or 'holdout' in split_l or '_all' in split_l:
+        sys.exit(f'REFUSED: never extract training crops from holdout or combined manifest ({mpath}, split={split!r}).')
+    if not split.endswith('_dev'):
+        sys.exit(f'REFUSED: expected manifest split ending with "_dev", got {split!r} ({mpath}).')
+    return split
+
+
+def _extract_one_case(task: tuple[dict, str, str, int, int, str]) -> tuple[list[np.ndarray], list[int], list[str], list[str], Counter]:
+    """Extracts verified symbol crops for one *_dev case."""
+    case, truth_dir_s, res_dir_s, max_noise_per_page, seed, split = task
     truth_dir = Path(truth_dir_s)
     res_dir = Path(res_dir_s)
     rng = np.random.default_rng(seed)
@@ -119,6 +132,7 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
     patches: list[np.ndarray] = []
     labels: list[int] = []
     groups: list[str] = []
+    splits: list[str] = []
     counts: Counter = Counter()
 
     def add_crop(grey: np.ndarray, bare: np.ndarray, staff: dict, cx: float, cy: float,
@@ -128,13 +142,15 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
         patches.append((patch * 255.0).round().astype(np.uint8))
         labels.append(CLASS_TO_ID[cls_name])
         groups.append(base_id)
+        splits.append(split)
         counts[cls_name] += 1
 
     cid = case['id']
     base_id = case.get('base_id', cid.split('--')[0])
+    skip_neg = (cid in SKIP_NEGATIVE_IDS) or (base_id in SKIP_NEGATIVE_IDS)
     tpath = truth_dir / f'{cid}.json'
     if not tpath.exists():
-        return patches, labels, groups, counts
+        return patches, labels, groups, splits, counts
     truth = json.loads(tpath.read_text(encoding='utf-8'))
     out = read_case_outputs(res_dir, case)
     layout = case['layout']
@@ -150,6 +166,7 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
     extra_keys: dict[int, Counter] = {}
     part_clefs_truth: dict[int, str] = {}
     part_rest_budget: dict[int, Counter] = {}
+    part_rest_fp: dict[int, int] = {}
     case_missed = 0
     case_extra = 0
     case_rest_missed = 0
@@ -194,8 +211,9 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                 seen_r.add(key)
                 act_r.append(key)
         act_r.sort()
-        rm, re_n, _ = align_rests(exp_r, act_r)
+        rm, re_n, ra_n = align_rests(exp_r, act_r)
         case_rest_missed += max(0, re_n - rm)
+        part_rest_fp[idx] = max(0, ra_n - rm)
 
         rb = part_rest_budget.setdefault(idx, Counter())
         for _, ln in exp_r:
@@ -210,7 +228,7 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
     case_clef_taken: Counter = Counter()
     case_keysig_taken: Counter = Counter()
     case_fermata_taken = 0
-    high_recall_case = (cid not in SKIP_NEGATIVE_IDS) and (case_missed <= 2) and (case_rest_missed == 0)
+    high_recall_case = (not skip_neg) and (case_missed <= 2) and (case_rest_missed == 0)
 
     for seq_idx in range(1, len(case['pages']) + 1):
         stem = f'{cid}-p{seq_idx}'
@@ -239,6 +257,23 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
         begin = read_starts(layers)
         ends = begin['ends']
         bars = bar_lines(layers, syms['heads'])
+        reps = read_repeats(layers, bars)
+        repeat_bar_xs: dict[int, list[float]] = {}
+        for rsi, rep_map in reps.items():
+            if not (0 <= rsi < len(staves_info)):
+                continue
+            rst = staves_info[rsi]
+            edges = [x for x in sorted(bars.get(rsi, [])) if rst['x0'] + 2.0 * space < x < rst['x1'] - space]
+            slots = [float(rst['x0'])] + [float(x) for x in edges] + [float(rst['x1'])]
+            rxs = []
+            for b_idx, flags in rep_map.items():
+                if flags.get('forward') or flags.get('backward'):
+                    pos_i = max(0, min(len(slots) - 1, int(b_idx)))
+                    rxs.append(slots[pos_i])
+                    if flags.get('forward') and pos_i > 0:
+                        rxs.append(slots[pos_i - 1])
+            if rxs:
+                repeat_bar_xs[rsi] = rxs
         times = mid_signs(layers, ends, bars)
         holds = fermatas(layers)
 
@@ -279,8 +314,18 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
 
         emitted_rest_pts: set[tuple[int, int]] = set()
 
+        repeat_dot_pts: list[tuple[int, float, float]] = []
+
+        def _near_repeat(si: int, rx: float) -> bool:
+            return any(abs(rx - bx) <= 2.2 * space for bx in repeat_bar_xs.get(si, ()))
+
         def _take_rest(si: int, r: dict, rcls: str) -> None:
             part_idx = staves_info[si]['number']
+            if part_rest_fp.get(part_idx, 1) > 0:
+                return
+            if rcls == 'rest_quarter' and _near_repeat(si, float(r['x'])):
+                repeat_dot_pts.append((si, float(r['x']), 0.5 * (float(r['top']) + float(r['bottom']))))
+                return
             if part_rest_budget.get(part_idx, Counter())[rcls] <= 0:
                 return
             rx_bin = int(round(float(r['x']) / max(1.0, 0.7 * space)))
@@ -318,9 +363,11 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                 continue
             _take_rest(si, r, 'rest_eighth')
 
-        # Verified neural slim/faded rests (strictly budgeted by Clean Dev truth rest counts).
+        # Verified neural slim/faded rests (strictly budgeted by truth rest counts, zero FP parts).
         for r in n_rests:
             si = r['staff']
+            if 0 <= si < len(staves_info) and split != 'clean_dev' and part_rest_fp.get(staves_info[si]['number'], 1) > 0:
+                continue
             rkind = r.get('kind')
             if rkind == 'quarter':
                 rcls = 'rest_quarter'
@@ -351,7 +398,7 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                           key=lambda i: abs(fy - staves_info[i]['rows'][2]))
             st = staves_info[best_si]
             occupied[best_si].append(fbox)
-            if abs(fy - st['rows'][2]) <= 6.0 * st['space'] and case_fermata_taken < 20:
+            if (split == 'clean_dev' or case_missed <= 3) and abs(fy - st['rows'][2]) <= 6.0 * st['space'] and case_fermata_taken < 20:
                 case_fermata_taken += 1
                 add_crop(grey, bare, st, float(f['x']), fy, levels, 'fermata', base_id)
 
@@ -426,7 +473,7 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                 if cls_name is not None:
                     add_crop(grey, bare, staff, cx, cy, levels, cls_name, base_id)
                     page_matched_notes[si].append(note)
-            elif (not is_tied) and (cid not in SKIP_NEGATIVE_IDS) and (case_missed <= 3) and extra_keys.get(part_idx, Counter()).get(key, 0) > 0:
+            elif (not is_tied) and (not skip_neg) and (case_missed <= 3) and extra_keys.get(part_idx, Counter()).get(key, 0) > 0:
                 extra_keys[part_idx][key] -= 1
                 if not _box_overlaps(cx, cy, rest_boxes_by_staff[si] + fermata_boxes, 0.35 * space):
                     extra_noise_pts[si].append((cx, cy))
@@ -467,11 +514,14 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                              0.5 * (float(sg['top']) + float(sg['bottom'])),
                              levels, f'acc_{sg_kind}', base_id)
 
-        # 6. Hard negatives ('noise'): phantom extra notes + verified non-head marks on Clean Dev pages.
-        if cid in SKIP_NEGATIVE_IDS:
+        # 6. Hard negatives ('noise'): phantom extra notes + verified non-head marks on *_dev pages.
+        if skip_neg:
             continue
 
         noise_cands: list[tuple[int, float, float, int]] = []
+
+        for si, rx, ry in repeat_dot_pts:
+            noise_cands.append((si, rx, ry, 0))
 
         for si, pts in extra_noise_pts.items():
             for nx, ny in pts:
@@ -482,11 +532,12 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
             rows = staff['rows']
             occ = occupied[si]
 
-            for tsign in times.get(si, []):
-                tx = 0.5 * (float(tsign['x0']) + float(tsign['x1']))
-                for ty in (0.5 * (rows[0] + rows[2]), 0.5 * (rows[2] + rows[4])):
-                    if not _box_overlaps(tx, ty, occ, 0.45 * sp):
-                        noise_cands.append((si, tx, ty, 1))
+            if high_recall_case or split == 'clean_dev':
+                for tsign in times.get(si, []):
+                    tx = 0.5 * (float(tsign['x0']) + float(tsign['x1']))
+                    for ty in (0.5 * (rows[0] + rows[2]), 0.5 * (rows[2] + rows[4])):
+                        if not _box_overlaps(tx, ty, occ, 0.45 * sp):
+                            noise_cands.append((si, tx, ty, 1))
 
             for n in page_matched_notes[si]:
                 mk = n.get('mark') or {}
@@ -504,11 +555,12 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                     if not _box_overlaps(sx, send, occ, 0.70 * sp):
                         noise_cands.append((si, sx, send, 2))
 
-            for bx in bars.get(si, []):
-                if bx > ends[si] + 1.0 * sp and bx < staff['x1'] - 0.5 * sp:
-                    by = float(rows[2])
-                    if not _box_overlaps(bx, by, occ, 0.75 * sp):
-                        noise_cands.append((si, float(bx), by, 3))
+            if high_recall_case or split == 'clean_dev':
+                for bx in bars.get(si, []):
+                    if bx > ends[si] + 1.0 * sp and bx < staff['x1'] - 0.5 * sp:
+                        by = float(rows[2])
+                        if not _box_overlaps(bx, by, occ, 0.75 * sp):
+                            noise_cands.append((si, float(bx), by, 3))
 
         if high_recall_case:
             for mk in syms['marks']:
@@ -543,32 +595,33 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
                     continue
                 noise_cands.append((best_si, mx, my, 2))
 
-        for wb in layers.get('words', []):
-            wy = 0.5 * (float(wb['top']) + float(wb['bottom']))
-            best_si = min(range(len(staves_info)),
-                          key=lambda i: abs(wy - staves_info[i]['rows'][2]))
-            st = staves_info[best_si]
-            sp = float(st['space'])
-            if abs(wy - st['rows'][2]) > 4.2 * sp:
-                continue
-            x0_b = max(int(ends[best_si] + sp), int(wb['x0']))
-            x1_b = min(bare.shape[1] - 1, int(wb['x1']))
-            y0_b = max(0, int(wb['top']))
-            y1_b = min(bare.shape[0] - 1, int(wb['bottom']))
-            if x1_b <= x0_b + 5 or y1_b <= y0_b + 3:
-                continue
-            wc, _, wstats, wcent = cv2.connectedComponentsWithStats(
-                np.ascontiguousarray(bare[y0_b:y1_b, x0_b:x1_b].astype(np.uint8)), connectivity=8)
-            w_picks = []
-            for k in range(1, wc):
-                if int(wstats[k, cv2.CC_STAT_AREA]) >= int(0.08 * sp * sp):
-                    w_picks.append((x0_b + float(wcent[k][0]), y0_b + float(wcent[k][1])))
-            if len(w_picks) > 6:
-                idxs = rng.choice(len(w_picks), size=6, replace=False)
-                w_picks = [w_picks[i] for i in idxs]
-            for wx, wy_c in w_picks:
-                if not _box_overlaps(wx, wy_c, occupied[best_si], 0.70 * sp):
-                    noise_cands.append((best_si, wx, wy_c, 3))
+        if high_recall_case or split == 'clean_dev':
+            for wb in layers.get('words', []):
+                wy = 0.5 * (float(wb['top']) + float(wb['bottom']))
+                best_si = min(range(len(staves_info)),
+                              key=lambda i: abs(wy - staves_info[i]['rows'][2]))
+                st = staves_info[best_si]
+                sp = float(st['space'])
+                if abs(wy - st['rows'][2]) > 4.2 * sp:
+                    continue
+                x0_b = max(int(ends[best_si] + sp), int(wb['x0']))
+                x1_b = min(bare.shape[1] - 1, int(wb['x1']))
+                y0_b = max(0, int(wb['top']))
+                y1_b = min(bare.shape[0] - 1, int(wb['bottom']))
+                if x1_b <= x0_b + 5 or y1_b <= y0_b + 3:
+                    continue
+                wc, _, wstats, wcent = cv2.connectedComponentsWithStats(
+                    np.ascontiguousarray(bare[y0_b:y1_b, x0_b:x1_b].astype(np.uint8)), connectivity=8)
+                w_picks = []
+                for k in range(1, wc):
+                    if int(wstats[k, cv2.CC_STAT_AREA]) >= int(0.08 * sp * sp):
+                        w_picks.append((x0_b + float(wcent[k][0]), y0_b + float(wcent[k][1])))
+                if len(w_picks) > 6:
+                    idxs = rng.choice(len(w_picks), size=6, replace=False)
+                    w_picks = [w_picks[i] for i in idxs]
+                for wx, wy_c in w_picks:
+                    if not _box_overlaps(wx, wy_c, occupied[best_si], 0.70 * sp):
+                        noise_cands.append((best_si, wx, wy_c, 3))
 
         rng.shuffle(noise_cands)
         noise_cands.sort(key=lambda item: item[3])
@@ -582,63 +635,69 @@ def _extract_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.nd
             kept_noise.append((si, nx, ny))
             add_crop(grey, bare, staves_info[si], nx, ny, levels, 'noise', base_id)
 
-    return patches, labels, groups, counts
+    return patches, labels, groups, splits, counts
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='Extract zero-leakage Clean Dev symbol crops.')
-    parser.add_argument('--manifest', required=True)
-    parser.add_argument('--results', required=True)
+    parser = argparse.ArgumentParser(description='Extract zero-leakage *_dev symbol crops.')
+    parser.add_argument('--manifest', nargs='+', required=True, help='One or more *_dev manifest JSON paths')
+    parser.add_argument('--results', nargs='+', required=True, help='Matching result dirs for each manifest')
     parser.add_argument('--out', required=True)
     parser.add_argument('--max-noise-per-page', type=int, default=65)
     parser.add_argument('--workers', type=int, default=6)
     args = parser.parse_args()
 
-    mpath = Path(args.manifest)
-    if 'holdout' in mpath.name.lower() or 'clean_all' in mpath.name.lower():
-        sys.exit('REFUSED: never extract training crops from holdout or combined manifest.')
-
-    manifest = json.loads(mpath.read_text(encoding='utf-8'))
-    if manifest.get('split') != 'clean_dev':
-        sys.exit(f"REFUSED: expected manifest split 'clean_dev', got {manifest.get('split')!r}.")
+    if len(args.manifest) != len(args.results):
+        sys.exit(f'REFUSED: --manifest count ({len(args.manifest)}) != --results count ({len(args.results)}).')
 
     t0 = time.time()
-    tasks = [
-        (case, str(manifest['truth_dir']), str(args.results), args.max_noise_per_page, 2026 + i)
-        for i, case in enumerate(manifest['cases'])
-    ]
+    tasks: list[tuple[dict, str, str, int, int, str]] = []
+    seed_i = 0
+    for m_str, r_str in zip(args.manifest, args.results):
+        mpath = Path(m_str)
+        if 'holdout' in str(mpath).lower() or '_all' in str(mpath).lower():
+            sys.exit(f'REFUSED: never extract training crops from holdout or combined manifest ({mpath}).')
+        manifest = json.loads(mpath.read_text(encoding='utf-8'))
+        split = _validate_dev_manifest(mpath, manifest)
+        for case in manifest['cases']:
+            tasks.append((case, str(manifest['truth_dir']), str(r_str), args.max_noise_per_page, 2026 + seed_i, split))
+            seed_i += 1
 
     patches: list[np.ndarray] = []
     labels: list[int] = []
     groups: list[str] = []
+    splits: list[str] = []
     counts: Counter = Counter()
 
     if args.workers > 1:
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            for done_i, (p, l, g, c) in enumerate(pool.map(_extract_one_case, tasks), 1):
+            for done_i, (p, l, g, s, c) in enumerate(pool.map(_extract_one_case, tasks), 1):
                 patches.extend(p)
                 labels.extend(l)
                 groups.extend(g)
+                splits.extend(s)
                 counts.update(c)
-                if done_i % 10 == 0 or done_i == len(tasks):
-                    print(f'  processed {done_i}/{len(tasks)} Clean Dev cases ({len(labels)} crops, {time.time() - t0:.1f}s)', flush=True)
+                if done_i % 20 == 0 or done_i == len(tasks):
+                    print(f'  processed {done_i}/{len(tasks)} Dev cases ({len(labels)} crops, {time.time() - t0:.1f}s)', flush=True)
     else:
         for done_i, task in enumerate(tasks, 1):
-            p, l, g, c = _extract_one_case(task)
+            p, l, g, s, c = _extract_one_case(task)
             patches.extend(p)
             labels.extend(l)
             groups.extend(g)
+            splits.extend(s)
             counts.update(c)
-            if done_i % 10 == 0 or done_i == len(tasks):
-                print(f'  processed {done_i}/{len(tasks)} Clean Dev cases ({len(labels)} crops, {time.time() - t0:.1f}s)', flush=True)
+            if done_i % 20 == 0 or done_i == len(tasks):
+                print(f'  processed {done_i}/{len(tasks)} Dev cases ({len(labels)} crops, {time.time() - t0:.1f}s)', flush=True)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     X = np.stack(patches, axis=0) if patches else np.zeros((0, 3, PATCH_SIZE, PATCH_SIZE), np.uint8)
     Y = np.array(labels, dtype=np.int16)
     G = np.array(groups)
-    np.savez_compressed(out_path, X=X, Y=Y, G=G, classes=np.array(CLASSES))
-    print(f'Extracted {len(Y)} Clean Dev crops from {len(set(groups))} base hymns in {time.time() - t0:.1f}s -> {out_path}')
+    S = np.array(splits)
+    np.savez_compressed(out_path, X=X, Y=Y, G=G, S=S, classes=np.array(CLASSES))
+    print(f'Extracted {len(Y)} Dev crops across {dict(Counter(splits))} from {len(set(groups))} base hymns in {time.time() - t0:.1f}s -> {out_path}')
     for cls_name, cnt in counts.most_common():
         print(f'  {cls_name:16s}: {cnt:6d}')
     return 0

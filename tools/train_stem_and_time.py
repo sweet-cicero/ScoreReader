@@ -53,7 +53,16 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from bench.eval_f1 import align_notes, match_staves, read_case_outputs, reader_tokens, split_by_clef, truth_tokens
+from bench.eval_f1 import (
+    STEPS,
+    align_notes,
+    match_staves,
+    norm_meter,
+    read_case_outputs,
+    reader_tokens,
+    split_by_clef,
+    truth_tokens,
+)
 from scorereader.classify import ACC_CLASSES, CLASS_TO_ID, _predict_small, extract_patch, load_weights, page_levels
 from scorereader.layers import read_layers
 from scorereader.meter import _free, bold_commons, time_signs
@@ -267,99 +276,119 @@ def synthesize_stem(tails: int, rng: np.random.Generator) -> np.ndarray:
     return extract_patch(degraded, bare_mask, rows, space, cx, cy, size=STEM_SIZE, spaces=STEM_SPACES, levels=levels)
 
 
-def extract_dev_stems(manifest_path: Path, res_dir: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Extracts verified exact-matched untied stem-tip crops strictly from Clean Dev pages."""
-    if 'holdout' in manifest_path.name.lower() or 'clean_all' in manifest_path.name.lower():
-        sys.exit('REFUSED: never extract StemNet crops from holdout or combined manifest.')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('split') != 'clean_dev':
-        sys.exit(f"REFUSED: expected manifest split 'clean_dev', got {manifest.get('split')!r}.")
-    truth_dir = Path(manifest['truth_dir'])
+def _validate_dev_manifest(mpath: Path, manifest: dict) -> str:
+    """Strictly rejects any holdout or combined (_all) manifest."""
+    path_s = str(mpath).lower()
+    split = str(manifest.get('split', ''))
+    split_l = split.lower()
+    if 'holdout' in path_s or '_all' in path_s or 'holdout' in split_l or '_all' in split_l:
+        sys.exit(f'REFUSED: never extract training crops from holdout or combined manifest ({mpath}, split={split!r}).')
+    if not split.endswith('_dev'):
+        sys.exit(f'REFUSED: expected manifest split ending with "_dev", got {split!r} ({mpath}).')
+    return split
+
+
+def _as_pair_lists(manifest_paths: Path | list[Path], res_dirs: Path | list[Path]) -> list[tuple[Path, Path]]:
+    ms = list(manifest_paths) if isinstance(manifest_paths, (list, tuple)) else [manifest_paths]
+    rs = list(res_dirs) if isinstance(res_dirs, (list, tuple)) else [res_dirs]
+    if len(ms) != len(rs):
+        sys.exit(f'REFUSED: manifest count ({len(ms)}) != results count ({len(rs)}).')
+    return list(zip(ms, rs))
+
+
+def extract_dev_stems(manifest_paths: Path | list[Path], res_dirs: Path | list[Path]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extracts verified exact-matched untied stem-tip crops strictly from *_dev pages."""
     xs, ys, gs = [], [], []
-    for case in manifest['cases']:
-        cid = case['id']
-        base_id = case.get('base_id', cid.split('--')[0])
-        tpath = truth_dir / f'{cid}.json'
-        if not tpath.exists():
-            continue
-        truth = json.loads(tpath.read_text(encoding='utf-8'))
-        out = read_case_outputs(res_dir, case)
-        layout = case['layout']
-        if layout == [['melody', 'ison']] and len(out['notes']) == 2:
-            layout = [['melody'], ['ison']]
-        staves = split_by_clef(out['notes'], len(layout))
-        actual = [reader_tokens(s) for s in staves]
-        expected = [truth_tokens(truth, parts) for parts in layout]
-        chosen = match_staves(expected, actual)
+    for manifest_path, res_dir in _as_pair_lists(manifest_paths, res_dirs):
+        if 'holdout' in str(manifest_path).lower() or '_all' in str(manifest_path).lower():
+            sys.exit(f'REFUSED: never extract StemNet crops from holdout or combined manifest ({manifest_path}).')
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        _validate_dev_manifest(manifest_path, manifest)
+        truth_dir = Path(manifest['truth_dir'])
+        for case in manifest['cases']:
+            cid = case['id']
+            base_id = case.get('base_id', cid.split('--')[0])
+            tpath = truth_dir / f'{cid}.json'
+            if not tpath.exists():
+                continue
+            truth = json.loads(tpath.read_text(encoding='utf-8'))
+            out = read_case_outputs(res_dir, case)
+            layout = case['layout']
+            if layout == [['melody', 'ison']] and len(out['notes']) == 2:
+                layout = [['melody'], ['ison']]
+            staves = split_by_clef(out['notes'], len(layout))
+            actual = [reader_tokens(s) for s in staves]
+            expected = [truth_tokens(truth, parts) for parts in layout]
+            chosen = match_staves(expected, actual)
 
-        exact_matched: dict[int, Counter] = {}
-        for row, (_, exp_tok) in enumerate(zip(layout, expected)):
-            idx = chosen[row]
-            if idx is None:
-                continue
-            rd = actual[idx]
-            _, pairs = align_notes(exp_tok, rd)
-            mk = exact_matched.setdefault(idx, Counter())
-            for r, k in pairs:
-                if r is not None and k is not None and exp_tok[r][2] == rd[k][2] and exp_tok[r][1] == rd[k][1]:
-                    mk[(rd[k][2], rd[k][1])] += 1
+            exact_matched: dict[int, Counter] = {}
+            for row, (_, exp_tok) in enumerate(zip(layout, expected)):
+                idx = chosen[row]
+                if idx is None:
+                    continue
+                rd = actual[idx]
+                _, pairs = align_notes(exp_tok, rd)
+                mk = exact_matched.setdefault(idx, Counter())
+                for r, k in pairs:
+                    if r is not None and k is not None and exp_tok[r][2] == rd[k][2] and exp_tok[r][1] == rd[k][1]:
+                        mk[(rd[k][2], rd[k][1])] += 1
 
-        for seq_idx in range(1, len(case['pages']) + 1):
-            stem = f'{cid}-p{seq_idx}'
-            clean_p = res_dir / f'{stem}.clean.png'
-            lay_p = res_dir / f'{stem}.layout.json'
-            notes_p = res_dir / f'{stem}.notes.json'
-            if not (clean_p.exists() and lay_p.exists() and notes_p.exists()):
-                continue
-            grey = cv2.imread(str(clean_p), cv2.IMREAD_GRAYSCALE)
-            if grey is None:
-                continue
-            lay = json.loads(lay_p.read_text(encoding='utf-8'))
-            nj = json.loads(notes_p.read_text(encoding='utf-8'))
-            places = lay.get('clean_page') or []
-            if not places:
-                continue
-            layers = read_layers(grey, places)
-            bare = layers['bare']
-            staves_info = layers['staves']
-            levels = page_levels(grey)
-            for note in nj.get('notes', []):
-                if note.get('tie_start') or note.get('tie_stop'):
+            for seq_idx in range(1, len(case['pages']) + 1):
+                stem = f'{cid}-p{seq_idx}'
+                clean_p = res_dir / f'{stem}.clean.png'
+                lay_p = res_dir / f'{stem}.layout.json'
+                notes_p = res_dir / f'{stem}.notes.json'
+                if not (clean_p.exists() and lay_p.exists() and notes_p.exists()):
                     continue
-                mark = note.get('mark') or {}
-                stem_info = mark.get('stem')
-                if not stem_info or mark.get('hollow'):
+                grey = cv2.imread(str(clean_p), cv2.IMREAD_GRAYSCALE)
+                if grey is None:
                     continue
-                s_idx = note.get('staff')
-                if s_idx is None or not (0 <= s_idx < len(staves_info)):
+                lay = json.loads(lay_p.read_text(encoding='utf-8'))
+                nj = json.loads(notes_p.read_text(encoding='utf-8'))
+                places = lay.get('clean_page') or []
+                if not places:
                     continue
-                staff = staves_info[s_idx]
-                nlen = Fraction(note['length']).limit_denominator(192)
-                key = (int(note['midi']), nlen)
-                if exact_matched.get(staff['number'], Counter()).get(key, 0) <= 0:
-                    continue
-                exact_matched[staff['number']][key] -= 1
-                if nlen in (Fraction(1), Fraction(3, 2), Fraction(2, 3)):
-                    lbl = 0
-                elif nlen in (Fraction(1, 2), Fraction(3, 4), Fraction(1, 3)):
-                    lbl = 1
-                elif nlen in (Fraction(1, 4), Fraction(3, 8), Fraction(1, 6)):
-                    lbl = 2
-                else:
-                    continue
-                direction = 'up' if float(stem_info['end']) < float(mark.get('y', staff['rows'][2])) else 'down'
-                p = extract_stem_patch(grey, bare, staff['rows'], staff['space'],
-                                       float(stem_info['x']), float(stem_info['end']), direction, levels=levels)
-                xs.append((p * 255.0).round().astype(np.uint8))
-                ys.append(lbl)
-                gs.append(base_id)
+                layers = read_layers(grey, places)
+                bare = layers['bare']
+                staves_info = layers['staves']
+                levels = page_levels(grey)
+                for note in nj.get('notes', []):
+                    if note.get('tie_start') or note.get('tie_stop'):
+                        continue
+                    mark = note.get('mark') or {}
+                    stem_info = mark.get('stem')
+                    if not stem_info or mark.get('hollow'):
+                        continue
+                    s_idx = note.get('staff')
+                    if s_idx is None or not (0 <= s_idx < len(staves_info)):
+                        continue
+                    staff = staves_info[s_idx]
+                    nlen = Fraction(note['length']).limit_denominator(192)
+                    key = (int(note['midi']), nlen)
+                    if exact_matched.get(staff['number'], Counter()).get(key, 0) <= 0:
+                        continue
+                    exact_matched[staff['number']][key] -= 1
+                    if nlen in (Fraction(1), Fraction(3, 2), Fraction(2, 3)):
+                        lbl = 0
+                    elif nlen in (Fraction(1, 2), Fraction(3, 4), Fraction(1, 3)):
+                        lbl = 1
+                    elif nlen in (Fraction(1, 4), Fraction(3, 8), Fraction(1, 6)):
+                        lbl = 2
+                    else:
+                        continue
+                    direction = 'up' if float(stem_info['end']) < float(mark.get('y', staff['rows'][2])) else 'down'
+                    p = extract_stem_patch(grey, bare, staff['rows'], staff['space'],
+                                           float(stem_info['x']), float(stem_info['end']), direction, levels=levels)
+                    xs.append((p * 255.0).round().astype(np.uint8))
+                    ys.append(lbl)
+                    gs.append(base_id)
     if not xs:
         return np.zeros((0, 3, STEM_SIZE, STEM_SIZE), np.uint8), np.zeros(0, np.int64), np.array([], dtype=str)
     return np.stack(xs, axis=0), np.array(ys, dtype=np.int64), np.array(gs)
 
 
 def _extract_left_neg_one_case(task: tuple[dict, str, str, int, int]) -> tuple[list[np.ndarray], list[str]]:
-    """Extracts hard left-of-head non-accidental patches for one Clean Dev case."""
+    """Extracts truth-verified hard left-of-head non-accidental patches for one *_dev case."""
     case, truth_dir_s, res_dir_s, max_per_page, seed = task
     cid = case['id']
     base_id = case.get('base_id', cid.split('--')[0])
@@ -370,6 +399,43 @@ def _extract_left_neg_one_case(task: tuple[dict, str, str, int, int]) -> tuple[l
     truth = json.loads(tpath.read_text(encoding='utf-8'))
     truth_fifths = KEY_TO_FIFTHS.get(str(truth.get('key', '')))
     key_map = key_alters(truth_fifths) if truth_fifths is not None else {}
+    diatonic_pcs = (
+        {(STEPS[s] + key_map.get(STEP_TO_INDEX[s], 0)) % 12 for s in STEP_TO_INDEX}
+        if truth_fifths is not None else None
+    )
+
+    out = read_case_outputs(res_dir, case)
+    layout = case['layout']
+    if layout == [['melody', 'ison']] and len(out['notes']) == 2:
+        layout = [['melody'], ['ison']]
+    staves = split_by_clef(out['notes'], len(layout))
+    actual = [reader_tokens(s) for s in staves]
+    expected = [truth_tokens(truth, parts) for parts in layout]
+    chosen = match_staves(expected, actual)
+
+    exact_matched: dict[int, Counter] = {}
+    has_chromatic_part: dict[int, bool] = {}
+    case_missed = 0
+    for row, (_, exp_tok) in enumerate(zip(layout, expected)):
+        idx = chosen[row]
+        if idx is None:
+            case_missed += len(exp_tok)
+            continue
+        if diatonic_pcs is not None:
+            has_chromatic_part[idx] = any((tok[2] % 12) not in diatonic_pcs for tok in exp_tok)
+        else:
+            has_chromatic_part[idx] = True
+        rd = actual[idx]
+        _, pairs = align_notes(exp_tok, rd)
+        mk = exact_matched.setdefault(idx, Counter())
+        for r, k in pairs:
+            if r is None or k is None:
+                if r is not None:
+                    case_missed += 1
+                continue
+            if exp_tok[r][2] == rd[k][2] and exp_tok[r][1] == rd[k][1]:
+                mk[(rd[k][2], rd[k][1])] += 1
+
     rng = np.random.default_rng(seed)
 
     xs: list[np.ndarray] = []
@@ -406,6 +472,7 @@ def _extract_left_neg_one_case(task: tuple[dict, str, str, int, int]) -> tuple[l
             nx = float(note['x'])
             ny = float(mk.get('y', staves_info[si]['rows'][2]))
             sp = float(staves_info[si]['space'])
+            part_idx = staves_info[si]['number']
             step_idx = STEP_TO_INDEX.get(str(note.get('step', '')).upper())
             note_alt = int(note.get('alter', 0))
             key_alt = key_map.get(step_idx, 0) if step_idx is not None else 0
@@ -414,10 +481,22 @@ def _extract_left_neg_one_case(task: tuple[dict, str, str, int, int]) -> tuple[l
                 continue
             if nx < staves_info[si]['x0'] + 4.5 * sp:
                 continue
+            midi = int(note['midi'])
+            nlen = Fraction(note['length']).limit_denominator(192)
+            # Truth-verify the note before sampling left-of-head as 'none' (prevents missed accidentals -> 'none').
+            if exact_matched.get(part_idx, Counter()).get((midi, nlen), 0) <= 0:
+                acc_spots[si].append((nx - 1.1 * sp, ny))
+                continue
+            if diatonic_pcs is not None and (midi % 12) not in diatonic_pcs:
+                acc_spots[si].append((nx - 1.1 * sp, ny))
+                continue
+            if case_missed > 3 and has_chromatic_part.get(part_idx, True):
+                continue
+            exact_matched[part_idx][(midi, nlen)] -= 1
             for off in (1.05, 1.45):
                 cx = nx - off * sp
                 cy = ny
-                # Keep hard negatives holding bare ink plus ~15% sparse/clean-staff left-of-head patches.
+                # Keep hard negatives holding bare ink plus ~4% sparse/clean-staff left-of-head patches.
                 x0 = max(0, int(cx - 0.65 * sp))
                 x1 = min(w_img, int(cx + 0.65 * sp))
                 y0 = max(0, int(cy - 0.85 * sp))
@@ -443,17 +522,19 @@ def _extract_left_neg_one_case(task: tuple[dict, str, str, int, int]) -> tuple[l
     return xs, gs
 
 
-def extract_dev_left_negatives(manifest_path: Path, res_dir: Path, max_per_page: int = 28) -> tuple[np.ndarray, np.ndarray]:
-    """Extracts hard left-of-head non-accidental negatives strictly from Clean Dev pages."""
-    if 'holdout' in manifest_path.name.lower() or 'clean_all' in manifest_path.name.lower():
-        sys.exit('REFUSED: never extract AccNet negatives from holdout or combined manifest.')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('split') != 'clean_dev':
-        sys.exit(f"REFUSED: expected manifest split 'clean_dev', got {manifest.get('split')!r}.")
-    tasks = [
-        (case, str(manifest['truth_dir']), str(res_dir), max_per_page, 9001 + i)
-        for i, case in enumerate(manifest['cases'])
-    ]
+def extract_dev_left_negatives(manifest_paths: Path | list[Path], res_dirs: Path | list[Path],
+                               max_per_page: int = 28) -> tuple[np.ndarray, np.ndarray]:
+    """Extracts truth-verified hard left-of-head non-accidental negatives strictly from *_dev pages."""
+    tasks: list[tuple[dict, str, str, int, int]] = []
+    seed_i = 0
+    for manifest_path, res_dir in _as_pair_lists(manifest_paths, res_dirs):
+        if 'holdout' in str(manifest_path).lower() or '_all' in str(manifest_path).lower():
+            sys.exit(f'REFUSED: never extract AccNet negatives from holdout or combined manifest ({manifest_path}).')
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        _validate_dev_manifest(manifest_path, manifest)
+        for case in manifest['cases']:
+            tasks.append((case, str(manifest['truth_dir']), str(res_dir), max_per_page, 9001 + seed_i))
+            seed_i += 1
     xs: list[np.ndarray] = []
     gs: list[str] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -673,82 +754,87 @@ def synthesize_time_glyph(cls_name: str, rng: np.random.Generator) -> np.ndarray
     return _normalize_time_crop(crop)
 
 
-def extract_dev_time_crops(manifest_path: Path, res_dir: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Extracts verified real Clean Dev time-signature crops strictly from clean_dev.json."""
-    if 'holdout' in manifest_path.name.lower() or 'clean_all' in manifest_path.name.lower():
-        sys.exit('REFUSED: never extract TimeNet crops from holdout or combined manifest.')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('split') != 'clean_dev':
-        sys.exit(f"REFUSED: expected manifest split 'clean_dev', got {manifest.get('split')!r}.")
-
+def extract_dev_time_crops(manifest_paths: Path | list[Path], res_dirs: Path | list[Path]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extracts truth-verified real *_dev time-signature crops (requiring out['meters'] match)."""
     xs, ys, gs = [], [], []
-    for case in manifest['cases']:
-        meter = str(case.get('meter') or 'none').strip()
-        if meter in ('none', ''):
-            continue
-        cid = case['id']
-        base_id = case.get('base_id', cid.split('--')[0])
-        clean_p = res_dir / f'{cid}-p1.clean.png'
-        lay_p = res_dir / f'{cid}-p1.layout.json'
-        if not (clean_p.exists() and lay_p.exists()):
-            continue
-        grey = cv2.imread(str(clean_p), cv2.IMREAD_GRAYSCALE)
-        if grey is None:
-            continue
-        lay = json.loads(lay_p.read_text(encoding='utf-8'))
-        places = lay.get('clean_page') or []
-        if not places:
-            continue
-        layers = read_layers(grey, places)
-        beg = read_starts(layers)
-        free = _free(layers)
-        staves = layers['staves']
-        sys0 = [i for i, st in enumerate(staves) if st['system'] == 0]
-        for idx in sys0:
-            staff = staves[idx]
-            sp = float(staff['space'])
-            rows = staff['rows']
-            sign = beg['starts'][idx].get('time')
-            if not sign:
-                key_r = beg['starts'][idx].get('end', beg['starts'][idx]['x1'])
-                cands = bold_commons(layers, staff, key_r - 1.5 * sp, max(beg['ends'][idx], key_r) + 5.5 * sp)
-                cands += time_signs(layers, staff, beg['starts'][idx]['x1'] - 0.3 * sp, max(beg['ends'][idx], key_r) + 5.5 * sp)
-                sign = cands[0] if cands else None
-            if not sign:
+    for manifest_path, res_dir in _as_pair_lists(manifest_paths, res_dirs):
+        if 'holdout' in str(manifest_path).lower() or '_all' in str(manifest_path).lower():
+            sys.exit(f'REFUSED: never extract TimeNet crops from holdout or combined manifest ({manifest_path}).')
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        _validate_dev_manifest(manifest_path, manifest)
+
+        for case in manifest['cases']:
+            meter = str(case.get('meter') or 'none').strip()
+            exp_meter = norm_meter(meter)
+            if meter in ('none', '') or exp_meter is None:
                 continue
-            h, w = free.shape
-            if meter in ('C', 'C|'):
-                lbl = 'cut' if meter == 'C|' else 'C'
-                pad_l = int(0.8 * sp) if meter == 'C|' else 2
-                x0 = max(0, int(sign['x0']) - pad_l)
-                x1 = min(w, int(sign['x1']) + 3)
-                y0 = max(0, int(rows[0] - 0.7 * sp))
-                y1 = min(h, int(rows[4] + 0.7 * sp) + 1)
-                if x1 > x0 + 3 and y1 > y0 + 3:
-                    sub = _bridge_staff_rows_only(free[y0:y1, x0:x1], [r - y0 for r in rows], float(staff['thick']))
-                    ys_nz, xs_nz = np.nonzero(sub)
-                    if len(ys_nz) >= 10:
-                        xs.append(_normalize_time_crop(sub[ys_nz.min():ys_nz.max() + 1, xs_nz.min():xs_nz.max() + 1].astype(np.float32)))
-                        ys.append(TIME_TO_ID[lbl])
-                        gs.append(base_id)
-            elif '/' in meter:
-                num_s, den_s = meter.split('/', 1)
-                if num_s not in TIME_TO_ID or den_s not in TIME_TO_ID:
+            out = read_case_outputs(res_dir, case)
+            act_meter = norm_meter(out['meters'][0]) if out['meters'] else None
+            if act_meter != exp_meter:
+                continue
+            cid = case['id']
+            base_id = case.get('base_id', cid.split('--')[0])
+            clean_p = res_dir / f'{cid}-p1.clean.png'
+            lay_p = res_dir / f'{cid}-p1.layout.json'
+            if not (clean_p.exists() and lay_p.exists()):
+                continue
+            grey = cv2.imread(str(clean_p), cv2.IMREAD_GRAYSCALE)
+            if grey is None:
+                continue
+            lay = json.loads(lay_p.read_text(encoding='utf-8'))
+            places = lay.get('clean_page') or []
+            if not places:
+                continue
+            layers = read_layers(grey, places)
+            beg = read_starts(layers)
+            free = _free(layers)
+            staves = layers['staves']
+            sys0 = [i for i, st in enumerate(staves) if st['system'] == 0]
+            for idx in sys0:
+                staff = staves[idx]
+                sp = float(staff['space'])
+                rows = staff['rows']
+                sign = beg['starts'][idx].get('time')
+                if not sign:
+                    key_r = beg['starts'][idx].get('end', beg['starts'][idx]['x1'])
+                    cands = bold_commons(layers, staff, key_r - 1.5 * sp, max(beg['ends'][idx], key_r) + 5.5 * sp)
+                    cands += time_signs(layers, staff, beg['starts'][idx]['x1'] - 0.3 * sp, max(beg['ends'][idx], key_r) + 5.5 * sp)
+                    sign = cands[0] if cands else None
+                if not sign:
                     continue
-                x0 = max(0, int(sign['x0']) - 1)
-                x1 = min(w, int(sign['x1']) + 2)
-                y_top = max(0, int(rows[0] - 0.35 * sp))
-                y_mid = int(round(rows[2]))
-                y_bot = min(h, int(rows[4] + 0.35 * sp) + 1)
-                if x1 > x0 + 3 and y_mid > y_top + 3 and y_bot > y_mid + 3:
-                    for lbl_s, m_raw, y_off in ((num_s, free[y_top:y_mid, x0:x1], y_top),
-                                                (den_s, free[y_mid:y_bot, x0:x1], y_mid)):
-                        sub = _bridge_staff_rows_only(m_raw, [r - y_off for r in rows], float(staff['thick']))
+                h, w = free.shape
+                if meter in ('C', 'C|'):
+                    lbl = 'cut' if meter == 'C|' else 'C'
+                    pad_l = int(0.8 * sp) if meter == 'C|' else 2
+                    x0 = max(0, int(sign['x0']) - pad_l)
+                    x1 = min(w, int(sign['x1']) + 3)
+                    y0 = max(0, int(rows[0] - 0.7 * sp))
+                    y1 = min(h, int(rows[4] + 0.7 * sp) + 1)
+                    if x1 > x0 + 3 and y1 > y0 + 3:
+                        sub = _bridge_staff_rows_only(free[y0:y1, x0:x1], [r - y0 for r in rows], float(staff['thick']))
                         ys_nz, xs_nz = np.nonzero(sub)
-                        if len(ys_nz) >= 8:
+                        if len(ys_nz) >= 10:
                             xs.append(_normalize_time_crop(sub[ys_nz.min():ys_nz.max() + 1, xs_nz.min():xs_nz.max() + 1].astype(np.float32)))
-                            ys.append(TIME_TO_ID[lbl_s])
+                            ys.append(TIME_TO_ID[lbl])
                             gs.append(base_id)
+                elif '/' in meter:
+                    num_s, den_s = meter.split('/', 1)
+                    if num_s not in TIME_TO_ID or den_s not in TIME_TO_ID:
+                        continue
+                    x0 = max(0, int(sign['x0']) - 1)
+                    x1 = min(w, int(sign['x1']) + 2)
+                    y_top = max(0, int(rows[0] - 0.35 * sp))
+                    y_mid = int(round(rows[2]))
+                    y_bot = min(h, int(rows[4] + 0.35 * sp) + 1)
+                    if x1 > x0 + 3 and y_mid > y_top + 3 and y_bot > y_mid + 3:
+                        for lbl_s, m_raw, y_off in ((num_s, free[y_top:y_mid, x0:x1], y_top),
+                                                    (den_s, free[y_mid:y_bot, x0:x1], y_mid)):
+                            sub = _bridge_staff_rows_only(m_raw, [r - y_off for r in rows], float(staff['thick']))
+                            ys_nz, xs_nz = np.nonzero(sub)
+                            if len(ys_nz) >= 8:
+                                xs.append(_normalize_time_crop(sub[ys_nz.min():ys_nz.max() + 1, xs_nz.min():xs_nz.max() + 1].astype(np.float32)))
+                                ys.append(TIME_TO_ID[lbl_s])
+                                gs.append(base_id)
     if not xs:
         return np.zeros((0, 1, TIME_SIZE, TIME_SIZE), np.uint8), np.zeros(0, np.int64), np.array([], dtype=str)
     return np.stack(xs, axis=0), np.array(ys, dtype=np.int64), np.array(gs)
@@ -776,8 +862,60 @@ def _augment_small(bx: torch.Tensor, in_ch: int) -> torch.Tensor:
         sy, sx = int(sy_all[i]), int(sx_all[i])
         out[i] = padded[i, :, sy:sy + h, sx:sx + w]
     if in_ch == 3:
-        gain = torch.empty((n, 1, 1), dtype=bx.dtype).uniform_(0.80, 1.20)
-        out[:, 0] = torch.clamp(out[:, 0] * gain, 0.0, 1.0)
+        gain = torch.empty((n, 1, 1), dtype=bx.dtype).uniform_(0.78, 1.22)
+        noise = torch.randn((n, h, w), dtype=bx.dtype) * 0.015
+        out[:, 0] = torch.clamp(out[:, 0] * gain + noise, 0.0, 1.0)
+        # Residual staff fragments in ch1 (bare).
+        leak_mask = (torch.rand(n) < 0.25)
+        if leak_mask.any():
+            idx = torch.nonzero(leak_mask, as_tuple=False).squeeze(1)
+            horiz = torch.zeros((len(idx), h, w), dtype=bx.dtype)
+            for j in range(len(idx)):
+                x0 = int(torch.randint(0, w // 2 + 1, (1,)))
+                x1 = min(w, x0 + int(torch.randint(w // 4, w + 1, (1,))))
+                horiz[j, :, x0:x1] = float(torch.empty(1).uniform_(0.35, 1.0))
+            out[idx, 1] = torch.clamp(out[idx, 1] + out[idx, 2] * horiz, 0.0, 1.0)
+        # Over-stripped horizontal strokes in ch1 near staff rows.
+        strip_mask = (torch.rand(n) < 0.25)
+        if strip_mask.any():
+            idx = torch.nonzero(strip_mask, as_tuple=False).squeeze(1)
+            for j in idx.tolist():
+                staff_rows = torch.nonzero(out[j, 2].mean(dim=1) > 0.15, as_tuple=False).squeeze(1)
+                if len(staff_rows):
+                    pick = int(staff_rows[int(torch.randint(0, len(staff_rows), (1,)))])
+                    y0, y1 = max(0, pick - 1), min(h, pick + 2)
+                    out[j, 1, y0:y1, :] *= float(torch.empty(1).uniform_(0.0, 0.25))
+        # Morphological/dropout jitter on ch1 + independent +-1px vertical shift on ch2.
+        morph_mask = (torch.rand(n) < 0.20)
+        if morph_mask.any():
+            idx = torch.nonzero(morph_mask, as_tuple=False).squeeze(1)
+            ch1_sub = out[idx, 1:2]
+            roll = int(torch.randint(0, 3, (1,)))
+            if roll == 0:
+                ch1_sub = F.max_pool2d(ch1_sub, 3, stride=1, padding=1)
+            elif roll == 1:
+                ch1_sub = -F.max_pool2d(-ch1_sub, 3, stride=1, padding=1)
+            else:
+                ch1_sub = ch1_sub * (torch.rand_like(ch1_sub) > 0.15).to(bx.dtype)
+            out[idx, 1] = ch1_sub.squeeze(1)
+            ch2_pad = F.pad(out[idx, 2:3], (0, 0, 1, 1), mode='constant', value=0.0)
+            dy_c2 = torch.randint(0, 3, (len(idx),))
+            for k_i, j in enumerate(idx.tolist()):
+                s2 = int(dy_c2[k_i])
+                out[j, 2] = ch2_pad[k_i, 0, s2:s2 + h, :]
+    elif in_ch == 1:
+        gain = torch.empty((n, 1, 1), dtype=bx.dtype).uniform_(0.70, 1.25)
+        noise = torch.randn((n, h, w), dtype=bx.dtype) * 0.02
+        out[:, 0] = torch.clamp(out[:, 0] * gain + noise, 0.0, 1.0)
+        morph_mask = (torch.rand(n) < 0.25)
+        if morph_mask.any():
+            idx = torch.nonzero(morph_mask, as_tuple=False).squeeze(1)
+            sub = out[idx]
+            if int(torch.randint(0, 2, (1,))) == 0:
+                sub = F.max_pool2d(sub, 3, stride=1, padding=1)
+            else:
+                sub = -F.max_pool2d(-sub, 3, stride=1, padding=1)
+            out[idx] = sub
     return out
 
 
@@ -887,27 +1025,30 @@ def _upsample_stem_dev_train(X: np.ndarray, Y: np.ndarray) -> tuple[np.ndarray, 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='Train local offline TimeNet, StemNet, and AccNet.')
-    parser.add_argument('--manifest', required=True)
-    parser.add_argument('--results', required=True)
+    parser.add_argument('--manifest', nargs='+', required=True)
+    parser.add_argument('--results', nargs='+', required=True)
     parser.add_argument('--stem-out', default=None)
     parser.add_argument('--time-out', default=None)
     parser.add_argument('--acc-out', default=None)
-    parser.add_argument('--dev-crops', default=None, help='Clean Dev 19-class crops .npz (for AccNet)')
+    parser.add_argument('--dev-crops', nargs='+', default=None, help='One or more *_dev 19-class crops .npz (for AccNet)')
     parser.add_argument('--verovio-time', default=None, help='5-font Verovio time crops .npz')
     parser.add_argument('--verovio-stem', default=None, help='5-font Verovio stem crops .npz')
     parser.add_argument('--verovio-sym', default=None, help='5-font Verovio 19-class crops .npz (for AccNet)')
     parser.add_argument('--cv-folds', type=int, default=5)
-    parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--threads', type=int, default=6)
     args = parser.parse_args()
+
+    if len(args.manifest) != len(args.results):
+        sys.exit(f'REFUSED: --manifest count ({len(args.manifest)}) != --results count ({len(args.results)}).')
 
     torch.set_num_threads(args.threads)
     rng = np.random.default_rng(123)
-    mpath = Path(args.manifest)
-    rdir = Path(args.results)
+    mpaths = [Path(m) for m in args.manifest]
+    rdirs = [Path(r) for r in args.results]
 
     # ---------------- TimeNet ----------------
     if args.time_out:
-        print('=== Building TimeNet v3 (10 classes, staff-row-only bridged + 5-font Verovio) ===', flush=True)
+        print('=== Building TimeNet v4 (10 classes, *_dev + 5-font Verovio) ===', flush=True)
         t0 = time.time()
         tx, ty = [], []
         for cid, cname in enumerate(TIME_CLASSES):
@@ -923,8 +1064,8 @@ def main() -> int:
         X_t_val, Y_t_val = np.stack(vx), np.array(vy, np.int64)
         print(f'Synthesized {len(Y_t_syn)} train + {len(Y_t_val)} val TimeNet glyphs in {time.time() - t0:.1f}s', flush=True)
 
-        X_t_dev, Y_t_dev, G_t_dev = extract_dev_time_crops(mpath, rdir)
-        print(f'Extracted {len(Y_t_dev)} real Clean Dev time crops across {len(set(G_t_dev))} base hymns: '
+        X_t_dev, Y_t_dev, G_t_dev = extract_dev_time_crops(mpaths, rdirs)
+        print(f'Extracted {len(Y_t_dev)} real Dev time crops across {len(set(G_t_dev))} base hymns: '
               f'{ {TIME_CLASSES[k]: v for k, v in Counter(Y_t_dev.tolist()).items()} }', flush=True)
 
         X_t_ver = np.zeros((0, 1, TIME_SIZE, TIME_SIZE), np.uint8)
@@ -996,9 +1137,9 @@ def main() -> int:
 
     # ---------------- StemNet ----------------
     if args.stem_out:
-        print('=== Building StemNet v3 (3 tail classes, Clean Dev + 5-font Verovio) ===', flush=True)
-        X_s_dev, Y_s_dev, G_s_dev = extract_dev_stems(mpath, rdir)
-        print(f'Extracted {len(Y_s_dev)} exact Clean Dev stem crops across {len(set(G_s_dev))} base hymns: '
+        print('=== Building StemNet v4 (3 tail classes, *_dev + 5-font Verovio) ===', flush=True)
+        X_s_dev, Y_s_dev, G_s_dev = extract_dev_stems(mpaths, rdirs)
+        print(f'Extracted {len(Y_s_dev)} exact Dev stem crops across {len(set(G_s_dev))} base hymns: '
               f'{dict(Counter(Y_s_dev.tolist()))}', flush=True)
 
         X_s_ver = np.zeros((0, 3, STEM_SIZE, STEM_SIZE), np.uint8)
@@ -1085,16 +1226,21 @@ def main() -> int:
         X_a_syn, Y_a_syn = np.stack(ax_syn), np.array(ay_syn, np.int64)
         print(f'Synthesized {len(Y_a_syn)} AccNet patches in {time.time() - t0:.1f}s', flush=True)
 
-        # 2. Real Clean Dev accidentals + hard left-of-head negatives.
+        # 2. Real *_dev accidentals + truth-verified hard left-of-head negatives.
         dev_x_parts, dev_y_parts, dev_g_parts = [], [], []
-        if args.dev_crops and Path(args.dev_crops).exists():
-            dd = np.load(args.dev_crops)
-            dx, dy, dg, _ = _build_acc_split(dd['X'].astype(np.uint8), dd['Y'].astype(np.int64),
-                                             dd['G'].astype(str), None, neg_cap=3000, seed=41)
-            dev_x_parts.append(dx)
-            dev_y_parts.append(dy)
-            dev_g_parts.append(dg)
-        X_left_neg, G_left_neg = extract_dev_left_negatives(mpath, rdir, max_per_page=28)
+        if args.dev_crops:
+            for dp in args.dev_crops:
+                if 'holdout' in str(dp).lower() or '_all' in str(dp).lower():
+                    sys.exit(f'REFUSED: never train AccNet on holdout or combined crops ({dp}).')
+                p = Path(dp)
+                if p.exists():
+                    dd = np.load(p)
+                    dx, dy, dg, _ = _build_acc_split(dd['X'].astype(np.uint8), dd['Y'].astype(np.int64),
+                                                     dd['G'].astype(str), None, neg_cap=3000, seed=41)
+                    dev_x_parts.append(dx)
+                    dev_y_parts.append(dy)
+                    dev_g_parts.append(dg)
+        X_left_neg, G_left_neg = extract_dev_left_negatives(mpaths, rdirs, max_per_page=28)
         if len(G_left_neg):
             print(f'Extracted {len(G_left_neg)} Clean Dev hard left-of-head negatives across {len(set(G_left_neg))} base hymns', flush=True)
             dev_x_parts.append(X_left_neg)

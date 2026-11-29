@@ -24,11 +24,23 @@ OFF = ('off', 'none', 'no', '0', '')
 
 def weights() -> str | None:
     """The file of the network's weights: the one that SCOREREADER_HEADNET names, none where it says `off`, and else the
-    weights that ship with the reader."""
+    active local model weights that ship with the reader."""
     named = setting('HEADNET')
     if named is not None:
         return None if named.strip().lower() in OFF else named
-    return WEIGHTS if os.path.exists(WEIGHTS) else None
+    if os.path.exists(WEIGHTS):
+        return WEIGHTS
+    from . import classify
+    for env_key, default in (
+        ('SYMNET', classify.WEIGHTS),
+        ('STEMNET', classify.STEM_WEIGHTS),
+        ('TIMENET', classify.TIME_WEIGHTS),
+        ('ACCNET', classify.ACC_WEIGHTS),
+    ):
+        found = classify.weights_path(env_key, default)
+        if found:
+            return found
+    return None
 
 
 def load(path: str) -> dict:

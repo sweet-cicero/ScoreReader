@@ -54,21 +54,21 @@ def pool_spatial_torch(x: torch.Tensor) -> torch.Tensor:
 
 
 class SymNet(nn.Module):
-    """Compact 4-conv spatial-pooled classifier (~151K params, ~278 KB fp16 npz) for 3x32x32 symbol patches."""
+    """Compact 4-conv spatial-pooled classifier (~213K params, ~395 KB fp16 npz) for 3x32x32 symbol patches."""
 
     def __init__(self, num_classes: int = len(CLASSES)) -> None:
         super().__init__()
-        self.c1 = nn.Conv2d(3, 24, 3, padding=1, bias=True)
-        self.b1 = nn.BatchNorm2d(24)
-        self.c2 = nn.Conv2d(24, 48, 3, padding=1, bias=True)
-        self.b2 = nn.BatchNorm2d(48)
-        self.c3 = nn.Conv2d(48, 64, 3, padding=1, bias=True)
-        self.b3 = nn.BatchNorm2d(64)
-        self.c4 = nn.Conv2d(64, 96, 3, padding=1, bias=True)
-        self.b4 = nn.BatchNorm2d(96)
+        self.c1 = nn.Conv2d(3, 28, 3, padding=1, bias=True)
+        self.b1 = nn.BatchNorm2d(28)
+        self.c2 = nn.Conv2d(28, 56, 3, padding=1, bias=True)
+        self.b2 = nn.BatchNorm2d(56)
+        self.c3 = nn.Conv2d(56, 80, 3, padding=1, bias=True)
+        self.b3 = nn.BatchNorm2d(80)
+        self.c4 = nn.Conv2d(80, 112, 3, padding=1, bias=True)
+        self.b4 = nn.BatchNorm2d(112)
         self.drop = nn.Dropout(0.22)
-        self.fc1 = nn.Linear(96 * 6, 96)
-        self.fc2 = nn.Linear(96, num_classes)
+        self.fc1 = nn.Linear(112 * 6, 112)
+        self.fc2 = nn.Linear(112, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.max_pool2d(F.relu(self.b1(self.c1(x))), 2)   # 16x16
@@ -133,13 +133,16 @@ def verify_numpy_parity(model: SymNet, npz_path: Path, temperature: float, sampl
     return max_diff
 
 
-def augment_batch(x: torch.Tensor) -> torch.Tensor:
-    """Applies zero-padded random shift (+/- 2 px) and contrast/noise jitter without edge wrap."""
+def augment_batch(x: torch.Tensor, y: torch.Tensor | None = None) -> torch.Tensor:
+    """Applies zero-padded shift (+/-2 px, horizontal-only on block rests), ch0 contrast/noise, and ch1/ch2 corruptions."""
     n, c, h, w = x.shape
     padded = F.pad(x, (2, 2, 2, 2), mode='constant', value=0.0)
     out = torch.empty_like(x)
     shifts_y = torch.randint(0, 5, (n,))
     shifts_x = torch.randint(0, 5, (n,))
+    block_mask = ((y == 4) | (y == 5)) if y is not None else torch.zeros(n, dtype=torch.bool)
+    if block_mask.any():
+        shifts_y[block_mask] = 2
     for i in range(n):
         sy, sx = int(shifts_y[i]), int(shifts_x[i])
         out[i] = padded[i, :, sy:sy + h, sx:sx + w]
@@ -147,41 +150,142 @@ def augment_batch(x: torch.Tensor) -> torch.Tensor:
     bias = torch.empty((n, 1, 1), dtype=x.dtype).uniform_(-0.04, 0.04)
     noise = torch.randn((n, h, w), dtype=x.dtype) * 0.02
     out[:, 0] = torch.clamp(out[:, 0] * gain + bias + noise, 0.0, 1.0)
+
+    if c >= 3:
+        # 1. Residual staff fragments in ch1 (bare) from wavy hand-drawn staff lines.
+        leak_mask = (torch.rand(n) < 0.12)
+        if leak_mask.any():
+            idx = torch.nonzero(leak_mask, as_tuple=False).squeeze(1)
+            k = len(idx)
+            horiz = torch.zeros((k, h, w), dtype=x.dtype)
+            for j in range(k):
+                x0 = int(torch.randint(0, w // 2 + 1, (1,)))
+                x1 = min(w, x0 + int(torch.randint(w // 4, w + 1, (1,))))
+                horiz[j, :, x0:x1] = float(torch.empty(1).uniform_(0.35, 1.0))
+            out[idx, 1] = torch.clamp(out[idx, 1] + out[idx, 2] * horiz, 0.0, 1.0)
+
+        # 2. Over-stripped thin horizontal strokes in ch1 near staff rows (skip block rests to protect line anchors).
+        strip_mask = (torch.rand(n) < 0.12) & (~block_mask)
+        if strip_mask.any():
+            idx = torch.nonzero(strip_mask, as_tuple=False).squeeze(1)
+            for j in idx.tolist():
+                staff_rows = torch.nonzero(out[j, 2].mean(dim=1) > 0.15, as_tuple=False).squeeze(1)
+                if len(staff_rows):
+                    pick = int(staff_rows[int(torch.randint(0, len(staff_rows), (1,)))])
+                    y0, y1 = max(0, pick - 1), min(h, pick + 2)
+                    atten = float(torch.empty(1).uniform_(0.0, 0.25))
+                    out[j, 1, y0:y1, :] *= atten
+
+        # 3. Morphological / dropout jitter on ch1 + independent +-1px vertical shift on ch2 (skip block rests).
+        morph_mask = (torch.rand(n) < 0.10)
+        if morph_mask.any():
+            idx = torch.nonzero(morph_mask, as_tuple=False).squeeze(1)
+            ch1_sub = out[idx, 1:2]
+            roll = int(torch.randint(0, 3, (1,)))
+            if roll == 0:
+                ch1_sub = F.max_pool2d(ch1_sub, 3, stride=1, padding=1)
+            elif roll == 1:
+                ch1_sub = -F.max_pool2d(-ch1_sub, 3, stride=1, padding=1)
+            else:
+                drop = (torch.rand_like(ch1_sub) > 0.15).to(x.dtype)
+                ch1_sub = ch1_sub * drop
+            out[idx, 1] = ch1_sub.squeeze(1)
+
+            c2_idx = torch.nonzero(morph_mask & (~block_mask), as_tuple=False).squeeze(1)
+            if len(c2_idx):
+                ch2_pad = F.pad(out[c2_idx, 2:3], (0, 0, 1, 1), mode='constant', value=0.0)
+                dy_c2 = torch.randint(0, 3, (len(c2_idx),))
+                for k_i, j in enumerate(c2_idx.tolist()):
+                    s2 = int(dy_c2[k_i])
+                    out[j, 2] = ch2_pad[k_i, 0, s2:s2 + h, :]
     return out
 
 
-def generate_synthetic(per_class: int, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
-    """Generates a balanced synthetic 19-class dataset."""
+def generate_synthetic(per_class: int, seed: int = 42, noise_mult: float = 1.50) -> tuple[np.ndarray, np.ndarray]:
+    """Generates a synthetic 19-class dataset with balanced hard negatives ('noise')."""
     rng = np.random.default_rng(seed)
     t0 = time.time()
-    xs = np.empty((per_class * len(CLASSES), 3, PATCH_SIZE, PATCH_SIZE), dtype=np.uint8)
-    ys = np.empty(per_class * len(CLASSES), dtype=np.int64)
+    counts = [int(round(per_class * noise_mult)) if c == 'noise' else per_class for c in CLASSES]
+    total = sum(counts)
+    xs = np.empty((total, 3, PATCH_SIZE, PATCH_SIZE), dtype=np.uint8)
+    ys = np.empty(total, dtype=np.int64)
     pos = 0
-    for cid, cls_name in enumerate(CLASSES):
-        for _ in range(per_class):
+    for cid, (cls_name, cnt) in enumerate(zip(CLASSES, counts)):
+        for _ in range(cnt):
             p = synthesize_sample(cls_name, rng)
             xs[pos] = (p * 255.0).round().astype(np.uint8)
             ys[pos] = cid
             pos += 1
-    print(f'Synthesized {len(ys)} patches ({per_class}/class x {len(CLASSES)}) in {time.time() - t0:.1f}s', flush=True)
+    print(f'Synthesized {len(ys)} patches ({per_class}/class, {counts[CLASSES.index("noise")]} noise) in {time.time() - t0:.1f}s', flush=True)
     return xs, ys
 
 
-def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max_mult: int = 8,
-                   noise_cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Balances rare classes and optionally caps noise inside a training fold only (never touches validation)."""
+def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max_mult: int = 4,
+                   noise_cap: int = 0, S: np.ndarray | None = None,
+                   head_filled_cap: int = 0, G: np.ndarray | None = None,
+                   hand_hollow_cap: int = 2200,
+                   P: np.ndarray | None = None, W: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """Balances rare classes, caps hand_dev/noise dominance, and upweights clean_dev, clean Verovio & thick_dev hollows."""
     if len(Y) == 0:
-        return X, Y
+        return X, Y, P, W
     rng = np.random.default_rng(seed)
-    base_idx = np.arange(len(Y))
+    keep = np.ones(len(Y), dtype=bool)
     if noise_cap > 0:
         nz_id = CLASSES.index('noise')
         nz_m = np.where(Y == nz_id)[0]
         if len(nz_m) > noise_cap:
-            keep_nz = rng.choice(nz_m, size=noise_cap, replace=False)
-            other = np.where(Y != nz_id)[0]
-            base_idx = np.concatenate([other, keep_nz])
+            drop_nz = rng.choice(nz_m, size=len(nz_m) - noise_cap, replace=False)
+            keep[drop_nz] = False
+    if head_filled_cap > 0:
+        hf_id = CLASSES.index('head_filled')
+        if S is not None and len(S) == len(Y):
+            hf_m = np.where((Y == hf_id) & (S == 'hand_dev'))[0]
+        else:
+            hf_m = np.where(Y == hf_id)[0]
+        if len(hf_m) > head_filled_cap:
+            drop_hf = rng.choice(hf_m, size=len(hf_m) - head_filled_cap, replace=False)
+            keep[drop_hf] = False
+    if hand_hollow_cap > 0 and S is not None and len(S) == len(Y):
+        hh_id = CLASSES.index('head_hollow')
+        hh_m = np.where((Y == hh_id) & (S == 'hand_dev'))[0]
+        if len(hh_m) > hand_hollow_cap:
+            drop_hh = rng.choice(hh_m, size=len(hh_m) - hand_hollow_cap, replace=False)
+            keep[drop_hh] = False
+    if G is not None and len(G) == len(Y):
+        # Drop multi-voice inverted/unanchored Verovio block-rest outliers whose ch2 alignment contradicts hanging/sitting polarity.
+        for cid, want_below in ((4, True), (5, False)):
+            for idx in np.where(Y == cid)[0]:
+                ch2_rows = np.where(X[idx, 2].mean(axis=1) > 40)[0]
+                if len(ch2_rows) == 0:
+                    keep[idx] = False
+                    continue
+                ys = np.where((X[idx, 1, :, 10:22] > 90).any(axis=1))[0]
+                if len(ys) == 0:
+                    continue
+                ym = float(ys.mean())
+                nearest = float(ch2_rows[np.argmin(np.abs(ch2_rows - ym))])
+                if want_below and ym < nearest - 0.5:
+                    keep[idx] = False
+                elif (not want_below) and ym > nearest + 0.5:
+                    keep[idx] = False
+    base_idx = np.where(keep)[0]
     idxs = [base_idx]
+    if S is not None and len(S) == len(Y):
+        clean_m = base_idx[S[base_idx] == 'clean_dev']
+        if len(clean_m):
+            idxs.append(clean_m)
+            idxs.append(clean_m)
+        thick_hollow_m = base_idx[(S[base_idx] == 'thick_dev') & np.isin(Y[base_idx], [1, 2, 4, 5, 6, 7])]
+        if len(thick_hollow_m):
+            idxs.append(thick_hollow_m)
+    if G is not None and len(G) == len(Y):
+        mild_tags = ('_clean', '_bleed', '_faint', '_staff_cuts', '_skew_resample')
+        ver_mild_m = base_idx[np.array([str(G[i]).endswith(mild_tags) for i in base_idx], dtype=bool)]
+        if len(ver_mild_m):
+            idxs.append(ver_mild_m)
+        ver_clean_m = base_idx[np.array([str(G[i]).endswith('_clean') for i in base_idx], dtype=bool)]
+        if len(ver_clean_m):
+            idxs.append(ver_clean_m)
     if target_min > 0:
         for cid in range(len(CLASSES)):
             m = base_idx[Y[base_idx] == cid]
@@ -189,7 +293,9 @@ def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max
                 extra = rng.choice(m, size=min(target_min - len(m), len(m) * max_mult), replace=True)
                 idxs.append(extra)
     chosen = np.concatenate(idxs)
-    return X[chosen], Y[chosen]
+    p_out = P[chosen] if P is not None else None
+    w_out = W[chosen] if W is not None else None
+    return X[chosen], Y[chosen], p_out, w_out
 
 
 def make_group_folds(groups: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
@@ -202,28 +308,49 @@ def make_group_folds(groups: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
 
 
 def fit_model(X_train: np.ndarray, Y_train: np.ndarray, epochs: int, batch_size: int, seed: int,
-              X_val: np.ndarray | None = None, Y_val: np.ndarray | None = None) -> tuple[SymNet, np.ndarray | None]:
+              X_val: np.ndarray | None = None, Y_val: np.ndarray | None = None,
+              P_teacher: np.ndarray | None = None, W_teacher: np.ndarray | None = None,
+              teacher_temp: float = 0.70) -> tuple[SymNet, np.ndarray | None]:
     torch.manual_seed(seed)
     model = SymNet(len(CLASSES))
     counts = np.bincount(Y_train, minlength=len(CLASSES)).astype(np.float32)
-    weights = np.where(counts > 0, (counts.max() / np.maximum(counts, 1.0)) ** 0.30, 1.0)
+    weights = np.where(counts > 0, (counts.max() / np.maximum(counts, 1.0)) ** 0.22, 1.0)
     weights = torch.tensor(weights / weights.mean(), dtype=torch.float32)
-    criterion = nn.CrossEntropyLoss(weight=weights, label_smoothing=0.02)
     opt = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=3e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
 
-    ds = TensorDataset(torch.from_numpy(X_train), torch.from_numpy(Y_train.astype(np.int64)))
+    if P_teacher is not None and W_teacher is not None:
+        ds = TensorDataset(
+            torch.from_numpy(X_train),
+            torch.from_numpy(Y_train.astype(np.int64)),
+            torch.from_numpy(P_teacher.astype(np.float32)),
+            torch.from_numpy(W_teacher.astype(np.float32)),
+        )
+    else:
+        ds = TensorDataset(torch.from_numpy(X_train), torch.from_numpy(Y_train.astype(np.int64)))
     loader = DataLoader(ds, batch_size=batch_size, shuffle=True, drop_last=False)
 
+    t_div = max(0.1, float(teacher_temp))
     for ep in range(epochs):
         t0 = time.time()
         model.train()
         tot_loss, n_batches = 0.0, 0
-        for bx, by in loader:
-            bx = augment_batch(bx.float() / 255.0)
+        for batch in loader:
+            if len(batch) == 4:
+                bx, by, bp, bw = batch
+            else:
+                bx, by = batch
+                bp, bw = None, None
+            bx = augment_batch(bx.float() / 255.0, by)
             opt.zero_grad(set_to_none=True)
             logits = model(bx)
-            loss = criterion(logits, by)
+            ce = F.cross_entropy(logits, by, weight=weights, label_smoothing=0.01, reduction='none')
+            if bp is not None and bw is not None and bool((bw > 0).any()):
+                log_q = F.log_softmax(logits / t_div, dim=1)
+                kl = -(bp * log_q).sum(dim=1)
+                loss = ((1.0 - bw) * ce + bw * kl).mean()
+            else:
+                loss = ce.mean()
             loss.backward()
             opt.step()
             tot_loss += float(loss.item())
@@ -280,33 +407,48 @@ def _print_class_report(title: str, logits: np.ndarray, labels: np.ndarray, clas
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='Train local offline SymNet v2/v3 classifier.')
-    parser.add_argument('--dev-crops', default=None, help='Clean Dev crops .npz from extract_dev_crops.py')
+    parser = argparse.ArgumentParser(description='Train local offline SymNet v4 classifier.')
+    parser.add_argument('--dev-crops', nargs='+', default=None, help='One or more *_dev crops .npz from extract_dev_crops.py')
     parser.add_argument('--verovio-crops', default=None, help='Optional 5-font Verovio crops .npz from verovio_synth.py')
     parser.add_argument('--out', required=True, help='Output .npz path')
-    parser.add_argument('--synth-per-class', type=int, default=1200)
+    parser.add_argument('--synth-per-class', type=int, default=1400)
     parser.add_argument('--epochs', type=int, default=16)
-    parser.add_argument('--cv-epochs', type=int, default=12)
+    parser.add_argument('--cv-epochs', type=int, default=10)
     parser.add_argument('--batch-size', type=int, default=256)
     parser.add_argument('--cv-folds', type=int, default=5)
-    parser.add_argument('--real-upsample-min', type=int, default=550)
+    parser.add_argument('--real-upsample-min', type=int, default=450)
     parser.add_argument('--verovio-upsample-min', type=int, default=350)
-    parser.add_argument('--verovio-noise-cap', type=int, default=1200)
-    parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--verovio-noise-cap', type=int, default=5500)
+    parser.add_argument('--head-filled-cap', type=int, default=4500)
+    parser.add_argument('--teacher-npz', default=None, help='Optional clean-domain SymNet teacher .npz for anchor distillation')
+    parser.add_argument('--threads', type=int, default=12)
     args = parser.parse_args()
 
     torch.set_num_threads(args.threads)
     X_syn, Y_syn = generate_synthetic(args.synth_per_class, seed=42)
 
-    X_dev = np.zeros((0, 3, PATCH_SIZE, PATCH_SIZE), np.uint8)
-    Y_dev = np.zeros(0, np.int64)
-    G_dev = np.array([], dtype=str)
-    if args.dev_crops and Path(args.dev_crops).exists():
-        d = np.load(args.dev_crops)
-        X_dev = d['X'].astype(np.uint8)
-        Y_dev = d['Y'].astype(np.int64)
-        G_dev = d['G'].astype(str)
-        print(f'Loaded {len(Y_dev)} real Clean Dev crops across {len(set(G_dev))} base hymns', flush=True)
+    dev_x_list, dev_y_list, dev_g_list, dev_s_list = [], [], [], []
+    if args.dev_crops:
+        for dp in args.dev_crops:
+            if 'holdout' in str(dp).lower() or '_all' in str(dp).lower():
+                sys.exit(f'REFUSED: never train SymNet on holdout or combined crops ({dp}).')
+            p = Path(dp)
+            if p.exists():
+                d = np.load(p)
+                n_d = len(d['Y'])
+                dev_x_list.append(d['X'].astype(np.uint8))
+                dev_y_list.append(d['Y'].astype(np.int64))
+                dev_g_list.append(d['G'].astype(str))
+                if 'S' in d.files:
+                    dev_s_list.append(d['S'].astype(str))
+                else:
+                    dev_s_list.append(np.array(['dev'] * n_d, dtype=str))
+    X_dev = np.concatenate(dev_x_list, axis=0) if dev_x_list else np.zeros((0, 3, PATCH_SIZE, PATCH_SIZE), np.uint8)
+    Y_dev = np.concatenate(dev_y_list, axis=0) if dev_y_list else np.zeros(0, np.int64)
+    G_dev = np.concatenate(dev_g_list, axis=0) if dev_g_list else np.array([], dtype=str)
+    S_dev = np.concatenate(dev_s_list, axis=0) if dev_s_list else np.array([], dtype=str)
+    if len(Y_dev):
+        print(f'Loaded {len(Y_dev)} real Dev crops across {len(set(G_dev))} base hymns (splits={sorted(set(S_dev.tolist()))})', flush=True)
 
     X_ver = np.zeros((0, 3, PATCH_SIZE, PATCH_SIZE), np.uint8)
     Y_ver = np.zeros(0, np.int64)
@@ -323,6 +465,39 @@ def main() -> int:
         F_ver = vd['F'].astype(str)
         print(f'Loaded {len(Y_ver)} Verovio 5-font crops across {len(set(G_ver))} groups and {sorted(set(F_ver))}', flush=True)
 
+    P_syn = np.zeros((len(Y_syn), len(CLASSES)), dtype=np.float32)
+    W_syn = np.zeros(len(Y_syn), dtype=np.float32)
+    P_dev = np.zeros((len(Y_dev), len(CLASSES)), dtype=np.float32)
+    W_dev = np.zeros(len(Y_dev), dtype=np.float32)
+    P_ver = np.zeros((len(Y_ver), len(CLASSES)), dtype=np.float32)
+    W_ver = np.zeros(len(Y_ver), dtype=np.float32)
+    teacher_temp = 0.70
+    if args.teacher_npz:
+        if 'holdout' in str(args.teacher_npz).lower() or '_all' in str(args.teacher_npz).lower():
+            sys.exit(f'REFUSED: invalid teacher path ({args.teacher_npz}).')
+        tw = load_weights(args.teacher_npz)
+        if tw is not None:
+            teacher_temp = float(tw['temperature'][0]) if 'temperature' in tw else 1.0
+            if len(Y_dev):
+                P_dev = np.concatenate(
+                    [predict_patches(X_dev[i:i + 1024].astype(np.float32) / 255.0, tw) for i in range(0, len(X_dev), 1024)],
+                    axis=0,
+                )
+                agree_dev = (S_dev == 'clean_dev') & (P_dev.argmax(1) == Y_dev)
+                W_dev[agree_dev] = 0.65
+            if len(Y_ver):
+                P_ver = np.concatenate(
+                    [predict_patches(X_ver[i:i + 1024].astype(np.float32) / 255.0, tw) for i in range(0, len(X_ver), 1024)],
+                    axis=0,
+                )
+                mild_tags = ('_clean', '_bleed', '_faint', '_staff_cuts', '_skew_resample')
+                is_mild = np.array([str(g).endswith(mild_tags) for g in G_ver], dtype=bool)
+                agree_ver = is_mild & (P_ver.argmax(1) == Y_ver)
+                W_ver[agree_ver] = 0.65
+            print(f'Loaded clean-domain teacher {args.teacher_npz} (T={teacher_temp:.3f}): '
+                  f'clean_anchors={int((W_dev > 0).sum())}/{len(Y_dev)}, verovio_anchors={int((W_ver > 0).sum())}/{len(Y_ver)}',
+                  flush=True)
+
     temp = 1.0
     if args.cv_folds >= 2 and len(Y_dev) >= 200:
         dev_folds = make_group_folds(G_dev, args.cv_folds, seed=7)
@@ -333,28 +508,50 @@ def main() -> int:
         for f in range(args.cv_folds):
             d_tr = np.where(dev_folds != f)[0]
             d_va = np.where(dev_folds == f)[0]
-            X_r_tr, Y_r_tr = upsample_train(X_dev[d_tr], Y_dev[d_tr], args.real_upsample_min, seed=500 + f)
+            X_r_tr, Y_r_tr, P_r_tr, W_r_tr = upsample_train(
+                X_dev[d_tr], Y_dev[d_tr], args.real_upsample_min, seed=500 + f,
+                max_mult=4, S=S_dev[d_tr], head_filled_cap=args.head_filled_cap,
+                P=P_dev[d_tr], W=W_dev[d_tr],
+            )
             parts_x = [X_syn, X_r_tr]
             parts_y = [Y_syn, Y_r_tr]
+            parts_p = [P_syn, P_r_tr]
+            parts_w = [W_syn, W_r_tr]
             v_va = np.zeros(0, np.int64)
             if len(Y_ver):
                 v_tr = np.where(ver_folds != f)[0]
                 v_va = np.where(ver_folds == f)[0]
-                X_v_tr, Y_v_tr = upsample_train(X_ver[v_tr], Y_ver[v_tr], args.verovio_upsample_min,
-                                                seed=700 + f, max_mult=4, noise_cap=args.verovio_noise_cap)
+                X_v_tr, Y_v_tr, P_v_tr, W_v_tr = upsample_train(
+                    X_ver[v_tr], Y_ver[v_tr], args.verovio_upsample_min,
+                    seed=700 + f, max_mult=4, noise_cap=args.verovio_noise_cap,
+                    head_filled_cap=0, G=G_ver[v_tr], P=P_ver[v_tr], W=W_ver[v_tr],
+                )
                 parts_x.append(X_v_tr)
                 parts_y.append(Y_v_tr)
+                parts_p.append(P_v_tr)
+                parts_w.append(W_v_tr)
             X_tr = np.concatenate(parts_x, axis=0)
             Y_tr = np.concatenate(parts_y, axis=0)
+            P_tr = np.concatenate(parts_p, axis=0) if args.teacher_npz else None
+            W_tr = np.concatenate(parts_w, axis=0) if args.teacher_npz else None
             print(f'--- SymNet CV Fold {f + 1}/{args.cv_folds}: train={len(Y_tr)} dev_val={len(d_va)} ver_val={len(v_va)} ---', flush=True)
-            model_f, val_logits = fit_model(X_tr, Y_tr, args.cv_epochs, args.batch_size, seed=100 + f,
-                                            X_val=X_dev[d_va], Y_val=Y_dev[d_va])
+            model_f, val_logits = fit_model(
+                X_tr, Y_tr, args.cv_epochs, args.batch_size, seed=100 + f,
+                X_val=X_dev[d_va], Y_val=Y_dev[d_va],
+                P_teacher=P_tr, W_teacher=W_tr, teacher_temp=teacher_temp,
+            )
             oof_dev[d_va] = val_logits
             if len(v_va):
                 oof_ver[v_va] = predict_logits(model_f, X_ver[v_va])
 
-        temp = fit_temperature(oof_dev, Y_dev)
-        _print_class_report(f'SymNet Clean Dev {args.cv_folds}-Fold OOF (calibrated T={temp:.3f})', oof_dev, Y_dev, CLASSES)
+        clean_mask = (S_dev == 'clean_dev')
+        temp = fit_temperature(oof_dev[clean_mask] if clean_mask.sum() >= 200 else oof_dev,
+                               Y_dev[clean_mask] if clean_mask.sum() >= 200 else Y_dev)
+        _print_class_report(f'SymNet Dev {args.cv_folds}-Fold OOF (calibrated T={temp:.3f})', oof_dev, Y_dev, CLASSES)
+        for sp_name in sorted(set(S_dev.tolist())):
+            sm = S_dev == sp_name
+            sacc = float((oof_dev[sm].argmax(1) == Y_dev[sm]).mean())
+            print(f'  split {sp_name:10s}: {sacc:7.2%} ({int(sm.sum()):5d} crops)', flush=True)
         if len(Y_ver):
             _print_class_report(f'SymNet Verovio 5-Font {args.cv_folds}-Fold Group OOF', oof_ver, Y_ver, CLASSES)
             for font in sorted(set(F_ver.tolist())):
@@ -365,18 +562,35 @@ def main() -> int:
     print('--- Training final SymNet on Synthetic + Verovio 5-Font + Clean Dev (ZERO holdout crops) ---', flush=True)
     parts_x = [X_syn]
     parts_y = [Y_syn]
+    parts_p = [P_syn]
+    parts_w = [W_syn]
     if len(Y_dev):
-        X_r_all, Y_r_all = upsample_train(X_dev, Y_dev, args.real_upsample_min, seed=2026)
+        X_r_all, Y_r_all, P_r_all, W_r_all = upsample_train(
+            X_dev, Y_dev, args.real_upsample_min, seed=2026, max_mult=4, S=S_dev,
+            head_filled_cap=args.head_filled_cap, P=P_dev, W=W_dev,
+        )
         parts_x.append(X_r_all)
         parts_y.append(Y_r_all)
+        parts_p.append(P_r_all)
+        parts_w.append(W_r_all)
     if len(Y_ver):
-        X_v_all, Y_v_all = upsample_train(X_ver, Y_ver, args.verovio_upsample_min,
-                                          seed=2027, max_mult=4, noise_cap=args.verovio_noise_cap)
+        X_v_all, Y_v_all, P_v_all, W_v_all = upsample_train(
+            X_ver, Y_ver, args.verovio_upsample_min,
+            seed=2027, max_mult=4, noise_cap=args.verovio_noise_cap,
+            head_filled_cap=0, G=G_ver, P=P_ver, W=W_ver,
+        )
         parts_x.append(X_v_all)
         parts_y.append(Y_v_all)
+        parts_p.append(P_v_all)
+        parts_w.append(W_v_all)
     X_all = np.concatenate(parts_x, axis=0)
     Y_all = np.concatenate(parts_y, axis=0)
-    final_model, _ = fit_model(X_all, Y_all, args.epochs, args.batch_size, seed=2026)
+    P_all = np.concatenate(parts_p, axis=0) if args.teacher_npz else None
+    W_all = np.concatenate(parts_w, axis=0) if args.teacher_npz else None
+    final_model, _ = fit_model(
+        X_all, Y_all, args.epochs, args.batch_size, seed=2026,
+        P_teacher=P_all, W_teacher=W_all, teacher_temp=teacher_temp,
+    )
     out_path = Path(args.out)
     export_npz(final_model, out_path, temperature=temp)
     verify_numpy_parity(final_model, out_path, temp, X_dev if len(X_dev) >= 128 else X_syn)

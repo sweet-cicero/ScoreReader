@@ -650,6 +650,41 @@ def test_melisma_aware_multi_verse_lyrics() -> None:
     assert '<lyric number="3">' not in xml_text
 
 
+def test_headnet_fallback_and_holdout_guard() -> None:
+    """headnet.weights() respects SCOREREADER_HEADNET=off without np.load, and dev guards refuse holdout/_all."""
+    import os
+    from tools.extract_dev_crops import _validate_dev_manifest
+    from scorereader import headnet
+
+    prev = os.environ.get('SCOREREADER_HEADNET')
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        assert headnet.weights() is None, 'SCOREREADER_HEADNET=off must return None'
+        os.environ.pop('SCOREREADER_HEADNET', None)
+        assert headnet.weights() is not None, 'default headnet.weights() should fall back to active classifiers'
+    finally:
+        if prev is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = prev
+
+    for bad, bad_meta in (
+        ('out/eval/clean_holdout.json', {'split': 'clean_holdout'}),
+        ('out/eval/thick_holdout.json', {'split': 'thick_holdout'}),
+        ('out/eval/hand_holdout.json', {'split': 'hand_holdout'}),
+        ('out/eval/clean_all.json', {'split': 'clean_all'}),
+        ('out/eval/clean_dev.json', {'split': 'holdout'}),
+        ('out/eval/clean_dev.json', {'split': 'clean_all'}),
+    ):
+        try:
+            _validate_dev_manifest(Path(bad), bad_meta)
+        except SystemExit as exc:
+            assert 'REFUSED' in str(exc)
+        else:
+            raise AssertionError(f'expected holdout guard refusal for {bad} ({bad_meta})')
+    assert _validate_dev_manifest(Path('out/eval/clean_dev.json'), {'split': 'clean_dev'}) == 'clean_dev'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_musicxml_chord_cursor_unequal_lengths,
@@ -666,6 +701,7 @@ TESTS = [
     test_abc_export_edge_cases,
     test_fermata_note_tagging,
     test_melisma_aware_multi_verse_lyrics,
+    test_headnet_fallback_and_holdout_guard,
 ]
 
 

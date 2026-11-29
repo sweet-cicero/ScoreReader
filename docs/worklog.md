@@ -11395,3 +11395,24 @@ Notes:
 - `clean_dev --tesseract` establishes the first full 52-score `--lyrics` baseline (`3,308/3,934` syllables matched; `2,345/2,897` whole words matched).
 - `hand_dev --tesseract` completed `123/124` scores cleanly; `wedding-service--s2` raised `cv2.error: !_src.empty() in function 'morphologyEx'` inside `scorereader/ocr.py:_no_held` after per-page MusicXML output had already been written (captured honestly for M5).
 
+### 3. M3: Degradation-Hardened v4 Local Models (`symnet`, `stemnet`, `timenet`, `accnet`) & `headnet` Cleanup (29 November 2026)
+
+Milestone M3 removes the unused `scorereader/headnet.npz` file (`headnet.py:weights()` now falls back to active `classify` `.npz` models by default and returns `None` without calling `np.load` under `SCOREREADER_HEADNET=off`), generalizes offline training/extraction scripts across `clean_dev` + `thick_dev` + `hand_dev` with strict `holdout`/`_all` refusals, enriches photocopy & handwriting degradations in `tools/synth_glyphs.py` and `tools/verovio_synth.py`, and installs pure-NumPy v4 weights (`symnet.npz` 399,829 B, `stemnet.npz` 106,044 B, `timenet.npz` 106,105 B, `accnet.npz` 77,460 B; total **689,438 B < 1 MiB**):
+
+- **Code & training upgrades:**
+  - `scorereader/headnet.py`, `scorereader/headnet.npz`: Removed unused `headnet.npz`; `weights()` returns active `classify` `.npz` weights or `None` when `SCOREREADER_HEADNET=off`.
+  - `tools/extract_dev_crops.py`, `tools/train_classifier.py`, `tools/train_stem_and_time.py`: Generalized to multi-`*_dev` manifests with split tracking and strict `_validate_dev_manifest` `holdout`/`_all` refusals; fixed repeat-dot contamination (`read_repeats`) and `part_rest_fp > 0` filtering in `extract_dev_crops.py`.
+  - `tools/synth_glyphs.py`, `tools/verovio_synth.py`: Added heavy bleed/photocopy/hand-elastic degradations, outer-line whole/half rests, stacked neighbor whole notes, and beam/slur hard negatives.
+  - `scorereader/reader.py`, `scorereader/rests.py`: Calibrated v4 inference gating (protecting clear stemmed hollow heads, equal-hang/sit neural block rests, mated out-of-staff quarter rests, and rejecting far out-of-bounds/flat-beam artifacts and interior straddling-line tie blocks).
+  - `bench/test_suite.py`: Added `test_headnet_fallback_and_holdout_guard`.
+- **Verified M3 results (`out/tools/omr-bench/verovio-venv/bin/python`, zero PyTorch):**
+  - **Unit & drawn suites:** `bench/test_suite.py` **16/16 PASS** (default & `SCOREREADER_HEADNET=off`), `bench/drawn_check.py` **PASS** (both modes), `read_page` `np.load` trace under `SCOREREADER_HEADNET=off` confirmed `loads == []`.
+  - **Verovio Five-Font (150 runs):** Staff F1 **99.82%** (+0.02 pp vs 99.80%; Clean **99.98%**, Degraded **99.66%**), Parts F1 **99.73%** (Clean **99.95%**, Degraded **99.50%**), Rest F1 **100.00%** (220/220), Repeats F1 **100.00%** (20/20), Slurs F1 **100.00%** (40/40, `same_pitch=0`), Onset **99.82%**, Meters **150/150**.
+
+| Split | Scores | Parts F1 (vs Baseline) | Parts Extra % | Staff F1 (vs Baseline) | Rest F1 (Matched / Emitted) | Onsets (Exact / dt) | Meters | `>=99%` / `>=99.9%` F1 |
+|---|---:|---|---:|---|---|---|---:|---:|
+| `clean_dev` | 52 | **92.09%** (92.10%) | 3.61% (578) | **92.38%** (92.39%) | **88.33%** (227/278, em=236) | 71.81% / 99.08% | 22/25 | **25/52** \| 15/52 |
+| `thick_dev` | 15 | **80.25%** (**+0.54 pp** vs 79.71%) | 3.73% (192) | **84.43%** (**+0.54 pp** vs 83.89%) | 58.97% (69/152, em=82) | 29.06% / 94.12% | 7/12 | 0/15 \| 0/15 |
+| `hand_dev` | 124 | **72.42%** (**+6.50 pp** vs 65.92%) | 17.04% (4,612) | **79.92%** (**+6.97 pp** vs 72.95%) | **10.00%** (+0.81 pp; 84/1567, em=113) | 18.70% / 93.06% | 60/85 | 2/124 \| 1/124 |
+
+

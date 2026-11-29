@@ -644,11 +644,17 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             top_cls = int(probs.argmax())
             p_top = float(probs[top_cls])
             strong_hollow = bool(head['stems'] and head['hollow'] and hole >= 0.15)
+            if head['cx'] > staves[head['staff']]['x1'] and abs(head['place']) > 6.0:
+                continue
+            if not head['hollow'] and (head['y1'] - head['y0'] + 1) <= 0.62 * space and p_head < 0.78:
+                continue
             if p_head < 0.02 and top_cls >= 4 and p_top >= 0.90:
                 continue
             if not head.get('dot'):
                 if strong_hollow:
-                    if p_head < 0.015:
+                    if (p_head < 0.015
+                            or (top_cls >= 4 and p_top >= 0.85 and p_head < 0.08)
+                            or (top_cls in classify.REST_IDS and p_top >= 0.55 and p_head < 0.06)):
                         continue
                 elif p_head < 0.05 or (top_cls >= 4 and p_head < 0.36 and p_top > p_head):
                     continue

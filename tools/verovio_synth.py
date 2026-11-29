@@ -889,9 +889,155 @@ def _extract_svg_annotations(svg_text: str, png_w: int, png_h: int) -> dict[str,
     }
 
 
+def _elastic_warp_page(grey: np.ndarray, ann: dict[str, Any], rng: np.random.Generator,
+                       space: float) -> np.ndarray:
+    """Applies smooth elastic + stroke-jitter cv2.remap warp before read_layers() and forward-maps SVG annotations."""
+    h, w = grey.shape
+    amp_x = float(rng.uniform(0.10, 0.22) * space)
+    amp_y = float(rng.uniform(0.06, 0.14) * space)
+    amp_fine = float(rng.uniform(0.04, 0.09) * space)
+
+    def _grid_field(gh: int, gw: int, ax: float, ay: float) -> tuple[np.ndarray, np.ndarray]:
+        gx = rng.normal(0.0, 1.0, (gh, gw)).astype(np.float32)
+        gy = rng.normal(0.0, 1.0, (gh, gw)).astype(np.float32)
+        gx[[0, -1], :] = 0.0
+        gx[:, [0, -1]] = 0.0
+        gy[[0, -1], :] = 0.0
+        gy[:, [0, -1]] = 0.0
+        fx = cv2.resize(gx, (w, h), interpolation=cv2.INTER_CUBIC)
+        fy = cv2.resize(gy, (w, h), interpolation=cv2.INTER_CUBIC)
+        fx *= ax / max(1e-3, float(np.abs(fx).max()))
+        fy *= ay / max(1e-3, float(np.abs(fy).max()))
+        return fx, fy
+
+    dx, dy = _grid_field(10, 14, amp_x, amp_y)
+    if rng.random() < 0.75:
+        fdx, fdy = _grid_field(32, 40, amp_fine, amp_fine)
+        dx = dx + fdx
+        dy = dy + fdy
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    map_x = np.clip(xx - dx, 0.0, w - 1.0)
+    map_y = np.clip(yy - dy, 0.0, h - 1.0)
+    warped = cv2.remap(grey, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderValue=255)
+
+    def _fwd(sx: float, sy: float) -> tuple[float, float]:
+        px, py = float(sx), float(sy)
+        for _ in range(4):
+            ix = int(np.clip(round(px), 0, w - 1))
+            iy = int(np.clip(round(py), 0, h - 1))
+            px = float(sx) + float(dx[iy, ix])
+            py = float(sy) + float(dy[iy, ix])
+        return float(np.clip(px, 0.0, w - 1.0)), float(np.clip(py, 0.0, h - 1.0))
+
+    for sym in ann['symbols']:
+        sym['cx'], sym['cy'] = _fwd(sym['cx'], sym['cy'])
+        if sym.get('box') is not None:
+            bx0, by0, bx1, by1 = sym['box']
+            nx0, ny0 = _fwd(bx0, by0)
+            nx1, ny1 = _fwd(bx1, by1)
+            sym['box'] = (min(nx0, nx1), min(ny0, ny1), max(nx0, nx1), max(ny0, ny1))
+
+    for st_item in ann['stems']:
+        st_item['x'], st_item['end'] = _fwd(st_item['x'], st_item['end'])
+
+    for mt in ann['meters']:
+        bx0, by0, bx1, by1 = mt['box']
+        nx0, ny0 = _fwd(bx0, by0)
+        nx1, ny1 = _fwd(bx1, by1)
+        mt['box'] = (min(nx0, nx1), min(ny0, ny1), max(nx0, nx1), max(ny0, ny1))
+
+    for neg in ann['negatives']:
+        neg['cx'], neg['cy'] = _fwd(neg['cx'], neg['cy'])
+
+    for p in ann['places']:
+        for s_rows, (sx0, sx1) in zip(p['lines'], p['x']):
+            xs_samp = np.linspace(max(0, int(sx0)), min(w - 1, int(sx1)), 48).astype(np.int32)
+            for k in range(len(s_rows)):
+                iy = int(np.clip(round(s_rows[k]), 0, h - 1))
+                med_dy = float(np.median(dy[iy, xs_samp]))
+                s_rows[k] = round(float(s_rows[k]) + med_dy, 1)
+        all_r = [r for rows in p['lines'] for r in rows]
+        if all_r:
+            p['top'] = max(0, int(round(min(all_r) - 4.0 * space)))
+            p['bottom'] = min(h, int(round(max(all_r) + 4.5 * space)))
+
+    return warped
+
+
+def _photocopy_bleed_pass(out: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Applies heavy anisotropic photocopy bleed, interior hole closing, speckles/pinholes, and threshold crush."""
+    h, w = out.shape
+    kernels = [(2, 3), (3, 2), (3, 3), (3, 4)]
+    kh, kw = kernels[int(rng.integers(0, len(kernels)))]
+    out = cv2.erode(out, np.ones((kh, kw), np.uint8))
+    if rng.random() < 0.65:
+        ck = [(2, 2), (3, 2), (2, 3)][int(rng.integers(0, 3))]
+        # On white=255 ink=0, MORPH_OPEN closes small interior white holes.
+        out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones(ck, np.uint8))
+    out = cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.60, 1.35)))
+    gain = float(rng.uniform(1.8, 3.8))
+    mid = float(rng.uniform(118.0, 152.0))
+    out = np.clip(127.5 + gain * (out - mid), 0.0, 255.0)
+    if rng.random() < 0.55:
+        out = cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.30, 0.60)))
+    paper_ys, paper_xs = np.nonzero(out > 185.0)
+    if len(paper_ys) > 50:
+        n_speck = min(len(paper_ys) // 200, int(rng.integers(150, 900)))
+        pick = rng.choice(len(paper_ys), size=max(1, n_speck), replace=False)
+        for idx in pick:
+            r = int(rng.choice([1, 1, 2]))
+            cv2.circle(out, (int(paper_xs[idx]), int(paper_ys[idx])), r, float(rng.uniform(10.0, 95.0)), -1)
+    ink_ys, ink_xs = np.nonzero(out < 120.0)
+    if len(ink_ys) > 30:
+        n_pin = min(len(ink_ys) // 45, int(rng.integers(250, 1200)))
+        pick = rng.choice(len(ink_ys), size=max(1, n_pin), replace=False)
+        for idx in pick:
+            r = int(rng.choice([1, 1, 2]))
+            cv2.circle(out, (int(ink_xs[idx]), int(ink_ys[idx])), r, float(rng.uniform(170.0, 240.0)), -1)
+    return out
+
+
+def _photocopy_shade_pass(out: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Applies 2D uneven illumination, copier streaks, double-strike ghost offset, and anisotropic bleed."""
+    h, w = out.shape
+    if rng.random() < 0.70:
+        kh, kw = [(2, 3), (3, 2)][int(rng.integers(0, 2))]
+        out = cv2.erode(out, np.ones((kh, kw), np.uint8))
+    dx = int(rng.choice([-2, -1, 0, 1, 2]))
+    dy = int(rng.choice([-2, -1, 0, 1, 2]))
+    if dx == 0 and dy == 0:
+        dx = int(rng.choice([-1, 1]))
+    m_shift = np.float32([[1.0, 0.0, float(dx)], [0.0, 1.0, float(dy)]])
+    alpha = float(rng.uniform(0.22, 0.42))
+    shifted = cv2.warpAffine(out, m_shift, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=255.0)
+    out = np.minimum(out, 255.0 - alpha * (255.0 - shifted))
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    xn = xx / max(1.0, float(w - 1)) - 0.5
+    yn = yy / max(1.0, float(h - 1)) - 0.5
+    field = float(rng.uniform(-35.0, 35.0)) * xn + float(rng.uniform(-35.0, 35.0)) * yn
+    fy = float(rng.uniform(0.2 * h, 0.8 * h))
+    fx = float(rng.uniform(0.2 * w, 0.8 * w))
+    rad = float(rng.uniform(0.18 * h, 0.45 * h))
+    field += float(rng.uniform(-55.0, 55.0)) * np.exp(-((yy - fy) ** 2 + (xx - fx) ** 2) / (2.0 * rad * rad))
+    for _ in range(int(rng.integers(2, 6))):
+        horiz = rng.random() < 0.40
+        sw = int(rng.integers(3, 14))
+        s_amp = float(rng.uniform(-42.0, 28.0))
+        if horiz:
+            sy = int(rng.integers(0, max(1, h - sw)))
+            field[sy:sy + sw, :] += s_amp
+        else:
+            sx = int(rng.integers(0, max(1, w - sw)))
+            field[:, sx:sx + sw] += s_amp
+    out = np.clip(out + field, 0.0, 255.0)
+    return cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.40, 0.85)))
+
+
 def apply_scan_degradation(grey: np.ndarray, mode: str, rng: np.random.Generator,
                            staves_rows: list[list[float]] | None = None) -> np.ndarray:
-    """Applies realistic print and scanner degradations to a full rendered music page."""
+    """Applies realistic print, photocopy, and handwriting degradations to a full rendered music page."""
     if mode == 'clean':
         return grey.copy()
 
@@ -902,6 +1048,21 @@ def apply_scan_degradation(grey: np.ndarray, mode: str, rng: np.random.Generator
         k = int(rng.choice([2, 3]))
         out = cv2.erode(out, np.ones((k, k), np.uint8))
         out = cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.55, 1.15)))
+    elif mode == 'photocopy_bleed':
+        out = _photocopy_bleed_pass(out, rng)
+    elif mode == 'photocopy_shade':
+        out = _photocopy_shade_pass(out, rng)
+    elif mode == 'handwriting_warp':
+        if rng.random() < 0.50:
+            out = cv2.dilate(out, np.ones((2, 2), np.uint8))
+        else:
+            out = cv2.erode(out, np.ones((2, 2), np.uint8))
+        out = cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.35, 0.75)))
+        dark = float(rng.uniform(15.0, 75.0))
+        paper = float(rng.uniform(225.0, 255.0))
+        out = dark + (out / 255.0) * (paper - dark)
+    elif mode == 'handwriting_heavy':
+        out = _photocopy_bleed_pass(out, rng) if rng.random() < 0.55 else _photocopy_shade_pass(out, rng)
     elif mode == 'faint':
         if rng.random() < 0.65:
             out = cv2.dilate(out, np.ones((2, 2), np.uint8))
@@ -948,11 +1109,11 @@ def apply_scan_degradation(grey: np.ndarray, mode: str, rng: np.random.Generator
         # Mild combined scan copy.
         out = cv2.GaussianBlur(out, (0, 0), float(rng.uniform(0.4, 0.8)))
 
-    if mode != 'faint':
+    if mode not in ('faint', 'handwriting_warp'):
         dark = float(rng.uniform(0.0, 42.0))
         paper = float(rng.uniform(225.0, 255.0))
         out = dark + (out / 255.0) * (paper - dark)
-    noise = rng.normal(0.0, float(rng.uniform(1.5, 6.5)), out.shape)
+    noise = rng.normal(0.0, float(rng.uniform(1.5, 7.0)), out.shape)
     return np.clip(out + noise, 0.0, 255.0).astype(np.uint8)
 
 
@@ -1030,6 +1191,8 @@ def _generate_one_page(task: tuple[str, str, int, str, int]) -> dict[str, Any]:
     scale_opt = int(rng.integers(36, 45))
     page_w_mm = 2100
     page_h_mm = 2970
+    thick_mode = deg_mode in ('bleed', 'photocopy_bleed', 'photocopy_shade', 'handwriting_heavy')
+    staff_w = round(float(rng.uniform(0.18, 0.28) if (thick_mode and rng.random() < 0.7) else rng.uniform(0.11, 0.22)), 3)
     tk.setOptions({
         'font': font_name,
         'scale': scale_opt,
@@ -1038,9 +1201,9 @@ def _generate_one_page(task: tuple[str, str, int, str, int]) -> dict[str, Any]:
         'adjustPageHeight': True,
         'footer': 'none',
         'header': 'none',
-        'staffLineWidth': round(float(rng.uniform(0.11, 0.22)), 3),
+        'staffLineWidth': staff_w,
         'stemWidth': round(float(rng.uniform(0.10, 0.16)), 3),
-        'spacingStaff': int(rng.integers(7, 13)),
+        'spacingStaff': int(rng.integers(6, 14)),
         'svgBoundingBoxes': True,
         'svgViewBox': True,
         'svgAdditionalAttribute': [
@@ -1063,6 +1226,11 @@ def _generate_one_page(task: tuple[str, str, int, str, int]) -> dict[str, Any]:
     places = ann['places']
     if not places:
         return {'sym': ([], [], [], []), 'stem': ([], [], [], []), 'time': ([], [], [], []), 'ink_checks': []}
+
+    if deg_mode in ('handwriting_warp', 'handwriting_heavy'):
+        sp_vals = [float(np.median(np.diff(rows))) for p in places for rows in p['lines'] if len(rows) >= 2]
+        page_sp = float(np.median(sp_vals)) if sp_vals else 20.0
+        clean_grey = _elastic_warp_page(clean_grey, ann, rng, page_sp)
 
     all_rows = [rows for p in places for rows in p['lines']]
     grey = apply_scan_degradation(clean_grey, deg_mode, rng, staves_rows=all_rows)
@@ -1149,7 +1317,7 @@ def _generate_one_page(task: tuple[str, str, int, str, int]) -> dict[str, Any]:
 
     rng.shuffle(neg_pts)
     kept_neg = 0
-    max_neg = 42
+    max_neg = 56
     for nx, ny in neg_pts:
         if kept_neg >= max_neg:
             break
@@ -1315,14 +1483,17 @@ def validate_crops(sym_path: Path, stem_path: Path, time_path: Path, preview_dir
 def generate_datasets(
     out_dir: Path,
     fonts: tuple[str, ...] = SMUFL_FONTS,
-    variants: int = 3,
+    variants: int = 6,
     workers: int = 8,
     seed: int = 2026,
     preview_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Generates SymNet, StemNet, and TimeNet Verovio datasets across all fonts and scan modes."""
     t0 = time.time()
-    deg_modes = ('clean', 'bleed', 'faint', 'pinholes', 'staff_cuts', 'skew_resample')
+    deg_modes = (
+        'clean', 'bleed', 'faint', 'pinholes', 'staff_cuts', 'skew_resample',
+        'photocopy_bleed', 'photocopy_shade', 'handwriting_warp', 'handwriting_heavy',
+    )
     tasks: list[tuple[str, str, int, str, int]] = []
     idx = 0
     for font in fonts:
@@ -1400,7 +1571,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='Generate multi-font Verovio engraved training crops.')
     parser.add_argument('--out-dir', default='/tmp/scorereader_swarm', help='Directory for output .npz datasets')
     parser.add_argument('--preview-dir', default='/tmp/scorereader_swarm/omr_eval', help='Directory for contact-sheet PNG previews')
-    parser.add_argument('--variants', type=int, default=3, help='Page variants per (font, template) pair')
+    parser.add_argument('--variants', type=int, default=6, help='Page variants per (font, template) pair')
     parser.add_argument('--workers', type=int, default=8, help='Parallel worker processes')
     parser.add_argument('--seed', type=int, default=2026, help='Random seed')
     args = parser.parse_args()

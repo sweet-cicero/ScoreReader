@@ -122,46 +122,161 @@ def _draw_font_glyph(canvas: np.ndarray, text: str, font_path: str, px_size: int
         np.minimum(region, crop[sy0:sy0 + h_copy, sx0:sx0 + w_copy], out=region)
 
 
+def _elastic_warp_pair(out: np.ndarray, bout: np.ndarray | None,
+                       rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray | None]:
+    """Applies a smooth 6x6 elastic displacement field identically to grey and bare canvases."""
+    h, w = out.shape
+    amp = float(rng.uniform(0.65, 2.35))
+    gx = rng.normal(0.0, 1.0, (6, 6)).astype(np.float32)
+    gy = rng.normal(0.0, 1.0, (6, 6)).astype(np.float32)
+    gx[[0, -1], :] = 0.0
+    gx[:, [0, -1]] = 0.0
+    gy[[0, -1], :] = 0.0
+    gy[:, [0, -1]] = 0.0
+    dx = cv2.resize(gx, (w, h), interpolation=cv2.INTER_CUBIC)
+    dy = cv2.resize(gy, (w, h), interpolation=cv2.INTER_CUBIC)
+    scale = amp / max(1e-3, float(max(np.abs(dx).max(), np.abs(dy).max())))
+    dx *= scale
+    dy *= scale
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    map_x = np.clip(xx - dx, 0.0, w - 1.0)
+    map_y = np.clip(yy - dy, 0.0, h - 1.0)
+    out = cv2.remap(out, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderValue=255.0)
+    if bout is not None:
+        bout = cv2.remap(bout, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderValue=255.0)
+    return out, bout
+
+
 def _degrade_scan_levels(grey: np.ndarray, rng: np.random.Generator,
                          bare: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray | None, tuple[float, float]]:
-    """Applies matched scanner and print degradations to grey and optional bare canvases."""
+    """Applies matched scanner, heavy photocopy, and handwriting degradations to grey and optional bare canvases."""
     out = grey.astype(np.float32)
     bout = bare.astype(np.float32) if bare is not None else None
-    mode = str(rng.choice(['none', 'bleed', 'thin', 'fade'], p=[0.28, 0.28, 0.22, 0.22]))
+    h, w = out.shape
+    mode = str(rng.choice(
+        ['none', 'bleed', 'thin', 'fade', 'heavy_bleed', 'photocopy_shade', 'crush_ghost', 'hand_elastic'],
+        p=[0.26, 0.16, 0.14, 0.14, 0.10, 0.08, 0.06, 0.06],
+    ))
+
+    # Elastic stroke/staff warp before morphological & blur passes.
+    if mode == 'hand_elastic' or (mode in ('photocopy_shade', 'crush_ghost') and rng.random() < 0.06):
+        out, bout = _elastic_warp_pair(out, bout, rng)
+
+    aniso_kernels = [(2, 2), (2, 3), (3, 2), (3, 3)]
     if mode == 'bleed':
-        k = int(rng.choice([2, 3]))
-        kern = np.ones((k, k), np.uint8)
+        kh, kw = aniso_kernels[int(rng.integers(0, len(aniso_kernels)))]
+        kern = np.ones((kh, kw), np.uint8)
         out = cv2.erode(out, kern)
         if bout is not None:
             bout = cv2.erode(bout, kern)
+    elif mode == 'heavy_bleed':
+        heavy_kernels = [(2, 3), (3, 2), (3, 3), (3, 4), (4, 3)]
+        kh, kw = heavy_kernels[int(rng.integers(0, len(heavy_kernels)))]
+        kern = np.ones((kh, kw), np.uint8)
+        out = cv2.erode(out, kern)
+        if bout is not None:
+            bk = (2, 3) if kh >= 4 else ((3, 2) if kw >= 4 else (kh, kw))
+            bout = cv2.erode(bout, np.ones(bk, np.uint8))
+        if rng.random() < 0.45:
+            ckern = np.ones((2, 2), np.uint8)
+            # On white=255 ink=0, MORPH_OPEN closes small interior white holes into slits/specks.
+            out = cv2.morphologyEx(out, cv2.MORPH_OPEN, ckern)
+            if bout is not None and rng.random() < 0.40:
+                bout = cv2.morphologyEx(bout, cv2.MORPH_OPEN, ckern)
     elif mode == 'thin':
-        k = int(rng.choice([2, 3]))
-        kern = np.ones((k, k), np.uint8)
+        kh, kw = [(2, 2), (3, 3), (2, 1), (1, 2)][int(rng.integers(0, 4))]
+        kern = np.ones((kh, kw), np.uint8)
         out = cv2.dilate(out, kern)
         if bout is not None:
             bout = cv2.dilate(bout, kern)
-    elif mode == 'fade':
-        h, w = out.shape
-        yy, xx = np.mgrid[0:h, 0:w]
-        fy = float(rng.uniform(0.32 * h, 0.68 * h))
-        fx = float(rng.uniform(0.32 * w, 0.68 * w))
-        rad = float(rng.uniform(0.14 * h, 0.38 * h))
-        fade = np.exp(-((yy - fy) ** 2 + (xx - fx) ** 2) / (2 * rad * rad))
-        amp = float(rng.uniform(30, 105))
-        out = np.clip(out + amp * fade, 0, 255)
+    elif mode in ('photocopy_shade', 'crush_ghost') and rng.random() < 0.55:
+        kh, kw = [(2, 2), (2, 3), (3, 2)][int(rng.integers(0, 3))]
+        kern = np.ones((kh, kw), np.uint8)
+        out = cv2.erode(out, kern)
         if bout is not None:
-            bout = np.clip(bout + 0.7 * amp * fade, 0, 255)
+            bout = cv2.erode(bout, kern)
 
-    if rng.random() < 0.75:
-        sigma = float(rng.uniform(0.35, 1.30))
+    # Double-strike / ghosted photocopy offset.
+    if mode == 'crush_ghost' or (mode == 'photocopy_shade' and rng.random() < 0.35):
+        dx = int(rng.choice([-2, -1, 0, 1, 2]))
+        dy = int(rng.choice([-2, -1, 0, 1, 2]))
+        if dx == 0 and dy == 0:
+            dx = int(rng.choice([-1, 1]))
+        m_shift = np.float32([[1.0, 0.0, float(dx)], [0.0, 1.0, float(dy)]])
+        alpha = float(rng.uniform(0.22, 0.45))
+        sh = cv2.warpAffine(out, m_shift, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=255.0)
+        out = np.minimum(out, 255.0 - alpha * (255.0 - sh))
+        if bout is not None:
+            bsh = cv2.warpAffine(bout, m_shift, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=255.0)
+            bout = np.minimum(bout, 255.0 - 0.70 * alpha * (255.0 - bsh))
+
+    # 2D uneven paper shading, copier streaks, and margin gradient.
+    if mode in ('fade', 'photocopy_shade') or (mode == 'heavy_bleed' and rng.random() < 0.35):
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        yn = yy / max(1.0, float(h - 1)) - 0.5
+        xn = xx / max(1.0, float(w - 1)) - 0.5
+        tilt = float(rng.uniform(-40.0, 40.0)) * xn + float(rng.uniform(-40.0, 40.0)) * yn
+        fy = float(rng.uniform(0.25 * h, 0.75 * h))
+        fx = float(rng.uniform(0.25 * w, 0.75 * w))
+        rad = float(rng.uniform(0.14 * h, 0.42 * h))
+        blob = np.exp(-((yy - fy) ** 2 + (xx - fx) ** 2) / (2.0 * rad * rad))
+        amp = float(rng.uniform(25.0, 90.0)) * (1.0 if mode == 'fade' else float(rng.choice([-1.0, 1.0])))
+        field = tilt + amp * blob
+        if mode == 'photocopy_shade':
+            for _ in range(int(rng.integers(1, 4))):
+                horiz = rng.random() < 0.45
+                sw = int(rng.integers(2, 7))
+                s_amp = float(rng.uniform(-45.0, 35.0))
+                if horiz:
+                    sy = int(rng.integers(0, max(1, h - sw)))
+                    field[sy:sy + sw, :] += s_amp
+                else:
+                    sx = int(rng.integers(0, max(1, w - sw)))
+                    field[:, sx:sx + sw] += s_amp
+        out = np.clip(out + field, 0.0, 255.0)
+        if bout is not None:
+            bout = np.clip(bout + 0.55 * field, 0.0, 255.0)
+
+    # Toner dust speckles and light ink pinholes.
+    if mode in ('heavy_bleed', 'photocopy_shade', 'crush_ghost') or (mode != 'none' and rng.random() < 0.15):
+        paper_ys, paper_xs = np.nonzero(out > 180.0)
+        if len(paper_ys) > 20:
+            n_speck = int(rng.integers(3, 14))
+            picks = rng.choice(len(paper_ys), size=min(n_speck, len(paper_ys)), replace=False)
+            for idx in picks:
+                r = int(rng.choice([1, 1, 2]))
+                cv2.circle(out, (int(paper_xs[idx]), int(paper_ys[idx])), r, float(rng.uniform(10.0, 95.0)), -1)
+    if mode in ('photocopy_shade', 'crush_ghost') and rng.random() < 0.30:
+        ink_ys, ink_xs = np.nonzero(out < 120.0)
+        if len(ink_ys) > 12:
+            n_pin = int(rng.integers(1, 5))
+            picks = rng.choice(len(ink_ys), size=min(n_pin, len(ink_ys)), replace=False)
+            for idx in picks:
+                cv2.circle(out, (int(ink_xs[idx]), int(ink_ys[idx])), 1, float(rng.uniform(125.0, 185.0)), -1)
+
+    # Multi-pass blur + threshold crush.
+    if mode in ('heavy_bleed', 'crush_ghost') or rng.random() < 0.75:
+        sigma = float(rng.uniform(0.60, 1.50) if mode in ('heavy_bleed', 'crush_ghost') else rng.uniform(0.35, 1.30))
         out = cv2.GaussianBlur(out, (0, 0), sigma)
         if bout is not None:
-            bout = cv2.GaussianBlur(bout, (0, 0), min(0.9, sigma))
+            bout = cv2.GaussianBlur(bout, (0, 0), min(1.0, sigma))
+
+    if mode in ('crush_ghost', 'heavy_bleed') or rng.random() < 0.25:
+        gain = float(rng.uniform(1.8, 4.0))
+        mid = float(rng.uniform(115.0, 155.0))
+        out = np.clip(127.5 + gain * (out - mid), 0.0, 255.0)
+        if bout is not None:
+            bout = np.clip(127.5 + gain * (bout - mid), 0.0, 255.0)
+        if rng.random() < 0.55:
+            s2 = float(rng.uniform(0.30, 0.60))
+            out = cv2.GaussianBlur(out, (0, 0), s2)
+            if bout is not None:
+                bout = cv2.GaussianBlur(bout, (0, 0), min(0.5, s2))
 
     dark = float(rng.uniform(0, 62))
     paper = float(rng.uniform(218, 255))
     out = dark + (out / 255.0) * (paper - dark)
-    noise = rng.normal(0.0, float(rng.uniform(1.5, 8.5)), out.shape)
+    noise = rng.normal(0.0, float(rng.uniform(1.5, 9.5)), out.shape)
     out = np.clip(out + noise, 0, 255).astype(np.uint8)
 
     # Slight level jitter matches real page-level percentile estimation.
@@ -181,24 +296,34 @@ def _degrade_scan(grey: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 
 def _draw_ledgers(target: np.ndarray, rows: list[float], space: float, cx: float, cy: float,
-                  half_w: float, line_thick: int) -> None:
-    """Draws horizontal ledger lines for notes or rests placed outside the five staff lines."""
+                  half_w: float, line_thick: int, rng: np.random.Generator | None = None) -> None:
+    """Draws horizontal or hand-ruled tilted/bowed ledger lines for notes/rests outside the five staff lines."""
     x0 = int(round(cx - half_w))
     x1 = int(round(cx + half_w))
+    xm = int(round(0.5 * (x0 + x1)))
     top_line, bot_line = rows[0], rows[4]
+
+    def _put_ledger(ly: int) -> None:
+        if not (0 <= ly < target.shape[0]):
+            return
+        if rng is not None and rng.random() < 0.35:
+            dy0 = int(round(rng.uniform(-0.08, 0.08) * space))
+            dym = int(round(rng.uniform(-0.08, 0.08) * space))
+            dy1 = int(round(rng.uniform(-0.08, 0.08) * space))
+            pts = np.array([[x0, ly + dy0], [xm, ly + dym], [x1, ly + dy1]], np.int32)
+            cv2.polylines(target, [pts], False, 0, line_thick, cv2.LINE_AA)
+        else:
+            cv2.line(target, (x0, ly), (x1, ly), 0, line_thick)
+
     if cy <= top_line - 0.8 * space:
         step = 1
         while top_line - step * space >= cy - 0.35 * space and step <= 4:
-            ly = int(round(top_line - step * space))
-            if 0 <= ly < target.shape[0]:
-                cv2.line(target, (x0, ly), (x1, ly), 0, line_thick)
+            _put_ledger(int(round(top_line - step * space)))
             step += 1
     elif cy >= bot_line + 0.8 * space:
         step = 1
         while bot_line + step * space <= cy + 0.35 * space and step <= 4:
-            ly = int(round(bot_line + step * space))
-            if 0 <= ly < target.shape[0]:
-                cv2.line(target, (x0, ly), (x1, ly), 0, line_thick)
+            _put_ledger(int(round(bot_line + step * space)))
             step += 1
 
 
@@ -233,19 +358,20 @@ def _draw_filled_head(target: np.ndarray, cx: float, cy: float, space: float, rn
 
 
 def _draw_hollow_head(target: np.ndarray, cx: float, cy: float, space: float, rng: np.random.Generator) -> tuple[int, int]:
-    """Draws a realistic hollow half notehead with optional narrow slit or broken rim."""
+    """Draws a realistic hollow half notehead with optional narrow slit, open hand-drawn rim, or broken rim."""
     rx = int(round(rng.uniform(0.56, 0.77) * space))
     ry = int(round(rng.uniform(0.38, 0.52) * space))
-    ang = float(rng.uniform(-35, -14))
-    if rng.random() < 0.38 and Path(NOTO_MUSIC).exists():
+    ang = float(rng.uniform(-45, 20))
+    roll = rng.random()
+    if roll < 0.35 and Path(NOTO_MUSIC).exists():
         _draw_font_glyph(target, UNICODE_GLYPHS['head_hollow'], NOTO_MUSIC,
                          int(round(rng.uniform(3.3, 4.4) * space)), cx, cy,
                          rng.uniform(-6, 6), scale_x=float(rng.uniform(0.9, 1.12)))
     else:
         cv2.ellipse(target, (int(round(cx)), int(round(cy))), (rx, ry), ang, 0, 360, 0, -1, cv2.LINE_AA)
-        slit = rng.random() < 0.22
-        irx = max(2, int(round(rx * rng.uniform(0.52, 0.72))))
-        iry = max(1, int(round(ry * (rng.uniform(0.20, 0.34) if slit else rng.uniform(0.35, 0.54)))))
+        slit = rng.random() < 0.30
+        irx = max(2, int(round(rx * rng.uniform(0.50, 0.72))))
+        iry = max(1, int(round(ry * (rng.uniform(0.12, 0.24) if slit else rng.uniform(0.32, 0.54)))))
         cv2.ellipse(target, (int(round(cx)), int(round(cy))), (irx, iry), ang, 0, 360, 255, -1, cv2.LINE_AA)
     if rng.random() < 0.26:
         # Simulate broken rim on a light copy.
@@ -404,9 +530,11 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
     ledger_line_y = 0.0
     place = 0
 
+    outer_rest = False
     # Place five staff lines relative to the target symbol position.
     if cls_name == 'rest_whole':
-        if rng.random() < 0.35:
+        r_roll = rng.random()
+        if r_roll < 0.16:
             ledger_rest = True
             above = rng.random() < 0.5
             mid_shift = float(rng.uniform(2.5, 3.4) * (-1 if above else 1))
@@ -414,11 +542,17 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
             ledger_line_y = cy - 0.24 * space
             staff_mid = cy - mid_shift * space
             rows = [staff_mid + (k - 2) * space for k in range(5)]
+        elif r_roll < 0.36:
+            # Voice-split whole rest hanging below the bottom staff line rows[4].
+            outer_rest = True
+            line4 = cy - 0.24 * space
+            rows = [line4 - 4 * space, line4 - 3 * space, line4 - 2 * space, line4 - space, line4]
         else:
             line1 = cy - 0.24 * space
             rows = [line1 - space, line1, line1 + space, line1 + 2 * space, line1 + 3 * space]
     elif cls_name == 'rest_half':
-        if rng.random() < 0.35:
+        r_roll = rng.random()
+        if r_roll < 0.16:
             ledger_rest = True
             above = rng.random() < 0.5
             mid_shift = float(rng.uniform(2.5, 3.4) * (-1 if above else 1))
@@ -426,6 +560,11 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
             ledger_line_y = cy + 0.24 * space
             staff_mid = cy - mid_shift * space
             rows = [staff_mid + (k - 2) * space for k in range(5)]
+        elif r_roll < 0.32:
+            # Voice-split half rest sitting on top of the top staff line rows[0].
+            outer_rest = True
+            line0 = cy + 0.24 * space
+            rows = [line0, line0 + space, line0 + 2 * space, line0 + 3 * space, line0 + 4 * space]
         else:
             line2 = cy + 0.24 * space
             rows = [line2 - 2 * space, line2 - space, line2, line2 + space, line2 + 2 * space]
@@ -449,7 +588,7 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
         mid = cy + place * 0.5 * space
         rows = [mid + (k - 2) * space for k in range(5)]
 
-    line_thick = max(1, int(round(rng.uniform(0.08, 0.18) * space)))
+    line_thick = max(1, int(round((rng.uniform(0.16, 0.28) if rng.random() < 0.35 else rng.uniform(0.08, 0.18)) * space)))
     stem_thick = max(1, int(round(rng.uniform(0.08, 0.16) * space)))
     beam_thick = max(2, int(round(rng.uniform(0.34, 0.54) * space)))
 
@@ -463,7 +602,7 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
         if cls_name == 'head_filled':
             rx, ry = _draw_filled_head(target, cx, cy, space, lr)
             if abs(place) >= 6:
-                _draw_ledgers(target, rows, space, cx, cy, 0.95 * space, line_thick)
+                _draw_ledgers(target, rows, space, cx, cy, 0.95 * space, line_thick, lr)
             # Attach stem up, stem down, or both (unison).
             stem_roll = lr.random()
             if stem_roll < 0.93:
@@ -471,16 +610,27 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                 both = stem_roll > 0.84
                 dirs = ['up', 'down'] if both else (['up'] if up else ['down'])
                 for d in dirs:
-                    sx = int(round(cx + (0.58 if d == 'up' else -0.58) * space))
+                    sx_off = float(lr.uniform(-0.15, 0.15)) if lr.random() < 0.25 else 0.0
+                    sx = int(round(cx + ((0.58 if d == 'up' else -0.58) + sx_off) * space))
                     sy_end = int(round(cy + (-3.2 if d == 'up' else 3.2) * space))
                     cv2.line(target, (sx, int(round(cy))), (sx, sy_end), 0, stem_thick)
-                    # Optional beam or flag on stem tip (including down-stemmed flags near head).
+                    # Optional beam or looped/hooked flag on stem tip (including down-stemmed flags near head).
                     if lr.random() < 0.25:
                         slope = float(lr.uniform(-0.2, 0.2))
                         bx1 = int(round(sx + lr.choice([-1, 1]) * 1.8 * space))
                         by1 = int(round(sy_end + slope * (bx1 - sx)))
                         pts = np.array([[sx, sy_end], [bx1, by1], [bx1, by1 + beam_thick], [sx, sy_end + beam_thick]], np.int32)
                         cv2.fillPoly(target, [pts], 0)
+                    elif not both and lr.random() < 0.20:
+                        sgn_y = 1 if d == 'up' else -1
+                        flag_t = max(2, int(round(lr.uniform(0.16, 0.26) * space)))
+                        pts = np.array([
+                            [sx, sy_end],
+                            [int(round(sx + 0.68 * space)), int(round(sy_end + sgn_y * 0.48 * space))],
+                            [int(round(sx + 0.85 * space)), int(round(sy_end + sgn_y * 1.15 * space))],
+                            [int(round(sx + 0.42 * space)), int(round(sy_end + sgn_y * 1.60 * space))],
+                        ], np.int32)
+                        cv2.polylines(target, [pts], False, 0, flag_t, cv2.LINE_AA)
             # Touching chords: 3rd apart, 2nd apart, or neighbor filled/hollow head.
             chord_roll = lr.random()
             if chord_roll < 0.32:
@@ -503,7 +653,7 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
         elif cls_name == 'head_hollow':
             rx, ry = _draw_hollow_head(target, cx, cy, space, lr)
             if abs(place) >= 6:
-                _draw_ledgers(target, rows, space, cx, cy, 0.98 * space, line_thick)
+                _draw_ledgers(target, rows, space, cx, cy, 0.98 * space, line_thick, lr)
             if lr.random() < 0.95:
                 up = lr.random() < 0.5
                 sx = int(round(cx + (0.60 if up else -0.60) * space))
@@ -540,10 +690,18 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                     by = int(round(cy + lr.choice([-1, 1]) * ry))
                     cv2.circle(target, (int(round(cx)), by), max(1, int(0.12 * space)), 255, -1)
             if abs(place) >= 6:
-                _draw_ledgers(target, rows, space, cx, cy, 1.15 * space, line_thick)
-            if lr.random() < 0.18:
-                dy = float(lr.choice([-1.0, 1.0]) * space)
-                _draw_hollow_head(target, cx, cy + dy, space, lr)
+                _draw_ledgers(target, rows, space, cx, cy, 1.15 * space, line_thick, lr)
+            if lr.random() < 0.24:
+                dy = float(lr.choice([-1.5, -1.0, 1.0, 1.5]) * space)
+                if lr.random() < 0.45:
+                    rx_s = int(round(lr.uniform(0.72, 0.94) * space))
+                    ry_s = int(round(lr.uniform(0.43, 0.55) * space))
+                    cv2.ellipse(target, (int(round(cx)), int(round(cy + dy))), (rx_s, ry_s), 0, 0, 360, 0, -1, cv2.LINE_AA)
+                    cv2.ellipse(target, (int(round(cx)), int(round(cy + dy))),
+                                (max(2, int(0.42 * rx_s)), max(2, int(0.68 * ry_s))),
+                                24, 0, 360, 255, -1, cv2.LINE_AA)
+                else:
+                    _draw_hollow_head(target, cx, cy + dy, space, lr)
 
         elif cls_name == 'head_breve':
             if lr.random() < 0.45 and Path(NOTO_MUSIC).exists():
@@ -565,7 +723,7 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                         bx2 = int(round(cx + sgn * (rx + 0.34 * space)))
                         cv2.line(target, (bx2, int(cy - bar_h)), (bx2, int(cy + bar_h)), 0, stem_thick)
             if abs(place) >= 6:
-                _draw_ledgers(target, rows, space, cx, cy, 1.3 * space, line_thick)
+                _draw_ledgers(target, rows, space, cx, cy, 1.3 * space, line_thick, lr)
 
         elif cls_name in ('rest_whole', 'rest_half'):
             rw = int(round(lr.uniform(0.88, 1.60) * space))
@@ -581,10 +739,10 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                     cv2.rectangle(target, (x0, ly - rh), (x1, ly), 0, -1)
             else:
                 if cls_name == 'rest_whole':
-                    y0 = int(round(rows[1]))
+                    y0 = int(round(rows[4] if outer_rest else rows[1]))
                     cv2.rectangle(target, (x0, y0), (x1, y0 + rh), 0, -1)
                 else:
-                    y1 = int(round(rows[2]))
+                    y1 = int(round(rows[0] if outer_rest else rows[2]))
                     cv2.rectangle(target, (x0, y1 - rh), (x1, y1), 0, -1)
             # Optional other-voice notehead far enough inside the staff.
             if lr.random() < 0.18:
@@ -688,20 +846,42 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
 
         elif cls_name == 'noise':
             kind = str(lr.choice([
-                'blank', 'barline', 'double_bar', 'slur', 'beam', 'flag_loop_up',
-                'flag_loop_down', 'down_stem_neck', 'offcenter_head', 'speck', 'letter', 'time_digit',
+                'blank', 'barline', 'double_bar', 'repeat_dots', 'repeat_dots', 'repeat_dots', 'slur',
+                'slur_on_line', 'beam', 'beam_stem_cross', 'beam_stem_cross', 'flag_loop_up', 'flag_loop_down',
+                'down_stem_neck', 'offcenter_head', 'speck', 'letter', 'time_digit', 'pencil_ring',
+                'wide_bar_ring', 'scribble',
             ]))
             if kind == 'barline':
                 cv2.line(target, (int(cx), int(rows[0])), (int(cx), int(rows[4])), 0, max(1, int(0.14 * space)))
             elif kind == 'double_bar':
                 cv2.line(target, (int(cx - 0.18 * space), int(rows[0])), (int(cx - 0.18 * space), int(rows[4])), 0, stem_thick)
                 cv2.line(target, (int(cx + 0.22 * space), int(rows[0])), (int(cx + 0.22 * space), int(rows[4])), 0, max(2, int(0.32 * space)))
+            elif kind == 'repeat_dots':
+                # Two or three vertical dots next to a double barline (repeat barline hard negative vs quarter rest).
+                side_s = float(lr.choice([-1.0, 1.0]))
+                bx = cx + side_s * float(lr.uniform(0.55, 1.05) * space)
+                cv2.line(target, (int(round(bx)), int(rows[0])), (int(round(bx)), int(rows[4])), 0, stem_thick)
+                cv2.line(target, (int(round(bx + side_s * 0.35 * space)), int(rows[0])),
+                         (int(round(bx + side_s * 0.35 * space)), int(rows[4])), 0, max(2, int(0.28 * space)))
+                dr = max(2, int(round(lr.uniform(0.14, 0.24) * space)))
+                for dy_s in (-0.5, 0.5):
+                    cv2.circle(target, (int(round(cx)), int(round(rows[2] + dy_s * space))), dr, 0, -1, cv2.LINE_AA)
+                if lr.random() < 0.35:
+                    cv2.circle(target, (int(round(cx)), int(round(rows[2] + lr.choice([-1.5, 1.5]) * space))), dr, 0, -1, cv2.LINE_AA)
             elif kind == 'slur':
                 sign = lr.choice([-1, 1])
                 cv2.ellipse(target, (int(cx), int(cy + sign * 0.8 * space)),
                             (int(1.7 * space), int(0.75 * space)), 0,
                             190 if sign > 0 else 10, 350 if sign > 0 else 170,
                             0, max(1, int(0.16 * space)), cv2.LINE_AA)
+            elif kind == 'slur_on_line':
+                # Gentle tie/slur arc touching a staff line without forming a rectangular block rest.
+                sign = lr.choice([-1, 1])
+                st_arc = max(2, int(round(lr.uniform(0.14, 0.28) * space)))
+                cv2.ellipse(target, (int(cx), int(round(cy + sign * 0.52 * space))),
+                            (int(1.55 * space), int(0.55 * space)), 0,
+                            200 if sign > 0 else 20, 340 if sign > 0 else 160,
+                            0, st_arc, cv2.LINE_AA)
             elif kind == 'beam':
                 slope = float(lr.uniform(-0.22, 0.22))
                 y_l = int(cy - 1.5 * space * slope)
@@ -713,6 +893,21 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                     [int(cx - 1.5 * space), y_l + beam_thick // 2],
                 ], np.int32)
                 cv2.fillPoly(target, [pts], 0)
+            elif kind == 'beam_stem_cross':
+                # Double diagonal 16th-note beams crossing near a stem + staff line (hard negative vs head_filled).
+                side_s = float(lr.choice([-1.0, 1.0]))
+                sx = int(round(cx + side_s * lr.uniform(0.50, 0.85) * space))
+                cv2.line(target, (sx, int(round(cy - 1.8 * space))), (sx, int(round(cy + 1.8 * space))), 0, stem_thick)
+                slope = float(lr.uniform(-0.35, 0.35))
+                bt = max(2, int(round(lr.uniform(0.24, 0.42) * space)))
+                gap = float(lr.uniform(0.52, 0.72) * space)
+                x_l = int(round(min(sx, cx - side_s * 1.35 * space)))
+                x_r = int(round(max(sx, cx - side_s * 1.35 * space)))
+                for off_y in (0.0, float(lr.choice([-1.0, 1.0])) * gap):
+                    yl = int(round(cy + off_y + slope * (x_l - cx)))
+                    yr = int(round(cy + off_y + slope * (x_r - cx)))
+                    pts = np.array([[x_l, yl - bt // 2], [x_r, yr - bt // 2], [x_r, yr + bt // 2], [x_l, yl + bt // 2]], np.int32)
+                    cv2.fillPoly(target, [pts], 0)
             elif kind in ('flag_loop_up', 'flag_loop_down'):
                 sx = int(round(cx - 0.25 * space))
                 cv2.line(target, (sx, int(cy - 1.6 * space)), (sx, int(cy + 1.6 * space)), 0, stem_thick)
@@ -752,6 +947,36 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                 ch = str(lr.choice(['2', '3', '4', '6', '8', 'C']))
                 font = str(lr.choice(SERIF_FONTS))
                 _draw_font_glyph(target, ch, font, int(round(lr.uniform(1.8, 2.5) * space)), cx, cy)
+            elif kind == 'pencil_ring':
+                # Large thin rehearsal loop / off-center partial pencil arc (never a centered whole-note oval).
+                rrx = max(5, int(round(lr.uniform(1.15, 1.68) * space)))
+                rry = max(4, int(round(lr.uniform(0.92, 1.35) * space)))
+                rt = max(1, int(round(lr.uniform(0.07, 0.14) * space)))
+                ang_r = float(lr.uniform(-30.0, 30.0))
+                s_a = int(lr.integers(0, 140))
+                e_a = s_a + int(lr.integers(140, 270))
+                dx_r = float(lr.choice([-1.0, 1.0]) * lr.uniform(0.35, 0.85) * space)
+                dy_r = float(lr.uniform(-0.45, 0.45) * space)
+                cv2.ellipse(target, (int(round(cx + dx_r)), int(round(cy + dy_r))), (rrx, rry), ang_r, s_a, e_a, 0, rt, cv2.LINE_AA)
+            elif kind == 'wide_bar_ring':
+                # Wide hollow ring / open-sided oval merged across horizontal staff/ledger strokes (too wide for head_whole).
+                wrx = max(6, int(round(lr.uniform(0.75, 0.96) * space)))
+                wry = max(4, int(round(lr.uniform(0.45, 0.62) * space)))
+                wt = max(2, int(round(lr.uniform(0.18, 0.28) * space)))
+                cv2.ellipse(target, (int(round(cx)), int(round(cy))), (wrx, wry), 0, 0, 360, 0, wt, cv2.LINE_AA)
+                for dy_b in (-0.42 * space, 0.42 * space):
+                    by_b = int(round(cy + dy_b))
+                    cv2.line(target, (int(round(cx - 1.3 * space)), by_b), (int(round(cx + 1.3 * space)), by_b), 0, wt)
+            elif kind == 'scribble':
+                st = max(1, int(round(lr.uniform(0.09, 0.18) * space)))
+                for _ in range(int(lr.integers(2, 5))):
+                    n_pts = int(lr.integers(3, 6))
+                    pts = np.array([
+                        [int(round(cx + lr.uniform(-1.1, 1.1) * space)),
+                         int(round(cy + lr.uniform(-1.0, 1.0) * space))]
+                        for _ in range(n_pts)
+                    ], np.int32)
+                    cv2.polylines(target, [pts], False, 0, st, cv2.LINE_AA)
 
     draw_symbol(bare_canvas)
     draw_symbol(canvas)
