@@ -1218,6 +1218,42 @@ def test_m5_challenger_edge_case_remediation() -> None:
     assert ocr._stray_first([([{'text': 'O~', 'join': False}], 85.0), second_row]) is True
 
 
+def test_cli_abc_e2e_smoke() -> None:
+    """Fast opaque-box CLI smoke hook for `read --abc` and `hymn --abc` (default and SCOREREADER_HEADNET=off)."""
+    import subprocess
+    import tempfile
+    from fractions import Fraction
+    from bench.drawn_check import draw as draw_check
+    from bench.test_abc_roundtrip import assert_roundtrip, musicxml_to_parts, parse_abc
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        png_path = tmp_dir / 'drawn.png'
+        cv2.imwrite(str(png_path), draw_check(space=20))
+        env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1')
+        expected_durs = [Fraction(4), Fraction(9, 2), Fraction(1)]
+        for cmd, name in (('read', 'Smoke 50%'), ('hymn', 'Smoke Hymn')):
+            out_dir = tmp_dir / cmd
+            proc = subprocess.run(
+                [sys.executable, '-m', 'scorereader', cmd, str(png_path), '--out', str(out_dir), '--name', name, '--abc'],
+                cwd=str(ROOT), capture_output=True, text=True, env=env, check=False,
+            )
+            assert proc.returncode == 0, f'CLI {cmd} --abc failed:\n{proc.stderr}\n{proc.stdout}'
+            abc_file = out_dir / f'{name}.abc'
+            xml_file = out_dir / f'{name}.musicxml'
+            hj_file = out_dir / f'{name}.hymn.json'
+            assert abc_file.exists() and xml_file.exists(), f'missing outputs for {cmd}'
+            abc_text = abc_file.read_text(encoding='utf-8')
+            parsed = parse_abc(abc_text, strict_meter=True, strict_note_durs=True)
+            assert parsed['header']['T'] == name.replace('%', '\\%')
+            assert len(parsed['voices']) == 2, f'{cmd}: expected 2 voices, got {list(parsed["voices"])}'
+            for vid, vdata in parsed['voices'].items():
+                got_durs = [b['duration'] for b in vdata['bars']]
+                assert got_durs == expected_durs, f'{cmd} {vid}: bar durations {got_durs} != {expected_durs}'
+            parts, _, _ = musicxml_to_parts(xml_file, hj_file if hj_file.exists() else None)
+            assert_roundtrip(parts, parsed, title=name)
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_musicxml_chord_cursor_unequal_lengths,
@@ -1244,6 +1280,7 @@ TESTS = [
     test_m5_ocr_sanity_stray_first_and_opened,
     test_m5_multiverse_stacking_and_recited_under,
     test_m5_challenger_edge_case_remediation,
+    test_cli_abc_e2e_smoke,
 ]
 
 
