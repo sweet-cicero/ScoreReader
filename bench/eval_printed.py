@@ -94,6 +94,25 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                 if part in t.get('parts', {}):
                     t['parts'][part] = [n for n in t['parts'][part] if eval_f1.frac(n['at']) != target_at]
 
+    if 'note_add' in rule:
+        for item in rule['note_add']:
+            part = item['part']
+            at = eval_f1.frac(item['at'])
+            midi = item['midi'] if isinstance(item['midi'], list) else [int(item['midi'])]
+            notes = t.setdefault('parts', {}).setdefault(part, [])
+            merged = False
+            if item.get('merge', True):
+                for n in notes:
+                    if eval_f1.frac(n['at']) == at and eval_f1.frac(n['len']) == eval_f1.frac(item['len']):
+                        for m in midi:
+                            if int(m) not in n['midi']:
+                                n['midi'].append(int(m))
+                        merged = True
+                        break
+            if not merged:
+                notes.append({'at': str(item['at']), 'len': str(item['len']), 'midi': [int(m) for m in midi]})
+                notes.sort(key=lambda n: eval_f1.frac(n['at']))
+
     if 'note_collapse_spans' in rule:
         for item in rule['note_collapse_spans']:
             part = item['part']
@@ -132,6 +151,15 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                     kept_r.sort(key=lambda r: eval_f1.frac(r['at']))
                     t['rests'][part] = kept_r
 
+    if 'lyric_regex_replace' in rule:
+        for item in rule['lyric_regex_replace']:
+            pat = re.compile(item['pattern'], re.IGNORECASE)
+            repl = str(item['repl'])
+            for part, notes in t.get('parts', {}).items():
+                for n in notes:
+                    if n.get('syl'):
+                        n['syl'] = pat.sub(repl, str(n['syl']))
+
     if 'lyric_syl_overrides' in rule:
         for item in rule['lyric_syl_overrides']:
             old_seq = [str(x).lower() for x in item['old']]
@@ -144,13 +172,47 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                 while i + k <= len(syl_notes):
                     cur = [_nfkd_norm_syl(str(syl_notes[i + j]['syl'])) for j in range(k)]
                     if cur == old_seq:
-                        for j in range(k):
-                            syl_notes[i + j]['syl'] = new_seq[j] if j < len(new_seq) else ''
-                            if j < len(new_divs):
-                                syl_notes[i + j]['div'] = new_divs[j]
+                        if len(new_seq) <= k:
+                            for j in range(k):
+                                syl_notes[i + j]['syl'] = new_seq[j] if j < len(new_seq) else ''
+                                if j < len(new_divs):
+                                    syl_notes[i + j]['div'] = new_divs[j]
+                        else:
+                            # Split one printed word into multiple printed syllables (e.g. 'seat' -> 'sea-t').
+                            joined = ' '.join(
+                                s + ('-' if (j < len(new_divs) and new_divs[j] == '-') else '')
+                                for j, s in enumerate(new_seq)
+                            ).replace('- ', '-')
+                            syl_notes[i]['syl'] = joined
+                            syl_notes[i]['div'] = new_divs[-1] if new_divs else ''
+                            for j in range(1, k):
+                                syl_notes[i + j]['syl'] = ''
+                                syl_notes[i + j]['div'] = ''
                         i += k
                     else:
                         i += 1
+
+    if 'lyric_insert_after' in rule:
+        wp = t.get('words')
+        target_parts = [wp] if wp and wp in t.get('parts', {}) else list(t.get('parts', {}))
+        for item in rule['lyric_insert_after']:
+            anchor = [str(x).lower() for x in item['after']]
+            ins_syls = list(item['insert'])
+            ins_divs = list(item.get('div', [''] * len(ins_syls)))
+            joined_ins = ' '.join(
+                s + ('-' if d == '-' else '') for s, d in zip(ins_syls, ins_divs)
+            ).replace('- ', '-')
+            k = len(anchor)
+            for part in target_parts:
+                syl_notes = [n for n in sorted(t['parts'][part], key=lambda x: eval_f1.frac(x['at'])) if n.get('syl')]
+                for i in range(len(syl_notes) - k + 1):
+                    cur = [_nfkd_norm_syl(str(syl_notes[i + j]['syl'])) for j in range(k)]
+                    if cur == anchor:
+                        last_n = syl_notes[i + k - 1]
+                        base = str(last_n['syl']) + ('-' if last_n.get('div') == '-' else '')
+                        last_n['syl'] = (base + ' ' + joined_ins).strip()
+                        last_n['div'] = ins_divs[-1] if ins_divs else ''
+                        break
 
     if 'reciting_spans' in rule:
         spans = [(eval_f1.frac(s['start']), eval_f1.frac(s['end']), eval_f1.frac(s['keep']))

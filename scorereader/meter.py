@@ -317,6 +317,18 @@ def common_signs(layers: dict, staff: dict, first: float, last: float) -> list[d
         # A note with its stem down is a stroke with a turn at its top too: its head is a thick blot.
         if 2 * cv2.distanceTransform(np.pad(box.astype(np.uint8), 2), cv2.DIST_L2, 5).max() >= COMMON_BLOT * space:
             continue
+        # Reject narrow quarter rests on interior systems mistaken for a common-time C.
+        if bw < 0.65 * space:
+            if bw < 0.50 * space and staff.get('system', 0) > 0:
+                continue
+            from . import classify, headnet
+            sym_w = classify.load_weights() if headnet.weights() is not None else None
+            if sym_w is not None:
+                s_idx = next((i for i, st in enumerate(layers['staves']) if st is staff), None)
+                if s_idx is not None:
+                    pr = classify.classify_points(layers, [(s_idx, float(x0 + x + bw / 2.0), float(y0 + y + bh / 2.0))], sym_w)[0]
+                    if float(pr[6]) >= 0.80 and int(np.argmax(pr)) == 6:
+                        continue
         found.append({'x0': float(x0 + x), 'x1': float(x0 + x + bw - 1), 'common': True})
     return sorted(found, key=lambda sign: sign['x0'])
 

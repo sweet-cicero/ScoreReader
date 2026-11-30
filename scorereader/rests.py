@@ -906,7 +906,9 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             y_cands = (
                 float(rows[2]),
                 float(rows[4] + 1.15 * space),
+                float(rows[4] + 1.50 * space),
                 float(rows[0] - 1.15 * space),
+                float(rows[0] - 1.50 * space),
             )
             for mx in mate_xs:
                 if any(abs(float(r['x']) - mx) <= 0.85 * space for r in cur_rests):
@@ -936,19 +938,32 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                             continue
                         bx0, bx1 = wx0 + int(xs_ink.min()), wx0 + int(xs_ink.max()) + 1
                         by0, by1 = wy0 + int(ys_ink.min()), wy0 + int(ys_ink.max()) + 1
+                        has_voice_head = any(
+                            abs(float(h['cx']) - px) <= 0.65 * space and 1.20 * space < abs(float(h['cy']) - py) <= 2.60 * space
+                            for h in sh
+                        )
                         probe_pts.append((si, px, py))
-                        probe_meta.append((si, mx, px, py, bx0, bx1, by0, by1))
+                        probe_meta.append((si, mx, px, py, bx0, bx1, by0, by1, has_voice_head))
         if probe_pts:
             p_probs = classify.classify_points(layers, probe_pts, sym_w)
             best_by_slot: dict[tuple[int, float], tuple[float, tuple]] = {}
             for meta, pr in zip(probe_meta, p_probs):
                 p_q = float(pr[6])
                 p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
-                if p_q >= 0.90 and p_head < 0.05 and int(np.argmax(pr)) == 6:
+                si_m, _, _, py_m, bx0_m, bx1_m, by0_m, by1_m, has_vh = meta
+                rows_m = staves[si_m]['rows']
+                bw_m, bh_m = bx1_m - bx0_m, by1_m - by0_m
+                out_voice_ok = (
+                    has_vh and abs(py_m - rows_m[2]) >= 2.8 * space
+                    and 0.25 * space <= bw_m <= 0.85 * space
+                    and 1.30 * space <= bh_m <= 2.50 * space
+                    and p_q >= 0.45 and p_head < 0.03 and int(np.argmax(pr)) == 6
+                )
+                if (p_q >= 0.90 and p_head < 0.05 and int(np.argmax(pr)) == 6) or out_voice_ok:
                     slot = (meta[0], meta[1])
                     if slot not in best_by_slot or p_q > best_by_slot[slot][0]:
                         best_by_slot[slot] = (p_q, meta)
-            for (si, _), (p_q, (_, _, px, py, bx0, bx1, by0, by1)) in sorted(best_by_slot.items()):
+            for (si, _), (p_q, (_, _, px, py, bx0, bx1, by0, by1, _)) in sorted(best_by_slot.items()):
                 if any(r['staff'] == si and abs(float(r['x']) - px) <= 0.75 * space for r in found):
                     continue
                 rows = staves[si]['rows']

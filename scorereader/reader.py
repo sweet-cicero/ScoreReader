@@ -317,23 +317,50 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
                 # build_staff() starts both voices at the same beat and advances the resting voice's subsequent notes.
                 rv = 1 if middle < 0 else 2
                 other = 3 - rv
+                other_dir = 'up' if other == 1 else 'down'
+
+                def _unison_clone_col(col: list[dict]) -> bool:
+                    if len(col) != 2 or any(ev.get('rest') for ev in col):
+                        return False
+                    if {ev['voice'] for ev in col} != {1, 2} or col[0].get('head') is not col[1].get('head'):
+                        return False
+                    hd = col[0].get('head') or {}
+                    stms = hd.get('stems') or []
+                    if len(stms) == 1 and stms[0].get('direction') == other_dir:
+                        return True
+                    # Also catch a shifted voice rest mistaken for a second stem on a shared head when
+                    # replacing the cloned voice note with the rest resolves an overfull voice duration.
+                    if bar_beats is not None and float(rest.get('prob', 0.0) or 0.0) >= 0.90:
+                        rv_tot = sum(
+                            min(ev['length'] for ev in c if ev['voice'] == rv)
+                            for c in bar_map[m_idx] if any(ev['voice'] == rv for ev in c)
+                        )
+                        rv_here = min(ev['length'] for ev in col if ev['voice'] == rv)
+                        r_len_here = _rest_length(rest, False, bar_beats)
+                        if rv_tot > bar_beats and abs((rv_tot - rv_here + r_len_here) - bar_beats) < abs(rv_tot - bar_beats):
+                            return True
+                    return False
+
                 overlaps_own = any(
                     ev['voice'] == rv and rest['x0'] - 0.55 * space <= ev['x'] <= rest['x1'] + 0.55 * space
-                    for ev in bar_events
+                    and not _unison_clone_col(col)
+                    for col in bar_map[m_idx] for ev in col
                 )
                 if not overlaps_own:
                     ov_cols = [
                         col for col in bar_map[m_idx]
                         if any(not ev.get('rest') and ev['voice'] == other
                                and rest['x0'] - 0.55 * space <= ev['x'] <= rest['x1'] + 0.55 * space for ev in col)
-                        and all(ev['voice'] == other for ev in col)
+                        and (all(ev['voice'] == other for ev in col) or _unison_clone_col(col))
                     ]
                     if ov_cols:
                         ov_col = min(ov_cols, key=lambda c: abs(c[0]['x'] - float(rest['x'])))
                         r_len = _rest_length(rest, False, bar_beats)
-                        other_len = min(ev['length'] for ev in ov_col if not ev.get('rest'))
+                        other_len = min(ev['length'] for ev in ov_col if not ev.get('rest') and ev['voice'] == other)
                         free_here = _voice_free_before(bar_map[m_idx], float(ov_col[0]['x']))
                         if other_len >= r_len and free_here[rv] <= free_here[other]:
+                            if _unison_clone_col(ov_col):
+                                ov_col[:] = [ev for ev in ov_col if ev['voice'] != rv]
                             ov_col.append({
                                 'x': float(ov_col[0]['x']), 'place': 0, 'voice': rv, 'head': {},
                                 'length': r_len, 'stem_x': None, 'rest': True,
@@ -676,6 +703,22 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             top_cls = int(probs.argmax())
             p_top = float(probs[top_cls])
             strong_hollow = bool(head['stems'] and head['hollow'] and hole >= 0.15)
+            # Reject phantom hollow heads whose only stem is a missed system-spanning barline reaching another staff's outer line.
+            if head['hollow'] and len(head['stems']) == 1:
+                stm0 = head['stems'][0]
+                if float(stm0.get('length', 0.0)) >= 8.5 * space:
+                    s_cur = staves[head['staff']]
+                    s_sys = s_cur['system']
+                    s_end = float(stm0['end'])
+                    is_sys_bar = any(
+                        m is not s_cur and m['system'] == s_sys and (
+                            (stm0['direction'] == 'up' and abs(s_end - m['rows'][0]) <= 0.65 * space)
+                            or (stm0['direction'] == 'down' and abs(s_end - m['rows'][4]) <= 0.65 * space)
+                        )
+                        for m in staves
+                    )
+                    if is_sys_bar:
+                        continue
             if head['cx'] > staves[head['staff']]['x1'] and abs(head['place']) > 6.0:
                 continue
             if not head['hollow'] and (head['y1'] - head['y0'] + 1) <= 0.62 * space and p_head < 0.78:

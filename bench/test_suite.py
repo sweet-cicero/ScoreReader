@@ -2003,6 +2003,104 @@ def test_r6_pedal_rests_noise_gate_and_chunk_ocr() -> None:
     assert [s['text'] for s in few_row] == ['LET', 'us'] and few_fit > 0, (few_row, few_fit)
 
 
+def test_r6_5c_rest_guards_and_ocr_mending() -> None:
+    """Verify R6.5C rest precision guards and general offline OCR mending / polyphonic band splitting."""
+    from scorereader import ocr, lyrics
+
+    lex = lyrics.default_words()
+    known = ocr._known(lex)
+    ways = ocr._ways(lex, known)
+
+    # 1. _syllables strips hallucinated Unicode symbols (™) and backslash-attached dust (\'f).
+    syls = ocr._syllables([('ES™-', 10.0, 40.0, 80.0), ("glo\\'f", 60.0, 95.0, 60.0), ('[\\KING', 110.0, 150.0, 50.0)], known)
+    assert [s['text'] for s in syls] == ['ES', 'glo', 'KING'] and syls[0]['join'] is True, syls
+
+    # 2. _whole preserves barline-separated syllables while re-merging adjacent _cuts() pieces without a gap.
+    bar_row = [
+        {'text': 'hal', 'x0': 100.0, 'x1': 140.0, 'join': False, 'sure': 60.0},
+        {'text': 'lo', 'x0': 210.0, 'x1': 230.0, 'join': False, 'sure': 80.0},
+        {'text': 'wed', 'x0': 230.0, 'x1': 265.0, 'join': False, 'sure': 80.0},
+    ]
+    merged_bar = ocr._whole(bar_row, known, ways, bar_xs=[175.0])
+    assert [(s['text'], s['join']) for s in merged_bar] == [('hal', True), ('lowed', False)], merged_bar
+
+    # 3. _mend_hyphenated: stray medial consonant/y drop, stub repair, rare non-choral pair repair, carried guard & zero false rewrites.
+    row_h = [
+        {'text': 'temp', 'x0': 10.0, 'x1': 40.0, 'join': True, 'sure': 90.0},
+        {'text': 'ta', 'x0': 45.0, 'x1': 65.0, 'join': True, 'sure': 90.0},
+        {'text': 'y', 'x0': 75.0, 'x1': 82.0, 'join': False, 'sure': 30.0},
+        {'text': 'tion', 'x0': 90.0, 'x1': 120.0, 'join': False, 'sure': 90.0},
+        {'text': 'EARTH', 'x0': 140.0, 'x1': 185.0, 'join': False, 'sure': 90.0},
+        {'text': 'P', 'x0': 195.0, 'x1': 202.0, 'join': True, 'sure': 20.0},
+        {'text': 'LY', 'x0': 210.0, 'x1': 230.0, 'join': False, 'sure': 90.0},
+        {'text': 'FA', 'x0': 250.0, 'x1': 270.0, 'join': True, 'sure': 50.0},
+        {'text': 'T', 'x0': 280.0, 'x1': 290.0, 'join': False, 'sure': 0.0},
+        {'text': 'thy', 'x0': 310.0, 'x1': 335.0, 'join': False, 'sure': 90.0},
+        {'text': 'spi', 'x0': 345.0, 'x1': 370.0, 'join': True, 'sure': 90.0},
+        {'text': 'got', 'x0': 380.0, 'x1': 405.0, 'join': False, 'sure': 40.0},
+        {'text': 'day', 'x0': 420.0, 'x1': 445.0, 'join': False, 'sure': 90.0},
+        {'text': 'RAIS', 'x0': 455.0, 'x1': 490.0, 'join': True, 'sure': 90.0},
+        {'text': 'ING', 'x0': 500.0, 'x1': 525.0, 'join': False, 'sure': 90.0},
+        {'text': 'fa', 'x0': 540.0, 'x1': 560.0, 'join': True, 'sure': 90.0},
+        {'text': "ther's", 'x0': 570.0, 'x1': 610.0, 'join': False, 'sure': 90.0},
+    ]
+    fixed_h = ocr._mend_hyphenated(row_h, known, ways)
+    assert [s['text'] for s in fixed_h] == [
+        'temp', 'ta', 'tion', 'EARTH', 'LY', 'FA', 'THER', 'thy', 'spi', 'rit', 'day', 'RAIS', 'ING', 'fa', "ther's"
+    ], fixed_h
+
+    # Carried prefix guards ('in' + car-na-tion stays untouched; 'theoto' + xos -> kos; VA- T ION -> VA- TION).
+    keep_incarn = ocr._mend_hyphenated([
+        {'text': 'car', 'x0': 10.0, 'x1': 35.0, 'join': True, 'sure': 90.0},
+        {'text': 'na', 'x0': 45.0, 'x1': 65.0, 'join': True, 'sure': 90.0},
+        {'text': 'tion', 'x0': 75.0, 'x1': 105.0, 'join': False, 'sure': 90.0},
+    ], known, ways, carried='in')
+    assert [s['text'] for s in keep_incarn] == ['car', 'na', 'tion'], keep_incarn
+    fix_theot = ocr._mend_hyphenated([{'text': 'xos', 'x0': 10.0, 'x1': 35.0, 'join': False, 'sure': 60.0}],
+                                     known, ways, carried='theoto')
+    assert [s['text'] for s in fix_theot] == ['kos'], fix_theot
+    fix_vation = ocr._mend_hyphenated([
+        {'text': 'VA', 'x0': 10.0, 'x1': 30.0, 'join': True, 'sure': 90.0},
+        {'text': 'T', 'x0': 40.0, 'x1': 48.0, 'join': False, 'sure': 50.0},
+        {'text': 'ION', 'x0': 55.0, 'x1': 85.0, 'join': False, 'sure': 90.0},
+    ], known, ways)
+    assert [s['text'] for s in fix_vation] == ['VA', 'TION'], fix_vation
+
+    # 4. _mend_trigram tie-breaking ('son Afp the' -> 'and') and end-of-row zero-conf noisy OOV ('has “sPLine' -> 'shone').
+    row_t = [
+        {'text': 'SON', 'x0': 10.0, 'x1': 40.0, 'join': False, 'sure': 90.0},
+        {'text': 'Afp', 'x0': 50.0, 'x1': 80.0, 'join': False, 'sure': 20.0},
+        {'text': 'THE', 'x0': 90.0, 'x1': 120.0, 'join': False, 'sure': 90.0},
+        {'text': 'has', 'x0': 140.0, 'x1': 170.0, 'join': False, 'sure': 85.0},
+        {'text': '“sPLine', 'x0': 180.0, 'x1': 230.0, 'join': False, 'sure': 0.0},
+    ]
+    fixed_t = ocr._mend_trigram(row_t, known)
+    assert [s['text'] for s in fixed_t] == ['SON', 'And', 'THE', 'has', '“shone'], fixed_t
+
+    # 5. _mend_page_repeat repairs 1-char OCR typos inside hyphenated non-English syllables.
+    slav = [
+        [{'text': 'Smert', 'join': True, 'sure': 90.0}, {'text': 'vi', 'join': True, 'sure': 90.0}, {'text': 'yu', 'join': False, 'sure': 90.0}],
+        [{'text': 'Smert', 'join': True, 'sure': 85.0}, {'text': 'vi', 'join': True, 'sure': 90.0}, {'text': 'yu', 'join': False, 'sure': 90.0}],
+        [{'text': 'smerf', 'join': True, 'sure': 50.0}, {'text': 'vi', 'join': True, 'sure': 90.0}, {'text': 'yu', 'join': False, 'sure': 90.0}],
+    ]
+    ocr._mend_page_repeat(slav)
+    assert slav[2][0]['text'] == 'smert', slav[2]
+
+    # 6. _split_upper_crop masks lower-row stacked ink while preserving centered single-line ink on the right half.
+    sp = 24.0
+    img = np.full((80, 400), 255, dtype=np.uint8)
+    img[15:32, 20:160] = 0    # upper voice on left half
+    img[45:62, 20:160] = 0    # lower voice on left half (below valley at y~38)
+    img[28:50, 230:360] = 0   # shared centered text on right half (straddling valley)
+    split_res = ocr._split_upper_crop(img, 12.0, 64.0, sp)
+    assert split_res is not None, 'expected bimodal valley split'
+    upper_img, _ = split_res
+    assert (upper_img[:, 20:160] < 128).any(), 'upper voice ink lost'
+    assert (upper_img[:, 230:360] < 128).any(), 'centered shared text lost'
+    # Lower voice component (top=45) must be erased cleanly.
+    assert int((upper_img[:, 20:160] < 128).sum()) == 17 * 140, 'lower voice ink not erased'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2039,6 +2137,7 @@ TESTS = [
     test_r6_barline_cell_crease_and_chord_fixes,
     test_r6_barline_ocr_cue_and_polyphonic_lyrics,
     test_r6_pedal_rests_noise_gate_and_chunk_ocr,
+    test_r6_5c_rest_guards_and_ocr_mending,
 ]
 
 

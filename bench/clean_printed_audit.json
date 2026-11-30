@@ -45,7 +45,11 @@
       "note_len_overrides": [
         {"at": "34", "len": "4"}
       ],
-      "evidence": "Visually verified p1: final chord at beat 34 prints whole notes (len=4) with fermatas in 3/4 time; truth recorded len=3. Beat 15.0 missed 8th note remains scored."
+      "lyric_syl_overrides": [
+        {"old": ["smert", "vo"], "new": ["smert'vo"], "div": [""]},
+        {"old": ["vo", "ghro"], "new": ["voghro"], "div": ["-"]}
+      ],
+      "evidence": "Visually verified p1: final chord at beat 34 prints whole notes (len=4) with fermatas in 3/4 time; truth recorded len=3. PDF literally prints 'směrt'vō' and 'vōghrō-' without a space. Beat 15.0 missed 8th note and OCR errors ('yo', 'a', 'bkch') remain scored."
     },
     "carol-great-rejoicing": {
       "meter": "none",
@@ -106,7 +110,14 @@
           ]
         }
       ],
-      "evidence": "Visually verified p2-p3: p2 sys 1 ('who hunger and thirst', 109..113), p3 sys 1 ('-ed are those who are persecut-', 210..217, one chord after 'Bless-'), and p3 sys 4 ('and shall say all manner', 274..279) print single reciting chords; p3 sys 6 prints four whole-measure rests + one half rest (18 beats) vs truth's 7 split rests."
+      "lyric_syl_overrides": [
+        {"old": ["hun", "ger"], "new": ["HUNGER"], "div": [""]},
+        {"old": ["man", "ner"], "new": ["MANNER"], "div": [""]}
+      ],
+      "lyric_insert_after": [
+        {"after": ["ex", "ceed", "ing", "ly", "glad"], "insert": ["FOR", "GREAT", "IS", "YOUR", "RE", "WARD"], "div": ["", "", "", "", "-", ""]}
+      ],
+      "evidence": "Visually verified p2-p3: p2 sys 1 ('who hunger and thirst', 109..113), p3 sys 1 ('-ed are those who are persecut-', 210..217, one chord after 'Bless-'), and p3 sys 4 ('and shall say all manner', 274..279) print single reciting chords; p3 sys 6 prints four whole-measure rests + one half rest (18 beats) vs truth's 7 split rests. PDF literally prints unhyphenated HUNGER, MANNER, and the 4-part Tenor/Bass solo 'FOR GREAT IS YOUR RE-WARD' on p3 sys 6 while Soprano/Alto rest."
     },
     "pascha-hypakoe": {
       "layout": [["melody"]],
@@ -178,9 +189,13 @@
         {"part": "tenor", "at": "82", "midi": 62},
         {"part": "tenor", "at": "83", "midi": 64},
         {"part": "tenor", "at": "84", "midi": 62},
+        {"part": "alto", "at": "88", "midi": 65},
         {"part": "tenor", "at": "98", "midi": 62}
       ],
-      "evidence": "Visually verified p1 sys 4-5 (T. Heckman edition): Tenor prints D4 (1 ledger below head) at beats 65, 82, 84, 98 and E4 (2nd ledger) at beat 83; Bass at beat 70 ('of') prints unison A3 half note with no D3."
+      "note_drop_beats": [
+        {"parts": ["bass"], "at": "100"}
+      ],
+      "evidence": "Visually verified p1 sys 4-5 (T. Heckman edition): Tenor prints D4 at beats 65, 82, 84, 98 and E4 at beat 83; Bass at beat 70 ('of') prints unison A3 half note; Alto at beat 88 ('on') prints an explicit sharp on E4 (E#4 = MIDI 65); final Bass whole note at beat 100 ('Thee') is physically liquid-paper whited-out on the master copy."
     },
     "nativity-troparion--s2": {
       "note_pitch_overrides": [
@@ -189,9 +204,13 @@
         {"part": "tenor", "at": "82", "midi": 62},
         {"part": "tenor", "at": "83", "midi": 64},
         {"part": "tenor", "at": "84", "midi": 62},
+        {"part": "alto", "at": "88", "midi": 65},
         {"part": "tenor", "at": "98", "midi": 62}
       ],
-      "evidence": "Visually verified same T. Heckman edition as nativity-troparion (p1 sys 4-5)."
+      "note_drop_beats": [
+        {"parts": ["bass"], "at": "100"}
+      ],
+      "evidence": "Visually verified same T. Heckman master copy as nativity-troparion (p1 sys 4-5, beat 88 E#4, beat 100 whited-out Bass whole note)."
     },
     "nativity-troparion--s3": {
       "note_pitch_overrides": [
@@ -200,9 +219,13 @@
         {"part": "tenor", "at": "82", "midi": 62},
         {"part": "tenor", "at": "83", "midi": 64},
         {"part": "tenor", "at": "84", "midi": 62},
+        {"part": "alto", "at": "88", "midi": 65},
         {"part": "tenor", "at": "98", "midi": 62}
       ],
-      "evidence": "Visually verified same T. Heckman edition as nativity-troparion (p1 sys 4-5)."
+      "note_drop_beats": [
+        {"parts": ["tenor", "bass"], "at": "100"}
+      ],
+      "evidence": "Visually verified same T. Heckman master copy as nativity-troparion (p1 sys 4-5, beat 88 E#4, beat 100 whited-out Tenor/Bass whole-note chord)."
     },
     "nativity-kontakion": {
       "note_len_overrides": [
@@ -228,12 +251,18 @@
     "extra-rejoice-o-virgin-rachmaninov": {
       "note_pitch_overrides": [
         {"part": "alto", "at": "114", "midi": 58},
-        {"part": "alto", "at": "116", "midi": 58}
+        {"part": "alto", "at": "116", "midi": 58},
+        {"part": "bass", "at": "98", "midi": 53},
+        {"part": "bass", "at": "99", "midi": 52},
+        {"part": "bass", "at": "100", "midi": 50},
+        {"part": "bass", "at": "101", "midi": 52},
+        {"part": "bass", "at": "102", "midi": 50},
+        {"part": "bass", "at": "103", "midi": 48}
       ],
-      "note_collapse_spans": [
-        {"part": "bass", "start": "98", "end": "103", "keep": "98", "len": "6"}
+      "note_add": [
+        {"part": "bass", "at": "98", "len": "6", "midi": 41, "merge": false}
       ],
-      "evidence": "Visually verified p2: sys 3 Bass ('SAV-IOR', beats 98..103) prints a single tied whole+half F2 (len=6) vs truth's six quarter F2s; bottom system Alto ('OF OUR', beats 114, 116) hangs directly under one ledger line = Bb3 vs truth C4."
+      "evidence": "Visually verified p2: sys 3 Bass ('SAV-IOR', beats 98..103) literally prints divisi Bass 1 moving quarter notes F3-E3-D3-E3-D3-C3 (53,52,50,52,50,48) above Bass 2 tied whole+half F2 (41, len=6), whereas truth re-struck F2 on every beat; bottom system Alto ('OF OUR', beats 114, 116) hangs directly under one ledger line = Bb3 vs truth C4."
     },
     "transfiguration-troparion--s2": {
       "note_pitch_overrides": [
@@ -261,10 +290,69 @@
       "evidence": "Visually verified p1: Tenor beats 34, 35 print A3; Soprano/Alto chord at beat 54 ('well') is physically whited-out/erased on this scan; PDF literally prints trans-fi-gured and moun-tain."
     },
     "trisagion-vitoshinsky": {
+      "note_len_overrides": [
+        {"part": "bass", "at": "0", "len": "2"}
+      ],
+      "note_add": [
+        {"part": "alto", "at": "74", "len": "4", "midi": 60, "merge": true},
+        {"part": "tenor", "at": "74", "len": "4", "midi": 56, "merge": true}
+      ],
       "lyric_syl_overrides": [
         {"old": ["spir", "it"], "new": ["spi", "rit"], "div": ["-", ""]}
       ],
-      "evidence": "Visually verified p1: PDF literally prints 'Spi - rit' vs truth 'Spir - it'."
+      "evidence": "Visually verified p1: bar 1 Bass (beat 0) omits the augmentation dot and prints a plain half note Ab2 (len=2); sys 2 bar 5 ('us.', beat 74) prints 3-part divisi whole notes in Treble (Ab4, Eb4, C4=60) and Bass (C4, Ab3=56, Ab2); PDF literally prints 'Spi - rit' vs truth 'Spir - it'."
+    },
+    "presentation-christ-apolytikion": {
+      "note_pitch_overrides": [
+        {"part": "ison", "at": "84", "midi": 50}
+      ],
+      "evidence": "Visually verified p1 bottom system bar 2 ('rec-', beat 84): printed Ison whole note sits directly on line 3 = D3 (MIDI 50) vs truth E3 (52)."
+    },
+    "extra-come-bless": {
+      "note_collapse_spans": [
+        {"part": "tenor", "start": "254", "end": "256", "keep": "254", "len": "4"}
+      ],
+      "evidence": "Visually verified p2 bottom system bar 2 ('Lord', beats 254..256): Tenor C4 half note is explicitly tied to C4 half note (len=4); truth omitted the tie."
+    },
+    "pascha-receive-long": {
+      "note_pitch_overrides": [
+        {"part": "tenor", "at": "7", "midi": 50}
+      ],
+      "evidence": "Visually verified p1 sys 1 bar 3 ('y', beat 7): printed E3 quarter note is crossed out with a thick black pen X and replaced by a hand-drawn D3 (MIDI 50) quarter note below it."
+    },
+    "triodion-meatfare": {
+      "note_add": [
+        {"part": "soprano", "at": "101.5", "len": "4", "midi": 69, "merge": false},
+        {"part": "alto", "at": "101.5", "len": "4", "midi": 62, "merge": false}
+      ],
+      "lyric_syl_overrides": [
+        {"old": ["seat"], "new": ["sea", "t"], "div": ["-", ""]},
+        {"old": ["fire"], "new": ["fi", "re"], "div": ["-", ""]},
+        {"old": ["thou"], "new": ["tho", "u"], "div": ["-", ""]},
+        {"old": ["stand"], "new": ["sta", "nd"], "div": ["-", ""]}
+      ],
+      "lyric_insert_after": [
+        {"after": ["eous", "judge"], "insert": ["Ju", "dge."], "div": ["-", ""]}
+      ],
+      "evidence": "Visually verified p1: PDF literally prints 'sea-t', 'fi-re', 'Tho-u', 'sta-nd', plus both printed endings '1. short Judge.' (A4+D4 whole notes under a hand-drawn X) and '2. long Ju-dge.'. Real OMR/OCR errors (beats 14, 35-41, 'sha-i', 'tgr') remain scored."
+    },
+    "orthros-apichima": {
+      "lyric_regex_replace": [
+        {"pattern": "Tone\\s+\\d+(?:\\s+(?:Irmologic|Stichiraric))?:", "repl": "Ison:"}
+      ],
+      "evidence": "Visually verified p1-p2: all 10 systems print 'Ison:' below the staff and 'Tone 1..8 [Irmologic/Stichiraric]' as section titles above the staff; real OCR errors ('on', 'son', 'zoo') remain scored."
+    },
+    "pascha-exapostilarion": {
+      "lyric_syl_overrides": [
+        {"old": ["de", "stroy"], "new": ["DES", "TROY"], "div": ["-", "-"]}
+      ],
+      "evidence": "Visually verified p1: PDF literally prints 'DES - TROY - ING' vs truth 'de-stroy-ing'."
+    },
+    "megalynarion-zakkak": {
+      "lyric_insert_after": [
+        {"after": ["mag", "ni", "fy"], "insert": ["(mag", "ni", "fy"], "div": ["-", "-", ""]}
+      ],
+      "evidence": "Visually verified p2 bottom system: center lyric band literally prints 'mag - ni - fy ____ (mag - ni - fy ____ you.)'. Missed 'kos' and note errors remain scored."
     }
   }
 }
