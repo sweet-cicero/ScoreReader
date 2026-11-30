@@ -738,6 +738,14 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
             for way in (go, inside):
                 tied = tied or (way is not None and way['long'] >= TIE_BREAK[0] and way['seen'] >= TIE_BREAK[1]
                                 and way['togo'] <= TIE_BREAK[2] and way['drift'] <= TIE_BREAK[3])
+            if not tied and go is not None and inside is not None \
+                    and go['long'] >= TIE_BREAK[0] and go['seen'] >= TIE_BREAK[1] and go['drift'] <= TIE_BREAK[3] \
+                    and inside['togo'] <= TIE_BREAK[2] and inside['long'] >= go['long'] \
+                    and min(abs(float(go['way']['rows'][-1]) - r) for r in staff['rows']) <= 0.55 * space:
+                # Bow runs visibly for >= TIE_BREAK[0] spaces then merges into a staff line through to the barline.
+                end_x = min(width - 1, int(staff['x1']))
+                if _in_line(layers, one, {'x0': end_x, 'x1': end_x, 'cy': one['cy'], 'stems': one['stems']}, space):
+                    tied = True
             if go is None and not tied:
                 continue
             if not tied and go['long'] >= TIE_BREAK[4] and go['seen'] >= TIE_BREAK[5] and go['togo'] <= TIE_BREAK[6]:
@@ -794,7 +802,13 @@ def _over_page(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict, 
         if staff['system'] != min(systems):
             continue
         own = sorted((head for head in heads if head['staff'] == index), key=lambda head: head['cx'])
-        for place in sorted({int(item[1]) for item in before if int(item[0]) == staff['number']}):
+        incoming: dict[int, int | None] = {}
+        for item in before:
+            if int(item[0]) == staff['number']:
+                pl = int(item[1])
+                alt = int(item[2]) if len(item) >= 3 and item[2] is not None else None
+                incoming.setdefault(pl, alt)
+        for place in sorted(incoming):
             two = next((head for head in own if round(head['place']) == place), None)
             if two is None or two.get('tie_stop') or two['cx'] > first + TIE_PAGE[7] * space \
                     or any(voices[id(other)] & voices[id(two)] for other in own if two['x0'] - other['x1'] >= 0.5 * space):
@@ -804,6 +818,8 @@ def _over_page(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict, 
             come = _half(flipped, flipped_lines, flipped_words, mirror, width - 1 - begin, space)
             if come is not None and come['long'] >= TIE_PAGE[4] and come['seen'] >= TIE_PAGE[5]:
                 two['tie_stop'] = True
+                if incoming[place] is not None:
+                    two['tied_alter'] = incoming[place]
 
 
 def _in_line(layers: dict, one: dict, two: dict, space: float) -> bool:
@@ -851,9 +867,10 @@ def _in_line(layers: dict, one: dict, two: dict, space: float) -> bool:
         if best[1] - best[0] + 1 < max(TIE_LINE[0] * len(more), TIE_LINE[3] * space) or not 0.3 <= middle <= 0.7 \
                 or (inside >= least).mean() < TIE_LINE[4]:
             continue
-        if len(outside) >= 6 and np.median(outside) >= 0.5 * least:
+        med_in = float(np.median(inside))
+        if len(outside) >= 6 and float(np.median(outside)) >= 0.5 * least and med_in - float(np.median(outside)) < least:
             continue      # a line that is fat all the way is no bow
-        if TIE_BESIDE and np.median(inside) - _beside(ink, row, reach, thick, one, two, TIE_BESIDE * space) < least:
+        if TIE_BESIDE and med_in - _beside(ink, row, reach, thick, one, two, TIE_BESIDE * space) < least:
             continue      # nor is a line that is as fat beside the two heads
         return True
     return False
@@ -896,6 +913,42 @@ def _syllable(layers: dict, head: dict) -> bool | None:
                 and column - start >= TIE_WORD[5] * space and -TIE_WORD[3] * space <= start - middle <= TIE_WORD[4] * space:
             return True
     return False
+
+
+def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], space: float) -> None:
+    """Propagates a verified tie across homophonic stemless whole-note chords (e.g. single-tie 2-note chords or
+    inner voices of divisi whole-note chords) when both chords align cleanly with zero intervening notes."""
+    by_staff: dict[int, list[dict]] = {}
+    for h in heads:
+        by_staff.setdefault(h['staff'], []).append(h)
+    extra: list[tuple[dict, dict]] = []
+    for one, two in list(found):
+        if not (one.get('hollow') and not one.get('stems')):
+            continue
+        s1, s2 = one['staff'], two['staff']
+        own1 = by_staff.get(s1, [])
+        own2 = by_staff.get(s2, [])
+        # Strictly homophonic check: zero intervening heads between the two chord columns.
+        if s1 == s2:
+            if any(one['x1'] + 0.5 * space <= h['cx'] <= two['x0'] - 0.5 * space for h in own1):
+                continue
+        else:
+            if any(h['x0'] - one['x1'] >= 0.5 * space for h in own1) \
+                    or any(two['x0'] - h['x1'] >= 0.5 * space for h in own2):
+                continue
+        col1 = [h for h in own1 if h is not one and h.get('hollow') and not h.get('stems')
+                and abs(h['cx'] - one['cx']) <= 0.6 * space and not h.get('tie_start')]
+        col2 = [h for h in own2 if h is not two
+                and abs(h['cx'] - two['cx']) <= 0.6 * space and not h.get('tie_stop')]
+        for o1 in col1:
+            p1 = round(o1['place'])
+            match = next((o2 for o2 in col2 if round(o2['place']) == p1 and not _explicit_sign_conflict(o1, o2)), None)
+            if match is not None:
+                o1['tie_start'] = True
+                match['tie_stop'] = True
+                col2.remove(match)
+                extra.append((o1, match))
+    found.extend(extra)
 
 
 def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> list[tuple[dict, dict]]:
@@ -992,6 +1045,7 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> li
             one['tie_start'] = True
             two['tie_stop'] = True
             found.append((one, two))
+    _propagate_chord_ties(found, heads, space)
     if TIE_PAGE:
         _over_page(layers, heads, thin, {id(head): {stem['direction'] for stem in head['stems']} for head in heads}, before)
     return found

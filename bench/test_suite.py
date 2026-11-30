@@ -1534,7 +1534,12 @@ def test_m6_adversarial_fixes() -> None:
                      for bar in res['parts'][0] for n in bar['notes'] if not n.get('rest')]
         pn_sigs = [(n['step'], n['alter'], n['tie_start'], n['tie_stop']) for n in res['part_notes']]
         n_sigs = [(n['step'], n['alter'], n['tie_start'], n['tie_stop']) for n in res['notes']]
-        assert part_sigs == [('G', 0, False, False), ('F', 1, False, False), ('F', 0, False, False)], (
+        expected_sigs = (
+            [('G', 0, False, False), ('F', 1, False, False), ('F', 0, False, False)]
+            if with_rest_bar
+            else [('G', 0, False, False), ('F', 1, True, False), ('F', 1, False, True)]
+        )
+        assert part_sigs == expected_sigs, (
             f'with_rest_bar={with_rest_bar}: unexpected part_sigs {part_sigs}')
         assert pn_sigs == part_sigs and n_sigs == part_sigs, (
             f'with_rest_bar={with_rest_bar}: desync parts={part_sigs} part_notes={pn_sigs} notes={n_sigs}')
@@ -1759,6 +1764,57 @@ def test_r6_offline_lexicon_and_nocross() -> None:
     assert [s['text'] for s in picked] == ['To', 'day'], f'expected _no_cross to win without lex, got {picked}'
 
 
+def test_r6_tie_lens_chord_and_cross_page_alter() -> None:
+    """Milestone R6.3A: _in_line tie lens with tapering ends, homophonic whole-chord tie propagation, and cross-page alter."""
+    from scorereader import music, ties
+
+    # 1. _in_line accepts a clear +4px tie lens with +1px tapering ends, and rejects a uniformly thick staff line.
+    sp = 20.0
+    ink = np.zeros((160, 420), dtype=np.uint8)
+    rows = [40.0 + k * sp for k in range(5)]
+    for r in rows:
+        ink[int(r) - 2:int(r) + 3, 20:400] = 1  # 5px staff lines
+    # Tie lens on line[4] (y=120) between x=110 and x=310: +1px tapering ends, +4px middle lens (x=155..265).
+    ink[123:124, 110:310] = 1
+    ink[123:127, 155:265] = 1
+    layers = {'ink': ink, 'staves': [{'rows': rows, 'thick': 5.0}]}
+    one = {'staff': 0, 'x0': 80, 'x1': 108, 'cy': 110.0, 'stems': []}
+    two = {'staff': 0, 'x0': 312, 'x1': 336, 'cy': 110.0, 'stems': [{'direction': 'down'}]}
+    assert ties._in_line(layers, one, two, sp) is True, 'expected _in_line to detect +4px tie lens with +1px tapering ends'
+    # Uniformly fat line (no bulge relative to outside/beside) must still be rejected.
+    ink_flat = ink.copy()
+    ink_flat[123:126, 20:400] = 1
+    assert ties._in_line({'ink': ink_flat, 'staves': [{'rows': rows, 'thick': 5.0}]}, one, two, sp) is False
+
+    # 2. Homophonic whole-note chord tie propagation (with and without intervening head).
+    h1a = {'staff': 0, 'cx': 100.0, 'x0': 86, 'x1': 114, 'place': -3.0, 'hollow': True, 'stems': [], 'tie_start': True}
+    h1b = {'staff': 0, 'cx': 102.0, 'x0': 88, 'x1': 116, 'place': -1.0, 'hollow': True, 'stems': []}
+    h2a = {'staff': 0, 'cx': 320.0, 'x0': 308, 'x1': 332, 'place': -3.0, 'hollow': False, 'stems': [{'direction': 'down'}], 'tie_stop': True}
+    h2b = {'staff': 0, 'cx': 321.0, 'x0': 309, 'x1': 333, 'place': -1.0, 'hollow': False, 'stems': [{'direction': 'up'}]}
+    found = [(h1a, h2a)]
+    ties._propagate_chord_ties(found, [h1a, h1b, h2a, h2b], sp)
+    assert len(found) == 2 and h1b.get('tie_start') and h2b.get('tie_stop'), 'chord tie did not propagate to partner whole note'
+
+    # Intervening note blocks propagation.
+    h1b2 = {'staff': 0, 'cx': 102.0, 'x0': 88, 'x1': 116, 'place': -1.0, 'hollow': True, 'stems': []}
+    h2b2 = {'staff': 0, 'cx': 321.0, 'x0': 309, 'x1': 333, 'place': -1.0, 'hollow': False, 'stems': [{'direction': 'up'}]}
+    mid = {'staff': 0, 'cx': 210.0, 'x0': 200, 'x1': 220, 'place': 0.0, 'hollow': False, 'stems': [{'direction': 'up'}]}
+    found2 = [(h1a, h2a)]
+    ties._propagate_chord_ties(found2, [h1a, h1b2, mid, h2a, h2b2], sp)
+    assert len(found2) == 1 and not h1b2.get('tie_start'), 'intervening note failed to block chord-tie propagation'
+
+    # 3. build_staff carries tied_alter from cross-page/cross-system tie_stop unless an explicit accidental overrides it.
+    staff = {'rows': rows, 'space': sp, 'x0': 20, 'x1': 400}
+    ev_tied = {'x': 100.0, 'place': -3, 'voice': 1, 'length': Fraction(2),
+               'head': {'tie_stop': True, 'tied_alter': 1, 'sign': None}}
+    ev_explicit = {'x': 100.0, 'place': -3, 'voice': 1, 'length': Fraction(2),
+                   'head': {'tie_stop': True, 'tied_alter': 1, 'sign': 0}}
+    b1 = music.build_staff(staff, [], [], 'G', 0, sp, [[[ev_tied]]])
+    b2 = music.build_staff(staff, [], [], 'G', 0, sp, [[[ev_explicit]]])
+    assert b1[0][0]['alter'] == 1 and b1[0][0]['midi'] == 66, f'expected tied F#4 (66), got {b1[0][0]}'
+    assert b2[0][0]['alter'] == 0 and b2[0][0]['midi'] == 65, f'expected explicit natural F4 (65), got {b2[0][0]}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -1791,6 +1847,7 @@ TESTS = [
     test_m6_adversarial_fixes,
     test_m6_ocr_multiverse_carryover,
     test_r6_offline_lexicon_and_nocross,
+    test_r6_tie_lens_chord_and_cross_page_alter,
 ]
 
 

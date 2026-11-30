@@ -947,6 +947,18 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             note_stub = [{'head': ev['head']} for bar in plans[index] for col in bar for ev in col if ev.get('head')]
             staff_rests = [r for r in staff_rests if r.get('kind') != 'block' or not _between_stems(r, note_stub, space)]
         plan_with_rests, leftover_rests = _insert_shared_rests(staff, plans[index], bars[index], staff_rests, space, bar_beats)
+        if parts[staff['number']] and plan_with_rests and plan_with_rests[0]:
+            prev_tied_alters = {
+                int(round(n['place'])): int(n['alter'])
+                for n in parts[staff['number']][-1].get('notes', [])
+                if not n.get('rest') and n.get('tie_start') and n.get('place') is not None
+            }
+            if prev_tied_alters:
+                for ev in plan_with_rests[0][0]:
+                    if not ev.get('rest') and ev.get('head') and ev['head'].get('tie_stop') and ev['head'].get('sign') is None:
+                        pl = int(round(ev['head']['place']))
+                        if pl in prev_tied_alters:
+                            ev['head']['tied_alter'] = prev_tied_alters[pl]
         built = build_staff(staff, [], bars[index], clefs[index], keys[index], space, plan_with_rests)
         if width == 1 and built:
             marks = [[] for _ in built]
@@ -1031,6 +1043,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 if note.get('rest'):
                     continue
                 head = note.pop('head')
+                head['resolved_alter'] = int(note['alter'])
                 part_notes.append(note)
                 stems = head['stems']
                 stem = next((s for s in stems if (s['direction'] == 'up') == (note['voice'] == 1)),
@@ -1070,7 +1083,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': key, 'clefs': clefs, 'layers': layers,
             'meter': effective_meter, 'opening_meter': opening_meter,
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
-            'ties_out': [[staves[head['staff']]['number'], int(round(head['place']))] for head in heads if head.get('tie_out')],
+            'ties_out': [
+                ([staves[head['staff']]['number'], int(round(head['place'])), int(head['resolved_alter'])]
+                 if 'resolved_alter' in head else [staves[head['staff']]['number'], int(round(head['place']))])
+                for head in heads if head.get('tie_out')
+            ],
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
             'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'slurs': slurs, 'repeats': page_repeats, 'words': words, 'triplets': triplets,
             'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])

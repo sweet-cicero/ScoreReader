@@ -861,6 +861,9 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     elif tie_stop and tie_key in tied_alters and pitch_key not in alters:
                         # Carry the accidental of a note tied across the barline without changing later untied notes.
                         alter = tied_alters[tie_key]
+                    elif tie_stop and event['head'].get('tied_alter') is not None and pitch_key not in alters:
+                        # Carry the accidental of a note tied across a system break or page turn.
+                        alter = int(event['head']['tied_alter'])
                     else:
                         alter = alters.get(pitch_key, alters.get(name, 0))
                     if tie_stop and tie_key in active_ties:
