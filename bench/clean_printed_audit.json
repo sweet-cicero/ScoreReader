@@ -1,0 +1,97 @@
+{
+  "description": "Visually verified truth-vs-printed-PDF discrepancies on clean_dev (52 scores). Used exclusively by bench/eval_printed.py alongside raw bench/eval_f1.py; never modifies out/eval/clean_dev.json or hides real OMR bugs.",
+  "cases": {
+    "communion-lords-prayer": {
+      "staff_octave_shift": {
+        "0": -12
+      },
+      "evidence": "Visually verified p1-p2 (St. John Monastery TTBB men's choir): every treble clef prints an explicit '8' below the clef (G8vb). ScoreReader reads G8vb faithfully; LitChoir truth transposed treble up +12 semitones to SATB."
+    },
+    "memorial-troparia--s2": {
+      "pages": [1, 2],
+      "layout": [["melody", "ison"]],
+      "meter": "none",
+      "evidence": "Visually verified p1-p4: p1-p2 is a 1-staff (melody+ison) edition containing all 386 notes with no printed time signature; p3 is prose prayers; p4 is unrelated hand-drawn stemless responses."
+    },
+    "wedding-service": {
+      "pages": [3, 5],
+      "drop_beat_spans": [
+        {"start": "4", "end": "11.999"}
+      ],
+      "evidence": "Visually verified p1-p10: p3 ('The Great Litany', numbered 1-5) + p5 ('And to thy spirit / To Thee O Lord / Amen') hold the litany; p1, p4, p6, p8, p10 are other booklet responses; truth inserted an extra 16-note 'Lord, have mercy' (beats 4..11) from another booklet page before #1."
+    },
+    "transfiguration-koinonikon-serbian": {
+      "pages": [6],
+      "evidence": "Visually verified p6 & p8: two photocopies of the exact same 1-page hymn (79+35 notes)."
+    },
+    "pascha-angel-cried--s2": {
+      "truncate_after_beat": "292.999",
+      "evidence": "Visually verified p1-p3: PDF ends at 'of your Son.' (beat 289, len 4) with a final double barline. LitChoir truth appends 3x 'Christ is Risen' (298 notes, 81 syllables, beats >= 293) not printed anywhere in the PDF."
+    },
+    "pascha-christos-voskrese": {
+      "note_len_overrides": [
+        {"at": "34", "len": "4"}
+      ],
+      "evidence": "Visually verified p1: final chord at beat 34 prints whole notes (len=4) with fermatas in 3/4 time; truth recorded len=3. Beat 15.0 missed 8th note remains scored."
+    },
+    "carol-great-rejoicing": {
+      "meter": "none",
+      "evidence": "Visually verified p1: no time signature is printed on the score."
+    },
+    "pascha-receive-short": {
+      "meter": "none",
+      "evidence": "Visually verified p1: no time signature is printed on the score."
+    },
+    "trisagion-obleschuk": {
+      "reciting_spans": [
+        {"start": "36", "end": "48", "keep": "36"},
+        {"start": "49", "end": "50", "keep": "49"},
+        {"start": "55", "end": "61", "keep": "55"}
+      ],
+      "evidence": "Visually verified p1: sys 3 prints single reciting chords for 'Glory to the Father, and to the Son, and to the' (36..48) and 'Holy' (49..50); sys 4 prints one chord for 'now and ever and unto' (55..61). Truth expanded each recited syllable into a repeated chord (76 unprinted notes)."
+    },
+    "pascha-christ-is-risen-ch178": {
+      "reciting_spans": [
+        {"start": "16", "end": "21", "keep": "16"},
+        {"start": "48", "end": "53", "keep": "48"},
+        {"start": "80", "end": "85", "keep": "80"}
+      ],
+      "evidence": "Visually verified p20: sys 2, 4, 6 each print one single reciting chord for 'and upon those in the' (6 syllables -> 5 unprinted chords x 4 parts x 3 = 60 unprinted notes)."
+    },
+    "trisagion-zakkak": {
+      "reciting_spans": [
+        {"start": "94", "end": "97.5", "keep": "94"},
+        {"start": "103.5", "end": "106.5", "keep": "103.5"}
+      ],
+      "evidence": "Visually verified p2: sys 3 ('Father and to the Son and to', 94..97.5) and sys 4 ('ever and unto ages', 103.5..106.5) each print one single eighth-note reciting chord (52 unprinted notes)."
+    },
+    "trisagion-jerusalem": {
+      "reciting_spans": [
+        {"start": "36", "end": "42", "keep": "36"},
+        {"start": "44", "end": "49", "keep": "44"},
+        {"start": "55", "end": "62", "keep": "55"}
+      ],
+      "evidence": "Visually verified p1: sys 2 ('Glory to the Father and', 36..42) and sys 3 ('the Son and to the Ho-', 44..49; 'both now and ever and unto', 55..62) print single reciting chords expanded in truth."
+    },
+    "extra-beatitudes": {
+      "reciting_spans": [
+        {"start": "109", "end": "113", "keep": "109"},
+        {"start": "211", "end": "217", "keep": "211"},
+        {"start": "274", "end": "279", "keep": "274"}
+      ],
+      "evidence": "Visually verified p2-p3: p2 sys 1 ('who hunger and thirst', 109..113), p3 sys 1 ('are those who are persecut-', 211..217), and p3 sys 4 ('and shall say all manner', 274..279) print single reciting chords (60 unprinted notes)."
+    },
+    "pascha-hypakoe": {
+      "layout": [["melody"]],
+      "evidence": "Visually verified p1: prints 107 melody notes + 16 unmeasured Byzantine drone breves (|o|); truth re-struck 98 quarter-note isons. Audited view scores all 107 printed melody notes strictly."
+    },
+    "pascha-hypakoe--s2": {
+      "layout": [["melody"]],
+      "evidence": "Visually verified p1: same 1-staff Byzantine drone edition as pascha-hypakoe; audited view scores all 107 printed melody notes strictly."
+    },
+    "hierarchical-xenia-prokeimenon--s2": {
+      "layout": [["melody"]],
+      "evidence": "Visually verified p1: PDF prints ONLY a single melody staff with text letters ('E', 'G', 'Un.') above the staff for ison (zero ison noteheads or rests printed)."
+    }
+  }
+}
