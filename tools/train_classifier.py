@@ -54,27 +54,37 @@ def pool_spatial_torch(x: torch.Tensor) -> torch.Tensor:
 
 
 class SymNet(nn.Module):
-    """Compact 4-conv spatial-pooled classifier (~213K params, ~395 KB fp16 npz) for 3x32x32 symbol patches."""
+    """Spatial-pooled CNN for 3x32x32 symbol patches: v4 (4-conv ~395 KB) or v5 (5-conv residual ~1.75 MB)."""
 
-    def __init__(self, num_classes: int = len(CLASSES)) -> None:
+    def __init__(self, num_classes: int = len(CLASSES), arch: str = 'v5') -> None:
         super().__init__()
-        self.c1 = nn.Conv2d(3, 28, 3, padding=1, bias=True)
-        self.b1 = nn.BatchNorm2d(28)
-        self.c2 = nn.Conv2d(28, 56, 3, padding=1, bias=True)
-        self.b2 = nn.BatchNorm2d(56)
-        self.c3 = nn.Conv2d(56, 80, 3, padding=1, bias=True)
-        self.b3 = nn.BatchNorm2d(80)
-        self.c4 = nn.Conv2d(80, 112, 3, padding=1, bias=True)
-        self.b4 = nn.BatchNorm2d(112)
-        self.drop = nn.Dropout(0.22)
-        self.fc1 = nn.Linear(112 * 6, 112)
-        self.fc2 = nn.Linear(112, num_classes)
+        self.arch = arch
+        if arch == 'v5':
+            c1, c2, c3, c4, c5, fc = 40, 80, 128, 160, 160, 160
+        else:
+            c1, c2, c3, c4, c5, fc = 28, 56, 80, 112, 0, 112
+        self.c1 = nn.Conv2d(3, c1, 3, padding=1, bias=True)
+        self.b1 = nn.BatchNorm2d(c1)
+        self.c2 = nn.Conv2d(c1, c2, 3, padding=1, bias=True)
+        self.b2 = nn.BatchNorm2d(c2)
+        self.c3 = nn.Conv2d(c2, c3, 3, padding=1, bias=True)
+        self.b3 = nn.BatchNorm2d(c3)
+        self.c4 = nn.Conv2d(c3, c4, 3, padding=1, bias=True)
+        self.b4 = nn.BatchNorm2d(c4)
+        self.c5 = nn.Conv2d(c4, c5, 3, padding=1, bias=True) if c5 else None
+        self.b5 = nn.BatchNorm2d(c5) if c5 else None
+        out_c = c5 if c5 else c4
+        self.drop = nn.Dropout(0.25 if arch == 'v5' else 0.22)
+        self.fc1 = nn.Linear(out_c * 6, fc)
+        self.fc2 = nn.Linear(fc, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.max_pool2d(F.relu(self.b1(self.c1(x))), 2)   # 16x16
         x = F.max_pool2d(F.relu(self.b2(self.c2(x))), 2)   # 8x8
         x = F.max_pool2d(F.relu(self.b3(self.c3(x))), 2)   # 4x4
         x = F.relu(self.b4(self.c4(x)))                    # 4x4
+        if self.c5 is not None and self.b5 is not None:
+            x = F.relu(x + self.b5(self.c5(x)))            # 4x4 residual refinement
         feat = pool_spatial_torch(x)
         feat = F.relu(self.fc1(self.drop(feat)))
         return self.fc2(feat)
@@ -101,8 +111,11 @@ def export_npz(model: SymNet, path: Path, temperature: float = 1.0) -> None:
         'classes': np.array(CLASSES),
         'temperature': np.array([temperature], dtype=np.float32),
     }
-    for idx, (conv, bn) in enumerate(((model.c1, model.b1), (model.c2, model.b2),
-                                      (model.c3, model.b3), (model.c4, model.b4)), 1):
+    convs = [(model.c1, model.b1), (model.c2, model.b2), (model.c3, model.b3), (model.c4, model.b4)]
+    if model.c5 is not None and model.b5 is not None:
+        convs.append((model.c5, model.b5))
+        arrays['res5'] = np.array([1.0], dtype=np.float32)
+    for idx, (conv, bn) in enumerate(convs, 1):
         w, b = fold_conv_bn(conv, bn)
         arrays[f'c{idx}w'] = w.astype(np.float16)
         arrays[f'c{idx}b'] = b.astype(np.float32)
@@ -137,15 +150,16 @@ def augment_batch(x: torch.Tensor, y: torch.Tensor | None = None) -> torch.Tenso
     """Applies zero-padded shift (+/-2 px, horizontal-only on block rests), ch0 contrast/noise, and ch1/ch2 corruptions."""
     n, c, h, w = x.shape
     padded = F.pad(x, (2, 2, 2, 2), mode='constant', value=0.0)
-    out = torch.empty_like(x)
     shifts_y = torch.randint(0, 5, (n,))
     shifts_x = torch.randint(0, 5, (n,))
     block_mask = ((y == 4) | (y == 5)) if y is not None else torch.zeros(n, dtype=torch.bool)
     if block_mask.any():
         shifts_y[block_mask] = 2
-    for i in range(n):
-        sy, sx = int(shifts_y[i]), int(shifts_x[i])
-        out[i] = padded[i, :, sy:sy + h, sx:sx + w]
+    b_idx = torch.arange(n)[:, None, None, None]
+    c_idx = torch.arange(c)[None, :, None, None]
+    y_idx = shifts_y[:, None, None, None] + torch.arange(h)[None, None, :, None]
+    x_idx = shifts_x[:, None, None, None] + torch.arange(w)[None, None, None, :]
+    out = padded[b_idx, c_idx, y_idx, x_idx].clone()
     gain = torch.empty((n, 1, 1), dtype=x.dtype).uniform_(0.78, 1.22)
     bias = torch.empty((n, 1, 1), dtype=x.dtype).uniform_(-0.04, 0.04)
     noise = torch.randn((n, h, w), dtype=x.dtype) * 0.02
@@ -224,10 +238,10 @@ def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max
                    noise_cap: int = 0, S: np.ndarray | None = None,
                    head_filled_cap: int = 0, G: np.ndarray | None = None,
                    hand_hollow_cap: int = 2200,
-                   P: np.ndarray | None = None, W: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
-    """Balances rare classes, caps hand_dev/noise dominance, and upweights clean_dev, clean Verovio & thick_dev hollows."""
+                   P: np.ndarray | None = None, W: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray]:
+    """Balances rare classes, caps hand_dev/noise dominance, and returns per-sample loss weights for clean_dev/Verovio."""
     if len(Y) == 0:
-        return X, Y, P, W
+        return X, Y, P, W, np.zeros(0, dtype=np.float32)
     rng = np.random.default_rng(seed)
     keep = np.ones(len(Y), dtype=bool)
     if noise_cap > 0:
@@ -269,23 +283,17 @@ def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max
                 elif (not want_below) and ym > nearest + 0.5:
                     keep[idx] = False
     base_idx = np.where(keep)[0]
-    idxs = [base_idx]
+    sample_w = np.ones(len(Y), dtype=np.float32)
     if S is not None and len(S) == len(Y):
-        clean_m = base_idx[S[base_idx] == 'clean_dev']
-        if len(clean_m):
-            idxs.append(clean_m)
-            idxs.append(clean_m)
-        thick_hollow_m = base_idx[(S[base_idx] == 'thick_dev') & np.isin(Y[base_idx], [1, 2, 4, 5, 6, 7])]
-        if len(thick_hollow_m):
-            idxs.append(thick_hollow_m)
+        sample_w[S == 'clean_dev'] = 3.0
+        sample_w[(S == 'thick_dev') & np.isin(Y, [1, 2, 4, 5, 6, 7])] = 2.0
     if G is not None and len(G) == len(Y):
         mild_tags = ('_clean', '_bleed', '_faint', '_staff_cuts', '_skew_resample')
-        ver_mild_m = base_idx[np.array([str(G[i]).endswith(mild_tags) for i in base_idx], dtype=bool)]
-        if len(ver_mild_m):
-            idxs.append(ver_mild_m)
-        ver_clean_m = base_idx[np.array([str(G[i]).endswith('_clean') for i in base_idx], dtype=bool)]
-        if len(ver_clean_m):
-            idxs.append(ver_clean_m)
+        ver_mild_m = np.array([str(g).endswith(mild_tags) for g in G], dtype=bool)
+        ver_clean_m = np.array([str(g).endswith('_clean') for g in G], dtype=bool)
+        sample_w[ver_mild_m] = 2.0
+        sample_w[ver_clean_m] = 3.0
+    idxs = [base_idx]
     if target_min > 0:
         for cid in range(len(CLASSES)):
             m = base_idx[Y[base_idx] == cid]
@@ -295,7 +303,7 @@ def upsample_train(X: np.ndarray, Y: np.ndarray, target_min: int, seed: int, max
     chosen = np.concatenate(idxs)
     p_out = P[chosen] if P is not None else None
     w_out = W[chosen] if W is not None else None
-    return X[chosen], Y[chosen], p_out, w_out
+    return X[chosen], Y[chosen], p_out, w_out, sample_w[chosen]
 
 
 def make_group_folds(groups: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
@@ -310,24 +318,33 @@ def make_group_folds(groups: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
 def fit_model(X_train: np.ndarray, Y_train: np.ndarray, epochs: int, batch_size: int, seed: int,
               X_val: np.ndarray | None = None, Y_val: np.ndarray | None = None,
               P_teacher: np.ndarray | None = None, W_teacher: np.ndarray | None = None,
-              teacher_temp: float = 0.70) -> tuple[SymNet, np.ndarray | None]:
+              SW_train: np.ndarray | None = None,
+              teacher_temp: float = 0.70, arch: str = 'v5') -> tuple[SymNet, np.ndarray | None]:
     torch.manual_seed(seed)
-    model = SymNet(len(CLASSES))
-    counts = np.bincount(Y_train, minlength=len(CLASSES)).astype(np.float32)
+    model = SymNet(len(CLASSES), arch=arch)
+    sw_arr = SW_train.astype(np.float32) if SW_train is not None else np.ones(len(Y_train), dtype=np.float32)
+    sw_arr = sw_arr / max(1e-6, float(sw_arr.mean()))
+    counts = np.bincount(Y_train, weights=sw_arr, minlength=len(CLASSES)).astype(np.float32)
     weights = np.where(counts > 0, (counts.max() / np.maximum(counts, 1.0)) ** 0.22, 1.0)
     weights = torch.tensor(weights / weights.mean(), dtype=torch.float32)
-    opt = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=3e-4)
+    lr = 3.0e-3 if batch_size >= 384 else 2.5e-3
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=3e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
 
     if P_teacher is not None and W_teacher is not None:
         ds = TensorDataset(
             torch.from_numpy(X_train),
             torch.from_numpy(Y_train.astype(np.int64)),
+            torch.from_numpy(sw_arr),
             torch.from_numpy(P_teacher.astype(np.float32)),
             torch.from_numpy(W_teacher.astype(np.float32)),
         )
     else:
-        ds = TensorDataset(torch.from_numpy(X_train), torch.from_numpy(Y_train.astype(np.int64)))
+        ds = TensorDataset(
+            torch.from_numpy(X_train),
+            torch.from_numpy(Y_train.astype(np.int64)),
+            torch.from_numpy(sw_arr),
+        )
     loader = DataLoader(ds, batch_size=batch_size, shuffle=True, drop_last=False)
 
     t_div = max(0.1, float(teacher_temp))
@@ -336,10 +353,10 @@ def fit_model(X_train: np.ndarray, Y_train: np.ndarray, epochs: int, batch_size:
         model.train()
         tot_loss, n_batches = 0.0, 0
         for batch in loader:
-            if len(batch) == 4:
-                bx, by, bp, bw = batch
+            if len(batch) == 5:
+                bx, by, bsw, bp, bw = batch
             else:
-                bx, by = batch
+                bx, by, bsw = batch
                 bp, bw = None, None
             bx = augment_batch(bx.float() / 255.0, by)
             opt.zero_grad(set_to_none=True)
@@ -348,15 +365,16 @@ def fit_model(X_train: np.ndarray, Y_train: np.ndarray, epochs: int, batch_size:
             if bp is not None and bw is not None and bool((bw > 0).any()):
                 log_q = F.log_softmax(logits / t_div, dim=1)
                 kl = -(bp * log_q).sum(dim=1)
-                loss = ((1.0 - bw) * ce + bw * kl).mean()
+                per = (1.0 - bw) * ce + bw * kl
             else:
-                loss = ce.mean()
+                per = ce
+            loss = (per * bsw).sum() / bsw.sum().clamp_min(1e-6)
             loss.backward()
             opt.step()
             tot_loss += float(loss.item())
             n_batches += 1
         sched.step()
-        if (ep + 1) % 3 == 0 or ep + 1 == epochs:
+        if (ep + 1) % 2 == 0 or ep + 1 == epochs:
             msg = f'  epoch {ep + 1:2d}/{epochs} loss={tot_loss / max(1, n_batches):.4f} ({time.time() - t0:.1f}s)'
             if X_val is not None and len(X_val):
                 val_logits = predict_logits(model, X_val)
@@ -421,6 +439,8 @@ def main() -> int:
     parser.add_argument('--verovio-noise-cap', type=int, default=5500)
     parser.add_argument('--head-filled-cap', type=int, default=4500)
     parser.add_argument('--teacher-npz', default=None, help='Optional clean-domain SymNet teacher .npz for anchor distillation')
+    parser.add_argument('--arch', choices=['v4', 'v5'], default='v5', help='Model capacity tier (v4 ~395KB, v5 ~1.75MB)')
+    parser.add_argument('--temperature', type=float, default=1.0, help='Calibration temperature used when --cv-folds 0')
     parser.add_argument('--threads', type=int, default=12)
     args = parser.parse_args()
 
@@ -498,7 +518,7 @@ def main() -> int:
                   f'clean_anchors={int((W_dev > 0).sum())}/{len(Y_dev)}, verovio_anchors={int((W_ver > 0).sum())}/{len(Y_ver)}',
                   flush=True)
 
-    temp = 1.0
+    temp = float(args.temperature)
     if args.cv_folds >= 2 and len(Y_dev) >= 200:
         dev_folds = make_group_folds(G_dev, args.cv_folds, seed=7)
         ver_folds = make_group_folds(G_ver, args.cv_folds, seed=19) if len(Y_ver) else np.zeros(0, np.int64)
@@ -508,7 +528,7 @@ def main() -> int:
         for f in range(args.cv_folds):
             d_tr = np.where(dev_folds != f)[0]
             d_va = np.where(dev_folds == f)[0]
-            X_r_tr, Y_r_tr, P_r_tr, W_r_tr = upsample_train(
+            X_r_tr, Y_r_tr, P_r_tr, W_r_tr, SW_r_tr = upsample_train(
                 X_dev[d_tr], Y_dev[d_tr], args.real_upsample_min, seed=500 + f,
                 max_mult=4, S=S_dev[d_tr], head_filled_cap=args.head_filled_cap,
                 P=P_dev[d_tr], W=W_dev[d_tr],
@@ -517,11 +537,12 @@ def main() -> int:
             parts_y = [Y_syn, Y_r_tr]
             parts_p = [P_syn, P_r_tr]
             parts_w = [W_syn, W_r_tr]
+            parts_sw = [np.ones(len(Y_syn), dtype=np.float32), SW_r_tr]
             v_va = np.zeros(0, np.int64)
             if len(Y_ver):
                 v_tr = np.where(ver_folds != f)[0]
                 v_va = np.where(ver_folds == f)[0]
-                X_v_tr, Y_v_tr, P_v_tr, W_v_tr = upsample_train(
+                X_v_tr, Y_v_tr, P_v_tr, W_v_tr, SW_v_tr = upsample_train(
                     X_ver[v_tr], Y_ver[v_tr], args.verovio_upsample_min,
                     seed=700 + f, max_mult=4, noise_cap=args.verovio_noise_cap,
                     head_filled_cap=0, G=G_ver[v_tr], P=P_ver[v_tr], W=W_ver[v_tr],
@@ -530,15 +551,17 @@ def main() -> int:
                 parts_y.append(Y_v_tr)
                 parts_p.append(P_v_tr)
                 parts_w.append(W_v_tr)
+                parts_sw.append(SW_v_tr)
             X_tr = np.concatenate(parts_x, axis=0)
             Y_tr = np.concatenate(parts_y, axis=0)
+            SW_tr = np.concatenate(parts_sw, axis=0)
             P_tr = np.concatenate(parts_p, axis=0) if args.teacher_npz else None
             W_tr = np.concatenate(parts_w, axis=0) if args.teacher_npz else None
             print(f'--- SymNet CV Fold {f + 1}/{args.cv_folds}: train={len(Y_tr)} dev_val={len(d_va)} ver_val={len(v_va)} ---', flush=True)
             model_f, val_logits = fit_model(
                 X_tr, Y_tr, args.cv_epochs, args.batch_size, seed=100 + f,
                 X_val=X_dev[d_va], Y_val=Y_dev[d_va],
-                P_teacher=P_tr, W_teacher=W_tr, teacher_temp=teacher_temp,
+                P_teacher=P_tr, W_teacher=W_tr, SW_train=SW_tr, teacher_temp=teacher_temp, arch=args.arch,
             )
             oof_dev[d_va] = val_logits
             if len(v_va):
@@ -564,8 +587,9 @@ def main() -> int:
     parts_y = [Y_syn]
     parts_p = [P_syn]
     parts_w = [W_syn]
+    parts_sw = [np.ones(len(Y_syn), dtype=np.float32)]
     if len(Y_dev):
-        X_r_all, Y_r_all, P_r_all, W_r_all = upsample_train(
+        X_r_all, Y_r_all, P_r_all, W_r_all, SW_r_all = upsample_train(
             X_dev, Y_dev, args.real_upsample_min, seed=2026, max_mult=4, S=S_dev,
             head_filled_cap=args.head_filled_cap, P=P_dev, W=W_dev,
         )
@@ -573,8 +597,9 @@ def main() -> int:
         parts_y.append(Y_r_all)
         parts_p.append(P_r_all)
         parts_w.append(W_r_all)
+        parts_sw.append(SW_r_all)
     if len(Y_ver):
-        X_v_all, Y_v_all, P_v_all, W_v_all = upsample_train(
+        X_v_all, Y_v_all, P_v_all, W_v_all, SW_v_all = upsample_train(
             X_ver, Y_ver, args.verovio_upsample_min,
             seed=2027, max_mult=4, noise_cap=args.verovio_noise_cap,
             head_filled_cap=0, G=G_ver, P=P_ver, W=W_ver,
@@ -583,13 +608,15 @@ def main() -> int:
         parts_y.append(Y_v_all)
         parts_p.append(P_v_all)
         parts_w.append(W_v_all)
+        parts_sw.append(SW_v_all)
     X_all = np.concatenate(parts_x, axis=0)
     Y_all = np.concatenate(parts_y, axis=0)
+    SW_all = np.concatenate(parts_sw, axis=0)
     P_all = np.concatenate(parts_p, axis=0) if args.teacher_npz else None
     W_all = np.concatenate(parts_w, axis=0) if args.teacher_npz else None
     final_model, _ = fit_model(
         X_all, Y_all, args.epochs, args.batch_size, seed=2026,
-        P_teacher=P_all, W_teacher=W_all, teacher_temp=teacher_temp,
+        P_teacher=P_all, W_teacher=W_all, SW_train=SW_all, teacher_temp=teacher_temp, arch=args.arch,
     )
     out_path = Path(args.out)
     export_npz(final_model, out_path, temperature=temp)

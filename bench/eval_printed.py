@@ -67,12 +67,90 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
             t['rests'][part] = [r for r in rests if eval_f1.frac(r['at']) <= cutoff]
 
     if 'note_len_overrides' in rule:
-        ov = {eval_f1.frac(item['at']): str(item['len']) for item in rule['note_len_overrides']}
-        for part, notes in t.get('parts', {}).items():
-            for n in notes:
+        for item in rule['note_len_overrides']:
+            target_at = eval_f1.frac(item['at'])
+            target_parts = item.get('parts') or ([item['part']] if 'part' in item else None)
+            for part, notes in t.get('parts', {}).items():
+                if target_parts is not None and part not in target_parts:
+                    continue
+                for n in notes:
+                    if eval_f1.frac(n['at']) == target_at:
+                        n['len'] = str(item['len'])
+
+    if 'note_pitch_overrides' in rule:
+        for item in rule['note_pitch_overrides']:
+            target_at = eval_f1.frac(item['at'])
+            part = item['part']
+            new_midi = item['midi'] if isinstance(item['midi'], list) else [int(item['midi'])]
+            for n in t.get('parts', {}).get(part, []):
+                if eval_f1.frac(n['at']) == target_at:
+                    n['midi'] = [int(m) for m in new_midi]
+
+    if 'note_drop_beats' in rule:
+        for item in rule['note_drop_beats']:
+            target_at = eval_f1.frac(item['at'])
+            target_parts = item.get('parts') or ([item['part']] if 'part' in item else list(t.get('parts', {})))
+            for part in target_parts:
+                if part in t.get('parts', {}):
+                    t['parts'][part] = [n for n in t['parts'][part] if eval_f1.frac(n['at']) != target_at]
+
+    if 'note_collapse_spans' in rule:
+        for item in rule['note_collapse_spans']:
+            part = item['part']
+            s0, s1 = eval_f1.frac(item['start']), eval_f1.frac(item['end'])
+            keep_at = eval_f1.frac(item['keep'])
+            new_len = str(item['len'])
+            kept = []
+            for n in t.get('parts', {}).get(part, []):
                 at = eval_f1.frac(n['at'])
-                if at in ov:
-                    n['len'] = ov[at]
+                if s0 <= at <= s1:
+                    if at == keep_at:
+                        n['len'] = new_len
+                        kept.append(n)
+                else:
+                    kept.append(n)
+            if part in t.get('parts', {}):
+                t['parts'][part] = kept
+
+    if 'rest_drop_spans' in rule:
+        for item in rule['rest_drop_spans']:
+            s0, s1 = eval_f1.frac(item['start']), eval_f1.frac(item['end'])
+            target_parts = item.get('parts') or ([item['part']] if 'part' in item else list(t.get('rests', {})))
+            for part in target_parts:
+                if part in t.get('rests', {}):
+                    t['rests'][part] = [r for r in t['rests'][part] if not (s0 <= eval_f1.frac(r['at']) <= s1)]
+
+    if 'rest_replace_spans' in rule:
+        for item in rule['rest_replace_spans']:
+            s0, s1 = eval_f1.frac(item['start']), eval_f1.frac(item['end'])
+            target_parts = item.get('parts') or ([item['part']] if 'part' in item else list(t.get('rests', {})))
+            repl = [{'at': r['at'], 'len': r['len']} for r in item.get('rests', [])]
+            for part in target_parts:
+                if part in t.get('rests', {}):
+                    kept_r = [r for r in t['rests'][part] if not (s0 <= eval_f1.frac(r['at']) <= s1)]
+                    kept_r.extend(copy.deepcopy(repl))
+                    kept_r.sort(key=lambda r: eval_f1.frac(r['at']))
+                    t['rests'][part] = kept_r
+
+    if 'lyric_syl_overrides' in rule:
+        for item in rule['lyric_syl_overrides']:
+            old_seq = [str(x).lower() for x in item['old']]
+            new_seq = list(item['new'])
+            new_divs = list(item.get('div', []))
+            k = len(old_seq)
+            for part, notes in t.get('parts', {}).items():
+                syl_notes = [n for n in sorted(notes, key=lambda x: eval_f1.frac(x['at'])) if n.get('syl')]
+                i = 0
+                while i + k <= len(syl_notes):
+                    cur = [_nfkd_norm_syl(str(syl_notes[i + j]['syl'])) for j in range(k)]
+                    if cur == old_seq:
+                        for j in range(k):
+                            syl_notes[i + j]['syl'] = new_seq[j] if j < len(new_seq) else ''
+                            if j < len(new_divs):
+                                syl_notes[i + j]['div'] = new_divs[j]
+                        i += k
+                    else:
+                        i += 1
 
     if 'reciting_spans' in rule:
         spans = [(eval_f1.frac(s['start']), eval_f1.frac(s['end']), eval_f1.frac(s['keep']))

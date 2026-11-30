@@ -1943,6 +1943,66 @@ def test_r6_barline_ocr_cue_and_polyphonic_lyrics() -> None:
     assert [s['text'] for s in syl_apos] == ['to', "I'm"], f'unexpected apostrophe clean: {syl_apos}'
 
 
+def test_r6_pedal_rests_noise_gate_and_chunk_ocr() -> None:
+    """Milestone R6.5B: SymNet block-rest noise gate, polyphonic pedal-point rests, and trigram/sparse-row OCR."""
+    from scorereader import classify, lyrics, music, ocr, reader
+
+    # 1. SymNet noise class index resolves cleanly to 'noise' (18), never 'fermata' (17).
+    assert classify.CLASSES.index('noise') == 18 and classify.CLASSES[17] == 'fermata'
+
+    # 2. _insert_shared_rests inserts shifted single-voice rests cleanly alongside a sustained pedal whole note.
+    sp = 20.0
+    staff = {'rows': [100.0 + k * sp for k in range(5)], 'space': sp, 'x0': 40.0, 'x1': 800.0}
+    # Bar 0: Bass whole note at x=120 + Tenor half rest at x=120 (overlapping bass) + Tenor quarters at x=220, 290.
+    # Bar 1: Bass whole note at x=420 + Tenor quarter at x=420 + Tenor quarter rest at x=500 + Tenor quarters at x=580, 660.
+    plan = [
+        [
+            [{'x': 120.0, 'place': -4, 'voice': 2, 'head': {}, 'length': Fraction(4), 'stem_x': None}],
+            [{'x': 220.0, 'place': 2, 'voice': 1, 'head': {}, 'length': Fraction(1), 'stem_x': 228.0}],
+            [{'x': 290.0, 'place': 2, 'voice': 1, 'head': {}, 'length': Fraction(1), 'stem_x': 298.0}],
+        ],
+        [
+            [{'x': 420.0, 'place': -4, 'voice': 2, 'head': {}, 'length': Fraction(4), 'stem_x': None},
+             {'x': 420.0, 'place': 2, 'voice': 1, 'head': {}, 'length': Fraction(1), 'stem_x': 428.0}],
+            [{'x': 580.0, 'place': 2, 'voice': 1, 'head': {}, 'length': Fraction(1), 'stem_x': 588.0}],
+            [{'x': 660.0, 'place': 2, 'voice': 1, 'head': {}, 'length': Fraction(1), 'stem_x': 668.0}],
+        ],
+    ]
+    rests_in = [
+        {'staff': 0, 'x': 120.0, 'x0': 108.0, 'x1': 132.0, 'middle': -2.2, 'kind': 'block',
+         'length': Fraction(2), 'hangs': False, 'sits': True},
+        {'staff': 0, 'x': 500.0, 'x0': 492.0, 'x1': 508.0, 'middle': -2.5, 'kind': 'quarter',
+         'length': Fraction(1)},
+    ]
+    updated, leftover = reader._insert_shared_rests(staff, plan, [360.0], rests_in, sp, bar_beats=Fraction(4))
+    assert leftover == [], f'expected pedal single-voice rests inserted into plan, got leftover={leftover}'
+    built = music.build_staff(staff, [], [360.0], 'F', 0, sp, updated)
+    b0_v1 = [(ev['onset'], ev['length'], bool(ev.get('rest'))) for ev in built[0] if ev['voice'] == 1]
+    b1_v1 = [(ev['onset'], ev['length'], bool(ev.get('rest'))) for ev in built[1] if ev['voice'] == 1]
+    assert b0_v1 == [(Fraction(0), Fraction(2), True), (Fraction(2), Fraction(1), False), (Fraction(3), Fraction(1), False)], b0_v1
+    assert b1_v1 == [(Fraction(0), Fraction(1), False), (Fraction(1), Fraction(1), True),
+                     (Fraction(2), Fraction(1), False), (Fraction(3), Fraction(1), False)], b1_v1
+
+    # 3. _mend_trigram fixes 1-letter OCR substitutions backed by both neighbor bigrams, and few=True allows 4-letter 'A-MEN'/'LET US'.
+    lex = lyrics.default_words()
+    known = ocr._known(lex)
+    trigram_row = [
+        {'text': 'for', 'x0': 40.0, 'x1': 70.0, 'join': False, 'sure': 90.0},
+        {'text': 'sur', 'x0': 80.0, 'x1': 110.0, 'join': False, 'sure': 75.0},
+        {'text': 'sake', 'x0': 120.0, 'x1': 160.0, 'join': False, 'sure': 90.0},
+        {'text': 'God', 'x0': 180.0, 'x1': 220.0, 'join': False, 'sure': 90.0},
+        {'text': 'wad', 'x0': 230.0, 'x1': 270.0, 'join': False, 'sure': 75.0},
+        {'text': 'born', 'x0': 280.0, 'x1': 320.0, 'join': False, 'sure': 90.0},
+    ]
+    fixed = ocr._mend_trigram(trigram_row, known)
+    assert [s['text'] for s in fixed] == ['for', 'our', 'sake', 'God', 'was', 'born'], fixed
+    grey = np.full((120, 400), 255, dtype=np.uint8)
+    few_band = {'top': 40.0, 'bottom': 70.0, 'x0': 20.0, 'x1': 380.0, 'few': True}
+    few_row, few_fit, _ = ocr._text_row([('LET', 40.0, 90.0, 90.0), ('us', 260.0, 295.0, 82.0)],
+                                        grey, few_band, known, mend=True, alone=True)
+    assert [s['text'] for s in few_row] == ['LET', 'us'] and few_fit > 0, (few_row, few_fit)
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -1978,6 +2038,7 @@ TESTS = [
     test_r6_tie_lens_chord_and_cross_page_alter,
     test_r6_barline_cell_crease_and_chord_fixes,
     test_r6_barline_ocr_cue_and_polyphonic_lyrics,
+    test_r6_pedal_rests_noise_gate_and_chunk_ocr,
 ]
 
 

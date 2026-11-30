@@ -302,12 +302,43 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
         for rest in m_rests:
             overlaps_note = any(rest['x0'] - 0.55 * space <= ev['x'] <= rest['x1'] + 0.55 * space for ev in bar_events)
             kind = rest.get('kind', 'quarter')
+            middle = float(rest.get('middle', 0.0))
+            shifted = (kind in ('quarter', 'eighth', '16th') and abs(middle) >= 0.75) or (
+                kind == 'block' and abs(middle) >= 1.15)
             # Route hanging whole-bar rests of a silent voice (1-voice solo bar, or standing alongside/after notes)
             # to voice_rests(), while keeping leading whole rests before a 2-voice entry when barlines were missed.
             silent_voice_whole = (
                 kind == 'block' and rest.get('hangs') and not rest.get('sits') and bool(bar_events)
                 and (len(active_voices) == 1 or rest['x'] >= first_note_x)
             )
+            if overlaps_note and not silent_voice_whole and shifted and len(active_voices) == 2 and cols:
+                # A shifted single-voice rest aligned directly above/below the OTHER voice's sustained note
+                # (e.g. a tenor half rest above a bass pedal whole note at beat 0) belongs in that column so
+                # build_staff() starts both voices at the same beat and advances the resting voice's subsequent notes.
+                rv = 1 if middle < 0 else 2
+                other = 3 - rv
+                overlaps_own = any(
+                    ev['voice'] == rv and rest['x0'] - 0.55 * space <= ev['x'] <= rest['x1'] + 0.55 * space
+                    for ev in bar_events
+                )
+                if not overlaps_own:
+                    ov_cols = [
+                        col for col in bar_map[m_idx]
+                        if any(not ev.get('rest') and ev['voice'] == other
+                               and rest['x0'] - 0.55 * space <= ev['x'] <= rest['x1'] + 0.55 * space for ev in col)
+                        and all(ev['voice'] == other for ev in col)
+                    ]
+                    if ov_cols:
+                        ov_col = min(ov_cols, key=lambda c: abs(c[0]['x'] - float(rest['x'])))
+                        r_len = _rest_length(rest, False, bar_beats)
+                        other_len = min(ev['length'] for ev in ov_col if not ev.get('rest'))
+                        free_here = _voice_free_before(bar_map[m_idx], float(ov_col[0]['x']))
+                        if other_len >= r_len and free_here[rv] <= free_here[other]:
+                            ov_col.append({
+                                'x': float(ov_col[0]['x']), 'place': 0, 'voice': rv, 'head': {},
+                                'length': r_len, 'stem_x': None, 'rest': True,
+                            })
+                            continue
             if overlaps_note or silent_voice_whole:
                 leftover.append(rest)
                 continue
@@ -401,14 +432,14 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
                 ])
                 continue
 
-            # Two-voice bar after the first note: route to voice_rests() when the other voice spans across
-            # this rest or enters next without rv (so build_staff() does not push the other voice forward).
+            # Two-voice bar after the first note: route to voice_rests() only when inserting rv's rest could push
+            # the other voice forward (either the other voice enters next, or rv's rest exceeds the other voice's span).
             free = _voice_free_before(bar_map[m_idx], float(rest['x']))
             other = 3 - rv
             next_note_cols = [col for col in sorted(bar_map[m_idx], key=lambda c: c[0]['x'])
                               if col[0]['x'] > float(rest['x']) and any(not ev.get('rest') for ev in col)]
             next_other_only = bool(next_note_cols) and {ev['voice'] for ev in next_note_cols[0] if not ev.get('rest')} == {other}
-            if free[other] > free[rv] or (next_other_only and free[other] <= free[rv]):
+            if next_other_only or (free[other] > free[rv] and free[rv] + length > free[other]):
                 leftover.append(rest)
             else:
                 bar_map[m_idx].append([
@@ -786,12 +817,15 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 has_beam_mark = any(m.get('beam') for m in marks)
                 beam_sides = {m.get('right') for m in marks if m.get('beam')}
                 crossed_unwitnessed = len(beam_sides) == 2 and unwitnessed and float(sp[0]) > float(sp[1])
-                if cur_t == 0 and not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04:
+                if cur_t == 0 and not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04 and (
+                    marks or not head.get('dots') or (float(sp[1]) >= 0.995 and float(sp[0]) <= 0.003)
+                ):
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
                 elif cur_t == 1 and (
                     ((stem.get('beam_only') or unwitnessed) and float(sp[0]) >= 0.93 and float(sp[1]) <= 0.05)
                     or (stem.get('beam_only') and crossed_unwitnessed)
+                    or (not has_beam_mark and len(head['stems']) == 1 and float(sp[0]) >= 0.985 and float(sp[1]) <= 0.01)
                 ) and not head.get('triplet'):
                     # Only hard-downgrade weak or unwitnessed beam marks before grammar; preserve real flags and witnessed beams.
                     head.setdefault('tails', {})[direction] = 0

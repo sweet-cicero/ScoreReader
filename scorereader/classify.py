@@ -18,6 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from . import setting
 
@@ -140,23 +141,16 @@ def extract_patch(grey: np.ndarray, bare: np.ndarray, staff_rows: list[float], s
     return np.stack([p0, p1, p2], axis=0).astype(np.float32)
 
 
-def _conv3x3_relu(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
-    """Fast im2col + BLAS 3x3 same-padded convolution followed by ReLU."""
+def _conv3x3_relu(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, relu: bool = True) -> np.ndarray:
+    """Fast sliding-window im2col + BLAS 3x3 same-padded convolution with optional ReLU."""
     n, c, h, w = x.shape
     padded = np.pad(x, ((0, 0), (0, 0), (1, 1), (1, 1)))
-    # Build (N, C, 9, H, W) view using explicit slice stacking (fast and contiguous for BLAS matmul).
-    cols = np.empty((n, c * 9, h * w), dtype=np.float32)
-    idx = 0
-    for ch in range(c):
-        for dy in range(3):
-            for dx in range(3):
-                cols[:, idx, :] = padded[:, ch, dy:dy + h, dx:dx + w].reshape(n, h * w)
-                idx += 1
-    w_mat = weight.reshape(weight.shape[0], -1)   # (O, C*9)
-    # Batched GEMM via tensordot/matmul: (O, K) @ (N, K, P) -> (N, O, P)
-    out = np.matmul(w_mat[None, :, :], cols) + bias[None, :, None]
-    np.maximum(out, 0.0, out=out)
-    return out.reshape(n, weight.shape[0], h, w)
+    win = sliding_window_view(padded, (3, 3), axis=(2, 3))           # (N, C, H, W, 3, 3)
+    cols = win.transpose(0, 2, 3, 1, 4, 5).reshape(n * h * w, c * 9)
+    out = cols @ weight.reshape(weight.shape[0], -1).T + bias
+    if relu:
+        np.maximum(out, 0.0, out=out)
+    return out.reshape(n, h, w, weight.shape[0]).transpose(0, 3, 1, 2)
 
 
 def _maxpool2x2(x: np.ndarray) -> np.ndarray:
@@ -185,7 +179,7 @@ def _pool_features(x: np.ndarray, expected_dim: int) -> np.ndarray:
 
 
 def predict_patches(patches: np.ndarray, weights: dict) -> np.ndarray:
-    """Runs SymNet forward pass on (N, 3, 32, 32) float32 patches, returning calibrated probabilities (N, 19)."""
+    """Runs SymNet (4-conv v4 or 5-conv residual v5) forward pass on (N, 3, 32, 32) patches."""
     if len(patches) == 0:
         return np.zeros((0, len(CLASSES)), dtype=np.float32)
     x = patches.astype(np.float32, copy=False)
@@ -193,6 +187,12 @@ def predict_patches(patches: np.ndarray, weights: dict) -> np.ndarray:
     x = _maxpool2x2(_conv3x3_relu(x, weights['c2w'], weights['c2b']))   # 8x8
     x = _maxpool2x2(_conv3x3_relu(x, weights['c3w'], weights['c3b']))   # 4x4
     x = _conv3x3_relu(x, weights['c4w'], weights['c4b'])                # 4x4
+    if 'c5w' in weights:
+        if 'res5' in weights and int(weights['c5w'].shape[0]) == x.shape[1]:
+            h = _conv3x3_relu(x, weights['c5w'], weights['c5b'], relu=False)
+            x = np.maximum(x + h, 0.0)
+        else:
+            x = _conv3x3_relu(x, weights['c5w'], weights['c5b'])
     feat = _pool_features(x, int(weights['fc1w'].shape[0]))
     feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
     logits = feat @ weights['fc2w'] + weights['fc2b']
@@ -222,13 +222,23 @@ def classify_points(layers: dict, points: list[tuple[int, float, float]],
 
 
 def _predict_small(x: np.ndarray, weights: dict) -> np.ndarray:
-    """Runs 3-conv SmallConvNet (StemNet or TimeNet) forward pass in pure NumPy."""
+    """Runs SmallConvNet (3-conv v4 or 4/5-conv v5 StemNet/TimeNet/AccNet) forward pass in pure NumPy."""
     if len(x) == 0:
         return np.zeros((0, len(weights['classes'])), dtype=np.float32)
     x = x.astype(np.float32, copy=False)
     x = _maxpool2x2(_conv3x3_relu(x, weights['c1w'], weights['c1b']))
     x = _maxpool2x2(_conv3x3_relu(x, weights['c2w'], weights['c2b']))
-    x = _conv3x3_relu(x, weights['c3w'], weights['c3b'])
+    if 'c4w' in weights:
+        x = _maxpool2x2(_conv3x3_relu(x, weights['c3w'], weights['c3b']))
+        x = _conv3x3_relu(x, weights['c4w'], weights['c4b'])
+        if 'c5w' in weights:
+            if 'res5' in weights and int(weights['c5w'].shape[0]) == x.shape[1]:
+                h = _conv3x3_relu(x, weights['c5w'], weights['c5b'], relu=False)
+                x = np.maximum(x + h, 0.0)
+            else:
+                x = _conv3x3_relu(x, weights['c5w'], weights['c5b'])
+    else:
+        x = _conv3x3_relu(x, weights['c3w'], weights['c3b'])
     feat = _pool_features(x, int(weights['fc1w'].shape[0]))
     feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
     logits = feat @ weights['fc2w'] + weights['fc2b']

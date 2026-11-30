@@ -367,7 +367,8 @@ def _block_length(box: np.ndarray, y: int, high: int, rows: list[float], hangs: 
     return Fraction(4) if abs(y - rows[1]) < abs(y + high - rows[2]) else Fraction(2)
 
 
-def block_rests(layers: dict, ends: list[float], measure: bool = False) -> list[dict]:
+def block_rests(layers: dict, ends: list[float], measure: bool = False,
+                weights: dict | None = None) -> list[dict]:
     """The printed whole and half rests of a page, as quarter_rests() gives the quarter rests, with 'kind' 'block'.
     With measure, every piece of the size of a block with its measures ('fill', 'square', 'middle'), and 'rest'
     whether it passes."""
@@ -438,10 +439,25 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False) -> list[
             length = _block_length(box, y, high, rows, hangs, sits, bwide)
             found = {'staff': index, 'x': (bx0 + bx1) / 2, 'x0': bx0, 'x1': bx1, 'top': y, 'bottom': y + high,
                      'middle': middle, 'kind': 'block', 'length': length,
-                     'hangs': hangs, 'sits': sits}
+                     'hangs': hangs, 'sits': sits, 'slim': bool(slim_block and not in_staff_block)}
             if measure:
                 found.update(fill=fill, square=square, wide=bwide / space, high=high / space, rest=rest)
             out.append(found)
+    if not measure and out:
+        sym_w = _symnet_weights(weights)
+        if sym_w is not None:
+            from . import classify
+            pts = [(r['staff'], float(r['x']), float((r['top'] + r['bottom']) / 2.0)) for r in out]
+            probs_all = classify.classify_points(layers, pts, sym_w)
+            drop = set()
+            noise_idx = classify.CLASSES.index('noise')
+            for i, (r, pr) in enumerate(zip(out, probs_all)):
+                p_block = float(pr[4] + pr[5])
+                p_noise = float(pr[noise_idx])
+                if (r.get('slim') and p_noise >= 0.90 and p_block < 0.05) or (p_noise >= 0.95 and p_block < 0.03):
+                    drop.add(i)
+            if drop:
+                out = [r for i, r in enumerate(out) if i not in drop]
     return out
 
 
@@ -740,15 +756,13 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             'has_swing': False, 'slim_swing': False,
         })
 
-    if not cands:
-        return []
-    pts = [(c['staff'], float(c['x']), float(c['cy'])) for c in cands]
-    probs_all = classify.classify_points(layers, pts, sym_w)
-
-    # Pre-score geometry-compatible candidates so cross-staff system alignment can corroborate mid-confidence rests.
-    sys_counts = {i: sum(1 for st in staves if st['system'] == staves[i]['system']) for i in range(len(staves))}
     scored: list[tuple[dict, int, float, np.ndarray]] = []
-    for cand, probs in zip(cands, probs_all):
+    sys_counts = {i: sum(1 for st in staves if st['system'] == staves[i]['system']) for i in range(len(staves))}
+    if cands:
+        pts = [(c['staff'], float(c['x']), float(c['cy'])) for c in cands]
+        probs_all = classify.classify_points(layers, pts, sym_w)
+
+    for cand, probs in (zip(cands, probs_all) if cands else ()):
         cls_idx = int(np.argmax(probs))
         prob = float(probs[cls_idx])
         if cand['is_block']:
@@ -867,4 +881,80 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             if cand['hangs'] != cand['sits']:
                 entry['length'] = cand['block_length']
         found.append(entry)
+
+    # System-mate quarter-rest rescue probe: catches barline-touching or out-of-staff quarter rests
+    # directly aligned with a verified quarter rest on another staff of the same system.
+    all_quarter_anchors = [r for r in (existing + found) if r.get('kind') == 'quarter']
+    if all_quarter_anchors:
+        probe_meta: list[tuple[int, float, float, float, int, int, int, int]] = []
+        probe_pts: list[tuple[int, float, float]] = []
+        bh, bw = bare.shape
+        for si, staff in enumerate(staves):
+            if sys_counts[si] < 2:
+                continue
+            sys_id = staff['system']
+            rows = staff['rows']
+            mate_xs = sorted({
+                float(r['x']) for r in all_quarter_anchors
+                if r['staff'] != si and staves[r['staff']]['system'] == sys_id
+                and ends[si] + 0.3 * space < float(r['x']) < staff['x1'] - 0.3 * space
+            })
+            if not mate_xs:
+                continue
+            cur_rests = [r for r in (existing + found) if r['staff'] == si]
+            sh = heads_by_staff[si]
+            y_cands = (
+                float(rows[2]),
+                float(rows[4] + 1.15 * space),
+                float(rows[0] - 1.15 * space),
+            )
+            for mx in mate_xs:
+                if any(abs(float(r['x']) - mx) <= 0.85 * space for r in cur_rests):
+                    continue
+                for dx in (0.0, -0.35 * space, 0.35 * space):
+                    px = mx + dx
+                    if not (ends[si] + 0.25 * space < px < staff['x1'] - 0.25 * space):
+                        continue
+                    for py in y_cands:
+                        # Do not collide vertically with a detected notehead at the same x-column.
+                        if any(abs(float(h['cx']) - px) <= 0.65 * space and abs(float(h['cy']) - py) <= 1.20 * space
+                               for h in sh):
+                            continue
+                        wx0 = max(0, int(round(px - 0.55 * space)))
+                        wx1 = min(bw, int(round(px + 0.55 * space)) + 1)
+                        wy0 = max(0, int(round(py - 1.40 * space)))
+                        wy1 = min(bh, int(round(py + 1.40 * space)) + 1)
+                        if wx1 <= wx0 or wy1 <= wy0:
+                            continue
+                        win = bare[wy0:wy1, wx0:wx1]
+                        ink_px = int(win.sum())
+                        if ink_px < int(0.32 * space * space):
+                            continue
+                        ys_ink, xs_ink = np.nonzero(win)
+                        span_h = int(ys_ink.max() - ys_ink.min() + 1)
+                        if span_h < int(1.15 * space):
+                            continue
+                        bx0, bx1 = wx0 + int(xs_ink.min()), wx0 + int(xs_ink.max()) + 1
+                        by0, by1 = wy0 + int(ys_ink.min()), wy0 + int(ys_ink.max()) + 1
+                        probe_pts.append((si, px, py))
+                        probe_meta.append((si, mx, px, py, bx0, bx1, by0, by1))
+        if probe_pts:
+            p_probs = classify.classify_points(layers, probe_pts, sym_w)
+            best_by_slot: dict[tuple[int, float], tuple[float, tuple]] = {}
+            for meta, pr in zip(probe_meta, p_probs):
+                p_q = float(pr[6])
+                p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
+                if p_q >= 0.90 and p_head < 0.05 and int(np.argmax(pr)) == 6:
+                    slot = (meta[0], meta[1])
+                    if slot not in best_by_slot or p_q > best_by_slot[slot][0]:
+                        best_by_slot[slot] = (p_q, meta)
+            for (si, _), (p_q, (_, _, px, py, bx0, bx1, by0, by1)) in sorted(best_by_slot.items()):
+                if any(r['staff'] == si and abs(float(r['x']) - px) <= 0.75 * space for r in found):
+                    continue
+                rows = staves[si]['rows']
+                found.append({
+                    'staff': si, 'x': (bx0 + bx1) / 2.0, 'x0': bx0, 'x1': bx1,
+                    'top': by0, 'bottom': by1, 'middle': ((by0 + by1) / 2.0 - rows[2]) / space,
+                    'kind': 'quarter', 'length': Fraction(1), 'neural': True, 'prob': p_q,
+                })
     return found

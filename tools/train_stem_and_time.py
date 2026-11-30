@@ -106,26 +106,32 @@ def extract_stem_patch(grey: np.ndarray, bare: np.ndarray, staff_rows: list[floa
 
 
 class SmallConvNet(nn.Module):
-    """Compact 3-conv spatial-pooled classifier for StemNet, TimeNet, and AccNet."""
+    """Spatial-pooled 3-conv or 4-conv classifier for StemNet, TimeNet, and AccNet."""
 
-    def __init__(self, in_ch: int, num_classes: int, channels: tuple[int, int, int] = (20, 40, 64),
+    def __init__(self, in_ch: int, num_classes: int, channels: tuple[int, ...] = (20, 40, 64),
                  fc_dim: int = 64) -> None:
         super().__init__()
-        c1, c2, c3 = channels
-        self.c1 = nn.Conv2d(in_ch, c1, 3, padding=1, bias=True)
-        self.b1 = nn.BatchNorm2d(c1)
-        self.c2 = nn.Conv2d(c1, c2, 3, padding=1, bias=True)
-        self.b2 = nn.BatchNorm2d(c2)
-        self.c3 = nn.Conv2d(c2, c3, 3, padding=1, bias=True)
-        self.b3 = nn.BatchNorm2d(c3)
-        self.drop = nn.Dropout(0.20)
-        self.fc1 = nn.Linear(c3 * 6, fc_dim)
+        self.c1 = nn.Conv2d(in_ch, channels[0], 3, padding=1, bias=True)
+        self.b1 = nn.BatchNorm2d(channels[0])
+        self.c2 = nn.Conv2d(channels[0], channels[1], 3, padding=1, bias=True)
+        self.b2 = nn.BatchNorm2d(channels[1])
+        self.c3 = nn.Conv2d(channels[1], channels[2], 3, padding=1, bias=True)
+        self.b3 = nn.BatchNorm2d(channels[2])
+        self.c4 = nn.Conv2d(channels[2], channels[3], 3, padding=1, bias=True) if len(channels) >= 4 else None
+        self.b4 = nn.BatchNorm2d(channels[3]) if len(channels) >= 4 else None
+        out_c = channels[3] if len(channels) >= 4 else channels[2]
+        self.drop = nn.Dropout(0.22 if len(channels) >= 4 else 0.20)
+        self.fc1 = nn.Linear(out_c * 6, fc_dim)
         self.fc2 = nn.Linear(fc_dim, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.max_pool2d(F.relu(self.b1(self.c1(x))), 2)
         x = F.max_pool2d(F.relu(self.b2(self.c2(x))), 2)
-        x = F.relu(self.b3(self.c3(x)))
+        if self.c4 is not None and self.b4 is not None:
+            x = F.max_pool2d(F.relu(self.b3(self.c3(x))), 2)
+            x = F.relu(self.b4(self.c4(x)))
+        else:
+            x = F.relu(self.b3(self.c3(x)))
         feat = pool_spatial_torch(x)
         feat = F.relu(self.fc1(self.drop(feat)))
         return self.fc2(feat)
@@ -137,7 +143,10 @@ def export_small_npz(model: SmallConvNet, path: Path, classes: list[str], temper
         'classes': np.array(classes),
         'temperature': np.array([temperature], dtype=np.float32),
     }
-    for idx, (conv, bn) in enumerate(((model.c1, model.b1), (model.c2, model.b2), (model.c3, model.b3)), 1):
+    convs = [(model.c1, model.b1), (model.c2, model.b2), (model.c3, model.b3)]
+    if model.c4 is not None and model.b4 is not None:
+        convs.append((model.c4, model.b4))
+    for idx, (conv, bn) in enumerate(convs, 1):
         w, b = fold_conv_bn(conv, bn)
         arrays[f'c{idx}w'] = w.astype(np.float16)
         arrays[f'c{idx}b'] = b.astype(np.float32)
@@ -1035,11 +1044,17 @@ def main() -> int:
     parser.add_argument('--verovio-stem', default=None, help='5-font Verovio stem crops .npz')
     parser.add_argument('--verovio-sym', default=None, help='5-font Verovio 19-class crops .npz (for AccNet)')
     parser.add_argument('--cv-folds', type=int, default=5)
+    parser.add_argument('--arch', choices=['v4', 'v5'], default='v5', help='Model capacity tier (v4 tiny, v5 laptop-CPU)')
+    parser.add_argument('--stem-temp', type=float, default=1.0, help='StemNet calibration temperature used when --cv-folds 0')
     parser.add_argument('--threads', type=int, default=6)
     args = parser.parse_args()
 
     if len(args.manifest) != len(args.results):
         sys.exit(f'REFUSED: --manifest count ({len(args.manifest)}) != --results count ({len(args.results)}).')
+
+    time_ch, time_fc = ((32, 64, 112), 96) if args.arch == 'v5' else ((20, 40, 64), 64)
+    stem_ch, stem_fc = ((32, 64, 112, 160), 128) if args.arch == 'v5' else ((20, 40, 64), 64)
+    acc_ch, acc_fc = ((28, 56, 96, 128), 96) if args.arch == 'v5' else ((16, 32, 56), 56)
 
     torch.set_num_threads(args.threads)
     rng = np.random.default_rng(123)
@@ -1107,7 +1122,8 @@ def main() -> int:
                         px.append(vx_u)
                         py.append(vy_u)
                 m_f, _ = train_small(np.concatenate(px), np.concatenate(py), 1, len(TIME_CLASSES),
-                                     epochs=12, seed=200 + f)
+                                     epochs=14 if args.arch == 'v5' else 12, seed=200 + f,
+                                     channels=time_ch, fc_dim=time_fc)
                 if len(d_va):
                     oof_dev[d_va] = predict_small_logits(m_f, X_t_dev[d_va])
                 if len(v_va):
@@ -1128,7 +1144,8 @@ def main() -> int:
             px.append(vx_u)
             py.append(vy_u)
         t_model, val_t_logits = train_small(np.concatenate(px), np.concatenate(py), 1, len(TIME_CLASSES),
-                                            epochs=16, seed=77, X_val=X_t_val, Y_val=Y_t_val)
+                                            epochs=18 if args.arch == 'v5' else 16, seed=77,
+                                            X_val=X_t_val, Y_val=Y_t_val, channels=time_ch, fc_dim=time_fc)
         assert val_t_logits is not None
         print(f'=== TimeNet Synthetic Val Accuracy: {(val_t_logits.argmax(1) == Y_t_val).mean():.4%} ===', flush=True)
         time_out = Path(args.time_out)
@@ -1165,7 +1182,7 @@ def main() -> int:
         X_s_syn, Y_s_syn = np.stack(sx), np.array(sy, np.int64)
         print(f'Synthesized {len(Y_s_syn)} stem patches in {time.time() - t0:.1f}s', flush=True)
 
-        s_temp = 1.0
+        s_temp = float(args.stem_temp)
         if args.cv_folds >= 2 and len(Y_s_dev) >= 200:
             dev_folds = make_group_folds(G_s_dev, args.cv_folds, seed=7)
             ver_folds = make_group_folds(G_s_ver, args.cv_folds, seed=31) if len(Y_s_ver) else np.zeros(0, np.int64)
@@ -1184,8 +1201,9 @@ def main() -> int:
                     py.append(Y_s_ver[v_tr])
                 X_tr, Y_tr = np.concatenate(px), np.concatenate(py)
                 print(f'--- StemNet CV Fold {f + 1}/{args.cv_folds}: train={len(Y_tr)} dev_val={len(d_va)} ver_val={len(v_va)} ---', flush=True)
-                m_f, vl = train_small(X_tr, Y_tr, 3, 3, epochs=14, seed=300 + f,
-                                      X_val=X_s_dev[d_va], Y_val=Y_s_dev[d_va], weight_pow=0.18)
+                m_f, vl = train_small(X_tr, Y_tr, 3, 3, epochs=16 if args.arch == 'v5' else 14, seed=300 + f,
+                                      X_val=X_s_dev[d_va], Y_val=Y_s_dev[d_va], weight_pow=0.18,
+                                      channels=stem_ch, fc_dim=stem_fc)
                 oof_dev[d_va] = vl
                 if len(v_va):
                     oof_ver[v_va] = predict_small_logits(m_f, X_s_ver[v_va])
@@ -1202,7 +1220,9 @@ def main() -> int:
         if len(Y_s_ver):
             px.append(X_s_ver)
             py.append(Y_s_ver)
-        s_model, _ = train_small(np.concatenate(px), np.concatenate(py), 3, 3, epochs=16, seed=88, weight_pow=0.18)
+        s_model, _ = train_small(np.concatenate(px), np.concatenate(py), 3, 3,
+                                 epochs=20 if args.arch == 'v5' else 16, seed=88, weight_pow=0.18,
+                                 channels=stem_ch, fc_dim=stem_fc)
         stem_out = Path(args.stem_out)
         export_small_npz(s_model, stem_out, ['tail_0', 'tail_1', 'tail_2'], temperature=s_temp)
         verify_small_parity(s_model, stem_out, s_temp, X_s_dev if len(X_s_dev) >= 128 else X_s_syn, 'StemNet v3')
@@ -1263,9 +1283,6 @@ def main() -> int:
                 vd['G'].astype(str), vd['F'].astype(str), neg_cap=4500, seed=43)
             print(f'Verovio 5-font AccNet total: {len(Y_a_ver)} crops {dict(Counter(Y_a_ver.tolist()))}', flush=True)
 
-        # Compact channels (16, 32, 56), fc_dim=56 -> ~75 KB compressed npz (<= 100 KB).
-        acc_ch = (16, 32, 56)
-        acc_fc = 56
         a_temp = 1.0
         if args.cv_folds >= 2 and len(Y_a_dev) >= 200:
             dev_folds = make_group_folds(G_a_dev, args.cv_folds, seed=7)
@@ -1321,9 +1338,9 @@ def main() -> int:
                                  weight_pow=0.20, channels=acc_ch, fc_dim=acc_fc)
         acc_out = Path(args.acc_out)
         size_kb = export_small_npz(a_model, acc_out, list(ACC_CLASSES), temperature=a_temp)
-        if size_kb > 100.0:
-            raise RuntimeError(f'AccNet exceeded 100 KB budget: {size_kb:.1f} KB')
-        verify_small_parity(a_model, acc_out, a_temp, X_a_dev if len(X_a_dev) >= 128 else X_a_syn, 'AccNet v1')
+        if args.arch == 'v4' and size_kb > 100.0:
+            raise RuntimeError(f'AccNet v4 exceeded 100 KB budget: {size_kb:.1f} KB')
+        verify_small_parity(a_model, acc_out, a_temp, X_a_dev if len(X_a_dev) >= 128 else X_a_syn, f'AccNet {args.arch}')
 
     return 0
 

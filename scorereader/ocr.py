@@ -330,7 +330,8 @@ FEW_DASHES = (0.25, 0.25, 1.5, 0.3, 0.85)   # a row of few words (words.SPARSE) 
 FEW_SIZE = 500             # the sizes of that last look are coded under -FEW_SIZE (-540: 40 px high)
 ENH_CLAHE = 200            # lazy pre-OCR CLAHE fallback encoded as -(ENH_CLAHE + size)
 ENH_OTSU = 300             # lazy pre-OCR Otsu + despeckle fallback encoded as -(ENH_OTSU + size)
-ENH_STRETCH = 400          # lazy pre-OCR 1.35x horizontal stretch for condensed sans-serif fonts
+ENH_STRETCH = 400          # lazy pre-OCR 1.55x horizontal stretch for condensed sans-serif fonts
+ENH_CHUNK = 700            # lazy word-cluster OCR fallback for slur/melisma-crossed bands (<= -ENH_CHUNK)
 HELD = (1.2, 0.25, 0.35)   # the line of a held syllable is taken out of the picture before Tesseract
 #                          reads the row: a level line this many times as long as the band is high or longer, this
 #                          share of the band's height thick at most, that lies this near the band's lower edge
@@ -2149,6 +2150,7 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         if unsure and not (
             (total >= ROW_HELD[1] and held_min >= ROW_HELD[0] * total)
             or (sure >= 30.0 and total >= 8 and held_min >= 0.40 * total)
+            or (band.get('few') and total >= 4 and held == total and sure >= 70.0)
         ):
             return [], -1.0, False, spared
         lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
@@ -2415,6 +2417,121 @@ def _other_before(row: list[dict], others: list[list[dict]], known: dict[str, in
         + [part for word in after for part in word]
 
 
+def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
+    """Mends a single-syllable word whose neighbor bigrams both fail when a unique 1-char substitution matches both."""
+    pairs = getattr(known, 'pairs', None)
+    if not pairs or len(row) < 3:
+        return row
+    words = _read_words(row)
+    if len(words) < 3:
+        return row
+    alphas = [''.join(ch for part in w for ch in part['text'].lower() if ch.isalpha()) for w in words]
+    for idx in range(1, len(words) - 1):
+        w_parts = words[idx]
+        if len(w_parts) != 1:
+            continue
+        cur, prev, nxt = alphas[idx], alphas[idx - 1], alphas[idx + 1]
+        if not (3 <= len(cur) <= 6) or not prev or not nxt:
+            continue
+        if (prev, cur) in pairs or (cur, nxt) in pairs:
+            continue
+        cur_cnt = known.get(cur, 0)
+        raw_core = w_parts[0]['text'].strip(".,;:!?'\"‘’“”")
+        has_noise = len(raw_core) > len(cur)
+        min_ratio = 2 if has_noise else 15
+        cands = []
+        for pos in range(len(cur)):
+            for ch in ABC:
+                if ch == cur[pos]:
+                    continue
+                cand = cur[:pos] + ch + cur[pos + 1:]
+                cnt = known.get(cand, 0)
+                if cnt >= 25 and cnt >= min_ratio * max(1, cur_cnt) and (prev, cand) in pairs and (cand, nxt) in pairs:
+                    cands.append(cand)
+        if len(cands) == 1:
+            meant = cands[0]
+            text = w_parts[0]['text']
+            places = [at for at, sign in enumerate(text) if sign.isalpha()]
+            if len(places) == len(meant):
+                all_up = all(text[at].isupper() for at in places)
+                if has_noise:
+                    trail = ''.join(ch for ch in text[places[-1] + 1:] if ch in '.,;:!?')
+                    w_parts[0]['text'] = (meant.upper() if all_up else meant.capitalize() if text[places[0]].isupper() else meant) + trail
+                else:
+                    chars = list(text)
+                    for at, ch in zip(places, meant):
+                        chars[at] = ch.upper() if (all_up or text[at].isupper()) else ch
+                    w_parts[0]['text'] = ''.join(chars)
+                alphas[idx] = meant
+    return [part for w in words for part in w]
+
+
+def _chunk_band(src: np.ndarray, top_in_src: float, bot_in_src: float, first: int,
+                tall: int, folder: str, name: str, files: str | None = None) -> list[tuple[str, float, float, float]]:
+    """Segments a slur/melisma-crossed lyric band into clean horizontal word clusters and OCRs each cluster."""
+    h_b = max(1.0, bot_in_src - top_in_src)
+    if src.size == 0:
+        return []
+    pad_v = int(round(0.35 * h_b))
+    v0 = max(0, int(round(top_in_src)) - pad_v)
+    v1 = min(src.shape[0], int(round(bot_in_src)) + pad_v + 1)
+    if v1 <= v0:
+        return []
+    band_src = src[v0:v1]
+    inv = (band_src < 170).astype(np.uint8)
+    b0 = max(0, int(round(top_in_src - v0)) - 2)
+    b1 = min(inv.shape[0], int(round(bot_in_src - v0)) + 3)
+    cnt, lab, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
+    clean_inv = np.zeros_like(inv)
+    letter_boxes: list[tuple[int, int, int, int]] = []
+    dash_xs: list[tuple[float, float]] = []
+    for k in range(1, cnt):
+        x, y, w, h, area = (int(v) for v in stats[k])
+        cy = y + h / 2.0
+        if y + h < b0 + 0.15 * h_b or y > b1 - 0.15 * h_b:
+            continue
+        if 0.18 * h_b <= w <= 1.20 * h_b and h <= 0.25 * h_b and b0 + 0.20 * h_b <= cy <= b1 - 0.10 * h_b:
+            dash_xs.append((float(first + x), float(first + x + w)))
+            continue
+        if w > 2.4 * h_b and w > 3.0 * max(1, h):
+            continue
+        if h < 0.35 * h_b and w < 0.35 * h_b:
+            continue
+        if h > 1.35 * h_b and w <= 0.25 * h_b:
+            continue
+        in_band = int(((lab[b0:b1, x:x + w] == k) & (inv[b0:b1, x:x + w] > 0)).sum()) if b1 > b0 else 0
+        if in_band < 0.55 * area:
+            continue
+        letter_boxes.append((x, y, x + w, y + h))
+        clean_inv[lab == k] = 1
+    if not letter_boxes:
+        return []
+    letter_boxes.sort()
+    clusters: list[tuple[int, int, int, int]] = []
+    for x0, y0, x1, y1 in letter_boxes:
+        if clusters and x0 - clusters[-1][2] <= 0.90 * h_b:
+            c = clusters[-1]
+            clusters[-1] = (min(c[0], x0), min(c[1], y0), max(c[2], x1), max(c[3], y1))
+        else:
+            clusters.append((x0, y0, x1, y1))
+    if len(clusters) > 24:
+        return []
+    clean_img = np.where(clean_inv > 0, band_src, 255).astype(np.uint8)
+    scale = float(tall) / h_b
+    edge = tall // 2
+    out: list[tuple[str, float, float, float]] = []
+    for ci, (cx0, _, cx1, _) in enumerate(clusters):
+        px0 = max(0, cx0 - int(0.35 * h_b))
+        px1 = min(clean_img.shape[1], cx1 + int(0.35 * h_b))
+        sub = clean_img[:, px0:px1]
+        if sub.size == 0:
+            continue
+        crop = cv2.copyMakeBorder(_resize_scaled(sub, scale), edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
+        for text, left, right, sure in _line(crop, folder, f'{name}_c{ci}', files):
+            out.append((text, first + px0 + (left - edge) / scale, first + px0 + (right - edge) / scale, sure))
+    return _dashed(out, dash_xs) if dash_xs else out
+
+
 def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool = True,
           ways: dict[str, tuple[str, ...]] | None = None, more: tuple[int, ...] = ()) -> list[dict]:
     """The syllables of a row from the reading that fits best. `read(size)` gives Tesseract's words at one size.
@@ -2451,12 +2568,22 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
 
     raw_passed = False
     for number, size in enumerate((HIGH,) + tuple(AGAIN or ()) + tuple(more)):
-        if FEW_DASHES and size < -FEW_SIZE and best is not None and best[1] >= 0:
-            break             # a row without its dashes is read only where no other reading is a row (see FEW_DASHES)
+        if FEW_DASHES and -ENH_CHUNK < size < -FEW_SIZE and best is not None and best[1] >= 0:
+            continue          # a row without its dashes is read only where no other reading is a row (see FEW_DASHES)
         if number == 1 + len(AGAIN or ()):
             raw_passed = (best is not None and best[1] >= ROW) if ROW is not None else (best is not None and best[1] >= 0)
         if not known and raw_passed and -FEW_SIZE < size <= -ENH_CLAHE:
             continue
+        if size <= -ENH_CHUNK:
+            # Lazy word-cluster OCR fallback: only invoke when normal passes failed, on sparse 'few' bands,
+            # or when severe OOV garbage remains (slur/tie-crossed melismatic bands).
+            if best is not None and best[1] >= 0:
+                if known:
+                    h_old, t_old = _held(best[0], known)
+                    if not band.get('few') and (t_old - h_old) < 5:
+                        continue
+                elif raw_passed:
+                    continue
         again = size < 0 or bool(SECOND and size >= SECOND)      # a second look: another picture or another file
         second = again and size > 0
         row, fit, whole = _text_row(read(size), grey, band, known, mend, again and (best is None or best[1] < 0),
@@ -2465,7 +2592,30 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                                     alike=alike if MEND_ALIKE and known else None,
                                     short=short if SURE_ALIKE and known and (SURE_ALIKE > 1 or not second) else None)
         lacking = _lacking(row, known)
-        if -FEW_SIZE <= size <= -ENH_STRETCH:
+        if size <= -ENH_CHUNK:
+            if fit < 0:
+                continue
+            force_chunk = False
+            if known:
+                h_new, t_new = _held(row, known)
+                words_new = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in _read_words(row)]
+                has_real_word = any(len(w) >= 2 and w in known for w in words_new)
+                if best is None or best[1] < 0:
+                    if h_new < 4 or (t_new - h_new) > 2 or not has_real_word:
+                        continue
+                else:
+                    h_old, t_old = _held(best[0], known)
+                    low_sure_few = bool(band.get('few')) and any(s.get('sure', 0.0) < 25.0 for s in best[0])
+                    if low_sure_few and h_new >= 4 and (t_new - h_new) == 0 and has_real_word \
+                            and row and min(s.get('sure', 0.0) for s in row) >= 70.0:
+                        force_chunk = True
+                    elif h_new < h_old + 2 or (t_new - h_new) >= (t_old - h_old):
+                        continue
+            if force_chunk:
+                best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
+                rows.append(row)
+                continue
+        elif -FEW_SIZE <= size <= -ENH_STRETCH:
             # Horizontal stretch pass is only for rescuing genuine condensed-font OOV failures on accepted lyric rows:
             # never resurrect rejected dynamic/noise bands, require >= 2 extra held lexicon letters, and never add OOV noise.
             if best is None or best[1] < 0:
@@ -2500,6 +2650,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                 continue
         if best is None or fit > best[1]:
             best = (row, fit)
+        if whole and band.get('few') and any(s.get('sure', 0.0) < 25.0 for s in row):
+            whole = False        # a zero-confidence slur-merged token on a sparse row is not whole
         if whole and not again and known and mend and _unread(read(size), grey, band):
             whole = False        # a letter of the row stands in no word of this reading: the other sizes are read
         if whole:
@@ -2513,6 +2665,7 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         row = _other_pair(row, [other for other in rows if other is not row], known)
     if PAIR and known and mend and getattr(known, 'pairs', None):
         row = _between(row, known, [other for other in rows if other is not row])
+        row = _mend_trigram(row, known)
     if MEND_WAY and known and mend and ways and getattr(known, 'pairs', None):
         row = _by_way(row, known, ways)
     if SMALL_I and known and mend:
@@ -2567,17 +2720,22 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     clear = None
             seen: dict[int, list] = {}
 
-            def read(size: int, part=part, bare=bare, first=first, band=band, number=number, seen=seen, clear=clear,
-                     dashes=dashes) -> list[tuple[str, float, float, float]]:
+            def read(size: int, part=part, bare=bare, first=first, top=top, band=band, number=number, seen=seen,
+                     clear=clear, dashes=dashes) -> list[tuple[str, float, float, float]]:
                 if size not in seen:                   # a size under 0: the picture without the ink that crosses the row
                     files = None
                     scale_x = 1.0
+                    if size <= -ENH_CHUNK:
+                        tall = -size - ENH_CHUNK
+                        seen[size] = _chunk_band(part if bare is None else bare, band['top'] - top,
+                                                 band['bottom'] - top, first, tall, folder, f'{page}_{number}_{size}', files)
+                        return seen[size]
                     if SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
                         picture, tall, files = part, size % SECOND, others[size // SECOND - 1]
                         scale = tall / max(1.0, band['bottom'] - band['top'])
                         scale_x = scale
                         crop = _resize_scaled(picture, scale)
-                    elif size < -FEW_SIZE:             # the picture without the dashes of a row of few words
+                    elif -ENH_CHUNK < size < -FEW_SIZE:  # the picture without the dashes of a row of few words
                         picture, tall = clear, -size - FEW_SIZE
                         scale = tall / max(1.0, band['bottom'] - band['top'])
                         scale_x = scale
@@ -2616,7 +2774,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
                     seen[size] = [(text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
                                   for text, left, right, sure in _line(crop, folder, f'{page}_{number}_{size}', files)]
-                    if size < -FEW_SIZE:
+                    if -ENH_CHUNK < size < -FEW_SIZE:
                         seen[size] = _dashed(seen[size], dashes)
                 return seen[size]
 
@@ -2624,7 +2782,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                             + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH), -(ENH_STRETCH + 56))
                             + (tuple(SECOND * (file + 1) + size for file in range(len(others))
                                      for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
-                            + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))))
+                            + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))
+                            + (-(ENH_CHUNK + HIGH),)))
         staves = layers.get('staves') or []
         if staves:
             bar_cache: dict[tuple[int, int], list[float]] = {}
