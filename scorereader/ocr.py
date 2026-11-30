@@ -740,9 +740,28 @@ class _Known(dict):
     heads: dict | None = None
 
 
+_KNOWN_CACHE: list = [None, None, None]
+_WAYS_CACHE: list = [None, None, None, None]
+
+
+def _lex_sig(lex) -> tuple:
+    return (
+        id(lex),
+        len(lex) if lex else 0,
+        len(getattr(lex, 'parts', None) or ()),
+        len(getattr(lex, 'pairs', None) or ()),
+        bool(MEND_HEAD),
+    )
+
+
 def _known(lex) -> dict[str, int]:
     """The list of words by letters alone: {the letters of a word: how often}, and the pairs of words that follow
     each other in the list's text (`lex.pairs`) as `pairs`."""
+    if lex is not None:
+        sig = _lex_sig(lex)
+        if _KNOWN_CACHE[0] is lex and _KNOWN_CACHE[1] == sig:
+            return _KNOWN_CACHE[2]
+
     def plain(word: str) -> str:
         return ''.join(sign for sign in word.lower() if sign.isalpha())
 
@@ -760,6 +779,8 @@ def _known(lex) -> dict[str, int]:
             for cut in range(1, len(way) if all(way) else 0):
                 head = ''.join(way[:cut])
                 known.heads[head] = known.heads.get(head, 0) + count
+    if lex is not None:
+        _KNOWN_CACHE[:] = [lex, _lex_sig(lex), known]
     return known
 
 
@@ -767,9 +788,13 @@ def _ways(lex, known: dict[str, int]) -> dict[str, tuple[str, ...]]:
     """How the list of words parts its words into syllables: {the letters of a word: its syllables}, for the words
     that the list parts in one way most of the times (`lex.parts`: {the syllables of a word: how often}; a list
     with no parted words gives none)."""
-    ways: dict[str, tuple[tuple[str, ...], int]] = {}
     if not PARTS:
         return _Ways()
+    if lex is not None:
+        sig = (*_lex_sig(lex), PARTS)
+        if _WAYS_CACHE[0] is lex and _WAYS_CACHE[1] is known and _WAYS_CACHE[2] == sig:
+            return _WAYS_CACHE[3]
+    ways: dict[str, tuple[tuple[str, ...], int]] = {}
     for parts, count in (getattr(lex, 'parts', None) or {}).items():
         way = tuple(''.join(sign for sign in part.lower() if sign.isalpha()) for part in parts)
         word = ''.join(way)
@@ -779,6 +804,8 @@ def _ways(lex, known: dict[str, int]) -> dict[str, tuple[str, ...]]:
     found = _Ways({word: way for word, (way, _) in ways.items()})
     found.parted = {''.join(sign for part in parts for sign in part.lower() if sign.isalpha())
                     for parts in (getattr(lex, 'parts', None) or {}) if len(parts) > 1}
+    if lex is not None:
+        _WAYS_CACHE[:] = [lex, known, (*_lex_sig(lex), PARTS), found]
     return found
 
 
@@ -1487,6 +1514,52 @@ def _no_cross(crop: np.ndarray, around: np.ndarray, down: int, top: float, botto
                 if (grown & other).any():
                     continue                               # a letter hangs on it: the stem that touches a letter
             mask[first + upper:first + upper + tall, left:left + wide][piece] = 1
+    # Full-height braces/brackets and slightly tilted/gapped inter-staff barlines, plus rim-intruding notation
+    # fragments that extend outside the crop without entering the letter band [first, last].
+    crop_end = down + crop.shape[0]
+    edge = int(CROSS[3] * space)
+    ink_v = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8))
+    count_f, labels_f, boxes_f, _ = cv2.connectedComponentsWithStats(ink_v, connectivity=8)
+    for label in range(1, count_f):
+        left, upper, wide, tall = boxes_f[label][:4]
+        if upper + tall <= down or upper >= crop_end:
+            continue
+        # Rim-intruding top/bottom fragments (slur arcs, clef tails, stems) wholly outside the letter band [first, last].
+        if (upper <= max(0, down - 2) and upper + tall <= max(down, first - 2)) \
+                or (upper + tall >= min(rows, crop_end + 2) and upper >= min(crop_end, last + 2)):
+            piece = labels_f[upper:upper + tall, left:left + wide] == label
+            mask[upper:upper + tall, left:left + wide][piece] = 1
+            continue
+        # Full-height component spanning the entire `around` window (system brace '{', bracket '[', tilted barline).
+        if upper == 0 and upper + tall == rows and first - edge >= 0 and last + edge <= rows:
+            sub = labels_f[:, left:left + wide] == label
+            if wide <= 0.9 * space:
+                band_rows = sub[first:last]
+                row_widths = band_rows.sum(axis=1)
+                if row_widths.size == 0 or int(row_widths.max()) <= max(3, int(round(0.65 * space))):
+                    mask[:, left:left + wide][sub] = 1
+                    continue
+            # Tilted/broken barline touching a letter inside [first, last]: trace the narrow stroke between
+            # the above-band and below-band barline stubs without erasing the hanging letter.
+            above_sub = sub[:max(1, first - edge)]
+            below_sub = sub[min(rows - 1, last + edge):]
+            a_cols = np.flatnonzero(above_sub.any(axis=0))
+            b_cols = np.flatnonzero(below_sub.any(axis=0))
+            if a_cols.size > 0 and b_cols.size > 0:
+                a_w = int(a_cols[-1] - a_cols[0] + 1)
+                b_w = int(b_cols[-1] - b_cols[0] + 1)
+                a_x = float(left) + float(a_cols.mean())
+                b_x = float(left) + float(b_cols.mean())
+                if a_w <= 0.45 * space and b_w <= 0.45 * space and abs(a_x - b_x) <= 0.45 * space:
+                    mask[:first, left:left + wide][sub[:first]] = 1
+                    mask[last:, left:left + wide][sub[last:]] = 1
+                    half_w = max(1, int(round(max(a_w, b_w) / 2.0)))
+                    span = max(1, last - first)
+                    for r in range(first, last):
+                        t = (r - first) / span
+                        cx = int(round(a_x + t * (b_x - a_x)))
+                        c0, c1 = max(0, cx - half_w), min(ink.shape[1], cx + half_w + 1)
+                        mask[r, c0:c1] |= ink[r, c0:c1]
     # A slur: one thin stroke in each column, over a long way, and it rises or falls. The upright strokes are
     # taken away first, but for the ink of a stroke that lies between other ink (where the slur crosses a bar line).
     rest = ink & (1 - upright)
@@ -1782,6 +1855,12 @@ def _alpha_len(row: list[dict]) -> int:
     return sum(sign.isalpha() for s in row for sign in s.get('text', ''))
 
 
+def _row_sure(row: list[dict]) -> float:
+    letters = [(sum(sign.isalpha() for sign in s.get('text', '')), float(s.get('sure', 0.0))) for s in row]
+    total = sum(n for n, _ in letters)
+    return sum(n * c for n, c in letters) / total if total else 0.0
+
+
 def _resize_scaled(src: np.ndarray, scale: float) -> np.ndarray:
     """Scales `src` by `scale`, clamping target width/height to >= 1 to avoid OpenCV empty-dsize errors."""
     if src.size == 0:
@@ -1878,6 +1957,8 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                             or sum(len(t) >= 3 and any(c in VOWELS for c in t) for t in toks3) < 2:
                         return [], -1.0, False, spared
             return row, sure, False, spared
+        if _is_dynamic_only(row):
+            return [], -1.0, False, spared
         if ENDS:
             row = _ends(row, known, mend, band.get('carried', '') if MEND_BEFORE else '')
         if MEND_REST_STRAY and MEND_BEFORE and mend and band.get('carried'):
@@ -1891,6 +1972,16 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             row = _mend(row, known, mended, agreed, alike, band.get('carried', ''), first_file)
         held, total = _held(row, known)
         held_min = _held(row, known, ROW_HELD[2])[0]
+        if held_min == 0 and not _lyric_sane(words, row, min_chars=3, min_vowel_words=1):
+            # Reject pure stem/barline garbage bands (e.g. "I' I3 I l l\ I") that have zero multi-letter
+            # lexicon words and fail lyric sanity, while still allowing clean single-letter "O"/"I" lyrics.
+            clean_one = (sure >= 70.0 and row and all(
+                ''.join(c for c in s['text'].lower() if c.isalpha()) in ('o', 'i', 'a')
+                and all(c.isalpha() or c in ",.!?;:'\"’“-" for c in s['text'].strip())
+                for s in row
+            ))
+            if not clean_one:
+                return [], -1.0, False, spared
         if unsure and not (
             (total >= ROW_HELD[1] and held_min >= ROW_HELD[0] * total)
             or (sure >= 30.0 and total >= 8 and held_min >= 0.40 * total)
@@ -1901,7 +1992,14 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             return [], -1.0, False, spared        # a row of few words (words.SPARSE): only words of the list, and no
             #                                       label (one word with a colon: 'Refrain:', 'Women:')
         going = _carried_on(row, known, band.get('carried', ''))
-        return row, held + going + total * sure / 5000.0, \
+        # Penalize stray single-character non-word tokens (e.g. barlines/pencils read as 'l' or 't')
+        # so clean readings beat noise-prefixed readings without penalizing valid OOV multi-letter words.
+        stray_pen = sum(
+            0.5 for w in _read_words(row)
+            if len(w) == 1 and len(re.sub(r'[^a-z]', '', w[0]['text'].lower())) == 1
+            and re.sub(r'[^a-z]', '', w[0]['text'].lower()) not in known
+        )
+        return row, held + going + total * sure / 5000.0 - stray_pen, \
             0 < total == held and not (mended and MEND_WHOLE) and not stray, spared
 
     row, fit, whole, spared = reading(short)
@@ -2208,7 +2306,16 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         rows.append(row)
         if (again and CROSS_LIST and not mend and best is not None and best[1] >= 0
                 and not (known and _held(row, known)[0] > _held(best[0], known)[0])):
-            if not (not known and ROW is not None and best[1] < ROW <= fit and _alpha_len(row) >= 0.75 * _alpha_len(best[0])):
+            is_nocross = -ENH_CLAHE < size < 0
+            allow_no_lex = (not known and ROW is not None and _alpha_len(row) >= 0.80 * _alpha_len(best[0])
+                            and (best[1] < ROW <= fit or (is_nocross and fit >= best[1] + 4.0)))
+            best_sure = _row_sure(best[0])
+            best_noisy = best_sure < 65.0 or any('|' in s.get('text', '') for s in best[0])
+            allow_non_eng = (bool(known) and is_nocross and best_noisy
+                             and _held(row, known)[0] >= _held(best[0], known)[0]
+                             and _alpha_len(row) >= 0.80 * _alpha_len(best[0])
+                             and _row_sure(row) >= best_sure + 6.0)
+            if not (allow_no_lex or allow_non_eng):
                 continue
         if second and SECOND_MORE and best is not None and best[1] >= 0:
             (held, total), (old, before) = _held(row, known, SECOND_MORE), _held(best[0], known, SECOND_MORE)

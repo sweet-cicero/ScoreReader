@@ -1696,6 +1696,69 @@ def test_m6_ocr_multiverse_carryover() -> None:
         ocr._line = orig_line
 
 
+def test_r6_offline_lexicon_and_nocross() -> None:
+    """Milestone R6.1: bundled offline lexicon, CLI --words off, upgraded _no_cross, and lexicon-branch sanity."""
+    from scorereader import cli, lyrics, ocr
+
+    # 1. Bundled offline gzipped lexicon loads cleanly and supports CLI defaults / --words off.
+    lex = lyrics.default_words()
+    assert lex is not None and len(lex) >= 40000, f'expected bundled lexicon >=40k words, got {len(lex) if lex else 0}'
+    assert lex['the'] >= 2000 and lex['mercy'] >= 500 and ('mer', 'cy') in lex.parts and ('have', 'mercy') in lex.pairs
+    assert cli.word_list(None, ocr=True) is lex
+    assert cli.word_list('off', ocr=True) is None
+    assert cli.word_list('none', ocr=True) is None
+    assert cli.word_list(None, ocr=False) is None
+
+    # 2. _no_cross removes top-rim intruding arc, full-height tilted barline, and left brace while keeping letters.
+    space = 24.0
+    around = np.full((180, 260), 255, dtype=np.uint8)
+    down, crop_h = 48, 84
+    top, bottom = 18.0, 62.0  # inside crop -> [66, 110] in around
+    # Full-height curved system brace on far left (x=10..15)
+    for y in range(180):
+        cx = 12 + int(round(2.0 * np.sin(y / 30.0)))
+        around[y, cx:cx + 3] = 0
+    # Slightly tilted full-height barline (drifts 3 px from top to bottom)
+    for y in range(180):
+        cx = 160 + int(round(3.0 * y / 180.0))
+        around[y, cx:cx + 2] = 0
+    # Top-rim slur fragment sticking down from y=0..58 (strictly above first=66)
+    around[0:58, 95:125] = 0
+    # Synthetic letter block strictly inside letter band (y=75..105, x=55..80)
+    around[75:105, 55:80] = 0
+    crop = around[down:down + crop_h].copy()
+    cleaned = ocr._no_cross(crop, around, down, top, bottom, space)
+    assert cleaned is not crop
+    assert (cleaned[:, 8:20] == 255).all(), 'left system brace was not erased'
+    assert (cleaned[:, 156:168] == 255).all(), 'tilted full-height barline was not erased'
+    assert (cleaned[0:12, 95:125] == 255).all(), 'top-rim slur fragment was not erased'
+    assert (cleaned[27:57, 55:80] == 0).all(), 'letter block inside band was damaged'
+
+    # 3. _text_row with lexicon rejects stem/barline garbage and dynamic-only rows, and penalizes stray 'l'.
+    known = ocr._known(lex)
+    grey = np.full((120, 400), 255, dtype=np.uint8)
+    band = {'top': 40.0, 'bottom': 70.0, 'x0': 20.0, 'x1': 380.0}
+    garbage = [("I'", 30.0, 45.0, 88.0), ('I3', 60.0, 75.0, 72.0), ('I', 90.0, 100.0, 91.0),
+               ("l\\", 120.0, 135.0, 65.0), ('I', 160.0, 170.0, 90.0)]
+    g_row, g_fit, _ = ocr._text_row(garbage, grey, band, known, mend=True)
+    assert g_row == [] and g_fit < 0, f'expected stem/barline garbage rejected, got {g_row} ({g_fit})'
+    dyn_row, dyn_fit, _ = ocr._text_row([('pp', 30.0, 60.0, 92.0), ('cresc.', 70.0, 130.0, 91.0)], grey, band, known, mend=True)
+    assert dyn_row == [] and dyn_fit < 0, f'expected dynamic-only row rejected, got {dyn_row}'
+    clean_words = [('They', 40.0, 90.0, 90.0), ('asked', 100.0, 160.0, 90.0), ('life', 170.0, 220.0, 90.0)]
+    noisy_words = [('l', 20.0, 28.0, 85.0)] + clean_words
+    _, fit_clean, _ = ocr._text_row(clean_words, grey, band, known, mend=True)
+    _, fit_noisy, _ = ocr._text_row(noisy_words, grey, band, known, mend=True)
+    assert fit_clean > fit_noisy, f'expected clean row ({fit_clean}) > stray-l row ({fit_noisy})'
+
+    # 4. _pick without lexicon allows _no_cross to beat barline-polluted raw reading when confidence jumps.
+    def fake_read(size: int):
+        if size > 0:
+            return [('|', 20.0, 25.0, 70.0), ('To', 40.0, 70.0, 75.0), ('day', 90.0, 130.0, 76.0)]
+        return [('To', 40.0, 70.0, 92.0), ('day', 90.0, 130.0, 94.0)]
+    picked = ocr._pick(fake_read, grey, band, {}, mend=False, ways=None, more=(-40,))
+    assert [s['text'] for s in picked] == ['To', 'day'], f'expected _no_cross to win without lex, got {picked}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -1727,6 +1790,7 @@ TESTS = [
     test_cli_missing_or_invalid_pdf_exit2,
     test_m6_adversarial_fixes,
     test_m6_ocr_multiverse_carryover,
+    test_r6_offline_lexicon_and_nocross,
 ]
 
 

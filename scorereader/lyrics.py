@@ -15,6 +15,8 @@ groups, the text of each syllable, and the note that each syllable stands under.
 from __future__ import annotations
 
 import collections
+import functools
+import gzip
 import re
 from pathlib import Path
 
@@ -114,13 +116,19 @@ class Words(collections.Counter):
 
 
 def load_words(path: str | Path) -> Words:
-    """The list of words from a text file: {word: how often}. The file holds plain text (each word counts once
-    each time it stands there) or lines of a word and its count. Small letters and the apostrophe count; all
+    """The list of words from a text (or .gz text) file: {word: how often}. The file holds plain text (each word counts
+    once each time it stands there) or lines of a word and its count. Small letters and the apostrophe count; all
     else parts the words. A word written with hyphens between its syllables ('mer-cy') is the word without them,
     and it teaches how the word is parted (`parts`). Plain text also teaches which words follow each other
     (`pairs`): two words side by side are a pair, but not over an empty line (the end of a hymn) or a count."""
+    p = Path(path)
+    if p.suffix.lower() == '.gz':
+        with gzip.open(p, 'rt', encoding='utf-8') as fh:
+            raw_text = fh.read()
+    else:
+        raw_text = p.read_text(encoding='utf-8')
     counts = Words()
-    for block in re.split(r'\n\s*\n', Path(path).read_text(encoding='utf-8')):
+    for block in re.split(r'\n\s*\n', raw_text):
         last = None
         for token in re.findall(r"[A-Za-z'’]+(?:-[A-Za-z'’]+)*|\d+", block):
             if token.isdigit():
@@ -139,6 +147,13 @@ def load_words(path: str | Path) -> Words:
                 if len(parts) > 1:
                     counts.parts[parts] += 1
     return counts
+
+
+@functools.lru_cache(maxsize=1)
+def default_words() -> Words | None:
+    """The bundled offline general English + public choral lexicon (scorereader/lexicon.txt.gz), cached."""
+    bundled = Path(__file__).with_name('lexicon.txt.gz')
+    return load_words(bundled) if bundled.is_file() else None
 
 
 def kind_of(glyph: dict) -> str:

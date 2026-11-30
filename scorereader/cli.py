@@ -130,11 +130,17 @@ def drawn(source: Path, page: int, name: str | None) -> dict | None:
         raise
 
 
-def word_list(path: str | None):
-    """The list of words for the words of a scan: from the file of --words, or of SCOREREADER_WORDS. None without one."""
+def word_list(path: str | None, ocr: bool = False):
+    """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline lexicon
+    when `ocr` is enabled and no path is given. Passing 'off' disables the bundled lexicon."""
     path = path or setting('WORDS')
-    if not path:
+    if path and path.lower() in ('off', 'none'):
         return None
+    if not path:
+        if not ocr:
+            return None
+        from .lyrics import default_words  # noqa: PLC0415
+        return default_words()
     from .lyrics import load_words  # noqa: PLC0415
     return load_words(path)
 
@@ -403,7 +409,7 @@ def main(argv=None) -> int:
             except ValueError as exc:
                 parser.error(str(exc))
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
-                                  args.drawing, args.key_before, word_list(args.words), shapes, ocr,
+                                  args.drawing, args.key_before, word_list(args.words, ocr=ocr), shapes, ocr,
                                   write_abc=args.abc)
     else:
         if len(args.source) > 1:
@@ -411,7 +417,7 @@ def main(argv=None) -> int:
         if args.page < 1:
             parser.error('--page must be >= 1')
         code, summary, _ = read_one(args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
-                                    args.key_before, lex=word_list(args.words) if args.command == 'read' else None, shapes=shapes,
+                                    args.key_before, lex=word_list(args.words, ocr=ocr) if args.command == 'read' else None, shapes=shapes,
                                     ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read')
     if summary:
         print(json.dumps(summary))
