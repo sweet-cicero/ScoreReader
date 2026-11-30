@@ -869,6 +869,105 @@ def _melisma_columns(columns: list[list[int]], notes: list[dict],
     return melisma
 
 
+_CUE_KEYWORDS = frozenset({
+    'alternate', 'allernate', 'alt', 'tenor', 'soprano', 'alto', 'bass', 'cantor',
+    'solo', 'tutti', 'unison', 'divisi', 'ossia', 'rit', 'rall', 'accel', 'cresc',
+    'decresc', 'dim', 'tempo', 'slowly', 'softly', 'loudly', 'repeat', 'coda',
+    'fine', 'segno', 'rubato', 'adagio', 'andante', 'allegro', 'largo', 'lento',
+    'sostenuto', 'leggiero', 'leggiera', 'espressivo', 'dolce', 'maestoso', 'moderato',
+    'priest', 'deacon', 'choir', 'reader',
+})
+_EDGE_DYNAMICS = frozenset({'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mf', 'mp', 'fp', 'sf', 'sfz'})
+_HEADER_WORDS = frozenset({
+    'tone', 'mode', 'refrain', 'verse', 'chant', 'motif', 'greek', 'russian', 'slavonic',
+    'byzantine', 'modern', 'ancient', 'troparion', 'kontakion', 'liturgy', 'arr', 'copyright',
+})
+
+
+_SHORT_LYRIC_WORDS = frozenset({
+    'a', 'i', 'o', 'to', 'of', 'in', 'on', 'is', 'be', 'we', 'he', 'me', 'us',
+    'by', 'as', 'at', 'or', 'my', 'no', 'so', 'up', 'ye', 'do', 'go', 'if', 'it', 'an', 'am',
+})
+
+
+def _strip_edge_dynamics(row: list[dict], above: bool = False) -> list[dict]:
+    """Drops isolated dynamic marks (p, pp, f, ff, mf, mp) clinging to the start or end of a lyric row."""
+    out = list(row)
+    while len(out) >= 2 and not out[0].get('join'):
+        raw = out[0].get('text', '').strip(".,;:!?'\"()[]")
+        alpha = re.sub(r'[^a-z]', '', raw.lower())
+        is_dyn = raw.lower() in _EDGE_DYNAMICS and (len(raw) >= 2 or raw.islower())
+        is_above_noise = above and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
+        if is_dyn or is_above_noise:
+            out.pop(0)
+        else:
+            break
+    while len(out) >= 2 and not out[-2].get('join'):
+        raw = out[-1].get('text', '').strip(".,;:!?'\"()[]")
+        alpha = re.sub(r'[^a-z]', '', raw.lower())
+        is_dyn = raw.lower() in _EDGE_DYNAMICS and (len(raw) >= 2 or raw.islower())
+        is_above_noise = above and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
+        if is_dyn or is_above_noise:
+            out.pop()
+        else:
+            break
+    return out
+
+
+def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: list[dict] | None,
+                 staff: dict, space: float) -> bool:
+    """Returns True when a band is a non-sung performance/editorial cue (e.g. 'Alternate-Tenor', 'end alt. tenor')."""
+    toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+    toks = [t for t in toks if t]
+    if not toks:
+        return True
+    # Assemble whole words across hyphens so lyric syllables like 'ex-alt' become 'exalt' (never matching 'alt').
+    whole_words: list[str] = []
+    cur = ''
+    for s in row:
+        part = re.sub(r'[^a-z]', '', s.get('text', '').lower())
+        cur += part
+        if not s.get('join'):
+            if cur:
+                whole_words.append(cur)
+            cur = ''
+    if cur:
+        whole_words.append(cur)
+    # Also detect adjacent split 'ten' + 'or' -> 'tenor' and hyphen-joined voice labels ('alternate-tenor').
+    joined_pairs = [a + b for a, b in zip(toks, toks[1:])]
+    if all(t in _DYNAMIC_TOKENS for t in whole_words) and any(t in _STRICT_MUSICAL for t in whole_words):
+        return True
+    # Explicit editorial/voice cue words (checked on whole words + unambiguous >=5-char voice keywords + 'ten'+'or').
+    voice_whole = {'alternate', 'allernate', 'alt', 'tenor', 'soprano', 'alto', 'bass', 'cantor', 'solo', 'tutti', 'ossia'}
+    voice_part = {'alternate', 'allernate', 'tenor', 'soprano', 'cantor', 'ossia'}
+    has_voice_cue = (
+        any(w in voice_whole for w in whole_words)
+        or any(t in voice_part for t in toks)
+        or any(p in voice_part for p in joined_pairs)
+    )
+    if has_voice_cue and (len(toks) <= 10 or sum(len(t) <= 1 for t in toks) >= 2):
+        return True
+    if any(w in _CUE_KEYWORDS for w in whole_words) and len(whole_words) <= 4 and not any(s.get('join') for s in row):
+        return True
+    # Garbled partial-width cue snippet sitting directly above a full-width lyric band (e.g. "end alt. tenor" -> "end it tremor").
+    if next_band is not None and next_row:
+        gap = float(next_band['top'] - band['bottom'])
+        staff_w = max(space, float(staff['x1'] - staff['x0']))
+        real_toks = [t for t in toks if len(t) >= 2]
+        next_real = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in next_row]
+        next_real = [t for t in next_real if len(t) >= 2]
+        max_cue = 5 if 'end' in real_toks else 4
+        if 0 <= gap <= 3.0 * space and len(real_toks) <= max_cue and len(next_real) >= max(5, int(1.4 * len(real_toks))):
+            span_cur = float(row[-1]['x1'] - row[0]['x0'])
+            span_nxt = float(next_row[-1]['x1'] - next_row[0]['x0'])
+            has_join = any(s.get('join') for s in row)
+            if not has_join and span_cur < 0.45 * staff_w and span_nxt >= 0.48 * staff_w:
+                avg_sure = sum(float(s.get('sure', 0.0)) for s in row) / max(1, len(row))
+                if avg_sure < 72.0 or 'end' in real_toks:
+                    return True
+    return False
+
+
 def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: float, row: list[dict]) -> bool:
     """Returns True when a subsequent word row under a staff belongs to a stacked verse rather than a heading."""
     prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
@@ -897,8 +996,98 @@ def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: fl
     return True
 
 
+def _align_row_to_columns(row: list[dict], columns: list[list[int]], result: dict, space: float) -> tuple[dict[int, str], dict[int, int], dict[int, int], list[dict]]:
+    """Aligns a sorted lyric row to note columns of one staff via minimum-cost monotonic DP."""
+    places = [result['notes'][column[0]]['x'] for column in columns]
+    work = list(row)
+    # Merge a margin verse number ('1.', '2.') onto the first syllable so it does not shift note alignment.
+    if len(work) >= 2 and re.match(r'^[1-9]\.?$', work[0]['text'].strip()):
+        w0 = min((work[0]['x0'] + work[0]['x1']) / 2, work[0]['x0'] + 1.5 * space)
+        w1 = min((work[1]['x0'] + work[1]['x1']) / 2, work[1]['x0'] + 1.5 * space)
+        if work[0]['x0'] < places[0] - 0.25 * space and abs(w1 - places[0]) < abs(w0 - places[0]):
+            work = [dict(work[1], text=f"{work[0]['text'].strip()} {work[1]['text']}")] + work[2:]
+    wants = [min((syllable['x0'] + syllable['x1']) / 2, syllable['x0'] + 1.5 * space) for syllable in work]
+    melisma = _melisma_columns(columns, result['notes'], result.get('part_notes'))
+    skip = UNDER * space
+    cost = np.zeros((len(work) + 1, len(places) + 1))
+    cost[1:, 0] = skip * np.arange(1, len(work) + 1)
+    for i in range(1, len(work) + 1):
+        for j in range(1, len(places) + 1):
+            apart = abs(wants[i - 1] - places[j - 1])
+            match_cost = (cost[i - 1, j - 1] + apart) if (apart <= skip and not melisma[j - 1]) else np.inf
+            cost[i, j] = min(cost[i, j - 1], cost[i - 1, j] + skip, match_cost)
+    i, j = len(work), len(places)
+    under: dict[int, int] = {}
+    while i and j:
+        apart = abs(wants[i - 1] - places[j - 1])
+        if apart <= skip and not melisma[j - 1] and cost[i, j] == cost[i - 1, j - 1] + apart:
+            under[i - 1] = j - 1
+            i, j = i - 1, j - 1
+        elif cost[i, j] == cost[i, j - 1]:
+            j -= 1
+        else:
+            i -= 1
+    if ONE_NOTE:
+        for at in range(len(work) - 1, 0, -1):
+            if work[at].get('cut') and work[at - 1].get('join') and (at in under) != (at - 1 in under) \
+                    and (at == 1 or at - 2 in under) and (at + 1 == len(work) or at + 1 in under):
+                note = under.get(at, under.get(at - 1))
+                if abs((work[at - 1]['x0'] + work[at]['x1']) / 2 - places[note]) > ONE_NOTE * space:
+                    continue
+                work[at - 1] = dict(work[at - 1], text=work[at - 1]['text'] + work[at]['text'], x1=work[at]['x1'],
+                                    join=work[at]['join'])
+                del work[at]
+                under = {(index if index < at else index - 1): col for index, col in under.items() if index != at}
+                under[at - 1] = note
+    texts: dict[int, str] = {}
+    first: dict[int, int] = {}
+    final: dict[int, int] = {}
+    last, before, begun, end_at = None, '', 0, 0
+    for at, syllable in enumerate(work):
+        text = syllable['text'].strip(".,'")
+        if not text:
+            continue
+        end_at = at
+        link = '-' if at and work[at - 1].get('join') else ' '
+        if at in under:
+            last = under[at]
+            texts[last] = (before + link + text) if before else text
+            first[last], final[last] = (begun if before else at), at
+            before = ''
+        elif not RECITED:
+            continue
+        elif last is None:
+            if not before:
+                begun = at
+            before = (before + link + text) if before else text
+        else:
+            texts[last] += link + text
+            final[last] = at
+    if not texts and before and RECITED and columns:
+        usable = [col for col in range(len(columns)) if not melisma[col]]
+        if usable:
+            row_x0, row_x1 = work[begun]['x0'], work[end_at]['x1']
+            best_j = min(usable, key=lambda col: (
+                0.0 if row_x0 <= places[col] <= row_x1
+                else min(abs(places[col] - row_x0), abs(places[col] - row_x1))
+            ))
+            dist = (0.0 if row_x0 <= places[best_j] <= row_x1
+                    else min(abs(places[best_j] - row_x0), abs(places[best_j] - row_x1)))
+            limit = (12.0 if any(s.get('join') for s in work) else 8.0) * space
+            toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in work]
+            toks = [t for t in toks if t]
+            has_vowel_word = any(len(t) >= 2 and any(c in 'aeiouy' for c in t) for t in toks)
+            is_rubric = bool(work and work[0].get('text', '').strip().lower() in RUBRIC_LABELS)
+            is_dyn = bool(toks and all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks))
+            if dist <= limit and has_vowel_word and not is_rubric and not is_dyn:
+                texts[best_j] = before
+                first[best_j] = begun
+                final[best_j] = end_at
+    return texts, first, final, work
+
+
 def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
-    """Attaches syllables of a page under notes in result['notes'] and result['part_notes'].
+    """Attaches syllables of a page under (or above, for polyphonic voice 1) notes in result['notes'] and result['part_notes'].
 
     Assigns verse 1 to note['lyric'] and note['syllabic'], and attaches all stacked verses
     as (verse, text, syllabic) tuples in note['lyrics']. Skips continuation notes inside
@@ -922,138 +1111,178 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             rows[onto] = [syllable for syllable in rows.get(onto, []) if not left <= (syllable['x0'] + syllable['x1']) / 2 <= right] \
                 + rows[number]
             rows[number] = []
-    verse_of: dict[int, int] = {}
-    last_band_of: dict[int, dict] = {}
-    count = 0
-    for number in sorted(rows):
-        if number >= len(bands) or not rows[number]:
-            continue
-        band = bands[number]
-        over = [index for index, staff in enumerate(staves) if staff['rows'][4] < band['top']]
-        if not over:
-            continue
-        index = max(over, key=lambda index: staves[index]['rows'][4])
-        row = sorted(rows[number], key=lambda syllable: syllable['x0'])
-        if index in last_band_of:
-            if not _is_stacked_verse(band, last_band_of[index], staves, space, row):
-                continue
-        elif row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
-            continue
-        columns: list[list[int]] = []
-        for at in sorted((at for at, note in enumerate(result['notes']) if note['staff'] == index),
+
+    width = (max(st['number'] for st in staves) + 1) if staves else 0
+    sorted_nums = [n for n in sorted(rows) if n < len(bands) and rows[n]]
+    sorted_rows = {n: _strip_edge_dynamics(sorted(rows[n], key=lambda s: s['x0'])) for n in sorted_nums}
+    sorted_nums = [n for n in sorted_nums if sorted_rows[n]]
+
+    # Pre-build note columns per staff.
+    cols_by_staff: dict[int, list[list[int]]] = {}
+    for s_idx in range(len(staves)):
+        cols: list[list[int]] = []
+        for at in sorted((at for at, note in enumerate(result['notes']) if note['staff'] == s_idx),
                          key=lambda at: result['notes'][at]['x']):
-            if columns and result['notes'][at]['x'] - result['notes'][columns[-1][0]]['x'] <= 0.75 * space:
-                columns[-1].append(at)
+            if cols and result['notes'][at]['x'] - result['notes'][cols[-1][0]]['x'] <= 0.75 * space:
+                cols[-1].append(at)
             else:
-                columns.append([at])
-        if not columns or not row:
-            continue
-        places = [result['notes'][column[0]]['x'] for column in columns]
-        # Merge a margin verse number ('1.', '2.') onto the first syllable so it does not shift note alignment.
-        if len(row) >= 2 and re.match(r'^[1-9]\.?$', row[0]['text'].strip()):
-            w0 = min((row[0]['x0'] + row[0]['x1']) / 2, row[0]['x0'] + 1.5 * space)
-            w1 = min((row[1]['x0'] + row[1]['x1']) / 2, row[1]['x0'] + 1.5 * space)
-            if row[0]['x0'] < places[0] - 0.25 * space and abs(w1 - places[0]) < abs(w0 - places[0]):
-                row = [dict(row[1], text=f"{row[0]['text'].strip()} {row[1]['text']}")] + row[2:]
-        # A short syllable stands with its middle under the note, a long one begins under it.
-        wants = [min((syllable['x0'] + syllable['x1']) / 2, syllable['x0'] + 1.5 * space) for syllable in row]
-        melisma = _melisma_columns(columns, result['notes'], result.get('part_notes'))
-        # The syllables and the notes keep their order: the pairs that stand nearest to each other in all.
-        skip = UNDER * space
-        cost = np.zeros((len(row) + 1, len(places) + 1))
-        cost[1:, 0] = skip * np.arange(1, len(row) + 1)
-        for i in range(1, len(row) + 1):
-            for j in range(1, len(places) + 1):
-                apart = abs(wants[i - 1] - places[j - 1])
-                match_cost = (cost[i - 1, j - 1] + apart) if (apart <= skip and not melisma[j - 1]) else np.inf
-                cost[i, j] = min(cost[i, j - 1], cost[i - 1, j] + skip, match_cost)
-        i, j = len(row), len(places)
-        under: dict[int, int] = {}
-        while i and j:
-            apart = abs(wants[i - 1] - places[j - 1])
-            if apart <= skip and not melisma[j - 1] and cost[i, j] == cost[i - 1, j - 1] + apart:
-                under[i - 1] = j - 1
-                i, j = i - 1, j - 1
-            elif cost[i, j] == cost[i, j - 1]:
-                j -= 1
-            else:
-                i -= 1
-        if ONE_NOTE:
-            # Two syllables that the list of words made of one piece of the page ('cut', ocr._parted), with one note
-            # for the two between syllables that have notes of their own, and the piece's middle under that note:
-            # the page sets the piece under one note.
-            for at in range(len(row) - 1, 0, -1):
-                if row[at].get('cut') and row[at - 1].get('join') and (at in under) != (at - 1 in under) \
-                        and (at == 1 or at - 2 in under) and (at + 1 == len(row) or at + 1 in under):
-                    note = under.get(at, under.get(at - 1))
-                    if abs((row[at - 1]['x0'] + row[at]['x1']) / 2 - places[note]) > ONE_NOTE * space:
-                        continue
-                    row[at - 1] = dict(row[at - 1], text=row[at - 1]['text'] + row[at]['text'], x1=row[at]['x1'],
-                                       join=row[at]['join'])
-                    del row[at]
-                    under = {(index if index < at else index - 1): j for index, j in under.items() if index != at}
-                    under[at - 1] = note
-        texts: dict[int, str] = {}
-        first: dict[int, int] = {}       # for each note with words: its first and its last syllable in the row
-        final: dict[int, int] = {}
-        last, before, begun, end_at = None, '', 0, 0
-        for at, syllable in enumerate(row):
-            text = syllable['text'].strip(".,'")
-            if not text:
-                continue
-            end_at = at
-            link = '-' if at and row[at - 1].get('join') else ' '
-            if at in under:
-                last = under[at]
-                texts[last] = (before + link + text) if before else text
-                first[last], final[last] = (begun if before else at), at
-                before = ''
-            elif not RECITED:
-                continue
-            elif last is None:
-                if not before:
-                    begun = at
-                before = (before + link + text) if before else text
-            else:
-                texts[last] += link + text
-                final[last] = at
-        if not texts and before and RECITED and columns:
-            usable = [j for j in range(len(columns)) if not melisma[j]]
-            if usable:
-                row_x0, row_x1 = row[begun]['x0'], row[end_at]['x1']
-                best_j = min(usable, key=lambda j: (
-                    0.0 if row_x0 <= places[j] <= row_x1
-                    else min(abs(places[j] - row_x0), abs(places[j] - row_x1))
-                ))
-                dist = (0.0 if row_x0 <= places[best_j] <= row_x1
-                        else min(abs(places[best_j] - row_x0), abs(places[best_j] - row_x1)))
-                limit = (12.0 if any(s.get('join') for s in row) else 8.0) * space
-                toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
-                toks = [t for t in toks if t]
-                has_vowel_word = any(len(t) >= 2 and any(c in 'aeiouy' for c in t) for t in toks)
-                is_rubric = bool(row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS)
-                is_dyn = bool(toks and all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks))
-                if dist <= limit and has_vowel_word and not is_rubric and not is_dyn:
-                    texts[best_j] = before
-                    first[best_j] = begun
-                    final[best_j] = end_at
-        if not texts:
-            continue
-        verse = verse_of.get(index, 0) + 1
-        verse_of[index] = verse
-        last_band_of[index] = band
-        for j, text in texts.items():
-            column = columns[j]
+                cols.append([at])
+        cols_by_staff[s_idx] = cols
+
+    # Group candidate bands under each staff first so we can detect below-staff occupancy and editorial cues.
+    under_map: dict[int, list[int]] = collections.defaultdict(list)
+    above_only: list[int] = []
+    for n in sorted_nums:
+        b = bands[n]
+        over = [i for i, st in enumerate(staves) if st['rows'][4] < b['top']]
+        if over:
+            up_i = max(over, key=lambda i: staves[i]['rows'][4])
+            under_map[up_i].append(n)
+        else:
+            above_only.append(n)
+
+    # Identify polyphonic above-staff Voice-1 lyric bands on multi-staff systems (width >= 2, staff['number'] == 0).
+    above_for: dict[int, int] = {}
+    reassigned: set[int] = set()
+    if width >= 2:
+        # Count how many bottom staves (number == width - 1) have close below-staff lyric bands (within 2.5 space).
+        bottom_staves = [i for i, st in enumerate(staves) if st['number'] == width - 1]
+        bottom_with_close_below = sum(
+            1 for bi in bottom_staves
+            if any(
+                (bands[n]['top'] - staves[bi]['rows'][4]) <= 2.8 * space
+                and not any(
+                    staves[di]['rows'][0] > bands[n]['bottom']
+                    and (staves[di]['rows'][0] - bands[n]['bottom']) < 0.75 * (bands[n]['top'] - staves[bi]['rows'][4])
+                    for di in range(len(staves))
+                )
+                for n in under_map.get(bi, [])
+            )
+        )
+        bottom_usually_silent = len(bottom_staves) >= 2 and bottom_with_close_below <= 1
+
+        def _valid_above_lyric(n: int, dn_i: int) -> bool:
+            if staves[dn_i]['number'] != 0 or not cols_by_staff.get(dn_i):
+                return False
+            # Require the target top staff to also have a below-staff lyric band (true 2-voice polyphonic text split).
+            if not under_map.get(dn_i):
+                return False
+            row = _strip_edge_dynamics(sorted_rows[n], above=True)
+            if not row:
+                return False
+            first_raw = row[0].get('text', '').strip().lower()
+            if first_raw in RUBRIC_LABELS or first_raw.rstrip(':') in _HEADER_WORDS:
+                return False
+            if _is_cue_band(bands[n], row, None, None, staves[dn_i], space):
+                return False
+            toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+            toks = [t for t in toks if t]
+            if not toks or any(t in _HEADER_WORDS for t in toks[:2]):
+                return False
+            # Never treat performance instructions, dynamics, or spoken priest/deacon rubrics as above-staff lyrics.
+            if any(t in _CUE_KEYWORDS or t in _STRICT_MUSICAL for t in toks):
+                return False
+            # Require a substantial lyric phrase spanning a real share of the staff (rules out short pencil/tempo marks
+            # like 'sins alto', 'dim. leggiero', 'sostenuto', 'poco a poco').
+            staff_w = max(space, float(staves[dn_i]['x1'] - staves[dn_i]['x0']))
+            row_span = float(row[-1]['x1'] - row[0]['x0'])
+            has_join = any(s.get('join') for s in row)
+            min_span = 0.25 if (has_join and len(above_for) >= 1) else 0.35
+            if row_span < min_span * staff_w:
+                return False
+            real_syls = [t for t in toks if len(t) >= 2 or t in ('a', 'i', 'o')]
+            if len(real_syls) < (3 if has_join else 4):
+                return False
+            # Require real English/choral words (blocks garbled tempo/dynamic markings like 'din- ,eggiera CoOn n- ,o').
+            avg_sure = sum(float(s.get('sure', 0.0)) for s in row) / max(1, len(row))
+            if avg_sure < 38.0:
+                return False
+            lex = default_words()
+            if lex:
+                words_in_row: list[str] = []
+                cur = ''
+                for s in row:
+                    cur += re.sub(r'[^a-z]', '', s.get('text', '').lower())
+                    if not s.get('join'):
+                        if cur:
+                            words_in_row.append(cur)
+                        cur = ''
+                if cur:
+                    words_in_row.append(cur)
+                w_real = [w for w in words_in_row if len(w) >= 2]
+                if w_real and sum(1 for w in w_real if w in lex) < 0.50 * len(w_real):
+                    return False
+                common_long = sum(1 for w in words_in_row if len(w) >= 3 and lex.get(w, 0) >= 20)
+                if common_long < 1:
+                    return False
+            # Reject sparse noisy bands (e.g. stray clef letters + 1 word) from hijacking above-staff Voice 1.
+            if bands[n].get('few') and (sum(len(t) >= 2 for t in toks) < 2 or sum(len(t) for t in toks) < 5):
+                return False
+            # Distinguish true contrapuntal two-text polyphony (different text above vs below, e.g. Soprano vs Alto)
+            # from imitative/staggered echoes of the same phrase already printed below the staff.
+            below_toks = {
+                re.sub(r'[^a-z]', '', s.get('text', '').lower())
+                for bn in under_map.get(dn_i, [])
+                for s in sorted_rows.get(bn, [])
+            }
+            below_toks = {t for t in below_toks if len(t) >= 2}
+            above_real = [t for t in toks if len(t) >= 2]
+            if above_real and below_toks:
+                overlap = sum(1 for t in above_real if t in below_toks) / len(above_real)
+                if overlap >= 0.55 and not (len(above_real) <= 3 and len(above_for) >= 1 and len(below_toks) >= len(above_real) + 2):
+                    return False
+            # Reject dense spoken prose rubrics (many words without hyphens packed much tighter than notes).
+            n_cols = len(cols_by_staff[dn_i])
+            if not has_join and len(toks) > max(8, int(1.5 * n_cols)):
+                return False
+            return True
+
+        # Page > 0 top-of-page above-staff soprano lyrics (never page 0 where titles/composers live).
+        if page > 0:
+            for n in above_only:
+                b = bands[n]
+                under_s = [i for i, st in enumerate(staves) if st['rows'][0] > b['bottom']]
+                if not under_s:
+                    continue
+                dn_i = min(under_s, key=lambda i: staves[i]['rows'][0])
+                g_dn = (staves[dn_i]['rows'][0] - b['bottom']) / space
+                if g_dn <= 2.4 and _valid_above_lyric(n, dn_i) and dn_i not in above_for:
+                    above_for[dn_i] = n
+                    reassigned.add(n)
+
+        # Inter-system above-staff soprano lyrics between system k-1 bottom staff and system k top staff.
+        for bi in bottom_staves:
+            for n in list(under_map.get(bi, [])):
+                b = bands[n]
+                under_s = [i for i, st in enumerate(staves) if st['rows'][0] > b['bottom']]
+                if not under_s:
+                    continue
+                dn_i = min(under_s, key=lambda i: staves[i]['rows'][0])
+                if staves[dn_i]['number'] != 0 or dn_i in above_for:
+                    continue
+                g_up = (b['top'] - staves[bi]['rows'][4]) / space
+                g_dn = (staves[dn_i]['rows'][0] - b['bottom']) / space
+                near_top = g_dn <= 2.35 and g_dn < 0.65 * g_up
+                high_ledger_top = bottom_usually_silent and g_dn <= 5.6 and g_up >= 1.8
+                if (near_top or high_ledger_top) and _valid_above_lyric(n, dn_i):
+                    above_for[dn_i] = n
+                    reassigned.add(n)
+
+    def _emit_entries(s_idx: int, columns: list[list[int]], texts: dict[int, str],
+                      first: dict[int, int], final: dict[int, int], work: list[dict],
+                      verse_fn) -> int:
+        added = 0
+        for col_j, text in texts.items():
+            column = columns[col_j]
             top = min(column, key=lambda at: (result['notes'][at]['voice'], -result['notes'][at]['midi']))
             if TIED_NOT and result['notes'][top].get('tie_stop'):
-                # The second note of a tie sings no new syllable: the words are those of a voice that strikes its note.
                 struck = [at for at in column if not result['notes'][at].get('tie_stop')]
                 if struck:
                     top = min(struck, key=lambda at: (result['notes'][at]['voice'], -result['notes'][at]['midi']))
-            # Where the note's words stand in a word: a hyphen before them, a hyphen after them.
-            inside = first[j] > 0 and bool(row[first[j] - 1].get('join'))
-            goes_on = bool(row[final[j]].get('join'))
+            inside = first[col_j] > 0 and bool(work[first[col_j] - 1].get('join'))
+            goes_on = bool(work[final[col_j]].get('join'))
             syllabic = {(False, False): 'single', (False, True): 'begin', (True, True): 'middle', (True, False): 'end'}[(inside, goes_on)]
+            verse = verse_fn(col_j, top)
             for notes in (result['notes'], result['part_notes']):
                 if verse == 1:
                     notes[top]['lyric'] = text
@@ -1062,5 +1291,77 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 entries[:] = [item for item in entries if item[0] != verse]
                 entries.append((verse, text, syllabic))
                 entries.sort(key=lambda item: item[0])
-            count += 1
+            added += 1
+        return added
+
+    verse_of: dict[int, int] = {}
+    last_band_of: dict[int, dict] = {}
+    above_spans_of: dict[int, list[tuple[float, float]]] = {}
+    above_cols_of: dict[int, set[int]] = {}
+    count = 0
+
+    # Attach polyphonic above-staff Voice-1 lyrics first so below-staff bands seamlessly split into Voice 2 inside
+    # each polyphonic cluster while still supplying Voice 1 outside it.
+    for dn_i, n in sorted(above_for.items()):
+        columns = cols_by_staff.get(dn_i) or []
+        row = _strip_edge_dynamics(sorted_rows[n], above=True)
+        if not columns or not row:
+            continue
+        texts, first, final, work = _align_row_to_columns(row, columns, result, space)
+        if not texts:
+            continue
+        count += _emit_entries(dn_i, columns, texts, first, final, work, lambda _j, _top: 1)
+        matched_xs = sorted(result['notes'][columns[col_j][0]]['x'] for col_j in texts)
+        staff_span = max(space, result['notes'][columns[-1][0]]['x'] - result['notes'][columns[0][0]]['x'])
+        if len(texts) >= 4 and (matched_xs[-1] - matched_xs[0]) >= 0.55 * staff_span:
+            above_spans_of[dn_i] = [(0.0, 1e9)]
+        else:
+            clusters: list[tuple[float, float]] = []
+            for mx in matched_xs:
+                if clusters and mx - clusters[-1][1] <= 7.5 * space:
+                    clusters[-1] = (clusters[-1][0], mx)
+                else:
+                    clusters.append((mx, mx))
+            above_spans_of[dn_i] = [(c0 - 1.8 * space, c1 + 1.8 * space) for c0, c1 in clusters]
+        above_cols_of[dn_i] = set(texts.keys())
+
+    # Process remaining below-staff bands in staff order, filtering non-sung editorial/voice cue bands.
+    for index in range(len(staves)):
+        cand_nums = [n for n in under_map.get(index, []) if n not in reassigned]
+        if not cand_nums:
+            continue
+        columns = cols_by_staff.get(index) or []
+        if not columns:
+            continue
+        for pos, number in enumerate(cand_nums):
+            band = bands[number]
+            row = sorted_rows[number]
+            next_n = cand_nums[pos + 1] if pos + 1 < len(cand_nums) else None
+            next_band = bands[next_n] if next_n is not None else None
+            next_row = sorted_rows[next_n] if next_n is not None else None
+            if _is_cue_band(band, row, next_band, next_row, staves[index], space):
+                continue
+            if index in last_band_of:
+                if not _is_stacked_verse(band, last_band_of[index], staves, space, row):
+                    continue
+            elif row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
+                continue
+            texts, first, final, work = _align_row_to_columns(row, columns, result, space)
+            if not texts:
+                continue
+            verse = verse_of.get(index, 0) + 1
+            verse_of[index] = verse
+            last_band_of[index] = band
+            if index in above_spans_of and verse == 1:
+                spans = above_spans_of[index]
+                taken = above_cols_of[index]
+                count += _emit_entries(
+                    index, columns, texts, first, final, work,
+                    lambda col_j, _top, spans=spans, taken=taken: (
+                        2 if (col_j in taken or any(ax0 <= result['notes'][columns[col_j][0]]['x'] <= ax1 for ax0, ax1 in spans)) else 1
+                    ),
+                )
+            else:
+                v_out = verse + 1 if index in above_spans_of else verse
+                count += _emit_entries(index, columns, texts, first, final, work, lambda _j, _top, v=v_out: v)
     return count

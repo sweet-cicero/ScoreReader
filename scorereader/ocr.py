@@ -164,7 +164,7 @@ MEND_NEAR = True         # (MEND) where the list holds two or more words one let
 #                          of the first language file: a further file's reading is chosen by its letters outside the
 #                          list (SECOND), and a word mended there made a reading win that had misread two others.
 #                          False: off
-MEND_TWIN = (('m', 'rn'), ('n', 'ri'))   # with a list of words: a word of three letters or more that the list does not
+MEND_TWIN = (('m', 'rn'), ('n', 'ri'), ('m', 'ri'))   # with a list of words: a word of three letters or more that the list does not
 #                          hold becomes the list's word that has the two letters where the one letter was read ('bom'
 #                          is 'born': an r and an n that touch are an m for Tesseract at every size and with every
 #                          file, and it is sure of the m; 'Chnst' is 'Christ': a narrow face joins the r and the i
@@ -330,6 +330,7 @@ FEW_DASHES = (0.25, 0.25, 1.5, 0.3, 0.85)   # a row of few words (words.SPARSE) 
 FEW_SIZE = 500             # the sizes of that last look are coded under -FEW_SIZE (-540: 40 px high)
 ENH_CLAHE = 200            # lazy pre-OCR CLAHE fallback encoded as -(ENH_CLAHE + size)
 ENH_OTSU = 300             # lazy pre-OCR Otsu + despeckle fallback encoded as -(ENH_OTSU + size)
+ENH_STRETCH = 400          # lazy pre-OCR 1.35x horizontal stretch for condensed sans-serif fonts
 HELD = (1.2, 0.25, 0.35)   # the line of a held syllable is taken out of the picture before Tesseract
 #                          reads the row: a level line this many times as long as the band is high or longer, this
 #                          share of the band's height thick at most, that lies this near the band's lower edge
@@ -621,6 +622,14 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
             elif piece and piece[0] not in LINES and any(sign.isalpha() for sign in piece):
                 start = at
                 for part in _at_stops(piece) if STOP_INSIDE else [piece]:
+                    # Strip stray dust-speck interior apostrophes in 2-letter non-contraction tokens (e.g. "t'o" -> "to").
+                    if "'" in part or '’' in part or '‘' in part:
+                        norm_p = part.replace('’', "'").replace('‘', "'")
+                        alpha_p = ''.join(ch for ch in norm_p.lower() if ch.isalpha())
+                        if len(alpha_p) == 2 and norm_p.lower().strip(STOPS) not in {"i'm", "i'd"} \
+                                and (not known or alpha_p in known):
+                            if re.match(r"^[A-Za-z]['][A-Za-z][.,;:!?]*$", norm_p):
+                                part = norm_p.replace("'", '')
                     found.append({'text': part, 'x0': left + wide * start, 'x1': left + wide * (start + len(part)),
                                   'join': False, 'sure': sure})
                     if spared:
@@ -1098,8 +1107,31 @@ def _cuts(read: str, known: dict[str, int], fits: bool = False) -> list[int]:
                 if allowed([read[first:last] for first, last in zip((0,) + cuts, cuts + (len(read),))])]
         if ways:
             # (A way with a piece that holds no vowel counts as a way and is not taken: ENDS_VOWEL only takes cuts away.)
-            return ways[0] if len(ways) == 1 and not mute([read[first:last] for first, last in
-                                                           zip([0, *ways[0]], [*ways[0], len(read)])]) else []
+            if len(ways) == 1:
+                chosen = ways[0]
+            else:
+                pairs = getattr(known, 'pairs', None) or frozenset()
+                pair_ways = [
+                    w for w in ways
+                    if all((a, b) in pairs for a, b in zip(
+                        [read[s:e] for s, e in zip([0, *w], [*w, len(read)])],
+                        [read[s:e] for s, e in zip([0, *w], [*w, len(read)])][1:],
+                    ))
+                ]
+                if len(pair_ways) == 1:
+                    chosen = pair_ways[0]
+                else:
+                    ranked = sorted(
+                        ways,
+                        key=lambda w: min(known.get(read[s:e], 0) for s, e in zip([0, *w], [*w, len(read)])),
+                        reverse=True,
+                    )
+                    top_c = min(known.get(read[s:e], 0) for s, e in zip([0, *ranked[0]], [*ranked[0], len(read)]))
+                    nxt_c = min(known.get(read[s:e], 0) for s, e in zip([0, *ranked[1]], [*ranked[1], len(read)]))
+                    chosen = ranked[0] if top_c >= 10 * max(1, nxt_c) else None
+            if chosen is not None and not mute([read[first:last] for first, last in zip([0, *chosen], [*chosen, len(read)])]):
+                return chosen
+            return []
     return []
 
 
@@ -1398,6 +1430,13 @@ def _mend(syllables: list[dict], known: dict[str, int], mended: list | None = No
             continue
         part, place = places[min(at, len(places) - 1)]
         text = part['text']
+        if how == 'more' and at > 0 and at < len(places):
+            prev_part = places[at - 1][0]
+            if prev_part is not part and (
+                prev_part['text'].rstrip().endswith(("'", '’')) or text.lstrip().startswith(("'", '’'))
+            ):
+                # Do not invent an extra syllable across an explicit printed poetic apostrophe elision (e.g. hon'-ra-ble).
+                continue
         if mended is not None and (how != 'less' or sum(sign.isalpha() for sign in text) > 1):
             mended.append(read)
         if how == 'less':
@@ -1707,17 +1746,112 @@ def _four_a(words: list[tuple[str, float, float, float]], grey: np.ndarray, band
     return found
 
 
+def _system_bar_xs(grey: np.ndarray, upper: dict, lower: dict, space: float) -> list[float]:
+    """Finds x-coordinates of solid or dashed system-spanning barlines crossing between `upper` and `lower` staves."""
+    h, w = grey.shape
+    x0 = max(0, int(min(upper['x0'], lower['x0']) - 0.5 * space))
+    x1 = min(w, int(max(upper['x1'], lower['x1']) + 0.5 * space))
+    u0, u1 = max(0, int(round(upper['rows'][0]))), min(h, int(round(upper['rows'][4])) + 1)
+    l0, l1 = max(0, int(round(lower['rows'][0]))), min(h, int(round(lower['rows'][4])) + 1)
+    if x1 <= x0 or u1 <= u0 or l1 <= l0 or l0 <= u1:
+        return []
+    ink_u = (grey[u0:u1, x0:x1] < 128).mean(axis=0)
+    ink_l = (grey[l0:l1, x0:x1] < 128).mean(axis=0)
+    ink_g = (grey[u1:l0, x0:x1] < 128)
+    # Max in a 5px horizontal window handles slight scan skew between upper and lower staves.
+    k5 = np.ones((1, 5), np.uint8)
+    u_near = cv2.dilate(ink_u[None, :].astype(np.float32), k5)[0]
+    l_near = cv2.dilate(ink_l[None, :].astype(np.float32), k5)[0]
+    g_frac = ink_g.mean(axis=0) if ink_g.size else np.zeros(x1 - x0, dtype=np.float32)
+    # Solid system-spanning barline: strong vertical fill in both staves + substantial fill in the gap.
+    solid = (u_near >= 0.78) & (l_near >= 0.78) & (g_frac >= 0.45)
+    # Dashed system-spanning barline: vertical runs in both staves + >= 3 separate dashes across the gap.
+    cand_dash = (u_near >= 0.28) & (l_near >= 0.28) & (g_frac >= 0.16) & (g_frac <= 0.75) & (~solid)
+    dashed = np.zeros_like(solid)
+    if cand_dash.any() and ink_g.shape[0] >= 12:
+        for col in np.flatnonzero(cand_dash):
+            # Collapse 3px neighborhood to catch slightly tilted dashed barlines.
+            c0, c1 = max(0, col - 1), min(ink_g.shape[1], col + 2)
+            strip = ink_g[:, c0:c1].any(axis=1).astype(np.int8)
+            transitions = int((np.diff(np.concatenate(([0], strip, [0]))) == 1).sum())
+            # Require thin isolated dashes (flanks mostly paper so we never match dense text/stems).
+            flank_l = float(ink_g[:, max(0, col - 4):max(1, col - 1)].mean()) if col >= 2 else 0.0
+            flank_r = float(ink_g[:, min(ink_g.shape[1] - 1, col + 2):min(ink_g.shape[1], col + 5)].mean()) if col + 2 < ink_g.shape[1] else 0.0
+            if transitions >= 3 and flank_l <= 0.14 and flank_r <= 0.14:
+                dashed[col] = True
+    bar_cols = solid | dashed
+    xs: list[float] = []
+    start = None
+    for idx, flag in enumerate(list(bar_cols) + [False]):
+        if flag and start is None:
+            start = idx
+        elif not flag and start is not None:
+            width_run = idx - start
+            if width_run <= max(4, int(round(0.55 * space))):
+                xs.append(float(x0) + (start + idx - 1) / 2.0)
+            start = None
+    return xs
+
+
+def _is_barline_token(text: str, left: float, right: float, grey: np.ndarray, band: dict) -> bool:
+    """Returns True when a single-character vertical-stroke token ('I','l','i','|','!','1','t') sits on a barline."""
+    alpha = ''.join(sign for sign in text.lower() if sign.isalpha())
+    bare_tok = text.strip(STOPS + '\'"‘’“”()[]')
+    is_vert_tok = (len(alpha) == 1 and alpha in ('i', 'l', 't', 'j')) or bare_tok in ('|', '!', '1', 'I', 'l', 'i')
+    if not is_vert_tok:
+        return False
+    b_top, b_bot = int(band['top']), int(band['bottom'])
+    high = max(1, b_bot - b_top)
+    first, last = max(0, int(left)), min(grey.shape[1], int(right) + 1)
+    if last <= first or (right - left) > 1.35 * high:
+        return False
+    bar_xs = band.get('bar_xs') or ()
+    space = float(band.get('space') or high)
+    if bar_xs and any(first - 0.25 * space <= bx <= last + 0.25 * space for bx in bar_xs):
+        return True
+    ext = int(round(0.60 * high))
+    top_ext, bot_ext = max(0, b_top - ext), min(grey.shape[0], b_bot + ext)
+    if bot_ext > b_bot and b_top > top_ext:
+        c0, c1 = max(0, first - 2), min(grey.shape[1], last + 3)
+        sub = (grey[top_ext:bot_ext, c0:c1] < 128).astype(np.uint8)
+        closed = cv2.morphologyEx(sub, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
+        above_len = b_top - top_ext
+        below_start = b_bot - top_ext
+        col_all = closed.mean(axis=0)
+        col_up = closed[:above_len].mean(axis=0) if above_len > 0 else np.zeros(c1 - c0)
+        col_dn = closed[below_start:].mean(axis=0) if below_start < closed.shape[0] else np.zeros(c1 - c0)
+        if float(col_all.max()) >= 0.85 or bool(((col_up >= 0.65) & (col_dn >= 0.65)).any()):
+            return True
+        if (right - left) <= 0.65 * high:
+            any_row = closed.any(axis=1)
+            if float(any_row.mean()) >= 0.88 and float(any_row[:above_len].mean()) >= 0.70 \
+                    and float(any_row[below_start:].mean()) >= 0.70:
+                return True
+    return False
+
+
 def _no_solid(words: list[tuple[str, float, float, float]], grey: np.ndarray, band: dict) -> list[tuple[str, float, float, float]]:
-    """The words of a line without those that are solid ink (see SOLID)."""
-    top, bottom = int(band['top']), int(band['bottom'])
-    room = int(round(SOLID[2] * (bottom - top)))
-    top, bottom = max(0, top - room), bottom + room
+    """The words of a line without those that are solid ink or system-spanning barlines (see SOLID)."""
+    b_top, b_bot = int(band['top']), int(band['bottom'])
+    high = max(1, b_bot - b_top)
+    room = int(round(SOLID[2] * high))
+    top, bottom = max(0, b_top - room), min(grey.shape[0], b_bot + room)
+    bar_xs = band.get('bar_xs') or ()
+    space = float(band.get('space') or high)
     found = []
     for text, left, right, sure in words:
         first, last = max(0, int(left)), min(grey.shape[1], int(right) + 1)
-        if sum(sign.isalpha() for sign in text) >= 2 and last > first and bottom > top \
+        alpha = ''.join(sign for sign in text.lower() if sign.isalpha())
+        if len(alpha) >= 2 and last > first and bottom > top \
                 and ((grey[top:bottom, first:last] < 128).mean(axis=0) > SOLID[1]).mean() >= SOLID[0]:
             continue
+        if _is_barline_token(text, left, right, grey, band):
+            continue
+        # Peel a vertical barline glued onto the left edge of a word ('|and' -> 'land', '|Ho-ly' -> 'IHo-ly').
+        if bar_xs and len(text) >= 3 and text[0] in ('I', 'l', '|') and text[1].isalpha() \
+                and any(abs(left - bx) <= 0.24 * space for bx in bar_xs):
+            step = (right - left) / len(text)
+            text, left = text[1:], left + step
         found.append((text, left, right, sure))
     return found
 
@@ -1961,6 +2095,14 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             return [], -1.0, False, spared
         if ENDS:
             row = _ends(row, known, mend, band.get('carried', '') if MEND_BEFORE else '')
+            if SOLID:
+                # Drop barline 'I'/'l' tokens that Tesseract glued onto an adjacent word ('IHo-ly' -> 'I', 'Ho-ly')
+                # and _ends() just peeled off.
+                row = [
+                    syl for idx_s, syl in enumerate(row)
+                    if syl.get('join') or (idx_s > 0 and row[idx_s - 1].get('join'))
+                    or not _is_barline_token(syl['text'], syl['x0'], syl['x1'], grey, band)
+                ]
         if MEND_REST_STRAY and MEND_BEFORE and mend and band.get('carried'):
             row = _stray_before(row, known, band['carried'])
         mended: list[str] = []
@@ -1972,6 +2114,28 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             row = _mend(row, known, mended, agreed, alike, band.get('carried', ''), first_file)
         held, total = _held(row, known)
         held_min = _held(row, known, ROW_HELD[2])[0]
+        # Reject low-confidence notation-noise bands full of interior/stray punctuation (e.g. 'ar.t “lrrl. I"f o, .L; oft':‘')
+        # that accidentally strip into short 2-3 letter words like 'art'/'if'/'oft' while having zero clean >=4-letter words.
+        if row and sure < 58.0:
+            raw_non_bar = sum(len(w[0].strip('|')) for w in words if w[0].strip('|'))
+            alpha_tot = sum(sum(c.isalpha() for c in s['text']) for s in row)
+            clean_long = sum(
+                1 for w in _read_words(row)
+                if len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 4
+                and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in known
+                and all(all(c.isalpha() or c in ".,;:!?'\"‘’“”-()" for c in p['text']) for p in w)
+                and not any(re.search(r'[A-Za-z][.,;:!?\"‘’“”\\/<>][A-Za-z]', p['text']) for p in w)
+            )
+            weird_toks = sum(
+                1 for s in row
+                if re.search(r'[A-Za-z][.,;:!?\"‘’“”\\/<>0-9][A-Za-z]', s['text'])
+                or sum(not c.isalpha() for c in s['text'].strip(".,;:!?'\"‘’“”-")) >= 1
+            )
+            if clean_long == 0 and (
+                (raw_non_bar >= 10 and alpha_tot < 0.62 * raw_non_bar)
+                or (len(row) >= 3 and weird_toks >= max(2, (len(row) + 1) // 2))
+            ):
+                return [], -1.0, False, spared
         if held_min == 0 and not _lyric_sane(words, row, min_chars=3, min_vowel_words=1):
             # Reject pure stem/barline garbage bands (e.g. "I' I3 I l l\ I") that have zero multi-letter
             # lexicon words and fail lyric sanity, while still allowing clean single-letter "O"/"I" lyrics.
@@ -2166,9 +2330,10 @@ def _other_size(row: list[dict], others: list[list[dict]], known: dict[str, int]
                 for there in _read_words(other):
                     new = letters(there)
                     first, last = there[0]['x0'], there[-1]['x1']
+                    need_share = 0.50 if (len(text) == 1 and len(new) == 2 and known.get(new, 0) >= 50) else share
                     if known.get(new, 0) >= least and len(new) >= 2 and abs(len(new) - len(text)) <= 1 \
                             and text != new + 's' and not 0 < begins >= _begins(known, new) \
-                            and min(right, last) - max(left, first) >= share * max(right - left, last - first, 1e-6) \
+                            and min(right, last) - max(left, first) >= need_share * max(right - left, last - first, 1e-6) \
                             and (choice is None or known[new] > known[letters(choice)]):
                         choice = there
         if choice is not None:
@@ -2300,6 +2465,16 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                                     alike=alike if MEND_ALIKE and known else None,
                                     short=short if SURE_ALIKE and known and (SURE_ALIKE > 1 or not second) else None)
         lacking = _lacking(row, known)
+        if -FEW_SIZE <= size <= -ENH_STRETCH:
+            # Horizontal stretch pass is only for rescuing genuine condensed-font OOV failures on accepted lyric rows:
+            # never resurrect rejected dynamic/noise bands, require >= 2 extra held lexicon letters, and never add OOV noise.
+            if best is None or best[1] < 0:
+                continue
+            if known:
+                h_new, t_new = _held(row, known)
+                h_old, t_old = _held(best[0], known)
+                if h_new < h_old + 2 or (t_new - h_new) > (t_old - h_old):
+                    continue
         if not again:
             firsts |= lacking
             firm = lacking if firm is None else firm & lacking
@@ -2396,50 +2571,87 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                      dashes=dashes) -> list[tuple[str, float, float, float]]:
                 if size not in seen:                   # a size under 0: the picture without the ink that crosses the row
                     files = None
+                    scale_x = 1.0
                     if SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
                         picture, tall, files = part, size % SECOND, others[size // SECOND - 1]
                         scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
                         crop = _resize_scaled(picture, scale)
                     elif size < -FEW_SIZE:             # the picture without the dashes of a row of few words
                         picture, tall = clear, -size - FEW_SIZE
                         scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
                         crop = _resize_scaled(picture, scale)
-                    elif -FEW_SIZE <= size <= -ENH_OTSU:
+                    elif -FEW_SIZE <= size <= -ENH_STRETCH:
+                        tall = -size - ENH_STRETCH
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = 1.55 * scale
+                        src = part
+                        if src.size:
+                            h_s, w_s = src.shape[:2]
+                            dw = max(1, int(round(w_s * scale_x)))
+                            dh = max(1, int(round(h_s * scale)))
+                            crop = cv2.resize(src, (dw, dh), interpolation=cv2.INTER_CUBIC)
+                        else:
+                            crop = src
+                    elif -ENH_STRETCH < size <= -ENH_OTSU:
                         tall = -size - ENH_OTSU
                         scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
                         crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'otsu')
                     elif -ENH_OTSU < size <= -ENH_CLAHE:
                         tall = -size - ENH_CLAHE
                         scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
                         crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'clahe')
                     else:
                         picture, tall = (part, size) if size > 0 else (bare, -size)
                         scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
                         crop = _resize_scaled(picture, scale)
                     if crop.size == 0:
                         seen[size] = []
                         return seen[size]
                     edge = tall // 2
                     crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-                    seen[size] = [(text, first + (left - edge) / scale, first + (right - edge) / scale, sure)
+                    seen[size] = [(text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
                                   for text, left, right, sure in _line(crop, folder, f'{page}_{number}_{size}', files)]
                     if size < -FEW_SIZE:
                         seen[size] = _dashed(seen[size], dashes)
                 return seen[size]
 
             readers.append((read, (() if bare is None else tuple(-size for size in (HIGH,) + tuple(AGAIN or ())))
-                            + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH))
+                            + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH), -(ENH_STRETCH + 56))
                             + (tuple(SECOND * (file + 1) + size for file in range(len(others))
                                      for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
                             + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))))
-        if CLEF:
-            # Each row knows the columns of the clef of the staff over it (see CLEF).
-            staves = layers.get('staves') or []
+        staves = layers.get('staves') or []
+        if staves:
+            bar_cache: dict[tuple[int, int], list[float]] = {}
             marked = []
             for band in bands:
-                over = [staff for staff in staves if staff['rows'][4] < band['top']]
-                left = max(over, key=lambda staff: staff['rows'][4])['x0'] if over else None
-                marked.append(band if left is None else dict(band, clef=(left - CLEF[3] * space, left + CLEF[0] * space)))
+                extra: dict = {'space': space}
+                over = [i for i, staff in enumerate(staves) if staff['rows'][4] < band['top']]
+                under_s = [i for i, staff in enumerate(staves) if staff['rows'][0] > band['bottom']]
+                up_i = max(over, key=lambda i: staves[i]['rows'][4]) if over else None
+                dn_i = min(under_s, key=lambda i: staves[i]['rows'][0]) if under_s else None
+                if CLEF and up_i is not None:
+                    left_s = staves[up_i]['x0']
+                    extra['clef'] = (left_s - CLEF[3] * space, left_s + CLEF[0] * space)
+                bxs: list[float] = []
+                if up_i is not None and dn_i is not None and staves[up_i].get('system') == staves[dn_i].get('system'):
+                    key_b = (up_i, dn_i)
+                    if key_b not in bar_cache:
+                        bar_cache[key_b] = _system_bar_xs(grey, staves[up_i], staves[dn_i], space)
+                    bxs = list(bar_cache[key_b])
+                if up_i is not None:
+                    # Include left system barline/brace edge at staff['x0'] when ink runs through the left edge.
+                    lx = float(staves[up_i]['x0'])
+                    if not any(abs(lx - bx) <= 0.35 * space for bx in bxs):
+                        bxs.append(lx)
+                if bxs:
+                    extra['bar_xs'] = bxs
+                marked.append(dict(band, **extra))
             bands = marked
         mend = bool(known) and _fits([(read(HIGH), band) for (read, _), band in zip(readers, bands)], grey, known)
         under: dict[int, list[tuple[list[dict], float]]] = {}

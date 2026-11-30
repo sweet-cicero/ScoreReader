@@ -1868,6 +1868,81 @@ def test_r6_barline_cell_crease_and_chord_fixes() -> None:
     assert len(cols) == 1 and len(cols[0]) == 1 and len(cols[0][0]) == 2, f'expected octave in 1 column, got {cols}'
 
 
+def test_r6_barline_ocr_cue_and_polyphonic_lyrics() -> None:
+    """Milestone R6.5A: barline OCR filtering, pair-disambiguated splits, apostrophe protection, and cue filtering."""
+    from scorereader import lyrics, ocr
+
+    lex = lyrics.default_words()
+    known = ocr._known(lex)
+
+    # 1. _system_bar_xs detects both solid and dashed system-spanning barlines and rejects isolated ink.
+    sp = 20.0
+    grey = np.full((340, 420), 255, dtype=np.uint8)
+    upper = {'rows': [40.0 + k * sp for k in range(5)], 'x0': 30.0, 'x1': 390.0, 'space': sp}
+    lower = {'rows': [210.0 + k * sp for k in range(5)], 'x0': 30.0, 'x1': 390.0, 'space': sp}
+    # Solid system-spanning barline at x=120
+    grey[40:291, 119:122] = 0
+    # Dashed system-spanning barline at x=260
+    for y in range(40, 291, 12):
+        grey[y:y + 6, 259:261] = 0
+    bxs = ocr._system_bar_xs(grey, upper, lower, sp)
+    assert any(abs(x - 120.0) <= 2.5 for x in bxs), f'missed solid system barline: {bxs}'
+    assert any(abs(x - 260.0) <= 2.5 for x in bxs), f'missed dashed system barline: {bxs}'
+
+    # 2. _is_barline_token and _no_solid strip barline 'I'/'|' tokens and peel glued left-edge barlines.
+    band = {'top': 140.0, 'bottom': 170.0, 'x0': 30.0, 'x1': 390.0, 'bar_xs': [120.0, 260.0], 'space': sp}
+    assert ocr._is_barline_token('I', 117.0, 123.0, grey, band) is True
+    assert ocr._is_barline_token('I', 190.0, 198.0, grey, band) is False
+    cleaned = ocr._no_solid([
+        ('I', 117.0, 123.0, 90.0),
+        ('|and', 120.0, 165.0, 88.0),
+        ('IHo-ly', 259.0, 320.0, 88.0),
+        ('I', 190.0, 198.0, 90.0),
+    ], grey, band)
+    assert [w[0] for w in cleaned] == ['and', 'Ho-ly', 'I'], f'unexpected _no_solid output: {cleaned}'
+
+    # 3. _cuts disambiguates multi-way missing-space splits using lexicon bigrams; _mend keeps apostrophe elisions.
+    assert ocr._cuts('tothe', known) == [2], f'expected to|the split, got {ocr._cuts("tothe", known)}'
+    assert ocr._cuts('bringforth', known) == [5], f'expected bring|forth split, got {ocr._cuts("bringforth", known)}'
+    elided = [
+        {'text': "hon'", 'x0': 40.0, 'x1': 85.0, 'join': True, 'sure': 90.0},
+        {'text': 'ra', 'x0': 90.0, 'x1': 120.0, 'join': True, 'sure': 90.0},
+        {'text': 'ble', 'x0': 125.0, 'x1': 160.0, 'join': False, 'sure': 90.0},
+    ]
+    ocr._mend(elided, known)
+    assert [s['text'] for s in elided] == ["hon'", 'ra', 'ble'], f'apostrophe elision altered: {elided}'
+
+    # 4. _is_cue_band rejects editorial voice cues ('Alternate-Tenor', split 'ten'+'or') but keeps 'ex-alt'.
+    staff = {'rows': [40.0 + k * sp for k in range(5)], 'x0': 30.0, 'x1': 390.0, 'space': sp}
+    cue_band = {'top': 140.0, 'bottom': 165.0, 'x0': 40.0, 'x1': 220.0}
+    cue_row = [{'text': 'Al-ter-nate', 'x0': 40.0, 'x1': 130.0, 'join': True},
+               {'text': 'Ten-or', 'x0': 135.0, 'x1': 210.0, 'join': False}]
+    assert lyrics._is_cue_band(cue_band, cue_row, None, None, staff, sp) is True
+    split_tenor = [{'text': 'end', 'x0': 40.0, 'x1': 70.0, 'join': False},
+                   {'text': 'ten', 'x0': 80.0, 'x1': 110.0, 'join': False},
+                   {'text': 'or', 'x0': 115.0, 'x1': 135.0, 'join': False}]
+    assert lyrics._is_cue_band(cue_band, split_tenor, None, None, staff, sp) is True
+    lyric_row = [{'text': 'ex', 'x0': 40.0, 'x1': 70.0, 'join': True},
+                 {'text': 'alt', 'x0': 75.0, 'x1': 110.0, 'join': False},
+                 {'text': 'the', 'x0': 120.0, 'x1': 155.0, 'join': False},
+                 {'text': 'Lord', 'x0': 165.0, 'x1': 215.0, 'join': False}]
+    assert lyrics._is_cue_band(cue_band, lyric_row, None, None, staff, sp) is False
+
+    # 5. _strip_edge_dynamics removes dynamic marks at row edges while keeping real lyric words.
+    row_dyn = [{'text': 'pp', 'join': False}, {'text': 'Ho', 'join': True}, {'text': 'ly', 'join': False}, {'text': 'f', 'join': False}]
+    assert [s['text'] for s in lyrics._strip_edge_dynamics(row_dyn)] == ['Ho', 'ly']
+    row_keep = [{'text': 'I', 'join': False}, {'text': 'sing', 'join': False}, {'text': 'to', 'join': False}]
+    assert [s['text'] for s in lyrics._strip_edge_dynamics(row_keep, above=True)] == ['I', 'sing', 'to']
+
+    # 6. _text_row rejects low-confidence interior-punctuation OCR noise bands, and _syllables cleans dust "t'o" -> "to".
+    noise_words = [('ar.t', 40.0, 80.0, 28.0), ('"lrrl.', 90.0, 140.0, 22.0), ('I"f', 150.0, 180.0, 30.0),
+                   ('o,', 190.0, 215.0, 35.0), ('.L;', 225.0, 255.0, 25.0), ("oft':", 265.0, 305.0, 29.0)]
+    n_row, n_fit, _ = ocr._text_row(noise_words, grey, band, known, mend=True)
+    assert n_row == [] and n_fit < 0, f'expected punctuation noise band rejected, got {n_row} ({n_fit})'
+    syl_apos = ocr._syllables([("t'o", 40.0, 70.0, 85.0), ("I'm", 80.0, 115.0, 90.0)], known, high=30.0)
+    assert [s['text'] for s in syl_apos] == ['to', "I'm"], f'unexpected apostrophe clean: {syl_apos}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -1902,6 +1977,7 @@ TESTS = [
     test_r6_offline_lexicon_and_nocross,
     test_r6_tie_lens_chord_and_cross_page_alter,
     test_r6_barline_cell_crease_and_chord_fixes,
+    test_r6_barline_ocr_cue_and_polyphonic_lyrics,
 ]
 
 
