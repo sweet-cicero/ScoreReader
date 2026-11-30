@@ -323,6 +323,8 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 stacked = bool(STACKED) and event['stem_x'] is not None and any(
                     other['voice'] == event['voice'] and other['stem_x'] is not None and other['place'] != event['place']
                     and (abs(other['x'] - event['x']) <= STACKED * space
+                         or (abs(other['place'] - event['place']) >= 5 and other['length'] == event['length']
+                             and abs(other['x'] - event['x']) <= 0.78 * space)
                          or STACKED_NEAR is not None and abs(other['x'] - event['x']) <= STACKED_NEAR[0] * space
                          and 0 < other['place'] - event['place'] <= STACKED_NEAR[2]
                          and event['head']['x0'] - other['head']['x1'] <= STACKED_NEAR[1] * space

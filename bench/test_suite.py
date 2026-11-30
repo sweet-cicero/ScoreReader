@@ -1815,6 +1815,59 @@ def test_r6_tie_lens_chord_and_cross_page_alter() -> None:
     assert b2[0][0]['alter'] == 0 and b2[0][0]['midi'] == 65, f'expected explicit natural F4 (65), got {b2[0][0]}'
 
 
+def test_r6_barline_cell_crease_and_chord_fixes() -> None:
+    """Milestone R6.3B: page-crease rejection, key-vote miss guard, hollow flag-loop guard, and octave stacking."""
+    from scorereader import music, starts, symbols
+
+    # 1. _is_page_crease rejects continuous thin vertical fold lines past system top/bottom, keeping real dashed barlines.
+    sp = 20.0
+    grey = np.full((500, 400), 255, dtype=np.uint8)
+    ink = np.zeros((500, 400), dtype=np.uint8)
+    staves = [
+        {'system': 0, 'number': 0, 'rows': [160.0 + k * sp for k in range(5)], 'x0': 20, 'x1': 380, 'space': sp},
+        {'system': 0, 'number': 1, 'rows': [290.0 + k * sp for k in range(5)], 'x0': 20, 'x1': 380, 'space': sp},
+    ]
+    # Real dashed barline at x=120 inside system [160..370] only.
+    for y in range(160, 370, 10):
+        grey[y:y + 5, 119:122] = 10
+        ink[y:y + 5, 119:122] = 1
+    # Continuous pale vertical scan crease at x=260 spanning page margins [20..480].
+    grey[20:480, 259:261] = 160
+    ink[160:370, 259:261] = 1
+    layers = {'grey': grey, 'ink': ink, 'staves': staves, 'space': sp}
+    assert symbols._is_page_crease(layers, staves, staves[0], 120, sp) is False
+    assert symbols._is_page_crease(layers, staves, staves[0], 260, sp) is True
+
+    # 2. vote_key does not let a high-miss (miss > 0.75) false key candidate overrule key=0 in a tie vote.
+    rows = [
+        {'clef': 'G', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False},
+        {'clef': 'F', 'key': -1, 'key_clef': 'F', 'miss': 1.12, 'weak': False},
+    ]
+    assert starts.vote_key(rows) == 0, f'expected key=0 on high-miss tie, got {starts.vote_key(rows)}'
+    rows_real = [
+        {'clef': 'G', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False},
+        {'clef': 'F', 'key': -1, 'key_clef': 'F', 'miss': 0.25, 'weak': False},
+    ]
+    assert starts.vote_key(rows_real) == -1, 'real low-miss key signature should still break tie'
+
+    # 3. without_flag_loops never drops a hollow head stacked above another hollow head (whole/half chords).
+    h_low = {'staff': 0, 'cx': 100.0, 'cy': 200.0, 'hollow': True, 'tails': {'up': 1},
+             'stems': [{'direction': 'up', 'x': 110.0, 'end': 170.0}]}
+    h_high = {'staff': 0, 'cx': 101.0, 'cy': 180.0, 'hollow': True, 'tails': {'up': 1},
+              'stems': [{'direction': 'up', 'x': 110.0, 'end': 170.0}]}
+    kept = symbols.without_flag_loops([h_low, h_high], sp)
+    assert len(kept) == 2, f'stacked hollow heads must not be dropped as flag loops, got {len(kept)}'
+
+    # 4. staff_columns groups same-voice wide-interval octaves offset by 0.68*space into one column.
+    staff = {'rows': [100.0 + k * sp for k in range(5)], 'space': sp, 'x0': 20, 'x1': 400}
+    g2 = {'cx': 200.0, 'x0': 188, 'x1': 212, 'place': -4.0, 'hollow': False, 'tails': {'down': 0},
+          'stems': [{'direction': 'down', 'x': 188.0}]}
+    g3 = {'cx': 213.6, 'x0': 202, 'x1': 226, 'place': 3.0, 'hollow': False, 'tails': {'down': 0},
+          'stems': [{'direction': 'down', 'x': 202.0}]}
+    cols = music.staff_columns(staff, [g2, g3], [], sp)
+    assert len(cols) == 1 and len(cols[0]) == 1 and len(cols[0][0]) == 2, f'expected octave in 1 column, got {cols}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -1848,6 +1901,7 @@ TESTS = [
     test_m6_ocr_multiverse_carryover,
     test_r6_offline_lexicon_and_nocross,
     test_r6_tie_lens_chord_and_cross_page_alter,
+    test_r6_barline_cell_crease_and_chord_fixes,
 ]
 
 

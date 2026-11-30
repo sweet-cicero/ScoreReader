@@ -1149,10 +1149,21 @@ def _cells_out(layers: dict, whole: np.ndarray, holes: np.ndarray, x: int, y: in
     thick = max(staff['thick'] for staff in layers['staves'])
     half, slack = thick / 2, max(CELL_OUT[2], thick / 2)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(inside, connectivity=4)
-    cells, under = np.zeros(whole.shape, bool), np.zeros(whole.shape, bool)
+    cells, under, bar_cells = np.zeros(whole.shape, bool), np.zeros(whole.shape, bool), np.zeros(whole.shape, bool)
+    staff_idx = _staff_of(layers, x + whole.shape[1] / 2, y + whole.shape[0] / 2)
+    staff_span = (int(layers['staves'][staff_idx]['rows'][0]), int(layers['staves'][staff_idx]['rows'][4])) \
+        if staff_idx is not None else None
+
+    def _is_barline_wall(col_end: int, run_px: int, mid_y: int) -> bool:
+        if staff_span is None or _upright(layers, col_end, run_px, mid_y) < 3.8:
+            return False
+        s0, s1 = staff_span
+        c0, c1 = max(0, col_end - max(1, run_px)), min(layers['ink'].shape[1], col_end + 2)
+        return float(layers['ink'][s0:s1 + 1, c0:c1].any(axis=1).mean()) >= 0.90
+
     for index in range(1, count):
         left, top, width, height, _ = (int(value) for value in stats[index])
-        if height < CELL_OUT[0] * space:
+        if height < 0.38 * space:
             continue
         part = labels[top:top + height, left:left + width] == index
         first, last = part.argmax(axis=0), height - 1 - part[::-1].argmax(axis=0)
@@ -1160,7 +1171,11 @@ def _cells_out(layers: dict, whole: np.ndarray, holes: np.ndarray, x: int, y: in
         lines = (float(np.abs(rows - (y + top - 0.5 - half)).min()), float(np.abs(rows - (y + top + height - 0.5 + half)).min()))
         along = (level[0] >= CELL_OUT[1] and lines[0] <= slack) or (level[1] >= CELL_OUT[1] and lines[1] <= slack)
         between = bool(CELL_BETWEEN) and max(lines) <= slack and min(level) >= CELL_BETWEEN[0]
-        if not (along or between):
+        bar_between = bool(CELL_BETWEEN) and height >= CELL_OUT[0] * space and max(lines) <= slack and min(level) >= 0.50 and max(level) >= 0.65
+        tie_bar_edge = height < CELL_OUT[0] * space and (
+            (level[0] >= 0.85 and lines[0] <= slack) or (level[1] >= 0.85 and lines[1] <= slack)
+        )
+        if not (along or between or bar_between or tie_bar_edge):
             continue
         # The ink at the two sides of the cell, in its middle rows: a thin stroke at one side, a head at the other.
         sides = []
@@ -1172,11 +1187,18 @@ def _cells_out(layers: dict, whole: np.ndarray, holes: np.ndarray, x: int, y: in
                     at, run = at + step, run + 1
                 runs.append(run)
             sides.append(float(np.median(runs)) / space)
-        if min(sides) <= CELL_OUT[4] and max(sides) >= CELL_OUT[5] and (
+        bar_wall = (sides[0] <= 0.70 and sides[1] >= 0.80
+                    and _is_barline_wall(x + left - 1, int(round(sides[0] * space)), y + top + height // 2))
+        if height >= CELL_OUT[0] * space and min(sides) <= CELL_OUT[4] and max(sides) >= CELL_OUT[5] and (
                 along or (sides[0] < sides[1] and _upright(layers, x + left - 1, int(round(sides[0] * space)),
                                                            y + top + height // 2) >= CELL_BETWEEN[1])):
             cells |= labels == index
-        elif CELL_UNDER and along and max(sides) <= CELL_OUT[4]:
+            if bar_wall and sides[0] <= CELL_OUT[4]:
+                bar_cells |= labels == index
+        elif bar_wall and (tie_bar_edge or between or bar_between or along):
+            cells |= labels == index
+            bar_cells |= labels == index
+        elif height >= CELL_OUT[0] * space and CELL_UNDER and along and max(sides) <= CELL_OUT[4]:
             # Thin ink at both sides: the ink across the cell from the line, in its middle columns, is a head.
             at_top = level[0] >= CELL_OUT[1] and lines[0] <= slack
             margin = int(width * (1 - CELL_UNDER[1]) / 2)
@@ -1192,7 +1214,8 @@ def _cells_out(layers: dict, whole: np.ndarray, holes: np.ndarray, x: int, y: in
         return None, False
     ink = (whole & ~holes).astype(np.uint8)
     oval = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(CELL_OUT[3] * wide) | 1, int(CELL_OUT[3] * high) | 1))
-    if not cv2.morphologyEx(np.pad(ink, max(oval.shape)), cv2.MORPH_OPEN, oval).any():
+    has_filled = bool(cv2.morphologyEx(np.pad(ink, max(oval.shape)), cv2.MORPH_OPEN, oval).any())
+    if not has_filled and not (bar_cells.any() and (whole & holes & ~cells).any()):
         return None, False
     return (cells, False) if cells.any() else (under, True)
 
@@ -1505,6 +1528,16 @@ def thick_marks(layers: dict) -> list[dict]:
             if split_col is not None and int(0.6 * wide) <= split_col <= own_wide - int(0.6 * wide):
                 for side_mask, side_holes, sx in ((mask[:, :split_col], holes[:, :split_col], x),
                                                   (mask[:, split_col:], holes[:, split_col:], x + split_col)):
+                    # Drop tiny disconnected border slivers from the opposite side of the stem
+                    # so they cannot inflate the split head's bounding box height.
+                    n_cc, cc_lab, cc_stats, _ = cv2.connectedComponentsWithStats(side_mask.astype(np.uint8), connectivity=8)
+                    keep = np.zeros_like(side_mask)
+                    for ci in range(1, n_cc):
+                        if cc_stats[ci, cv2.CC_STAT_AREA] >= SMALL * space * space:
+                            keep |= (cc_lab == ci)
+                    if keep.any():
+                        side_mask = keep
+                        side_holes = side_holes & keep
                     srows = np.nonzero(side_mask.any(axis=1))[0]
                     if not len(srows):
                         continue
@@ -8329,7 +8362,7 @@ def without_flag_loops(heads: list[dict], space: float) -> list[dict]:
             if near > LOOP_NEAR * space:
                 continue
             for other in heads:
-                if other is head or other['staff'] != head['staff']:
+                if other is head or other['staff'] != head['staff'] or other['hollow']:
                     continue
                 for far in other['stems']:
                     if far['direction'] == stem['direction'] and abs(far['x'] - stem['x']) <= 0.35 * space \
@@ -9989,6 +10022,36 @@ BAR_FAINT = (0.38, 0.55, 0.02, 0.6, 0.3)   # a bar line of a faint print, broken
 #   crease of a page and a dotted guide line stay in the staff or cross the whole page (None: off)
 
 
+def _is_page_crease(layers: dict, staves: list[dict], staff: dict, column: int, space: float) -> bool:
+    """True when a thin vertical scan crease/fold line runs continuously out past the top or bottom of the
+    system with clean white flanks (unlike a real barline, which terminates at the system's outer staff lines)."""
+    grey, ink = layers['grey'], layers['ink']
+    sys_staves = [s for s in staves if s['system'] == staff['system']]
+    sys_top = int(min(s['rows'][0] for s in sys_staves))
+    sys_bot = int(max(s['rows'][4] for s in sys_staves))
+    h, w = grey.shape
+    near = max(4, int(round(0.45 * space)))
+    flank_in = near + 2
+    flank_out = flank_in + max(4, int(round(0.5 * space)))
+    for r0, r1 in ((max(0, sys_top - int(5.0 * space)), max(0, sys_top - int(1.2 * space))),
+                   (min(h, sys_bot + int(1.2 * space)), min(h, sys_bot + int(5.0 * space)))):
+        if r1 - r0 < int(2.0 * space):
+            continue
+        x0, x1 = max(0, column - near), min(w, column + near + 1)
+        band = grey[r0:r1, x0:x1] < 228
+        rows_hit = band.any(axis=1)
+        if float(rows_hit.mean()) < 0.70:
+            continue
+        # A scan fold/crease is a thin vertical hairline (1-4 px wide), not a text block or bracket.
+        if float(np.median(band[rows_hit].sum(axis=1))) > max(4.0, 0.25 * space):
+            continue
+        left_flank = float(ink[r0:r1, max(0, column - flank_out):max(0, column - flank_in)].mean()) if column > flank_in else 0.0
+        right_flank = float(ink[r0:r1, min(w, column + flank_in):min(w, column + flank_out)].mean()) if column + flank_in < w else 0.0
+        if max(left_flank, right_flank) <= 0.12:
+            return True
+    return False
+
+
 def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> dict[int, list[float]]:
     """The bar lines that bar_lines() did not read because the print is faint (staff index: the x of each). A sign
     holds up to the next bar line, so a sharp is carried too far where a bar line is lost."""
@@ -10026,6 +10089,8 @@ def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) ->
                 spans.append((bottom + int(space), bottom + int(4 * space)))
             if not any(last > first and layers['ink'][first:last, column - 2:column + 3].any(axis=1).mean() >= BAR_FAINT[4]
                        for first, last in spans):
+                continue
+            if _is_page_crease(layers, staves, staff, column, space):
                 continue
             found.append((column, float(share[column])))
         lines[index] = found

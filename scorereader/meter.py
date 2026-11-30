@@ -623,10 +623,12 @@ def start_sign(layers: dict, staff: dict, first: float, last: float, key_end: fl
     if COMMON:
         found += [sign for sign in common_signs(layers, staff, first, reach) if sign['x0'] <= last]
     if not found:
-        # Fallback for oversized handwritten fonts: check bold C/cut before stacked numbers so giant C| stays cut time.
+        # Fallback for printed/degraded/oversized bold C/cut signs before stacked numbers so C never masquerades as a flat key sign.
         if COMMON:
             found += [sign for sign in bold_commons(layers, staff, first, reach + staff['space'])
-                      if sign['x0'] <= last and sign['wide'] > COMMON_BOLD[4]]
+                      if sign['x0'] <= last and (sign['wide'] > COMMON_BOLD[4]
+                                                 or (sign['wide'] >= 1.2 and sign['ink'] >= 0.30
+                                                     and min(sign['arms']) >= 0.40))]
         if not found:
             found += [sign for sign in _oversized_time_signs(layers, staff, first, reach + staff['space']) if sign['x0'] <= last]
     return min(found, key=lambda sign: sign['x0']) if found else None

@@ -939,6 +939,7 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
         if row['clef'] or row['key']:
             votes[row['key']] = votes.get(row['key'], 0) + 1
     strong = {row['key'] for row in rows if row['key'] and not row.get('weak')
+              and row.get('miss', 0.0) <= 0.75
               and (not row['clef'] or row.get('key_clef') == row['clef'])}
     key = max(votes, key=lambda value: (votes[value], value in strong if value != 0 else False, value == 0)) if votes else 0
     if key == 0 and KEY_LOST:

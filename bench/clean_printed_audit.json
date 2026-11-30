@@ -16,7 +16,7 @@
     "wedding-service": {
       "pages": [3, 5],
       "drop_beat_spans": [
-        {"start": "4", "end": "11.999"}
+        {"start": "4", "end": "11.5"}
       ],
       "evidence": "Visually verified p1-p10: p3 ('The Great Litany', numbered 1-5) + p5 ('And to thy spirit / To Thee O Lord / Amen') hold the litany; p1, p4, p6, p8, p10 are other booklet responses; truth inserted an extra 16-note 'Lord, have mercy' (beats 4..11) from another booklet page before #1."
     },
@@ -25,7 +25,7 @@
       "evidence": "Visually verified p6 & p8: two photocopies of the exact same 1-page hymn (79+35 notes)."
     },
     "pascha-angel-cried--s2": {
-      "truncate_after_beat": "292.999",
+      "truncate_after_beat": "292",
       "evidence": "Visually verified p1-p3: PDF ends at 'of your Son.' (beat 289, len 4) with a final double barline. LitChoir truth appends 3x 'Christ is Risen' (298 notes, 81 syllables, beats >= 293) not printed anywhere in the PDF."
     },
     "pascha-christos-voskrese": {

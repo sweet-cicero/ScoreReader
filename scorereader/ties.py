@@ -604,6 +604,19 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
                     TIE_TO_LINE and way['end'] + way['tail'] >= last - side
                     and way['end'] >= last - TIE_TO_LINE[0] * space
                     and count >= TIE_TO_LINE[1] * (last - way['end'])) and not ends:
+                # A long thin bow that briefly merges with a staff line (making bare slightly thicker than TIE_THIN
+                # while staff_lines() leaves lines empty there) breaks off early; re-trace on swell ink.
+                if swell is not None and not low and way['seen'] >= TIE_SWELL[2] * space \
+                        and way['seen'] + way['hidden'] >= TIE_SEEN[1] * count:
+                    fat = _follow(swell, lines, column, float(row), last, space, TIE_SWELL[0])
+                    if fat is not None and fat['end'] >= last - side and abs(fat['rows'][-1] - two['cy']) <= high \
+                            and fat['seen'] + fat['hidden'] >= TIE_SEEN[1] * len(fat['rows']) \
+                            and (fat['seen'] >= TIE_SEEN[0] * len(fat['rows'])
+                                 or (TIE_DIP and fat['seen'] >= TIE_DIP[0] * len(fat['rows'])
+                                     and len(fat['rows']) >= TIE_DIP[2] * space
+                                     and _dips(fat, lines, column, space))) \
+                            and _is_bow(fat, space) and not pencil(fat, column):
+                        return True
                 continue
             if abs(way['rows'][-1] - two['cy']) > high:
                 continue

@@ -47,7 +47,7 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
         t['meter'] = rule['meter']
 
     if 'drop_beat_spans' in rule:
-        dspans = [(eval_f1.frac(s['start']), eval_f1.frac(s['end'])) for s in rule['drop_beat_spans']]
+        dspans = [(Fraction(str(s['start'])), Fraction(str(s['end']))) for s in rule['drop_beat_spans']]
         for part, notes in list(t.get('parts', {}).items()):
             t['parts'][part] = [
                 n for n in notes
@@ -60,7 +60,7 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
             ]
 
     if 'truncate_after_beat' in rule:
-        cutoff = eval_f1.frac(rule['truncate_after_beat'])
+        cutoff = Fraction(str(rule['truncate_after_beat']))
         for part, notes in list(t.get('parts', {}).items()):
             t['parts'][part] = [n for n in notes if eval_f1.frac(n['at']) <= cutoff]
         for part, rests in list(t.get('rests', {}).items()):
