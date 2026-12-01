@@ -1028,6 +1028,126 @@ def infer_opening_meter(bar_lengths) -> tuple[int, int, str | None] | None:
     return _BAR_LENGTH_METERS.get(best_len)
 
 
+def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tuple[int, int, str | None] | None:
+    """Offline TimeNet fallback for handwritten/touched opening time signatures on System 0 staves
+    when rule-based box finders (start_sign/bold_commons/time_signs) find no opening meter."""
+    from . import classify
+    if classify.load_time_weights() is None:
+        return None
+    staves = layers['staves']
+    sys0 = [idx for idx, staff in enumerate(staves) if staff['system'] == 0]
+    if not sys0:
+        return None
+    free = _free(layers)
+    ink = layers['ink']
+    h, w = free.shape
+    votes: dict[tuple[int, int, str | None], list[float]] = {}
+    for idx in sys0:
+        staff = staves[idx]
+        sp = float(staff['space'])
+        rows = staff['rows']
+        sr = starts[idx]
+        if sr.get('time') is not None:
+            x_lo = max(int(staff['x0'] + 1.2 * sp), int(sr['time']['x0'] - 0.3 * sp))
+        elif sr.get('clef'):
+            x_lo = max(int(staff['x0'] + 1.2 * sp), int(sr.get('end', sr['x1']) - 0.3 * sp))
+        else:
+            x_lo = max(int(staff['x0'] + 1.2 * sp), int(ends[idx] - 1.2 * sp))
+        x_hi = min(w - 1, int(max(ends[idx], x_lo) + 5.5 * sp))
+        if x_hi <= x_lo + int(0.5 * sp):
+            continue
+        y0 = max(0, int(rows[0] - 0.45 * sp))
+        y1 = min(h, int(rows[4] + 0.45 * sp) + 1)
+        yc0 = max(0, int(rows[0] + 0.05 * sp))
+        yc1 = min(h, int(rows[4] - 0.05 * sp) + 1)
+        band = free[y0:y1, x_lo:x_hi]
+        cols = (band.sum(axis=0) > 0).astype(np.uint8)
+        k_close = max(1, int(round(0.15 * sp)))
+        if k_close > 1:
+            cols = cv2.morphologyEx(cols.reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, k_close), np.uint8)).ravel()
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], cols.astype(np.int8), [0]))))
+        best: tuple[tuple[int, int, str | None], float] | None = None
+
+        def _score_common_box(bx0_c: int, bx1_c: int, min_c: float) -> None:
+            nonlocal best
+            # Test both strict in-staff band (avoids under-staff <o> ison) and full band (for tall cut-time slash).
+            for ty0, ty1 in ((yc0, yc1), (y0, y1)):
+                sub_c = free[ty0:ty1, bx0_c:bx1_c]
+                ysc = np.nonzero(sub_c.any(axis=1))[0]
+                if not len(ysc):
+                    continue
+                ghc = (ysc[-1] - ysc[0] + 1) / sp
+                if not (1.35 <= ghc <= 4.85):
+                    continue
+                gy0 = max(0, ty0 + int(ysc[0]) - 1)
+                gy1 = min(h, ty0 + int(ysc[-1]) + 2)
+                mc = _bridge_staff_rows(free, ink, staff, gy0, gy1, bx0_c, bx1_c)
+                sc_c = _digit_scores(mc, ('C', 'cut', 'other'))
+                if sc_c.get('other', 0.0) > 0.18:
+                    continue
+                if sc_c.get('cut', 0.0) >= min_c:
+                    cand = ((2, 2, 'cut'), float(sc_c['cut']))
+                    if best is None or cand[1] > best[1]:
+                        best = cand
+                elif sc_c.get('C', 0.0) >= min_c and ghc <= 3.60:
+                    cand = ((4, 4, 'common'), float(sc_c['C']))
+                    if best is None or cand[1] > best[1]:
+                        best = cand
+
+        for a, b in zip(edges[::2], edges[1::2]):
+            w_px = int(b - a)
+            if w_px < 0.45 * sp:
+                continue
+            bx0, bx1 = max(0, x_lo + int(a) - 1), min(w, x_lo + int(b) + 2)
+            if w_px <= 2.3 * sp:
+                _score_common_box(bx0, bx1, 0.78)
+                sub = free[y0:y1, bx0:bx1]
+                ys = np.nonzero(sub.any(axis=1))[0]
+                if len(ys):
+                    gh = (ys[-1] - ys[0] + 1) / sp
+                    if 2.00 <= gh <= 4.95:
+                        gy0 = max(0, y0 + int(ys[0]) - 1)
+                        gy1 = min(h, y0 + int(ys[-1]) + 2)
+                        prof = sub[ys[0]:ys[-1] + 1].sum(axis=1)
+                        mid_lo = int(0.32 * len(prof))
+                        mid_hi = max(mid_lo + 1, int(0.68 * len(prof)))
+                        y_val = gy0 + mid_lo + int(np.argmin(prof[mid_lo:mid_hi]))
+                        for y_split in (int(round(rows[2])), y_val):
+                            if y_split <= gy0 + 3 or y_split >= gy1 - 3:
+                                continue
+                            up = _bridge_staff_rows(free, ink, staff, gy0, y_split, bx0, bx1)
+                            dn = _bridge_staff_rows(free, ink, staff, y_split, gy1, bx0, bx1)
+                            us = _digit_scores(up, ('2', '3', '4', '5', '6', '9', '12', 'other'))
+                            ds = _digit_scores(dn, ('2', '4', '8', 'other'))
+                            if us.get('other', 0.0) > 0.28 or ds.get('other', 0.0) > 0.28:
+                                continue
+                            for num, den in VALID_METERS:
+                                ns, d_s = str(num), str(den)
+                                if ns in us and d_s in ds:
+                                    cf = 0.5 * (us[ns] + ds[d_s])
+                                    if us[ns] >= 0.55 and ds[d_s] >= 0.55 and cf >= 0.72:
+                                        cand = ((num, den, None), float(cf))
+                                        if best is None or cand[1] > best[1]:
+                                            best = cand
+            elif w_px <= 3.6 * sp:
+                # Wide touching band (e.g. C touching F# / repeat barline / under-staff ison): slide a 1.5*sp window.
+                win_w = max(8, int(round(1.55 * sp)))
+                step_w = max(4, int(round(0.38 * sp)))
+                for sx0 in range(bx0, max(bx0 + 1, bx1 - win_w + 1), step_w):
+                    _score_common_box(sx0, min(bx1, sx0 + win_w), 0.90)
+        if best is not None:
+            votes.setdefault(best[0], []).append(best[1])
+    if not votes:
+        return None
+    best_m = max(votes, key=lambda m: (len(votes[m]), sum(votes[m])))
+    if len(sys0) >= 2:
+        if len(votes[best_m]) >= 2 or max(votes[best_m]) >= 0.88:
+            return best_m
+    elif max(votes[best_m]) >= 0.82:
+        return best_m
+    return None
+
+
 def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
                ends: list[float]) -> tuple[tuple[int, int, str | None] | None, dict[int, list[tuple[float, tuple[int, int, str | None]]]]]:
     """Determines the opening meter of a page (voted across System 0 staves) and any mid-page meter changes.
@@ -1074,6 +1194,8 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
         # On a single-staff system require higher confidence; on multi-staff allow 1 strong vote or >=2 votes.
         if len(votes[best_m]) >= 2 or max(votes[best_m]) >= 0.55:
             opening = best_m
+    if opening is None:
+        opening = _probe_sys0_meter(layers, starts, ends)
 
     raw_changes: dict[int, list[tuple[float, tuple[int, int, str | None], float]]] = {}
     for idx, staff in enumerate(staves):

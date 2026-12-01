@@ -133,6 +133,32 @@ def _runs(row: np.ndarray) -> list[tuple[int, int]]:
 
 def name_letter(piece: np.ndarray) -> str | None:
     """The capital letter A to G that a piece of ink is, or 'U' (the first letter of "Un."), or None."""
+    got = _name_letter_upright(piece)
+    if got is not None:
+        return got
+    p = piece.astype(bool)
+    rows, cols = np.flatnonzero(p.any(axis=1)), np.flatnonzero(p.any(axis=0))
+    if len(rows) == 0:
+        return None
+    p = p[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    h, w = p.shape
+    if h < 8 or w < 5:
+        return None
+    # Italic / forward-slanted capital ison letters (e.g. italic E, D): gently deskew top-left relative to bottom.
+    for sh in (0.18, 0.28):
+        pad = int(np.ceil(sh * h)) + 2
+        deskewed = np.zeros((h, w + pad), dtype=bool)
+        for y in range(h):
+            dx = int(round(sh * y))
+            deskewed[y, dx:dx + w] = p[y]
+        got = _name_letter_upright(deskewed)
+        if got is not None:
+            return got
+    return None
+
+
+def _name_letter_upright(piece: np.ndarray) -> str | None:
+    """The upright capital letter A to G that a piece of ink is, or 'U' (the first letter of "Un."), or None."""
     piece = piece.astype(bool)
     rows, columns = np.flatnonzero(piece.any(axis=1)), np.flatnonzero(piece.any(axis=0))
     if len(rows) == 0:

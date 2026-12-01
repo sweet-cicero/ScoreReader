@@ -59,13 +59,24 @@ from scorereader.starts import read_starts
 from scorereader.symbols import bar_lines, read_symbols
 from scorereader.words import word_bands
 
-# Exclude multi-hymn booklet or duplicate-copy scores from negative mining
-# so real notes on extra pages are never mislabelled as noise.
+# Exclude multi-hymn booklet, duplicate-copy, unrolled-repeat, or notation-variant scores from negative mining
+# so real notes on extra pages or different editions are never mislabelled as noise.
 SKIP_NEGATIVE_IDS = {
     'wedding-service',
+    'wedding-service--s2',
     'transfiguration-koinonikon-serbian',
     'memorial-troparia--s2',
     'communion-lords-prayer',
+    'transfiguration-antiphon',
+    'ascension-troparion--s2',
+    'nativity-koinonikon-fixed',
+    'orthros-doxastikon-t8--s2',
+    'orthros-doxastikon-t8--s3',
+    'saint-nicholas-hymn',
+    'communion-mystical-supper',
+    'baptism-as-many',
+    'pascha-canon-ode-8--s2',
+    'communion-receive-me-today--s2',
 }
 
 KEY_TO_FIFTHS = {

@@ -178,7 +178,11 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         for number in range(1, count):
             x, y, wide, high = (int(value) for value in stats[number][:4])
-            if not (QUARTER[0] * space <= high <= QUARTER[1] * space and QUARTER[2] * space <= wide <= QUARTER[3] * space):
+            is_std = (QUARTER[0] * space <= high <= QUARTER[1] * space
+                      and QUARTER[2] * space <= wide <= QUARTER[3] * space)
+            is_zig_box = (not is_std and 1.55 * space <= high <= 3.35 * space
+                          and 0.55 * space <= wide <= 1.75 * space)
+            if not (is_std or is_zig_box):
                 continue
             gy = y + y_offset
             at = gy + high / 2
@@ -200,12 +204,15 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
             if any(si == index and abs(sx - cx) <= 0.6 * space and abs(sy - at) <= 1.2 * space for si, sx, sy in seen):
                 continue
             piece = labels[y:y + high, x:x + wide] == number
-            if not _rest_shape(piece, space):
-                continue
-            seen.append((index, cx, at))
-            out.append({'staff': index, 'x': cx, 'x0': x, 'x1': x + wide, 'top': gy, 'bottom': gy + high,
-                        'middle': (at - layers['staves'][index]['rows'][2]) / space,
-                        'kind': 'quarter', 'length': Fraction(1)})
+            mid_off = (at - layers['staves'][index]['rows'][2]) / space
+            if is_std and _rest_shape(piece, space):
+                seen.append((index, cx, at))
+                out.append({'staff': index, 'x': cx, 'x0': x, 'x1': x + wide, 'top': gy, 'bottom': gy + high,
+                            'middle': mid_off, 'kind': 'quarter', 'length': Fraction(1)})
+            elif abs(mid_off) <= 1.25 and _hand_zig_shape(piece, space):
+                seen.append((index, cx, at))
+                out.append({'staff': index, 'x': cx, 'x0': x, 'x1': x + wide, 'top': gy, 'bottom': gy + high,
+                            'middle': mid_off, 'hand_zig': True, 'kind': 'quarter', 'length': Fraction(1)})
 
     # First scan raw bare mask (exact compatibility), then scan staff-line-bridged bare mask for cut rests.
     _scan_mask(bare)
@@ -238,16 +245,34 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
                 out.append({'staff': index, 'x': cx, 'x0': x, 'x1': x + wide, 'top': y, 'bottom': y + high,
                             'middle': (at - layers['staves'][index]['rows'][2]) / space,
                             'cross': True, 'kind': 'quarter', 'length': Fraction(1)})
-    # Reject clear eighth or sixteenth rests that accidentally pass _rest_shape so they keep their true duration.
+    # Reject clear eighth or sixteenth rests that accidentally pass _rest_shape, and confirm handwritten
+    # 3-segment zigzag rests (hand_zig) with SymNet when neural models are enabled.
     sym_w = _symnet_weights(weights)
     if sym_w is not None and out:
         from . import classify
-        pts = [(r['staff'], float(r['x']), float((r['top'] + r['bottom']) / 2.0)) for r in out]
-        probs_all = classify.classify_points(layers, pts, sym_w)
-        out = [
-            rest for rest, probs in zip(out, probs_all)
-            if not (not rest.get('cross') and (float(probs[7]) >= 0.85 or float(probs[8]) >= 0.85) and float(probs[6]) < 0.15)
-        ]
+        hand_w = classify.load_hand_weights() if weights is None else sym_w
+        pts_std = [(i, r['staff'], float(r['x']), float((r['top'] + r['bottom']) / 2.0))
+                   for i, r in enumerate(out) if not r.get('hand_zig')]
+        pts_zig = [(i, r['staff'], float(r['x']), float((r['top'] + r['bottom']) / 2.0))
+                   for i, r in enumerate(out) if r.get('hand_zig')]
+        probs_map: dict[int, np.ndarray] = {}
+        if pts_std:
+            p_std = classify.classify_points(layers, [(s, x, y) for _, s, x, y in pts_std], sym_w)
+            for (i, _, _, _), pr in zip(pts_std, p_std):
+                probs_map[i] = pr
+        if pts_zig:
+            p_zig = classify.classify_points(layers, [(s, x, y) for _, s, x, y in pts_zig], hand_w or sym_w)
+            for (i, _, _, _), pr in zip(pts_zig, p_zig):
+                probs_map[i] = pr
+        kept_out = []
+        for i, rest in enumerate(out):
+            probs = probs_map[i]
+            if rest.get('hand_zig'):
+                if float(probs[6]) >= 0.85 and float(probs[0] + probs[1] + probs[2] + probs[3]) <= 0.10:
+                    kept_out.append(rest)
+            elif not (not rest.get('cross') and (float(probs[7]) >= 0.85 or float(probs[8]) >= 0.85) and float(probs[6]) < 0.15):
+                kept_out.append(rest)
+        out = kept_out
     if sym_w is not None:
         out = out + _bridged_sixteenth_rests(layers, ends, seen, sym_w)
     return out
@@ -312,6 +337,40 @@ def _rest_shape(piece: np.ndarray, space: float) -> bool:
     again = max(parts[4], parts[5])
     return right - parts[0] >= SWING[0] and right - back >= SWING[1] and again - back >= SWING[2] \
         and again - min(parts[6], parts[7]) >= SWING[3]
+
+
+def _hand_zig_shape(piece: np.ndarray, space: float) -> bool:
+    """Whether a piece of ink has the 3-segment angular zigzag shape (\\ / \\) of a handwritten quarter rest
+    (e.g. Kazan notation) that ends sweeping right rather than hooking left at the bottom."""
+    high, wide = piece.shape
+    if high < 10 or wide < 6:
+        return False
+    if _max_hole_area(piece, space) >= 0.08:
+        return False
+    rows = [np.nonzero(row)[0] for row in piece]
+    rows = [row for row in rows if len(row)]
+    if len(rows) < int(0.82 * high):
+        return False
+    for edge in (np.array([row[0] for row in rows]), np.array([row[-1] for row in rows])):
+        if (np.abs(edge - np.median(edge)) <= EDGE[0] * space).mean() > EDGE[1]:
+            return False
+    middle = np.array([np.nonzero(row)[0].mean() if row.any() else np.nan for row in piece]) / space
+    parts = []
+    for number in range(8):
+        part = middle[int(high * number / 8):max(int(high * number / 8) + 1, int(high * (number + 1) / 8))]
+        if np.isnan(part).all():
+            return False
+        parts.append(float(np.nanmean(part)))
+    # Top-left -> upper-right peak -> mid-left trough -> bottom-right tail.
+    p_idx = max((1, 2, 3), key=lambda i: parts[i])
+    peak = parts[p_idx]
+    t_candidates = [i for i in (3, 4, 5) if i > p_idx]
+    if not t_candidates:
+        return False
+    t_idx = min(t_candidates, key=lambda i: parts[i])
+    trough = parts[t_idx]
+    tail = max(parts[6], parts[7])
+    return (peak - parts[0] >= 0.25 and peak - trough >= 0.25 and tail - trough >= 0.25)
 
 
 def in_rest(head: dict, rests: list[dict], space: float) -> bool:

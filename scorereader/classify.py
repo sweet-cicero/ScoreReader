@@ -42,6 +42,7 @@ NON_HEAD_IDS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)
 ACC_CLASSES = ('none', 'sharp', 'flat', 'natural')
 
 WEIGHTS = str(Path(__file__).resolve().parent / 'symnet.npz')
+HAND_WEIGHTS = str(Path(__file__).resolve().parent / 'symnet_hand.npz')
 STEM_WEIGHTS = str(Path(__file__).resolve().parent / 'stemnet.npz')
 TIME_WEIGHTS = str(Path(__file__).resolve().parent / 'timenet.npz')
 ACC_WEIGHTS = str(Path(__file__).resolve().parent / 'accnet.npz')
@@ -72,6 +73,15 @@ def load_weights(path: str | None = None, env_key: str = 'SYMNET', default: str 
                     loaded[key] = data[key].astype(np.float32)
             _CACHE[path] = loaded
     return _CACHE[path]
+
+
+def load_hand_weights(path: str | None = None) -> dict | None:
+    """Loads multi-domain handwritten SymNet weights once, falling back to primary SymNet when absent."""
+    named = setting('SYMNET')
+    if named is not None and named.strip().lower() in OFF:
+        return None
+    got = load_weights(path, env_key='SYMNET_HAND', default=HAND_WEIGHTS)
+    return got if got is not None else load_weights()
 
 
 def load_stem_weights(path: str | None = None) -> dict | None:

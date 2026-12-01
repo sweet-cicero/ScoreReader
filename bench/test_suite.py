@@ -2600,6 +2600,65 @@ def test_h1_keys_clefs_and_shifted_staff() -> None:
     assert classify._cached_levels(dummy_layers) == lv1
 
 
+def test_h2_handwritten_recovery_and_models() -> None:
+    """Milestone H2: dual-specialist SymNet weights, italic ison deskew, Kazan zigzag rests, and sys0 meter guard."""
+    import os
+    from scorereader import classify, drone, meter, rests
+
+    # 1. load_hand_weights respects SCOREREADER_SYMNET=off and loads symnet_hand.npz when enabled.
+    old_sym = os.environ.get('SCOREREADER_SYMNET')
+    try:
+        os.environ['SCOREREADER_SYMNET'] = 'off'
+        assert classify.load_hand_weights() is None
+        os.environ.pop('SCOREREADER_SYMNET', None)
+        if os.environ.get('SCOREREADER_HEADNET', '').lower() not in ('off', 'none', 'no', '0'):
+            hw = classify.load_hand_weights()
+            assert hw is not None and 'c5w' in hw, 'expected 5-conv residual symnet_hand.npz'
+    finally:
+        if old_sym is None:
+            os.environ.pop('SCOREREADER_SYMNET', None)
+        else:
+            os.environ['SCOREREADER_SYMNET'] = old_sym
+
+    # 2. Italic forward-slanted capital 'E' and 'D' recognized by drone.name_letter(), marcato '^' rejected.
+    up_e = np.zeros((32, 24), dtype=bool)
+    up_e[:, 2:6] = True
+    up_e[0:4, 2:22] = True
+    up_e[14:18, 2:18] = True
+    up_e[28:32, 2:22] = True
+    it_e = np.zeros((32, 34), dtype=bool)
+    for y in range(32):
+        shift = int(round(0.22 * (31 - y)))
+        it_e[y, shift:shift + 24] = up_e[y]
+    assert drone.name_letter(it_e) == 'E', f'italic E misread as {drone.name_letter(it_e)}'
+
+    marc = np.zeros((28, 28), dtype=bool)
+    cv2.line(marc.view(np.uint8), (3, 24), (14, 3), 1, 3)
+    cv2.line(marc.view(np.uint8), (14, 3), (25, 24), 1, 3)
+    assert drone.name_letter(marc) is None, f'marcato falsely read as {drone.name_letter(marc)}'
+
+    # 3. Kazan 3-segment angular zigzag quarter rest shape accepted; solid vertical bar rejected.
+    sp = 20.0
+    zig = np.zeros((48, 26), dtype=np.uint8)
+    pts = np.array([[5, 4], [21, 16], [5, 30], [22, 43]], np.int32)
+    cv2.polylines(zig, [pts], False, 1, 3)
+    assert rests._hand_zig_shape(zig > 0, sp), 'valid Kazan 3-segment zigzag rejected'
+    bar = np.zeros((48, 12), dtype=np.uint8)
+    bar[:, 4:8] = 1
+    assert not rests._hand_zig_shape(bar > 0, sp), 'vertical bar falsely accepted as zigzag'
+
+    # 4. _probe_sys0_meter cleanly returns None when SCOREREADER_HEADNET=off.
+    old_hn = os.environ.get('SCOREREADER_HEADNET')
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        assert meter._probe_sys0_meter({'staves': []}, [], []) is None
+    finally:
+        if old_hn is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = old_hn
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2644,6 +2703,7 @@ TESTS = [
     test_r6_5f3_divisi_columns_m1_m2_and_stem_grid,
     test_r6_5f4_wave5_voice_routing_and_audit_tiebreak,
     test_h1_keys_clefs_and_shifted_staff,
+    test_h2_handwritten_recovery_and_models,
 ]
 
 

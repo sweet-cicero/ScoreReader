@@ -328,7 +328,22 @@ def _draw_ledgers(target: np.ndarray, rows: list[float], space: float, cx: float
 
 
 def _draw_filled_head(target: np.ndarray, cx: float, cy: float, space: float, rng: np.random.Generator) -> tuple[int, int]:
-    """Draws a realistic filled notehead with optional worn center or notched edge."""
+    """Draws a realistic filled notehead (engraved, Kazan flat calligraphy, or Karam tiny dot)."""
+    style_roll = rng.random()
+    if style_roll < 0.14:
+        # Kazan slanted calligraphy flat pen-stroke filled head.
+        rx = int(round(rng.uniform(0.45, 0.66) * space))
+        ry = int(round(rng.uniform(0.16, 0.29) * space))
+        ang = float(rng.uniform(-42, -16))
+        cv2.ellipse(target, (int(round(cx)), int(round(cy))), (rx, ry), ang, 0, 360, 0, -1, cv2.LINE_AA)
+        return rx, ry
+    if style_roll < 0.28:
+        # F. Karam / hand-copied tiny filled oval notehead.
+        rx = int(round(rng.uniform(0.24, 0.42) * space))
+        ry = int(round(rng.uniform(0.20, 0.36) * space))
+        ang = float(rng.uniform(-30, 10))
+        cv2.ellipse(target, (int(round(cx)), int(round(cy))), (rx, ry), ang, 0, 360, 0, -1, cv2.LINE_AA)
+        return rx, ry
     rx = int(round(rng.uniform(0.53, 0.72) * space))
     ry = int(round(rng.uniform(0.37, 0.50) * space))
     ang = float(rng.uniform(-34, -10))
@@ -358,7 +373,17 @@ def _draw_filled_head(target: np.ndarray, cx: float, cy: float, space: float, rn
 
 
 def _draw_hollow_head(target: np.ndarray, cx: float, cy: float, space: float, rng: np.random.Generator) -> tuple[int, int]:
-    """Draws a realistic hollow half notehead with optional narrow slit, open hand-drawn rim, or broken rim."""
+    """Draws a realistic hollow half notehead (engraved, narrow slit, broken rim, or Karam tiny open circle)."""
+    if rng.random() < 0.18:
+        # F. Karam / hand-drawn tiny open circular half notehead.
+        rx = int(round(rng.uniform(0.26, 0.44) * space))
+        ry = int(round(rng.uniform(0.24, 0.42) * space))
+        ang = float(rng.uniform(-25, 15))
+        cv2.ellipse(target, (int(round(cx)), int(round(cy))), (rx, ry), ang, 0, 360, 0, -1, cv2.LINE_AA)
+        irx = max(1, int(round(rx * rng.uniform(0.45, 0.64))))
+        iry = max(1, int(round(ry * rng.uniform(0.42, 0.62))))
+        cv2.ellipse(target, (int(round(cx)), int(round(cy))), (irx, iry), ang, 0, 360, 255, -1, cv2.LINE_AA)
+        return rx, ry
     rx = int(round(rng.uniform(0.56, 0.77) * space))
     ry = int(round(rng.uniform(0.38, 0.52) * space))
     ang = float(rng.uniform(-45, 20))
@@ -384,6 +409,25 @@ def _draw_hollow_head(target: np.ndarray, cx: float, cy: float, space: float, rn
             by = int(round(cy + rng.uniform(-0.35, 0.35) * ry))
         cv2.circle(target, (bx, by), max(1, int(round(rng.uniform(0.10, 0.18) * space))), 255, -1)
     return rx, ry
+
+
+def _draw_kazan_zigzag_rest(target: np.ndarray, cx: float, cy: float, space: float,
+                            rng: np.random.Generator) -> None:
+    """Draws a handwritten Kazan 3-segment angular zigzag quarter rest (Z / sigma shape)."""
+    h = float(rng.uniform(1.60, 2.55) * space)
+    w = float(rng.uniform(0.55, 1.15) * space)
+    t = max(1, int(round(rng.uniform(0.08, 0.17) * space)))
+    y0 = cy - 0.5 * h
+    pts = [
+        (cx - rng.uniform(0.25, 0.48) * w, y0 + rng.uniform(0.0, 0.08) * h),
+        (cx + rng.uniform(0.28, 0.52) * w, y0 + rng.uniform(0.24, 0.38) * h),
+        (cx - rng.uniform(0.28, 0.50) * w, y0 + rng.uniform(0.55, 0.68) * h),
+        (cx + rng.uniform(0.20, 0.48) * w, y0 + rng.uniform(0.88, 1.00) * h),
+    ]
+    if rng.random() < 0.45:
+        pts.append((cx - rng.uniform(0.05, 0.30) * w, y0 + 1.02 * h))
+    ip = np.array([(int(round(px)), int(round(py))) for px, py in pts], np.int32)
+    cv2.polylines(target, [ip], False, 0, t, cv2.LINE_AA)
 
 
 def _draw_slim_quarter_rest(target: np.ndarray, cx: float, cy: float, space: float,
@@ -605,15 +649,25 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                 _draw_ledgers(target, rows, space, cx, cy, 0.95 * space, line_thick, lr)
             # Attach stem up, stem down, or both (unison).
             stem_roll = lr.random()
-            if stem_roll < 0.93:
-                up = stem_roll < 0.46
-                both = stem_roll > 0.84
+            if stem_roll < 0.89:
+                up = stem_roll < 0.44
+                both = stem_roll > 0.80
                 dirs = ['up', 'down'] if both else (['up'] if up else ['down'])
                 for d in dirs:
-                    sx_off = float(lr.uniform(-0.15, 0.15)) if lr.random() < 0.25 else 0.0
-                    sx = int(round(cx + ((0.58 if d == 'up' else -0.58) + sx_off) * space))
-                    sy_end = int(round(cy + (-3.2 if d == 'up' else 3.2) * space))
-                    cv2.line(target, (sx, int(round(cy))), (sx, sy_end), 0, stem_thick)
+                    if not both and lr.random() < 0.22:
+                        # Handwritten detached/floating or gapped short stem (Karam / Kazan photocopies).
+                        sx = int(round(cx + float(lr.uniform(-0.45, 0.55)) * space))
+                        gap = float(lr.uniform(0.15, 0.65)) * space
+                        slen = float(lr.uniform(0.85, 2.2)) * space
+                        sgn_y = -1 if d == 'up' else 1
+                        sy_start = int(round(cy + sgn_y * (ry + gap)))
+                        sy_end = int(round(sy_start + sgn_y * slen))
+                        cv2.line(target, (sx, sy_start), (sx, sy_end), 0, stem_thick)
+                    else:
+                        sx_off = float(lr.uniform(-0.15, 0.15)) if lr.random() < 0.25 else 0.0
+                        sx = int(round(cx + ((0.58 if d == 'up' else -0.58) + sx_off) * space))
+                        sy_end = int(round(cy + (-3.2 if d == 'up' else 3.2) * space))
+                        cv2.line(target, (sx, int(round(cy))), (sx, sy_end), 0, stem_thick)
                     # Optional beam or looped/hooked flag on stem tip (including down-stemmed flags near head).
                     if lr.random() < 0.25:
                         slope = float(lr.uniform(-0.2, 0.2))
@@ -656,9 +710,18 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
                 _draw_ledgers(target, rows, space, cx, cy, 0.98 * space, line_thick, lr)
             if lr.random() < 0.95:
                 up = lr.random() < 0.5
-                sx = int(round(cx + (0.60 if up else -0.60) * space))
-                sy_end = int(round(cy + (-3.2 if up else 3.2) * space))
-                cv2.line(target, (sx, int(round(cy))), (sx, sy_end), 0, stem_thick)
+                if lr.random() < 0.22:
+                    sx = int(round(cx + float(lr.uniform(-0.45, 0.55)) * space))
+                    gap = float(lr.uniform(0.15, 0.60)) * space
+                    slen = float(lr.uniform(0.85, 2.0)) * space
+                    sgn_y = -1 if up else 1
+                    sy_start = int(round(cy + sgn_y * (ry + gap)))
+                    sy_end = int(round(sy_start + sgn_y * slen))
+                    cv2.line(target, (sx, sy_start), (sx, sy_end), 0, stem_thick)
+                else:
+                    sx = int(round(cx + (0.60 if up else -0.60) * space))
+                    sy_end = int(round(cy + (-3.2 if up else 3.2) * space))
+                    cv2.line(target, (sx, int(round(cy))), (sx, sy_end), 0, stem_thick)
             # Optional touching chord head (2nd or 3rd apart).
             if lr.random() < 0.26:
                 if lr.random() < 0.45:
@@ -753,15 +816,17 @@ def synthesize_sample(cls_name: str, rng: np.random.Generator) -> np.ndarray:
 
         elif cls_name == 'rest_quarter':
             roll = lr.random()
-            if roll < 0.30 and Path(NOTO_MUSIC).exists():
+            if roll < 0.24 and Path(NOTO_MUSIC).exists():
                 px = int(round(lr.uniform(3.4, 4.7) * space))
                 sx = float(lr.uniform(0.55, 1.05))
                 _draw_font_glyph(target, UNICODE_GLYPHS['rest_quarter'], NOTO_MUSIC, px, cx, cy,
                                  lr.uniform(-5, 5), scale_x=sx)
-            elif roll < 0.68:
+            elif roll < 0.52:
                 _draw_slim_quarter_rest(target, cx, cy, space, lr, 'slim')
-            elif roll < 0.92:
+            elif roll < 0.72:
                 _draw_slim_quarter_rest(target, cx, cy, space, lr, 'auto')
+            elif roll < 0.93:
+                _draw_kazan_zigzag_rest(target, cx, cy, space, lr)
             else:
                 _draw_cross_quarter_rest(target, cx, cy, space, lr)
 

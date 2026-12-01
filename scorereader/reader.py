@@ -33,6 +33,7 @@ except ImportError:
     _repeats_mod = None
 from .signs import bar_signs, note_signs
 from .starts import read_start, read_starts
+from . import symbols as _symbols_mod
 from .symbols import _f_cross, line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, pitch_place, read_symbols, \
     ring_heads, slit_page, thin_heads, without_bar_pieces, without_end_marks, without_flag_curls, without_flag_loops, without_flag_strokes, without_flag_trails, without_flat_cells, without_clip_cells, without_grey_marks, without_f_marks, without_line_marks, without_p_bowls, without_row_letters, without_beam_pieces, without_bow_middles, without_stem_end_marks, without_top_loops, without_far_marks, without_stem_meets, without_dot_columns, without_stem_spans, without_joints, without_upright_holes, chord_wholes, dotless_wholes, grace_notes
 from . import ties as _ties_mod
@@ -617,6 +618,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # Local offline neural weights (loaded once; None when --headnet off).
     neural_on = headnet.weights() is not None
     sym_w = classify.load_weights() if neural_on else None
+    hand_w = classify.load_hand_weights() if neural_on else None
     heads_at_f1 = list(heads)
     # Bare orphan-stem SymNet recovery: recover missed heads (broken-rim half notes, touching 2nd/3rd chords)
     # attached to unowned slim vertical stem strokes before tail/dot/accidental/tie reading.
@@ -892,6 +894,277 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                   'length': 2.5 * space, 'lost': True}]
             if g2_added:
                 heads.extend(g2_added)
+        # Milestone H2A-1: Handwritten floating / detached / short / gapped stem notehead recovery.
+        # Recovers small/flat handwritten heads (e.g. F. Karam tiny circles with centered floating stems,
+        # Kazan broken/gapped photocopy stems) confirmed by SymNet + real slim vertical stem ink.
+        bare_l = layers['bare'] > 0
+        bh, bw = bare_l.shape
+        head_mark_ids = {h.get('mark') for h in heads if h.get('mark') is not None}
+        stem_tips_by_st: dict[int, list[tuple[float, float]]] = {}
+        owned_stems_by_st: dict[int, list[tuple[float, float, float, float, float]]] = {}
+        whole_boxes_by_st: dict[int, list[tuple[float, float, float, float]]] = {}
+        for h in heads:
+            st_h = h['staff']
+            if not h['stems']:
+                whole_boxes_by_st.setdefault(st_h, []).append(
+                    (float(h['x0']), float(h['y0']), float(h['x1']), float(h['y1']))
+                )
+            for s in h['stems']:
+                sx_h, ey_h = float(s['x']), float(s['end'])
+                stem_tips_by_st.setdefault(st_h, []).append((sx_h, ey_h))
+                owned_stems_by_st.setdefault(st_h, []).append(
+                    (sx_h, min(float(h['cy']), ey_h), max(float(h['cy']), ey_h), float(h['cx']), float(h['cy']))
+                )
+
+        def _find_floating_stem(mark: dict, st_i: int) -> dict | None:
+            x0_s = max(1, int(round(mark['x0'] - 0.30 * space)))
+            x1_s = min(bw - 2, int(round(mark['x1'] + 0.30 * space)))
+            if x1_s <= x0_s:
+                return None
+            bar_xs_s = bars.get(st_i, ())
+            owned_s = owned_stems_by_st.get(st_i, ())
+            whole_s = whole_boxes_by_st.get(st_i, ())
+            max_gap = max(3, int(round(1.00 * space)))
+            max_reach = int(round(3.8 * space))
+            break_tol = max(2, int(round(0.20 * space)))
+            max_slim_w = int(0.45 * space)
+            word_list = [wb for wb in (words or ()) if wb['x0'] <= x1_s and wb['x1'] >= x0_s]
+            best_s = None
+            for direction, sgn in (('up', -1), ('down', 1)):
+                y_start = int(mark['y0']) if direction == 'up' else int(mark['y1'])
+                for x in range(x0_s, x1_s + 1, 2):
+                    if any(abs(x - bx) <= 0.35 * space for bx in bar_xs_s):
+                        continue
+                    w_spans = [(wb['top'], wb['bottom']) for wb in word_list if wb['x0'] <= x <= wb['x1']]
+                    y_hit = None
+                    for d in range(1, max_gap + 1):
+                        yy = y_start + sgn * d
+                        if not (0 <= yy < bh):
+                            break
+                        if bare_l[yy, x]:
+                            y_hit = yy
+                            break
+                    if y_hit is None:
+                        continue
+                    if w_spans and any(wt <= y_hit <= wb_ for wt, wb_ in w_spans):
+                        continue
+                    yy = y_hit
+                    gap = 0
+                    slim_n = 0
+                    tot_n = 0
+                    end_y = y_hit
+                    while 0 <= yy < bh and abs(yy - y_start) <= max_reach:
+                        if w_spans and any(wt <= yy <= wb_ for wt, wb_ in w_spans):
+                            break
+                        if bare_l[yy, x] or bare_l[yy, x - 1] or bare_l[yy, x + 1]:
+                            gap = 0
+                            tot_n += 1
+                            end_y = yy
+                            # Bounded horizontal run width check (avoids scanning full staff width).
+                            lx = x
+                            while lx > 0 and x - lx <= max_slim_w and bare_l[yy, lx - 1]:
+                                lx -= 1
+                            rx_r = x
+                            while rx_r + 1 < bw and rx_r - lx <= max_slim_w and bare_l[yy, rx_r + 1]:
+                                rx_r += 1
+                            if rx_r - lx + 1 <= max_slim_w:
+                                slim_n += 1
+                        else:
+                            gap += 1
+                            if gap > break_tol:
+                                break
+                        yy += sgn
+                    seg_len = abs(end_y - y_hit) + 1
+                    if seg_len < 0.65 * space or slim_n < 0.55 * space or slim_n < 0.55 * max(1, tot_n):
+                        continue
+                    # Do not steal an already-owned stem unless this mark is a genuine vertical chord partner.
+                    seg_top, seg_bot = min(y_hit, end_y), max(y_hit, end_y)
+                    stolen = False
+                    for ox, oy0, oy1, hcx, hcy in owned_s:
+                        if abs(x - ox) <= 0.35 * space and seg_top <= oy1 + 0.3 * space and seg_bot >= oy0 - 0.3 * space:
+                            if not (abs(float(mark['cx']) - hcx) <= 0.55 * space and abs(float(mark['cy']) - hcy) >= 0.70 * space):
+                                stolen = True
+                                break
+                    if stolen:
+                        continue
+                    # Do not treat the curved rim of an existing stemless whole note as a floating stem.
+                    if whole_s and any(
+                        wx0 - 0.25 * space <= x <= wx1 + 0.25 * space
+                        and seg_top <= wy1 + 0.20 * space and seg_bot >= wy0 - 0.20 * space
+                        for wx0, wy0, wx1, wy1 in whole_s
+                    ):
+                        continue
+                    gap_d = abs(y_hit - y_start)
+                    rank_s = seg_len - 0.8 * gap_d
+                    if best_s is None or rank_s > best_s[0]:
+                        best_s = (rank_s, direction, x, end_y, seg_len, gap_d)
+            if best_s is None:
+                return None
+            _, direction, sx, ey, _sl, _gd = best_s
+            return {'direction': direction, 'x': int(sx), 'end': int(ey),
+                    'length': float(abs(float(mark['cy']) - ey)), 'lost': True, 'floating': True}
+
+        h2_cands: list[tuple[int, int, dict, dict]] = []
+        for idx_m, mark in enumerate(symbols['marks']):
+            if idx_m in head_mark_ids or mark.get('tail_of') is not None:
+                continue
+            if mark.get('kind') in ('beam', 'loop'):
+                continue
+            if _symbols_mod._in_words(layers, mark):
+                continue
+            cx_m, cy_m = float(mark['cx']), float(mark['cy'])
+            st_i = _symbols_mod._staff_of(layers, cx_m, cy_m)
+            if st_i is None:
+                continue
+            staff = staves[st_i]
+            if cx_m <= ends[st_i] + 0.3 * space or cx_m > staff['x1'] + 0.3 * space:
+                continue
+            pl_m = pitch_place(staff, cy_m)
+            if abs(pl_m) > 6.2:
+                continue
+            if abs(pl_m) > 5.5 and not _symbols_mod._on_ledger(layers, mark):
+                continue
+            mw, mh = mark['x1'] - mark['x0'] + 1, mark['y1'] - mark['y0'] + 1
+            if not (0.38 * space <= mw <= 1.75 * space and 0.36 * space <= mh <= 1.45 * space):
+                continue
+            if any(abs(cx_m - bx) <= 0.35 * space for bx in bars.get(st_i, ())):
+                continue
+            if any(abs(float(h['cx']) - cx_m) <= 0.75 * space and abs(float(h['cy']) - cy_m) <= 0.60 * space
+                   for h in heads if h['staff'] == st_i):
+                continue
+            # Never recover a beam/flag piece sitting at the far tip of an existing head's stem.
+            if any(abs(cx_m - tx) <= 0.45 * space and abs(cy_m - ty) <= 0.65 * space
+                   for tx, ty in stem_tips_by_st.get(st_i, ())):
+                continue
+            if in_rest({'x0': mark['x0'], 'x1': mark['x1'], 'y0': mark['y0'], 'y1': mark['y1'],
+                        'cx': cx_m, 'cy': cy_m, 'staff': st_i}, all_rest_boxes, space):
+                continue
+            if TIMES and any(sign['x0'] - 0.2 * space <= cx_m <= sign['x1'] + 0.2 * space for sign in times.get(st_i, [])):
+                continue
+            if any(sign['staff'] == st_i and sign['x0'] - 0.2 * space <= cx_m <= sign['x1'] + 0.2 * space
+                   and sign['top'] - 0.3 * space <= cy_m <= sign['bottom'] + 0.3 * space for sign in at_bars):
+                continue
+            fstem = _find_floating_stem(mark, st_i)
+            if fstem is not None:
+                h2_cands.append((idx_m, st_i, mark, fstem))
+        if h2_cands:
+            h2_probs = classify.classify_points(
+                layers, [(st_i, float(m['cx']), float(m['cy'])) for _, st_i, m, _ in h2_cands], hand_w or sym_w
+            )
+            h2_scored: list[tuple[float, int, int, int, dict, dict, np.ndarray]] = []
+            for (idx_m, st_i, mark, fstem), pr in zip(h2_cands, h2_probs):
+                top_cls = int(pr.argmax())
+                score = float(pr[top_cls])
+                p_head = float(pr[0] + pr[1])
+                if top_cls not in (0, 1):
+                    continue
+                if mark.get('kind') in ('sharp', 'flat', 'natural') and (p_head < 0.97 or float(pr[9:12].sum()) > 0.02):
+                    continue
+                if score < 0.90 and p_head < 0.94:
+                    continue
+                h2_scored.append((p_head, top_cls, idx_m, st_i, mark, fstem, pr))
+            h2_scored.sort(key=lambda item: item[0], reverse=True)
+            h2_added: list[dict] = []
+            for _ph, top_cls, idx_m, st_i, mark, fstem, pr in h2_scored:
+                cx_m, cy_m = float(mark['cx']), float(mark['cy'])
+                if any(abs(float(o['cx']) - cx_m) <= 0.70 * space and abs(float(o['cy']) - cy_m) <= 0.60 * space
+                       for o in h2_added if o['staff'] == st_i):
+                    continue
+                is_hollow = top_cls == 1
+                cy_use = float(mark['hole_cy']) if (is_hollow and mark.get('hole_cy') is not None) else cy_m
+                staff = staves[st_i]
+                pl_use = pitch_place(staff, cy_use)
+                if abs(pl_use) > 6.2 or abs(pl_use - round(pl_use)) > 0.33:
+                    continue
+                cand = {
+                    'x0': mark['x0'], 'y0': mark['y0'], 'x1': mark['x1'], 'y1': mark['y1'],
+                    'cx': cx_m, 'cy': cy_use, 'staff': st_i, 'staff_ref': staff,
+                    'place': float(pl_use), 'hollow': is_hollow,
+                    'hole': max(float(mark.get('hole', 0.0)), 0.16 if is_hollow else 0.0),
+                    'stems': [fstem], 'tails': {}, 'mark': idx_m, 'blob': mark.get('blob'),
+                    'core': _symbols_mod.core_light(layers, mark), 'alt': None,
+                    'symnet': pr, 'from_floating_stem': True, 'net_flip': True,
+                }
+                h2_added.append(cand)
+            if h2_added:
+                heads.extend(h2_added)
+                head_mark_ids.update(h['mark'] for h in h2_added if h.get('mark') is not None)
+
+        # Milestone H2A-2: Stemless reciting-tone chant filled-oval recovery (e.g. Russian/Spanish Obikhod chant
+        # pages with breves and stemless filled cadence chords, where stemmed heads are nearly absent).
+        stemmed_per_st = sum(1 for h in heads if h['stems']) / max(1, len(staves))
+        if len(staves) >= 2 and stemmed_per_st < 4.5:
+            ch_cands: list[tuple[int, int, dict]] = []
+            for idx_m, mark in enumerate(symbols['marks']):
+                if idx_m in head_mark_ids or mark.get('tail_of') is not None:
+                    continue
+                if mark.get('kind') in ('beam', 'loop', 'sharp', 'flat', 'natural'):
+                    continue
+                if _symbols_mod._in_words(layers, mark):
+                    continue
+                cx_m, cy_m = float(mark['cx']), float(mark['cy'])
+                st_i = _symbols_mod._staff_of(layers, cx_m, cy_m)
+                if st_i is None:
+                    continue
+                staff = staves[st_i]
+                if cx_m <= ends[st_i] + 0.3 * space or cx_m > staff['x1'] + 0.3 * space:
+                    continue
+                pl_m = pitch_place(staff, cy_m)
+                if abs(pl_m) > 6.2:
+                    continue
+                mw, mh = mark['x1'] - mark['x0'] + 1, mark['y1'] - mark['y0'] + 1
+                if not (0.65 * space <= mw <= 1.85 * space and 0.45 * space <= mh <= 1.35 * space):
+                    continue
+                if any(abs(cx_m - bx) <= 0.35 * space for bx in bars.get(st_i, ())):
+                    continue
+                if any(abs(float(h['cx']) - cx_m) <= 0.75 * space and abs(float(h['cy']) - cy_m) <= 0.60 * space
+                       for h in heads if h['staff'] == st_i):
+                    continue
+                if in_rest({'x0': mark['x0'], 'x1': mark['x1'], 'y0': mark['y0'], 'y1': mark['y1'],
+                            'cx': cx_m, 'cy': cy_m, 'staff': st_i}, all_rest_boxes, space):
+                    continue
+                ch_cands.append((idx_m, st_i, mark))
+            min_ch = max(8, int(0.6 * len(heads)))
+            if len(ch_cands) >= min_ch:
+                ch_probs = classify.classify_points(
+                    layers, [(st_i, float(m['cx']), float(m['cy'])) for _, st_i, m in ch_cands], hand_w or sym_w
+                )
+                ch_hits = [
+                    (float(pr[0]), idx_m, st_i, mark, pr)
+                    for (idx_m, st_i, mark), pr in zip(ch_cands, ch_probs)
+                    if int(pr.argmax()) == 0 and float(pr[0]) >= 0.72
+                ]
+                if len(ch_hits) >= min_ch:
+                    ch_hits.sort(key=lambda item: item[0], reverse=True)
+                    ch_added: list[dict] = []
+                    for _p0, idx_m, st_i, mark, pr in ch_hits:
+                        cx_m, cy_m = float(mark['cx']), float(mark['cy'])
+                        if any(abs(float(o['cx']) - cx_m) <= 0.70 * space and abs(float(o['cy']) - cy_m) <= 0.60 * space
+                               for o in ch_added if o['staff'] == st_i):
+                            continue
+                        staff = staves[st_i]
+                        ch_added.append({
+                            'x0': mark['x0'], 'y0': mark['y0'], 'x1': mark['x1'], 'y1': mark['y1'],
+                            'cx': cx_m, 'cy': cy_m, 'staff': st_i, 'staff_ref': staff,
+                            'place': float(pitch_place(staff, cy_m)), 'hollow': False, 'hole': 0.0,
+                            'stems': [], 'tails': {}, 'mark': idx_m, 'blob': mark.get('blob'),
+                            'core': _symbols_mod.core_light(layers, mark), 'alt': None,
+                            'symnet': pr, 'chant_stemless': True,
+                        })
+                    for cand in ch_added:
+                        st_i = cand['staff']
+                        cx_m, cy_m = cand['cx'], cand['cy']
+                        same_col = [o for o in ch_added
+                                    if o is not cand and o['staff'] == st_i and abs(o['cx'] - cx_m) <= 0.60 * space]
+                        if same_col:
+                            direction = 'up' if cy_m < min(o['cy'] for o in same_col) else 'down'
+                        else:
+                            direction = 'up' if cand['place'] < 0 else 'down'
+                        sx_s = int(round(cand['x1'] if direction == 'up' else cand['x0']))
+                        ey_s = int(round(cy_m - 2.5 * space if direction == 'up' else cy_m + 2.5 * space))
+                        cand['stems'] = [{'direction': direction, 'x': sx_s, 'end': ey_s,
+                                          'length': 2.5 * space, 'lost': True, 'chant_stemless': True}]
+                    heads.extend(ch_added)
     # A stem ends where the words begin.
     cut_stems(layers, heads, words)
     # Drop orphan-stem candidates whose stem was actually a lyric stroke clipped short by cut_stems().
@@ -975,8 +1248,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         pts = [(h['staff'], float(h['cx']), float(h['cy'])) for h in heads]
         probs_all = classify.classify_points(layers, pts, sym_w)
         kept_heads = []
+        hand_rescue: list[dict] = []
         open_drop_ids: set[int] = set()
         for head, probs in zip(heads, probs_all):
+            if (head.get('from_floating_stem') or head.get('chant_stemless')) and head.get('symnet') is not None:
+                kept_heads.append(head)
+                continue
             head['symnet'] = probs
             p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
             p_filled, p_hollow = float(probs[0]), float(probs[1])
@@ -1020,11 +1297,15 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if head['cx'] > staves[head['staff']]['x1'] and abs(head['place']) > 6.0:
                 continue
             if not head['hollow'] and (head['y1'] - head['y0'] + 1) <= 0.62 * space and p_head < 0.78:
+                if hand_w is not None and head['stems']:
+                    hand_rescue.append(head)
                 continue
             if p_head < 0.02 and top_cls >= 4 and p_top >= 0.90:
                 continue
             if not strong_hollow and ((top_cls == 18 and p_top >= 0.85 and p_head < 0.15)
                                       or (p_head < 0.12 and top_cls >= 4 and p_top >= 0.85)):
+                if hand_w is not None and not head['hollow'] and head['stems']:
+                    hand_rescue.append(head)
                 continue
             if not head.get('dot'):
                 if strong_hollow:
@@ -1033,6 +1314,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             or (top_cls in classify.REST_IDS and p_top >= 0.55 and p_head < 0.06)):
                         continue
                 elif p_head < 0.05 or (top_cls >= 4 and p_head < 0.36 and p_top > p_head):
+                    if hand_w is not None and not head['hollow'] and head['stems']:
+                        hand_rescue.append(head)
                     continue
             # Flip filled <-> hollow on stemmed heads only when visual ink cues do not contradict SymNet.
             if head['stems']:
@@ -1082,6 +1365,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     head['half_stemless_multi'] = True
                 head['net_flip'] = True
             kept_heads.append(head)
+        if hand_rescue and hand_w is not None and hand_w is not sym_w:
+            hr_pts = [(h['staff'], float(h['cx']), float(h['cy'])) for h in hand_rescue]
+            hr_probs = classify.classify_points(layers, hr_pts, hand_w)
+            for head, pr_h in zip(hand_rescue, hr_probs):
+                # Rescue flat/slanted handwritten filled heads (e.g. Kazan flat dashes) rejected by clean-only SymNet.
+                if int(pr_h.argmax()) == 0 and float(pr_h[0]) >= 0.94 and float(pr_h[18]) <= 0.03:
+                    head['symnet'] = pr_h
+                    kept_heads.append(head)
         if open_drop_ids:
             kept_heads = [head for head in kept_heads if id(head) not in open_drop_ids]
         # Reject hollow inter-head background cells (giant hole >= 0.52, low SymNet hollow < 0.85)
@@ -2669,6 +2960,37 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # The ison's letters over the staves of a chant page, and the breve that a print sets under a letter for the
     # ison's note: it is no note of the melody (scorereader.drone.BREVE).
     letters = {index: letter_marks(layers, index, clefs[index]) for index in range(len(staves))} if width == 1 else {}
+    if letters:
+        tot_letters = sum(len(ms) for ms in letters.values())
+        if 0 < tot_letters <= 2 and heads:
+            # A 1-staff page that already draws its 2nd voice as simultaneous opposing-stem notes (e.g. melody +
+            # drawn ison) does not use a stray letter above one staff to spawn a phantom Ison part.
+            opp_cols = 0
+            tot_cols = 0
+            by_st_d: dict[int, list[dict]] = {}
+            for _hd in heads:
+                by_st_d.setdefault(_hd['staff'], []).append(_hd)
+            for _sh in by_st_d.values():
+                _sh_s = sorted(_sh, key=lambda _h: _h['cx'])
+                _grp: list[dict] = []
+                for _h in _sh_s:
+                    if not _grp or _h['cx'] - _grp[0]['cx'] <= 0.85 * space:
+                        _grp.append(_h)
+                    else:
+                        tot_cols += 1
+                        _ups = [g for g in _grp if any(s['direction'] == 'up' for s in g.get('stems') or ())]
+                        _dns = [g for g in _grp if any(s['direction'] == 'down' for s in g.get('stems') or ())]
+                        if _ups and _dns and any(u is not d for u in _ups for d in _dns):
+                            opp_cols += 1
+                        _grp = [_h]
+                if _grp:
+                    tot_cols += 1
+                    _ups = [g for g in _grp if any(s['direction'] == 'up' for s in g.get('stems') or ())]
+                    _dns = [g for g in _grp if any(s['direction'] == 'down' for s in g.get('stems') or ())]
+                    if _ups and _dns and any(u is not d for u in _ups for d in _dns):
+                        opp_cols += 1
+            if opp_cols >= 12 and opp_cols >= 0.25 * max(1, tot_cols):
+                letters = {index: [] for index in range(len(staves))}
     kept = without_breves(layers, heads, letters)
     letters = start_breves(layers, heads, kept, letters)
     heads = kept
