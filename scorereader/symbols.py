@@ -9893,6 +9893,38 @@ def dots(layers: dict, heads: list[dict]) -> None:
             if end >= head['x1'] + LEDGER_DOT[2] * space:
                 head['dot'] = blob or any(0.1 * space <= x - end <= LEDGER_DOT[1] * space and number not in haired and not refused(number, head)
                                           and abs(y - head['cy']) <= 0.7 * space for number, (x, y) in enumerate(found))
+        if not head['dot'] and head['hollow']:
+            # Handwritten hollow half notes often set their augmentation dot slightly further right (1.30..1.95*space)
+            # with clear paper and no barline or intervening notehead between the oval and the isolated round dot.
+            bare_d = layers['bare'] > 0
+            bh_d, bw_d = bare_d.shape
+            st_d = layers['staves'][head['staff']]
+            by_top = max(0, int(round(st_d['rows'][0])))
+            by_bot = min(bh_d, int(round(st_d['rows'][4])) + 1)
+            for number, (x, y) in enumerate(found):
+                if number in taken or number in haired or refused(number, head):
+                    continue
+                dx_d = x - head['x1']
+                if not (DOT_REACH * space < dx_d <= 1.95 * space and abs(y - head['cy']) <= 0.45 * space):
+                    continue
+                bx_d, bw_dot, bh_dot, ba_dot = sizes[number]
+                if ba_dot < 0.65 * bw_dot * bh_dot or not (0.65 <= bw_dot / bh_dot <= 1.55):
+                    continue
+                if any(other is not head and other['staff'] == head['staff']
+                       and head['x1'] - 2 <= other['cx'] <= x + 0.5 * space
+                       and abs(other['cy'] - y) <= 1.1 * space for other in heads):
+                    continue
+                lx0, lx1 = int(head['x1']) + 3, bx_d - 2
+                ly0, ly1 = max(0, int(y - 0.15 * space)), min(bh_d, int(y + 0.15 * space) + 1)
+                if lx1 > lx0 and bare_d[ly0:ly1, lx0:lx1].any():
+                    continue
+                # Guard against a barline standing between the hollow head and the candidate dot.
+                if lx1 > lx0 and by_bot > by_top and float(bare_d[by_top:by_bot, lx0:lx1].sum(axis=0).max(initial=0)) >= 3.0 * space:
+                    continue
+                head['dot'] = True
+                taken.add(number)
+                first[id(head)] = number
+                break
     if DOT_JOIN:
         level, reach = DOT_BESIDE[0], DOT_BESIDE[1]
         dotted, blots = [head for head in heads if id(head) in first and head['dot']], []

@@ -1123,7 +1123,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             for idx, (st_r, staff) in enumerate(zip(starts, staves)):
                 if not st_r['clef']:
                     continue
-                clef_c = st_r['clef']
+                clef_c = 'F' if (width_pre >= 2 and staff['number'] == width_pre - 1 and st_r['over'] >= 3.1) else st_r['clef']
                 sp = float(staff['space'])
                 t_x0 = (st_r['time']['x0'] - 0.3 * sp) if st_r.get('time') else float('inf')
                 x_hi = min(float(st_r['x1']) + 2.5 * sp, t_x0)

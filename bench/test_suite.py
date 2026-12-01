@@ -2659,6 +2659,43 @@ def test_h2_handwritten_recovery_and_models() -> None:
             os.environ['SCOREREADER_HEADNET'] = old_hn
 
 
+def test_h3_handwritten_rhythms_dots_pitch_and_accidentals() -> None:
+    """Milestone H3: bold triplet brackets, wider isolated hollow dots with barline guard, and note_signs staff_bars."""
+    from scorereader import signs, symbols, triplets
+
+    # 1. Bold handwritten triplet bracket arm (thickness ~0.36*space) is accepted by triplets._half().
+    sp = 20.0
+    arm_img = np.zeros((16, 40), dtype=np.uint8)
+    arm_img[0:7, :] = 1       # 7px = 0.35*sp thick horizontal arm
+    arm_img[0:15, 0:4] = 1    # left hook pointing down
+    h = triplets._half(arm_img > 0, sp)
+    assert h is not None and h['hook'] == 'left' and h['points'] == 'down', f'expected bold bracket arm, got {h}'
+
+    # 2. Wider isolated hollow-note dot (dx=1.55*space) is recovered, but blocked by an intervening barline.
+    bare = np.zeros((160, 260), dtype=np.uint8)
+    staff = {'rows': [40.0 + k * sp for k in range(5)], 'space': sp, 'thick': 2.0, 'x0': 10, 'x1': 250}
+    head = {'staff': 0, 'x0': 60, 'x1': 84, 'y0': 70, 'y1': 90, 'cx': 72.0, 'cy': 80.0,
+            'place': 0.0, 'hollow': True, 'stems': [], 'tails': {}}
+    # Crisp 6x6 dot centered at x = 84 + 1.55*20 = 115, y = 80
+    bare[77:83, 112:118] = 1
+    layers = {'bare': bare, 'ink': bare, 'black': bare, 'lines': np.zeros_like(bare), 'stems': np.zeros_like(bare),
+              'holes': np.zeros_like(bare), 'space': sp, 'staves': [staff], 'head': (24, 20),
+              'grey': np.full_like(bare, 255) - bare * 255}
+    symbols.dots(layers, [head])
+    assert head['dot'] is True, 'expected wider isolated hollow dot recovered'
+    # Add a full-height barline between head x1=84 and dot x=112 -> must block the dot!
+    bare_bar = bare.copy()
+    bare_bar[40:122, 98:100] = 1
+    layers_bar = dict(layers, bare=bare_bar, ink=bare_bar)
+    head2 = dict(head, dot=False)
+    symbols.dots(layers_bar, [head2])
+    assert head2['dot'] is False, 'barline between hollow head and dot must block wider dot'
+
+    # 3. note_signs accepts optional staff_bars parameter cleanly (default and HEADNET=off).
+    empty_res = signs.note_signs(layers, 0, [head], 30.0, staff_bars=[99.0])
+    assert isinstance(empty_res, list)
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2704,6 +2741,7 @@ TESTS = [
     test_r6_5f4_wave5_voice_routing_and_audit_tiebreak,
     test_h1_keys_clefs_and_shifted_staff,
     test_h2_handwritten_recovery_and_models,
+    test_h3_handwritten_rhythms_dots_pitch_and_accidentals,
 ]
 
 

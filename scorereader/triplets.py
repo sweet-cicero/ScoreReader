@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 TRIPLETS = True
-ARM = (1.0, 0.3, 0.3)          # the arm of a half bracket is at least this many staff spaces long, at most this thick,
+ARM = (1.0, 0.45, 0.35)        # the arm of a half bracket is at least this many staff spaces long, at most this thick,
 #                                and its height changes by at most this much along it
 HOOK = (0.3, 2.0, 0.4)         # the hook is from this to this many staff spaces high, and lies in this much of the outer end
 BREAK = (0.4, 3.5)             # the break between the two arms is from this to this many staff spaces wide

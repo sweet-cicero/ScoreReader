@@ -349,7 +349,8 @@ def pair_signs(layers: dict, staff: dict, strokes: list[dict]) -> list[dict]:
     return found
 
 
-def note_signs(layers: dict, index: int, heads: list[dict], first: float) -> list[dict]:
+def note_signs(layers: dict, index: int, heads: list[dict], first: float,
+               staff_bars: list[float] | None = None) -> list[dict]:
     """The signs of one staff that stand before a head, right of the column `first` (where the key signature ends).
     Each: {'kind': 'sharp', 'flat' or 'natural', 'x0', 'x1', 'place', 'head': the head that it changes, 'drop': the
     small heads that are parts of the sign}."""
@@ -715,7 +716,7 @@ def note_signs(layers: dict, index: int, heads: list[dict], first: float) -> lis
                     out.append(dict(sign, head=head, drop=lying(sign, small) + [part for part in parts
                                                                              if not any(part is other for other in lying(sign, small))]))
                     taken.append((sign['x0'], sign['x1'], sign['top'], sign['bottom']))
-    out = _acc_refine(layers, staff, index, first, full, own, small, out, lying)
+    out = _acc_refine(layers, staff, index, first, full, own, small, out, lying, staff_bars=staff_bars)
     return out
 
 
@@ -739,7 +740,8 @@ def _load_accnet():
 
 
 def _acc_refine(layers: dict, staff: dict, index: int, first: float, full: list[dict],
-                own: list[dict], small: list[dict], out: list[dict], lying) -> list[dict]:
+                own: list[dict], small: list[dict], out: list[dict], lying,
+                staff_bars: list[float] | None = None) -> list[dict]:
     """Applies AccNet veto and high-confidence rescue when local AccNet weights are available."""
     weights = _load_accnet()
     if weights is None:
@@ -815,6 +817,74 @@ def _acc_refine(layers: dict, staff: dict, index: int, first: float, full: list[
             for (head, (bx0, by0, bx1, by1)), pr in zip(cands, probs):
                 best_cls = int(np.argmax(pr[1:])) + 1
                 if float(pr[best_cls]) >= 0.92 and float(pr[0]) <= 0.04:
+                    if not any(bx0 <= tx1 and tx0 <= bx1 and by0 <= tb and tt <= by1 for tx0, tx1, tt, tb in taken):
+                        sign = {'kind': idx_to_kind[best_cls], 'x0': float(bx0), 'x1': float(bx1),
+                                'top': float(by0), 'bottom': float(by1), 'place': float(head['place']),
+                                'accnet': True}
+                        out.append(dict(sign, head=head, drop=lying(sign, small)))
+                        taken.append((float(bx0), float(bx1), float(by0), float(by1)))
+                        signed.add(id(head))
+    # 3. Handwritten extended-reach / vertically staff-line-bridged accidental rescue (strict AccNet >= 0.96, p_none <= 0.02):
+    # catches widely-spaced handwritten flats (1.55..2.65*sp left) or stems broken across a staff line,
+    # strictly past the clef/key-sig margin (bx0 >= first + 1.2*sp) and with no barline or head in between.
+    ext_cands: list[tuple[dict, tuple[int, int, int, int]]] = []
+    k_h = max(3, int(round(0.32 * space)) | 1)
+    v_kern = np.ones((k_h, 1), np.uint8)
+    s_bars = staff_bars or []
+    ext_left_min = int(first + 1.2 * space)
+    for head in full:
+        if id(head) in signed or head.get('thin') or head['x0'] - 1.5 * space <= first:
+            continue
+        x0 = max(ext_left_min, int(head['x0'] - 2.65 * space))
+        x1 = max(x0, int(head['x0'] - 0.10 * space))
+        y0 = max(0, int(head['cy'] - 2.3 * space))
+        y1 = min(bare.shape[0], int(head['cy'] + 2.3 * space))
+        if x1 - x0 < int(0.35 * space) or y1 - y0 < int(0.8 * space):
+            continue
+        roi = bare[y0:y1, x0:x1].astype(np.uint8)
+        if not roi.any():
+            continue
+        roi_cl = cv2.morphologyEx(roi, cv2.MORPH_CLOSE, v_kern)
+        best_cc = None
+        for mode_cl, img_r in ((False, roi), (True, roi_cl)):
+            ncc, _, stats, _ = cv2.connectedComponentsWithStats(img_r, connectivity=8)
+            for lab in range(1, ncc):
+                cx, cy, cw, ch, area = (int(v) for v in stats[lab])
+                if not (0.35 * space <= cw <= 1.35 * space and 0.9 * space <= ch <= 4.3 * space and area >= 0.18 * space * space):
+                    continue
+                bx0, by0, bx1, by1 = x0 + cx, y0 + cy, x0 + cx + cw - 1, y0 + cy + ch - 1
+                if not mode_cl and bx0 >= max(int(first) + 1, int(head['x0'] - 1.55 * space)):
+                    continue
+                if head['x0'] - bx1 > 1.65 * space:
+                    continue
+                if not (by0 <= head['cy'] + 0.4 * space and by1 >= head['cy'] - 0.4 * space):
+                    continue
+                if any(bx0 <= tx1 and tx0 <= bx1 and by0 <= tb and tt <= by1 for tx0, tx1, tt, tb in taken):
+                    continue
+                if any(other is not head and bx0 <= other['x1'] and other['x0'] <= bx1
+                       and by0 <= other['y1'] and other['y0'] <= by1 for other in own):
+                    continue
+                if any(other is not head and bx1 < other['cx'] < head['x0']
+                       and abs(other['cy'] - head['cy']) <= 1.8 * space for other in own):
+                    continue
+                if any(bx0 - 2 <= st['x'] <= bx1 + 2 and min(by1, max(other['cy'], st['end'])) >= max(by0, min(other['cy'], st['end']))
+                       for other in own for st in other['stems']):
+                    continue
+                if any(bx0 < bx < head['x0'] for bx in s_bars):
+                    continue
+                if best_cc is None or bx1 > best_cc[2]:
+                    best_cc = (bx0, by0, bx1, by1)
+            if best_cc is not None:
+                break
+        if best_cc is not None:
+            ext_cands.append((head, best_cc))
+    if ext_cands:
+        pts = [(index, 0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])) for _, b in ext_cands]
+        probs = clf(layers, pts, weights=weights)
+        if len(probs) == len(ext_cands):
+            for (head, (bx0, by0, bx1, by1)), pr in zip(ext_cands, probs):
+                best_cls = int(np.argmax(pr[1:])) + 1
+                if float(pr[best_cls]) >= 0.96 and float(pr[0]) <= 0.02:
                     if not any(bx0 <= tx1 and tx0 <= bx1 and by0 <= tb and tt <= by1 for tx0, tx1, tt, tb in taken):
                         sign = {'kind': idx_to_kind[best_cls], 'x0': float(bx0), 'x1': float(bx1),
                                 'top': float(by0), 'bottom': float(by1), 'place': float(head['place']),

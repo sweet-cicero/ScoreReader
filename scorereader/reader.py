@@ -1223,7 +1223,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     found = []
     if 'strokes' in SIGNS:
         for index in range(len(staves)):
-            for sign in note_signs(layers, index, heads, ends[index]):
+            for sign in note_signs(layers, index, heads, ends[index], staff_bars=bars.get(index)):
                 if any(time['x0'] - 0.2 * space <= (sign['x0'] + sign['x1']) / 2 <= time['x1'] + 0.2 * space
                        for time in times.get(index, [])):
                     continue
@@ -2737,6 +2737,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         # Fix G12: Outer staff-line one-sided snap and bisected on-line hollow recovery.
         solid_g12 = (layers['bare'] > 0) | (layers['holes'] > 0)
         bare_g12 = layers['bare'] > 0
+        stems_g12 = layers['stems'] > 0
+        bare_ns_g12 = bare_g12 & (~stems_g12)
         holes_g12 = layers['holes'] > 0
         sh_g12, sw_g12 = solid_g12.shape
         for h in heads:
@@ -2748,6 +2750,42 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             hx0, hx1 = max(0, int(h['x0'])), min(sw_g12, int(h['x1']) + 1)
             if hx1 <= hx0:
                 continue
+            # Fix G12C: Handwritten space-note line-crossing snap (e.g. diagonal calligraphy dashes sitting
+            # heavy near the lower/upper edge of a space): if a borderline filled head (0.36..0.50 from an
+            # even staff line) has >=82% of its non-stem bare ink strictly on the space side with <=0.15*sp
+            # protrusion past the line and no touching chord partner in that space, snap to the space pitch.
+            if not h['hollow'] and abs(pl) <= 4.55:
+                ev = int(round(pl / 2.0)) * 2
+                if ev in (-4, -2, 0, 2, 4) and 0.36 <= abs(pl - ev) <= 0.50:
+                    r_ev = float(st['rows'][(4 - ev) // 2])
+                    hy0_c, hy1_c = max(0, int(h['y0'])), min(sh_g12, int(h['y1']) + 1)
+                    if hy1_c > hy0_c:
+                        ys_c = np.nonzero(bare_ns_g12[hy0_c:hy1_c, hx0:hx1].any(axis=1))[0]
+                        if ys_c.size >= 3:
+                            y_top_c = hy0_c + int(ys_c[0])
+                            y_bot_c = hy0_c + int(ys_c[-1])
+                            a_y1_c = max(hy0_c, int(round(r_ev - th_s / 2)))
+                            b_y0_c = min(hy1_c, int(round(r_ev + th_s / 2)) + 1)
+                            ab_ink = int(bare_ns_g12[hy0_c:a_y1_c, hx0:hx1].sum()) if a_y1_c > hy0_c else 0
+                            bl_ink = int(bare_ns_g12[b_y0_c:hy1_c, hx0:hx1].sum()) if hy1_c > b_y0_c else 0
+                            tot_c = ab_ink + bl_ink
+                            if tot_c >= 6:
+                                ext_ab = (r_ev - y_top_c) / sp_s
+                                ext_bl = (y_bot_c - r_ev) / sp_s
+                                if pl > ev and ab_ink / tot_c >= 0.82 and ext_bl <= 0.15 and ext_ab >= 0.45:
+                                    tgt_c = ev + 1
+                                    if not any(o is not h and o['staff'] == h['staff']
+                                               and abs(float(o['cx']) - float(h['cx'])) <= 0.65 * sp_s
+                                               and abs(float(o['place']) - tgt_c) <= 1.35 for o in heads):
+                                        h['place'] = float(tgt_c)
+                                        continue
+                                elif pl < ev and bl_ink / tot_c >= 0.82 and ext_ab <= 0.15 and ext_bl >= 0.45:
+                                    tgt_c = ev - 1
+                                    if not any(o is not h and o['staff'] == h['staff']
+                                               and abs(float(o['cx']) - float(h['cx'])) <= 0.65 * sp_s
+                                               and abs(float(o['place']) - tgt_c) <= 1.35 for o in heads):
+                                        h['place'] = float(tgt_c)
+                                        continue
             # Fix G12A: A from_hole hollow head below line 1 whose white interior was bisected by line 1
             # (with a substantial upper hole & arch ink above line 1) sits ON line 1 (-4.0), not space -5.
             if h['hollow'] and h.get('from_hole') and -4.85 <= pl <= -4.45:
@@ -3176,12 +3214,23 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 direction = stem['direction']
                 cur_t = head.get('tails', {}).get(direction, 0)
                 marks = stem.get('marks', [])
-                unwitnessed = any(m.get('beam') and not m.get('witness') for m in marks)
+                unw_marks = [m for m in marks if m.get('beam') and not m.get('witness')]
+                unwitnessed = bool(unw_marks)
                 has_beam_mark = any(m.get('beam') for m in marks)
                 beam_sides = {m.get('right') for m in marks if m.get('beam')}
                 crossed_unwitnessed = len(beam_sides) == 2 and unwitnessed and float(sp[0]) > float(sp[1])
-                if cur_t == 0 and not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04 and (
-                    marks or not head.get('dot') or (float(sp[1]) >= 0.995 and float(sp[0]) <= 0.003)
+                right_tip_flag = (
+                    unwitnessed and beam_sides == {True}
+                    and float(stem.get('length', 0.0)) <= 3.05 * space
+                    and all(m.get('far', 9.0) <= 1.85 and m.get('from_end', 9.0) <= 0.30 and m.get('back', -1.0) >= 0.05
+                            for m in unw_marks)
+                    and float(sp[1]) >= 0.96 and float(sp[0]) <= 0.03
+                )
+                if cur_t == 0 and (
+                    (not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04 and (
+                        marks or not head.get('dot') or (float(sp[1]) >= 0.995 and float(sp[0]) <= 0.003)
+                    ))
+                    or right_tip_flag
                 ):
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
