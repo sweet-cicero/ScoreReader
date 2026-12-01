@@ -448,18 +448,26 @@ def _to_bar(way: dict, x: int, first: int, last: int, staff_bar: tuple, layers: 
 
 
 def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float,
-              layers: dict | None = None, staff_heads: list[dict] | None = None) -> bool:
-    """Is there a tie bow on the stem side of two heads that share one stem direction (for example inside a triplet)?
+              layers: dict | None = None, staff_heads: list[dict] | None = None,
+              allow_incoming: bool = False) -> bool:
+    """Is there a tie bow on the stem side of two heads that share one stem direction (for example inside a triplet
+    or between two polyphonic half notes whose opposing voice forces the tie to the stem tips)?
     Requires an opposing-voice head on the notehead side of both notes (the engraving reason a tie moves to the stem
     side), matching concavity (U-curve below down-stems, arch above up-stems), high visibility, symmetric ends,
-    and no thin stroke passing past either head at the bow's height (which rejects multi-note phrase slurs)."""
+    and no thin stroke passing past either head at the bow's height (except an incoming cross-system double-tie
+    when `allow_incoming=True` after `_over_break` confirmed a cross-system tie landing on `one`)."""
     ways = {stem['direction'] for head in (one, two) for stem in head['stems']}
-    if ways not in ({'down'}, {'up'}) or not one['stems'] or not two['stems'] or one['hollow'] or two['hollow']:
+    if ways not in ({'down'}, {'up'}) or not one['stems'] or not two['stems']:
+        return False
+    if not allow_incoming and (one['hollow'] or two['hollow']):
+        return False
+    if allow_incoming and (not one['hollow'] or not two['hollow']):
         return False
     if staff_heads is None:
         return False
     first, last = int(one['x1']) + 1, int(two['x0']) - 1
-    if not TIE_LEAST * space <= last - first <= 4.5 * space:
+    max_span = 8.5 * space if allow_incoming else 4.5 * space
+    if not TIE_LEAST * space <= last - first <= max_span:
         return False
     down = ways == {'down'}
     other_dir = 'up' if down else 'down'
@@ -474,10 +482,10 @@ def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: 
     if down:
         stem_far = max(stem['end'] for head in (one, two) for stem in head['stems'])
         top = max(0, int(round(max(one['cy'], two['cy']) + near)))
-        bottom = min(height, int(round(stem_far + 1.0 * space)) + 1)
+        bottom = min(height, int(round(stem_far + 1.5 * space)) + 1)
     else:
         stem_far = min(stem['end'] for head in (one, two) for stem in head['stems'])
-        top = max(0, int(round(stem_far - 1.0 * space)))
+        top = max(0, int(round(stem_far - 1.5 * space)))
         bottom = min(height, int(round(min(one['cy'], two['cy']) - near)) + 1)
     if bottom <= top + 2:
         return False
@@ -504,25 +512,38 @@ def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: 
             count = len(way['rows'])
             if way['end'] < end_lo or count < TIE_LEAST * space:
                 continue
-            if way['seen'] < 0.90 * count or way['seen'] + way['hidden'] < TIE_SEEN[1] * count:
+            if way['seen'] < 0.88 * count or way['seen'] + way['hidden'] < TIE_SEEN[1] * count:
                 continue
-            if abs(float(way['rows'][0] - way['rows'][-1])) > 0.25 * space:
-                continue
-            if not _is_bow(way, space):
-                continue
-            along = np.linspace(-1.0, 1.0, count)[way['shown']]
-            bend = float(np.polyfit(along, way['rows'][way['shown']], 2)[0])
-            if (down and bend >= 0) or (not down and bend <= 0):
-                continue
-            # Reject multi-note phrase slurs that continue left of one or right of two at the bow's height.
             band_y = int(round(0.25 * space))
-            left_pass = thin[max(0, int(way['rows'][0]) - band_y):min(height, int(way['rows'][0]) + band_y + 1),
-                             max(0, int(one['x0'] - 0.9 * space)):max(0, int(one['x0'] - 0.25 * space))]
             right_pass = thin[max(0, int(way['rows'][-1]) - band_y):min(height, int(way['rows'][-1]) + band_y + 1),
                               min(width, int(two['x1'] + 0.25 * space)):min(width, int(two['x1'] + 0.9 * space))]
-            if (left_pass.size and left_pass.any(axis=0).mean() >= 0.5) \
-                    or (right_pass.size and right_pass.any(axis=0).mean() >= 0.5):
+            if right_pass.size and right_pass.any(axis=0).mean() >= 0.5:
                 continue
+            left_pass = thin[max(0, int(way['rows'][0]) - band_y):min(height, int(way['rows'][0]) + band_y + 1),
+                             max(0, int(one['x0'] - 0.9 * space)):max(0, int(one['x0'] - 0.25 * space))]
+            has_left = bool(left_pass.size and left_pass.any(axis=0).mean() >= 0.5)
+            if allow_incoming:
+                if abs(float(way['rows'][0] - way['rows'][-1])) > 2.2 * space:
+                    continue
+                along = np.linspace(-1.0, 1.0, count)[way['shown']]
+                rows_v = way['rows'][way['shown']]
+                bend, lean, level = np.polyfit(along, rows_v, 2)
+                rest = float(np.sqrt(np.mean((rows_v - (bend * along ** 2 + lean * along + level)) ** 2)))
+                if (down and bend >= 0) or (not down and bend <= 0):
+                    continue
+                if not (0.04 * space <= abs(bend) <= TIE_BOW[1] * space and rest <= 0.20 * space):
+                    continue
+            else:
+                if has_left:
+                    continue
+                if abs(float(way['rows'][0] - way['rows'][-1])) > 0.25 * space:
+                    continue
+                if not _is_bow(way, space):
+                    continue
+                along = np.linspace(-1.0, 1.0, count)[way['shown']]
+                bend = float(np.polyfit(along, way['rows'][way['shown']], 2)[0])
+                if (down and bend >= 0) or (not down and bend <= 0):
+                    continue
             if pencil(way, column):
                 continue
             return True
@@ -712,6 +733,53 @@ def _half(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict, la
     return best
 
 
+def _half_stem(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict,
+               staff_heads: list[dict], last: int, space: float) -> dict | None:
+    """Outgoing cross-system tie leaving from the tip of a single-direction stem when an opposing-voice head
+    sits on the notehead side (for example a polyphonic half-note chord at a system break)."""
+    dirs = {s['direction'] for s in head.get('stems') or ()}
+    if dirs not in ({'up'}, {'down'}):
+        return None
+    down = dirs == {'down'}
+    other_dir = 'up' if down else 'down'
+    if not any(other is not head and abs(other['cx'] - head['cx']) <= 0.6 * space
+               and ((down and other['cy'] < head['cy']) or (not down and other['cy'] > head['cy']))
+               and any(s['direction'] == other_dir for s in other.get('stems') or ())
+               for other in staff_heads):
+        return None
+    stm = head['stems'][0]
+    first = int(round(stm['x'])) + 2
+    side = int(round(2.0 * space))
+    if down:
+        top = max(0, int(round(stm['end'] - 0.6 * space)))
+        bottom = min(thin.shape[0], int(round(stm['end'] + 1.2 * space)) + 1)
+    else:
+        top = max(0, int(round(stm['end'] - 1.2 * space)))
+        bottom = min(thin.shape[0], int(round(stm['end'] + 0.8 * space)) + 1)
+    best = None
+    for column in range(first, min(last, first + side), 2):
+        found = np.nonzero(thin[top:bottom, column])[0]
+        starts, before = [], None
+        for row in found:
+            if before is None or row != before + 1:
+                starts.append(row + top)
+            before = row
+        for row in starts:
+            way = _follow(thin, lines, column, float(row), last, space)
+            if way is None:
+                continue
+            count = len(way['rows'])
+            if best is not None and count <= best['count']:
+                continue
+            passing = thin[max(0, int(row - 0.25 * space)):int(row + 0.25 * space) + 1,
+                           max(0, int(head['x0'] - 1.0 * space)):max(0, int(head['x0'] - 0.3 * space))]
+            if passing.any() or any(band['top'] <= row <= band['bottom'] and band['x0'] <= column <= band['x1'] for band in words):
+                continue
+            best = {'count': count, 'long': count / space, 'seen': way['seen'] / count, 'togo': (last - way['end']) / space,
+                    'drift': abs(float(way['rows'][-1] - way['rows'][0])) / space, 'way': way}
+    return best
+
+
 def _explicit_sign_conflict(one: dict, two: dict) -> bool:
     """Return True when both heads carry explicit differing accidentals (cannot be a tie)."""
     s1, s2 = one.get('sign'), two.get('sign')
@@ -751,6 +819,11 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
             for way in (go, inside):
                 tied = tied or (way is not None and way['long'] >= TIE_BREAK[0] and way['seen'] >= TIE_BREAK[1]
                                 and way['togo'] <= TIE_BREAK[2] and way['drift'] <= TIE_BREAK[3])
+            if not tied:
+                go_stem = _half_stem(thin, lines, words, one, mine, min(width - 1, int(staff['x1'] + space)), space)
+                if go_stem is not None and go_stem['long'] >= TIE_BREAK[0] and go_stem['seen'] >= TIE_BREAK[1] \
+                        and go_stem['togo'] <= TIE_BREAK[2] and go_stem['drift'] <= max(TIE_BREAK[3], 2.2):
+                    tied = True
             if not tied and go is not None and inside is not None \
                     and go['long'] >= TIE_BREAK[0] and go['seen'] >= TIE_BREAK[1] and go['drift'] <= TIE_BREAK[3] \
                     and inside['togo'] <= TIE_BREAK[2] and inside['long'] >= go['long'] \
@@ -1057,10 +1130,35 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
         every = {}
         for head in heads:
             every[id(head)] = {stem['direction'] for stem in head['stems']}
-        for one, two in _over_break(layers, heads, thin, every):
+        break_pairs = _over_break(layers, heads, thin, every)
+        for one, two in break_pairs:
             one['tie_start'] = True
             two['tie_stop'] = True
             found.append((one, two))
+        # Incoming cross-system double-tie: a note confirmed as a system-break tie target (`tie_stop`)
+        # may carry one continuous stem-tip arc directly into the next same-pitch hollow note of its voice.
+        for _, incoming_h in break_pairs:
+            if incoming_h.get('tie_start') or not incoming_h.get('hollow') or not incoming_h.get('stems'):
+                continue
+            st_own = sorted((h for h in heads if h['staff'] == incoming_h['staff']), key=lambda h: h['cx'])
+            place_in = round(incoming_h['place'])
+            dirs_in = every[id(incoming_h)]
+            nxt = None
+            for other in st_own:
+                if other['x0'] - incoming_h['x1'] < 0.5 * space:
+                    continue
+                if other['x0'] - incoming_h['x1'] > 8.5 * space:
+                    break
+                if round(other['place']) == place_in and every[id(other)] == dirs_in:
+                    nxt = other
+                    break
+                if every[id(other)] & dirs_in:
+                    break
+            if nxt is not None and not nxt.get('tie_stop') and not _explicit_sign_conflict(incoming_h, nxt) \
+                    and _stem_bow(thin, lines, incoming_h, nxt, space, layers, st_own, allow_incoming=True):
+                incoming_h['tie_start'] = True
+                nxt['tie_stop'] = True
+                found.append((incoming_h, nxt))
     _propagate_chord_ties(found, heads, space)
     if TIE_PAGE:
         _over_page(layers, heads, thin, {id(head): {stem['direction'] for stem in head['stems']} for head in heads}, before)

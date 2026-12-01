@@ -47,7 +47,7 @@ SECOND_TOUCH = (0.2, 0.95)   # two voices a second apart with the lower voice at
 #                    and heads that touch (at most this many staff spaces of paper between them) begin together. They
 #                    are two whole heads side by side: their middles stand at least the second number apart (the
 #                    slanted stroke of a hand that two voices share is one mark, read as two pieces). (None: off)
-WHOLE_TWIN = (1.9, 0.3)   # two whole notes side by side, on one pitch or a second apart, are two voices that begin
+WHOLE_TWIN = (1.9, 0.45)  # two whole notes side by side, on one pitch or a second apart, are two voices that begin
 #                    together: their middles at most the first number of staff spaces apart, and at most the second
 #                    number of paper between their heads (or they touch). A print sets the whole notes of two voices in
 #                    unison so, and one voice cannot hold two whole notes in one bar. (None: off)
@@ -511,6 +511,31 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
     return out
 
 
+def _crisp_hollow(head: dict) -> bool:
+    """Return True when a head has crisp visual evidence of a printed hollow interior."""
+    if not head.get('hollow') or head.get('thin'):
+        return False
+    hole = float(head.get('hole', 0.0) or 0.0)
+    core = head.get('core') or {}
+    pale = float(core.get('pale', 0.0) or 0.0)
+    pale90 = float(core.get('pale90', 0.0) or 0.0)
+    if hole >= 0.10 and pale >= 0.30 and pale90 >= 0.85:
+        return True
+    sym = head.get('symnet')
+    return hole >= 0.10 and sym is not None and float(sym[1]) >= 0.92
+
+
+def _online_plain_quarter(event: dict) -> bool:
+    """Return True for an undotted, unflagged filled quarter sitting directly on a staff line."""
+    if event.get('rest') or event['length'] != Fraction(1):
+        return False
+    head = event['head']
+    if head.get('hollow') or head.get('dot') or any((head.get('tails') or {}).values()):
+        return False
+    place = round(event['place'])
+    return -4 <= place <= 4 and place % 2 == 0
+
+
 def agree_lengths(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[float]], space: float,
                   rests: list[dict] | None = None, full: Fraction | None = None, steady: Fraction | None = None) -> int:
     """A music check for the staves of one system: notes that begin together and whose next notes begin together are
@@ -567,8 +592,24 @@ def agree_lengths(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
                     # The steps under the note say that it has a dot, and a mark that is nearly a dot stands
                     # beside it (symbols.DOT_ASK).
                     change = True
+                if not change and not pause and following > number + 1 and length == Fraction(1) and total == Fraction(2) \
+                        and all(_online_plain_quarter(event) for event in events):
+                    # An on-line half note whose slit ink-filled, paired on the exact same multi-column span
+                    # with a same-staff voice carrying a crisp hollow half note of matching length.
+                    staff_idx = events[0]['head']['staff']
+                    if any(
+                        o_num == number and o_fol == following and o_len == total and not o_pause
+                        and o_evs is not events and o_evs and not o_evs[0].get('rest')
+                        and o_evs[0]['head']['staff'] == staff_idx
+                        and all(not oe.get('rest') and _crisp_hollow(oe['head']) for oe in o_evs)
+                        for o_num, o_fol, o_evs, o_len, o_pause in spans
+                    ):
+                        change = True
             if change:
                 for event in events:
+                    if length == Fraction(1) and total == Fraction(2) and _online_plain_quarter(event):
+                        event['head']['hollow'] = True
+                        event['whole_span_half'] = True
                     event['length'] = total
                     event['agreed'] = True
                 changed += 1
@@ -713,6 +754,37 @@ def _bar_steps(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[fl
                         del resting[number][length]
                     resting[number][short] = resting[number].get(short, 0) + 1
                 spans[at] = (number, following, events, short, pause)
+        # Heavy ink closes the thin white slit of half notes sitting directly on a staff line.
+        # When a step has at least one crisp hollow half-note vote and every quarter-note vote at
+        # that step sits directly on a staff line (undotted, unflagged), promote those votes to half notes.
+        for step in range(count):
+            if not (votes[step].get(Fraction(2)) and votes[step].get(Fraction(1))):
+                continue
+            step_spans = [(at, sp_item) for at, sp_item in enumerate(spans)
+                          if sp_item[0] == step and sp_item[1] == step + 1]
+            has_crisp_half = any(
+                sp_item[3] == Fraction(2) and all(not ev.get('rest') and _crisp_hollow(ev['head']) for ev in sp_item[2])
+                for _, sp_item in step_spans
+            )
+            quarter_spans = [(at, sp_item) for at, sp_item in step_spans if sp_item[3] == Fraction(1)]
+            if has_crisp_half and quarter_spans and all(
+                all(_online_plain_quarter(ev) for ev in sp_item[2]) for _, sp_item in quarter_spans
+            ):
+                for at, (number, following, events, length, pause) in quarter_spans:
+                    for event in events:
+                        event['length'] = Fraction(2)
+                        event['head']['hollow'] = True
+                        event['agreed'] = True
+                    votes[step][Fraction(1)] -= 1
+                    if not votes[step][Fraction(1)]:
+                        del votes[step][Fraction(1)]
+                    votes[step][Fraction(2)] = votes[step].get(Fraction(2), 0) + 1
+                    if pause:
+                        resting[step][Fraction(1)] -= 1
+                        if not resting[step][Fraction(1)]:
+                            del resting[step][Fraction(1)]
+                        resting[step][Fraction(2)] = resting[step].get(Fraction(2), 0) + 1
+                    spans[at] = (number, following, events, Fraction(2), pause)
         if SLIT_SPAN:
             for at, (number, following, events, length, pause) in enumerate(spans):
                 # A half note on a line whose slit the print closed but for a speck (see SLIT_SPAN).
@@ -742,6 +814,22 @@ def _bar_steps(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[fl
         if SPAN_VOTE:
             _span_votes(votes, spans, sure, resting)
         _fill_bar(votes, spans, sure, resting, full)
+        # When a stemless whole-note span covers exactly two sure steps totaling 3 (one half + one quarter)
+        # and every voice at the quarter step sits directly on a staff line (slit ink-closed), restore it to a half.
+        for number, following, events, length, pause in spans:
+            if following != number + 2 or pause or length != Fraction(4):
+                continue
+            if not all(not ev.get('rest') and ev['stem_x'] is None and ev['head'].get('hollow') for ev in events):
+                continue
+            s0, s1 = sure[number], sure[number + 1]
+            if {s0, s1} != {Fraction(1), Fraction(2)}:
+                continue
+            q_step = number if s0 == Fraction(1) else number + 1
+            if full is not None and all(v is not None for v in sure) and sum(sure, Fraction(0)) == full:
+                continue
+            q_spans = [sp_item for sp_item in spans if sp_item[0] == q_step and sp_item[1] == q_step + 1]
+            if q_spans and all(all(_online_plain_quarter(ev) for ev in sp_item[2]) for sp_item in q_spans):
+                sure[q_step] = Fraction(2)
         _trim_bar(votes, sure, steady)
         yield votes, resting, spans, sure
 

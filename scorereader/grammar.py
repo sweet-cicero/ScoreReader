@@ -451,7 +451,7 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                     step_all_evs = [ev for grp in groups_s for ev in grp]
                     existing_lens = {ev['length'] for ev in step_all_evs}
                     for ev in step_all_evs:
-                        if ev['length'] == best_cand:
+                        if ev['length'] == best_cand or ev.get('whole_span_half'):
                             continue
                         if best_cand == ev['length'] * Fraction(3, 2) and not ev['head'].get('dot_near') and best_cand not in existing_lens:
                             continue
@@ -640,6 +640,8 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                         continue
                     # Do not invent a dot on an undotted note unless dot ink is nearby or another voice already has it.
                     if target_d == ev['length'] * Fraction(3, 2) and not ev['head'].get('dot_near') and target_d not in existing_lens:
+                        continue
+                    if ev.get('whole_span_half'):
                         continue
                     # Do not override a note whose local visual evidence strongly rejects target_d.
                     if event_log_likelihood(ev, target_d) - event_log_likelihood(ev, ev['length']) < -3.0:

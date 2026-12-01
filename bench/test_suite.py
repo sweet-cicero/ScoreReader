@@ -2310,6 +2310,86 @@ def test_r6_5e_ocr_word_bands_and_mending() -> None:
     assert found_rep[0][6]['text'].lower() == 'vo', f"smert' yo- should mend to vo-: {found_rep[0]}"
 
 
+def test_r6_5f1_notes_music_ties_and_symbols() -> None:
+    """Verify R6.5F-1 general OMR fixes: on-line half-note agreement, whole-span half recovery,
+    WHOLE_TWIN unison column merge, offset-chord dot exclusion, and one-sided slur ledger rejection."""
+    from scorereader import music, symbols
+
+    space = 20.0
+    staff0 = {'rows': [100.0 + i * space for i in range(5)], 'x0': 40.0, 'x1': 500.0, 'space': space, 'number': 0, 'system': 0}
+    staff1 = {'rows': [260.0 + i * space for i in range(5)], 'x0': 40.0, 'x1': 500.0, 'space': space, 'number': 1, 'system': 0}
+
+    # 1. Crisp hollow half note at step 0 promotes simultaneous on-line ink-filled quarter votes to half notes.
+    h_crisp = {'staff': 1, 'cx': 120.0, 'cy': 300.0, 'x0': 110, 'x1': 130, 'y0': 290, 'y1': 310,
+               'place': 7.0, 'hollow': True, 'hole': 0.14, 'core': {'pale': 0.38, 'pale90': 0.96},
+               'dot': False, 'stems': [{'direction': 'up', 'x': 130, 'end': 240}], 'tails': {'up': 0}}
+    h_line1 = {'staff': 0, 'cx': 120.0, 'cy': 160.0, 'x0': 110, 'x1': 130, 'y0': 150, 'y1': 170,
+               'place': -2.0, 'hollow': False, 'hole': 0.0, 'core': {'pale': 0.01, 'pale90': 0.05},
+               'dot': False, 'stems': [{'direction': 'up', 'x': 130, 'end': 100}], 'tails': {'up': 0}}
+    h_line2 = {'staff': 0, 'cx': 120.0, 'cy': 180.0, 'x0': 110, 'x1': 130, 'y0': 170, 'y1': 190,
+               'place': -4.0, 'hollow': False, 'hole': 0.0, 'core': {'pale': 0.01, 'pale90': 0.05},
+               'dot': False, 'stems': [{'direction': 'down', 'x': 110, 'end': 230}], 'tails': {'down': 0}}
+    h_line3 = {'staff': 1, 'cx': 120.0, 'cy': 300.0, 'x0': 110, 'x1': 130, 'y0': 290, 'y1': 310,
+               'place': 0.0, 'hollow': False, 'hole': 0.0, 'core': {'pale': 0.01, 'pale90': 0.05},
+               'dot': False, 'stems': [{'direction': 'down', 'x': 110, 'end': 350}], 'tails': {'down': 0}}
+    plans = {
+        0: music.staff_columns(staff0, [h_line1, h_line2], [], space),
+        1: music.staff_columns(staff1, [h_crisp, h_line3], [], space),
+    }
+    music.agree_lengths(plans, {0: [], 1: []}, space)
+    lens0 = [ev['length'] for bar in plans[0] for col in bar for ev in col]
+    lens1 = [ev['length'] for bar in plans[1] for col in bar for ev in col]
+    assert lens0 == [Fraction(2), Fraction(2)], f'expected on-line halves on staff 0, got {lens0}'
+    assert lens1 == [Fraction(2), Fraction(2)], f'expected crisp+on-line halves on staff 1, got {lens1}'
+
+    # 2. Whole-note 2-step span promotes a unique on-line quarter step (1+2=3 under whole=4) without mutating bar_sums().
+    w_bass = {'staff': 1, 'cx': 120.0, 'cy': 300.0, 'x0': 108, 'x1': 132, 'y0': 290, 'y1': 310,
+              'place': 0.0, 'hollow': True, 'hole': 0.25, 'dot': False, 'stems': [], 'tails': {}}
+    t_q = {'staff': 0, 'cx': 120.0, 'cy': 160.0, 'x0': 110, 'x1': 130, 'y0': 150, 'y1': 170,
+           'place': -2.0, 'hollow': False, 'hole': 0.0, 'dot': False,
+           'stems': [{'direction': 'up', 'x': 130, 'end': 100}], 'tails': {'up': 0}}
+    t_q2 = {'staff': 0, 'cx': 120.0, 'cy': 180.0, 'x0': 110, 'x1': 130, 'y0': 170, 'y1': 190,
+            'place': -4.0, 'hollow': False, 'hole': 0.0, 'dot': False,
+            'stems': [{'direction': 'down', 'x': 110, 'end': 230}], 'tails': {'down': 0}}
+    t_h = {'staff': 0, 'cx': 220.0, 'cy': 150.0, 'x0': 210, 'x1': 230, 'y0': 140, 'y1': 160,
+           'place': -1.0, 'hollow': True, 'hole': 0.18, 'dot': False,
+           'stems': [{'direction': 'up', 'x': 230, 'end': 90}], 'tails': {'up': 0}}
+    t_h2 = {'staff': 0, 'cx': 220.0, 'cy': 170.0, 'x0': 210, 'x1': 230, 'y0': 160, 'y1': 180,
+            'place': -3.0, 'hollow': True, 'hole': 0.18, 'dot': False,
+            'stems': [{'direction': 'down', 'x': 210, 'end': 220}], 'tails': {'down': 0}}
+    plans2 = {
+        0: music.staff_columns(staff0, [t_q, t_q2, t_h, t_h2], [], space),
+        1: music.staff_columns(staff1, [w_bass], [], space),
+    }
+    sums2 = music.bar_sums(plans2, {0: [], 1: []}, space)
+    assert sums2 == [Fraction(4)], f'expected whole-span sum=4, got {sums2}'
+    assert not t_q['hollow'], 'bar_sums() must not mutate head hollowness before agree_lengths()'
+    music.agree_lengths(plans2, {0: [], 1: []}, space)
+    assert [ev['length'] for ev in plans2[0][0][0]] == [Fraction(2), Fraction(2)]
+    assert plans2[0][0][0][0].get('whole_span_half') is True
+
+    # 3. WHOLE_TWIN merges side-by-side unison whole notes separated by 0.35 * space into one column.
+    w1 = {'staff': 0, 'cx': 120.0, 'cy': 140.0, 'x0': 107, 'x1': 133, 'y0': 130, 'y1': 150,
+          'place': 0.0, 'hollow': True, 'hole': 0.25, 'dot': False, 'stems': [], 'tails': {}}
+    w2 = {'staff': 0, 'cx': 152.0, 'cy': 140.0, 'x0': 140, 'x1': 165, 'y0': 130, 'y1': 150,
+          'place': 0.0, 'hollow': True, 'hole': 0.25, 'dot': False, 'stems': [], 'tails': {}}
+    cols_twin = music.staff_columns(staff0, [w1, w2], [], space)
+    assert len(cols_twin) == 1 and len(cols_twin[0]) == 1 and len(cols_twin[0][0]) == 2, f'WHOLE_TWIN failed: {cols_twin}'
+
+    # 4. ledger_lines rejects a one-sided slur hugging space -5 while keeping a real two-sided ledger line.
+    h_img, w_img = 260, 260
+    free_slur = np.zeros((h_img, w_img), dtype=np.uint8)
+    holes_z = np.zeros((h_img, w_img), dtype=np.uint8)
+    # One-sided slur starting at head x0=100 and extending right to 145 (zero ink left of x0=100).
+    free_slur[195:198, 100:145] = 1
+    head_s5 = {'cx': 112.0, 'cy': 189.0, 'x0': 100, 'x1': 124, 'y0': 180, 'y1': 198, 'place': -4.9, 'hollow': False, 'hole': 0.0}
+    layers_slur = {'free': free_slur, 'holes': holes_z, 'words': [], 'space': space, 'staves': [staff0]}
+    assert symbols.ledger_lines(layers_slur, staff0, head_s5) == [], 'one-sided slur misread as ledger line'
+    # Add symmetrical left wing -> real ledger line is detected.
+    free_slur[195:198, 90:100] = 1
+    assert len(symbols.ledger_lines(layers_slur, staff0, head_s5)) == 1, 'real two-sided ledger line dropped'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2349,6 +2429,7 @@ TESTS = [
     test_r6_5c_rest_guards_and_ocr_mending,
     test_r6_5d_hollow_chords_detached_stems_grace_and_ties,
     test_r6_5e_ocr_word_bands_and_mending,
+    test_r6_5f1_notes_music_ties_and_symbols,
 ]
 
 

@@ -96,9 +96,9 @@
       "reciting_spans": [
         {"start": "36", "end": "42", "keep": "36"},
         {"start": "44", "end": "49", "keep": "44"},
-        {"start": "55", "end": "62", "keep": "55"}
+        {"start": "55", "end": "63", "keep": "55"}
       ],
-      "evidence": "Visually verified p1: sys 2 ('Glory to the Father and', 36..42) and sys 3 ('the Son and to the Ho-', 44..49; 'both now and ever and unto', 55..62) print single reciting chords expanded in truth."
+      "evidence": "Visually verified p1: sys 2 ('Glory to the Father and', 36..42) and sys 3 ('the Son and to the Ho-', 44..49; 'both now and ever and unto ag-', 55..63, followed by '-es' at 64) print single reciting chords expanded in truth."
     },
     "extra-beatitudes": {
       "reciting_spans": [
@@ -290,11 +290,14 @@
         {"part": "tenor", "at": "34", "midi": 57},
         {"part": "tenor", "at": "35", "midi": 57}
       ],
+      "note_drop_beats": [
+        {"parts": ["soprano", "alto"], "at": "52"}
+      ],
       "lyric_syl_overrides": [
         {"old": ["trans", "fig", "ured"], "new": ["trans", "fi", "gured"], "div": ["-", "-", ""]},
         {"old": ["mount", "ain"], "new": ["moun", "tain"], "div": ["-", ""]}
       ],
-      "evidence": "Visually verified p1: Tenor 'ples as' (beats 34, 35) prints A3 on the top bass line with no ledger line (truth wrote C4); PDF literally prints trans-fi-gured and moun-tain."
+      "evidence": "Visually verified p1: Tenor 'ples as' (beats 34, 35) prints A3 on the top bass line with no ledger line (truth wrote C4); Soprano/Alto chord at beat 52 ('well') is physically whited-out/erased on this scan; PDF literally prints trans-fi-gured and moun-tain."
     },
     "transfiguration-troparion--s3": {
       "note_pitch_overrides": [
@@ -302,13 +305,13 @@
         {"part": "tenor", "at": "35", "midi": 57}
       ],
       "note_drop_beats": [
-        {"parts": ["soprano", "alto"], "at": "54"}
+        {"parts": ["soprano", "alto"], "at": "52"}
       ],
       "lyric_syl_overrides": [
         {"old": ["trans", "fig", "ured"], "new": ["trans", "fi", "gured"], "div": ["-", "-", ""]},
         {"old": ["mount", "ain"], "new": ["moun", "tain"], "div": ["-", ""]}
       ],
-      "evidence": "Visually verified p1: Tenor beats 34, 35 print A3; Soprano/Alto chord at beat 54 ('well') is physically whited-out/erased on this scan; PDF literally prints trans-fi-gured and moun-tain."
+      "evidence": "Visually verified p1: Tenor beats 34, 35 print A3; Soprano/Alto chord at beat 52 ('well') is physically whited-out/erased on this scan; PDF literally prints trans-fi-gured and moun-tain."
     },
     "trisagion-vitoshinsky": {
       "note_len_overrides": [
@@ -337,9 +340,10 @@
     },
     "pascha-receive-long": {
       "note_pitch_overrides": [
-        {"part": "tenor", "at": "7", "midi": 50}
+        {"part": "tenor", "at": "7", "midi": 50},
+        {"part": "bass", "at": "7", "midi": 50}
       ],
-      "evidence": "Visually verified p1 sys 1 bar 3 ('y', beat 7): printed E3 quarter note is crossed out with a thick black pen X and replaced by a hand-drawn D3 (MIDI 50) quarter note below it."
+      "evidence": "Visually verified p1 sys 1 bar 3 ('y', beat 7): printed unison E3 quarter note is crossed out with a thick black pen X and replaced by a single hand-drawn unison D3 (MIDI 50) quarter note below it."
     },
     "triodion-meatfare": {
       "note_add": [

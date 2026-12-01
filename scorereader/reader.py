@@ -32,7 +32,7 @@ except ImportError:
     _repeats_mod = None
 from .signs import bar_signs, note_signs
 from .starts import read_start, read_starts
-from .symbols import line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, pitch_place, read_symbols, \
+from .symbols import _f_cross, line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, pitch_place, read_symbols, \
     ring_heads, slit_page, thin_heads, without_bar_pieces, without_end_marks, without_flag_curls, without_flag_loops, without_flag_strokes, without_flag_trails, without_flat_cells, without_clip_cells, without_grey_marks, without_f_marks, without_line_marks, without_p_bowls, without_row_letters, without_beam_pieces, without_bow_middles, without_stem_end_marks, without_top_loops, without_far_marks, without_stem_meets, without_dot_columns, without_stem_spans, without_joints, without_upright_holes, chord_wholes, dotless_wholes, grace_notes
 from . import ties as _ties_mod
 from .ties import read_ties
@@ -613,8 +613,198 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads = without_end_marks(layers, heads)
     for head in heads:
         head['staff_ref'] = staves[head['staff']]
+    # Local offline neural weights (loaded once; None when --headnet off).
+    neural_on = headnet.weights() is not None
+    sym_w = classify.load_weights() if neural_on else None
+    # Bare orphan-stem SymNet recovery: recover missed heads (broken-rim half notes, touching 2nd/3rd chords)
+    # attached to unowned slim vertical stem strokes before tail/dot/accidental/tie reading.
+    if sym_w is not None and staves:
+        bare_l = layers['bare'] > 0
+        stems_l = layers['stems'] > 0
+        holes_l = layers['holes'] > 0
+        bh, bw = bare_l.shape
+        all_rest_boxes = rests + (blocks if REST_HEADS else [])
+        rx, ry = max(3, int(round(0.45 * space))), max(3, int(round(0.35 * space)))
+        orphan_probes = []
+        for st_i, staff in enumerate(staves):
+            st_heads = [h for h in heads if h['staff'] == st_i]
+            owned_up = [float(s['x']) for h in st_heads for s in h['stems'] if s['direction'] == 'up']
+            owned_dn = [float(s['x']) for h in st_heads for s in h['stems'] if s['direction'] == 'down']
+            bar_xs = bars.get(st_i, [])
+            mid_y = staff['rows'][2]
+            for sk_i, stroke in enumerate(layers['strokes']):
+                if not stroke.get('slim'):
+                    continue
+                sx = float(stroke['x'])
+                if sx <= ends[st_i] + 0.3 * space or sx > staff['x1'] + 0.5 * space:
+                    continue
+                y0, y1 = int(stroke['y0']), int(stroke['y1'])
+                slen = y1 - y0 + 1
+                if slen < 1.8 * space:
+                    continue
+                # Skip italic 'f' dynamic strokes (leaning + crossbar) and broken/liquid-paper ghost strokes.
+                if _f_cross(stroke, space):
+                    continue
+                sk_xs = stroke.get('xs')
+                if sk_xs is not None and len(sk_xs) == slen:
+                    ys_idx = np.arange(max(0, y0), min(bh, y1 + 1))
+                    xs_idx = np.clip(np.asarray(sk_xs[ys_idx - y0], dtype=int), 1, bw - 2)
+                    stem_fill = float((bare_l[ys_idx, xs_idx - 1] | bare_l[ys_idx, xs_idx] | bare_l[ys_idx, xs_idx + 1]).mean())
+                else:
+                    sxi = int(round(sx))
+                    stem_fill = float(bare_l[max(0, y0):min(bh, y1 + 1), max(0, sxi - 1):min(bw, sxi + 2)].any(axis=1).mean())
+                if stem_fill < 0.80:
+                    continue
+                if y1 < staff['rows'][0] - 2.5 * space or y0 > staff['rows'][4] + 2.5 * space:
+                    continue
+                if any(abs(sx - bx) <= 0.45 * space for bx in bar_xs):
+                    continue
+                # Skip system-spanning vertical lines crossing another staff.
+                if any(j != st_i and m['system'] == staff['system'] and y0 <= m['rows'][4] and y1 >= m['rows'][0]
+                       for j, m in enumerate(staves)):
+                    continue
+                for direction, owned_dir, sgn in (('up', owned_up, -1.0), ('down', owned_dn, 1.0)):
+                    if any(abs(sx - ox) <= 0.45 * space for ox in owned_dir):
+                        continue
+                    ys = [float(y1) - 0.45 * space] if direction == 'up' else [float(y0) + 0.45 * space]
+                    for pl_i in range(-6, 7):
+                        py_g = mid_y - 0.5 * pl_i * space
+                        if y0 - 0.15 * space <= py_g <= y1 + 0.15 * space:
+                            ys.append(py_g)
+                    uys: list[float] = []
+                    for py in ys:
+                        if all(abs(py - u) > 0.30 * space for u in uys):
+                            uys.append(py)
+                    for py in uys:
+                        if direction == 'up' and py - y0 < 1.5 * space:
+                            continue
+                        if direction == 'down' and y1 - py < 1.5 * space:
+                            continue
+                        if sk_xs is not None and len(sk_xs) == slen:
+                            row_off = max(0, min(slen - 1, int(round(py)) - y0))
+                            sx_local = float(sk_xs[row_off])
+                        else:
+                            sx_local = sx
+                        cx = sx_local + sgn * 0.55 * space
+                        if cx < 4 or cx >= bw - 4:
+                            continue
+                        pl = pitch_place(staff, py)
+                        if abs(pl) > 6.2:
+                            continue
+                        # Nearest-staff ownership check (never steal a notehead from an adjacent staff).
+                        d_own = abs(py - mid_y)
+                        if any(j != st_i and abs(py - m['rows'][2]) < d_own for j, m in enumerate(staves)):
+                            continue
+                        if any(abs(h['cx'] - cx) <= 0.85 * space and abs(h['cy'] - py) <= 0.70 * space for h in heads):
+                            continue
+                        if TIMES and any(sign['x0'] - 0.2 * space <= cx <= sign['x1'] + 0.2 * space for sign in times.get(st_i, [])):
+                            continue
+                        if any(sign['staff'] == st_i and sign['x0'] - 0.2 * space <= cx <= sign['x1'] + 0.2 * space
+                               and sign['top'] - 0.3 * space <= py <= sign['bottom'] + 0.3 * space for sign in at_bars):
+                            continue
+                        iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                        ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                        if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                            continue
+                        ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                        if float(ns.mean()) < 0.14 or float(ns.any(axis=0).mean()) < 0.65:
+                            continue
+                        orphan_probes.append((st_i, sk_i, direction, sx_local, y0, y1, cx, py))
+        if orphan_probes:
+            op_probs = classify.classify_points(layers, [(p[0], p[6], p[7]) for p in orphan_probes], sym_w)
+            by_stroke: dict[tuple[int, int], list[tuple[float, int, tuple, np.ndarray]]] = {}
+            ink_l = layers['ink'] > 0
+            crx, cry = max(2, int(round(0.28 * space))), max(2, int(round(0.22 * space)))
+            for p, pr in zip(orphan_probes, op_probs):
+                top_cls = int(pr.argmax())
+                score = float(pr[top_cls])
+                if top_cls not in (0, 1) or score < 0.94:
+                    continue
+                # Verify tight central core on raw ink (preserving staff lines so on-line filled heads stay dark)
+                # and rank by core contrast so actual noteheads always beat midpoints between 3rd-interval chords.
+                cy_c, cx_c = int(round(p[7])), int(round(p[6]))
+                cy0, cy1 = max(0, cy_c - cry), min(bh, cy_c + cry + 1)
+                cx0, cx1 = max(0, cx_c - crx), min(bw, cx_c + crx + 1)
+                if cy1 - cy0 < 3 or cx1 - cx0 < 3:
+                    continue
+                core_ink = float((ink_l[cy0:cy1, cx0:cx1] & (~stems_l[cy0:cy1, cx0:cx1])).mean())
+                if top_cls == 0 and core_ink < 0.65:
+                    continue
+                if top_cls == 1 and core_ink > 0.48:
+                    continue
+                rank = score + (0.08 * core_ink if top_cls == 0 else -0.15 * core_ink)
+                by_stroke.setdefault((p[0], p[1]), []).append((rank, top_cls, p, pr))
+            hw = max(4, int(round(0.55 * space)))
+            hh = max(4, int(round(0.45 * space)))
+            added_orphans = []
+            for key_sk, items in by_stroke.items():
+                items.sort(key=lambda item: item[0], reverse=True)
+                kept_sk: list[tuple[str, float, float]] = []
+                for score, top_cls, (st_i, sk_i, direction, sx, y0, y1, cx, py), pr in items:
+                    if any((d == direction and abs(py - ky) < 0.85 * space)
+                           or (d != direction and abs(py - ky) < 0.55 * space)
+                           for d, kx, ky in kept_sk):
+                        continue
+                    if any(abs(oh['cx'] - cx) <= 0.85 * space and abs(oh['cy'] - py) <= 0.70 * space
+                           for oh in added_orphans if oh['staff'] == st_i):
+                        continue
+                    is_hollow = top_cls == 1
+                    cy_use = py
+                    hole_share = 0.0
+                    if is_hollow:
+                        hy0, hy1 = max(0, int(round(py)) - hh), min(bh, int(round(py)) + hh + 1)
+                        hx0, hx1 = max(0, int(round(cx)) - hw), min(bw, int(round(cx)) + hw + 1)
+                        hpatch = holes_l[hy0:hy1, hx0:hx1]
+                        h_area = int(hpatch.sum())
+                        if h_area >= max(4, int(round(0.06 * space * space))):
+                            ys_h = np.nonzero(hpatch)[0]
+                            cy_h = hy0 + float(ys_h.mean())
+                            if abs(cy_h - py) <= 0.35 * space:
+                                cy_use = cy_h
+                            hole_share = float(h_area) / max(1.0, (hy1 - hy0) * (hx1 - hx0))
+                        else:
+                            hole_share = 0.16
+                    staff = staves[st_i]
+                    pl_use = pitch_place(staff, cy_use)
+                    if abs(pl_use) > 6.2:
+                        continue
+                    cand = {
+                        'x0': max(0, int(round(cx)) - hw),
+                        'x1': min(bw - 1, int(round(cx)) + hw),
+                        'y0': max(0, int(round(cy_use)) - hh),
+                        'y1': min(bh - 1, int(round(cy_use)) + hh),
+                        'cx': float(cx),
+                        'cy': float(cy_use),
+                        'staff': st_i,
+                        'staff_ref': staff,
+                        'place': float(pl_use),
+                        'hollow': is_hollow,
+                        'hole': hole_share,
+                        'stems': [{'direction': direction, 'x': int(round(sx)),
+                                   'end': int(y0 if direction == 'up' else y1),
+                                   'length': float(abs(cy_use - (y0 if direction == 'up' else y1))),
+                                   'orphan_symnet': True}],
+                        'tails': {},
+                        'mark': None,
+                        'core': None,
+                        'alt': None,
+                        'symnet': pr,
+                        'from_orphan_stem': True,
+                    }
+                    if in_rest(cand, all_rest_boxes, space):
+                        continue
+                    kept_sk.append((direction, cx, cy_use))
+                    added_orphans.append(cand)
+            if added_orphans:
+                heads.extend(added_orphans)
     # A stem ends where the words begin.
     cut_stems(layers, heads, words)
+    # Drop orphan-stem candidates whose stem was actually a lyric stroke clipped short by cut_stems().
+    heads = [
+        head for head in heads
+        if not head.get('from_orphan_stem')
+        or any(abs(float(head['cy']) - float(s['end'])) >= 1.45 * space for s in head['stems'])
+    ]
     # A stem that stops short of a staff line, which a slur along it keeps in the ink, ends before the line.
     line_gap_stems(layers, heads)
     # A stem that breaks off before its beam ends at the beam.
@@ -686,8 +876,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     slit_page(heads)
     # Local offline neural verification (SymNet) before tie reading and barline restoration so
     # phantom tie-crossing marks do not block barline ties or suppress true barlines.
-    neural_on = headnet.weights() is not None
-    sym_w = classify.load_weights() if neural_on else None
     if sym_w is not None and heads:
         pts = [(h['staff'], float(h['cx']), float(h['cy'])) for h in heads]
         probs_all = classify.classify_points(layers, pts, sym_w)
@@ -921,6 +1109,77 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 })
             if recovered_mates:
                 heads.extend(recovered_mates)
+        # Polyphonic hollow-steals-filled-up-stem recovery: when a hollow notehead owns an up-stem
+        # directly above a matching hollow down-stem chord partner and the up-stem extends >= 3.0 spaces
+        # above it, probe 1 space above for a touching filled upper-voice notehead that owns the up-stem.
+        hf_cands = []
+        for head in heads:
+            if not head['hollow'] or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'up':
+                continue
+            up_stm = head['stems'][0]
+            if float(head['cy']) - float(up_stm['end']) < 3.0 * space:
+                continue
+            lo_mates = [
+                lo for lo in heads
+                if lo is not head and lo['staff'] == head['staff'] and lo['hollow']
+                and 1.4 <= head['place'] - lo['place'] <= 3.5
+                and abs(lo['cx'] - head['cx']) <= 0.45 * space
+                and any(s['direction'] == 'down' for s in lo['stems'])
+            ]
+            if not lo_mates:
+                continue
+            py = float(head['cy']) - space
+            px = float(head['cx'])
+            if any(o is not head and o['staff'] == head['staff']
+                   and abs(o['cx'] - px) <= 0.70 * space and abs(o['cy'] - py) <= 0.65 * space for o in heads):
+                continue
+            y0, y1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+            x0, x1 = max(0, int(round(px)) - rx), min(bw, int(round(px)) + rx + 1)
+            if y1 - y0 < 5 or x1 - x0 < 5:
+                continue
+            ns = bare_l[y0:y1, x0:x1] & (~stems_l[y0:y1, x0:x1])
+            if float(ns.any(axis=0).mean()) < 0.85 or float(ns.mean()) < 0.55:
+                continue
+            lo_h = min(lo_mates, key=lambda lo: head['place'] - lo['place'])
+            hf_cands.append((head, lo_h, up_stm, px, py))
+        if hf_cands:
+            hf_probs = classify.classify_points(layers, [(c[0]['staff'], c[3], c[4]) for c in hf_cands], sym_w)
+            hf_added = []
+            for (h_hol, lo_h, up_stm, px, py), hpr in zip(hf_cands, hf_probs):
+                if float(hpr[0]) < 0.96:
+                    continue
+                dn_stm = next(s for s in lo_h['stems'] if s['direction'] == 'down')
+                u_tails = (h_hol.get('tails') or {}).get('up', 0)
+                d_tails = (lo_h.get('tails') or {}).get('down', 0)
+                h_hol['stems'] = [dict(dn_stm)]
+                h_hol['tails'] = {'down': d_tails}
+                new_stm = dict(up_stm)
+                new_stm['length'] = abs(py - float(new_stm['end']))
+                hw = max(4, int(round(0.5 * (h_hol['x1'] - h_hol['x0']))))
+                hh = max(4, int(round(0.45 * space)))
+                st_ref = staves[h_hol['staff']]
+                hf_added.append({
+                    'x0': max(0, int(round(px)) - hw),
+                    'x1': min(bw - 1, int(round(px)) + hw),
+                    'y0': max(0, int(round(py)) - hh),
+                    'y1': min(bh - 1, int(round(py)) + hh),
+                    'cx': px,
+                    'cy': py,
+                    'staff': h_hol['staff'],
+                    'staff_ref': st_ref,
+                    'place': float(pitch_place(st_ref, py)),
+                    'hollow': False,
+                    'hole': 0.0,
+                    'stems': [new_stm],
+                    'tails': {'up': u_tails},
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': hpr,
+                    'from_dual_mate': True,
+                })
+            if hf_added:
+                heads.extend(hf_added)
     elif heads:
         heads = [head for head in heads if not head.get('lean_stemless') and not head.get('open_symnet')]
 
@@ -1026,18 +1285,23 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     letters = start_breves(layers, heads, kept, letters)
     heads = kept
 
-    # Reassign opposing-voice 2nd-interval middle heads stolen by the upper voice's up-stem:
-    # on a single up-stem chord, a displaced 2nd puts the upper note to the right, never the lower note
-    # directly aligned above a lower voice's down-stem notehead.
+    # Reassign opposing-voice middle or displaced 2nd-interval heads stolen by the upper voice's up-stem:
+    # (1) On a single up-stem chord, a displaced 2nd puts the upper note to the right, never the lower note
+    #     (either above a lower down-stem mate, or with its own broken down-stem stroke below).
+    # (2) When a filled middle head sits between an upper beamed/flagged up-stem head and a lower plain
+    #     down-stem head, check if the up-stem ends above the middle head with paper between them.
     if heads:
+        bare_u = layers['bare'] > 0
+        bh_u, bw_u = bare_u.shape
         by_st: dict[int, list[dict]] = {}
         for h in heads:
             by_st.setdefault(h['staff'], []).append(h)
-        for st_heads in by_st.values():
+        for st_i, st_heads in by_st.items():
             for mid_h in st_heads:
                 if mid_h['hollow'] or len(mid_h['stems']) != 1 or mid_h['stems'][0]['direction'] != 'up':
                     continue
                 up_stm = mid_h['stems'][0]
+                up_t = (mid_h.get('tails') or {}).get('up', 0)
                 has_upper_2nd = any(
                     u is not mid_h and not u['hollow']
                     and 0.6 <= u['place'] - mid_h['place'] <= 1.6
@@ -1045,22 +1309,145 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     and any(s['direction'] == 'up' and abs(s['x'] - up_stm['x']) <= 0.25 * space for s in u['stems'])
                     for u in st_heads
                 )
-                if not has_upper_2nd:
-                    continue
-                lower_mates = [
+                if has_upper_2nd:
+                    lower_mates = [
+                        lo for lo in st_heads
+                        if lo is not mid_h and not lo['hollow']
+                        and 1.2 <= mid_h['place'] - lo['place'] <= 4.5
+                        and abs(lo['cx'] - mid_h['cx']) <= 0.30 * space
+                        and any(s['direction'] == 'down' for s in lo['stems'])
+                    ]
+                    if lower_mates:
+                        lo_h = min(lower_mates, key=lambda lo: mid_h['place'] - lo['place'])
+                        dn_stm = next(s for s in lo_h['stems'] if s['direction'] == 'down')
+                        mid_h['stems'] = [dict(dn_stm)]
+                        lo_tails = (lo_h.get('tails') or {}).get('down', 0)
+                        mid_h['tails'] = {'down': lo_tails}
+                        continue
+                    if up_t > 0:
+                        # Check for a broken down-stem stroke directly below the displaced lower 2nd head.
+                        sx_lo, sx_hi = max(0, int(mid_h['x0'] - 0.25 * space)), min(bw_u, int(mid_h['cx'] + 0.20 * space))
+                        broken_dn = [
+                            sk for sk in layers['strokes']
+                            if sk.get('slim') and sx_lo <= sk['x'] <= sx_hi
+                            and mid_h['y1'] <= sk['y0'] <= mid_h['y1'] + 1.3 * space
+                            and (sk['y1'] - sk['y0'] + 1) >= 0.9 * space
+                            and not any(abs(sk['x'] - bx) <= 0.4 * space for bx in bars.get(st_i, []))
+                        ]
+                        if broken_dn:
+                            sk = min(broken_dn, key=lambda s: s['y0'])
+                            mid_h['stems'] = [{'direction': 'down', 'x': int(round(sk['x'])),
+                                               'end': int(sk['y1']), 'length': float(sk['y1'] - mid_h['cy']),
+                                               'lost': True}]
+                            mid_h['tails'] = {'down': 0}
+                            continue
+                        # Also detect short broken down-stem segments in raw `bare` directly under mid_h
+                        # when the scan break leaves a fragment shorter than the stroke tracker minimum.
+                        by0 = min(bh_u - 1, int(mid_h['y1'] + 3))
+                        by1 = min(bh_u, int(mid_h['y1'] + 2.3 * space))
+                        if by1 > by0 + 8 and sx_hi > sx_lo:
+                            patch = bare_u[by0:by1, sx_lo:sx_hi]
+                            col_runs = patch.sum(axis=0)
+                            best_c = int(np.argmax(col_runs))
+                            if col_runs[best_c] >= 0.65 * space:
+                                ys_col = np.nonzero(patch[:, best_c])[0]
+                                span_y = int(ys_col[-1]) - int(ys_col[0]) + 1
+                                seg_rows = patch[int(ys_col[0]):int(ys_col[-1]) + 1, :]
+                                mean_w = float(seg_rows.sum(axis=1).mean())
+                                sx_cand = sx_lo + best_c
+                                if (span_y >= 0.65 * space and mean_w <= 0.35 * space
+                                        and not any(abs(sx_cand - bx) <= 0.4 * space for bx in bars.get(st_i, []))):
+                                    end_y = by0 + int(ys_col[-1])
+                                    mid_h['stems'] = [{'direction': 'down', 'x': int(sx_cand),
+                                                       'end': int(end_y), 'length': float(end_y - mid_h['cy']),
+                                                       'lost': True}]
+                                    mid_h['tails'] = {'down': 0}
+                                    continue
+                # Middle head between an upper up-stem head and lower down-stem head of different durations:
+                # reassign to the down-stem when the up-stem stroke terminates above the middle head.
+                upper_3rd = [
+                    u for u in st_heads
+                    if u is not mid_h and not u['hollow']
+                    and 1.4 <= u['place'] - mid_h['place'] <= 2.6
+                    and abs(u['cx'] - mid_h['cx']) <= 0.45 * space
+                    and any(s['direction'] == 'up' and abs(s['x'] - up_stm['x']) <= 0.25 * space for s in u['stems'])
+                ]
+                lower_3rd = [
                     lo for lo in st_heads
                     if lo is not mid_h and not lo['hollow']
-                    and 1.2 <= mid_h['place'] - lo['place'] <= 4.5
-                    and abs(lo['cx'] - mid_h['cx']) <= 0.30 * space
+                    and 1.4 <= mid_h['place'] - lo['place'] <= 2.6
+                    and abs(lo['cx'] - mid_h['cx']) <= 0.45 * space
                     and any(s['direction'] == 'down' for s in lo['stems'])
                 ]
-                if not lower_mates:
+                if upper_3rd and lower_3rd:
+                    u_h = min(upper_3rd, key=lambda u: u['place'] - mid_h['place'])
+                    lo_h = min(lower_3rd, key=lambda lo: mid_h['place'] - lo['place'])
+                    dn_stm = next(s for s in lo_h['stems'] if s['direction'] == 'down')
+                    dn_t = (lo_h.get('tails') or {}).get('down', 0)
+                    if up_t != dn_t:
+                        up_x = int(round(up_stm['x']))
+                        gap_y0 = int(round(u_h['cy'] + 0.35 * space))
+                        gap_y1 = int(round(mid_h['cy'] - 0.15 * space))
+                        if gap_y1 > gap_y0 + 2:
+                            up_col = bare_u[max(0, gap_y0):min(bh_u, gap_y1), max(0, up_x - 2):min(bw_u, up_x + 3)].any(axis=1)
+                            # Up-stem stops at the upper head (clear paper gap along stem column above mid_h).
+                            if float(up_col.mean()) <= 0.35:
+                                mid_h['stems'] = [dict(dn_stm)]
+                                mid_h['tails'] = {'down': dn_t}
+
+    # Clear false leftward beam marks caused by a diminuendo hairpin '>' vertex grazing a quarter-note stem tip:
+    # a '>' wedge has a tight vertex near the stem that diverges into two separate strokes opening to the left
+    # (upper arm rising, lower arm descending with white paper between them), unlike any parallel beam.
+    if heads:
+        bare_h = layers['bare'] > 0
+        bh_h, bw_h = bare_h.shape
+        by_st_b: dict[int, list[dict]] = {}
+        for h in heads:
+            by_st_b.setdefault(h['staff'], []).append(h)
+        for st_i, st_heads in by_st_b.items():
+            st_bars = bars.get(st_i, [])
+            for head in st_heads:
+                if head['hollow'] or head.get('triplet'):
                     continue
-                lo_h = min(lower_mates, key=lambda lo: mid_h['place'] - lo['place'])
-                dn_stm = next(s for s in lo_h['stems'] if s['direction'] == 'down')
-                mid_h['stems'] = [dict(dn_stm)]
-                lo_tails = (lo_h.get('tails') or {}).get('down', 0)
-                mid_h['tails'] = {'down': lo_tails}
+                for stem in head['stems']:
+                    direction = stem['direction']
+                    if (head.get('tails') or {}).get(direction, 0) != 1:
+                        continue
+                    marks = stem.get('marks') or []
+                    if not marks or not all(m.get('beam') and not m.get('witness') and not m.get('right') for m in marks):
+                        continue
+                    sx = float(stem['x'])
+                    ey = float(stem['end'])
+                    # Confirm no same-direction beamed/eighth partner stands to the left in the same bar.
+                    has_partner = any(
+                        other is not head and not other['hollow']
+                        and any(
+                            os['direction'] == direction and -6.0 * space <= float(os['x']) - sx <= -0.4 * space
+                            and not any(float(os['x']) < bx < sx for bx in st_bars)
+                            for os in other['stems']
+                        )
+                        for other in st_heads
+                    )
+                    if has_partner:
+                        continue
+                    # Detect diverging '>' wedge arms to the left of (sx, ey), staying below any lyric band.
+                    y_lo = max(0, int(round(ey - 0.75 * space)))
+                    y_hi = min(bh_h, int(round(ey + 0.75 * space)) + 1)
+                    x_near = int(round(sx - 1.05 * space))
+                    x_far = int(round(sx - 1.95 * space))
+                    if x_far < 2 or x_near <= x_far or y_hi - y_lo < 8:
+                        continue
+                    c_near = bare_h[y_lo:y_hi, max(0, x_near - 2):min(bw_h, x_near + 3)].any(axis=1)
+                    c_far = bare_h[y_lo:y_hi, max(0, x_far - 2):min(bw_h, x_far + 3)].any(axis=1)
+                    ys_n, ys_f = np.nonzero(c_near)[0], np.nonzero(c_far)[0]
+                    if ys_n.size >= 2 and ys_f.size >= 4:
+                        span_n = int(ys_n[-1]) - int(ys_n[0]) + 1
+                        span_f = int(ys_f[-1]) - int(ys_f[0]) + 1
+                        # Two separated diverging arms at x_far (upper arm rising, lower arm descending).
+                        has_gap = not bool(c_far[int(ys_f[0]):int(ys_f[-1]) + 1].all())
+                        if span_n <= 0.75 * space and span_f >= span_n + 0.18 * space and has_gap \
+                                and int(ys_f[0]) < int(ys_n[0]) and int(ys_f[-1]) >= int(ys_n[-1]):
+                            head.setdefault('tails', {})[direction] = 0
 
     stem_w = classify.load_stem_weights() if neural_on else None
     if stem_w is not None and heads:

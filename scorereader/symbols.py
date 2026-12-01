@@ -2208,6 +2208,25 @@ def ledger_lines(layers: dict, staff: dict, head: dict, half: float | None = Non
                     continue
             kept.append(row)
         rows = kept
+    if rows and abs(pitch_place(staff, head['cy'])) <= 5.15 and (head['x1'] - head['x0'] + 1) <= 1.65 * space:
+        # A one-sided slur hugging the outer rim of a space-5 head has zero ink on the opposite side;
+        # a true ledger line always projects past both sides of a normal-width notehead (use `free` so
+        # a vertical stem on one side does not masquerade as a ledger wing).
+        high = head['y1'] - head['y0'] + 1
+        reach = max(3, int(round(0.28 * space)))
+        kept = []
+        for row in rows:
+            at_rim = head['y0'] - 2 <= row <= head['y0'] + 0.35 * high or head['y1'] - 0.35 * high <= row <= head['y1'] + 2
+            if at_rim:
+                band = free[max(0, int(row) - 2):int(row) + 3]
+                left = band[:, max(0, head['x0'] - reach):max(0, head['x0'] - 1)]
+                right = band[:, head['x1'] + 2:min(free.shape[1], head['x1'] + reach + 1)]
+                # Only reject genuinely one-sided strokes (e.g. a slur leaving one side while the other is blank);
+                # a short ledger line merged into the head box has blank paper on BOTH sides symmetrically.
+                if left.size and right.size and bool(left.any()) != bool(right.any()):
+                    continue
+            kept.append(row)
+        rows = kept
     if WINGS:
         row = _wings(layers, head)
         if row is not None and top <= row <= bottom and all(abs(row - other) >= 0.3 * space for other in rows):
@@ -9774,6 +9793,9 @@ def dots(layers: dict, heads: list[dict]) -> None:
         for number, (x, y) in enumerate(found):
             if DOT_NEAR * space <= x - edge(head, x, y) <= DOT_REACH * space and -0.7 * space <= y - head['cy'] <= DOT_UNDER * space \
                     and not (DOT_BETWEEN and DOT_BETWEEN[0] * space <= y - head['cy'] < DOT_BETWEEN[1] * space) \
+                    and not any(other is not head and other['staff'] == head['staff']
+                                and other['x0'] - 2 <= x <= other['x1'] + 2
+                                and other['y0'] - 2 <= y <= other['y1'] + 2 for other in heads) \
                     and not refused(number, head):
                 head['dot'] = True
                 if DOT_SURE and sizes[number][3] >= DOT_SURE[0] * space * space \
