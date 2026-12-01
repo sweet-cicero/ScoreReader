@@ -634,8 +634,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             bar_xs = bars.get(st_i, [])
             mid_y = staff['rows'][2]
             for sk_i, stroke in enumerate(layers['strokes']):
-                if not stroke.get('slim'):
-                    continue
+                is_slim = bool(stroke.get('slim'))
+                if not is_slim:
+                    # Allow short/beamed stems whose max width was inflated by touching notehead/beam,
+                    # provided >= 0.75*space rows (>= 33% of stroke) remain thin stem thickness (<= 0.35*space).
+                    sl_l, sl_r = stroke.get('left'), stroke.get('right')
+                    if sl_l is None or sl_r is None or len(sl_l) == 0:
+                        continue
+                    thin_mask = (np.asarray(sl_l) + np.asarray(sl_r)) <= max(4, int(round(0.35 * space)))
+                    if int(thin_mask.sum()) < max(8, int(round(0.75 * space))) or float(thin_mask.mean()) < 0.33:
+                        continue
                 sx = float(stroke['x'])
                 if sx <= ends[st_i] + 0.3 * space or sx > staff['x1'] + 0.5 * space:
                     continue
@@ -668,9 +676,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if any(abs(sx - ox) <= 0.45 * space for ox in owned_dir):
                         continue
                     ys = []
+                    y_lo_g = (y0 - 0.55 * space) if direction == 'down' else (y0 - 0.15 * space)
+                    y_hi_g = (y1 + 0.55 * space) if direction == 'up' else (y1 + 0.15 * space)
                     for pl_i in range(-6, 7):
                         py_g = mid_y - 0.5 * pl_i * space
-                        if y0 - 0.15 * space <= py_g <= y1 + 0.15 * space:
+                        if y_lo_g <= py_g <= y_hi_g:
                             ys.append(py_g)
                     ys.append(float(y1) - 0.45 * space if direction == 'up' else float(y0) + 0.45 * space)
                     uys: list[float] = []
@@ -687,6 +697,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             continue
                         if direction == 'down' and y1 - py < 1.5 * space:
                             continue
+                        past_tip = (py > y1 + 0.15 * space) if direction == 'up' else (py < y0 - 0.15 * space)
                         if sk_xs is not None and len(sk_xs) == slen:
                             row_off = max(0, min(slen - 1, int(round(py)) - y0))
                             sx_row = float(sk_xs[row_off])
@@ -715,9 +726,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         if iy1 - iy0 < 4 or ix1 - ix0 < 4:
                             continue
                         ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
-                        if float(ns.mean()) < 0.14 or float(ns.any(axis=0).mean()) < 0.65:
+                        col_cov = float(ns.any(axis=0).mean())
+                        if float(ns.mean()) < 0.14 or col_cov < 0.65:
                             continue
-                        orphan_probes.append((st_i, sk_i, direction, sx_local, y0, y1, cx, py))
+                        orphan_probes.append((st_i, sk_i, direction, sx_local, y0, y1, cx, py, col_cov, is_slim and not past_tip))
         if orphan_probes:
             op_probs = classify.classify_points(layers, [(p[0], p[6], p[7]) for p in orphan_probes], sym_w)
             by_stroke: dict[tuple[int, int], list[tuple[float, int, tuple, np.ndarray]]] = {}
@@ -726,7 +738,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for p, pr in zip(orphan_probes, op_probs):
                 top_cls = int(pr.argmax())
                 score = float(pr[top_cls])
-                if top_cls not in (0, 1) or score < 0.94:
+                is_slim_p = p[9]
+                if top_cls not in (0, 1) or score < (0.94 if is_slim_p else 0.985):
                     continue
                 # Verify tight central core on raw ink (preserving staff lines so on-line filled heads stay dark)
                 # and rank by core contrast so actual noteheads always beat midpoints between 3rd-interval chords.
@@ -736,9 +749,13 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 if cy1 - cy0 < 3 or cx1 - cx0 < 3:
                     continue
                 core_ink = float((ink_l[cy0:cy1, cx0:cx1] & (~stems_l[cy0:cy1, cx0:cx1])).mean())
-                if top_cls == 0 and core_ink < 0.65:
+                col_cov = p[8]
+                if not is_slim_p and col_cov < 0.80:
                     continue
-                if top_cls == 1 and core_ink > 0.48:
+                min_core = 0.50 if (is_slim_p and score >= 0.98 and col_cov >= 0.85) else 0.65
+                if top_cls == 0 and core_ink < min_core:
+                    continue
+                if top_cls == 1 and core_ink > (0.48 if is_slim_p else 0.45):
                     continue
                 rank = score + (0.08 * core_ink if top_cls == 0 else -0.15 * core_ink)
                 by_stroke.setdefault((p[0], p[1]), []).append((rank, top_cls, p, pr))
@@ -748,7 +765,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for key_sk, items in by_stroke.items():
                 items.sort(key=lambda item: item[0], reverse=True)
                 kept_sk: list[tuple[str, float, float]] = []
-                for score, top_cls, (st_i, sk_i, direction, sx, y0, y1, cx, py), pr in items:
+                for score, top_cls, (st_i, sk_i, direction, sx, y0, y1, cx, py, _cc, _sl), pr in items:
                     if any((d == direction and abs(py - ky) < 0.85 * space)
                            or (d != direction and abs(py - ky) < 0.55 * space)
                            for d, kx, ky in kept_sk):
@@ -1137,27 +1154,44 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 nonstem = bare_l[y0:y1, x0:x1] & (~stems_l[y0:y1, x0:x1])
                 col_cov = float(nonstem.any(axis=0).mean())
                 ns_fill = float(nonstem.mean())
-                need_fill = 0.30 if head['hollow'] else 0.55
-                if col_cov < 0.85 or ns_fill < need_fill:
+                if head['hollow']:
+                    if col_cov < 0.85 or ns_fill < 0.30:
+                        continue
+                    faint_filled = False
+                elif col_cov >= 0.85 and ns_fill >= 0.55:
+                    faint_filled = False
+                elif col_cov >= 0.60 and ns_fill >= 0.28:
+                    faint_filled = True
+                else:
                     continue
                 ys_ns = np.nonzero(nonstem)[0]
                 if ys_ns.size < 6 or (int(ys_ns.max()) - int(ys_ns.min()) + 1) < 0.40 * space:
                     continue
-                mate_cands.append((head, sign, py, m_place, up_stms[0], dn_stms[0]))
+                mate_cands.append((head, sign, py, m_place, up_stms[0], dn_stms[0], faint_filled))
         if mate_cands:
             m_probs = classify.classify_points(
                 layers,
                 [(c[0]['staff'], float(c[0]['cx']), c[2]) for c in mate_cands],
                 sym_w,
             )
+            ink_m = layers['ink'] > 0
+            crx_m, cry_m = max(2, int(round(0.28 * space))), max(2, int(round(0.22 * space)))
             recovered_mates = []
             used_parents: set[int] = set()
-            for (parent, sign, py, m_place, up_stm, dn_stm), mpr in zip(mate_cands, m_probs):
+            for (parent, sign, py, m_place, up_stm, dn_stm, faint_filled), mpr in zip(mate_cands, m_probs):
                 if id(parent) in used_parents:
                     continue
                 want_cls = 1 if parent['hollow'] else 0
-                if float(mpr[want_cls]) < 0.96:
+                if float(mpr[want_cls]) < (0.995 if faint_filled else 0.96):
                     continue
+                if faint_filled:
+                    cy0m, cy1m = max(0, int(round(py)) - cry_m), min(bh, int(round(py)) + cry_m + 1)
+                    cx0m, cx1m = max(0, int(round(parent['cx'])) - crx_m), min(bw, int(round(parent['cx'])) + crx_m + 1)
+                    if cy1m - cy0m < 3 or cx1m - cx0m < 3:
+                        continue
+                    core_m = float((ink_m[cy0m:cy1m, cx0m:cx1m] & (~stems_l[cy0m:cy1m, cx0m:cx1m])).mean())
+                    if core_m < 0.50:
+                        continue
                 if any(rm['staff'] == parent['staff'] and abs(rm['cx'] - parent['cx']) <= 0.65 * space
                        and abs(rm['cy'] - py) <= 0.65 * space for rm in recovered_mates):
                     continue
@@ -1340,50 +1374,58 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     w_added.append(cand_w)
             if w_added:
                 new_post_heads.extend(w_added)
-        # Post-SymNet Fix G4: Stacked 3rd-interval hollow mate 1 space above a hollow up-stem head
-        # (runs after SymNet hollow flips, with 0.85*space vertical collision guard so 4th chords stay clean).
+        # Post-SymNet Fix G4: Stacked 3rd-interval (or 4th-interval on >=4.5*sp up-stem) hollow mate above
+        # a hollow up-stem head (runs after SymNet hollow flips, with 0.85*space vertical collision guard).
         h3_cands = []
         crx3, cry3 = max(2, int(round(0.28 * space))), max(2, int(round(0.22 * space)))
         for h in heads:
             if not h['hollow'] or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'up':
                 continue
             up_stm = h['stems'][0]
-            if float(h['cy']) - float(up_stm['end']) < 2.95 * space:
+            up_ext = float(h['cy']) - float(up_stm['end'])
+            if up_ext < 2.95 * space:
                 continue
             st_i = h['staff']
             staff = staves[st_i]
             cx = float(h['cx'])
-            py = float(h['cy']) - space
-            pl = pitch_place(staff, py)
-            if abs(pl) > 5.5:
-                continue
-            if any(o is not h and o['staff'] == st_i and abs(o['cx'] - cx) <= 0.75 * space
-                   and abs(o['cy'] - py) <= 0.85 * space for o in heads):
-                continue
-            # Also skip if an upper chord partner already shares this up-stem within 1.85 spaces.
-            if any(o is not h and o['staff'] == st_i and 0 < float(h['cy']) - float(o['cy']) <= 1.85 * space
-                   and any(s['direction'] == 'up' and abs(s['x'] - up_stm['x']) <= 0.35 * space for s in o['stems'])
-                   for o in heads):
-                continue
-            iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
-            ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
-            if iy1 - iy0 < 4 or ix1 - ix0 < 4:
-                continue
-            ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
-            if float(ns.mean()) < 0.06 or float(ns.any(axis=0).mean()) < 0.45:
-                continue
-            cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
-            cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
-            core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
-            if core_i > 0.48:
-                continue
-            h3_cands.append((h, st_i, cx, py, up_stm))
+            offsets = (1.0, 1.5) if up_ext >= 3.70 * space else (1.0,)
+            for mult in offsets:
+                py = float(h['cy']) - mult * space
+                pl = pitch_place(staff, py)
+                max_pl = 9.0 if mult > 1.0 else 5.5
+                if abs(pl) > max_pl:
+                    continue
+                if any(o is not h and o['staff'] == st_i and abs(o['cx'] - cx) <= 0.75 * space
+                       and abs(o['cy'] - py) <= 0.85 * space for o in heads):
+                    continue
+                # Also skip if an upper chord partner already shares this up-stem within 1.85 spaces.
+                if mult == 1.0 and any(
+                    o is not h and o['staff'] == st_i and 0 < float(h['cy']) - float(o['cy']) <= 1.85 * space
+                    and any(s['direction'] == 'up' and abs(s['x'] - up_stm['x']) <= 0.35 * space for s in o['stems'])
+                    for o in heads
+                ):
+                    continue
+                iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                    continue
+                ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                need_mean = 0.22 if mult > 1.0 else 0.06
+                need_col = 0.65 if mult > 1.0 else 0.45
+                if float(ns.mean()) < need_mean or float(ns.any(axis=0).mean()) < need_col:
+                    continue
+                cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
+                cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
+                core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                if core_i > (0.62 if mult > 1.0 else 0.48):
+                    continue
+                h3_cands.append((h, st_i, cx, py, up_stm, mult))
         if h3_cands:
             h3_probs = classify.classify_points(layers, [(c[1], c[2], c[3]) for c in h3_cands], sym_w)
             h3_added = []
             hw3, hh3 = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
-            for (h_lo, st_i, cx, py, up_stm), pr in zip(h3_cands, h3_probs):
-                if float(pr[1]) < 0.992:
+            for (h_lo, st_i, cx, py, up_stm, mult), pr in zip(h3_cands, h3_probs):
+                if float(pr[1]) < (0.995 if mult > 1.0 else 0.992):
                     continue
                 if any(abs(o['cx'] - cx) <= 0.75 * space and abs(o['cy'] - py) <= 0.85 * space
                        for o in h3_added if o['staff'] == st_i):
@@ -1464,13 +1506,13 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         continue
                     if direction == 'down':
                         protrude = min(float(h['cy']) for h in owned) - float(y0)
-                        if protrude < 2.0 * space:
+                        if protrude < 1.55 * space:
                             continue
                         sx_tip = float(np.median(sk_xs[:min(15, slen)])) if (sk_xs is not None and len(sk_xs) == slen) else sx
                         py = float(y0) + 0.45 * space
                     else:
                         protrude = float(y1) - max(float(h['cy']) for h in owned)
-                        if protrude < 2.0 * space:
+                        if protrude < 1.55 * space:
                             continue
                         sx_tip = float(np.median(sk_xs[-min(15, slen):])) if (sk_xs is not None and len(sk_xs) == slen) else sx
                         py = float(y1) - 0.45 * space
@@ -1491,17 +1533,29 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if iy1 - iy0 < 4 or ix1 - ix0 < 4:
                         continue
                     ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
-                    if float(ns.mean()) < 0.14 or float(ns.any(axis=0).mean()) < 0.65:
+                    short_stub = protrude < 2.0 * space
+                    need_m = 0.45 if short_stub else 0.14
+                    need_c = 0.85 if short_stub else 0.65
+                    if float(ns.mean()) < need_m or float(ns.any(axis=0).mean()) < need_c:
                         continue
-                    stub_cands.append((st_i, direction, sx_tip, y0, y1, cx, py, owned[0]))
+                    stub_cands.append((st_i, direction, sx_tip, y0, y1, cx, py, owned[0], short_stub))
         if stub_cands:
             st_probs = classify.classify_points(layers, [(c[0], c[5], c[6]) for c in stub_cands], sym_w)
             hw_s, hh_s = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
             stub_added = []
-            for (st_i, direction, sx_tip, y0, y1, cx, py, partner), pr in zip(stub_cands, st_probs):
+            for (st_i, direction, sx_tip, y0, y1, cx, py, partner, short_stub), pr in zip(stub_cands, st_probs):
                 top_cls = int(pr.argmax())
-                if top_cls not in (0, 1) or float(pr[top_cls]) < 0.96:
+                need_p = 0.985 if short_stub else 0.96
+                if top_cls not in (0, 1) or float(pr[top_cls]) < need_p:
                     continue
+                if short_stub:
+                    cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
+                    cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
+                    if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                        continue
+                    core_s = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                    if (top_cls == 0 and core_s < 0.60) or (top_cls == 1 and core_s > 0.48):
+                        continue
                 if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.85 * space and abs(o['cy'] - py) <= 0.85 * space
                        for o in stub_added):
                     continue
@@ -1621,6 +1675,253 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 })
             if sp_added:
                 heads.extend(sp_added)
+        # Post-SymNet Fix G17: Long-stem chord-mate integer-grid probe.
+        # When a single-stemmed head has a long stem extension (>= 3.80*space), probe integer staff-grid
+        # places strictly along the stem for a missing same-kind chord notehead confirmed by SymNet >= 0.990.
+        g17_cands = []
+        for h in heads:
+            if len(h['stems']) != 1:
+                continue
+            stm = h['stems'][0]
+            d = stm['direction']
+            end_y = float(stm['end'])
+            cy_h = float(h['cy'])
+            ext = (cy_h - end_y) if d == 'up' else (end_y - cy_h)
+            if ext < 3.80 * space:
+                continue
+            st_i = h['staff']
+            staff = staves[st_i]
+            mid_y = float(staff['rows'][2])
+            cx = float(h['cx'])
+            is_hol = bool(h['hollow'])
+            for pl_i in range(-7, 8):
+                py = mid_y - 0.5 * pl_i * space
+                if d == 'up':
+                    if py > cy_h - 0.80 * space or py < end_y + 1.15 * space:
+                        continue
+                else:
+                    if py < cy_h + 0.80 * space or py > end_y - 1.15 * space:
+                        continue
+                d_own = abs(py - mid_y)
+                if any(j != st_i and abs(py - m['rows'][2]) < d_own for j, m in enumerate(staves)):
+                    continue
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.75 * space and abs(o['cy'] - py) <= 0.80 * space
+                       for o in heads + new_post_heads):
+                    continue
+                iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                    continue
+                ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                ns_m = float(ns.mean())
+                cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
+                cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
+                if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                    continue
+                if is_hol:
+                    core_b = float((bare_l[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                    if ns_m < 0.25 or float(ns.any(axis=0).mean()) < 0.70 or core_b > 0.50:
+                        continue
+                    core_i = core_b
+                else:
+                    core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                    if ns_m < 0.45 or float(ns.any(axis=0).mean()) < 0.85 or core_i < 0.60:
+                        continue
+                g17_cands.append((h, st_i, cx, py, stm, is_hol, core_i, ns_m))
+        if g17_cands:
+            g17_probs = classify.classify_points(layers, [(c[1], c[2], c[3]) for c in g17_cands], sym_w)
+            hw17, hh17 = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
+            g17_scored = []
+            for item, pr in zip(g17_cands, g17_probs):
+                is_hol, core_i, ns_m = item[5], item[6], item[7]
+                prob = float(pr[1] if is_hol else pr[0])
+                if prob >= 0.990:
+                    rank = prob + (0.15 * ns_m - 0.10 * core_i if is_hol else 0.08 * core_i + 0.05 * ns_m)
+                    g17_scored.append((rank, item, pr))
+            g17_scored.sort(key=lambda x: x[0], reverse=True)
+            g17_added = []
+            for _rk, (h_par, st_i, cx, py, stm, is_hol, _ci, _nm), pr in g17_scored:
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.75 * space and abs(o['cy'] - py) <= 0.80 * space
+                       for o in g17_added):
+                    continue
+                staff = staves[st_i]
+                cy_use = py
+                hole_share = 0.0
+                if is_hol:
+                    hy0, hy1 = max(0, int(round(py)) - hh17), min(bh, int(round(py)) + hh17 + 1)
+                    hx0, hx1 = max(0, int(round(cx)) - hw17), min(bw, int(round(cx)) + hw17 + 1)
+                    hpatch = holes_post[hy0:hy1, hx0:hx1]
+                    h_area = int(hpatch.sum())
+                    if h_area >= max(4, int(round(0.06 * space * space))):
+                        cy_h = hy0 + float(np.nonzero(hpatch)[0].mean())
+                        if abs(cy_h - py) <= 0.35 * space:
+                            cy_use = cy_h
+                        hole_share = float(h_area) / max(1.0, (hy1 - hy0) * (hx1 - hx0))
+                    else:
+                        hole_share = 0.18
+                new_stm = dict(stm)
+                new_stm['length'] = float(abs(cy_use - float(new_stm['end'])))
+                cand17 = {
+                    'x0': max(0, int(round(cx)) - hw17),
+                    'x1': min(bw - 1, int(round(cx)) + hw17),
+                    'y0': max(0, int(round(cy_use)) - hh17),
+                    'y1': min(bh - 1, int(round(cy_use)) + hh17),
+                    'cx': cx,
+                    'cy': cy_use,
+                    'staff': st_i,
+                    'staff_ref': staff,
+                    'place': float(pitch_place(staff, cy_use)),
+                    'hollow': is_hol,
+                    'hole': hole_share,
+                    'stems': [new_stm],
+                    'tails': dict(h_par.get('tails') or {}),
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr,
+                    'from_long_stem_grid': True,
+                }
+                if not in_rest(cand17, all_rest_boxes, space):
+                    g17_added.append(cand17)
+            if g17_added:
+                new_post_heads.extend(g17_added)
+        # Post-SymNet Fix G17B: Outer-end filled chord mate when a broken stem continues past a filled head
+        # (e.g. a 4th/5th below an up-stem filled head with continuous vertical stem ink at sx).
+        g17b_cands = []
+        for h in heads:
+            if h['hollow'] or len(h['stems']) != 1:
+                continue
+            stm = h['stems'][0]
+            d = stm['direction']
+            sx = float(stm['x'])
+            cy_h = float(h['cy'])
+            cx = float(h['cx'])
+            st_i = h['staff']
+            staff = staves[st_i]
+            mid_y = float(staff['rows'][2])
+            for mult in (1.5, 2.0):
+                py = (cy_h + mult * space) if d == 'up' else (cy_h - mult * space)
+                pl = pitch_place(staff, py)
+                if abs(pl) > 7.5:
+                    continue
+                d_own = abs(py - mid_y)
+                if any(j != st_i and abs(py - m['rows'][2]) < d_own for j, m in enumerate(staves)):
+                    continue
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.80 * space and abs(o['cy'] - py) <= 0.85 * space
+                       for o in heads + new_post_heads):
+                    continue
+                # Verify continuous stem ink from h['cy'] to the near edge of py along sx.
+                sy_lo = int(round(cy_h)) if d == 'up' else int(round(py + 0.35 * space))
+                sy_hi = int(round(py - 0.35 * space)) if d == 'up' else int(round(cy_h))
+                sxi = int(round(sx))
+                if sy_lo < 0 or sy_hi >= bh or sxi < 2 or sxi >= bw - 2 or sy_hi <= sy_lo + 2:
+                    continue
+                if float(bare_l[sy_lo:sy_hi + 1, sxi - 3:sxi + 4].any(axis=1).mean()) < 0.80:
+                    continue
+                iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                    continue
+                ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                if float(ns.mean()) < 0.65 or float(ns.any(axis=0).mean()) < 0.90:
+                    continue
+                cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
+                cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
+                if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                    continue
+                core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                if core_i < 0.80:
+                    continue
+                g17b_cands.append((h, st_i, cx, py, stm))
+        if g17b_cands:
+            g17b_probs = classify.classify_points(layers, [(c[1], c[2], c[3]) for c in g17b_cands], sym_w)
+            hw17b, hh17b = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
+            g17b_added = []
+            for (h_par, st_i, cx, py, stm), pr in zip(g17b_cands, g17b_probs):
+                if float(pr[0]) < 0.995:
+                    continue
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.80 * space and abs(o['cy'] - py) <= 0.85 * space
+                       for o in g17b_added):
+                    continue
+                staff = staves[st_i]
+                new_stm = dict(stm)
+                new_stm['length'] = float(abs(py - float(new_stm['end'])))
+                cand17b = {
+                    'x0': max(0, int(round(cx)) - hw17b),
+                    'x1': min(bw - 1, int(round(cx)) + hw17b),
+                    'y0': max(0, int(round(py)) - hh17b),
+                    'y1': min(bh - 1, int(round(py)) + hh17b),
+                    'cx': cx,
+                    'cy': py,
+                    'staff': st_i,
+                    'staff_ref': staff,
+                    'place': float(pitch_place(staff, py)),
+                    'hollow': False,
+                    'hole': 0.0,
+                    'stems': [new_stm],
+                    'tails': dict(h_par.get('tails') or {}),
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr,
+                    'from_outer_chord': True,
+                }
+                if not in_rest(cand17b, all_rest_boxes, space):
+                    g17b_added.append(cand17b)
+            if g17b_added:
+                new_post_heads.extend(g17b_added)
+        # Post-SymNet Fix G18: Hollow accidental box (e.g. natural sign) shifted far left of an up-stem
+        # (>= 0.78*space) stealing a real filled notehead sitting directly beside the up-stem.
+        g18_cands = []
+        for h in heads:
+            if not h['hollow'] or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'up':
+                continue
+            stm = h['stems'][0]
+            sx = float(stm['x'])
+            if sx - float(h['cx']) < 0.78 * space:
+                continue
+            st_i = h['staff']
+            cx_r = sx - 0.52 * space
+            for dy_m in (0.0, 0.5, -0.5):
+                py_r = float(h['cy']) + dy_m * space
+                if any(o is not h and o['staff'] == st_i and abs(o['cx'] - cx_r) <= 0.70 * space
+                       and abs(o['cy'] - py_r) <= 0.70 * space for o in heads + new_post_heads):
+                    continue
+                iy0, iy1 = max(0, int(round(py_r)) - ry), min(bh, int(round(py_r)) + ry + 1)
+                ix0, ix1 = max(0, int(round(cx_r)) - rx), min(bw, int(round(cx_r)) + rx + 1)
+                if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                    continue
+                ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                if float(ns.mean()) < 0.45 or float(ns.any(axis=0).mean()) < 0.85:
+                    continue
+                cy0c, cy1c = max(0, int(round(py_r)) - cry3), min(bh, int(round(py_r)) + cry3 + 1)
+                cx0c, cx1c = max(0, int(round(cx_r)) - crx3), min(bw, int(round(cx_r)) + crx3 + 1)
+                if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                    continue
+                core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                if core_i < 0.70:
+                    continue
+                g18_cands.append((h, st_i, cx_r, py_r, stm))
+        if g18_cands:
+            g18_probs = classify.classify_points(layers, [(c[1], c[2], c[3]) for c in g18_cands], sym_w)
+            hw18, hh18 = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
+            g18_done: set[int] = set()
+            for (h_fake, st_i, cx_r, py_r, stm), pr in zip(g18_cands, g18_probs):
+                if id(h_fake) in g18_done or float(pr[0]) < 0.995:
+                    continue
+                g18_done.add(id(h_fake))
+                staff = staves[st_i]
+                h_fake['x0'] = max(0, int(round(cx_r)) - hw18)
+                h_fake['x1'] = min(bw - 1, int(round(cx_r)) + hw18)
+                h_fake['y0'] = max(0, int(round(py_r)) - hh18)
+                h_fake['y1'] = min(bh - 1, int(round(py_r)) + hh18)
+                h_fake['cx'] = cx_r
+                h_fake['cy'] = py_r
+                h_fake['place'] = float(pitch_place(staff, py_r))
+                h_fake['hollow'] = False
+                h_fake['hole'] = 0.0
+                h_fake['symnet'] = pr
+                stm['length'] = float(abs(py_r - float(stm['end'])))
         if new_post_heads:
             # Compute augmentation dots for newly recovered post-SymNet heads while preserving existing heads' dots.
             saved_dots = {id(h): (h.get('dot', False), h.get('dot_sure', False), h.get('dot_near', False)) for h in heads}
@@ -1898,24 +2199,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             break
             if drop_g13:
                 heads = [h for h in heads if id(h) not in drop_g13]
-        # Fix G14: Clear a false downward flag on an upper down-stem chord note when a lower down-stem chord partner
-        # in the same column (|dx| <= 0.35*sp) has zero flags and extends at least as far down.
-        for hi in heads:
-            if hi['hollow'] or len(hi['stems']) != 1 or hi['stems'][0]['direction'] != 'down':
-                continue
-            if not (hi.get('tails') or {}).get('down'):
-                continue
-            hi_end = float(hi['stems'][0]['end'])
-            if any(
-                lo is not hi and lo['staff'] == hi['staff'] and not lo['hollow']
-                and len(lo['stems']) == 1 and lo['stems'][0]['direction'] == 'down'
-                and abs(float(lo['cx']) - float(hi['cx'])) <= 0.35 * space
-                and float(hi['place']) - float(lo['place']) >= 2.0
-                and not (lo.get('tails') or {}).get('down')
-                and float(lo['stems'][0]['end']) >= hi_end - 0.5 * space
-                for lo in heads
-            ):
-                hi['tails']['down'] = 0
 
     # Filter half-size ossia/cue noteheads sharing the exact same stem with a full-size notehead.
     if heads:
@@ -2226,6 +2509,25 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     # Only hard-downgrade spurious double-beam marks; preserve printed double flags.
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
+
+    # Fix G14 (post-StemNet): Clear a false downward flag on an upper down-stem chord note when a lower
+    # down-stem chord partner in the same column (|dx| <= 0.35*sp) has zero flags and extends at least as far down.
+    for hi in heads:
+        if hi['hollow'] or len(hi['stems']) != 1 or hi['stems'][0]['direction'] != 'down':
+            continue
+        if not (hi.get('tails') or {}).get('down'):
+            continue
+        hi_end = float(hi['stems'][0]['end'])
+        if any(
+            lo is not hi and lo['staff'] == hi['staff'] and not lo['hollow']
+            and len(lo['stems']) == 1 and lo['stems'][0]['direction'] == 'down'
+            and abs(float(lo['cx']) - float(hi['cx'])) <= 0.35 * space
+            and float(hi['place']) - float(lo['place']) >= 2.0
+            and not (lo.get('tails') or {}).get('down')
+            and float(lo['stems'][0]['end']) >= hi_end - 0.5 * space
+            for lo in heads
+        ):
+            hi['tails']['down'] = 0
 
     # Detect printed eighth and sixteenth rests plus optional neural rest candidates, then apply rest dots.
     short_rests = eighth_rests(layers, ends, heads, bars)

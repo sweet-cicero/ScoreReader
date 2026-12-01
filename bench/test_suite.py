@@ -2443,6 +2443,63 @@ def test_r6_5f2_chords_curved_staves_and_dots():
     assert outer_h and round(outer_h[0]['place']) == 5, f'G12 outer-line snap failed: {outer_h}'
 
 
+def test_r6_5f3_divisi_columns_m1_m2_and_stem_grid() -> None:
+    """Verify R6.5F-3B fixes: hollow 2nd-interval divisi column merge, M1 multi-column dotted-half agreement,
+    and M2 dual-stem dotted unison over-sum polyphonic balance."""
+    from scorereader import music
+
+    sp = 24.0
+    staff = {'x0': 50.0, 'x1': 950.0, 'rows': [100.0 + k * sp for k in range(5)], 'system': 0, 'number': 0}
+    # 1. Hollow 2nd-interval divisi merge in staff_columns (adjacent up-stems, <= 0.90*sp dx, touching heads)
+    h1 = {'x0': 488, 'x1': 512, 'cx': 500.0, 'cy': 100.0, 'place': 8.0, 'hollow': True, 'dot': False,
+          'stems': [{'direction': 'up', 'x': 514, 'end': 30, 'length': 70.0}], 'tails': {'up': 0}}
+    h2 = {'x0': 508, 'x1': 532, 'cx': 518.0, 'cy': 114.0, 'place': 7.0, 'hollow': True, 'dot': False,
+          'stems': [{'direction': 'up', 'x': 534, 'end': 40, 'length': 74.0}], 'tails': {'up': 0}}
+    h3 = {'x0': 488, 'x1': 512, 'cx': 500.0, 'cy': 156.0, 'place': 3.0, 'hollow': True, 'dot': False,
+          'stems': [{'direction': 'down', 'x': 486, 'end': 220, 'length': 64.0}], 'tails': {'down': 0}}
+    bars_out = music.staff_columns(staff, [h1, h2, h3], [], sp)
+    assert len(bars_out) == 1 and len(bars_out[0]) == 1 and len(bars_out[0][0]) == 3, (
+        f'Hollow 2nd-interval divisi failed to merge into 1 column: {bars_out}')
+
+    # 2. M1: same-staff multi-column dotted-half agreement (upper voice len 3, lower voice len 2 over 3-beat span -> 3)
+    ev_u = {'x': 200.0, 'stem_x': 214.0, 'head': {'staff': 0, 'cx': 200.0, 'cy': 100.0, 'hollow': True, 'dot': True, 'stems': [{'direction': 'up'}]},
+            'voice': 1, 'place': 4, 'length': Fraction(3)}
+    ev_l = {'x': 200.0, 'stem_x': 186.0, 'head': {'staff': 0, 'cx': 200.0, 'cy': 148.0, 'hollow': True, 'dot': False, 'stems': [{'direction': 'down'}]},
+            'voice': 2, 'place': 0, 'length': Fraction(2)}
+    ev_u2 = {'x': 440.0, 'stem_x': 454.0, 'head': {'staff': 0, 'cx': 440.0, 'cy': 100.0, 'hollow': False, 'dot': False, 'stems': [{'direction': 'up'}]},
+             'voice': 1, 'place': 4, 'length': Fraction(1)}
+    ev_l2 = {'x': 440.0, 'stem_x': 426.0, 'head': {'staff': 0, 'cx': 440.0, 'cy': 148.0, 'hollow': False, 'dot': False, 'stems': [{'direction': 'down'}]},
+             'voice': 2, 'place': 0, 'length': Fraction(1)}
+    # Partner staff carries 3 quarter beats across the exact same multi-column span (200 -> 280 -> 360 -> 440).
+    st1_cols = [
+        [{'x': x, 'stem_x': x + 14.0, 'head': {'staff': 1, 'cx': x, 'cy': 220.0, 'hollow': False, 'dot': False, 'stems': [{'direction': 'up'}]},
+          'voice': 1, 'place': 0, 'length': Fraction(1)},
+         {'x': x, 'stem_x': x - 14.0, 'head': {'staff': 1, 'cx': x, 'cy': 260.0, 'hollow': False, 'dot': False, 'stems': [{'direction': 'down'}]},
+          'voice': 2, 'place': -4, 'length': Fraction(1)}]
+        for x in (200.0, 280.0, 360.0, 440.0)
+    ]
+    plans_m1 = {0: [[[ev_u, ev_l], [ev_u2, ev_l2]]], 1: [st1_cols]}
+    music.agree_lengths(plans_m1, {0: [], 1: []}, sp)
+    assert ev_l['length'] == Fraction(3), f'M1 dotted-half chord agreement failed: {ev_l["length"]}'
+
+    # 3. M2: dual-stem dotted unison over-sum polyphonic balance in build_staff (undotting 3/2 -> 1 balances bar)
+    h_uni = {'cx': 100.0, 'cy': 100.0, 'place': 0.0, 'hollow': False, 'dot': True, 'dot_sure': False, 'dot_near': True,
+             'stems': [{'direction': 'up', 'x': 114}, {'direction': 'down', 'x': 86}], 'tails': {'up': 0, 'down': 0}, 'alt': None}
+    h_u2 = {'cx': 160.0, 'cy': 100.0, 'place': 1.0, 'hollow': False, 'dot': False,
+            'stems': [{'direction': 'up', 'x': 174}], 'tails': {'up': 0}, 'alt': None}
+    h_l2 = {'cx': 220.0, 'cy': 120.0, 'place': -1.0, 'hollow': False, 'dot': False,
+            'stems': [{'direction': 'down', 'x': 206}], 'tails': {'down': 1}, 'alt': None}
+    e_u1 = {'x': 100.0, 'stem_x': 114.0, 'head': h_uni, 'voice': 1, 'place': 0, 'length': Fraction(3, 2)}
+    e_l1 = {'x': 100.0, 'stem_x': 86.0, 'head': h_uni, 'voice': 2, 'place': 0, 'length': Fraction(3, 2)}
+    e_u2 = {'x': 160.0, 'stem_x': 174.0, 'head': h_u2, 'voice': 1, 'place': 1, 'length': Fraction(1)}
+    e_l2 = {'x': 220.0, 'stem_x': 206.0, 'head': h_l2, 'voice': 2, 'place': -1, 'length': Fraction(1, 2)}
+    built = music.build_staff(staff, [h_uni, h_u2, h_l2], [], 'G', 0, sp, measures=[[[e_u1, e_l1], [e_u2], [e_l2]]])
+    v1_lens = [n['length'] for n in built[0] if n['voice'] == 1]
+    v2_lens = [n['length'] for n in built[0] if n['voice'] == 2]
+    assert v1_lens == [Fraction(1), Fraction(1)] and v2_lens == [Fraction(3, 2), Fraction(1, 2)], (
+        f'M2 polyphonic dotted-unison balance failed: v1={v1_lens} v2={v2_lens}')
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2484,6 +2541,7 @@ TESTS = [
     test_r6_5e_ocr_word_bands_and_mending,
     test_r6_5f1_notes_music_ties_and_symbols,
     test_r6_5f2_chords_curved_staves_and_dots,
+    test_r6_5f3_divisi_columns_m1_m2_and_stem_grid,
 ]
 
 
