@@ -334,6 +334,10 @@ ENH_OTSU = 300             # lazy pre-OCR Otsu + despeckle fallback encoded as -
 ENH_STRETCH = 400          # lazy pre-OCR 1.55x horizontal stretch for condensed sans-serif fonts
 ENH_SPLIT = 600            # lazy upper-baseline crop for vertically stacked polyphonic lyric bands
 ENH_CHUNK = 700            # lazy word-cluster OCR fallback for slur/melisma-crossed bands (<= -ENH_CHUNK)
+ENH_NOMUSIC = 800          # lazy notehead/stem/barline-masked crop for collided handwritten lyric bands
+ENH_DESKEW = 900           # lazy italic/cursive shear-deskewed crop for slanted handwritten lyrics
+ENH_LYRICNET = 1000        # lazy pure-NumPy local LyricNet CTC fallback for handwritten/cursive lyrics
+PLUS_T = True              # handwritten lowercase 't' with a wide crossbar read as '+' ('+he', '+how', '+ion')
 HELD = (1.2, 0.25, 0.35)   # the line of a held syllable is taken out of the picture before Tesseract
 #                          reads the row: a level line this many times as long as the band is high or longer, this
 #                          share of the band's height thick at most, that lies this near the band's lower edge
@@ -564,6 +568,18 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                 if ''.join(sign for sign in _no_digits(tried).lower() if sign.isalpha()) in known:
                     text = tried
                     break
+        if PLUS_T and '+' in text and any(sign.isalpha() for sign in text):
+            # Handwritten 't' with a wide horizontal crossbar is frequently read as '+' by Tesseract
+            # ('+he', '+how', '+es', '+i', '+ion', '+that').
+            stripped_t = re.sub(r'\+(?=[tT])|(?<=[tT])\+', '', text)
+            a_st = ''.join(sign for sign in stripped_t.lower() if sign.isalpha())
+            heads_k = getattr(known, 'heads', None) or {} if known else {}
+            if stripped_t != text and a_st and (not known or a_st in known or a_st in heads_k):
+                text = stripped_t
+            else:
+                alpha_chars = [sign for sign in text if sign.isalpha()]
+                rep_t = 'T' if (len(alpha_chars) >= 2 and all(sign.isupper() for sign in alpha_chars)) else 't'
+                text = text.replace('+', rep_t)
         if DIGITS:
             digit, text = text, _no_digits(text, first=number == 0)
             # Pure-digit '10' -> 'to' and single-digit '3'/'5'/'8' (or 'a3') -> 'a' strictly between bigram-backed English words.
@@ -3856,7 +3872,47 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 elif raw_passed:
                     continue
-        if size <= -ENH_CHUNK:
+        if size <= -ENH_LYRICNET:
+            # Lazy local pure-NumPy LyricNet CTC fallback: invoke only when previous Tesseract passes failed,
+            # left substantial OOV / low-confidence OCR on an English row (never overrides rows that already
+            # match >=85% of the English lexicon!), or produced garbled low-confidence (<48) non-English OCR.
+            if best is not None and best[1] >= 0:
+                if known:
+                    h_old, t_old = _held(best[0], known)
+                    oov_old = t_old - h_old
+                    if t_old >= 8 and oov_old <= 3 and (h_old / t_old) >= 0.85:
+                        continue
+                    if mend and oov_old < 4 and _row_sure(best[0]) >= 68.0:
+                        continue
+                    if mend and t_old >= 12 and (h_old / t_old) >= 0.80 and _row_sure(best[0]) >= 68.0:
+                        continue
+                if not (known and mend):
+                    # Non-English rows (e.g. Byzantine solfege vs handwritten Greek/Arabic with diacritics):
+                    # only try LyricNet when Tesseract confidence is very low (<48) or has >=2 garbled symbol tokens.
+                    junk_n = sum(1 for s in best[0] if any(ch in '@#$%^&*=+<>~\\{}' for ch in s.get('text', '')))
+                    if junk_n < 2 and _row_sure(best[0]) >= 48.0:
+                        continue
+        elif -ENH_LYRICNET < size <= -ENH_DESKEW:
+            # Lazy cursive/italic deskew fallback: only when previous readings failed, or on an English/mended row
+            # that still has >=3 OOV chars (never override passing non-English/Byzantine solfege rows).
+            if best is not None and best[1] >= 0:
+                if known and mend:
+                    h_old, t_old = _held(best[0], known)
+                    if (t_old - h_old) < 3:
+                        continue
+                else:
+                    continue
+        elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
+            # Lazy notehead/stem/barline-masked crop: only when previous readings failed, or on an English/mended
+            # row that still has >=3 OOV chars.
+            if best is not None and best[1] >= 0:
+                if known and mend:
+                    h_old, t_old = _held(best[0], known)
+                    if (t_old - h_old) < 3:
+                        continue
+                else:
+                    continue
+        elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
             # Lazy word-cluster OCR fallback: only invoke when normal passes failed, on sparse 'few' bands,
             # or when severe OOV garbage remains (slur/tie-crossed melismatic bands).
             if best is not None and best[1] >= 0:
@@ -3900,7 +3956,7 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                 best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
                 rows.append(row)
                 continue
-        elif size <= -ENH_CHUNK:
+        elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
             if fit < 0:
                 continue
             force_chunk = False
@@ -3931,6 +3987,85 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                             rows.append(row)
                         continue
             if force_chunk:
+                best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
+                rows.append(row)
+                continue
+        elif size <= -ENH_LYRICNET:
+            # Pure-NumPy LyricNet CTC handwritten fallback: rescue dropped rows, strictly improve held lexicon
+            # coverage on English/mended rows, or rescue low-confidence transliterated handwritten lines.
+            if fit < 0:
+                continue
+            force_ln = False
+            if known and mend:
+                row_eval = _mend_hyphenated([dict(s) for s in row], known, ways, band.get('carried', '')) if ways else row
+                if ONE and ways:
+                    row_eval = _whole(row_eval, known, ways, bar_xs=band.get('bar_xs'))
+                h_new, t_new = _held(row_eval, known)
+                words_new = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in _read_words(row_eval)]
+                has_real_word = any(len(w) >= 2 and w in known for w in words_new)
+                if best is None or best[1] < 0:
+                    if h_new < 4 or not has_real_word:
+                        continue
+                    force_ln = True
+                else:
+                    old_eval = _mend_hyphenated([dict(s) for s in best[0]], known, ways, band.get('carried', '')) if ways else best[0]
+                    if ONE and ways:
+                        old_eval = _whole(old_eval, known, ways, bar_xs=band.get('bar_xs'))
+                    h_old, t_old = _held(old_eval, known)
+                    oov_new, oov_old = t_new - h_new, t_old - h_old
+                    # Require strict gain in real lexicon coverage without losing existing lexicon letters
+                    # or dropping syllables on already high-coverage printed rows.
+                    old_crisp = _row_sure(best[0]) >= 68.0 and t_old > 0 and (h_old / t_old) >= 0.80
+                    drops_syl = len(row_eval) < len(old_eval) and t_old > 0 and (h_old / t_old) >= 0.75
+                    if not old_crisp and not drops_syl and ((h_new >= h_old + 3 and oov_new <= oov_old)
+                                                            or (oov_new <= oov_old - 4 and h_new >= h_old)
+                                                            or (oov_new == 0 and oov_old >= 4 and h_new >= h_old)):
+                        force_ln = True
+                    else:
+                        if row and has_real_word:
+                            rows.append(row)
+                        continue
+            elif best is None or best[1] < 0:
+                if _alpha_len(row) >= 4 and _row_sure(row) >= 65.0:
+                    force_ln = True
+            else:
+                junk_n = sum(1 for s in best[0] if any(ch in '@#$%^&*=+<>~\\{}' for ch in s.get('text', '')))
+                if (junk_n >= 2 or _row_sure(best[0]) < 48.0) and _row_sure(row) >= 75.0 \
+                        and _alpha_len(row) >= 0.75 * _alpha_len(best[0]):
+                    force_ln = True
+            if force_ln:
+                best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
+                rows.append(row)
+                continue
+        elif -ENH_LYRICNET < size <= -ENH_NOMUSIC:
+            # Music-masked or deskewed handwritten fallback: rescue dropped rows (>=4 held lexicon letters + >=1 real word)
+            # or strictly improve held lexicon letters without adding OOV noise.
+            if fit < 0:
+                continue
+            force_hw = False
+            if known:
+                row_eval = _mend_hyphenated([dict(s) for s in row], known, ways, band.get('carried', '')) if (mend and ways) else row
+                if ONE and ways and mend:
+                    row_eval = _whole(row_eval, known, ways, bar_xs=band.get('bar_xs'))
+                h_new, t_new = _held(row_eval, known)
+                words_new = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in _read_words(row_eval)]
+                has_real_word = any(len(w) >= 2 and w in known for w in words_new)
+                if best is None or best[1] < 0:
+                    if h_new < 4 or not has_real_word:
+                        continue
+                    force_hw = True
+                else:
+                    old_eval = _mend_hyphenated([dict(s) for s in best[0]], known, ways, band.get('carried', '')) if (mend and ways) else best[0]
+                    if ONE and ways and mend:
+                        old_eval = _whole(old_eval, known, ways, bar_xs=band.get('bar_xs'))
+                    h_old, t_old = _held(old_eval, known)
+                    if h_new >= h_old + 2 and (t_new - h_new) <= (t_old - h_old):
+                        force_hw = True
+                    else:
+                        if row and has_real_word:
+                            rows.append(row)
+                        continue
+            if force_hw:
                 best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
                 rows.append(row)
                 continue
@@ -4006,6 +4141,92 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
     return _parted(row, ways) if ways else row
 
 
+def _mask_music(part: np.ndarray, band: dict, top: int, first: int,
+                heads: list[dict], bars: dict, space: float) -> np.ndarray | None:
+    """Erases detected noteheads, ledger lines, stems, and crossing barlines colliding with a lyric band's
+    upper or lower margins while keeping the central letter core intact. Returns None if no ink was cleared."""
+    if part.size == 0 or (not heads and not bars):
+        return None
+    h, w = part.shape[:2]
+    b_top = float(band['top'] - top)
+    b_bot = float(band['bottom'] - top)
+    bh = max(1.0, b_bot - b_top)
+    core_y0 = int(round(b_top + 0.28 * bh))
+    core_y1 = int(round(b_bot - 0.28 * bh))
+    safe_y0 = int(round(b_top + 0.40 * bh))
+    safe_y1 = int(round(b_bot - 0.40 * bh))
+    out = part.copy()
+    cleared = 0
+    for hd in heads:
+        hx0 = int(hd['x0']) - first - 2
+        hx1 = int(hd['x1']) - first + 3
+        hy0 = int(hd['y0']) - top - 2
+        hy1 = int(hd['y1']) - top + 3
+        if hx1 > 0 and hx0 < w and hy1 > 0 and hy0 < h:
+            cy_loc = float(hd['cy']) - top
+            cx0, cx1 = max(0, hx0), min(w, hx1)
+            if cy_loc <= b_top + 0.22 * bh:
+                # Notehead sitting on top margin of lyric row (e.g. low melody D4/C4 touching lyric ascenders).
+                ry0, ry1 = max(0, hy0), min(h, min(hy1, safe_y0))
+                if ry1 > ry0 and cx1 > cx0:
+                    cleared += int((out[ry0:ry1, cx0:cx1] < 180).sum())
+                    out[ry0:ry1, cx0:cx1] = 255
+                # Erase attached ledger line right across the notehead center if still above core_y0.
+                if cy_loc < core_y0:
+                    lx0 = max(0, int(hd['x0'] - 0.35 * space) - first)
+                    lx1 = min(w, int(hd['x1'] + 0.35 * space) - first + 1)
+                    ly0 = max(0, int(round(cy_loc)) - 3)
+                    ly1 = min(h, min(int(round(cy_loc)) + 4, core_y0))
+                    if ly1 > ly0 and lx1 > lx0:
+                        cleared += int((out[ly0:ly1, lx0:lx1] < 180).sum())
+                        out[ly0:ly1, lx0:lx1] = 255
+            elif cy_loc >= b_bot - 0.22 * bh:
+                # Notehead sitting on bottom margin of lyric row (e.g. high Tenor ledger notes touching descenders).
+                ry0, ry1 = max(0, max(hy0, safe_y1)), min(h, hy1)
+                if ry1 > ry0 and cx1 > cx0:
+                    cleared += int((out[ry0:ry1, cx0:cx1] < 180).sum())
+                    out[ry0:ry1, cx0:cx1] = 255
+                if cy_loc > core_y1:
+                    lx0 = max(0, int(hd['x0'] - 0.35 * space) - first)
+                    lx1 = min(w, int(hd['x1'] + 0.35 * space) - first + 1)
+                    ly0 = max(0, max(int(round(cy_loc)) - 3, core_y1))
+                    ly1 = min(h, int(round(cy_loc)) + 4)
+                    if ly1 > ly0 and lx1 > lx0:
+                        cleared += int((out[ly0:ly1, lx0:lx1] < 180).sum())
+                        out[ly0:ly1, lx0:lx1] = 255
+        for st in hd.get('stems') or ():
+            sx = int(round(st['x'])) - first
+            if not (-2 <= sx <= w + 2):
+                continue
+            sy0 = int(min(hd['cy'], st['end'])) - top
+            sy1 = int(max(hd['cy'], st['end'])) - top + 1
+            if sy1 <= 0 or sy0 >= h:
+                continue
+            sc0, sc1 = max(0, sx - 2), min(w, sx + 3)
+            # Clear stem portions strictly above/below letter core.
+            if sy0 < core_y0:
+                ry0, ry1 = max(0, sy0), min(h, min(sy1, core_y0))
+                if ry1 > ry0 and sc1 > sc0:
+                    cleared += int((out[ry0:ry1, sc0:sc1] < 180).sum())
+                    out[ry0:ry1, sc0:sc1] = 255
+            if sy1 > core_y1:
+                ry0, ry1 = max(0, max(sy0, core_y1)), min(h, sy1)
+                if ry1 > ry0 and sc1 > sc0:
+                    cleared += int((out[ry0:ry1, sc0:sc1] < 180).sum())
+                    out[ry0:ry1, sc0:sc1] = 255
+    return out if cleared >= 12 else None
+
+
+def _deskew_crop(part: np.ndarray, shear: float = -0.20) -> np.ndarray:
+    """Applies a gentle horizontal shear around the vertical midpoint to straighten forward-slanted cursive text."""
+    if part.size == 0:
+        return part
+    h, w = part.shape[:2]
+    mat = np.array([[1.0, shear, -shear * (h * 0.5)], [0.0, 1.0, 0.0]], dtype=np.float32)
+    return cv2.warpAffine(part, mat, (w, h), flags=cv2.INTER_CUBIC,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+
+
 def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None) -> list[dict]:
     """The syllables of the rows of words of a page, read with Tesseract: {'band': (page, the number of the row),
     'text', 'x0', 'x1', 'join'} each, as scorereader.lyrics.read_words() gives them. With a list of words (`lex`:
@@ -4023,6 +4244,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
     known = _known(lex)
     ways = _ways(lex, known)
     others = second_files()
+    from . import lyricnet as _lyricnet
+    ln_w = _lyricnet.load_weights()
     found = []
     with tempfile.TemporaryDirectory() as folder:
         readers = []
@@ -4047,19 +4270,43 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 clear, dashes = _no_dashes(part if bare is None else bare, band['top'] - top, band['bottom'] - top, first)
                 if not dashes:
                     clear = None
+            nomusic = _mask_music(part if bare is None else bare, band, top, first,
+                                  layers.get('ocr_heads') or [], layers.get('ocr_bars') or {}, space)
             seen: dict[int, list] = {}
 
             def read(size: int, part=part, bare=bare, first=first, top=top, band=band, number=number, seen=seen,
-                     clear=clear, dashes=dashes) -> list[tuple[str, float, float, float]]:
+                     clear=clear, dashes=dashes, nomusic=nomusic, ln_w=ln_w) -> list[tuple[str, float, float, float]]:
                 if size not in seen:                   # a size under 0: the picture without the ink that crosses the row
                     files = None
                     scale_x = 1.0
-                    if size <= -ENH_CHUNK:
-                        tall = -size - ENH_CHUNK
-                        seen[size] = _chunk_band(part if bare is None else bare, band['top'] - top,
-                                                 band['bottom'] - top, first, tall, folder, f'{page}_{number}_{size}', files)
+                    if size <= -ENH_LYRICNET:
+                        if ln_w is None:
+                            seen[size] = []
+                            return seen[size]
+                        src_ln = nomusic if nomusic is not None else (bare if bare is not None else part)
+                        seen[size] = _lyricnet.read_line(src_ln, float(first), known=known, weights=ln_w)
                         return seen[size]
-                    if -ENH_CHUNK < size <= -ENH_SPLIT:
+                    if -ENH_LYRICNET < size <= -ENH_DESKEW:
+                        tall = -size - ENH_DESKEW
+                        src_d = _deskew_crop(nomusic if nomusic is not None else (bare if bare is not None else part))
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
+                        crop = _resize_scaled(src_d, scale)
+                    elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
+                        tall = -size - ENH_NOMUSIC
+                        if nomusic is None:
+                            seen[size] = []
+                            return seen[size]
+                        scale = tall / max(1.0, band['bottom'] - band['top'])
+                        scale_x = scale
+                        crop = _resize_scaled(nomusic, scale)
+                    elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
+                        tall = -size - ENH_CHUNK
+                        seen[size] = _chunk_band(nomusic if nomusic is not None else (part if bare is None else bare),
+                                                 band['top'] - top, band['bottom'] - top, first, tall, folder,
+                                                 f'{page}_{number}_{size}', files)
+                        return seen[size]
+                    elif -ENH_CHUNK < size <= -ENH_SPLIT:
                         tall = -size - ENH_SPLIT
                         split = _split_upper_crop(part if bare is None else bare, band['top'] - top,
                                                   band['bottom'] - top, space)
@@ -4119,13 +4366,17 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 return seen[size]
 
             split_more = (-(ENH_SPLIT + HIGH),) if (band['bottom'] - band['top'] >= 1.80 * space and not band.get('few')) else ()
+            nomusic_more = (-(ENH_NOMUSIC + HIGH),) if nomusic is not None else ()
+            ln_more = (-(ENH_LYRICNET + HIGH),) if ln_w is not None else ()
             readers.append((read, (() if bare is None else tuple(-size for size in (HIGH,) + tuple(AGAIN or ())))
                             + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH), -(ENH_STRETCH + 56))
                             + (tuple(SECOND * (file + 1) + size for file in range(len(others))
                                      for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
                             + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))
                             + split_more
-                            + (-(ENH_CHUNK + HIGH),)))
+                            + nomusic_more
+                            + (-(ENH_CHUNK + HIGH), -(ENH_DESKEW + HIGH))
+                            + ln_more))
         staves = layers.get('staves') or []
         if staves:
             bar_cache: dict[tuple[int, int], list[float]] = {}
@@ -4154,7 +4405,15 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     extra['bar_xs'] = bxs
                 marked.append(dict(band, **extra))
             bands = marked
-        mend = bool(known) and _fits([(read(HIGH), band) for (read, _), band in zip(readers, bands)], grey, known)
+        tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
+        mend = bool(known) and _fits(tess_first, grey, known)
+        if not mend and known and ln_w is not None:
+            # Only let LyricNet unlock English mending when Tesseract genuinely struggled on handwriting
+            # (never flip clean printed non-English / Byzantine solfege pages like orthros-apichima).
+            tess_sures = [s for words, _ in tess_first for _, _, _, s in words]
+            tess_mean = (sum(tess_sures) / len(tess_sures)) if tess_sures else 0.0
+            if tess_mean < 68.0 or len(tess_sures) < max(3, len(bands) * 2):
+                mend = _fits([(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)], grey, known)
         under: dict[int, list[tuple[list[dict], float]]] = {}
         under_meta: dict[int, list[tuple[int, dict, object, tuple, object]]] = {}
         under_bands: dict[int, dict] = {}

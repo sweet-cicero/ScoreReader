@@ -2735,6 +2735,61 @@ def test_h4_handwritten_meters_and_rests() -> None:
             os.environ['SCOREREADER_HEADNET'] = old_hn
 
 
+def test_h5_handwritten_lyrics_and_lyricnet() -> None:
+    """Milestone H5: handwritten lyric preprocessing (+->t, music masking, deskew) and pure-NumPy LyricNet."""
+    from scorereader import lyricnet, ocr
+
+    # 1. PLUS_T normalizes handwritten cross-bar '+ -> t' without clobbering valid words.
+    known = {'the': 500, 'to': 500, 'theotokos': 100, 'holy': 200}
+    syls = ocr._syllables([('+he', 10.0, 40.0, 75.0), ('+o', 50.0, 70.0, 75.0), ('+the', 80.0, 110.0, 75.0)],
+                          known=known)
+    texts = [s['text'] for s in syls]
+    assert texts == ['the', 'to', 'the'], f'expected PLUS_T normalization [the, to, the], got {texts}'
+
+    # 2. _mask_music erases a colliding notehead outside the lyric letter core and returns a valid crop.
+    sp = 20.0
+    crop = np.full((60, 180), 255, dtype=np.uint8)
+    # Draw letter ink inside the band core (y=20..42) and a colliding notehead above (y=2..14, x=60..80)
+    crop[22:40, 30:140] = 20
+    crop[2:14, 60:80] = 0
+    band = {'top': 118.0, 'bottom': 142.0, 'x0': 10.0, 'x1': 190.0}
+    heads = [{'x0': 70.0, 'x1': 90.0, 'y0': 102.0, 'y1': 114.0, 'cx': 80.0, 'cy': 108.0, 'stems': []}]
+    masked = ocr._mask_music(crop, band, top=100, first=10, heads=heads, bars={}, space=sp)
+    assert masked is not None and masked.shape == crop.shape
+    assert int((masked[2:14, 60:80] < 128).sum()) < int((crop[2:14, 60:80] < 128).sum()), 'expected notehead ink masked'
+    assert int((masked[25:37, 35:135] < 128).sum()) > 100, 'lyric core ink must be preserved'
+
+    # 3. _deskew_crop preserves shape and handles empty/valid crops cleanly.
+    desk = ocr._deskew_crop(crop)
+    assert desk.shape == crop.shape and desk.dtype == np.uint8
+
+    # 4. LyricNet respects SCOREREADER_HEADNET=off and SCOREREADER_LYRICNET=off cleanly; runs pure-NumPy when enabled.
+    old_hn = os.environ.get('SCOREREADER_HEADNET')
+    old_ln = os.environ.get('SCOREREADER_LYRICNET')
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        assert lyricnet.load_weights() is None, 'HEADNET=off must disable LyricNet'
+        assert lyricnet.read_line(crop, 0.0) == []
+        os.environ.pop('SCOREREADER_HEADNET', None)
+        os.environ['SCOREREADER_LYRICNET'] = 'off'
+        assert lyricnet.load_weights() is None, 'LYRICNET=off must disable LyricNet'
+        os.environ.pop('SCOREREADER_LYRICNET', None)
+        if lyricnet.WEIGHTS_PATH.exists():
+            w = lyricnet.load_weights()
+            assert w is not None and 'gru0_f_wih' in w and 'head_w' in w
+            logits = lyricnet.forward_logits(np.full((32, 64), 255, dtype=np.uint8), w)
+            assert logits.shape == (16, lyricnet.NUM_CLASSES) and np.isfinite(logits).all()
+    finally:
+        if old_hn is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = old_hn
+        if old_ln is None:
+            os.environ.pop('SCOREREADER_LYRICNET', None)
+        else:
+            os.environ['SCOREREADER_LYRICNET'] = old_ln
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2782,6 +2837,7 @@ TESTS = [
     test_h2_handwritten_recovery_and_models,
     test_h3_handwritten_rhythms_dots_pitch_and_accidentals,
     test_h4_handwritten_meters_and_rests,
+    test_h5_handwritten_lyrics_and_lyricnet,
 ]
 
 

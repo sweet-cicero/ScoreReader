@@ -3967,6 +3967,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         names[width] = 'Ison'
     # The notes are read: the step of the words gets the rows that stand staggered too.
     words = layers['words'] = word_rows(layers)
+    layers['ocr_heads'] = heads
+    layers['ocr_bars'] = bars
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': key, 'clefs': clefs, 'layers': layers,
             'meter': effective_meter, 'opening_meter': opening_meter,
