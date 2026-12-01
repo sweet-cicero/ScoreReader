@@ -2500,6 +2500,53 @@ def test_r6_5f3_divisi_columns_m1_m2_and_stem_grid() -> None:
         f'M2 polyphonic dotted-unison balance failed: v1={v1_lens} v2={v2_lens}')
 
 
+def test_r6_5f4_wave5_voice_routing_and_audit_tiebreak() -> None:
+    """Verify R6.5F Wave 5 fixes: M3 inverted chord voice repair, M4/M4B unison-tie whole-note splitting,
+    and eval_printed identical-token DP alignment tie-breaking."""
+    from scorereader import music
+    from bench import eval_printed as ep
+
+    sp = 24.0
+    staff = {'x0': 50.0, 'x1': 950.0, 'rows': [100.0 + k * sp for k in range(5)], 'system': 0, 'number': 0}
+
+    # 1. M3 Case B: pure 2-note vertically stacked chord with inverted stem directions gets un-inverted.
+    # Need both voices present on staff so len(staff_voices) == 2.
+    h_pre_u = {'x0': 188, 'x1': 212, 'cx': 200.0, 'cy': 100.0, 'place': 4.0, 'hollow': False, 'dot': False,
+               'stems': [{'direction': 'up', 'x': 214, 'end': 30, 'length': 70.0}], 'tails': {'up': 0}}
+    h_pre_d = {'x0': 188, 'x1': 212, 'cx': 200.0, 'cy': 148.0, 'place': 0.0, 'hollow': False, 'dot': False,
+               'stems': [{'direction': 'down', 'x': 186, 'end': 220, 'length': 72.0}], 'tails': {'down': 0}}
+    h_inv_hi = {'x0': 388, 'x1': 412, 'cx': 400.0, 'cy': 112.0, 'place': 3.0, 'hollow': False, 'dot': False,
+                'stems': [{'direction': 'down', 'x': 386, 'end': 190, 'length': 78.0}], 'tails': {'down': 0}}
+    h_inv_lo = {'x0': 390, 'x1': 414, 'cx': 402.0, 'cy': 148.0, 'place': 0.0, 'hollow': False, 'dot': False,
+                'stems': [{'direction': 'up', 'x': 414, 'end': 70, 'length': 78.0}], 'tails': {'up': 0}}
+    cols_m3 = music.staff_columns(staff, [h_pre_u, h_pre_d, h_inv_hi, h_inv_lo], [], sp)
+    c2 = {ev['place']: ev['voice'] for ev in cols_m3[0][1]}
+    assert c2 == {3: 1, 0: 2}, f'M3 Case B failed to un-invert vertically stacked chord voices: {c2}'
+
+    # 2. M4 unison-tie voice set tracking: 4-note stemless whole chord (D4, A3, A3, F3) with unison A3 both tied
+    #    followed by (D4, A3, F3, D3) keeps A3 in voice 1 so voice 1 continues the 4-bar tie.
+    def _wh(cx: float, pl: float, ts: bool = False, te: bool = False) -> dict:
+        return {'x0': int(cx - 12), 'x1': int(cx + 12), 'cx': cx, 'cy': 148.0 - 12.0 * pl,
+                'place': pl, 'hollow': True, 'dot': False, 'stems': [], 'tails': {},
+                'tie_start': ts, 'tie_stop': te}
+    bar1_wh = [_wh(400.0, 7.0, ts=True), _wh(400.0, 3.94, ts=True), _wh(420.0, 3.96, ts=True), _wh(400.0, 2.0, ts=True)]
+    bar2_wh = [_wh(600.0, 7.0, ts=True, te=True), _wh(600.0, 3.94, ts=True, te=True),
+               _wh(600.0, 2.0, ts=True, te=True), _wh(600.0, 0.0, ts=True, te=False)]
+    cols_m4 = music.staff_columns(staff, [h_pre_u, h_pre_d] + bar1_wh + bar2_wh, [300.0, 500.0], sp)
+    b2_voices = {(ev['place'], ev['voice']) for ev in cols_m4[2][0]}
+    assert (7, 1) in b2_voices and (4, 1) in b2_voices and (2, 2) in b2_voices and (0, 2) in b2_voices, (
+        f'M4 unison-tie voice tracking failed: {b2_voices}')
+
+    # 3. eval_printed._filter_masked_pairs identical-token DP alignment tie-breaker:
+    #    undamaged beat 119 (B3/1) must keep its match instead of masked beat 120 (B3/1).
+    exp = [(Fraction(119), Fraction(1), 59), (Fraction(120), Fraction(1), 59), (Fraction(121), Fraction(3), 59)]
+    rd = [(Fraction(119), Fraction(1), 59, '1'), (Fraction(120), Fraction(3), 59, '1')]
+    pairs = [(0, None), (1, 0), (2, 1)]
+    ek, rk, pk, excl_e, excl_r = ep._filter_masked_pairs(exp, rd, pairs, [(Fraction(120), Fraction(120))])
+    assert pk == [(0, 0), (1, 1)] and excl_e == 1 and excl_r == 0, (
+        f'_filter_masked_pairs tie-breaker failed: pk={pk} excl=({excl_e},{excl_r})')
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2542,6 +2589,7 @@ TESTS = [
     test_r6_5f1_notes_music_ties_and_symbols,
     test_r6_5f2_chords_curved_staves_and_dots,
     test_r6_5f3_divisi_columns_m1_m2_and_stem_grid,
+    test_r6_5f4_wave5_voice_routing_and_audit_tiebreak,
 ]
 
 

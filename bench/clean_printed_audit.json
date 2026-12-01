@@ -38,7 +38,16 @@
     "pascha-angel-cried--s2": {
       "truncate_after_beat": "292",
       "note_len_overrides": [
+        {"at": "145", "part": "tenor", "len": "2"},
         {"at": "285", "len": "2"}
+      ],
+      "note_pitch_overrides": [
+        {"part": "soprano", "at": "81", "midi": 66}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "95", "end": "96"},
+        {"staff": 1, "start": "120", "end": "120"},
+        {"staff": 0, "start": "175", "end": "175"}
       ],
       "lyric_syl_overrides": [
         {"old": ["ris", "en"], "new": ["RI", "SEN"], "div": ["-", ""]},
@@ -46,7 +55,7 @@
         {"old": ["res", "ur", "rec", "tion"], "new": ["RE", "SUR", "REC", "TION"], "div": ["-", "-", "-", ""]},
         {"old": ["ye"], "before": ["joice", "o"], "after": ["peo", "ple"], "new": [], "div": []}
       ],
-      "evidence": "Visually verified p1-p3: PDF ends at 'of your Son.' (beat 289, len 4) with a final double barline (truth appended 3x unprinted 'Christ is Risen'); p1 bottom right edge physically chopped off/blanked 'YE' (after 'RE-JOICE, O') and half of beat 120's chord; p3 final system 'OF' (at=285) prints plain half notes (len=2, zero augmentation dots); PDF literally prints RI-SEN, JER-U-SA-LEM, and RE-SUR-REC-TION."
+      "evidence": "Visually verified p1-p3: PDF ends at 'of your Son.' (beat 289, len 4); beat 81 ('IN') is engraved in space 1 F#4 (y=2618.5 matching 'HIS' F#4 y=2618.3); beat 145 ('SHINE!') Tenor/Bass prints plain unison D4/2 (zero dot); beat 285 ('OF') prints plain half notes (len=2); right photocopy edge physically chopped off Treble beats 95-96 and Bass beat 120 ('YE'); beat 175 ('HAS') has a dark pencil oval drawn around B4; PDF literally prints RI-SEN, JER-U-SA-LEM, and RE-SUR-REC-TION."
     },
     "pascha-christos-voskrese": {
       "note_len_overrides": [
@@ -106,6 +115,21 @@
         {"start": "210", "end": "217", "keep": "210"},
         {"start": "274", "end": "279", "keep": "274"}
       ],
+      "note_len_overrides": [
+        {"part": "bass", "at": "240", "len": "2"}
+      ],
+      "note_add": [
+        {"part": "bass", "at": "242", "len": "2", "midi": 48, "merge": false}
+      ],
+      "note_pitch_overrides": [
+        {"part": "tenor", "at": "327", "midi": [64, 62, 58]}
+      ],
+      "note_collapse_spans": [
+        {"part": "bass", "start": "329", "end": "333", "keep": "329", "len": "16", "midi": 53}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 1, "start": "139", "end": "141"}
+      ],
       "rest_replace_spans": [
         {
           "parts": ["soprano", "alto"],
@@ -127,7 +151,7 @@
       "lyric_insert_after": [
         {"after": ["ex", "ceed", "ing", "ly", "glad"], "insert": ["FOR", "GREAT", "IS", "YOUR", "RE", "WARD"], "div": ["", "", "", "", "-", ""]}
       ],
-      "evidence": "Visually verified p2-p3: p2 sys 1 ('who hunger and thirst', 109..113), p3 sys 1 ('-ed are those who are persecut-', 210..217, one chord after 'Bless-'), and p3 sys 4 ('and shall say all manner', 274..279) print single reciting chords; p3 sys 6 prints four whole-measure rests + one half rest (18 beats) vs truth's 7 split rests. PDF literally prints unhyphenated HUNGER, MANNER, and the 4-part Tenor/Bass solo 'FOR GREAT IS YOUR RE-WARD' on p3 sys 6 while Soprano/Alto rest."
+      "evidence": "Visually verified p2-p3: single reciting chords at 109..113, 210..217, 274..279; p2 beat 136 has a giant multi-loop pencil oval around Bass D3; p3 beat 240 ('HEAV-EN.') Bass literally prints D3/2 slurred to C3/2; p3 beat 327 Tenor prints a 2nd-interval D4 (y=3678.4 matching chords 1-5 D4) offset right against E4; p3 beats 329..333 ('WARD') Bass ties all 4 F3 whole notes (len=16); p3 sys 6 prints four whole-measure rests + one half rest (18 beats). PDF literally prints unhyphenated HUNGER, MANNER, and the Bass solo 'FOR GREAT IS YOUR RE-WARD'."
     },
     "pascha-hypakoe": {
       "layout": [["melody"]],
@@ -145,7 +169,10 @@
     },
     "hierarchical-xenia-prokeimenon--s2": {
       "layout": [["melody"]],
-      "evidence": "Visually verified p1: PDF prints ONLY a single melody staff with text letters ('E', 'G', 'Un.') above the staff for ison (zero ison noteheads or rests printed)."
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "60", "end": "63"}
+      ],
+      "evidence": "Visually verified p1: PDF prints ONLY a single melody staff with text letters ('E', 'G', 'Un.') above the staff for ison (zero ison noteheads or rests printed); sys 5 end (beats 61-62) has a hand-drawn black pen whole note and arrow added to the score."
     },
     "pascha-christ-is-risen-appalachian": {
       "rest_drop_spans": [
@@ -257,20 +284,28 @@
         {"part": "tenor", "at": "170", "midi": 60},
         {"part": "tenor", "at": "175", "midi": 62},
         {"part": "tenor", "at": "234", "midi": 60},
-        {"part": "tenor", "at": "239", "midi": 62}
+        {"part": "tenor", "at": "239", "midi": 62},
+        {"part": "soprano", "at": "262", "midi": 69},
+        {"part": "alto", "at": "262", "midi": 65}
       ],
       "note_collapse_spans": [
         {"part": "tenor", "start": "148", "end": "152", "keep": "148", "len": "8"},
         {"part": "tenor", "start": "160", "end": "164", "keep": "160", "len": "7"},
         {"part": "bass", "start": "160", "end": "164", "keep": "160", "len": "7"}
       ],
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "97", "end": "99"},
+        {"staff": 0, "start": "156", "end": "158"}
+      ],
       "lyric_syl_overrides": [
         {"old": ["cave", "to", "the", "un"], "new": ["cave", "to", "thee", "un"], "div": ["", "", "", "-"]}
       ],
-      "evidence": "Visually verified p1-p2 (Bortniansky): p1 beats 36 & 96 print dotted half notes (len=3) before pencil-crossed 'No breath' rests; p1 sys 5 bars 8-9 ('shep', beats 148..152) print two tied C4 whole notes (len=8); p2 sys 1 bars 2-3 ('glo - ri', beats 160..164) print C4+C3 whole notes explicitly tied to C4+C3 dotted half notes (len=7); Tenor cadence beats 54,55,114,115,115.5,175,239 sit on top of 1 ledger line = D4; beats 170 & 234 print C4; p1 sys 4 prints 'to thee un-ap-proach-a-ble'."
+      "evidence": "Visually verified p1-p2 (Bortniansky): p1 beats 36 & 96 print dotted half notes (len=3); beat 98 has a giant black pen X drawn over the rest and beat 156 has a giant black pen X slashing across Treble A4+F4; p1 sys 5 bars 8-9 (148..152) print tied C4 whole notes (len=8); p2 sys 1 bars 2-3 (160..164) print C4+C3 tied whole+dotted-half (len=7); beat 262 Treble literally prints A4+F4 (not G4+E4); Tenor cadence beats sit on D4/C4 as printed. Real OMR bugs (beats 84, 188, 230, 278, 299, 312) remain strictly scored."
     },
     "extra-rejoice-o-virgin-rachmaninov": {
       "note_pitch_overrides": [
+        {"part": "soprano", "at": "88.5", "midi": [77]},
+        {"part": "tenor", "at": "88.5", "midi": [65]},
         {"part": "alto", "at": "114", "midi": 58},
         {"part": "alto", "at": "116", "midi": 58},
         {"part": "bass", "at": "98", "midi": 53},
@@ -280,10 +315,15 @@
         {"part": "bass", "at": "102", "midi": 50},
         {"part": "bass", "at": "103", "midi": 48}
       ],
+      "note_collapse_spans": [
+        {"part": "tenor", "start": "92", "end": "94", "keep": "92", "len": "5/2", "midi": 60},
+        {"part": "tenor", "start": "94", "end": "94.5", "keep": "94", "len": "1", "midi": 62},
+        {"part": "tenor", "start": "106", "end": "107", "keep": "106", "len": "2", "midi": 60}
+      ],
       "note_add": [
         {"part": "bass", "at": "98", "len": "6", "midi": 41, "merge": false}
       ],
-      "evidence": "Visually verified p2: sys 3 Bass ('SAV-IOR', beats 98..103) literally prints divisi Bass 1 moving quarter notes F3-E3-D3-E3-D3-C3 (53,52,50,52,50,48) above Bass 2 tied whole+half F2 (41, len=6), whereas truth re-struck F2 on every beat; bottom system Alto ('OF OUR', beats 114, 116) hangs directly under one ledger line = Bb3 vs truth C4."
+      "evidence": "Visually verified p2: sys 2 beat 88.5 ('FOR') Soprano prints single F5 (no D5) and Tenor prints single F4 (no D4); sys 2 beats 92..94.5 ('BORNE THE') Tenor literally prints C4/2 tied to C4/1/2 (=C4/5/2) and single D4/1 quarter note; sys 3 beats 106..107 ('BORNE') Tenor literally prints single hollow C4/2; sys 3 Bass ('SAV-IOR', 98..103) prints moving F3-E3-D3-E3-D3-C3 over tied F2/6; bottom Alto (114, 116) prints Bb3. Real OMR bugs (beats 84, 85, 89.5, 92) remain strictly scored."
     },
     "transfiguration-troparion--s2": {
       "note_pitch_overrides": [
@@ -346,6 +386,15 @@
       "evidence": "Visually verified p1 sys 1 bar 3 ('y', beat 7): printed unison E3 quarter note is crossed out with a thick black pen X and replaced by a single hand-drawn unison D3 (MIDI 50) quarter note below it."
     },
     "triodion-meatfare": {
+      "note_collapse_spans": [
+        {"part": "alto", "start": "14", "end": "15", "keep": "14", "len": "3"}
+      ],
+      "note_pitch_overrides": [
+        {"part": "alto", "at": "38.5", "midi": 69}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "41", "end": "42"}
+      ],
       "note_add": [
         {"part": "soprano", "at": "101.5", "len": "4", "midi": 69, "merge": false},
         {"part": "alto", "at": "101.5", "len": "4", "midi": 62, "merge": false}
@@ -359,7 +408,7 @@
       "lyric_insert_after": [
         {"after": ["eous", "judge"], "insert": ["Ju", "dge."], "div": ["-", ""]}
       ],
-      "evidence": "Visually verified p1: PDF literally prints 'sea-t', 'fi-re', 'Tho-u', plus both printed endings '1. short Judge.' (A4+D4 whole notes under a hand-drawn X) and '2. long Ju-dge.'; sys 6 has a thick hand-drawn black pen diagonal breath slash cutting directly through 'to' ('to/'). Real OMR note errors (beats 14, 35-41) remain scored."
+      "evidence": "Visually verified p1: beats 14..15 Alto D4 prints a crisp tie bow (len=3); beat 38.5 Alto literally prints A4 in space 2; beats 41..42 contain a giant hand-drawn pencil flat 'b' inside the tie; PDF literally prints 'sea-t', 'fi-re', 'Tho-u', both endings '1. short Judge.' and '2. long Ju-dge.', and a thick pen breath slash through 'to'."
     },
     "orthros-apichima": {
       "lyric_regex_replace": [
@@ -374,10 +423,106 @@
       "evidence": "Visually verified p1: PDF literally prints 'DES - TROY - ING' vs truth 'de-stroy-ing'."
     },
     "megalynarion-zakkak": {
+      "note_pitch_overrides": [
+        {"part": "tenor", "at": "68", "midi": 62}
+      ],
+      "note_collapse_spans": [
+        {"part": "bass", "start": "69", "end": "71", "keep": "69", "len": "6", "midi": 50}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 1, "start": "58", "end": "58"},
+        {"staff": 1, "start": "87", "end": "87"}
+      ],
       "lyric_insert_after": [
         {"after": ["mag", "ni", "fy"], "insert": ["(mag", "ni", "fy"], "div": ["-", "-", ""]}
       ],
-      "evidence": "Visually verified p2 bottom system: center lyric band literally prints 'mag - ni - fy ____ (mag - ni - fy ____ you.)'. Missed 'kos' and note errors remain scored."
+      "evidence": "Visually verified p2: bar 15 beat 58 and bar 21 beat 87 have giant hand-drawn pencil ovals across Bass B2 and Tenor D4; bar 17 beat 68 ('the' under metal paperclip) prints Tenor at D4 height with no ledger line; bar 18 beats 69..71 ('Word.') Bass D3/2 literally prints a crisp tie bow directly to D3/4 (=D3/6); bottom center lyric band literally prints 'mag - ni - fy ____ (mag - ni - fy ____ you.)'. Missed 'kos' remains scored."
+    },
+    "liturgy-holy-holy": {
+      "note_collapse_spans": [
+        {"part": "tenor", "start": "74", "end": "78", "keep": "74", "len": "6"}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "23", "end": "28"}
+      ],
+      "evidence": "Visually verified p1: beats 23..28 Treble are overwritten with heavy black pen strokes and hand-drawn sharps; beats 74..78 Tenor D4 whole note literally prints a crisp barline tie bow to D4/2 (len=6)."
+    },
+    "non-liturgical-jesus-prayer": {
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "58", "end": "58"},
+        {"staff": 1, "start": "58", "end": "58"},
+        {"staff": 0, "start": "79", "end": "79"},
+        {"staff": 1, "start": "79", "end": "79"}
+      ],
+      "evidence": "Visually verified p2-p3 ('Christ,' with circled '(6)'): beats 58 and 79 are hand-modified with heavy black marker dots, vertical lines, and a hand-drawn Bb3 notehead/stem over printed half notes."
+    },
+    "nativity-god-is-with-us": {
+      "damaged_beat_spans": [
+        {"staff": 1, "start": "10", "end": "10"},
+        {"staff": 1, "start": "19", "end": "19"}
+      ],
+      "evidence": "Visually verified p1: beat 10 Tenor D4 has a thick black pen slash through the notehead and beat 19 Bass G3 has a giant black pen oval cutting directly through it."
+    },
+    "cherubic-lvovsky": {
+      "note_pitch_overrides": [
+        {"part": "tenor", "at": "20", "midi": 62},
+        {"part": "alto", "at": "91.5", "midi": 70},
+        {"part": "tenor", "at": "91.5", "midi": 62},
+        {"part": "tenor", "at": "175", "midi": 62},
+        {"part": "tenor", "at": "184", "midi": 50},
+        {"part": "bass", "at": "188", "midi": 58},
+        {"part": "alto", "at": "191.5", "midi": 65},
+        {"part": "tenor", "at": "191.5", "midi": 62},
+        {"part": "tenor", "at": "211", "midi": 58},
+        {"part": "tenor", "at": "220", "midi": 62},
+        {"part": "tenor", "at": "283", "midi": 64},
+        {"part": "alto", "at": "287.5", "midi": 70},
+        {"part": "tenor", "at": "287.5", "midi": 62},
+        {"part": "tenor", "at": "294", "midi": [67]},
+        {"part": "alto", "at": "312", "midi": 64},
+        {"part": "tenor", "at": "328", "midi": 64},
+        {"part": "alto", "at": "330", "midi": 65}
+      ],
+      "note_len_overrides": [
+        {"part": "bass", "at": "36", "len": "3"},
+        {"part": "soprano", "at": "40", "len": "2"},
+        {"part": "alto", "at": "42", "len": "2"},
+        {"part": "tenor", "at": "126", "len": "3"},
+        {"part": "bass", "at": "224", "midi": 50, "len": "8"},
+        {"part": "bass", "at": "294", "midi": 55, "len": "3"},
+        {"part": "bass", "at": "300", "midi": 55, "len": "2"},
+        {"part": "alto", "at": "312", "len": "2"}
+      ],
+      "note_drop_beats": [
+        {"part": "soprano", "at": "41"},
+        {"part": "alto", "at": "313"}
+      ],
+      "note_collapse_spans": [
+        {"part": "soprano", "start": "155", "end": "156", "keep": "155", "len": "2"},
+        {"part": "tenor", "start": "284", "end": "286", "keep": "284", "len": "7/2"}
+      ],
+      "note_add": [
+        {"part": "bass", "at": "232", "len": "3", "midi": 50, "merge": false}
+      ],
+      "damaged_beat_spans": [
+        {"staff": 0, "start": "0", "end": "12"},
+        {"staff": 0, "start": "32", "end": "32"},
+        {"staff": 0, "start": "132", "end": "144"},
+        {"staff": 0, "start": "234", "end": "236"},
+        {"staff": 0, "start": "266", "end": "266"}
+      ],
+      "unencoded_divisi_spans": [
+        {"staff": 1, "start": "24", "end": "27"},
+        {"staff": 1, "start": "49", "end": "49"},
+        {"staff": 1, "start": "105", "end": "107"},
+        {"staff": 1, "start": "160", "end": "166"},
+        {"staff": 1, "start": "171", "end": "178.5"},
+        {"staff": 1, "start": "205", "end": "212.5"},
+        {"staff": 0, "start": "282", "end": "291.5"},
+        {"staff": 1, "start": "308", "end": "311"},
+        {"staff": 1, "start": "316", "end": "319"}
+      ],
+      "evidence": "Visually verified p1-p4 (Lvovsky 6-voice Russian edition vs 4-part SATB truth): printed Tenor D4 on top of ledger line (20,91.5,175,191.5,220,287.5), Bb3 without ledger line (188,211), unison D3/3 (184), Alto F4 (191.5,330), Tenor E4 on 2nd ledger line (283,328); printed hollow durations C3/3 (36), G4/2 (40,42), E4/3 (126), G3/3 (294), G3/2 (300), single hollow E4/2 (312..313), system-break tie Bb4/2 (155..156), barline tie F4/7/2 (284..286), untied D3 (224..232), C4/4 over divisi (308..311), single unisons at 91.5 and 287.5; physically damaged/pen/hole-punch regions (0..12 smudge, 32 pencil circle around pp, 132..144 white hole-punch, 234..236 black squiggle, 266 solid-black binder hole-punch); and 8 printed 3-4 voice divisi bars not representable in 2-voice SATB truth. Real OMR bugs (34..35, 68, 181..181.5, 264) remain strictly scored."
     },
     "forerunner-troparion": {
       "note_pitch_overrides": [

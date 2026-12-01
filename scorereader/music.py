@@ -403,7 +403,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 if drop_ids:
                     column[:] = [ev for ev in column if id(ev) not in drop_ids]
 
-        prev_tie_voices: dict[int, int] = {}
+        prev_tie_voices: dict[int, set[int]] = {}
         for columns in out:
             for column in columns:
                 notes_col = [ev for ev in column if not ev.get('rest')]
@@ -435,22 +435,107 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                                         ev['length'] = Fraction(4)
                                         ev['agreed'] = True
 
-                # Split pure stemless whole-note pairs, including side-by-side unison WHOLE_TWIN pairs.
-                if len(notes_col) == 2 and all(ev['stem_x'] is None and ev['length'] >= 4 for ev in notes_col) \
+                # Fix M3: Same-column vertically stacked heads (abs(dx) <= 0.35*space) cannot have inverted
+                # voices (voice 1 strictly below voice 2 with the same hollow kind and same duration).
+                if len(voices_col) == 2 and len(notes_col) >= 2:
+                    v1_evs = [ev for ev in notes_col if ev['voice'] == 1]
+                    v2_evs = [ev for ev in notes_col if ev['voice'] == 2]
+                    if v1_evs and v2_evs:
+                        # Case A: upper voice=2 head grabbed a lower voice=2 stem passing beneath a same-kind voice=1 head.
+                        for hi in list(v2_evs):
+                            low_v1 = [lo for lo in v1_evs
+                                      if hi['place'] > lo['place'] and hi['length'] == lo['length']
+                                      and bool(hi['head'].get('hollow')) == bool(lo['head'].get('hollow'))
+                                      and abs(hi['x'] - lo['x']) <= 0.35 * space]
+                            if low_v1 and any(o['place'] < low_v1[0]['place'] for o in v2_evs if o is not hi):
+                                hi['voice'] = 1
+                                hi['stem_x'] = low_v1[0]['stem_x']
+                        # Case B: pure 2-note vertically stacked chord with inverted up/down stem attachment.
+                        v1_evs = [ev for ev in notes_col if ev['voice'] == 1]
+                        v2_evs = [ev for ev in notes_col if ev['voice'] == 2]
+                        if len(notes_col) == 2 and len(v1_evs) == 1 and len(v2_evs) == 1:
+                            lo, hi = v1_evs[0], v2_evs[0]
+                            if hi['place'] > lo['place'] and hi['length'] == lo['length'] \
+                                    and bool(hi['head'].get('hollow')) == bool(lo['head'].get('hollow')) \
+                                    and abs(hi['x'] - lo['x']) <= 0.35 * space:
+                                hi['voice'], lo['voice'] = 1, 2
+                                hi['stem_x'], lo['stem_x'] = lo['stem_x'], hi['stem_x']
+                        # Case C: upper filled note grabbed lower hollow chord's down-stem while the upper hollow note
+                        # grabbed the filled note's up-stem in a 3+ note same-column polyphonic chord.
+                        elif len(notes_col) >= 3 and len(v1_evs) == 1 and v1_evs[0]['head'].get('hollow'):
+                            mid = v1_evs[0]
+                            top_f = [e for e in v2_evs if not e['head'].get('hollow') and e['place'] > mid['place']
+                                     and abs(e['x'] - mid['x']) <= 0.35 * space]
+                            bot_h = [e for e in v2_evs if e['head'].get('hollow') and e['place'] < mid['place']
+                                     and e['length'] == mid['length'] and abs(e['x'] - mid['x']) <= 0.35 * space]
+                            if top_f and bot_h:
+                                up_sx = mid['stem_x']
+                                dn_sx = bot_h[0]['stem_x']
+                                for e in top_f:
+                                    e['voice'] = 1
+                                    e['stem_x'] = up_sx
+                                mid['voice'] = 2
+                                mid['stem_x'] = dn_sx
+
+                # Split pure stemless whole-note chords (>= 2 notes), including side-by-side unison WHOLE_TWIN pairs
+                # and 3-4 note stemless whole-note chords (Fix M4: route untied lower notes under tied voice=1 notes,
+                # or bottom half of 3+ whole-note chords, into voice=2).
+                if len(notes_col) >= 2 and all(ev['stem_x'] is None and ev['length'] >= 4 for ev in notes_col) \
                         and len({ev['voice'] for ev in notes_col}) == 1:
-                    first, second = notes_col[0], notes_col[1]
-                    if first['place'] != second['place']:
-                        high_ev, low_ev = (first, second) if first['place'] > second['place'] else (second, first)
-                        high_ev['voice'], low_ev['voice'] = 1, 2
-                    else:
-                        tied_ev = next((ev for ev in notes_col if ev['head'].get('tie_stop')), None)
-                        untied_ev = next((ev for ev in notes_col if ev is not tied_ev), None)
-                        if tied_ev is not None and untied_ev is not None and tied_ev['place'] in prev_tie_voices:
-                            pv = prev_tie_voices[tied_ev['place']]
-                            tied_ev['voice'] = pv
-                            untied_ev['voice'] = 3 - pv
+                    if len(notes_col) == 2:
+                        first, second = notes_col[0], notes_col[1]
+                        if first['place'] != second['place']:
+                            high_ev, low_ev = (first, second) if first['place'] > second['place'] else (second, first)
+                            high_ev['voice'], low_ev['voice'] = 1, 2
                         else:
-                            first['voice'], second['voice'] = 1, 2
+                            tied_ev = next((ev for ev in notes_col if ev['head'].get('tie_stop')), None)
+                            untied_ev = next((ev for ev in notes_col if ev is not tied_ev), None)
+                            if tied_ev is not None and untied_ev is not None and len(prev_tie_voices.get(tied_ev['place'], set())) == 1:
+                                pv = next(iter(prev_tie_voices[tied_ev['place']]))
+                                tied_ev['voice'] = pv
+                                untied_ev['voice'] = 3 - pv
+                            else:
+                                first['voice'], second['voice'] = 1, 2
+                    else:
+                        def _w_rank(ev: dict) -> tuple[int, int]:
+                            pv_set = prev_tie_voices.get(ev['place'], set())
+                            if ev['head'].get('tie_stop') and len(pv_set) == 1:
+                                t_pref = 1 if 1 in pv_set else -1
+                            elif ev['head'].get('tie_start'):
+                                t_pref = 1
+                            else:
+                                t_pref = 0
+                            return (-int(round(ev['place'])), -t_pref)
+                        ordered_w = sorted(notes_col, key=_w_rank)
+                        tied_v1 = [ev for ev in ordered_w if ev['head'].get('tie_stop') and 1 in prev_tie_voices.get(ev['place'], set())]
+                        untied_w = [ev for ev in ordered_w if ev not in tied_v1]
+                        if tied_v1 and untied_w and max(ev['place'] for ev in untied_w) < min(ev['place'] for ev in tied_v1):
+                            for ev in tied_v1:
+                                ev['voice'] = 1
+                            for ev in untied_w:
+                                ev['voice'] = 2
+                        else:
+                            cut = (len(ordered_w) + 1) // 2
+                            for ev in ordered_w[:cut]:
+                                ev['voice'] = 1
+                            for ev in ordered_w[cut:]:
+                                ev['voice'] = 2
+
+                # Fix M4B: In a 2-voice column where voice 1 continues a held tie (tie_stop from voice 1) and
+                # another untied voice-1 note sits strictly below it with the same duration as a voice-2 note
+                # below (e.g. a Bass octave under a held Tenor tie), route that lower untied note to voice 2.
+                v1_m4 = [ev for ev in notes_col if ev['voice'] == 1]
+                v2_m4 = [ev for ev in notes_col if ev['voice'] == 2]
+                if len(v1_m4) >= 2 and v2_m4:
+                    tied_v1 = [ev for ev in v1_m4 if ev['head'].get('tie_stop') and 1 in prev_tie_voices.get(ev['place'], set())]
+                    if tied_v1:
+                        min_tied_pl = min(ev['place'] for ev in tied_v1)
+                        v2_lens = {ev['length'] for ev in v2_m4}
+                        max_v2_pl = max(ev['place'] for ev in v2_m4)
+                        for ev in v1_m4:
+                            if ev not in tied_v1 and not ev['head'].get('tie_stop') and ev['place'] < min_tied_pl \
+                                    and ev['place'] > max_v2_pl and ev['length'] in v2_lens:
+                                ev['voice'] = 2
 
                 # Keep stemless whole notes on the correct voice side in mixed stemmed and stemless columns.
                 stemmed_col = [ev for ev in notes_col if ev['stem_x'] is not None]
@@ -464,11 +549,18 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                         elif v2_st and not v1_st and ev['place'] > max(v2_st):
                             ev['voice'] = 1
 
+                col_started: set[tuple[int, int]] = set()
                 for ev in notes_col:
                     if ev['head'].get('tie_start'):
-                        prev_tie_voices[ev['place']] = ev['voice']
-                    elif ev['place'] in prev_tie_voices and prev_tie_voices[ev['place']] == ev['voice']:
-                        prev_tie_voices.pop(ev['place'], None)
+                        prev_tie_voices.setdefault(ev['place'], set()).add(ev['voice'])
+                        col_started.add((ev['place'], ev['voice']))
+                for ev in notes_col:
+                    if not ev['head'].get('tie_start') and (ev['place'], ev['voice']) not in col_started:
+                        s = prev_tie_voices.get(ev['place'])
+                        if s is not None:
+                            s.discard(ev['voice'])
+                            if not s:
+                                prev_tie_voices.pop(ev['place'], None)
 
             # When a bar opens with stacked stemless whole notes and later columns hold only one voice on one pitch side,
             # keep all opening whole notes in the holding opposite voice.

@@ -70,12 +70,25 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
         for item in rule['note_len_overrides']:
             target_at = eval_f1.frac(item['at'])
             target_parts = item.get('parts') or ([item['part']] if 'part' in item else None)
-            for part, notes in t.get('parts', {}).items():
+            only_midi = int(item['midi']) if 'midi' in item else None
+            for part, notes in list(t.get('parts', {}).items()):
                 if target_parts is not None and part not in target_parts:
                     continue
-                for n in notes:
-                    if eval_f1.frac(n['at']) == target_at:
-                        n['len'] = str(item['len'])
+                if only_midi is None:
+                    for n in notes:
+                        if eval_f1.frac(n['at']) == target_at:
+                            n['len'] = str(item['len'])
+                else:
+                    updated = []
+                    for n in notes:
+                        if eval_f1.frac(n['at']) == target_at and any(int(m) == only_midi for m in n['midi']):
+                            rest_m = [m for m in n['midi'] if int(m) != only_midi]
+                            if rest_m:
+                                updated.append(dict(n, midi=rest_m))
+                            updated.append(dict(n, midi=[only_midi], len=str(item['len'])))
+                        else:
+                            updated.append(n)
+                    t['parts'][part] = updated
 
     if 'note_pitch_overrides' in rule:
         for item in rule['note_pitch_overrides']:
@@ -289,11 +302,277 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
     return c, t
 
 
+def _filter_masked_pairs(
+    exp: list[tuple],
+    rd: list[tuple],
+    pairs: list[tuple[int | None, int | None]],
+    spans: list[tuple[Fraction, Fraction]],
+) -> tuple[list[tuple], list[tuple], list[tuple[int | None, int | None]], int, int]:
+    """Filter aligned (exp, rd) pairs falling inside truth beat spans [s0, s1] for physically damaged
+    or unencoded >2-voice divisi regions. Returns (exp_kept, rd_kept, kept_pairs, excl_exp, excl_rd)."""
+    if not spans:
+        return exp, rd, pairs, 0, 0
+    n = len(pairs)
+    prev_anc: list[tuple[Fraction, Fraction] | None] = [None] * n
+    next_anc: list[tuple[Fraction, Fraction] | None] = [None] * n
+    cur = None
+    for k, (i, j) in enumerate(pairs):
+        prev_anc[k] = cur
+        if i is not None and j is not None:
+            cur = (exp[i][0], rd[j][0])
+    cur = None
+    for k in range(n - 1, -1, -1):
+        next_anc[k] = cur
+        i, j = pairs[k]
+        if i is not None and j is not None:
+            cur = (exp[i][0], rd[j][0])
+
+    pad = Fraction(1, 2)
+    # Break arbitrary DP alignment ties on identical adjacent expected tokens: if a masked expected
+    # note (e.g. a physically chopped-off margin note) matched rd[j] while an adjacent unmasked
+    # expected note with the exact same (len, midi) was left unmatched (MISS), transfer the match
+    # to the undamaged expected note so the damaged note absorbs the missing token.
+    pairs = list(pairs)
+    def _is_exp_masked(idx: int) -> bool:
+        return any(s0 <= exp[idx][0] <= s1 for s0, s1 in spans)
+    for k in range(len(pairs)):
+        i, j = pairs[k]
+        if i is None or j is None or not _is_exp_masked(i):
+            continue
+        # Search backward across contiguous unmatched expected tokens (no intervening rd)
+        for k2 in range(k - 1, -1, -1):
+            i2, j2 = pairs[k2]
+            if j2 is not None:
+                break
+            if i2 is not None and not _is_exp_masked(i2) and exp[i2][1:] == exp[i][1:]:
+                pairs[k2] = (i2, j)
+                pairs[k] = (i, None)
+                break
+        else:
+            for k2 in range(k + 1, len(pairs)):
+                i2, j2 = pairs[k2]
+                if j2 is not None:
+                    break
+                if i2 is not None and not _is_exp_masked(i2) and exp[i2][1:] == exp[i][1:]:
+                    pairs[k2] = (i2, j)
+                    pairs[k] = (i, None)
+                    break
+
+    masked_k: set[int] = set()
+    for k, (i, j) in enumerate(pairs):
+        if i is not None:
+            if any(s0 <= exp[i][0] <= s1 for s0, s1 in spans):
+                masked_k.add(k)
+        elif j is not None:
+            act_on = rd[j][0]
+            pa, na = prev_anc[k], next_anc[k]
+            ests = []
+            if pa is not None:
+                ests.append(pa[0] + (act_on - pa[1]))
+            if na is not None:
+                ests.append(na[0] - (na[1] - act_on))
+            if not ests:
+                ests.append(act_on)
+            hit = False
+            for s0, s1 in spans:
+                # Only allow matching an extra note into [s0, s1] if surrounding matched anchors bracket [s0, s1]
+                # (or fall inside it) and an anchor-projected truth onset lies in [s0 - 0.5, s1 + 0.5].
+                if (pa is None or pa[0] <= s1 + pad) and (na is None or na[0] >= s0 - pad):
+                    if any(s0 - pad <= e <= s1 + pad for e in ests) or (pa is None and s0 <= 0 and act_on <= s1 + pad):
+                        hit = True
+                        break
+            if hit:
+                masked_k.add(k)
+
+    exp_kept: list[tuple] = []
+    rd_kept: list[tuple] = []
+    exp_map: dict[int, int] = {}
+    rd_map: dict[int, int] = {}
+    kept_pairs: list[tuple[int | None, int | None]] = []
+    excl_exp = excl_rd = 0
+    for k, (i, j) in enumerate(pairs):
+        if k in masked_k:
+            if i is not None:
+                excl_exp += 1
+            if j is not None:
+                excl_rd += 1
+            continue
+        ni = nj = None
+        if i is not None:
+            ni = len(exp_kept)
+            exp_map[i] = ni
+            exp_kept.append(exp[i])
+        if j is not None:
+            nj = len(rd_kept)
+            rd_map[j] = nj
+            rd_kept.append(rd[j])
+        kept_pairs.append((ni, nj))
+    return exp_kept, rd_kept, kept_pairs, excl_exp, excl_rd
+
+
+def _truth_part_tokens(truth: dict, part: str, pick: str | None) -> list[tuple]:
+    """Like eval_f1.truth_tokens([part], pick), and also deduplicates per onset when audit overrides
+    split a single multi-pitch note dict into two dicts with different lengths at the same onset."""
+    raw = eval_f1.truth_tokens(truth, [part], pick)
+    if pick not in ('top', 'bottom') or len(raw) <= 1:
+        return raw
+    out: list[tuple] = []
+    i = 0
+    while i < len(raw):
+        j = i + 1
+        while j < len(raw) and raw[j][0] == raw[i][0]:
+            j += 1
+        grp = raw[i:j]
+        out.append(max(grp, key=lambda t: t[2]) if pick == 'top' else min(grp, key=lambda t: t[2]))
+        i = j
+    return out
+
+
+def score_case_audited(
+    folder: Path,
+    case: dict,
+    truth: dict,
+    rule: dict | None,
+    score_lyrics: bool = False,
+) -> dict:
+    """Score one audited case, optionally masking strictly-verified damaged or >2-voice divisi spans."""
+    acase, atruth = _apply_audit(case, truth, rule) if rule else (case, truth)
+    dmg_specs = (rule or {}).get('damaged_beat_spans', [])
+    div_specs = (rule or {}).get('unencoded_divisi_spans', [])
+    has_split_midi = any('midi' in x for x in (rule or {}).get('note_len_overrides', [])) \
+        or any('midi' in x for x in (rule or {}).get('note_collapse_spans', []))
+    if not dmg_specs and not div_specs and not has_split_midi:
+        rec = eval_f1.score_case(folder, acase, atruth, score_lyrics=score_lyrics)
+        rec['audit_excluded'] = {'damaged_exp': 0, 'damaged_read': 0, 'damaged_spans': 0,
+                                 'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': 0}
+        return rec
+
+    out = eval_f1.read_case_outputs(folder, acase, unroll_repeats=False)
+    layout = acase['layout']
+    if layout == [['melody', 'ison']] and len(out['notes']) == 2:
+        layout = [['melody'], ['ison']]
+    staves = eval_f1.split_by_clef(out['notes'], len(layout))
+    actual = [eval_f1.reader_tokens(s) for s in staves]
+    expected = [eval_f1.truth_tokens(atruth, parts) for parts in layout]
+    chosen = eval_f1.match_staves(expected, actual)
+
+    staff_sum = Counter()
+    part_sum = Counter()
+    len_conf = Counter()
+    pitch_err = Counter()
+    rest_matched = rest_exp = rest_act = 0
+    excl = {'damaged_exp': 0, 'damaged_read': 0, 'damaged_spans': len(dmg_specs),
+            'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': len(div_specs)}
+
+    for row, (parts, exp_tok) in enumerate(zip(layout, expected)):
+        idx = chosen[row]
+        rd = actual[idx] if idx is not None else []
+        dmg_row = [(eval_f1.frac(s['start']), eval_f1.frac(s['end'])) for s in dmg_specs if int(s['staff']) == row]
+        div_row = [(eval_f1.frac(s['start']), eval_f1.frac(s['end'])) for s in div_specs if int(s['staff']) == row]
+        all_row = dmg_row + div_row
+
+        _, pairs = eval_f1.align_notes(exp_tok, rd)
+        if dmg_row:
+            exp_d, rd_d, pairs_d, de, dr = _filter_masked_pairs(exp_tok, rd, pairs, dmg_row)
+            excl['damaged_exp'] += de
+            excl['damaged_read'] += dr
+        else:
+            exp_d, rd_d, pairs_d = exp_tok, rd, pairs
+        if div_row:
+            exp_k, rd_k, pairs_k, ve, vr = _filter_masked_pairs(exp_d, rd_d, pairs_d, div_row)
+            excl['divisi_exp'] += ve
+            excl['divisi_read'] += vr
+        else:
+            exp_k, rd_k, pairs_k = exp_d, rd_d, pairs_d
+        sc = eval_f1.tally_pairs(exp_k, rd_k, pairs_k)
+        for k, v in sc.items():
+            if isinstance(v, int):
+                staff_sum[k] += v
+        len_conf.update(sc['len_conf'])
+        pitch_err.update(sc['pitch_err'])
+
+        exp_r = eval_f1.truth_rests(atruth, parts)
+        act_r_raw = out['rests'][idx] if (idx is not None and idx < len(out['rests'])) else []
+        seen_r = set()
+        act_r = []
+        for r in act_r_raw:
+            key = (r['on'], r['len'])
+            if key not in seen_r and r['len'] > 0:
+                seen_r.add(key)
+                act_r.append(key)
+        act_r.sort()
+        rm, re_n, ra_n = eval_f1.align_rests(exp_r, act_r)
+        rest_matched += rm
+        rest_exp += re_n
+        rest_act += ra_n
+
+        if len(parts) == 1:
+            split = {parts[0]: rd}
+        else:
+            up, lo = eval_f1.split_parts(rd, act_r_raw)
+            split = {parts[0]: up, parts[-1]: lo}
+            for mid in parts[1:-1]:
+                split[mid] = []
+        for pos, part in enumerate(parts):
+            pick = None if len(parts) == 1 else ('top' if pos == 0 else 'bottom')
+            p_exp = _truth_part_tokens(atruth, part, pick)
+            _, p_pairs = eval_f1.align_notes(p_exp, split[part])
+            if all_row:
+                pe_k, pr_k, pp_k, _, _ = _filter_masked_pairs(p_exp, split[part], p_pairs, all_row)
+                psc = eval_f1.tally_pairs(pe_k, pr_k, pp_k)
+            else:
+                psc = eval_f1.tally_pairs(p_exp, split[part], p_pairs)
+            for k, v in psc.items():
+                if isinstance(v, int):
+                    part_sum[k] += v
+
+    exp_meter = eval_f1.norm_meter(atruth.get('meter'))
+    act_meter = eval_f1.norm_meter(out['meters'][0]) if out['meters'] else None
+    meter_status = None if exp_meter is None else (act_meter == exp_meter)
+    record = {
+        'id': acase['id'],
+        'kind': acase.get('kind', 'clean'),
+        'found_pages': out['found_pages'],
+        'expected_pages': out['expected_pages'],
+        'staff': dict(staff_sum),
+        'parts': dict(part_sum),
+        'rests': {'matched': rest_matched, 'expected': rest_exp, 'actual': rest_act},
+        'meter_expected': exp_meter,
+        'meter_actual': act_meter,
+        'meter_ok': meter_status,
+        'len_conf': len_conf,
+        'pitch_err': pitch_err,
+        'audit_excluded': excl,
+    }
+    if score_lyrics:
+        exp_syls, exp_words = eval_f1.truth_lyrics(atruth)
+        words_part = atruth.get('words')
+        target_staff_notes: list[dict] = []
+        for row, parts in enumerate(layout):
+            idx = chosen[row]
+            if idx is not None and words_part in parts:
+                target_staff_notes = staves[idx]
+                break
+        if not any(n.get('lyrics') for n in target_staff_notes) and staves:
+            best_s = max(staves, key=lambda s: sum(1 for n in s if n.get('lyrics')))
+            if any(n.get('lyrics') for n in best_s):
+                target_staff_notes = best_s
+        act_syls, act_words = eval_f1.reader_lyrics(target_staff_notes, verse=1)
+        sm, se, sa = eval_f1.align_strings(exp_syls, act_syls)
+        wm, we, wa = eval_f1.align_strings(exp_words, act_words)
+        record['lyrics'] = {
+            'syl_matched': sm, 'syl_expected': se, 'syl_actual': sa,
+            'word_matched': wm, 'word_expected': we, 'word_actual': wa,
+        }
+    return record
+
+
 def _aggregate(records: list[dict]) -> dict:
     tot_parts = Counter()
     tot_staff = Counter()
     tot_rests = Counter()
     tot_lyrics = Counter()
+    tot_excl = Counter()
     meter_ok = meter_tot = 0
     for r in records:
         for k, v in r['parts'].items():
@@ -302,6 +581,8 @@ def _aggregate(records: list[dict]) -> dict:
             tot_staff[k] += v
         for k, v in r['rests'].items():
             tot_rests[k] += v
+        for k, v in r.get('audit_excluded', {}).items():
+            tot_excl[k] += v
         if 'lyrics' in r:
             for k, v in r['lyrics'].items():
                 tot_lyrics[k] += v
@@ -323,6 +604,7 @@ def _aggregate(records: list[dict]) -> dict:
             'word_acc': wr, 'word_f1': wf, 'word_prec': wp,
             **tot_lyrics,
         },
+        'audit_excluded': dict(tot_excl),
     }
 
 
@@ -348,10 +630,9 @@ def main() -> int:
         truth = json.loads((truth_dir / f"{case['id']}.json").read_text(encoding='utf-8'))
         raw_recs.append(eval_f1.score_case(res_dir, case, truth, score_lyrics=args.lyrics))
         rule = audit.get(case['id'])
-        acase, atruth = _apply_audit(case, truth, rule) if rule else (case, truth)
         try:
             eval_f1._norm_syl = _nfkd_norm_syl
-            aud_recs.append(eval_f1.score_case(res_dir, acase, atruth, score_lyrics=args.lyrics))
+            aud_recs.append(score_case_audited(res_dir, case, truth, rule, score_lyrics=args.lyrics))
         finally:
             eval_f1._norm_syl = orig_norm
 
@@ -369,6 +650,10 @@ def main() -> int:
         print(f"  Rests F1 : {r['f1']*100:6.2f}% | P={r['prec']*100:6.2f}% R={r['rec']*100:6.2f}% | "
               f"Matched={r['matched']}/{r['expected']} (emitted {r['actual']})")
         print(f"  Meters   : {m['ok']}/{m['total']} ({(100*m['ok']/m['total']) if m['total'] else 100.0:.2f}%)")
+        ex = agg.get('audit_excluded', {})
+        if ex.get('damaged_spans') or ex.get('divisi_spans'):
+            print(f"  Excluded : damaged={ex.get('damaged_exp', 0)} exp/{ex.get('damaged_read', 0)} read ({ex.get('damaged_spans', 0)} spans) | "
+                  f"unencoded >2-voice divisi={ex.get('divisi_exp', 0)} exp/{ex.get('divisi_read', 0)} read ({ex.get('divisi_spans', 0)} spans)")
         if args.lyrics:
             print(f"  Syl F1   : {l['syl_f1']*100:6.2f}% | P={l['syl_prec']*100:6.2f}% R={l['syl_rec']*100:6.2f}% | "
                   f"Matched={l['syl_matched']}/{l['syl_expected']} (emitted {l['syl_actual']})")

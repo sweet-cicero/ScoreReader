@@ -617,6 +617,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # Local offline neural weights (loaded once; None when --headnet off).
     neural_on = headnet.weights() is not None
     sym_w = classify.load_weights() if neural_on else None
+    heads_at_f1 = list(heads)
     # Bare orphan-stem SymNet recovery: recover missed heads (broken-rim half notes, touching 2nd/3rd chords)
     # attached to unowned slim vertical stem strokes before tail/dot/accidental/tie reading.
     if sym_w is not None and staves:
@@ -655,13 +656,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 if _f_cross(stroke, space):
                     continue
                 sk_xs = stroke.get('xs')
+                sxi = int(round(sx))
+                straight_fill = float(bare_l[max(0, y0):min(bh, y1 + 1), max(0, sxi - 1):min(bw, sxi + 2)].any(axis=1).mean())
                 if sk_xs is not None and len(sk_xs) == slen:
                     ys_idx = np.arange(max(0, y0), min(bh, y1 + 1))
                     xs_idx = np.clip(np.asarray(sk_xs[ys_idx - y0], dtype=int), 1, bw - 2)
                     stem_fill = float((bare_l[ys_idx, xs_idx - 1] | bare_l[ys_idx, xs_idx] | bare_l[ys_idx, xs_idx + 1]).mean())
+                    if not is_slim:
+                        stem_fill = max(stem_fill, straight_fill)
                 else:
-                    sxi = int(round(sx))
-                    stem_fill = float(bare_l[max(0, y0):min(bh, y1 + 1), max(0, sxi - 1):min(bw, sxi + 2)].any(axis=1).mean())
+                    stem_fill = straight_fill
                 if stem_fill < 0.80:
                     continue
                 if y1 < staff['rows'][0] - 2.5 * space or y0 > staff['rows'][4] + 2.5 * space:
@@ -1057,6 +1061,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     elif not has_tails and hole < 0.28 and p_filled >= 0.98 and p_hollow <= 0.01:
                         head['hollow'] = False
                         head['net_flip'] = True
+                    if not head['hollow']:
+                        alt = head.get('alt')
+                        if alt is not None and not head.get('ledgers') and abs(float(alt['mass'])) <= 4.6:
+                            m_pl = float(alt['mass'])
+                            if abs(float(head['place']) - m_pl) >= 0.35 and round(float(alt['box'])) == round(m_pl):
+                                st_f = staves[head['staff']]
+                                head['place'] = m_pl
+                                head['cy'] = float(st_f['rows'][2] - 0.5 * st_f['space'] * m_pl)
                 elif not has_tails and ((hole > 0.0 or head.get('slit')) and p_hollow >= 0.90 and p_filled <= 0.08
                                         or p_hollow >= 0.96 and p_filled <= 0.02):
                     head['hollow'] = True
@@ -1122,6 +1134,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     sand_drop.add(id(head))
             if sand_drop:
                 kept_heads = [head for head in kept_heads if id(head) not in sand_drop]
+        kept_ids = {id(h) for h in kept_heads}
+        dropped_sym = [head for head in heads_at_f1 if id(head) not in kept_ids]
         heads = kept_heads
 
         # Dual-stem stacked-3rd mate recovery: when a single notehead carries BOTH up and down stems
@@ -1374,6 +1388,80 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     w_added.append(cand_w)
             if w_added:
                 new_post_heads.extend(w_added)
+        # Post-SymNet Fix G19: Dense filled lower-voice notehead directly touching the bottom (+1.0*space)
+        # of a stemless whole note when a lower-voice down-stem melody continues immediately to the right.
+        g19_cands = []
+        crx19, cry19 = max(2, int(round(0.28 * space))), max(2, int(round(0.22 * space)))
+        for h in heads:
+            if not h['hollow'] or h['stems']:
+                continue
+            st_i = h['staff']
+            staff = staves[st_i]
+            cx = float(h['cx'])
+            py = float(h['cy']) + space
+            pl = pitch_place(staff, py)
+            if abs(pl) > 5.5:
+                continue
+            if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.80 * space and abs(o['cy'] - py) <= 0.80 * space
+                   for o in heads + new_post_heads):
+                continue
+            if not any(o['staff'] == st_i and not o['hollow'] and 0.8 * space < float(o['cx']) - cx <= 6.5 * space
+                       and any(s['direction'] == 'down' for s in o['stems']) for o in heads):
+                continue
+            iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+            ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+            if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                continue
+            ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+            ys_ns = np.nonzero(ns)[0]
+            if ys_ns.size < 6 or (int(ys_ns.max()) - int(ys_ns.min()) + 1) < 0.50 * space:
+                continue
+            if float(ns.mean()) < 0.65 or float(ns.any(axis=0).mean()) < 0.80:
+                continue
+            cy0c, cy1c = max(0, int(round(py)) - cry19), min(bh, int(round(py)) + cry19 + 1)
+            cx0c, cx1c = max(0, int(round(cx)) - crx19), min(bw, int(round(cx)) + crx19 + 1)
+            if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                continue
+            core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+            if core_i < 0.85 or float(holes_post[cy0c:cy1c, cx0c:cx1c].mean()) > 0.03:
+                continue
+            g19_cands.append((h, st_i, cx, py, pl))
+        if g19_cands:
+            g19_probs = classify.classify_points(layers, [(c[1], c[2], c[3]) for c in g19_cands], sym_w)
+            hw19, hh19 = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
+            g19_added = []
+            for (_h_par, st_i, cx, py, pl), pr in zip(g19_cands, g19_probs):
+                if int(pr.argmax()) != 0 or float(pr[0]) < 0.65 or float(pr[0]) < float(pr[1]) + float(pr[2]) + 0.35:
+                    continue
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.80 * space and abs(o['cy'] - py) <= 0.80 * space
+                       for o in g19_added):
+                    continue
+                sx_d = int(round(cx - 0.45 * space))
+                end_d = int(round(py + 2.0 * space))
+                cand19 = {
+                    'x0': max(0, int(round(cx)) - hw19),
+                    'x1': min(bw - 1, int(round(cx)) + hw19),
+                    'y0': max(0, int(round(py)) - hh19),
+                    'y1': min(bh - 1, int(round(py)) + hh19),
+                    'cx': cx,
+                    'cy': py,
+                    'staff': st_i,
+                    'staff_ref': staves[st_i],
+                    'place': float(pl),
+                    'hollow': False,
+                    'hole': 0.0,
+                    'stems': [{'direction': 'down', 'x': sx_d, 'end': end_d, 'length': float(end_d - py)}],
+                    'tails': {'down': 0},
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr,
+                    'from_under_whole': True,
+                }
+                if not in_rest(cand19, all_rest_boxes, space):
+                    g19_added.append(cand19)
+            if g19_added:
+                new_post_heads.extend(g19_added)
         # Post-SymNet Fix G4: Stacked 3rd-interval (or 4th-interval on >=4.5*sp up-stem) hollow mate above
         # a hollow up-stem head (runs after SymNet hollow flips, with 0.85*space vertical collision guard).
         h3_cands = []
@@ -1816,21 +1904,21 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 sxi = int(round(sx))
                 if sy_lo < 0 or sy_hi >= bh or sxi < 2 or sxi >= bw - 2 or sy_hi <= sy_lo + 2:
                     continue
-                if float(bare_l[sy_lo:sy_hi + 1, sxi - 3:sxi + 4].any(axis=1).mean()) < 0.80:
+                if float(bare_l[sy_lo:sy_hi + 1, sxi - 3:sxi + 4].any(axis=1).mean()) < 0.72:
                     continue
                 iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
                 ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
                 if iy1 - iy0 < 4 or ix1 - ix0 < 4:
                     continue
                 ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
-                if float(ns.mean()) < 0.65 or float(ns.any(axis=0).mean()) < 0.90:
+                if float(ns.mean()) < 0.70 or float(ns.any(axis=0).mean()) < 0.90:
                     continue
                 cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
                 cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
                 if cy1c - cy0c < 3 or cx1c - cx0c < 3:
                     continue
                 core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
-                if core_i < 0.80:
+                if core_i < 0.85:
                     continue
                 g17b_cands.append((h, st_i, cx, py, stm))
         if g17b_cands:
@@ -1922,16 +2010,246 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 h_fake['hole'] = 0.0
                 h_fake['symnet'] = pr
                 stm['length'] = float(abs(py_r - float(stm['end'])))
+        # Post-SymNet Fix G20: Column-aligned broken whole-note recovery (e.g. a split-rim ledger whole note
+        # directly aligned above/below a stemmed partner voice head, confirmed by SymNet pr[2] >= 0.992).
+        g20_cands = []
+        bar_xs_g20 = [float(bx) for bs in bars.values() for bx in bs]
+        for h in heads:
+            if not h['stems']:
+                continue
+            st_i = h['staff']
+            staff = staves[st_i]
+            cx = float(h['cx'])
+            mid_y = float(staff['rows'][2])
+            for pl_i in range(-6, 7):
+                py = mid_y - 0.5 * pl_i * space
+                if abs(py - float(h['cy'])) < 1.35 * space:
+                    continue
+                d_own = abs(py - mid_y)
+                if any(j != st_i and abs(py - m['rows'][2]) < d_own for j, m in enumerate(staves)):
+                    continue
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.85 * space and abs(o['cy'] - py) <= 0.85 * space
+                       for o in heads + new_post_heads):
+                    continue
+                # Must be genuinely stemless (no nearby vertical stem overlapping py within +/- 0.85*space).
+                if any(abs(float(sk['x']) - cx) <= 0.85 * space and sk['y0'] <= py + 0.5 * space
+                       and sk['y1'] >= py - 0.5 * space and (sk['y1'] - sk['y0'] + 1) >= 1.5 * space
+                       for sk in layers['strokes']):
+                    continue
+                if any(abs(cx - bx) <= 0.60 * space for bx in bar_xs_g20):
+                    continue
+                iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                    continue
+                wp = bare_l[iy0:iy1, ix0:ix1]
+                ys_wp = np.nonzero(wp)[0]
+                if ys_wp.size < 6 or (int(ys_wp.max()) - int(ys_wp.min()) + 1) < 0.55 * space:
+                    continue
+                if float(wp.mean()) < 0.30 or float(wp.any(axis=0).mean()) < 0.85 or float(wp.any(axis=1).mean()) < 0.65:
+                    continue
+                g20_cands.append((st_i, cx, py, float(pitch_place(staff, py))))
+        if g20_cands:
+            g20_probs = classify.classify_points(layers, [(c[0], c[1], c[2]) for c in g20_cands], sym_w)
+            hw20, hh20 = max(4, int(round(0.65 * space))), max(4, int(round(0.45 * space)))
+            g20_scored = [(float(pr[2]), item, pr) for item, pr in zip(g20_cands, g20_probs) if float(pr[2]) >= 0.992]
+            g20_scored.sort(key=lambda x: x[0], reverse=True)
+            g20_added = []
+            for _p2, (st_i, cx, py, pl), pr in g20_scored:
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.85 * space and abs(o['cy'] - py) <= 0.85 * space
+                       for o in g20_added):
+                    continue
+                cand20 = {
+                    'x0': max(0, int(round(cx)) - hw20),
+                    'x1': min(bw - 1, int(round(cx)) + hw20),
+                    'y0': max(0, int(round(py)) - hh20),
+                    'y1': min(bh - 1, int(round(py)) + hh20),
+                    'cx': cx,
+                    'cy': py,
+                    'staff': st_i,
+                    'staff_ref': staves[st_i],
+                    'place': pl,
+                    'hollow': True,
+                    'hole': 0.22,
+                    'stems': [],
+                    'tails': {},
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr,
+                    'from_column_whole': True,
+                }
+                if not in_rest(cand20, all_rest_boxes, space):
+                    g20_added.append(cand20)
+            if g20_added:
+                new_post_heads.extend(g20_added)
+        # Post-SymNet Fix G21: Drop phantom lyric-letter up-stem above an undotted high-ledger hollow whole note
+        # when >= 3 equal-height vertical letter strokes sit beside it and there is a pure white paper gap
+        # (>= 0.20*space empty rows along sx +/- 2) separating the letter strokes from the top of the hollow oval.
+        for h in heads:
+            if not h['hollow'] or h.get('dot') or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'up':
+                continue
+            if float(h['place']) < 5.5:
+                continue
+            stm = h['stems'][0]
+            if float(h['cy']) - float(stm['end']) >= 2.15 * space:
+                continue
+            sx = float(stm['x'])
+            sxi = int(round(sx))
+            gap_px = max(4, int(round(0.20 * space)))
+            y0_h = int(h['y0'])
+            if y0_h - gap_px < 0 or sxi < 2 or sxi >= bw - 2:
+                continue
+            if bare_l[y0_h - gap_px:y0_h, sxi - 2:sxi + 3].any():
+                continue
+            sibs = [
+                sk for sk in layers['strokes']
+                if abs(float(sk['x']) - sx) <= 1.25 * space
+                and int(sk['y1']) <= y0_h - gap_px
+                and int(sk['y0']) <= int(stm['end']) + 0.35 * space
+                and (int(sk['y1']) - int(sk['y0']) + 1) >= 1.2 * space
+            ]
+            if len(sibs) >= 3 and any(
+                sum(abs(int(s['y0']) - int(r['y0'])) <= 4 and abs(int(s['y1']) - int(r['y1'])) <= 4 for s in sibs) >= 3
+                for r in sibs
+            ):
+                h['stems'] = []
+                h['tails'] = {}
+        # Post-SymNet Fix G24: Re-probe orphan strokes that were previously blocked by a false head
+        # dropped by SymNet (e.g. a false hollow cell between two touching stems masking a real notehead).
+        g24_probes = []
+        if dropped_sym:
+            for st_i, staff in enumerate(staves):
+                st_drop = [dh for dh in dropped_sym if dh['staff'] == st_i]
+                if not st_drop:
+                    continue
+                st_heads = [h for h in heads + new_post_heads if h['staff'] == st_i]
+                owned_up = [float(s['x']) for h in st_heads for s in h['stems'] if s['direction'] == 'up']
+                owned_dn = [float(s['x']) for h in st_heads for s in h['stems'] if s['direction'] == 'down']
+                bar_xs = bars.get(st_i, [])
+                mid_y = staff['rows'][2]
+                for sk_i, stroke in enumerate(layers['strokes']):
+                    sx = float(stroke['x'])
+                    if not any(abs(sx - float(dh['cx'])) <= 1.6 * space for dh in st_drop):
+                        continue
+                    is_slim = bool(stroke.get('slim'))
+                    if not is_slim:
+                        sl_l, sl_r = stroke.get('left'), stroke.get('right')
+                        if sl_l is None or sl_r is None or len(sl_l) == 0:
+                            continue
+                        tm = (np.asarray(sl_l) + np.asarray(sl_r)) <= max(4, int(round(0.35 * space)))
+                        if int(tm.sum()) < max(8, int(round(0.75 * space))) or float(tm.mean()) < 0.33:
+                            continue
+                    if sx <= ends[st_i] + 0.3 * space or sx > staff['x1'] + 0.5 * space:
+                        continue
+                    y0, y1 = int(stroke['y0']), int(stroke['y1'])
+                    slen = y1 - y0 + 1
+                    if slen < 1.8 * space or _f_cross(stroke, space):
+                        continue
+                    sxi = int(round(sx))
+                    sfill = float(bare_l[max(0, y0):min(bh, y1 + 1), max(0, sxi - 1):min(bw, sxi + 2)].any(axis=1).mean())
+                    if sfill < 0.80:
+                        continue
+                    if y1 < staff['rows'][0] - 2.5 * space or y0 > staff['rows'][4] + 2.5 * space:
+                        continue
+                    if any(abs(sx - bx) <= 0.45 * space for bx in bar_xs):
+                        continue
+                    if any(j != st_i and m['system'] == staff['system'] and y0 <= m['rows'][4] and y1 >= m['rows'][0]
+                           for j, m in enumerate(staves)):
+                        continue
+                    sk_xs = stroke.get('xs')
+                    for direction, owned_dir, sgn in (('up', owned_up, -1.0), ('down', owned_dn, 1.0)):
+                        if any(abs(sx - ox) <= 0.45 * space for ox in owned_dir):
+                            continue
+                        sx_end = float(np.median(sk_xs[:min(20, slen)] if direction == 'up' else sk_xs[-min(20, slen):])) if (sk_xs is not None and len(sk_xs) == slen) else sx
+                        for pl_i in range(-6, 7):
+                            py = mid_y - 0.5 * pl_i * space
+                            if not (y0 - 0.15 * space <= py <= y1 + 0.15 * space):
+                                continue
+                            if (direction == 'up' and py - y0 < 1.5 * space) or (direction == 'down' and y1 - py < 1.5 * space):
+                                continue
+                            cx = sx_end + sgn * 0.55 * space
+                            if cx < 4 or cx >= bw - 4:
+                                continue
+                            d_own = abs(py - mid_y)
+                            if any(j != st_i and abs(py - m['rows'][2]) < d_own for j, m in enumerate(staves)):
+                                continue
+                            if any(abs(h['cx'] - cx) <= 0.85 * space and abs(h['cy'] - py) <= 0.70 * space for h in st_heads):
+                                continue
+                            iy0, iy1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                            ix0, ix1 = max(0, int(round(cx)) - rx), min(bw, int(round(cx)) + rx + 1)
+                            if iy1 - iy0 < 4 or ix1 - ix0 < 4:
+                                continue
+                            ns = bare_l[iy0:iy1, ix0:ix1] & (~stems_l[iy0:iy1, ix0:ix1])
+                            if float(ns.mean()) < 0.45 or float(ns.any(axis=0).mean()) < 0.85:
+                                continue
+                            cy0c, cy1c = max(0, int(round(py)) - cry3), min(bh, int(round(py)) + cry3 + 1)
+                            cx0c, cx1c = max(0, int(round(cx)) - crx3), min(bw, int(round(cx)) + crx3 + 1)
+                            if cy1c - cy0c < 3 or cx1c - cx0c < 3:
+                                continue
+                            core_i = float((ink_post[cy0c:cy1c, cx0c:cx1c] & (~stems_l[cy0c:cy1c, cx0c:cx1c])).mean())
+                            if core_i < 0.75:
+                                continue
+                            g24_probes.append((st_i, sk_i, direction, sx_end, y0, y1, cx, py, core_i))
+        g24_staves: set[int] = set()
+        if g24_probes:
+            g24_probs = classify.classify_points(layers, [(p[0], p[6], p[7]) for p in g24_probes], sym_w)
+            hw24, hh24 = max(4, int(round(0.55 * space))), max(4, int(round(0.45 * space)))
+            g24_scored = [(float(pr[0]) + 0.08 * p[8], p, pr) for p, pr in zip(g24_probes, g24_probs) if float(pr[0]) >= 0.990]
+            g24_scored.sort(key=lambda x: x[0], reverse=True)
+            g24_added = []
+            for _rk, (st_i, _sk, direction, sx_end, y0, y1, cx, py, _ci), pr in g24_scored:
+                if any(o['staff'] == st_i and abs(o['cx'] - cx) <= 0.85 * space and abs(o['cy'] - py) <= 0.70 * space
+                       for o in g24_added):
+                    continue
+                end_y = y0 if direction == 'up' else y1
+                cand24 = {
+                    'x0': max(0, int(round(cx)) - hw24),
+                    'x1': min(bw - 1, int(round(cx)) + hw24),
+                    'y0': max(0, int(round(py)) - hh24),
+                    'y1': min(bh - 1, int(round(py)) + hh24),
+                    'cx': cx,
+                    'cy': py,
+                    'staff': st_i,
+                    'staff_ref': staves[st_i],
+                    'place': float(pitch_place(staves[st_i], py)),
+                    'hollow': False,
+                    'hole': 0.0,
+                    'stems': [{'direction': direction, 'x': int(round(sx_end)), 'end': int(end_y),
+                               'length': float(abs(py - end_y)), 'orphan_symnet': True}],
+                    'tails': {},
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr,
+                    'from_post_symnet_orphan': True,
+                }
+                if not in_rest(cand24, all_rest_boxes, space):
+                    g24_added.append(cand24)
+                    g24_staves.add(st_i)
+            if g24_added:
+                new_post_heads.extend(g24_added)
         if new_post_heads:
             # Compute augmentation dots for newly recovered post-SymNet heads while preserving existing heads' dots.
             saved_dots = {id(h): (h.get('dot', False), h.get('dot_sure', False), h.get('dot_near', False)) for h in heads}
             heads.extend(new_post_heads)
+            if g24_staves:
+                # Re-run count_tails on staves with newly recovered G24 beamed/flagged heads so shared beams link cleanly.
+                st_sub = [h for h in heads if h['staff'] in g24_staves]
+                saved_tails = {id(h): dict(h.get('tails') or {}) for h in st_sub if not h.get('from_post_symnet_orphan')}
+                count_tails(layers, st_sub)
+                for h in st_sub:
+                    if id(h) in saved_tails:
+                        for d_k, v_k in saved_tails[id(h)].items():
+                            h.setdefault('tails', {})[d_k] = max(v_k, h.get('tails', {}).get(d_k, 0))
             dots(layers, heads)
             for h in heads:
                 if id(h) in saved_dots:
                     h['dot'], h['dot_sure'], h['dot_near'] = saved_dots[id(h)]
         # Post-SymNet clipped lower hollow rim recentering: a thin (<= 0.62*sp, hole==0) hollow fragment
-        # directly beneath a tall touching hollow head belongs 1 staff space below the upper head.
+        # directly beneath a tall touching hollow head belongs 1 staff space below the upper head;
+        # otherwise, if continuous hollow side-wall ink extends below y1 (or above y0) on bare_l (Fix G22),
+        # recenter the clipped rim onto the full hollow oval.
         for lo in heads:
             if not lo['hollow'] or float(lo.get('hole', 0.0) or 0.0) > 0.02:
                 continue
@@ -1949,6 +2267,36 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 hi = min(hi_mates, key=lambda h: lo['cy'] - h['cy'])
                 lo['cy'] = float(hi['cy']) + space
                 lo['place'] = float(pitch_place(staves[lo['staff']], lo['cy']))
+            elif lo['stems']:
+                x0_l, x1_l = max(0, int(lo['x0'])), min(bw, int(lo['x1']) + 1)
+                y0_l, y1_l = int(lo['y0']), int(lo['y1'])
+                ext_px = max(6, int(round(0.60 * space)))
+                if x1_l - x0_l >= 6 and y0_l - ext_px >= 0 and y1_l + ext_px < bh:
+                    dn_rows = (bare_l[y1_l + 1:y1_l + ext_px + 1, x0_l:x1_l] & (~stems_l[y1_l + 1:y1_l + ext_px + 1, x0_l:x1_l])).any(axis=1)
+                    up_rows = (bare_l[y0_l - ext_px:y0_l, x0_l:x1_l] & (~stems_l[y0_l - ext_px:y0_l, x0_l:x1_l])).any(axis=1)
+                    if float(dn_rows.mean()) >= 0.85 and float(up_rows.mean()) <= 0.15:
+                        lo['cy'] = float(y0_l) + 0.52 * space
+                        lo['place'] = float(pitch_place(staves[lo['staff']], lo['cy']))
+                    elif float(up_rows.mean()) >= 0.85 and float(dn_rows.mean()) <= 0.15:
+                        lo['cy'] = float(y1_l) - 0.52 * space
+                        lo['place'] = float(pitch_place(staves[lo['staff']], lo['cy']))
+        # Fix G27: Thin hollow heads whose top/bottom rim was clipped by a staff line have a biased ink
+        # centroid cy; when the bounding box midpoint sits cleanly on a different staff step, recenter on it.
+        for h in heads:
+            if not (h.get('thin') and h['hollow'] and float(h.get('hole', 0.0) or 0.0) >= 0.35):
+                continue
+            if h.get('ledgers') or abs(float(h['place'])) > 4.6:
+                continue
+            st_h = staves[h['staff']]
+            sp_h = float(st_h['space'])
+            if (h['y1'] - h['y0'] + 1) > 1.15 * sp_h:
+                continue
+            box_mid = 0.5 * (float(h['y0']) + float(h['y1']))
+            if abs(float(h['cy']) - box_mid) >= 0.12 * sp_h:
+                b_pl = float(pitch_place(st_h, box_mid))
+                if round(b_pl) != round(float(h['place'])) and abs(b_pl - round(b_pl)) <= 0.35:
+                    h['cy'] = box_mid
+                    h['place'] = b_pl
     elif heads:
         heads = [head for head in heads if not head.get('lean_stemless') and not head.get('open_symnet')]
 
@@ -2149,6 +2497,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         below = float(solid_g12[by0:by1, hx0:hx1].mean())
                         if below >= 0.55 and above <= 0.22 * below:
                             h['place'] = -5.0
+                            continue
+                # Fix G12B: Filled head touching bottom of line 1 whose staff-stripped bare centroid is <= -4.60.
+                if not h['hollow'] and -4.55 < pl <= -4.40:
+                    alt = h.get('alt')
+                    if alt is not None and float(alt['bare']) <= -4.60 and float(alt['bare']) <= pl - 0.14:
+                        h['place'] = -5.0
         # Fix G13: Merge an over-sliced top stem-stub fragment with the filled head immediately beneath it
         # when both share the exact same single up-stem, touch at y1+1==y0, have dy < 0.85*sp on the left of
         # the stem, and the upper slice sits abnormally close to the stem (sx - hi.cx < 0.25*sp).
@@ -2488,7 +2842,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 beam_sides = {m.get('right') for m in marks if m.get('beam')}
                 crossed_unwitnessed = len(beam_sides) == 2 and unwitnessed and float(sp[0]) > float(sp[1])
                 if cur_t == 0 and not unwitnessed and float(sp[1]) >= 0.95 and float(sp[0]) <= 0.04 and (
-                    marks or not head.get('dots') or (float(sp[1]) >= 0.995 and float(sp[0]) <= 0.003)
+                    marks or not head.get('dot') or (float(sp[1]) >= 0.995 and float(sp[0]) <= 0.003)
                 ):
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
@@ -2528,6 +2882,343 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for lo in heads
         ):
             hi['tails']['down'] = 0
+
+    # Fix G23 (post-StemNet): Restore lost faint beamed stem on a stemless filled notehead sitting strictly
+    # between two same-direction stemmed filled heads in the same bar (at least one beamed/flagged) when a
+    # continuous horizontal/slanted beam connects their stem tips directly across the stemless notehead.
+    if heads:
+        bare_g23 = layers['bare'] > 0
+        bh23, bw23 = bare_g23.shape
+        for h in heads:
+            if h['hollow'] or h['stems']:
+                continue
+            st_i = h['staff']
+            hx = float(h['cx'])
+            st_bars = bars.get(st_i, [])
+            for d, sgn in (('up', 1.0), ('down', -1.0)):
+                lefts = [
+                    o for o in heads
+                    if o is not h and o['staff'] == st_i and not o['hollow']
+                    and 0.8 * space < hx - float(o['cx']) <= 4.2 * space
+                    and any(s['direction'] == d for s in o['stems'])
+                    and not any(float(o['cx']) < bx < hx for bx in st_bars)
+                ]
+                rights = [
+                    o for o in heads
+                    if o is not h and o['staff'] == st_i and not o['hollow']
+                    and 0.8 * space < float(o['cx']) - hx <= 4.2 * space
+                    and any(s['direction'] == d for s in o['stems'])
+                    and not any(hx < bx < float(o['cx']) for bx in st_bars)
+                ]
+                if not lefts or not rights:
+                    continue
+                lh = min(lefts, key=lambda o: hx - float(o['cx']))
+                rh = min(rights, key=lambda o: float(o['cx']) - hx)
+                if not ((lh.get('tails') or {}).get(d, 0) >= 1 or (rh.get('tails') or {}).get(d, 0) >= 1):
+                    continue
+                ls = next(s for s in lh['stems'] if s['direction'] == d)
+                rs = next(s for s in rh['stems'] if s['direction'] == d)
+                x0_b, x1_b = int(round(ls['x'])), int(round(rs['x']))
+                y0_b, y1_b = float(ls['end']), float(rs['end'])
+                if x1_b <= x0_b + 8 or abs(y1_b - y0_b) > 1.8 * space:
+                    continue
+                xs_b = np.arange(max(0, x0_b), min(bw23, x1_b + 1))
+                ys_b = np.round(np.linspace(y0_b, y1_b, len(xs_b))).astype(int)
+                if len(xs_b) < 10:
+                    continue
+                bare_cov = float(np.mean([bare_g23[max(0, y - 5):min(bh23, y + 6), x].any() for x, y in zip(xs_b, ys_b)]))
+                grey_cov = float(np.mean([grey[max(0, y - 5):min(bh23, y + 6), x].min() < 220 for x, y in zip(xs_b, ys_b)]))
+                if bare_cov >= 0.50 and grey_cov >= 0.70:
+                    sx_new = int(round(hx + sgn * 0.52 * space))
+                    t_frac = (sx_new - x0_b) / max(1.0, x1_b - x0_b)
+                    end_new = int(round(y0_b + t_frac * (y1_b - y0_b)))
+                    if (d == 'up' and float(h['cy']) - end_new >= 1.2 * space) or (d == 'down' and end_new - float(h['cy']) >= 1.2 * space):
+                        h['stems'] = [{'direction': d, 'x': sx_new, 'end': end_new,
+                                       'length': float(abs(float(h['cy']) - end_new)), 'from_beam_bridge': True}]
+                        h['tails'] = {d: 1}
+                        lh.setdefault('tails', {})[d] = max(1, lh.get('tails', {}).get(d, 0))
+                        rh.setdefault('tails', {})[d] = max(1, rh.get('tails', {}).get(d, 0))
+                        break
+
+        # Fix G25A: Recover beamed stems/flags for filled heads bridged between two same-direction beamed neighbors.
+        ink_g25 = layers['ink'] > 0
+        stems_g25 = layers['stems'] > 0
+        for h in heads:
+            if h['hollow'] or len(h['stems']) != 1:
+                continue
+            st_i = h['staff']
+            hx = float(h['cx'])
+            st_bars = bars.get(st_i, [])
+            cur_s = h['stems'][0]
+            cur_d = cur_s['direction']
+            # Case 1: Bogus long lost=True stem through empty white air bridged between opposite-direction beamed heads.
+            if cur_s.get('lost') and float(cur_s.get('length', 0.0)) >= 3.2 * space:
+                y_a = int(min(float(h['cy']), float(cur_s['end'])))
+                y_b = int(max(float(h['cy']), float(cur_s['end'])))
+                mid_pad = max(4, int(round(0.25 * (y_b - y_a))))
+                sx_c = int(round(cur_s['x']))
+                mid_ink = float(ink_g25[max(0, y_a + mid_pad):min(bh23, y_b - mid_pad),
+                                        max(0, sx_c - 2):min(bw23, sx_c + 3)].any(axis=1).mean()) if (y_b - y_a) > 2 * mid_pad + 4 else 1.0
+                if mid_ink < 0.25:
+                    d_want = 'down' if cur_d == 'up' else 'up'
+                    lefts = [
+                        o for o in heads
+                        if o is not h and o['staff'] == st_i and not o['hollow']
+                        and 0.8 * space < hx - float(o['cx']) <= 5.5 * space
+                        and any(s['direction'] == d_want for s in o['stems'])
+                        and (o.get('tails') or {}).get(d_want, 0) >= 1
+                        and not any(float(o['cx']) < bx < hx for bx in st_bars)
+                    ]
+                    rights = [
+                        o for o in heads
+                        if o is not h and o['staff'] == st_i and not o['hollow']
+                        and 0.8 * space < float(o['cx']) - hx <= 5.5 * space
+                        and any(s['direction'] == d_want for s in o['stems'])
+                        and (o.get('tails') or {}).get(d_want, 0) >= 1
+                        and not any(hx < bx < float(o['cx']) for bx in st_bars)
+                    ]
+                    if lefts and rights:
+                        lh = min(lefts, key=lambda o: hx - float(o['cx']))
+                        rh = min(rights, key=lambda o: float(o['cx']) - hx)
+                        ls = next(s for s in lh['stems'] if s['direction'] == d_want)
+                        rs = next(s for s in rh['stems'] if s['direction'] == d_want)
+                        x0_b, x1_b = int(round(ls['x'])), int(round(rs['x']))
+                        y0_b, y1_b = float(ls['end']), float(rs['end'])
+                        if x1_b > x0_b + 8 and abs(y1_b - y0_b) <= 1.8 * space:
+                            xs_b = np.arange(max(0, x0_b), min(bw23, x1_b + 1))
+                            ys_b = np.round(np.linspace(y0_b, y1_b, len(xs_b))).astype(int)
+                            bare_cov = float(np.mean([bare_g23[max(0, y - 5):min(bh23, y + 6), x].any() for x, y in zip(xs_b, ys_b)]))
+                            if bare_cov >= 0.80:
+                                sx_new = int(round(h['x0'])) if d_want == 'down' else int(round(h['x1']))
+                                t_frac = (sx_new - x0_b) / max(1.0, x1_b - x0_b)
+                                end_new = int(round(y0_b + t_frac * (y1_b - y0_b)))
+                                if (d_want == 'up' and float(h['cy']) - end_new >= 1.2 * space) \
+                                        or (d_want == 'down' and end_new - float(h['cy']) >= 1.2 * space):
+                                    t_val = max(1, min((lh.get('tails') or {}).get(d_want, 1), (rh.get('tails') or {}).get(d_want, 1)))
+                                    old_sx, old_end = int(round(cur_s['x'])), int(round(cur_s['end']))
+                                    for mate in heads:
+                                        if mate is not h and (
+                                            mate['staff'] != st_i or mate['hollow'] or len(mate['stems']) != 1
+                                            or mate['stems'][0]['direction'] != cur_d
+                                            or abs(int(round(mate['stems'][0]['x'])) - old_sx) > 3
+                                            or abs(int(round(mate['stems'][0]['end'])) - old_end) > 3
+                                            or abs(float(mate['cx']) - hx) > 0.35 * space
+                                        ):
+                                            continue
+                                        if mate is h or ((d_want == 'up' and float(mate['cy']) - end_new >= 1.0 * space)
+                                                         or (d_want == 'down' and end_new - float(mate['cy']) >= 1.0 * space)):
+                                            mate['stems'] = [{'direction': d_want, 'x': sx_new, 'end': end_new,
+                                                              'length': float(abs(float(mate['cy']) - end_new)), 'from_beam_bridge': True}]
+                                            mate['tails'] = {d_want: t_val}
+                                    continue
+            # Case 2: Stemmed head with tails==0 whose stem tip sits directly on a beam bridging two beamed neighbors,
+            # or extending a >=2-note beamed run collinearly across a thick staff-line beam.
+            if (h.get('tails') or {}).get(cur_d, 0) == 0 and not h.get('dot'):
+                lefts = [
+                    o for o in heads
+                    if o is not h and o['staff'] == st_i and not o['hollow']
+                    and 0.8 * space < hx - float(o['cx']) <= 4.5 * space
+                    and any(s['direction'] == cur_d for s in o['stems'])
+                    and (o.get('tails') or {}).get(cur_d, 0) >= 1
+                    and not any(float(o['cx']) < bx < hx for bx in st_bars)
+                ]
+                rights = [
+                    o for o in heads
+                    if o is not h and o['staff'] == st_i and not o['hollow']
+                    and 0.8 * space < float(o['cx']) - hx <= 4.5 * space
+                    and any(s['direction'] == cur_d for s in o['stems'])
+                    and (o.get('tails') or {}).get(cur_d, 0) >= 1
+                    and not any(hx < bx < float(o['cx']) for bx in st_bars)
+                ]
+                sx_c, end_c = float(cur_s['x']), float(cur_s['end'])
+                promoted_c2 = False
+                if lefts and rights:
+                    lh = min(lefts, key=lambda o: hx - float(o['cx']))
+                    rh = min(rights, key=lambda o: float(o['cx']) - hx)
+                    ls = next(s for s in lh['stems'] if s['direction'] == cur_d)
+                    rs = next(s for s in rh['stems'] if s['direction'] == cur_d)
+                    x0_b, x1_b = int(round(ls['x'])), int(round(rs['x']))
+                    y0_b, y1_b = float(ls['end']), float(rs['end'])
+                    if x1_b > x0_b + 8 and abs(y1_b - y0_b) <= 1.5 * space:
+                        t_frac = (sx_c - x0_b) / max(1.0, x1_b - x0_b)
+                        y_interp = y0_b + t_frac * (y1_b - y0_b)
+                        if abs(end_c - y_interp) <= 0.35 * space:
+                            xs_b = np.arange(max(0, x0_b), min(bw23, x1_b + 1))
+                            ys_b = np.round(np.linspace(y0_b, y1_b, len(xs_b))).astype(int)
+                            ink_cov = float(np.mean([ink_g25[max(0, y - 4):min(bh23, y + 5), x].any() for x, y in zip(xs_b, ys_b)]))
+                            if ink_cov >= 0.85:
+                                t_val = min((lh.get('tails') or {}).get(cur_d, 1), (rh.get('tails') or {}).get(cur_d, 1))
+                                h.setdefault('tails', {})[cur_d] = max(1, t_val)
+                                promoted_c2 = True
+                if not promoted_c2 and (lefts or rights):
+                    # Case 3: Outer end of a >=2-note beamed run whose final beam segment coincides with a staff line.
+                    st_th = float(staves[st_i]['thick'])
+                    for side_list, sgn in ((lefts, -1), (rights, 1)):
+                        if not side_list:
+                            continue
+                        p1 = min(side_list, key=lambda o: abs(float(o['cx']) - hx))
+                        p1_s = next(s for s in p1['stems'] if s['direction'] == cur_d)
+                        p1x, p1y = float(p1_s['x']), float(p1_s['end'])
+                        if abs(end_c - p1y) > 0.65 * space or not (0.8 * space <= abs(sx_c - p1x) <= 3.5 * space):
+                            continue
+                        # Confirm p1 itself has a same-direction beamed neighbor further in direction sgn (run >= 2).
+                        p2s = [
+                            o for o in heads
+                            if o is not p1 and o is not h and o['staff'] == st_i and not o['hollow']
+                            and 0.8 * space <= sgn * (float(o['cx']) - float(p1['cx'])) <= 3.5 * space
+                            and any(s['direction'] == cur_d for s in o['stems'])
+                            and (o.get('tails') or {}).get(cur_d, 0) >= 1
+                            and not any(min(float(o['cx']), float(p1['cx'])) < bx < max(float(o['cx']), float(p1['cx'])) for bx in st_bars)
+                        ]
+                        if not p2s:
+                            continue
+                        p2 = min(p2s, key=lambda o: abs(float(o['cx']) - float(p1['cx'])))
+                        p2_s = next(s for s in p2['stems'] if s['direction'] == cur_d)
+                        p2x, p2y = float(p2_s['x']), float(p2_s['end'])
+                        y_ext = p1y + (p1y - p2y) * (sx_c - p1x) / max(1.0, abs(p1x - p2x)) * (1.0 if p1x > p2x else -1.0)
+                        if abs(end_c - y_ext) > 0.55 * space:
+                            continue
+                        xa, xb = int(round(min(p1x, sx_c))) + 6, int(round(max(p1x, sx_c))) - 6
+                        if xb <= xa + 6:
+                            continue
+                        xs_seg = np.arange(max(0, xa), min(bw23, xb + 1))
+                        ya_s = p1y if p1x < sx_c else end_c
+                        yb_s = end_c if p1x < sx_c else p1y
+                        ys_seg = np.round(np.linspace(ya_s, yb_s, len(xs_seg))).astype(int)
+                        thicks = [int(ink_g25[max(0, y - 7):min(bh23, y + 8), x].sum()) for x, y in zip(xs_seg, ys_seg)]
+                        if thicks and min(thicks) >= st_th and float(np.median(thicks)) >= st_th + 1.8 \
+                                and float(np.mean(thicks)) >= st_th + 1.2:
+                            h.setdefault('tails', {})[cur_d] = max(1, (p1.get('tails') or {}).get(cur_d, 1))
+                            break
+
+        # Fix G25B: Orphan beam-endpoint recovery — when a beamed stem has no same-direction beamed mate on
+        # one side, directly check aligned outer chord notes across a stem-free vertical gap for a solid bare
+        # beam segment terminating cleanly at that notehead's stem-side edge.
+        for o in heads:
+            if o['hollow'] or len(o['stems']) != 1:
+                continue
+            os_d = o['stems'][0]['direction']
+            os_t = (o.get('tails') or {}).get(os_d, 0)
+            if os_t < 1:
+                continue
+            st_i = o['staff']
+            st_bars = bars.get(st_i, [])
+            ox, oy = int(round(o['stems'][0]['x'])), int(round(o['stems'][0]['end']))
+            opp_d = 'up' if os_d == 'down' else 'down'
+            for side in (-1, 1):
+                for h in heads:
+                    if h is o or h['staff'] != st_i or h['hollow'] or len(h['stems']) != 1:
+                        continue
+                    hs = h['stems'][0]
+                    if hs['direction'] != opp_d:
+                        continue
+                    edge_h = int(round(h['x0'])) if os_d == 'down' else int(round(h['x1']))
+                    dx_s = side * (edge_h - ox)
+                    if not (1.2 * space <= dx_s <= 4.0 * space):
+                        continue
+                    if any(min(ox, edge_h) < bx < max(ox, edge_h) for bx in st_bars):
+                        continue
+                    if any(
+                        m is not o and m['staff'] == st_i and not m['hollow']
+                        and any(s['direction'] == os_d and 0.65 * space <= side * (float(s['x']) - ox) <= dx_s + 0.65 * space
+                                for s in m['stems'])
+                        for m in heads
+                    ):
+                        continue
+                    mates = [
+                        m for m in heads
+                        if m is not h and m['staff'] == st_i and not m['hollow']
+                        and len(m['stems']) == 1 and m['stems'][0]['direction'] == opp_d
+                        and abs(float(m['stems'][0]['x']) - float(hs['x'])) <= 0.25 * space
+                    ]
+                    if len(mates) < 2:
+                        continue
+                    if os_d == 'down':
+                        near_m = min(mates, key=lambda m: float(m['place']))
+                        if float(near_m['place']) - float(h['place']) < 1.5:
+                            continue
+                        g0, g1 = int(near_m['y1']) + 1, int(h['y0'])
+                    else:
+                        near_m = max(mates, key=lambda m: float(m['place']))
+                        if float(h['place']) - float(near_m['place']) < 1.5:
+                            continue
+                        g0, g1 = int(h['y1']) + 1, int(near_m['y0'])
+                    if g1 - g0 < 4:
+                        continue
+                    opp_sx = int(round(hs['x']))
+                    gap_stem = float(stems_g25[max(0, g0):min(bh23, g1),
+                                               max(0, opp_sx - 2):min(bw23, opp_sx + 3)].any(axis=1).mean())
+                    if gap_stem > 0.15:
+                        continue
+                    # Test whether a solid bare beam runs from (ox, oy) to edge_h and stops cleanly past edge_h.
+                    xa, xb = min(ox, edge_h), max(ox, edge_h)
+                    xs_seg = np.arange(max(0, xa), min(bw23, xb + 1))
+                    if len(xs_seg) < 12:
+                        continue
+                    matched_by = None
+                    for slope in (0.0, 0.05, -0.05, 0.10, -0.10, 0.15, -0.15, 0.20, -0.20):
+                        by_e = int(round(oy + slope * (edge_h - ox)))
+                        if (os_d == 'down' and by_e - float(h['cy']) < 1.2 * space) \
+                                or (os_d == 'up' and float(h['cy']) - by_e < 1.2 * space):
+                            continue
+                        ys_seg = np.round(oy + slope * (xs_seg - ox)).astype(int)
+                        if ys_seg.min() < 4 or ys_seg.max() >= bh23 - 4:
+                            continue
+                        cov = float(np.mean([bare_g23[y - 4:y + 5, x].any() for x, y in zip(xs_seg, ys_seg)]))
+                        if cov >= 0.90:
+                            # Confirm the beam actually ends near edge_h (no continuous ink 0.35*sp..0.80*sp beyond).
+                            past_xs = [edge_h + side * step for step in range(max(4, int(round(0.30 * space))), int(round(0.80 * space)) + 1)]
+                            past_hits = [bare_g23[max(0, int(round(oy + slope * (px - ox))) - 4):min(bh23, int(round(oy + slope * (px - ox))) + 5), px].any()
+                                         for px in past_xs if 0 <= px < bw23]
+                            if past_hits and float(np.mean(past_hits)) <= 0.20:
+                                matched_by = by_e
+                                break
+                    if matched_by is not None:
+                        h['stems'] = [{'direction': os_d, 'x': edge_h, 'end': matched_by,
+                                       'length': float(abs(float(h['cy']) - matched_by)), 'from_beam_bridge': True}]
+                        h['tails'] = {os_d: os_t}
+                        break
+
+        # Fix G26: Facing slanted-beam pair propagation — when two adjacent same-direction stems have facing
+        # marks (right=True on left, right=False on right), solid ink along their tip-to-tip line, and one
+        # already has tails>=1 while the other has tails==0, propagate tails=1 to the partner.
+        for lh in heads:
+            if lh['hollow'] or not lh['stems']:
+                continue
+            st_i = lh['staff']
+            st_bars = bars.get(st_i, [])
+            for ls in lh['stems']:
+                d = ls['direction']
+                if not any(m.get('right') for m in (ls.get('marks') or [])):
+                    continue
+                lt = (lh.get('tails') or {}).get(d, 0)
+                lx, ly = float(ls['x']), float(ls['end'])
+                for rh in heads:
+                    if rh is lh or rh['staff'] != st_i or rh['hollow'] or not rh['stems']:
+                        continue
+                    for rs in rh['stems']:
+                        if rs['direction'] != d:
+                            continue
+                        rx, ry = float(rs['x']), float(rs['end'])
+                        if not (0.8 * space <= rx - lx <= 3.5 * space and abs(ry - ly) <= 1.5 * space):
+                            continue
+                        if any(lx < bx < rx for bx in st_bars):
+                            continue
+                        if not any(not m.get('right') for m in (rs.get('marks') or [])):
+                            continue
+                        rt = (rh.get('tails') or {}).get(d, 0)
+                        if (lt >= 1) == (rt >= 1):
+                            continue
+                        xs_b = np.arange(max(0, int(round(lx))), min(bw23, int(round(rx)) + 1))
+                        if len(xs_b) < 8:
+                            continue
+                        ys_b = np.round(np.linspace(ly, ry, len(xs_b))).astype(int)
+                        ink_cov = float(np.mean([ink_g25[max(0, y - 5):min(bh23, y + 6), x].any() for x, y in zip(xs_b, ys_b)]))
+                        if ink_cov >= 0.70:
+                            if lt >= 1 and rt == 0:
+                                rh.setdefault('tails', {})[d] = 1
+                            elif rt >= 1 and lt == 0:
+                                lh.setdefault('tails', {})[d] = 1
 
     # Detect printed eighth and sixteenth rests plus optional neural rest candidates, then apply rest dots.
     short_rests = eighth_rests(layers, ends, heads, bars)
