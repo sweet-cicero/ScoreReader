@@ -90,9 +90,22 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
         for item in rule['note_drop_beats']:
             target_at = eval_f1.frac(item['at'])
             target_parts = item.get('parts') or ([item['part']] if 'part' in item else list(t.get('parts', {})))
+            drop_lyrics = bool(item.get('drop_lyrics', False))
             for part in target_parts:
                 if part in t.get('parts', {}):
-                    t['parts'][part] = [n for n in t['parts'][part] if eval_f1.frac(n['at']) != target_at]
+                    notes_p = sorted(t['parts'][part], key=lambda x: eval_f1.frac(x['at']))
+                    kept_p = []
+                    for n in notes_p:
+                        if eval_f1.frac(n['at']) == target_at:
+                            if not drop_lyrics and n.get('syl') and kept_p:
+                                piece = str(n['syl']) + ('-' if n.get('div') == '-' else '')
+                                prev = kept_p[-1]
+                                base = str(prev.get('syl', '')) + ('-' if prev.get('div') == '-' else '')
+                                prev['syl'] = (base + ' ' + piece).strip().replace('- ', '-')
+                                prev['div'] = str(n.get('div', ''))
+                        else:
+                            kept_p.append(n)
+                    t['parts'][part] = kept_p
 
     if 'note_add' in rule:
         for item in rule['note_add']:
@@ -172,15 +185,23 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
     if 'lyric_syl_overrides' in rule:
         for item in rule['lyric_syl_overrides']:
             old_seq = [str(x).lower() for x in item['old']]
+            before_seq = [str(x).lower() for x in item.get('before', [])]
+            after_seq = [str(x).lower() for x in item.get('after', [])]
             new_seq = list(item['new'])
             new_divs = list(item.get('div', []))
             k = len(old_seq)
+            kb, ka = len(before_seq), len(after_seq)
             for part, notes in t.get('parts', {}).items():
                 syl_notes = [n for n in sorted(notes, key=lambda x: eval_f1.frac(x['at'])) if n.get('syl')]
                 i = 0
                 while i + k <= len(syl_notes):
                     cur = [_nfkd_norm_syl(str(syl_notes[i + j]['syl'])) for j in range(k)]
-                    if cur == old_seq:
+                    ok_ctx = True
+                    if kb:
+                        ok_ctx = i >= kb and [_nfkd_norm_syl(str(syl_notes[i - kb + j]['syl'])) for j in range(kb)] == before_seq
+                    if ok_ctx and ka:
+                        ok_ctx = i + k + ka <= len(syl_notes) and [_nfkd_norm_syl(str(syl_notes[i + k + j]['syl'])) for j in range(ka)] == after_seq
+                    if cur == old_seq and ok_ctx:
                         if len(new_seq) <= k:
                             for j in range(k):
                                 syl_notes[i + j]['syl'] = new_seq[j] if j < len(new_seq) else ''

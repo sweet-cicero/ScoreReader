@@ -2177,6 +2177,139 @@ def test_r6_5d_hollow_chords_detached_stems_grace_and_ties() -> None:
     assert ties._in_line(layers_l, o1, o2, 20.0), 'expected _in_line to detect 0.35*space tie lens'
 
 
+def test_r6_5e_ocr_word_bands_and_mending() -> None:
+    """Milestone R6.5E: digit-to-word, narrow-speck drop, _cut_wide hyphen guard, open-stem _held, hyphen/trigram/repeat mending."""
+    from scorereader import ocr
+    from scorereader.lyrics import default_words
+
+    lex = default_words()
+    known = ocr._known(lex)
+    ways = ocr._ways(lex, known)
+
+    # 1. _syllables: '10' -> 'to', '3' -> 'a', '9l0' -> 'glo', and narrow non-i/l speck ('A,', 'Ao,') drop.
+    s1 = ocr._syllables([('taught', 10, 80, 90), ('by', 90, 130, 95), ('3', 160, 178, 50), ('star', 210, 270, 80)], known=known, high=30.0)
+    assert [x['text'].lower() for x in s1] == ['taught', 'by', 'a', 'star'], s1
+    s2 = ocr._syllables([('and', 10, 60, 90), ('10', 80, 110, 70), ('know', 130, 200, 90)], known=known, high=30.0)
+    assert [x['text'].lower() for x in s2] == ['and', 'to', 'know'], s2
+    s3 = ocr._syllables([('9l0-', 10, 60, 60), ('ry', 80, 110, 85)], known=known, high=30.0)
+    assert [x['text'].lower() for x in s3] == ['glo', 'ry'], s3
+    s4 = ocr._syllables([('A,', 100, 104, 60), ('Ao,', 120, 125, 45), ('Al-le-lu-ia.', 200, 420, 88)], known=known, high=40.0)
+    assert [x['text'] for x in s4] == ['Al', 'le', 'lu', 'ia.'], s4
+
+    # 2. _held credits row-final open hyphenated stems in known.heads (AL-LE-LU- beats ME-W-).
+    row_allelu = [
+        {'text': 'HOSTS.', 'join': False}, {'text': 'AL', 'join': True},
+        {'text': 'LE', 'join': True}, {'text': 'LU', 'join': True},
+    ]
+    h_al, t_al = ocr._held(row_allelu, known)
+    assert h_al == t_al == 11, (h_al, t_al)
+
+    # 3. _mend_hyphenated: 'glo- RY(8) fy', 'AL-LE-LE AT-', 'MYS-Tic I-Cy', and carried 'theoto' + 'P xos,'.
+    r_glo = [
+        {'text': 'glo', 'x0': 10, 'x1': 40, 'join': True, 'sure': 89.0},
+        {'text': 'RY', 'x0': 50, 'x1': 70, 'join': False, 'sure': 8.0},
+        {'text': 'fy', 'x0': 80, 'x1': 105, 'join': False, 'sure': 89.0},
+    ]
+    m_glo = ocr._mend_hyphenated(r_glo, known, ways)
+    assert [x['text'].lower() for x in m_glo] == ['glo', 'ri', 'fy'] and m_glo[1]['join'], m_glo
+
+    r_al = [
+        {'text': 'AL', 'x0': 10, 'x1': 30, 'join': True, 'sure': 25.0},
+        {'text': 'LE', 'x0': 35, 'x1': 55, 'join': True, 'sure': 25.0},
+        {'text': 'LE', 'x0': 60, 'x1': 80, 'join': False, 'sure': 96.0},
+        {'text': 'AT', 'x0': 90, 'x1': 115, 'join': True, 'sure': 1.0},
+    ]
+    m_al = ocr._mend_hyphenated(r_al, known, ways)
+    assert [x['text'] for x in m_al] == ['AL', 'LE', 'LU', 'IA'], m_al
+
+    r_mys = [
+        {'text': 'MYS', 'x0': 10, 'x1': 50, 'join': True, 'sure': 84.0},
+        {'text': 'Tic', 'x0': 60, 'x1': 90, 'join': False, 'sure': 25.0},
+        {'text': 'I', 'x0': 95, 'x1': 105, 'join': True, 'sure': 25.0},
+        {'text': 'Cy', 'x0': 110, 'x1': 135, 'join': False, 'sure': 25.0},
+    ]
+    m_mys = ocr._mend_hyphenated(r_mys, known, ways)
+    assert [x['text'] for x in m_mys] == ['MYS', 'TI', "C'LY"], m_mys
+
+    r_theo = [
+        {'text': 'P', 'x0': 5, 'x1': 15, 'join': False, 'sure': 30.0},
+        {'text': 'xos,', 'x0': 20, 'x1': 55, 'join': False, 'sure': 35.0},
+        {'text': 'MA', 'x0': 70, 'x1': 100, 'join': True, 'sure': 60.0},
+        {'text': 'RY', 'x0': 105, 'x1': 130, 'join': False, 'sure': 70.0},
+    ]
+    m_theo = ocr._mend_hyphenated(r_theo, known, ways, carried='theoto')
+    assert m_theo[1]['text'].lower() == 'kos,', m_theo
+
+    # Known opening word 'AND' must NOT be corrupted by a fallback carried stem.
+    r_and = [{'text': 'AND', 'x0': 10, 'x1': 50, 'join': False, 'sure': 80.0}]
+    assert ocr._mend_hyphenated(r_and, known, ways, carried='theoto')[0]['text'] == 'AND'
+
+    # 4. _mend_trigram: drop stray low-conf 'O'/'o' and trailing 1-letter junk run after '.'.
+    r_o = [
+        {'text': 'O', 'x0': 5, 'x1': 18, 'join': False, 'sure': 0.0},
+        {'text': 'THEY', 'x0': 25, 'x1': 70, 'join': False, 'sure': 90.0},
+        {'text': 'SHALL', 'x0': 80, 'x1': 130, 'join': False, 'sure': 91.0},
+        {'text': 'O', 'x0': 140, 'x1': 155, 'join': False, 'sure': 9.0},
+        {'text': 'OB', 'x0': 160, 'x1': 185, 'join': True, 'sure': 50.0},
+        {'text': 'TAIN', 'x0': 190, 'x1': 230, 'join': False, 'sure': 50.0},
+        {'text': 'TRIN', 'x0': 240, 'x1': 280, 'join': True, 'sure': 90.0},
+        {'text': 'I', 'x0': 285, 'x1': 295, 'join': True, 'sure': 80.0},
+        {'text': 'TY.', 'x0': 300, 'x1': 330, 'join': False, 'sure': 90.0},
+        {'text': 'o', 'x0': 340, 'x1': 350, 'join': False, 'sure': 20.0},
+        {'text': 'I', 'x0': 360, 'x1': 368, 'join': False, 'sure': 42.0},
+        {'text': 'I', 'x0': 375, 'x1': 383, 'join': False, 'sure': 50.0},
+    ]
+    m_o = ocr._mend_trigram(r_o, known)
+    assert [x['text'] for x in m_o] == ['THEY', 'SHALL', 'OB', 'TAIN', 'TRIN', 'I', 'TY.'], m_o
+
+    # Real vocative ', O PURE' after comma must NEVER be dropped even at low confidence.
+    r_voc = [
+        {'text': 'RA', 'x0': 10, 'x1': 30, 'join': True, 'sure': 90.0},
+        {'text': 'DI', 'x0': 35, 'x1': 55, 'join': True, 'sure': 90.0},
+        {'text': 'ANT,', 'x0': 60, 'x1': 100, 'join': False, 'sure': 90.0},
+        {'text': 'O', 'x0': 115, 'x1': 130, 'join': False, 'sure': 10.0},
+        {'text': 'PURE', 'x0': 145, 'x1': 195, 'join': False, 'sure': 90.0},
+    ]
+    assert [x['text'] for x in ocr._mend_trigram(r_voc, known)] == ['RA', 'DI', 'ANT,', 'O', 'PURE']
+    # Zero-conf caret 'A(0)' with no bigram support drops; standalone vowelless 3-letter OOV ('tgr') drops.
+    r_car = [
+        {'text': 'cor', 'x0': 10, 'x1': 30, 'join': True, 'sure': 70.0},
+        {'text': 'rup', 'x0': 35, 'x1': 55, 'join': True, 'sure': 70.0},
+        {'text': 'tion', 'x0': 60, 'x1': 90, 'join': False, 'sure': 70.0},
+        {'text': 'A', 'x0': 100, 'x1': 112, 'join': False, 'sure': 0.0},
+        {'text': 'bring', 'x0': 125, 'x1': 170, 'join': False, 'sure': 80.0},
+    ]
+    assert [x['text'] for x in ocr._mend_trigram(r_car, known)] == ['cor', 'rup', 'tion', 'bring']
+    assert [x['text'] for x in ocr._prune_stray_letters(
+        [{'text': 'thy', 'join': False}, {'text': 'tgr', 'join': False}, {'text': 'stand', 'join': False}], known
+    )] == ['thy', 'stand']
+
+    # 5. _mend_page_repeat keeps join state distinct: 'Smert- vi-' stays 'vi-', while "smert' yo-" mends to 'vo-'.
+    found_rep = [
+        [
+            {'text': 'Smert', 'join': True, 'sure': 84.0},
+            {'text': 'vi', 'join': True, 'sure': 61.0},
+            {'text': 'yu', 'join': False, 'sure': 61.0},
+            {'text': "smert'vo", 'join': True, 'sure': 81.0},
+            {'text': 'prav,', 'join': False, 'sure': 88.0},
+            {'text': "smert'", 'join': False, 'sure': 60.0},
+            {'text': 'yo', 'join': True, 'sure': 67.0},
+            {'text': 'prav,', 'join': False, 'sure': 91.0},
+        ],
+        [
+            {'text': 'Smert', 'join': True, 'sure': 80.0},
+            {'text': 'Vi', 'join': True, 'sure': 89.0},
+            {'text': 'yu', 'join': False, 'sure': 89.0},
+            {'text': "smert'", 'join': False, 'sure': 80.0},
+            {'text': 'Vo', 'join': True, 'sure': 80.0},
+            {'text': 'prav,', 'join': False, 'sure': 90.0},
+        ],
+    ]
+    ocr._mend_page_repeat(found_rep)
+    assert found_rep[0][1]['text'].lower() == 'vi', f'Smert- vi- must not mend to vo-: {found_rep[0]}'
+    assert found_rep[0][6]['text'].lower() == 'vo', f"smert' yo- should mend to vo-: {found_rep[0]}"
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2215,6 +2348,7 @@ TESTS = [
     test_r6_pedal_rests_noise_gate_and_chunk_ocr,
     test_r6_5c_rest_guards_and_ocr_mending,
     test_r6_5d_hollow_chords_detached_stems_grace_and_ties,
+    test_r6_5e_ocr_word_bands_and_mending,
 ]
 
 

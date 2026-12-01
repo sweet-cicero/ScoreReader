@@ -205,6 +205,54 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
                     and x + w > left and x < right
                     and not any(band['top'] <= y + h / 2 <= band['bottom'] for band in found)]
             bands.extend(_staggered(rest, space, left, right))
+        elif STAGGER and HEIGHTS and staggered and top >= upper['rows'][4]:
+            # Single shifted-height word beside a normal lyric band (e.g. a word raised to clear a bass stem):
+            # detect as a sibling row so _beside() links it via HEIGHTS ('twin') and trims the main band's edge.
+            found = [band for band in bands if top <= band['top'] < bottom]
+            if len(found) == 1 and not found[0].get('own') and not found[0].get('few'):
+                main = found[0]
+                left, right = int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))
+                main_h = max(1, main['bottom'] - main['top'])
+                main_lets = [
+                    (x, y, w, h) for x, y, w, h in letters
+                    if main['top'] <= y + h / 2 <= main['bottom']
+                    and main['x0'] <= x + w / 2 <= main['x1'] and not bow((x, y, w, h))
+                ]
+                rest = [
+                    (x, y, w, h) for x, y, w, h in letters
+                    if y >= top and y + h <= bottom and x + w > left and x < right
+                    and not (main['top'] <= y + h / 2 <= main['bottom'])
+                    and 0.65 * main_h <= h <= 1.45 * main_h and not bow((x, y, w, h))
+                ]
+                if main_lets and len(rest) >= STAGGER[0]:
+                    mx0 = min(x for x, _, _, _ in main_lets)
+                    mx1 = max(x + w for x, _, w, _ in main_lets)
+                    for sub in _staggered(rest, space, left, right):
+                        sub_lets = [
+                            (x, y, w, h) for x, y, w, h in rest
+                            if sub['top'] <= y + h / 2 <= sub['bottom']
+                            and sub['x0'] <= x + w / 2 <= sub['x1']
+                        ]
+                        if len(sub_lets) < STAGGER[0]:
+                            continue
+                        sx0 = min(x for x, _, _, _ in sub_lets)
+                        sx1 = max(x + w for x, _, w, _ in sub_lets)
+                        vgap = max(main['top'] - sub['bottom'], sub['top'] - main['bottom'])
+                        sub_h = sub['bottom'] - sub['top']
+                        if (sx1 < mx0 - 0.5 * space or sx0 > mx1 + 0.5 * space) \
+                                and vgap <= HEIGHTS[0] * max(main_h, sub_h) \
+                                and 0.70 * main_h <= sub_h <= 1.50 * main_h:
+                            bands.append({
+                                'top': sub['top'], 'bottom': sub['bottom'],
+                                'x0': max(left, int(sx0 - HEIGHTS[1] * space)),
+                                'x1': min(right, int(sx1 + HEIGHTS[1] * space)),
+                            })
+                            # Trim the main band away from the shifted word so it doesn't slice half-letters.
+                            if sx1 < mx0:
+                                main['x0'] = max(main['x0'], int(mx0 - HEIGHTS[1] * space))
+                            else:
+                                main['x1'] = min(main['x1'], int(mx1 + HEIGHTS[1] * space))
+                            break
         if staggered and top >= upper['rows'][4] and not any(top <= band['top'] < bottom for band in bands):
             # Fallback for tall handwritten or wide connected/cursive lyric CCs when strict band detection found nothing.
             left, right = int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))

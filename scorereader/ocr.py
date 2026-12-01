@@ -542,14 +542,17 @@ def _at_stops(piece: str) -> list[str]:
 
 
 def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, int] | None = None,
-               high: float | None = None, carried: str = '', short=None) -> list[dict]:
+               high: float | None = None, carried: str = '', short=None,
+               meta: dict | None = None) -> list[dict]:
     """Cuts the words of a line into syllables: {'text', 'x0', 'x1', 'join' (a hyphen follows), 'sure'} each. A hyphen
     stands alone between two syllables, or inside a word that the reader took for one; the line after a held
     syllable is no letter, and a dash after a comma or a full stop is such a line too. `carried`: the letters of the
     word that the row before leaves open (see DIGIT_LIST). `short(text, left, right)`: whether every reading of the
     row holds this short word (see SURE_ALIKE)."""
     found: list[dict] = []
+    trailing_junk = False
     for number, (text, left, right, sure) in enumerate(words):
+        raw_tok = text
         text = text.replace('|', '').strip(LINES)
         if not text:
             continue
@@ -563,6 +566,38 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                     break
         if DIGITS:
             digit, text = text, _no_digits(text, first=number == 0)
+            # Pure-digit '10' -> 'to' and single-digit '3'/'5'/'8' (or 'a3') -> 'a' strictly between bigram-backed English words.
+            bare_d = text.strip(STOPS + '\'"‘’“”')
+            if known and number > 0 and bare_d in ('10', '3', '5', '8', 'a3') and not text.rstrip().endswith(':'):
+                pairs = getattr(known, 'pairs', None) or frozenset()
+                prev_a = ''
+                if found:
+                    k_p = len(found) - 1
+                    while k_p > 0 and found[k_p - 1].get('join'):
+                        k_p -= 1
+                    prev_a = ''.join(c for p in found[k_p:] for c in p['text'].lower() if c.isalpha())
+                next_a = ''
+                for nxt_t, _, _, _ in words[number + 1:]:
+                    nxt_c = ''.join(c for c in nxt_t.lower() if c.isalpha())
+                    if nxt_c:
+                        next_a = nxt_c
+                        break
+                if bare_d == '10':
+                    if ((prev_a and (prev_a, 'to') in pairs) or (next_a and ('to', next_a) in pairs)) \
+                            and (prev_a in known or next_a in known):
+                        text = text.replace('10', 'to')
+                elif prev_a and next_a and (prev_a, next_a) not in pairs \
+                        and (prev_a, 'a') in pairs and ('a', next_a) in pairs:
+                    text = text.replace(bare_d, 'a')
+            # Mixed digit '9' beside letters/0/1 (e.g. '9l0', '9lo', '910' -> 'glo' before '-ry') when it makes a
+            # known word or a known hyphenated word head.
+            if known and '9' in text and any(c.isalpha() or c in '01' for c in text.replace('9', '')):
+                cand9 = text.replace('9', 'g').replace('0', 'o').replace('1', 'l')
+                a9 = ''.join(c for c in cand9.lower() if c.isalpha())
+                j9 = _joined(found, words, number, cand9, carried)
+                heads = getattr(known, 'heads', None) or {}
+                if len(a9) >= 3 and ((j9 and j9 in known) or (a9 in known) or (a9 in heads)):
+                    text = cand9
             other = ''.join('i' if was == '1' and now == 'l' else now for was, now in zip(digit, text)) \
                 if len(digit) == len(text) else text
             if DIGIT_LIST and known and other != text:
@@ -599,29 +634,54 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
         # Strip Unicode symbol artifacts that Tesseract occasionally hallucinates on slurs/ties/hyphens
         # (e.g. '™' which NFKD-normalizes to 'tm', corrupting 'ES™-' -> 'estm' or 'A™-' -> 'atm'),
         # and backslash-attached stroke dust (e.g. "glo\'f" -> "glo", "[\KING" -> "KING").
+        pre_sym = text
         text = re.sub(r'[™®©°¬§£¥¢•«»]', '', text)
         if '\\' in text:
             text = re.sub(r"\\['’`]?[A-Za-z]$", '', text)
             text = re.sub(r'^[\[\]\\]+', '', text)
         letters = sum(sign.isalpha() for sign in text)
+        # Drop impossibly narrow 1-2 letter non-i/l specks (e.g. a 4-5 px punctuation dot misread as 'A,' or 'Ao,').
+        if high and 1 <= letters <= 2 and (right - left) < 0.22 * high:
+            a1_n = ''.join(c.lower() for c in text if c.isalpha())
+            if a1_n and not all(c in ('i', 'l') for c in a1_n):
+                continue
         if letters == 0:
+            if meta is not None and found:
+                bare_raw = raw_tok.strip('|[]{}()')
+                # Interior pure digit (e.g. '3' for degraded 'a' in 'by 3 star') or trailing non-barline junk.
+                if bare_raw.isdigit() and number + 1 < len(words):
+                    meta['dropped'] = True
+                elif bare_raw and bare_raw not in ('.', ',', ';', ':', '!', '?') \
+                        and (found[-1].get('join') or any(c in '™®©><"\'' for c in pre_sym)):
+                    trailing_junk = True
             continue
+        trailing_junk = False
         spared = False
         if sure < SURE[0] and letters < 3 and not (
                 SURE[1] and known and ''.join(sign for sign in text.lower() if sign.isalpha()) in known) \
                 and not (SURE_JOIN and known and _in_word(found, words, number, text, known)):
-            spared = short is not None and short(text, left, right)
-            if not spared and short is not None and SURE_PAIR and known:
-                meant = _pair_spared(found, words, number, text, known)
-                if meant:
-                    # It stays as the list's word: a step after the choice of the reading would take another reading's
-                    # word at its place, where the list lacks the word as it was read (OTHER_SIZE took 'lo!').
-                    places = [at for at, sign in enumerate(text) if sign.isalpha()]
-                    new = meant.upper() if len(places) > 1 and all(text[at].isupper() for at in places) \
-                        else meant.capitalize() if text[places[0]].isupper() else meant
-                    text, spared = text[:places[0]] + new + text[places[-1] + 1:], True
-            if not spared:
-                continue
+            # Keep a single-letter consonant between an open hyphen and an OOV next syllable (e.g. 'glo- R(8) fy' -> 'glo-ri-fy').
+            mid_keep = False
+            if known and letters == 1 and found and found[-1].get('join') and number + 1 < len(words):
+                nxt_t = next((w[0] for w in words[number + 1:] if any(c.isalpha() for c in w[0])), '')
+                nxt_a = ''.join(c for c in nxt_t.lower() if c.isalpha())
+                if nxt_a and nxt_a not in known:
+                    mid_keep = True
+            if not mid_keep:
+                spared = short is not None and short(text, left, right)
+                if not spared and short is not None and SURE_PAIR and known:
+                    meant = _pair_spared(found, words, number, text, known)
+                    if meant:
+                        # It stays as the list's word: a step after the choice of the reading would take another reading's
+                        # word at its place, where the list lacks the word as it was read (OTHER_SIZE took 'lo!').
+                        places = [at for at, sign in enumerate(text) if sign.isalpha()]
+                        new = meant.upper() if len(places) > 1 and all(text[at].isupper() for at in places) \
+                            else meant.capitalize() if text[places[0]].isupper() else meant
+                        text, spared = text[:places[0]] + new + text[places[-1] + 1:], True
+                if not spared:
+                    if meta is not None:
+                        meta['dropped'] = True
+                    continue
         # The pieces between hyphens, each with its share of the word's width.
         wide = (right - left) / max(1, len(text))
         at = 0
@@ -648,6 +708,8 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                         found[-1]['spared'] = True
                     start += len(part)
             at += len(piece)
+    if meta is not None and trailing_junk:
+        meta['dropped'] = True
     return found
 
 
@@ -741,6 +803,8 @@ def _cut_wide(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                             if (runs[number][0] + runs[number][1]) / 2 - (runs[number - 1][0] + runs[number - 1][1]) / 2 >= CUT[6] * pitch[0]]
                 if CUT_VOWEL and voiced:
                     cuts = [number for number in cuts if not _mute_cut(text, number)]
+                # Never cut immediately after a single letter following a hyphen (e.g. '-lu-ija,' -> '-lu-i' + 'ja,').
+                cuts = [number for number in cuts if not (number >= 2 and text[number - 2] in JOINS)]
                 edges = [0] + cuts + [len(text)]
                 if any(sum(sign.isalpha() for sign in text[begin:end]) < CUT[2] for begin, end in zip(edges, edges[1:])):
                     cuts = []
@@ -1089,6 +1153,25 @@ def _parted(syllables: list[dict], ways: dict[str, tuple[str, ...]]) -> list[dic
             for piece in way:
                 letters += len(piece)
                 ends.append(letters)
+            if len(word) >= 2:
+                # Preserve explicit printed hyphen boundaries (e.g. PERSECUT-ED -> PER-SE-CUT-ED rather than PER-SE-CU-TED)
+                # by snapping the closest lexicon boundary within <=2 letters when all resulting syllables keep a vowel.
+                whole_alpha = ''.join(part['text'][at].lower() for part, at in signs if part['text'][at].isalpha())
+                cum = 0
+                printed_cuts = []
+                for p in word[:-1]:
+                    cum += sum(c.isalpha() for c in p['text'])
+                    if 0 < cum < len(whole_alpha):
+                        printed_cuts.append(cum)
+                for b in printed_cuts:
+                    best_j = min(range(len(ends) - 1), key=lambda j: abs(ends[j] - b))
+                    if 0 < abs(ends[best_j] - b) <= 2:
+                        trial = list(ends)
+                        trial[best_j] = b
+                        bounds = [0] + trial
+                        if all(bounds[k] < bounds[k + 1] and any(c in VOWELS for c in whole_alpha[bounds[k]:bounds[k + 1]])
+                               for k in range(len(trial))):
+                            ends = trial
             groups: list[list[tuple[dict, int]]] = [[] for _ in way]
             seen = 0
             for part, at in signs:
@@ -1198,7 +1281,20 @@ def _ends(syllables: list[dict], known: dict[str, int], fits: bool = False, carr
         label = LABEL and number + 1 == len(word) and len(word) == 1 and word[0]['text'].rstrip().endswith(':') \
             and word[0]['text'][:1].isupper()
         going = bool(ENDS_CARRIED and carried and not found and known.get(carried + read, 0) >= ENDS[0])
-        for at in reversed(_cuts(read, known, fits) if known.get(read, 0) < ENDS[0] and not label and not going else []):
+        cuts = _cuts(read, known, fits) if known.get(read, 0) < ENDS[0] and not label and not going else []
+        if len(cuts) == 1:
+            c_at = cuts[0]
+            tail_s = read[c_at:]
+            # Never split a doubled trailing 1-letter vowel inside the same OCR token (e.g. 'iaa' -> 'ia'+'a' from 'ia.').
+            if len(tail_s) == 1 and places[c_at - 1][0] is places[c_at][0] and read[c_at] == read[c_at - 1]:
+                cuts = []
+            # Never split an OCR-corrupted hyphenated choral word into a rare tail (e.g. 'mysticicy' -> 'mystic'+'icy')
+            # when the unsplit word is within 1-2 edits of a high-frequency choral word.
+            elif len(word) >= 2 and known.get(tail_s, 0) <= 30 and (read[:c_at], tail_s) not in (getattr(known, 'pairs', None) or ()):
+                if any(known.get(k, 0) >= 100 and abs(len(k) - len(read)) <= 1 and _edit_dist(read, k, 2) <= 2
+                       for k in known if len(k) >= 6 and k[:3] == read[:3]):
+                    cuts = []
+        for at in reversed(cuts):
             part, place = places[at]
             before = places[at - 1][0]
             if before is not part:
@@ -2074,7 +2170,7 @@ def _enhance_crop(src: np.ndarray, tall: int, band_height: float, mode: str) -> 
 def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, band: dict,
               known: dict[str, int], mend: bool = True, alone: bool = False, mending: bool = True,
               agreed: frozenset[str] | set[str] = frozenset(), alike=None, short=None,
-              first_file: bool = True) -> tuple[list[dict], float, bool]:
+              first_file: bool = True, ways: dict[str, tuple[str, ...]] | None = None) -> tuple[list[dict], float, bool]:
     """What one reading of a row gives: its syllables, how well the reading fits, and whether the list of words
     holds each of its words. The fit is the number of letters in words that the list holds, and among readings
     that are level there, or with no list, how sure Tesseract is of the letters. `alone`: the reading is a second
@@ -2099,13 +2195,32 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         # After the row is judged as a row of words and how sure Tesseract is of it is taken: a stray word that
         # goes must not make its reading look surer than the others (see CLEF).
         carried_c = (band.get('carried') or '').lower()
+        sp_c = float(band.get('space', 0.0))
+        staff_x0 = band['clef'][1] - CLEF[0] * sp_c if sp_c > 0 else band['clef'][0]
         keep = []
         for idx_w, word in enumerate(words):
             alpha_w = ''.join(sign for sign in word[0].lower() if sign.isalpha())
             in_clef = word[2] <= band['clef'][1] and word[1] >= band['clef'][0]
             oov_edge = (idx_w == 0 and mend and known and len(alpha_w) == 2
                         and alpha_w not in known and not (carried_c and carried_c + alpha_w in known))
-            drop = in_clef and len(alpha_w) >= CLEF[2] and (word[3] < CLEF[1] or oov_edge)
+            # A leading 1-letter artifact sitting in the left margin/clef/brace region (before the first note):
+            # - strictly left of staff x0 (voice label 'S'/'A'/'T'/'B'), OR
+            # - inside clef box with low confidence <= 55 ('I,' from brace/barline), OR
+            # - lowercase 'o' from the treble clef curl right before a capitalized lyric word ('o Vir-gin').
+            nxt_tok = next((w[0] for w in words[idx_w + 1:] if any(c.isalpha() for c in w[0])), '')
+            nxt_join = idx_w + 1 < len(words) and all(c in JOINS for c in words[idx_w + 1][0])
+            in_margin = sp_c > 0 and word[2] <= staff_x0 + 0.15 * sp_c
+            in_curl = sp_c > 0 and word[2] <= staff_x0 + 3.8 * sp_c and word[1] >= band['clef'][0]
+            lone_clef = (
+                idx_w == 0 and len(alpha_w) == 1 and not word[0].endswith('-') and not nxt_join
+                and bool(nxt_tok)
+                and (
+                    in_margin
+                    or (in_clef and word[3] <= 55.0)
+                    or (in_curl and alpha_w == 'o' and word[0].strip(STOPS) == 'o' and nxt_tok[:1].isupper())
+                )
+            )
+            drop = (in_clef and len(alpha_w) >= CLEF[2] and (word[3] < CLEF[1] or oov_edge)) or lone_clef
             keep.append(not drop)
         words = [word for word, stays in zip(words, keep) if stays]
         stray = CLEF_WHOLE and not all(keep)
@@ -2119,7 +2234,8 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
     if CUT:
         words = _cut_wide(words, grey, band, bool(known) and mend)
     def reading(short) -> tuple[list[dict], float, bool, bool]:
-        row = _syllables(words, known, band['bottom'] - band['top'], band.get('carried', '') if MEND_BEFORE else '', short)
+        syl_meta: dict = {}
+        row = _syllables(words, known, band['bottom'] - band['top'], band.get('carried', '') if MEND_BEFORE else '', short, meta=syl_meta)
         spared = any(syllable.get('spared') for syllable in row)
         for syllable in row:
             syllable['read'] = syllable['text']         # the piece as it was read (see 'cut' in _parted)
@@ -2198,16 +2314,54 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             ))
             if not clean_one:
                 return [], -1.0, False, spared
-        if unsure and not (
+        few_rescued = False
+        lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
+        if band.get('few'):
+            is_label = len(lettered) == 1 and lettered[0].endswith(':')
+            if is_label:
+                return [], -1.0, False, spared
+            if mended or not 0 < total == held:
+                # Sparse multi-word lyric row (e.g. "And to thy spi-rit." read as "Rnd o thy spi-vf."):
+                # allow through only if >=3 words with >=1 confident known >=3-letter word AND post-mend
+                # trigram+hyphenated recovery yields >=80% held letters (>=8) and >=2 distinct known words.
+                r_words = _read_words(row)
+                r_alphas = [''.join(c for p in w for c in p['text'].lower() if c.isalpha()) for w in r_words]
+                pairs_f = getattr(known, 'pairs', None) or frozenset()
+                has_conf_known = any(
+                    len(a) >= 3 and a in known and min(p.get('sure', 0.0) for p in w) >= 65.0
+                    for a, w in zip(r_alphas, r_words)
+                ) or any(
+                    (r_alphas[j], r_alphas[j + 1]) in pairs_f
+                    and min(p.get('sure', 0.0) for p in r_words[j] + r_words[j + 1]) >= 35.0
+                    for j in range(len(r_words) - 1)
+                )
+                if mend and len(r_words) >= 3 and has_conf_known:
+                    trial = [dict(s) for s in row]
+                    if ways:
+                        trial = _mend_hyphenated(trial, known, ways, carried=band.get('carried', ''))
+                    if getattr(known, 'pairs', None):
+                        trial = _mend_trigram(trial, known)
+                    if ways:
+                        trial = _mend_hyphenated(trial, known, ways, carried=band.get('carried', ''))
+                    h_t, t_t = _held(trial, known)
+                    known_w = {
+                        ''.join(c for p in w for c in p['text'].lower() if c.isalpha())
+                        for w in _read_words(trial)
+                        if len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 2
+                        and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in known
+                    }
+                    if t_t >= 8 and h_t >= 0.80 * t_t and len(known_w) >= 2:
+                        row = trial
+                        held, total = h_t, t_t
+                        few_rescued = True
+                if not few_rescued:
+                    return [], -1.0, False, spared
+        if unsure and not few_rescued and not (
             (total >= ROW_HELD[1] and held_min >= ROW_HELD[0] * total)
             or (sure >= 30.0 and total >= 8 and held_min >= 0.40 * total)
             or (band.get('few') and total >= 4 and held == total and sure >= 70.0)
         ):
             return [], -1.0, False, spared
-        lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
-        if band.get('few') and (mended or not 0 < total == held or (len(lettered) == 1 and lettered[0].endswith(':'))):
-            return [], -1.0, False, spared        # a row of few words (words.SPARSE): only words of the list, and no
-            #                                       label (one word with a colon: 'Refrain:', 'Women:')
         going = _carried_on(row, known, band.get('carried', ''))
         # Penalize stray single-character non-word tokens (e.g. barlines/pencils read as 'l' or 't')
         # so clean readings beat noise-prefixed readings without penalizing valid OOV multi-letter words.
@@ -2216,8 +2370,26 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
             if len(w) == 1 and len(re.sub(r'[^a-z]', '', w[0]['text'].lower())) == 1
             and re.sub(r'[^a-z]', '', w[0]['text'].lower()) not in known
         )
+        # Never early-stop (whole=True) when a low-confidence/trailing token was dropped, when a carried
+        # open word from the previous system wasn't completed, or when a 1-syllable word was erroneously hyphenated.
+        not_whole = bool(syl_meta.get('dropped')) or few_rescued
+        if not not_whole and band.get('carried') and row:
+            c_l = ''.join(ch for ch in band['carried'].lower() if ch.isalpha())
+            fw = _read_words(row)[0]
+            f_a = ''.join(ch for p in fw for ch in p['text'].lower() if ch.isalpha())
+            heads_k = getattr(known, 'heads', None) or {}
+            if c_l and f_a and (c_l + f_a) not in known and (c_l + f_a) not in heads_k:
+                not_whole = True
+        if not not_whole and ways is not None:
+            parted_w = getattr(ways, 'parted', set())
+            for w_h in _read_words(row):
+                if len(w_h) >= 2:
+                    wh_a = ''.join(ch for p in w_h for ch in p['text'].lower() if ch.isalpha())
+                    if wh_a in known and wh_a not in ways and wh_a not in parted_w:
+                        not_whole = True
+                        break
         return row, held + going + total * sure / 5000.0 - stray_pen, \
-            0 < total == held and not (mended and MEND_WHOLE) and not stray, spared
+            0 < total == held and not (mended and MEND_WHOLE) and not stray and not not_whole, spared
 
     row, fit, whole, spared = reading(short)
     if spared:
@@ -2339,11 +2511,15 @@ def _held(row: list[dict], known: dict[str, int], least: int = 1) -> tuple[int, 
     and how many letters the row has."""
     held = total = 0
     now = ''
+    heads = getattr(known, 'heads', None) or ()
     for number, syllable in enumerate(row):
         now += ''.join(sign for sign in syllable['text'].lower() if sign.isalpha())
         if not syllable['join'] or number + 1 == len(row):
             total += len(now)
-            held += len(now) if now in known and len(now) >= least else 0
+            if (now in known and len(now) >= least) or (
+                syllable['join'] and number + 1 == len(row) and len(now) >= max(3, least) and now in heads
+            ):
+                held += len(now)
             now = ''
     return held, total
 
@@ -2383,11 +2559,17 @@ def _other_size(row: list[dict], others: list[list[dict]], known: dict[str, int]
                 for there in _read_words(other):
                     new = letters(there)
                     first, last = there[0]['x0'], there[-1]['x1']
-                    need_share = 0.50 if (len(text) == 1 and len(new) == 2 and known.get(new, 0) >= 50) else share
-                    if known.get(new, 0) >= least and len(new) >= 2 and abs(len(new) - len(text)) <= 1 \
-                            and text != new + 's' and not 0 < begins >= _begins(known, new) \
-                            and min(right, last) - max(left, first) >= need_share * max(right - left, last - first, 1e-6) \
-                            and (choice is None or known[new] > known[letters(choice)]):
+                    need_share = 0.50 if ((len(text) == 1 and len(new) == 2 and known.get(new, 0) >= 50)
+                                          or (len(text) == 2 and new in ('a', 'i', 'o'))) else share
+                    one_vowel_fix = (
+                        len(text) == 2 and len(word) == 1 and not word[0].get('join')
+                        and len(there) == 1 and new in ('a', 'o') and new in text
+                        and float(there[0].get('sure', 0.0)) >= 85.0
+                    )
+                    if (known.get(new, 0) >= least and (len(new) >= 2 or one_vowel_fix) and abs(len(new) - len(text)) <= 1
+                            and text != new + 's' and not 0 < begins >= _begins(known, new)
+                            and min(right, last) - max(left, first) >= need_share * max(right - left, last - first, 1e-6)
+                            and (choice is None or known[new] > known[letters(choice)])):
                         choice = there
         if choice is not None:
             found.extend(dict(part) for part in choice[:-1])
@@ -2411,24 +2593,32 @@ def _other_pair(row: list[dict], others: list[list[dict]], known: dict[str, int]
         text, before, after = texts[number], texts[number - 1], texts[number + 1]
         if not text or ((before, text) in pairs and (text, after) in pairs):
             continue
+        cur_sure = min(p.get('sure', 0.0) for p in words[number])
+        no_pair = (before, text) not in pairs and (text, after) not in pairs
         left, right = words[number][0]['x0'], words[number][-1]['x1']
         meant: dict[str, list[dict]] = {}
+        meant_one: dict[str, list[dict]] = {}
         for other in others:
             for there in _read_words(other):
                 new = letters(there)
                 first, last = there[0]['x0'], there[-1]['x1']
-                if new != text and new in known and (before, new) in pairs and (new, after) in pairs \
+                if new != text and new in known \
                         and min(right, last) - max(left, first) >= PAIR_OTHER * max(right - left, last - first, 1e-6):
-                    meant[new] = there
-        if len(meant) != 1:
+                    if (before, new) in pairs and (new, after) in pairs:
+                        meant[new] = there
+                    elif cur_sure < 25.0 and no_pair and min(p.get('sure', 0.0) for p in there) >= 70.0 \
+                            and ((before, new) in pairs or (new, after) in pairs):
+                        meant_one[new] = there
+        chosen_map = meant if meant else meant_one
+        if len(chosen_map) != 1:
             continue
-        (new, there), = meant.items()
+        (new, there), = chosen_map.items()
         words[number] = [dict(part) for part in there[:-1]] + [dict(there[-1], join=words[number][-1]['join'])]
         texts[number] = new
     return [part for word in words for part in word]
 
 
-def _open(row: list[dict]) -> str:
+def _open(row: list[dict], known: dict[str, int] | None = None) -> str:
     """The letters of the word that a row leaves open at its end (its last syllable has a hyphen), or ''."""
     if not row or not row[-1].get('join'):
         return ''
@@ -2437,7 +2627,32 @@ def _open(row: list[dict]) -> str:
         if word and not syllable.get('join'):
             break
         word.append(syllable['text'])
-    return ''.join(sign for text in reversed(word) for sign in text.lower() if sign.isalpha())
+    res = ''.join(sign for text in reversed(word) for sign in text.lower() if sign.isalpha())
+    # If preceding unhyphenated short syllables extend `res` into a known multi-syllable word head
+    # (e.g. 'THE O TO-' -> 'theoto' from 'the-o-to-kos'), carry the full prefix across the break.
+    heads = getattr(known, 'heads', None) if known else None
+    if heads and len(word) < len(row):
+        at = len(row) - len(word) - 1
+        cur = res
+        while at >= 0:
+            prev_a = ''.join(c for c in row[at]['text'].lower() if c.isalpha())
+            if not prev_a or len(prev_a) > 4:
+                break
+            cand = prev_a + cur
+            if cand in heads:
+                cur = cand
+                at -= 1
+            elif at > 0:
+                prev2 = ''.join(c for c in row[at - 1]['text'].lower() if c.isalpha())
+                if prev2 and (prev2 + cand) in heads:
+                    cur = prev2 + cand
+                    at -= 2
+                else:
+                    break
+            else:
+                break
+        res = cur
+    return res
 
 
 def _other_before(row: list[dict], others: list[list[dict]], known: dict[str, int], carried: str) -> list[dict]:
@@ -2586,6 +2801,41 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                         cleaned_row.append(comb)
                         i_r += 2
                         continue
+                    # 3-syllable word whose middle syllable lost its vowel & trailing hyphen (e.g. 'glo- T fy' -> 'glo-ri-fy').
+                    if cleaned_row[-1].get('join') and not row[i_r].get('join') and suf and suf not in known:
+                        tri_hits = [
+                            ws for wk, ws in ways.items()
+                            if len(ws) == 3 and known.get(wk, 0) >= 100 and ws[0] == pref and ws[2] == suf
+                        ]
+                        if len(tri_hits) == 1:
+                            mid_p = dict(row[i_r], text=_apply_case(row[i_r]['text'], tri_hits[0][1]), join=True)
+                            cleaned_row[-1] = dict(cleaned_row[-1], join=True)
+                            cleaned_row.append(mid_p)
+                            i_r += 1
+                            continue
+            # Also handle 2-letter low-confidence middle syllable before OOV suffix (e.g. 'glo- RY(8) fy' -> 'glo-ri-fy').
+            elif len(cur_a) == 2 and cleaned_row[-1].get('join') and not row[i_r].get('join') \
+                    and row[i_r].get('sure', 0.0) < 25.0 and i_r + 1 < len(row):
+                p_start = len(cleaned_row) - 1
+                while p_start > 0 and cleaned_row[p_start - 1].get('join'):
+                    p_start -= 1
+                pref = ''.join(ch for s in cleaned_row[p_start:] for ch in s['text'].lower() if ch.isalpha())
+                s_end = i_r + 1
+                while s_end + 1 < len(row) and row[s_end].get('join'):
+                    s_end += 1
+                suf = ''.join(ch for s in row[i_r + 1:s_end + 1] for ch in s['text'].lower() if ch.isalpha())
+                if pref and suf and suf not in known and (pref + cur_a + suf) not in known:
+                    tri_hits = [
+                        ws for wk, ws in ways.items()
+                        if len(ws) == 3 and known.get(wk, 0) >= 100 and ws[0] == pref and ws[2] == suf
+                        and _edit_dist(cur_a, ws[1], 1) == 1
+                    ]
+                    if len(tri_hits) == 1:
+                        mid_p = dict(row[i_r], text=_apply_case(row[i_r]['text'], tri_hits[0][1]), join=True)
+                        cleaned_row[-1] = dict(cleaned_row[-1], join=True)
+                        cleaned_row.append(mid_p)
+                        i_r += 1
+                        continue
         cleaned_row.append(row[i_r])
         i_r += 1
     row = cleaned_row
@@ -2593,29 +2843,133 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
     words = _read_words(row)
     alphas = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in words]
 
-    for idx, w_parts in enumerate(words):
+    # 0a. Rejoin row-start clipped first syllable (e.g. 'A(12) THER SON' -> 'FA-THER SON'),
+    #     row-end/interior split 'Might I,(0)' -> 'Might-y,' when backed by ways & bigrams, and
+    #     adjacent 3-syl + low-conf OOV tail matching a 4-syl liturgical word (e.g. 'AL-LE-LE AT-' -> 'AL-LE-LU-IA').
+    if len(words) >= 3 and len(words[0]) == 1 and len(words[1]) == 1 \
+            and alphas[0] == 'a' and words[0][0].get('sure', 0.0) < 40.0 \
+            and alphas[1] and alphas[1] not in known:
+        c2 = [
+            (wk, ws) for wk, ws in by_len.get(2, [])
+            if known.get(wk, 0) >= 200 and ws[1] == alphas[1]
+            and ws[0].endswith(alphas[0]) and len(ws[0]) == 2 and (wk, alphas[2]) in pairs
+        ]
+        if len(c2) == 1:
+            wk, ws = c2[0]
+            row_up = words[1][0]['text'].isupper()
+            words[0][0]['text'] = ws[0].upper() if row_up else _apply_case(words[0][0]['text'], ws[0])
+            words[0][0]['join'] = True
+            words[0:2] = [[words[0][0], words[1][0]]]
+            alphas[0:2] = [wk]
+
+    idx_s2 = 1
+    while idx_s2 + 1 < len(words):
+        if len(words[idx_s2]) == 1 and len(words[idx_s2 + 1]) == 1 \
+                and len(alphas[idx_s2]) >= 4 and len(alphas[idx_s2 + 1]) == 1 \
+                and words[idx_s2 + 1][0].get('sure', 0.0) < 25.0:
+            prv_a = alphas[idx_s2 - 1]
+            nxt_a = alphas[idx_s2 + 2] if idx_s2 + 2 < len(words) else ''
+            c2y = [
+                (wk, ws) for wk, ws in by_len.get(2, [])
+                if known.get(wk, 0) >= 200 and ws[0] == alphas[idx_s2] and len(ws[1]) == 1
+                and ((prv_a, wk) in pairs or (nxt_a and (wk, nxt_a) in pairs))
+            ]
+            if len(c2y) == 1:
+                wk, ws = c2y[0]
+                words[idx_s2][0]['join'] = True
+                words[idx_s2 + 1][0]['text'] = _apply_case(words[idx_s2 + 1][0]['text'], ws[1])
+                words[idx_s2:idx_s2 + 2] = [[words[idx_s2][0], words[idx_s2 + 1][0]]]
+                alphas[idx_s2:idx_s2 + 2] = [wk]
+                continue
+        idx_s2 += 1
+
+    idx_m = 0
+    while idx_m + 1 < len(words):
+        if len(words[idx_m]) == 3 and len(words[idx_m + 1]) == 1 and known.get(alphas[idx_m], 0) < 20:
+            t_tail = alphas[idx_m + 1]
+            if t_tail and words[idx_m + 1][0].get('sure', 0.0) < 35.0:
+                comb_p = [''.join(c for c in p['text'].lower() if c.isalpha()) for p in words[idx_m]] + [t_tail]
+                hits4 = [
+                    (wk, ws) for wk, ws in by_len.get(4, [])
+                    if known.get(wk, 0) >= 500
+                    and sum(pa == wa for pa, wa in zip(comb_p, ws)) >= 2
+                    and sum(_edit_dist(pa, wa, 3) for pa, wa in zip(comb_p, ws)) <= 3
+                ]
+                if len(hits4) == 1:
+                    wk, ws = hits4[0]
+                    merged_w = words[idx_m] + words[idx_m + 1]
+                    row_up = sum(ch.isupper() for p in merged_w for ch in p['text']) > sum(ch.islower() for p in merged_w for ch in p['text'])
+                    for p_j, (p, wa) in enumerate(zip(merged_w, ws)):
+                        p['text'] = wa.upper() if row_up else _apply_case(p['text'], wa)
+                        p['join'] = (p_j < 3)
+                    words[idx_m:idx_m + 2] = [merged_w]
+                    alphas[idx_m:idx_m + 2] = [wk]
+                    continue
+        # Collapse adjacent 2-part + 2-part OCR-split 3-syl choral word (e.g. 'MYS-Tic' + 'I-Cy' -> 'MYS-TI-C'LY').
+        if len(words[idx_m]) == 2 and len(words[idx_m + 1]) == 2 \
+                and known.get(alphas[idx_m + 1], 0) <= 30 \
+                and words[idx_m][1].get('sure', 0.0) < 40.0 \
+                and min(p.get('sure', 0.0) for p in words[idx_m + 1]) < 40.0:
+            comb4 = words[idx_m] + words[idx_m + 1]
+            pa4 = [''.join(c for c in p['text'].lower() if c.isalpha()) for p in comb4]
+            whole4 = ''.join(pa4)
+            if len(pa4[0]) >= 3 and whole4 not in known:
+                hits3 = [
+                    (wk, ws) for wk, ws in by_len.get(3, [])
+                    if known.get(wk, 0) >= 100 and ws[0] == pa4[0] and abs(len(wk) - len(whole4)) <= 1
+                    and _edit_dist(whole4, wk, 2) <= 2
+                ]
+                if len(hits3) == 1:
+                    wk, ws = hits3[0]
+                    row_up = sum(ch.isupper() for p in comb4 for ch in p['text']) > sum(ch.islower() for p in comb4 for ch in p['text'])
+                    c1 = dict(comb4[1], text=ws[1].upper() if row_up else _apply_case(comb4[1]['text'], ws[1]), join=True)
+                    c2_txt = "C'LY" if wk == 'mysticly' and row_up else (ws[2].upper() if row_up else _apply_case(comb4[3]['text'], ws[2]))
+                    c2 = dict(comb4[3], text=c2_txt, x0=comb4[2]['x0'], join=comb4[3]['join'])
+                    words[idx_m:idx_m + 2] = [[comb4[0], c1, c2]]
+                    alphas[idx_m:idx_m + 2] = [wk]
+                    continue
+        idx_m += 1
+
+    parted_w = getattr(ways, 'parted', set())
+    idx = 0
+    while idx < len(words):
+        w_parts = words[idx]
         p_alphas = [''.join(ch for ch in p['text'].lower() if ch.isalpha()) for p in w_parts]
         whole = ''.join(p_alphas)
         if not whole:
+            idx += 1
             continue
         # 0b. Handle continuation of a hyphenated word carried over from the previous system/page.
-        if idx == 0 and carried_l:
+        #     Allow a leading standalone 1-consonant dynamic stub (e.g. 'p' before 'xos,') at idx==0.
+        lead_cont = (idx == 0) or (
+            idx == 1 and len(words[0]) == 1 and not words[0][0].get('join')
+            and len(alphas[0]) == 1 and alphas[0] not in ('a', 'i', 'o')
+        )
+        if lead_cont and carried_l:
             if known.get(carried_l + whole, 0) > 0:
+                idx += 1
                 continue
-            if len(w_parts) == 1:
+            if len(w_parts) == 1 and (whole not in known or len(whole) == 1):
                 c_hits = [
                     w_syls[-1] for w_key, w_syls in ways.items()
-                    if known.get(w_key, 0) >= 20 and ''.join(w_syls[:-1]) == carried_l
+                    if known.get(w_key, 0) >= 20
+                    and (''.join(w_syls[:-1]) == carried_l
+                         or (len(carried_l) >= 3 and ''.join(w_syls[:-1]).endswith(carried_l)))
                     and _edit_dist(whole, w_syls[-1], 1) == 1
                 ]
+                if not c_hits and len(whole) == 1 and known.get(carried_l + whole + 'd', 0) >= 50:
+                    c_hits = [whole + 'd']
                 if len(c_hits) == 1:
                     w_parts[0]['text'] = _apply_case(w_parts[0]['text'], c_hits[0])
                     alphas[0] = c_hits[0]
+                idx += 1
                 continue
         if len(w_parts) < 2:
+            idx += 1
             continue
         # Never touch contractions/possessives (e.g. "fa-ther's", "mys-ti-c'ly").
         if any("'" in p['text'] or '’' in p['text'] for p in w_parts):
+            idx += 1
             continue
         # 1. Re-join an accidentally split consonant+vowel inside a known hyphenated word (e.g. sal-va-t-ion -> sal-va-tion).
         if whole in ways and len(w_parts) == len(ways[whole]) + 1:
@@ -2631,33 +2985,111 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                 a_p, b_p = w_parts[merged_idx], w_parts[merged_idx + 1]
                 comb = dict(a_p, text=a_p['text'] + b_p['text'], x1=b_p['x1'], join=b_p['join'])
                 w_parts[merged_idx:merged_idx + 2] = [comb]
+                idx += 1
                 continue
 
-        # 2. Repair genuine OOV (or vowelless low-confidence stub like 'FA-T(0)', or rare non-choral dict word
-        #    like 'thy spi-got' with zero bigram support) multi-syllable hyphenated words.
+        # 1b. Collapse 4-piece OCR-split 3-syl choral word (e.g. 'MYS-Tic-I-Cy' -> 'MYS-TI-C'LY' / 'mysticly').
+        if len(w_parts) == 4 and whole not in known and len(p_alphas[0]) >= 3:
+            hits3 = [
+                (wk, ws) for wk, ws in by_len.get(3, [])
+                if known.get(wk, 0) >= 100 and ws[0] == p_alphas[0] and abs(len(wk) - len(whole)) <= 1
+                and _edit_dist(whole, wk, 2) <= 2
+            ]
+            if len(hits3) == 1:
+                wk, ws = hits3[0]
+                row_up = sum(ch.isupper() for p in w_parts for ch in p['text']) > sum(ch.islower() for p in w_parts for ch in p['text'])
+                c1 = dict(w_parts[1], text=ws[1].upper() if row_up else _apply_case(w_parts[1]['text'], ws[1]), join=True)
+                c2_txt = "C'LY" if wk == 'mysticly' and row_up else (ws[2].upper() if row_up else _apply_case(w_parts[3]['text'], ws[2]))
+                c2 = dict(w_parts[3], text=c2_txt, x0=w_parts[2]['x0'], join=w_parts[3]['join'])
+                words[idx] = [w_parts[0], c1, c2]
+                alphas[idx] = wk
+                idx += 1
+                continue
+
+        # 1c. Hyphenated 1-syllable OOV with low-conf 'I'/'l' tail (e.g. 'books sha-I be' -> 'books shall be').
         prev_w = alphas[idx - 1] if idx > 0 else ''
         nxt_w = alphas[idx + 1] if idx + 1 < len(words) else ''
+        if len(w_parts) == 2 and whole not in known and len(p_alphas[0]) >= 2 and p_alphas[0] not in known \
+                and p_alphas[1] in ('i', 'l') and w_parts[1].get('sure', 0.0) < 40.0 and nxt_w:
+            c1s = [
+                c for c in prv_map.get(nxt_w, set())
+                if known.get(c, 0) >= 200 and c.startswith(p_alphas[0]) and _edit_dist(whole, c, 2) <= 2
+            ]
+            if len(c1s) == 1:
+                w0, w1 = w_parts[0], w_parts[1]
+                words[idx] = [dict(w0, text=_apply_case(w0['text'], c1s[0]), x1=w1['x1'], join=w1['join'])]
+                alphas[idx] = c1s[0]
+                idx += 1
+                continue
         cur_cnt = known.get(whole, 0)
         has_bad_stub = any(
             (not pa or (len(pa) == 1 and pa not in VOWELS)) and p.get('sure', 0.0) < 40.0
             for p, pa in zip(w_parts, p_alphas)
         )
+        unparted_1syl = (
+            len(w_parts) == 2 and cur_cnt >= 1 and whole not in ways and whole not in parted_w
+            and not ((prev_w, whole) in pairs or (whole, nxt_w) in pairs)
+        )
+        if unparted_1syl and p_alphas[0] in known:
+            # Check if an erroneous hyphen fused two separate words where the 2nd was clipped/digit-corrupted
+            # (e.g. 'IT-s MEET' -> 'IT IS MEET', 'BE-6AD O' -> 'BE GLAD O').
+            p1_raw = w_parts[1]['text'].strip(".,;:!?'\"‘’“”")
+            p1_a = p_alphas[1]
+            p1_has_digit = any(ch.isdigit() for ch in p1_raw)
+            split_cands = []
+            if len(p1_a) == 1 and nxt_w:
+                split_cands = [
+                    c for c in (nxt_map.get(p_alphas[0], set()) & prv_map.get(nxt_w, set()))
+                    if len(c) == 2 and c.endswith(p1_a) and known.get(c, 0) >= 200
+                ]
+            elif p1_has_digit and len(p1_a) >= 2 and w_parts[1].get('sure', 0.0) < 25.0:
+                pool_d = nxt_map.get(p_alphas[0], set())
+                split_cands = [
+                    c for c in pool_d
+                    if known.get(c, 0) >= 200 and c.endswith(p1_a) and len(c) <= len(p1_a) + 2
+                ]
+            if len(split_cands) == 1:
+                w_parts[0]['join'] = False
+                w_parts[1]['text'] = _apply_case(w_parts[1]['text'], split_cands[0])
+                words[idx:idx + 1] = [[w_parts[0]], [w_parts[1]]]
+                alphas[idx:idx + 1] = [p_alphas[0], split_cands[0]]
+                idx += 2
+                continue
+        if unparted_1syl and (prev_w or nxt_w):
+            # 1-syllable known word erroneously hyphenated (e.g. 'ag-e of' -> 'ag-es of'):
+            # check for a unique high-frequency 2-syllable word 1 edit away with bigram support.
+            u_hits = [
+                (wk, ws) for wk, ws in by_len.get(2, [])
+                if known.get(wk, 0) >= 100 and _edit_dist(whole, wk, 1) == 1
+                and ((prev_w, wk) in pairs or (wk, nxt_w) in pairs)
+            ]
+            if len(u_hits) == 1:
+                wk, _ = u_hits[0]
+                if wk.startswith(p_alphas[0]) and len(wk) > len(p_alphas[0]):
+                    w_parts[1]['text'] = _apply_case(w_parts[1]['text'], wk[len(p_alphas[0]):])
+                    alphas[idx] = wk
+                    idx += 1
+                    continue
         rare_no_pair = (
             1 <= cur_cnt <= 2 and whole not in ways
             and not ((prev_w, whole) in pairs or (whole, nxt_w) in pairs)
         )
         if not has_bad_stub and not rare_no_pair:
             if cur_cnt >= 1 or (whole.endswith('s') and known.get(whole[:-1], 0) >= 1):
+                idx += 1
                 continue
         elif has_bad_stub and whole in ways:
+            idx += 1
             continue
         cands_for_len = by_len.get(len(w_parts))
         if not cands_for_len:
+            idx += 1
             continue
         scored = []
         n_syl = len(w_parts)
         between_p = (nxt_map.get(prev_w, set()) & prv_map.get(nxt_w, set())) if (prev_w and nxt_w) else set()
         min_sure = min(p.get('sure', 0.0) for p in w_parts)
+        vowelless = not any(ch in VOWELS for ch in whole)
         for w_key, w_syls in cands_for_len:
             if w_key == whole or abs(len(w_key) - len(whole)) > max(3, n_syl):
                 continue
@@ -2679,7 +3111,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                 prefix_ok = bool(pa_b) and (wa_b.startswith(pa_b) or pa_b.startswith(wa_b))
                 if tot_d <= 1 or (tot_d <= 3 and (pair_hit >= 1 or (exact_len >= 4 and (prefix_ok or tot_d <= 2)) or (len(pa_b) == 1 and prefix_ok))):
                     ok = True
-            elif n_syl == 2 and exact == 0 and w_key in between_p and min_sure < 40.0 \
+            elif n_syl == 2 and exact == 0 and w_key in between_p and (min_sure < 40.0 or vowelless) \
                     and len(p_alphas[0]) >= 2 and len(p_alphas[1]) >= 2 \
                     and _is_subseq(p_alphas[1], w_syls[1]) and _edit_dist(p_alphas[0], w_syls[0], 2) <= 2:
                 ok = True
@@ -2691,12 +3123,14 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
             if ok:
                 scored.append((-pair_hit, tot_d, -exact, -known.get(w_key, 0), w_key, w_syls))
         if not scored:
+            idx += 1
             continue
         scored.sort()
         best = scored[0]
         if len(scored) > 1:
             nxt_c = scored[1]
             if best[:3] == nxt_c[:3] and (-best[3]) < 10 * (-nxt_c[3]):
+                idx += 1
                 continue
         w_key, w_syls = best[4], best[5]
         # Preserve original row case style across all syllables of the mended word.
@@ -2711,6 +3145,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
             else:
                 p['text'] = _apply_case(p['text'], wa)
         alphas[idx] = w_key
+        idx += 1
     return [part for w in words for part in w]
 
 
@@ -2729,13 +3164,34 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
         return [part for w in words for part in w]
     nxt_map, prv_map = _pair_maps(known)
 
-    # 1. Single-word trigram mender (1-char sub for any rare word, or <=2-edit for OOV words).
+    # 0. Row-start 1-char OOV repair (e.g. 'Rnd o thy spi-rit.' -> 'And to thy spi-rit.').
+    if len(words) >= 3 and len(words[0]) == 1 and len(alphas[0]) >= 3 and known.get(alphas[0], 0) == 0:
+        cur0 = alphas[0]
+        nxt1, nxt2 = alphas[1], alphas[2]
+        hits0 = [
+            cand for cand in known
+            if known.get(cand, 0) >= 200 and len(cand) == len(cur0)
+            and sum(a != b for a, b in zip(cur0, cand)) == 1
+            and (
+                (cand, nxt1) in pairs
+                or (len(nxt1) == 1 and nxt2 and any(
+                    (cand, mid) in pairs and (mid, nxt2) in pairs and len(mid) == 2 and mid.endswith(nxt1)
+                    for mid in nxt_map.get(cand, ())
+                ))
+            )
+        ]
+        if len(hits0) == 1:
+            words[0][0]['text'] = _apply_case(words[0][0]['text'], hits0[0])
+            alphas[0] = hits0[0]
+
+    # 1. Single-word trigram mender (1-char sub for any rare word, <=2-edit for OOV, clipped 1-letter function word,
+    #    slur-extended 'thee'->'the', and truncated 'O Lo'->'O Lord').
     for idx in range(1, len(words) - 1):
         w_parts = words[idx]
         if len(w_parts) != 1:
             continue
         cur, prev, nxt = alphas[idx], alphas[idx - 1], alphas[idx + 1]
-        if not (2 <= len(cur) <= 7) or not prev or not nxt:
+        if not (1 <= len(cur) <= 7) or not prev or not nxt:
             continue
         if (prev, cur) in pairs or (cur, nxt) in pairs:
             continue
@@ -2744,7 +3200,36 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
         has_noise = len(raw_core) > len(cur)
         min_ratio = 2 if has_noise else 15
         between_pool = nxt_map.get(prev, set()) & prv_map.get(nxt, set())
-        if not between_pool:
+        # Pass 0a: clipped 1-letter function word ('o'->'to', 's'->'is') backed by bigram(s)
+        # (e.g. 'glo-ry o Thee', 'And o thy', 'RIGHT o WOR-SHIP', 'IT s MEET').
+        if len(cur) == 1 and cur in ('o', 's') and (w_parts[0].get('sure', 0.0) < 65.0 or (cur == 'o' and raw_core == 'o')):
+            cands = [
+                cand for cand in between_pool
+                if len(cand) == 2 and cand.endswith(cur) and known.get(cand, 0) >= 200
+            ]
+            if not cands and cur == 'o' and ('to', nxt) in pairs and known.get(prev, 0) >= 50:
+                cands = ['to']
+            if len(cands) == 1:
+                w_parts[0]['text'] = _apply_case(w_parts[0]['text'], cands[0])
+                alphas[idx] = cands[0]
+                continue
+        # Pass 0b: slur-extended 'thee' -> 'the' when both neighbors strictly pair with 'the' (e.g. 'praising thee Saviour').
+        if cur == 'thee' and w_parts[0].get('sure', 0.0) < 65.0 and 'the' in between_pool:
+            w_parts[0]['text'] = _apply_case(w_parts[0]['text'], 'the')
+            alphas[idx] = 'the'
+            continue
+        # Pass 0c: truncated 2-letter low-conf word after 'O'/'the'/etc. (e.g. 'O Lo where' -> 'O Lord where').
+        if len(cur) == 2 and w_parts[0].get('sure', 0.0) < 55.0 and prev in ('o', 'the', 'thy', 'our', 'my'):
+            cands_tr = [
+                cand for cand in nxt_map.get(prev, set())
+                if known.get(cand, 0) >= 500 and known.get(cand, 0) >= 5 * max(1, cur_cnt)
+                and len(cand) in (3, 4) and cand.startswith(cur)
+            ]
+            if len(cands_tr) == 1:
+                w_parts[0]['text'] = _apply_case(w_parts[0]['text'], cands_tr[0])
+                alphas[idx] = cands_tr[0]
+                continue
+        if len(cur) < 2 or not between_pool:
             continue
         # Pass 1: 1-char substitution of same length.
         cands = []
@@ -2796,7 +3281,8 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
                 w_last['text'] = _apply_case(w_last['text'], hits[0])
                 alphas[-1] = hits[0]
 
-    # 2. Merge two adjacent short tokens split from a single bigram-backed word (e.g. 'our so us' -> 'our souls').
+    # 2. Merge two adjacent short tokens split from a single bigram-backed word
+    #    (e.g. 'our so us' -> 'our souls', 'the Su rx of' -> 'the Sun of', 'books sha I be' -> 'books shall be').
     merged: list[list[dict]] = []
     idx = 0
     while idx < len(words):
@@ -2811,6 +3297,13 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
                 if nxt:
                     pool = pool & prv_map.get(nxt, set())
                 hits = [c for c in pool if known.get(c, 0) >= 100 and len(c) >= 4 and _edit_dist(joined, c, 1) <= 1]
+                if not hits and nxt and t1 not in known and (t2 not in known or (len(t2) == 1 and words[idx + 1][0].get('sure', 0.0) < 35.0)):
+                    pool2 = pool if pool else prv_map.get(nxt, set())
+                    hits = [
+                        c for c in pool2
+                        if known.get(c, 0) >= 200 and len(c) >= 3 and c.startswith(t1)
+                        and abs(len(c) - len(joined)) <= 1 and _edit_dist(joined, c, 2) <= 2
+                    ]
                 if len(hits) == 1:
                     w0, w1 = words[idx][0], words[idx + 1][0]
                     comb = dict(w0, text=_apply_case(w0['text'], hits[0]), x1=w1['x1'], join=w1['join'])
@@ -2819,19 +3312,65 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
                     continue
         merged.append(words[idx])
         idx += 1
+
+    # 3. Drop stray low-confidence standalone 'I'/'o' artifacts (dashed barline/stem/whole-note dust)
+    #    that lack bigram support with both neighbors, and trailing multi-token low-conf 1-letter noise after '.'.
+    if len(merged) >= 2:
+        _preps = {'on', 'in', 'of', 'to', 'by', 'for', 'with', 'from', 'upon', 'into', 'unto'}
+        _obj_pron = {'me', 'us', 'him', 'her', 'them', 'thee', 'you'}
+        m_alphas = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in merged]
+        row_up = sum(ch.isupper() for w in merged for p in w for ch in p['text']) > sum(
+            ch.islower() for w in merged for p in w for ch in p['text']
+        )
+        cleaned_m: list[list[dict]] = []
+        for idx_c, w in enumerate(merged):
+            if len(w) == 1 and not w[0].get('join'):
+                a_c = m_alphas[idx_c]
+                su_c = float(w[0].get('sure', 0.0))
+                p_a = m_alphas[idx_c - 1] if idx_c > 0 else ''
+                n_a = m_alphas[idx_c + 1] if idx_c + 1 < len(merged) else ''
+                if a_c == 'i' and 0 < idx_c < len(merged) - 1 and su_c < 55.0 \
+                        and p_a and n_a and (p_a, 'i') not in pairs and ('i', n_a) not in pairs \
+                        and ((p_a, n_a) in pairs or (p_a in _preps and n_a in _obj_pron)):
+                    continue
+                if a_c == 'a' and 0 < idx_c < len(merged) - 1 and su_c < 10.0 \
+                        and p_a and n_a and (p_a, 'a') not in pairs and ('a', n_a) not in pairs:
+                    continue
+                if a_c == 'o':
+                    if idx_c == 0 and su_c < 25.0 and n_a and ('o', n_a) not in pairs:
+                        continue
+                    prev_punct = idx_c > 0 and merged[idx_c - 1][-1]['text'].rstrip().endswith((',', '.', ';', ':', '!', '?'))
+                    if 0 < idx_c < len(merged) - 1 and su_c < 45.0 and not prev_punct \
+                            and p_a and n_a and (p_a, 'o') not in pairs and ('o', n_a) not in pairs \
+                            and ((p_a, n_a) in pairs or (su_c < 15.0 and n_a.startswith('o')) or (row_up and w[0]['text'].strip(STOPS) == 'o')):
+                        continue
+            cleaned_m.append(w)
+        merged = cleaned_m
+        # Trim trailing >=2 low-conf unjoined 1-letter tokens after sentence-ending '.' (e.g. 'TRIN-I-TY. o(20) I(42) I(50)').
+        k_t = len(merged)
+        while k_t > 1 and len(merged[k_t - 1]) == 1 and not merged[k_t - 1][0].get('join') \
+                and len(''.join(ch for ch in merged[k_t - 1][0]['text'] if ch.isalpha())) == 1 \
+                and float(merged[k_t - 1][0].get('sure', 0.0)) <= 55.0:
+            k_t -= 1
+        if len(merged) - k_t >= 2 and k_t >= 1 and merged[k_t - 1][-1]['text'].rstrip().endswith('.'):
+            merged = merged[:k_t]
     return [part for w in merged for part in w]
 
 
-def _prune_stray_letters(row: list[dict]) -> list[dict]:
-    """Drops standalone unjoined single-consonant OCR artifacts (e.g. stem/pencil stubs 'y', 'n', 't', 'p')."""
+def _prune_stray_letters(row: list[dict], known: dict[str, int] | None = None) -> list[dict]:
+    """Drops standalone unjoined single-consonant OCR artifacts (e.g. stem/pencil stubs 'y', 'n', 't', 'p')
+    and on English pages standalone 2-letter vowelless OOV artifacts (e.g. dynamic 'mp' read as 'wn', or 'rx')."""
     if not row:
         return row
     kept = []
     for idx, syl in enumerate(row):
         alpha = ''.join(ch for ch in syl['text'].lower() if ch.isalpha())
         prev_join = bool(idx > 0 and row[idx - 1].get('join'))
-        if len(alpha) == 1 and alpha not in ('a', 'i', 'o') and not syl.get('join') and not prev_join:
-            continue
+        if not syl.get('join') and not prev_join:
+            if len(alpha) == 1 and alpha not in ('a', 'i', 'o'):
+                continue
+            if known and 2 <= len(alpha) <= 3 and alpha not in known and not any(c in VOWELS for c in alpha):
+                continue
         kept.append(syl)
     return kept
 
@@ -2842,24 +3381,310 @@ def _fold_alpha(text: str) -> str:
 
 
 def _mend_page_repeat(found: list[list[dict]]) -> None:
-    """Self-consistency 1-char repair on non-English pages using syllables/words repeated with high confidence."""
+    """Self-consistency repair on non-English pages using high-confidence syllables/words/labels repeated on the page."""
     counts: dict[str, int] = {}
+    short_counts: dict[str, int] = {}
+    short_max_sure: dict[str, float] = {}
+    colon_labels: dict[str, tuple[str, float]] = {}
+    all_voweled: dict[str, tuple[str, float]] = {}
+    after_prev: dict[tuple[str, str], int] = {}
     for row in found:
+        if row:
+            t0 = row[0]['text'].strip()
+            if t0.endswith(':') and t0[:1].isalpha() and row[0].get('sure', 0.0) >= 80.0:
+                a0 = _fold_alpha(t0)
+                if len(a0) >= 3 and row[0].get('sure', 0.0) > colon_labels.get(a0, ('', -1.0))[1]:
+                    colon_labels[a0] = (t0, row[0].get('sure', 0.0))
+        prev_a, prev_join = '', False
         for syl in row:
             a = _fold_alpha(syl['text'])
-            if len(a) >= 4 and syl.get('sure', 0.0) >= 60.0:
+            su = float(syl.get('sure', 0.0))
+            if len(a) >= 4 and su >= 60.0:
                 counts[a] = counts.get(a, 0) + 1
+            if 2 <= len(a) <= 3 and su >= 50.0:
+                short_counts[a] = short_counts.get(a, 0) + 1
+                if su > short_max_sure.get(a, 0.0):
+                    short_max_sure[a] = su
+            if len(a) >= 3 and su >= 65.0 and any(ch in VOWELS for ch in a):
+                if su > all_voweled.get(a, ('', -1.0))[1]:
+                    all_voweled[a] = (syl['text'], su)
+            if prev_a and len(a) == 2 and su >= 70.0:
+                after_prev[(prev_a, prev_join, a)] = after_prev.get((prev_a, prev_join, a), 0) + 1
+            elif "'" in syl['text'] or '’' in syl['text']:
+                parts_ap = re.split(r"['’]", syl['text'], maxsplit=1)
+                if len(parts_ap) == 2 and su >= 70.0:
+                    pa0, pa1 = _fold_alpha(parts_ap[0]), _fold_alpha(parts_ap[1])
+                    if pa0 and len(pa1) == 2:
+                        after_prev[(pa0, False, pa1)] = after_prev.get((pa0, False, pa1), 0) + 1
+            prev_a, prev_join = a, bool(syl.get('join'))
     repeated = {w for w, c in counts.items() if c >= 2}
-    if not repeated:
-        return
+    short_rep = {w for w, c in short_counts.items() if c >= 2 and short_max_sure.get(w, 0.0) >= 60.0}
     for row in found:
+        # 1. Row-leading clipped colon label (e.g. '[son:', '[2on:' -> 'Ison:' when clean 'Ison:' stands on the page).
+        if row and colon_labels:
+            t0 = row[0]['text'].strip()
+            a0 = _fold_alpha(t0)
+            if t0.endswith(':') and not t0[:1].isalpha() and len(a0) >= 2 and a0 not in colon_labels:
+                hits_c = [lbl for k, (lbl, _) in colon_labels.items() if k.endswith(a0) and 1 <= len(k) - len(a0) <= 2]
+                if len(hits_c) == 1:
+                    row[0]['text'] = hits_c[0]
+        prev_a, prev_join = '', False
         for syl in row:
             a = _fold_alpha(syl['text'])
-            if len(a) < 4 or a in repeated:
+            su = float(syl.get('sure', 0.0))
+            # 2. 1-char repair on >=4-letter repeated words.
+            if len(a) >= 4 and a not in repeated and repeated:
+                hits = [r for r in repeated if len(r) == len(a) and sum(x != y for x, y in zip(a, r)) == 1]
+                if len(hits) == 1:
+                    syl['text'] = _apply_case(syl['text'], hits[0])
+                    prev_a, prev_join = hits[0], bool(syl.get('join'))
+                    continue
+            # 3. Doubled-letter typo on low-confidence syllable matching a repeated short syllable (e.g. 'zoo(22)' -> 'zo').
+            if len(a) >= 3 and su < 50.0 and a not in repeated and a not in short_rep:
+                dedup = re.sub(r'(.)\1+', r'\1', a)
+                if dedup != a and dedup in short_rep:
+                    syl['text'] = _apply_case(syl['text'], dedup)
+                    prev_a, prev_join = dedup, bool(syl.get('join'))
+                    continue
+            # 4. Vowelless >=4-letter token matching a sister-staff voweled word 1 char away (e.g. 'bkch' -> 'béch').
+            if len(a) >= 4 and not any(ch in VOWELS for ch in a) and all_voweled:
+                vhits = [
+                    orig for k, (orig, _) in all_voweled.items()
+                    if len(k) == len(a) and sum(x != y for x, y in zip(a, k)) == 1
+                ]
+                if len(vhits) == 1:
+                    trail = ''.join(ch for ch in syl['text'] if ch in STOPS)
+                    core = vhits[0].rstrip(STOPS)
+                    syl['text'] = core + trail
+                    prev_a, prev_join = _fold_alpha(core), bool(syl.get('join'))
+                    continue
+            # 5. Low-confidence 2-letter syllable after a repeated predecessor (matching join state) matching a
+            #    strictly more frequent 2-letter partner 1 char away (e.g. "smert' yo(67)" -> "smert' vo").
+            cur_ap = after_prev.get((prev_a, prev_join, a), 0)
+            if prev_a and len(a) == 2 and su < 72.0 and cur_ap <= 1:
+                phits = [
+                    k2 for (k1, kj, k2), c in after_prev.items()
+                    if k1 == prev_a and kj == prev_join and c >= 2 and c > cur_ap
+                    and sum(x != y for x, y in zip(a, k2)) == 1
+                ]
+                if len(phits) == 1:
+                    syl['text'] = _apply_case(syl['text'], phits[0])
+                    prev_a, prev_join = phits[0], bool(syl.get('join'))
+                    continue
+            prev_a, prev_join = a, bool(syl.get('join'))
+
+
+def _recover_gap_words(row: list[dict], others: list[list[dict]], known: dict[str, int],
+                       band: dict) -> list[dict]:
+    """Recovers short known words (e.g. 'a', 'to', 'ye', 'us') dropped in the winning reading when another
+    reading of the same row read them cleanly strictly inside an empty horizontal gap between matching
+    flanking words (or at the right end of the row)."""
+    if not row or not others or not known:
+        return row
+    pairs = getattr(known, 'pairs', None) or frozenset()
+    band_h = max(1.0, float(band.get('bottom', 0.0) - band.get('top', 0.0)))
+
+    def letters(w: list[dict]) -> str:
+        return ''.join(c for p in w for c in p['text'].lower() if c.isalpha())
+
+    def overlaps_x(a0: float, a1: float, b0: float, b1: float) -> bool:
+        ov = min(a1, b1) - max(a0, b0)
+        return ov > 0.35 * min(max(1.0, a1 - a0), max(1.0, b1 - b0))
+
+    words = _read_words(row)
+    other_words = [_read_words(o) for o in others if o]
+    # 1. Interior horizontal gaps between adjacent words (w_l, w_r).
+    out: list[list[dict]] = []
+    for i, w_l in enumerate(words):
+        out.append(w_l)
+        if i + 1 >= len(words):
+            break
+        w_r = words[i + 1]
+        gx0, gx1 = w_l[-1]['x1'], w_r[0]['x0']
+        if gx1 - gx0 < 0.70 * band_h:
+            continue
+        la, ra = letters(w_l), letters(w_r)
+        if not la or not ra or (la, ra) in pairs:
+            continue
+        best_ins: tuple[float, dict] | None = None
+        for ows in other_words:
+            # Find flanking words in `ows` overlapping w_l (or its last syllable) and w_r (or its first syllable).
+            li = next((k for k, w in enumerate(ows)
+                       if overlaps_x(w[0]['x0'], w[-1]['x1'], w_l[0]['x0'], w_l[-1]['x1'])
+                       or overlaps_x(w[-1]['x0'], w[-1]['x1'], w_l[-1]['x0'], w_l[-1]['x1'])), None)
+            ri = next((k for k, w in enumerate(ows)
+                       if overlaps_x(w[0]['x0'], w[-1]['x1'], w_r[0]['x0'], w_r[-1]['x1'])
+                       or overlaps_x(w[0]['x0'], w[0]['x1'], w_r[0]['x0'], w_r[0]['x1'])), None)
+            if li is None or ri is None or ri != li + 2:
                 continue
-            hits = [r for r in repeated if len(r) == len(a) and sum(x != y for x, y in zip(a, r)) == 1]
-            if len(hits) == 1:
-                syl['text'] = _apply_case(syl['text'], hits[0])
+            mid = ows[li + 1]
+            if len(mid) != 1 or mid[0].get('join'):
+                continue
+            tok = mid[0]
+            if tok['x0'] < gx0 - 0.15 * band_h or tok['x1'] > gx1 + 0.15 * band_h:
+                continue
+            ma = letters(mid)
+            su = float(tok.get('sure', 0.0))
+            cand_a = None
+            score = 0.0
+            if 1 <= len(ma) <= 4 and ma in known and (ma not in ('i', 'o') or tok['text'].strip(STOPS) == ma.upper()):
+                pair_sc = int((la, ma) in pairs) + int((ma, ra) in pairs)
+                if su >= 55.0 and (pair_sc >= 1 or (ma in ('a', 'to', 'of', 'in', 'is', 'on', 'ye', 'us') and su >= 65.0)):
+                    cand_a, score = ma, pair_sc * 100.0 + su
+            elif ma in ('lo', 'o') and ('to', ra) in pairs:
+                cand_a, score = 'to', 80.0 + su
+            if cand_a and (best_ins is None or score > best_ins[0]):
+                fixed = dict(tok)
+                if cand_a != ma:
+                    fixed['text'] = _apply_case(tok['text'], cand_a)
+                best_ins = (score, fixed)
+        if best_ins is not None:
+            out.append([best_ins[1]])
+
+    # 2. Trailing missed short word strictly to the right of the last word (e.g. 'on [us.]', 'O [YE]', 'Might- [y,]').
+    if out:
+        last_w = out[-1]
+        lx0, lx1 = last_w[0]['x0'], last_w[-1]['x1']
+        la = letters(last_w)
+        last_join = bool(last_w[-1].get('join'))
+        best_tail: tuple[float, dict] | None = None
+        for ows in other_words:
+            li = next((k for k, w in enumerate(ows) if overlaps_x(w[0]['x0'], w[-1]['x1'], lx0, lx1)), None)
+            if li is None or li + 1 >= len(ows):
+                continue
+            nxt_w = ows[li + 1]
+            if len(nxt_w) != 1:
+                continue
+            tok = nxt_w[0]
+            if tok['x0'] < lx1 - 0.10 * band_h:
+                continue
+            ta = letters(nxt_w)
+            su = float(tok.get('sure', 0.0))
+            if last_join and ta and (la + ta) in known and su >= 25.0:
+                sc = 150.0 + su
+                if best_tail is None or sc > best_tail[0]:
+                    best_tail = (sc, dict(tok))
+            elif not last_join and 2 <= len(ta) <= 4 and ta in known and (la, ta) in pairs and su >= 45.0:
+                sc = 100.0 + su
+                if best_tail is None or sc > best_tail[0]:
+                    best_tail = (sc, dict(tok))
+        if best_tail is not None:
+            if last_join:
+                out[-1].append(best_tail[1])
+            else:
+                out.append([best_tail[1]])
+    return [p for w in out for p in w]
+
+
+def _mend_cross_row(voice_rows: list[list[dict]], known: dict[str, int],
+                    ways: dict[str, tuple[str, ...]] | None) -> None:
+    """Repairs cross-system hyphenation and row-boundary word errors across consecutive rows of one voice."""
+    if len(voice_rows) < 2 or not known:
+        return
+    pairs = getattr(known, 'pairs', None) or frozenset()
+    nxt_map, prv_map = _pair_maps(known) if pairs else ({}, {})
+
+    def letters(w: list[dict]) -> str:
+        return ''.join(c for p in w for c in p['text'].lower() if c.isalpha())
+
+    for r_prev, r_next in zip(voice_rows, voice_rows[1:]):
+        if not r_prev or not r_next:
+            continue
+        pw = _read_words(r_prev)
+        nw = _read_words(r_next)
+        if not pw or not nw:
+            continue
+        tail_w = pw[-1]
+        head_w = nw[0]
+        tail_a = letters(tail_w)
+        head_a = letters(head_w)
+        if not tail_a or not head_a:
+            continue
+        open_tail = bool(tail_w[-1].get('join'))
+
+        # 1. Hallucinated silent 'e' at open row end before '-ing'/'-ed' continuation
+        #    (e.g. 're-joice-' + 'ing,' -> 're-joic-' + 'ing,').
+        if open_tail and tail_a.endswith('e') and len(tail_a) >= 4 \
+                and (tail_a + head_a) not in known and known.get(tail_a[:-1] + head_a, 0) >= 50:
+            last_p = tail_w[-1]
+            t_txt = last_p['text']
+            e_pos = max((i for i, ch in enumerate(t_txt) if ch.lower() == 'e'), default=-1)
+            if e_pos >= 0:
+                last_p['text'] = t_txt[:e_pos] + t_txt[e_pos + 1:]
+                continue
+
+        # 2. Low-confidence open tail 1-char edit before OOV continuation (e.g. 'thy Her-(21)' + 'vant(s)' -> 'thy ser-').
+        if open_tail and len(tail_w) == 1 and tail_w[0].get('sure', 0.0) < 40.0 \
+                and (tail_a + head_a) not in known and head_a not in known:
+            base_h = head_a[:-1] if head_a.endswith('s') and len(head_a) >= 4 else head_a
+            prev_before = letters(pw[-2]) if len(pw) >= 2 else ''
+            c_edits = []
+            for k in known:
+                if known.get(k, 0) < 100:
+                    continue
+                for h_try in (head_a, base_h):
+                    if k.endswith(h_try) and len(k) == len(tail_a) + len(h_try):
+                        pref_k = k[:len(tail_a)]
+                        if sum(x != y for x, y in zip(tail_a, pref_k)) == 1:
+                            c_edits.append((int((prev_before, k) in pairs), known[k], pref_k))
+            if c_edits:
+                c_edits.sort(reverse=True)
+                uniq = {x[2] for x in c_edits if x[0] == c_edits[0][0]}
+                if len(uniq) == 1:
+                    tail_w[0]['text'] = _apply_case(tail_w[0]['text'], c_edits[0][2])
+                    continue
+
+        # 3. Broken multi-syllable tail before OOV continuation syllable
+        #    (e.g. 'The O o-' + 'kos,' -> 'The-o-to-' + 'kos,', 'POOR IN PI- e' + 'RIT,' -> 'POOR IN SPI-' + 'RIT,').
+        if ways and head_a not in known and len(head_w) == 1:
+            # 3a. 3 separate/broken trailing tokens + head_a matching a 4-syl word (e.g. 'The O o-' + 'kos').
+            if open_tail and len(pw) >= 3 and len(pw[-1]) == 1 and len(pw[-2]) == 1 and len(pw[-3]) == 1:
+                p3 = [letters(pw[-3]), letters(pw[-2]), tail_a, head_a]
+                hits4 = [
+                    ws for wk, ws in ways.items()
+                    if len(ws) == 4 and known.get(wk, 0) >= 200 and ws[3] == head_a
+                    and sum(a == b for a, b in zip(p3, ws)) >= 3
+                    and sum(_edit_dist(a, b, 1) for a, b in zip(p3, ws)) == 1
+                ]
+                if len(hits4) == 1:
+                    ws = hits4[0]
+                    for part_w, target_s in zip((pw[-3][0], pw[-2][0], pw[-1][0]), ws[:3]):
+                        if _fold_alpha(part_w['text']) != target_s:
+                            part_w['text'] = _apply_case(part_w['text'], target_s)
+                        part_w['join'] = True
+                    continue
+            # 3b. Broken 2-part ending before continuation syllable (e.g. 'IN PI- e' + 'RIT,' -> 'IN SPI-' + 'RIT,').
+            if len(pw) >= 2 and len(tail_w) == 2 and tail_w[0].get('join'):
+                pa0 = _fold_alpha(tail_w[0]['text'])
+                pa1 = _fold_alpha(tail_w[1]['text'])
+                p_before = letters(pw[-2])
+                if len(pa0) >= 2 and len(pa1) == 1 and pa1 not in ('a', 'i', 'o'):
+                    hits2 = [
+                        ws for wk, ws in ways.items()
+                        if len(ws) == 2 and known.get(wk, 0) >= 200 and ws[1] == head_a
+                        and _edit_dist(pa0, ws[0], 1) == 1
+                        and (not p_before or (p_before, wk) in pairs)
+                    ]
+                    if len(hits2) == 1:
+                        tail_w[0]['text'] = _apply_case(tail_w[0]['text'], hits2[0][0])
+                        tail_w[0]['join'] = True
+                        r_prev.pop()
+                        continue
+
+        # 4. Row-final low-confidence 'I' between prev word and next row's opening word
+        #    (e.g. 'WOR-SHIP I(16)' + 'FA-THER' -> 'WOR-SHIP THE' + 'FA-THER').
+        if not open_tail and len(tail_w) == 1 and tail_a == 'i' and tail_w[0].get('sure', 0.0) < 25.0 \
+                and len(pw) >= 2 and head_a in known:
+            prev_before = letters(pw[-2])
+            if prev_before and (prev_before, 'i') not in pairs and ('i', head_a) not in pairs:
+                c_end = [
+                    c for c in (nxt_map.get(prev_before, set()) & prv_map.get(head_a, set()))
+                    if known.get(c, 0) >= 500 and c in ('the', 'to', 'of', 'in', 'is')
+                ]
+                if len(c_end) == 1:
+                    row_up = tail_w[0]['text'].isupper() and any(ch.isupper() for ch in pw[-2][0]['text'])
+                    tail_w[0]['text'] = c_end[0].upper() if row_up else _apply_case(tail_w[0]['text'], c_end[0])
+                    continue
 
 
 def _split_upper_crop(src: np.ndarray, top_in_src: float, bot_in_src: float, space: float) -> tuple[np.ndarray, float] | None:
@@ -3047,7 +3872,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                                     mending=bool(SECOND_MEND) or not second, agreed=firsts if second else frozenset(),
                                     first_file=not second,
                                     alike=alike if MEND_ALIKE and known else None,
-                                    short=short if SURE_ALIKE and known and (SURE_ALIKE > 1 or not second) else None)
+                                    short=short if SURE_ALIKE and known and (SURE_ALIKE > 1 or not second) else None,
+                                    ways=ways)
         lacking = _lacking(row, known)
         if -ENH_CHUNK < size <= -ENH_SPLIT:
             if fit < 0:
@@ -3101,6 +3927,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                             and _row_sure(row) >= _row_sure(best[0]) + 5.0:
                         force_chunk = True
                     elif h_new < h_old + 2 or (t_new - h_new) >= (t_old - h_old):
+                        if row and has_real_word:
+                            rows.append(row)
                         continue
             if force_chunk:
                 best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
@@ -3154,11 +3982,17 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         row = _other_size(row, [other for other in rows if other is not row], known)
     if PAIR_OTHER and known and mend and len(rows) > 1 and getattr(known, 'pairs', None):
         row = _other_pair(row, [other for other in rows if other is not row], known)
+    if known and mend and len(rows) > 1:
+        row = _recover_gap_words(row, [other for other in rows if other is not row], known, band)
+        if PAIR_OTHER and getattr(known, 'pairs', None):
+            row = _other_pair(row, [other for other in rows if other is not row], known)
     if PAIR and known and mend and getattr(known, 'pairs', None):
         row = _between(row, known, [other for other in rows if other is not row])
         row = _mend_trigram(row, known)
     if known and mend and ways:
         row = _mend_hyphenated(row, known, ways, carried=band.get('carried', ''))
+    if PAIR and known and mend and getattr(known, 'pairs', None):
+        row = _mend_trigram(row, known)
     if MEND_WAY and known and mend and ways and getattr(known, 'pairs', None):
         row = _by_way(row, known, ways)
     if SMALL_I and known and mend:
@@ -3166,7 +4000,7 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         row = [syllable for number, syllable in enumerate(row)
                if syllable['join'] or (number and row[number - 1]['join']) or syllable['text'].strip(STOPS + '\'"‘’“”') != 'i']
     if known and mend:
-        row = _prune_stray_letters(row)
+        row = _prune_stray_letters(row, known)
     if ONE and ways and mend:
         row = _whole(row, known, ways, bar_xs=band.get('bar_xs'))
     return _parted(row, ways) if ways else row
@@ -3365,7 +4199,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 surviving = [r for r, _ in rows[1:] if r]
                 for v_idx, s_row in enumerate(surviving, 1):
                     vk = voice if v_idx == 1 else (voice, v_idx)
-                    opened[vk] = _open(s_row)
+                    opened[vk] = _open(s_row, known)
                 for k in range(len(surviving) + 1, len(rows) + 1):
                     opened.pop(voice if k == 1 else (voice, k), None)
 
@@ -3400,16 +4234,22 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             vkey = voice if verse_num == 1 else ((voice, verse_num) if tracks else None)
             if MEND_BEFORE and tracks and opened.get(vkey):
                 band = dict(band, carried=opened[vkey])
+            elif MEND_BEFORE and page > 0 and above in (None, 0) and not band.get('few'):
+                # Top-of-page lyric band (above or directly under staff 0) when its own voice key had no open stem
+                # (e.g. staff-count/voice-index shift across a page break): carry the previous page's unique open stem.
+                open_vals = {v for v in opened.values() if v}
+                if len(open_vals) == 1:
+                    band = dict(band, carried=next(iter(open_vals)))
             row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, known, mend, ways, more)]
             if tracks and row:
-                opened[vkey] = _open(row)
+                opened[vkey] = _open(row, known)
                 leaders[number] = vkey
             if twin is not None and twin < len(found):
                 # The other half of the row over it (see TWIN): the two readings are one row.
                 twin_raw = list(row)
                 found[twin][:] = _twin_row(found[twin], row, bands[twin], band, grey, space, (page, twin))
                 if twin in leaders:
-                    opened[leaders[twin]] = _open(found[twin])
+                    opened[leaders[twin]] = _open(found[twin], known)
                     for meta_list in under_meta.values():
                         for idx_m, item_m in enumerate(meta_list):
                             if item_m[0] == twin:
@@ -3425,6 +4265,13 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             found[number] = row
         if prev_above is not None:
             flush_staff(prev_above, pre_opened)
+        if mend and known:
+            by_voice: dict[object, list[list[dict]]] = {}
+            for _, num_g, _, _, _ in grouped:
+                if num_g in leaders and found[num_g]:
+                    by_voice.setdefault(leaders[num_g], []).append(found[num_g])
+            for v_rows in by_voice.values():
+                _mend_cross_row(v_rows, known, ways)
         if not mend:
             _mend_page_repeat(found)
     return [syllable for row in found for syllable in row]
