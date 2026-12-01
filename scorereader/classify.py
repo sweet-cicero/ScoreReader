@@ -204,6 +204,14 @@ def predict_patches(patches: np.ndarray, weights: dict) -> np.ndarray:
     return probs.astype(np.float32)
 
 
+def _cached_levels(layers: dict) -> tuple[float, float]:
+    levels = layers.get('_page_levels')
+    if levels is None:
+        levels = page_levels(layers['grey'])
+        layers['_page_levels'] = levels
+    return levels
+
+
 def classify_points(layers: dict, points: list[tuple[int, float, float]],
                     weights: dict | None = None) -> np.ndarray:
     """Extracts patches and classifies a list of (staff_index, cx, cy) points on a page."""
@@ -213,7 +221,7 @@ def classify_points(layers: dict, points: list[tuple[int, float, float]],
     grey = layers['grey']
     bare = layers['bare']
     staves = layers['staves']
-    levels = page_levels(grey)
+    levels = _cached_levels(layers)
     batch = np.empty((len(points), 3, PATCH_SIZE, PATCH_SIZE), dtype=np.float32)
     for i, (s_idx, cx, cy) in enumerate(points):
         staff = staves[s_idx]
@@ -259,7 +267,7 @@ def classify_stems(layers: dict, stems: list[tuple[int, float, float, str]],
     grey = layers['grey']
     bare = layers['bare']
     staves = layers['staves']
-    levels = page_levels(grey)
+    levels = _cached_levels(layers)
     batch = np.empty((len(stems), 3, PATCH_SIZE, PATCH_SIZE), dtype=np.float32)
     for i, (s_idx, sx, send, direction) in enumerate(stems):
         staff = staves[s_idx]
@@ -304,7 +312,7 @@ def classify_accidentals(layers: dict, candidates: list[tuple[int, float, float]
     grey = layers['grey']
     bare = layers['bare']
     staves = layers['staves']
-    levels = page_levels(grey)
+    levels = _cached_levels(layers)
     batch = np.empty((len(candidates), 3, PATCH_SIZE, PATCH_SIZE), dtype=np.float32)
     for i, (s_idx, cx, cy) in enumerate(candidates):
         staff = staves[s_idx]

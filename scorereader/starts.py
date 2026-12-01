@@ -13,9 +13,11 @@ the staff has, and that is a second witness for the clef.
 """
 from __future__ import annotations
 
+import math
 import cv2
 import numpy as np
 
+from . import classify
 from .layers import DASH_GAP, upright
 from .meter import start_sign
 from .symbols import pitch_place
@@ -891,6 +893,61 @@ def read_start(layers: dict, index: int) -> dict:
             # And a flat after the sign of common time is the flat of the first note, not a key signature.
             last = float('inf') if time.get('common') else time['x1'] + 0.2 * space
             signs = [sign for sign in signs if not time['x0'] - 0.2 * space <= (sign['x0'] + sign['x1']) / 2 <= last]
+    # Validate and relabel key-signature candidates with local offline AccNet when neural models are enabled:
+    # filters text/digit false sharps (e.g. "TROPARION", 9/8) and corrects thick handwritten flats misread as sharps.
+    acc_w = classify.load_acc_weights()
+    if acc_w is not None and signs:
+        cand_idx = [
+            i for i, sg in enumerate(signs)
+            if sg['x0'] <= start + 10.5 * space and -5.0 <= sg['place'] <= 5.5
+        ]
+        if cand_idx:
+            pts_acc = [
+                (index, 0.5 * (signs[i]['x0'] + signs[i]['x1']), staff['rows'][2] - 0.5 * space * signs[i]['place'])
+                for i in cand_idx
+            ]
+            ap = classify.classify_accidentals(layers, pts_acc, acc_w)
+            drop_acc: set[int] = set()
+            for i, pr in zip(cand_idx, ap):
+                p_no, p_sh, p_fl, p_na = float(pr[0]), float(pr[1]), float(pr[2]), float(pr[3])
+                x0_i = signs[i]['x0']
+                if p_no >= 0.96 and max(p_sh, p_fl, p_na) <= 0.03:
+                    drop_acc.add(i)
+                elif signs[i]['kind'] == 'sharp' and p_fl >= 0.85 and p_sh <= 0.10:
+                    has_flat = any(
+                        j != i and j not in drop_acc and signs[j]['kind'] == 'flat'
+                        and abs(signs[j]['x0'] - x0_i) <= 0.35 * space
+                        for j in range(len(signs))
+                    )
+                    if has_flat:
+                        drop_acc.add(i)
+                    else:
+                        signs[i] = dict(signs[i], kind='flat', acc_relabel=True)
+                elif signs[i]['kind'] == 'flat' and p_sh >= 0.85 and p_fl <= 0.10:
+                    has_sharp = any(
+                        j != i and j not in drop_acc and signs[j]['kind'] == 'sharp'
+                        and abs(signs[j]['x0'] - x0_i) <= 0.35 * space
+                        for j in range(len(signs))
+                    )
+                    if has_sharp:
+                        drop_acc.add(i)
+                    else:
+                        signs[i] = dict(signs[i], kind='sharp', acc_relabel=True)
+            if drop_acc:
+                signs = [sg for i, sg in enumerate(signs) if i not in drop_acc]
+            # Deduplicate same-stroke same-kind candidates, preferring native geometry over relabeled ones.
+            dedup_s: list[dict] = []
+            for sg in signs:
+                dup_i = next(
+                    (j for j, ex in enumerate(dedup_s)
+                     if ex['kind'] == sg['kind'] and abs(ex['x0'] - sg['x0']) <= 0.15 * space),
+                    None,
+                )
+                if dup_i is None:
+                    dedup_s.append(sg)
+                elif not sg.get('acc_relabel') and dedup_s[dup_i].get('acc_relabel'):
+                    dedup_s[dup_i] = sg
+            signs = dedup_s
     chains = {}
 
     def present(x: float, step: float, place: float) -> bool:
@@ -907,7 +964,7 @@ def read_start(layers: dict, index: int) -> dict:
             if found:
                 chains[(clef, kind)] = (found, miss)
     out = dict(shape, key=0, key_clef=None, miss=0.0, end=shape['x1'], chains=chains, signs=signs, time=time, weak=False, gaps=0,
-               eight=octave_mark(layers, staff, shape))
+               eight=octave_mark(layers, staff, shape), staff_width=float(staff['x1'] - staff['x0']))
     if KEY_WORN and shape['clef']:
         out['worn'] = worn_key(layers, staff, shape['x1'] + 1, min(start + 13 * space, time['x0'] - 1 if time else float('inf')))
     if not chains:
@@ -933,23 +990,34 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
     them: a key that some staves show well wins over the staves that show none (KEY_LOST), and a key of more signs
     wins over a key of fewer signs of its sort (KEY_STRONG). A page that shows no key at all has the key of the
     page before it (`before`): many hand copies write the key signature on the first line only."""
+    # Exclude short tail systems (e.g. a 2-bar pasted Amen at page bottom) from overriding the main hymn's key;
+    # system_keys() still assigns those tail systems their own distinct key signature.
+    vote_rows = rows
+    widths = [float(r.get('staff_width', 0.0)) for r in rows]
+    max_w = max(widths) if widths else 0.0
+    if max_w > 0.0:
+        full_rows = [r for r, w in zip(rows, widths) if w >= 0.55 * max_w]
+        if len(full_rows) >= 2:
+            vote_rows = full_rows
     votes = {}
-    for row in rows:
+    for row in vote_rows:
         # A staff whose clef the copy lost, and that shows no sign, says nothing about the key.
         if row['clef'] or row['key']:
             votes[row['key']] = votes.get(row['key'], 0) + 1
-    strong = {row['key'] for row in rows if row['key'] and not row.get('weak')
+    strong = {row['key'] for row in vote_rows if row['key'] and not row.get('weak')
               and row.get('miss', 0.0) <= 0.75
               and (not row['clef'] or row.get('key_clef') == row['clef'])}
     key = max(votes, key=lambda value: (votes[value], value in strong if value != 0 else False, value == 0)) if votes else 0
     if key == 0 and KEY_LOST:
         shown = {}
-        clear = {row['key'] for row in rows if row['key'] and row['miss'] <= KEY_LOST[0] and not row.get('weak')}
-        for row in rows:
+        clear = {row['key'] for row in vote_rows if row['key'] and row['miss'] <= KEY_LOST[0] and not row.get('weak')}
+        for row in vote_rows:
             # An unclear mark is a witness only beside a clear one for the same key.
             if row['key'] and row['miss'] <= KEY_LOST[0] and not (KEY_WEAK and row.get('weak') and row['key'] not in clear):
                 shown[row['key']] = shown.get(row['key'], 0) + 1
-        good = [(count, abs(value), value) for value, count in shown.items() if count >= KEY_LOST[1]]
+        n_cleffed = sum(1 for row in vote_rows if row['clef'] or row['key'])
+        min_lost = max(KEY_LOST[1], math.ceil(0.22 * n_cleffed))
+        good = [(count, abs(value), value) for value, count in shown.items() if count >= min_lost]
         if good:
             key = max(good)[2]
     if KEY_STRONG:
@@ -957,31 +1025,31 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
             shown = {}
             # Signs that were added for run-together ones (GAPS) are a guess. Where more staves show fewer signs of
             # this sort clearly, the copy did not run them together, and the guess is no witness.
-            guessed = sum(1 for row in rows if row['key'] * sort >= 2 and row.get('gaps'))
-            fewer = sum(1 for row in rows if row['key'] * sort >= 1 and not row.get('gaps') and not row.get('weak')
+            guessed = sum(1 for row in vote_rows if row['key'] * sort >= 2 and row.get('gaps'))
+            fewer = sum(1 for row in vote_rows if row['key'] * sort >= 1 and not row.get('gaps') and not row.get('weak')
                         and row['miss'] <= KEY_STRONG[0])
-            for row in rows:
+            for row in vote_rows:
                 if row['key'] * sort >= 2 and row['miss'] <= KEY_STRONG[0] \
                         and not (KEY_GUESS and row.get('gaps') and guessed <= fewer):
                     shown[row['key']] = shown.get(row['key'], 0) + 1
             if KEY_MORE:
                 # A staff that shows more signs is a witness for fewer too: the copy lost the rest elsewhere.
                 shown = {value: sum(count for other, count in shown.items() if abs(other) >= abs(value)) for value in shown}
-            good = [value for value, count in shown.items() if count >= min(KEY_STRONG[1], max(1, len(rows) // 2))]
+            good = [value for value, count in shown.items() if count >= min(KEY_STRONG[1], max(1, len(vote_rows) // 2))]
             # A page of two pieces: where a staff shows a key of the other sort well, the more signs are no lost signs.
-            other = KEY_OTHER and any(row['key'] * sort < 0 and row['miss'] <= KEY_OTHER and not row.get('weak') for row in rows)
+            other = KEY_OTHER and any(row['key'] * sort < 0 and row['miss'] <= KEY_OTHER and not row.get('weak') for row in vote_rows)
             if good and not other and key * sort >= 0 and abs(max(good, key=abs)) > abs(key):
                 key = max(good, key=abs)
     if key == 0 and KEY_WORN:
         # Signs worn down to marks without a shape: half of the staves show the key by the places of the marks.
         shown = {}
-        for row in rows:
+        for row in vote_rows:
             # Under the clef that the staff's shape shows: the numbers of a time signature that was not found stand
             # where two sharps of the other clef would.
             value = (row.get('worn') or {}).get(row['clef'], 0)
             if value:
                 shown[value] = shown.get(value, 0) + 1
-        clear = sum(1 for row in rows if row['clef'])
+        clear = sum(1 for row in vote_rows if row['clef'])
         good = [(count, abs(value), value) for value, count in shown.items() if count >= max(2, (clear + 1) // 2)]
         if good:
             key = max(good)[2]
@@ -1043,6 +1111,81 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     staves = layers['staves']
     starts = [read_start(layers, index) for index in range(len(staves))]
     key = page_key(starts, vote_key(starts, key_before), key_hymn)
+    # Fallback for handwritten key signatures touching the clef (swallowed inside clef x0..x1):
+    # when rule voting returns 0, scan the narrow clef-tail zone with offline AccNet for strong consensus (-1, +1, +2).
+    acc_end_override: dict[int, float] = {}
+    if key == 0 and (key_hymn is None or key_hymn == 0):
+        acc_w = classify.load_acc_weights()
+        if acc_w is not None and len(staves) >= 2:
+            width_pre = max(staff['number'] for staff in staves) + 1
+            cand_pts: list[tuple[int, float, float]] = []
+            cand_meta: list[tuple[int, str, float]] = []  # (staff_i, tag, x)
+            for idx, (st_r, staff) in enumerate(zip(starts, staves)):
+                if not st_r['clef']:
+                    continue
+                clef_c = st_r['clef']
+                sp = float(staff['space'])
+                t_x0 = (st_r['time']['x0'] - 0.3 * sp) if st_r.get('time') else float('inf')
+                x_hi = min(float(st_r['x1']) + 2.5 * sp, t_x0)
+                if x_hi <= float(st_r['x0']) + 1.8 * sp:
+                    x_hi = float(st_r['x0']) + 3.8 * sp
+                # Bb flat sits >= 2.2*sp past clef x0 (away from treble clef's lower loop).
+                x_lo_fl = float(st_r['x0']) + 2.2 * sp
+                if x_hi > x_lo_fl + 0.3 * sp:
+                    y_fl = float(staff['rows'][2]) - 0.5 * sp * FLAT_PLACES[clef_c][0]
+                    if _ink(layers, x_lo_fl - 0.3 * sp, x_hi + 0.3 * sp, y_fl - 0.8 * sp, y_fl + 0.8 * sp) >= 0.12 * sp * sp:
+                        for x in np.linspace(x_lo_fl, x_hi, 5):
+                            if _ink(layers, float(x) - 0.45 * sp, float(x) + 0.45 * sp, y_fl - 0.75 * sp, y_fl + 0.75 * sp) >= 0.10 * sp * sp:
+                                cand_pts.append((idx, float(x), y_fl))
+                                cand_meta.append((idx, 'fl1', float(x)))
+                # F# / C# sharps sit >= 1.7*sp past clef x0 (high on staff, away from treble lower loop).
+                x_lo_sh = float(st_r['x0']) + 1.7 * sp
+                if x_hi > x_lo_sh + 0.3 * sp:
+                    y_sh1 = float(staff['rows'][2]) - 0.5 * sp * SHARP_PLACES[clef_c][0]
+                    y_sh2 = float(staff['rows'][2]) - 0.5 * sp * SHARP_PLACES[clef_c][1]
+                    if _ink(layers, x_lo_sh - 0.3 * sp, x_hi + 0.3 * sp, y_sh1 - 0.8 * sp, y_sh1 + 0.8 * sp) >= 0.12 * sp * sp:
+                        for x in np.linspace(x_lo_sh, x_hi, 5):
+                            if _ink(layers, float(x) - 0.45 * sp, float(x) + 0.45 * sp, y_sh1 - 0.75 * sp, y_sh1 + 0.75 * sp) >= 0.10 * sp * sp:
+                                cand_pts.append((idx, float(x), y_sh1))
+                                cand_meta.append((idx, 'sh1', float(x)))
+                    if _ink(layers, x_lo_sh - 0.3 * sp, x_hi + 0.3 * sp, y_sh2 - 0.8 * sp, y_sh2 + 0.8 * sp) >= 0.12 * sp * sp:
+                        for x in np.linspace(x_lo_sh, x_hi, 5):
+                            if _ink(layers, float(x) - 0.45 * sp, float(x) + 0.45 * sp, y_sh2 - 0.75 * sp, y_sh2 + 0.75 * sp) >= 0.10 * sp * sp:
+                                cand_pts.append((idx, float(x), y_sh2))
+                                cand_meta.append((idx, 'sh2', float(x)))
+            if cand_pts:
+                probs_fb = classify.classify_accidentals(layers, cand_pts, acc_w)
+                best_tag: dict[tuple[int, str], tuple[float, float]] = {}
+                for (idx, tag, x), pr in zip(cand_meta, probs_fb):
+                    p_val = float(pr[2]) if tag == 'fl1' else float(pr[1])
+                    cur = best_tag.get((idx, tag))
+                    if cur is None or p_val > cur[0]:
+                        best_tag[(idx, tag)] = (p_val, x)
+                cleffed_n = sum(1 for st_r in starts if st_r['clef'])
+                need_n = max(2, math.ceil(0.55 * cleffed_n))
+                fl_hits = {i: x for (i, tag), (p, x) in best_tag.items() if tag == 'fl1' and p >= 0.90}
+                sh2_hits = {}
+                sh1_hits = {}
+                for i in range(len(staves)):
+                    p1, x1 = best_tag.get((i, 'sh1'), (0.0, 0.0))
+                    p2, x2 = best_tag.get((i, 'sh2'), (0.0, 0.0))
+                    sp_i = float(staves[i]['space'])
+                    if p1 >= 0.90 and p2 >= 0.90 and x2 >= x1 + 0.45 * sp_i:
+                        sh2_hits[i] = x2
+                    elif p1 >= 0.94:
+                        sh1_hits[i] = x1
+                if len(sh2_hits) >= need_n and len(sh2_hits) >= len(fl_hits):
+                    key = 2
+                    for i, x in sh2_hits.items():
+                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
+                elif len(fl_hits) >= need_n and len(fl_hits) > len(sh1_hits):
+                    key = -1
+                    for i, x in fl_hits.items():
+                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
+                elif len(sh1_hits) >= need_n and len(sh1_hits) > len(fl_hits):
+                    key = 1
+                    for i, x in sh1_hits.items():
+                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
     width = max(staff['number'] for staff in staves) + 1
     # Choir music is the weak witness: the lowest staff of a system of two or more is a bass staff, the others are
     # treble staves.
@@ -1081,6 +1224,8 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
         elif own:
             found = max(own, key=lambda signs: signs[0]['x0'] >= start['x1'] - 0.25 * staff['space'])
             seen.append((max(start['x1'], found[abs(key) - 1]['x1']), 'key'))
+        elif len(seen) in acc_end_override:
+            seen.append((max(start['x1'], acc_end_override[len(seen)]), 'key'))
         elif start['clef']:
             seen.append((start['x1'] + (abs(key) * 1.1 + 1.0) * staff['space'] if key else start['x1'], 'clef'))
         else:

@@ -201,7 +201,7 @@ def find_staves(grey: np.ndarray) -> list[dict]:
     init_run = max(10, int(round(25 * _dpi_scale(grey.shape[1]))))
     staves = _find(dark, dark)
     if not FAINT:
-        return _ends_on(dark, _without_false(line_ink(dark, init_run), staves))
+        return _recenter_shifted(line_ink(dark, init_run), dark, _ends_on(dark, _without_false(line_ink(dark, init_run), staves)))
     both = dark | faint_lines(grey)
     flat = line_ink(both, init_run)
     # The dark look is the surer one: the look with the pale lines wins a place only by a clear margin.
@@ -211,7 +211,7 @@ def find_staves(grey: np.ndarray) -> list[dict]:
     for _, _, staff in sorted(found, key=lambda item: item[:2], reverse=True):
         if not any(_same_place(staff, other) for other in kept):
             kept.append(staff)
-    kept = _ends_on(both, _without_false(flat, kept))
+    kept = _recenter_shifted(flat, both, _ends_on(both, _without_false(flat, kept)))
     if kept:
         slopes = []
         for s in kept:
@@ -237,7 +237,7 @@ def find_staves(grey: np.ndarray) -> list[dict]:
                 for _, _, st in sorted(d_found, key=lambda item: item[:2], reverse=True):
                     if not any(_same_place(st, other) for other in d_kept):
                         d_kept.append(st)
-                d_kept = _ends_on(d_both, _without_false(d_flat, d_kept))
+                d_kept = _recenter_shifted(d_flat, d_both, _ends_on(d_both, _without_false(d_flat, d_kept)))
                 for st in d_kept:
                     st['lines'] = [[[x, round(y + med_slope * (x - cx), 2)] for x, y in pts] for pts in st['lines']]
                     if not any(_same_place(st, other) for other in kept):
@@ -415,7 +415,7 @@ def _find(ink: np.ndarray, dark: np.ndarray) -> list[dict]:
         staves.append({'left': int(columns[0]), 'right': int(columns[-1]), 'space': space,
                        'lines': [[[round(x, 1), round(y, 2)] for x, y in points] for points in lines]})
     # What stands on a staff is dark: pale lines beside the rows of a pale staff are no music.
-    return [staff for staff in _without_twins(staves) if not _blank(dark, staff)]
+    return [staff for staff in _without_twins(staves, flat) if not _blank(dark, staff)]
 
 
 def _line_columns(ink: np.ndarray, lines: list, first: int, last: int, space: float) -> list[int]:
@@ -598,10 +598,73 @@ def _blank(ink: np.ndarray, staff: dict) -> bool:
     return looked > 0 and marked / looked < 0.02
 
 
-def _without_twins(staves: list[dict]) -> list[dict]:
-    """Drops a staff that lies over another staff (the comb can lock one line up or down): the longer one stays."""
+def _recenter_shifted(flat: np.ndarray, ink: np.ndarray, staves: list[dict]) -> list[dict]:
+    """Corrects any staff whose 5-line comb locked one staff space too high or too low (e.g. onto dense lyrics or
+    ledger lines adjacent to a staff): if one outer line lacks horizontal line support while the parallel track one
+    staff space past the opposite outer line is strongly supported, shifts the 5 lines by one step and re-traces
+    the recovered outer line."""
+    height, width = flat.shape
+    for staff in staves:
+        sp = float(staff['space'])
+        left, right = int(staff['left']), int(staff['right'])
+        xs = list(range(max(0, left), min(width, right + 1), 4))
+        if len(xs) < 10:
+            continue
+
+        def _cov(pts: list, dy: float = 0.0) -> float:
+            hits = 0
+            for x in xs:
+                yi = int(round(line_y(pts, x) + dy))
+                hits += bool(0 <= yi < height and flat[max(0, yi - 2):yi + 3, x].any())
+            return hits / len(xs)
+
+        c0 = _cov(staff['lines'][0], 0.0)
+        c4 = _cov(staff['lines'][4], 0.0)
+        c_up = _cov(staff['lines'][0], -sp)
+        c_dn = _cov(staff['lines'][4], sp)
+        shift = 0
+        if c_dn >= max(0.55, c0 + 0.30) and c0 <= 0.45:
+            shift = 1
+        elif c_up >= max(0.55, c4 + 0.30) and c4 <= 0.45:
+            shift = -1
+        if shift == 0:
+            continue
+
+        band = int(max(30, round(3.0 * sp)))
+        reach = int(max(2, round(0.30 * sp)))
+        ref_line = staff['lines'][4] if shift == 1 else staff['lines'][0]
+        new_pts = []
+        for x, y in ref_line:
+            guess = y + shift * sp
+            y0 = int(round(guess))
+            x0, x1 = max(0, int(round(x - band / 2))), min(width, int(round(x + band / 2)))
+            first_row = max(0, y0 - reach)
+            last_row = min(height, y0 + reach + 1)
+            win = flat[first_row:last_row, x0:x1].sum(axis=1).astype(float) if x1 > x0 and last_row > first_row else np.array([])
+            if len(win) == 0 or win.max() < 0.2 * max(1, x1 - x0):
+                win = ink[first_row:last_row, x0:x1].sum(axis=1).astype(float) if x1 > x0 and last_row > first_row else np.array([])
+            if len(win) == 0 or win.max() < 0.2 * max(1, x1 - x0):
+                new_pts.append([round(float(x), 1), round(float(guess), 2)])
+            else:
+                w = win * (win >= 0.6 * win.max())
+                ny = first_row + float((w * np.arange(len(win))).sum() / w.sum())
+                new_pts.append([round(float(x), 1), round(ny, 2)])
+        if shift == 1:
+            staff['lines'] = staff['lines'][1:] + [new_pts]
+        else:
+            staff['lines'] = [new_pts] + staff['lines'][:4]
+        gaps = [(line_y(staff['lines'][4], x) - line_y(staff['lines'][0], x)) / 4.0 for x in xs[::5]]
+        if gaps:
+            staff['space'] = float(np.median(gaps))
+    return staves
+
+
+def _without_twins(staves: list[dict], flat: np.ndarray | None = None) -> list[dict]:
+    """Drops a staff that lies over another staff (the comb can lock one line up or down): the best-supported
+    (and longer) one stays."""
     kept: list[dict] = []
-    for staff in sorted(staves, key=lambda s: s['left'] - s['right']):
+    key_fn = (lambda s: (-_support(flat, s), s['left'] - s['right'])) if flat is not None else (lambda s: s['left'] - s['right'])
+    for staff in sorted(staves, key=key_fn):
         middle = (staff['left'] + staff['right']) / 2
         top, bottom = line_y(staff['lines'][0], middle), line_y(staff['lines'][4], middle)
         twin = False

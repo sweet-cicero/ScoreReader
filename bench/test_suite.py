@@ -2547,6 +2547,59 @@ def test_r6_5f4_wave5_voice_routing_and_audit_tiebreak() -> None:
         f'_filter_masked_pairs tie-breaker failed: pk={pk} excl=({excl_e},{excl_r})')
 
 
+def test_h1_keys_clefs_and_shifted_staff() -> None:
+    """Verify Milestone H1: 1-line-shifted staff recentering, full-width & proportional key voting, and cached levels."""
+    from scorereader import staves, starts, classify
+
+    # 1. _recenter_shifted: recovers a 5-line staff whose comb locked 1 line too high onto dense text.
+    h, w, sp = 260, 900, 20.0
+    img = np.zeros((h, w), dtype=np.uint8)
+    true_ys = [100, 120, 140, 160, 180]
+    for y in true_ys:
+        img[y:y + 2, 80:820] = 1
+    # Sparse text strokes 1 space above top line (at y=80, ~25% coverage).
+    for x in range(120, 760, 40):
+        img[79:82, x:x + 8] = 1
+    shifted_staff = {
+        'left': 80, 'right': 820, 'space': sp,
+        'lines': [[[float(x), float(y)] for x in range(120, 781, 60)] for y in [80, 100, 120, 140, 160]],
+    }
+    fixed = staves._recenter_shifted(img, img, [shifted_staff])[0]
+    got_ys = [round(staves.line_y(pts, 450.0), 1) for pts in fixed['lines']]
+    for g, t in zip(got_ys, true_ys):
+        assert abs(g - t) <= 1.5, f'_recenter_shifted failed: got {got_ys}, expected {true_ys}'
+
+    # 2. vote_key full-width filter: short pasted 2-bar tail systems (< 55% max width) do not hijack page key.
+    rows_tail = [
+        {'clef': 'G', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False, 'gaps': 0, 'staff_width': 2000.0},
+        {'clef': 'F', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False, 'gaps': 0, 'staff_width': 2000.0},
+        {'clef': 'G', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False, 'gaps': 0, 'staff_width': 2000.0},
+        {'clef': 'F', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False, 'gaps': 0, 'staff_width': 2000.0},
+        {'clef': 'G', 'key': -1, 'key_clef': 'G', 'miss': 0.05, 'weak': False, 'gaps': 0, 'staff_width': 600.0},
+        {'clef': 'F', 'key': -1, 'key_clef': 'F', 'miss': 0.05, 'weak': False, 'gaps': 0, 'staff_width': 600.0},
+    ]
+    assert starts.vote_key(rows_tail) == 0, f'short tail system hijacked key: {starts.vote_key(rows_tail)}'
+
+    # 3. vote_key proportional KEY_LOST: 3 stray flats across 20 cleffed staves (< 22%) stay 0; 5 (>= 22%) vote -1.
+    rows_20_few = [{'clef': 'G', 'key': 0, 'key_clef': None, 'miss': 0.0, 'weak': False, 'gaps': 0, 'staff_width': 2000.0}
+                   for _ in range(17)] + [
+                  {'clef': 'G', 'key': -1, 'key_clef': 'G', 'miss': 0.1, 'weak': False, 'gaps': 0, 'staff_width': 2000.0}
+                   for _ in range(3)]
+    assert starts.vote_key(rows_20_few) == 0, f'3/20 stray flats should stay key=0: {starts.vote_key(rows_20_few)}'
+    rows_20_enough = rows_20_few[:15] + [
+        {'clef': 'G', 'key': -1, 'key_clef': 'G', 'miss': 0.1, 'weak': False, 'gaps': 0, 'staff_width': 2000.0}
+        for _ in range(5)
+    ]
+    assert starts.vote_key(rows_20_enough) == -1, f'5/20 clear flats should vote -1: {starts.vote_key(rows_20_enough)}'
+
+    # 4. _cached_levels stores and reuses page_levels(grey) in layers['_page_levels'].
+    dummy_layers = {'grey': np.full((64, 64), 240, dtype=np.uint8)}
+    dummy_layers['grey'][:8, :8] = 20
+    lv1 = classify._cached_levels(dummy_layers)
+    assert '_page_levels' in dummy_layers and dummy_layers['_page_levels'] == lv1
+    assert classify._cached_levels(dummy_layers) == lv1
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2590,6 +2643,7 @@ TESTS = [
     test_r6_5f2_chords_curved_staves_and_dots,
     test_r6_5f3_divisi_columns_m1_m2_and_stem_grid,
     test_r6_5f4_wave5_voice_routing_and_audit_tiebreak,
+    test_h1_keys_clefs_and_shifted_staff,
 ]
 
 

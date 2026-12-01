@@ -2632,6 +2632,23 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                      if staves[head['staff']]['number'] == width - 1 and clefs[head['staff']] == 'F']
             if own and under and np.median(own) < np.median(under) - TENORS:
                 tenors = []
+            elif width == 3 and not any(begin['starts'][i].get('eight') for i in tenors):
+                # In a 3-staff S / A / T+B layout (bass staff is 2-voice polyphonic while top staff is 1-voice),
+                # the middle treble staff belongs to Alto (G), not Tenor (G8vb).
+                def _opp_stem_cols(slot_num: int) -> int:
+                    cnt = 0
+                    for si, st_s in enumerate(staves):
+                        if st_s['number'] != slot_num:
+                            continue
+                        sh = [h for h in heads if h['staff'] == si and h['stems']]
+                        up_xs = [float(h['cx']) for h in sh if any(s['direction'] == 'up' for s in h['stems'])]
+                        dn_xs = [float(h['cx']) for h in sh if any(s['direction'] == 'down' for s in h['stems'])]
+                        for ux in up_xs:
+                            if any(abs(ux - dx) <= 0.8 * space for dx in dn_xs):
+                                cnt += 1
+                    return cnt
+                if _opp_stem_cols(width - 1) >= 3 and _opp_stem_cols(0) <= 1:
+                    tenors = []
         for index in tenors:
             clefs[index] = 'G8vb'
     # A small 8 under a treble clef says it outright: the staff sounds an octave lower. The same staff of every
