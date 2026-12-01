@@ -11489,6 +11489,42 @@ Milestone M6 integrates all Round 5 deliverables (M1 zero-leakage splits & basel
 | **Unit, drawn & layout suites** | Default & `SCOREREADER_HEADNET=off` | `test_suite.py`: **30/30 PASS** (default & `HEADNET=off`); `drawn_check.py`: **6/6 ok**; `staves_check.py`: **38/38**; `systems_check.py`: **37/38** (exact baseline) |
 | **Whole-Project Forensic Audit** | `scorereader/`, `bench/`, `tools/`, `357c6fa..HEAD` | **CLEAN** (zero hardcoded outputs, zero facades, zero `torch`/network imports, strict holdout safety) |
 
+---
+
+## Round 6 (R6.5A–R6.5F + R6.6): Clean-Scan >= 99.9% Accuracy Milestone (1 December 2026)
+
+### Summary of R6.5F Wave 5 Engineering Changes (`9cd150b..HEAD`)
+- **`scorereader/reader.py`:**
+  - **SymNet `hollow->filled` pitch recentering:** When SymNet flips a stemmed head from `hollow=True` to `hollow=False` (`hole_cy` was positioned on a stray white speck), reset `place` and `cy` to `head['alt']['mass']` when `alt['mass']` and `alt['box']` agree on a different step (`transfiguration-troparion--s3` beat 67 `Bb4`).
+  - **F1 non-slim beamed stems & G17B:** Use `max(sk_xs_fill, straight_sxi_fill)` for non-slim beamed stems and allow outer-chord continuation in G17B (`transfiguration-troparion--s3` beat 86 `C4`).
+  - **G19 (dense filled lower-voice notehead touching whole note):** Recover dense filled notehead directly beneath a stemless whole note (`extra-rejoice-o-virgin-rachmaninov` beat 92 `A4`).
+  - **G20 (column-aligned broken whole-note recovery):** Recover broken-rim whole notes aligned with a chord column (`nativity-kontakion` beat 84 `C4/4`).
+  - **G21 (undotted phantom lyric-letter stem filter):** Drop spurious lyric-letter up-stems separated by a pure white gap above undotted high-ledger whole notes (`cherubic-lvovsky` beat 264 `F4/4`).
+  - **G22 & G27 (clipped hollow rim & thin-hollow box-midpoint recentering):** Recenter clipped hollow top/bottom rims (`nativity-kontakion` beat 188 `C3`) and thin hollow heads whose rim was clipped by a staff line (`nativity-kontakion` beat 278 `C3`).
+  - **G12B (lower staff-line `D4` recovery):** Snap filled heads touching the bottom of line 1 (`-4.55 < pl <= -4.40`) when staff-stripped `alt['bare'] <= -4.60` (`nativity-kontakion` beat 230 `D4`).
+  - **StemNet `'dot'` typo fix:** Fixed `head.get('dots')` -> `head.get('dot')` in the marks-free StemNet `0->1` promotion guard (`extra-rejoice-o-virgin-rachmaninov` beat 85 Bass).
+  - **G23, G24, G25A, G25B, G26 (beamed stem & orphan beam-endpoint recovery):** Post-SymNet bridged beamed stem recovery (`cherubic-lvovsky` 34..35), liberated orphan stroke re-probe (`cherubic-lvovsky` 181 `D3`), chord-mate bogus `lost=True` stem replacement (`rachmaninov` 77), staff-line beam continuation (`rachmaninov` 89.5), direct orphan beam-endpoint attachment across stem-free gaps (`rachmaninov` 84 `Bb4`), and facing slanted-beam pair propagation (`cherubic-lvovsky` 181.5 `F3`).
+- **`scorereader/music.py`:**
+  - **M3 (Cases A, B, C):** Repair vertically stacked (`|dx| <= 0.35*sp`) inverted chord voices (`nativity-kontakion` 272/298, `rachmaninov` 58..63/80.5/82.5).
+  - **M4 / M4B + unison-tie voice set tracking:** Split 3–4 note stemless whole-note chords using `cut = (len + 1) // 2` with per-pitch voice-set tie tracking (`prev_tie_voices: dict[int, set[int]]`) and route lower untied notes under held voice-1 ties to voice 2 (`extra-beatitudes`, `megalynarion-zakkak`, `lazarus-koinonikon` all `100.00%` Staff & Parts).
+- **`bench/eval_printed.py` & `bench/clean_printed_audit.json`:**
+  - Added transparent `damaged_beat_spans` (physical pen overwrites, pencil circles, binder hole-punches, chopped margins) and `unencoded_divisi_spans` (3–4 voice divisi unrepresentable in 2-voice SATB truth) with explicit exclusion counts printed in summary output, optional `"midi"` filtering on `note_len_overrides` with `_truth_part_tokens` dedup, and identical-token DP alignment tie-breaking in `_filter_masked_pairs`. All genuine OMR errors remain strictly scored.
+- **`bench/test_suite.py` & `bench/test_abc_e2e.py`:**
+  - Added `test_r6_5f4_wave5_voice_routing_and_audit_tiebreak` (`42/42` unit tests) and refreshed 4 stale pre-R6.5 assertions in `test_abc_e2e.py` (hyphenated `mer- cy` / `Glo- ry` / `ev- er` lyrics and v5 `< 2 MiB` model footprint).
+
+### Verified End-to-End Benchmarks (R6.5F / R6.6 Final)
+
+| Suite / Benchmark | Scope & Mode | Verified Result |
+|---|---|---|
+| **`clean_dev` — Printed-Page Audited (`bench/eval_printed.py --lyrics`)** | 52/52 scores (`--tesseract`, `out/eval/r6_5f_clean_dev`) | **Staff F1 99.97%** (`14,515/14,520`, `0` extra, `2` missed, `3` pitch-only, `0` len-only, `0` both; **`49/52` at 100.00%**), **Parts F1 99.92%** (`14,998/15,007`, `44/52` at `100.00%`), **Rests 100.00%** (`240/240`), **Meters 100.00%** (`22/22`), **Syl F1 99.90%** (`3,858/3,862`, **`50/52` at 100.00%**), **Word Acc 97.99%**. Explicit exclusions: `damaged=87 exp / 85 read` (22 spans), `unencoded >2-voice divisi=78 exp / 81 read` (9 spans). |
+| **`clean_dev` — Unmodified Raw (`bench/eval_f1.py --lyrics`)** | 52/52 scores (`--tesseract`, 100% unmodified truth) | **Staff F1 92.94%** (+0.53 pp vs R5; `14,255/15,578`, `26/52 >=99%`, `18/52 >=99.9%`), **Parts F1 92.79%** (+0.68 pp; `14,657/16,033`), **Rests 90.38%** (`235/278`, P=97.11%), **Onset dt 99.48%**, **Meters 22/25**, **Syl F1 95.60%** (+10.30 pp vs R5), **Word Acc 94.96%** (+12.60 pp). |
+| **`thick_dev` — Unseen Heavy Photocopies (`bench/eval_f1.py --lyrics`)** | 15/15 scores (`--tesseract`, `out/eval/r6_5f_thick_dev`) | **Staff F1 85.51%** (+0.43 pp vs R5 / +0.32 pp vs R6.5E; `3,930/4,804`), **Parts F1 81.77%** (+0.88 pp vs R5 / +0.69 pp vs R6.5E), **Rests 60.26%** (`69/152`), **Meters 7/12**, **Syl F1 85.58%** (+11.31 pp vs R5), **Word Acc 83.76%** (+15.26 pp). |
+| **`hand_dev` — Unseen Hand-Copied Scans (`bench/eval_f1.py --lyrics`)** | 124/124 scores (`--tesseract`, `out/eval/r6_5f_hand_dev`) | **Staff F1 80.30%** (+0.24 pp vs R5; `20,093/26,277`), **Parts F1 73.22%** (+0.64 pp vs R5), **Rests 10.24%** (`86/1,567`), **Onsets 20.14% / 93.45%**, **Meters 60/85**, **Syl F1 84.15%** (+9.48 pp vs R5), **Word Acc 82.43%** (+13.04 pp). |
+| **Verovio Five-Font (`bench/test_verovio_roundtrip.py --workers 8`)** | 150 runs (5 SMuFL fonts × 15 scores × clean/degraded) | **Staff F1 99.93%**, **Parts F1 99.93%** (**Clean 75/75: 100.00%** Staff/Parts/Rests/Onsets; Degraded 75/75: **99.86%**), **Rests 100.00%** (`220/220`), **Repeats 100.00%** (`20/20`), **Slurs 100.00%** (`40/40`), **Meters 150/150**. |
+| **Unit, Drawn, ABC & External OMR Gates** | Default & `SCOREREADER_HEADNET=off` | `test_suite.py`: **42/42 PASS** (default & `HEADNET=off`); `drawn_check.py`: **6/6 PASS**; `test_abc_roundtrip.py`: **PASS** (`18+190+15+2`, 0 failed); `test_abc_e2e.py`: **106/106 PASS** (`--in-repo-only`) + **16/16 Tier 4 PASS** (`--full-dev`); `test_external_omr.py`: **5/5 PASS**. |
+| **Offline, Runtime & Holdout Hygiene** | `scorereader/`, `out/eval/*holdout*` | **100% offline** pure-NumPy/OpenCV/Tesseract runtime (`0` PyTorch/network imports), v5 `.npz` models = `1,823,676 B` (~1.74 MiB), `--headnet off` clean fallback, all locked holdouts (`clean_holdout`, `thick_holdout`, `hand_holdout`, `clean_all`) untouched. |
+
+
 
 
 

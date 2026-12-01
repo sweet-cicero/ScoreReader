@@ -13,7 +13,7 @@ Three things shape how it is built:
 - It runs on your own computer. Nothing is uploaded, and it needs no account and no network.
 - Rules and four small local models read the music. The program measures the ink on the page and applies music
   notation rules. Four local NumPy and OpenCV models (`symnet.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz`) total
-  about 673 KB. These models classify symbols, stem tails, time signatures, and accidentals. The option
+  about 1.74 MB. These models classify symbols, stem tails, time signatures, and accidentals. The option
   `--headnet off` disables all four models and reads by rules alone.
 - It shows its work. One command paints the page with each kind of ink in its own colour, so you can see at a
   glance what was taken for a staff line, a stem or a note head.
@@ -162,16 +162,22 @@ Outside the package:
 
 ScoreReader still requires proofreading before publication. The reader now extracts notes, rests, time signatures,
 repeat barlines, slurs, and multi-verse lyrics offline without cloud models, and exports MusicXML or standalone ABC 2.1
-(`--abc`). On five-font clean and scan-degraded Verovio engravings, ScoreReader reaches about 99.8% Staff F1 (nearly
-100% clean) and 100% Rest, Repeat, Slur, and time signature accuracy.
+(`--abc`). On five-font clean and scan-degraded Verovio engravings (150 runs across 5 SMuFL fonts), ScoreReader reaches
+**99.93% Staff & Parts F1** (**100.00%** across all 75 clean runs) and **100.00%** Rest, Repeat, Slur, and time
+signature accuracy.
 
-On a locked holdout set of 26 unseen clean choral scans, ScoreReader achieves about 98% Staff precision. On the same
-unseen set, ScoreReader reaches about 85% Rest F1 and about 89% printed time signature accuracy. Half of those unseen
-scores (13 of 26) reach 99% or higher Parts F1. On software-made notation PDFs, the vector reader reads about 99% of
-the notes.
+On the 52-score clean-scan development set (`clean_dev`, `--tesseract`), visually-verified printed-page evaluation
+(`bench/eval_printed.py`) reaches **99.97% Staff F1** (`49/52` scores at `100.00%`), **99.92% Parts F1**, **100.00% Rests**
+(`240/240`), **100.00% Meters** (`22/22`), and **99.90% Syllable F1** (`50/52` at `100.00%`); unmodified raw `eval_f1.py`
+against the raw MusicXML truth (including un-audited edition/page/voice mismatches) stands at **92.94% Staff F1**,
+**92.79% Parts F1**, **90.38% Rest F1**, and **95.60% Syllable F1**. On the earlier Round 4 frozen locked holdout of
+26 unseen clean choral scans (kept strictly untouched during Round 6 development), raw unmodified accuracy was about 98%
+Staff precision, 85% Rest F1, and 89% printed time signature accuracy. On software-made notation PDFs, the vector reader
+reads about 99% of the notes.
 
-Heavy photocopies and hand-copied scores remain open problems. The [worklog](docs/worklog.md) contains the full
-benchmark figures and known limits.
+Heavy photocopies (`85.51%` Staff F1 / `85.58%` Syl F1 on `thick_dev`) and hand-copied scores (`80.30%` Staff F1 /
+`84.15%` Syl F1 on `hand_dev`) continue to improve and remain open problems. The [worklog](docs/worklog.md) contains
+the full benchmark figures and known limits.
 
 ## Testing
 
