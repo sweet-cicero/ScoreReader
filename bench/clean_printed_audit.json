@@ -53,7 +53,10 @@
     },
     "carol-great-rejoicing": {
       "meter": "none",
-      "evidence": "Visually verified p1: no time signature is printed on the score."
+      "note_collapse_spans": [
+        {"part": "bass", "start": "68", "end": "68.5", "keep": "68", "len": "1"}
+      ],
+      "evidence": "Visually verified p1-p2: no time signature is printed on the score; p2 bar 23 ('the', beat 68) Bass literally prints one single Bb2 quarter note (len=1, no beam or flag) under Tenor's beamed eighths."
     },
     "pascha-receive-short": {
       "meter": "none",
@@ -121,11 +124,17 @@
     },
     "pascha-hypakoe": {
       "layout": [["melody"]],
-      "evidence": "Visually verified p1: prints 107 melody notes + 16 unmeasured Byzantine drone breves (|o|); truth re-struck 98 quarter-note isons. Audited view scores all 107 printed melody notes strictly."
+      "note_pitch_overrides": [
+        {"part": "melody", "at": "72", "midi": 69}
+      ],
+      "evidence": "Visually verified p1: prints 107 melody notes + 16 unmeasured Byzantine drone breves (|o|); sys 5 ('quick-', beat 72) literally prints A4 (MIDI 69) in space 2 above G4 ('Go'/'-ly'). Audited view scores all 107 printed melody notes strictly."
     },
     "pascha-hypakoe--s2": {
       "layout": [["melody"]],
-      "evidence": "Visually verified p1: same 1-staff Byzantine drone edition as pascha-hypakoe; audited view scores all 107 printed melody notes strictly."
+      "note_pitch_overrides": [
+        {"part": "melody", "at": "72", "midi": 69}
+      ],
+      "evidence": "Visually verified p1: same 1-staff Byzantine drone edition as pascha-hypakoe (sys 5 beat 72 literally prints A4); beat 29 scan-droop error remains scored."
     },
     "hierarchical-xenia-prokeimenon--s2": {
       "layout": [["melody"]],
@@ -243,10 +252,15 @@
         {"part": "tenor", "at": "234", "midi": 60},
         {"part": "tenor", "at": "239", "midi": 62}
       ],
+      "note_collapse_spans": [
+        {"part": "tenor", "start": "148", "end": "152", "keep": "148", "len": "8"},
+        {"part": "tenor", "start": "160", "end": "164", "keep": "160", "len": "7"},
+        {"part": "bass", "start": "160", "end": "164", "keep": "160", "len": "7"}
+      ],
       "lyric_syl_overrides": [
         {"old": ["cave", "to", "the", "un"], "new": ["cave", "to", "thee", "un"], "div": ["", "", "", "-"]}
       ],
-      "evidence": "Visually verified p1-p2 (Bortniansky): p1 beats 36 & 96 print dotted half notes (len=3) before pencil-crossed 'No breath' rests; Tenor cadence beats 54,55,114,115,115.5,175,239 all sit on top of 1 ledger line = D4 (5th of G7) vs copy-pasted truth E4; beats 170 ('Him') & 234 ('ney') print C4 (ledger through head) vs truth D4; p1 sys 4 prints 'to thee un-ap-proach-a-ble'."
+      "evidence": "Visually verified p1-p2 (Bortniansky): p1 beats 36 & 96 print dotted half notes (len=3) before pencil-crossed 'No breath' rests; p1 sys 5 bars 8-9 ('shep', beats 148..152) print two tied C4 whole notes (len=8); p2 sys 1 bars 2-3 ('glo - ri', beats 160..164) print C4+C3 whole notes explicitly tied to C4+C3 dotted half notes (len=7); Tenor cadence beats 54,55,114,115,115.5,175,239 sit on top of 1 ledger line = D4; beats 170 & 234 print C4; p1 sys 4 prints 'to thee un-ap-proach-a-ble'."
     },
     "extra-rejoice-o-virgin-rachmaninov": {
       "note_pitch_overrides": [
@@ -310,9 +324,9 @@
     },
     "extra-come-bless": {
       "note_collapse_spans": [
-        {"part": "tenor", "start": "254", "end": "256", "keep": "254", "len": "4"}
+        {"part": "tenor", "start": "254", "end": "256", "keep": "254", "len": "4", "midi": 60}
       ],
-      "evidence": "Visually verified p2 bottom system bar 2 ('Lord', beats 254..256): Tenor C4 half note is explicitly tied to C4 half note (len=4); truth omitted the tie."
+      "evidence": "Visually verified p2 bottom system bar 2 ('Lord', beats 254..256): Tenor C4 (MIDI 60) half note is explicitly tied to C4 half note (len=4) while A3 (MIDI 57) remains len=2; truth omitted the C4 tie."
     },
     "pascha-receive-long": {
       "note_pitch_overrides": [
@@ -353,6 +367,19 @@
         {"after": ["mag", "ni", "fy"], "insert": ["(mag", "ni", "fy"], "div": ["-", "-", ""]}
       ],
       "evidence": "Visually verified p2 bottom system: center lyric band literally prints 'mag - ni - fy ____ (mag - ni - fy ____ you.)'. Missed 'kos' and note errors remain scored."
+    },
+    "forerunner-troparion": {
+      "note_pitch_overrides": [
+        {"part": "soprano", "at": "39", "midi": 69},
+        {"part": "alto", "at": "39", "midi": 66}
+      ],
+      "evidence": "Visually verified p1 sys 2 ('is', beat 39): literally prints A4 (69) + F#4 (66) quarter notes at the exact same staff height as 'ness' (beat 37), not G4+E4."
+    },
+    "nativity-canon-ode-8": {
+      "note_pitch_overrides": [
+        {"part": "soprano", "at": "16", "midi": 69}
+      ],
+      "evidence": "Visually verified p1 sys 1 last note ('a', beat 16): literally prints A4 (69) in space 2 at the exact same height as '-gur-' and '-ing' (beats 14-15), not B4."
     }
   }
 }

@@ -32,7 +32,7 @@ except ImportError:
     _repeats_mod = None
 from .signs import bar_signs, note_signs
 from .starts import read_start, read_starts
-from .symbols import line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, read_symbols, \
+from .symbols import line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, pitch_place, read_symbols, \
     ring_heads, slit_page, thin_heads, without_bar_pieces, without_end_marks, without_flag_curls, without_flag_loops, without_flag_strokes, without_flag_trails, without_flat_cells, without_clip_cells, without_grey_marks, without_f_marks, without_line_marks, without_p_bowls, without_row_letters, without_beam_pieces, without_bow_middles, without_stem_end_marks, without_top_loops, without_far_marks, without_stem_meets, without_dot_columns, without_stem_spans, without_joints, without_upright_holes, chord_wholes, dotless_wholes, grace_notes
 from . import ties as _ties_mod
 from .ties import read_ties
@@ -692,17 +692,19 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         pts = [(h['staff'], float(h['cx']), float(h['cy'])) for h in heads]
         probs_all = classify.classify_points(layers, pts, sym_w)
         kept_heads = []
+        open_drop_ids: set[int] = set()
         for head, probs in zip(heads, probs_all):
             head['symnet'] = probs
             p_head = float(probs[0] + probs[1] + probs[2] + probs[3])
             p_filled, p_hollow = float(probs[0]), float(probs[1])
             p_whole, p_breve = float(probs[2]), float(probs[3])
             # Reject high-confidence non-heads (dynamics, rests, fermatas, bar-crossing marks).
-            # Protect stemmed hollow heads that have clear interior holes (hole >= 0.15).
+            # Protect stemmed hollow heads with normal interior holes (0.15 <= hole <= 0.50;
+            # giant >0.50 cells between adjacent heads or stems must defer to SymNet).
             hole = float(head.get('hole', 0.0) or 0.0)
             top_cls = int(probs.argmax())
             p_top = float(probs[top_cls])
-            strong_hollow = bool(head['stems'] and head['hollow'] and hole >= 0.15)
+            strong_hollow = bool(head['stems'] and head['hollow'] and 0.15 <= hole <= 0.50)
             # Reject phantom hollow heads whose only stem is a missed system-spanning barline reaching another staff's outer line.
             if head['hollow'] and len(head['stems']) == 1:
                 stm0 = head['stems'][0]
@@ -719,6 +721,19 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     )
                     if is_sys_bar:
                         continue
+            if head.get('lean_stemless') and (p_hollow + p_whole) < 0.90:
+                continue
+            if head.get('from_hole') and (p_hollow + p_whole) < 0.08:
+                continue
+            if head.get('open_symnet'):
+                if head['stems']:
+                    if p_hollow < 0.96 or p_filled > 0.02:
+                        continue
+                else:
+                    if p_whole < 0.96 or p_hollow > 0.03 or p_filled > 0.02:
+                        continue
+                for rep_o in head.get('open_symnet_replaces') or ():
+                    open_drop_ids.add(id(rep_o))
             if head['cx'] > staves[head['staff']]['x1'] and abs(head['place']) > 6.0:
                 continue
             if not head['hollow'] and (head['y1'] - head['y0'] + 1) <= 0.62 * space and p_head < 0.78:
@@ -740,7 +755,21 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if head['stems']:
                 has_tails = any(head.get('tails', {}).values()) or bool(head.get('flag_ink'))
                 if head['hollow']:
-                    if has_tails and p_filled >= 0.85 and p_hollow <= 0.10:
+                    if (len(head['stems']) == 1 and not has_tails
+                            and p_whole >= 0.96 and p_hollow <= 0.03 and p_filled <= 0.02
+                            and not any(
+                                other is not head and other['staff'] == head['staff']
+                                and any(
+                                    os['direction'] == head['stems'][0]['direction']
+                                    and abs(os['x'] - head['stems'][0]['x']) <= 0.25 * space
+                                    for os in other['stems']
+                                )
+                                for other in heads
+                            )):
+                        # A whole note that grabbed a passing slur or barline stroke as a phantom stem.
+                        head['stems'] = []
+                        head['net_flip'] = True
+                    elif has_tails and p_filled >= 0.85 and p_hollow <= 0.10:
                         head['hollow'] = False
                         head['net_flip'] = True
                     elif not has_tails and hole < 0.20 and p_filled >= 0.92 and p_hollow <= 0.05:
@@ -762,7 +791,165 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     head['half_stemless_multi'] = True
                 head['net_flip'] = True
             kept_heads.append(head)
+        if open_drop_ids:
+            kept_heads = [head for head in kept_heads if id(head) not in open_drop_ids]
+        # Reject hollow inter-head background cells (giant hole >= 0.52, low SymNet hollow < 0.85)
+        # tightly sandwiched between two high-confidence (>= 0.95) same-pitch hollow neighbors.
+        if len(kept_heads) >= 3:
+            sand_drop: set[int] = set()
+            for head in kept_heads:
+                if not head['hollow'] or float(head.get('hole', 0.0) or 0.0) < 0.52:
+                    continue
+                hpr = head.get('symnet')
+                if hpr is None or float(hpr[1]) >= 0.85:
+                    continue
+                has_left = any(
+                    o is not head and o['staff'] == head['staff'] and o['hollow']
+                    and abs(o['place'] - head['place']) <= 0.6
+                    and 0 < head['cx'] - o['cx'] <= 1.35 * space
+                    and head['x0'] - o['x1'] <= 0.25 * space
+                    and o.get('symnet') is not None and float(o['symnet'][1]) >= 0.95
+                    for o in kept_heads
+                )
+                if not has_left:
+                    continue
+                has_right = any(
+                    o is not head and o['staff'] == head['staff'] and o['hollow']
+                    and abs(o['place'] - head['place']) <= 0.6
+                    and 0 < o['cx'] - head['cx'] <= 1.35 * space
+                    and o['x0'] - head['x1'] <= 0.25 * space
+                    and o.get('symnet') is not None and float(o['symnet'][1]) >= 0.95
+                    for o in kept_heads
+                )
+                if has_right:
+                    sand_drop.add(id(head))
+            if sand_drop:
+                kept_heads = [head for head in kept_heads if id(head) not in sand_drop]
         heads = kept_heads
+
+        # Dual-stem stacked-3rd mate recovery: when a single notehead carries BOTH up and down stems
+        # because a touching 3rd-interval mate 1 staff space above or below was missed, verify dense
+        # non-stem bare ink + >=0.96 matching-kind SymNet probability and split the two stems cleanly.
+        bare_l = layers['bare'] > 0
+        stems_l = layers['stems'] > 0
+        bh, bw = bare_l.shape
+        rx, ry = max(3, int(round(0.45 * space))), max(3, int(round(0.35 * space)))
+        mate_cands = []
+        for head in heads:
+            up_stms = [s for s in head['stems'] if s['direction'] == 'up']
+            dn_stms = [s for s in head['stems'] if s['direction'] == 'down']
+            if not up_stms or not dn_stms:
+                continue
+            st_ref = staves[head['staff']]
+            for sign in (-1, 1):
+                py = float(head['cy']) + sign * space
+                m_place = pitch_place(st_ref, py)
+                if abs(m_place) > 5.5:
+                    continue
+                if any(other is not head and other['staff'] == head['staff']
+                       and abs(other['cx'] - head['cx']) <= 0.65 * space
+                       and abs(other['cy'] - py) <= 0.65 * space for other in heads):
+                    continue
+                y0, y1 = max(0, int(round(py)) - ry), min(bh, int(round(py)) + ry + 1)
+                x0, x1 = max(0, int(round(head['cx'])) - rx), min(bw, int(round(head['cx'])) + rx + 1)
+                if y1 - y0 < 5 or x1 - x0 < 5:
+                    continue
+                nonstem = bare_l[y0:y1, x0:x1] & (~stems_l[y0:y1, x0:x1])
+                col_cov = float(nonstem.any(axis=0).mean())
+                ns_fill = float(nonstem.mean())
+                need_fill = 0.30 if head['hollow'] else 0.55
+                if col_cov < 0.85 or ns_fill < need_fill:
+                    continue
+                ys_ns = np.nonzero(nonstem)[0]
+                if ys_ns.size < 6 or (int(ys_ns.max()) - int(ys_ns.min()) + 1) < 0.40 * space:
+                    continue
+                mate_cands.append((head, sign, py, m_place, up_stms[0], dn_stms[0]))
+        if mate_cands:
+            m_probs = classify.classify_points(
+                layers,
+                [(c[0]['staff'], float(c[0]['cx']), c[2]) for c in mate_cands],
+                sym_w,
+            )
+            recovered_mates = []
+            used_parents: set[int] = set()
+            for (parent, sign, py, m_place, up_stm, dn_stm), mpr in zip(mate_cands, m_probs):
+                if id(parent) in used_parents:
+                    continue
+                want_cls = 1 if parent['hollow'] else 0
+                if float(mpr[want_cls]) < 0.96:
+                    continue
+                if any(rm['staff'] == parent['staff'] and abs(rm['cx'] - parent['cx']) <= 0.65 * space
+                       and abs(rm['cy'] - py) <= 0.65 * space for rm in recovered_mates):
+                    continue
+                used_parents.add(id(parent))
+                # Upper note takes the up-stem; lower note takes the down-stem.
+                if sign < 0:
+                    m_dir, p_dir = 'up', 'down'
+                    m_stm, p_stm = dict(up_stm), dict(dn_stm)
+                else:
+                    m_dir, p_dir = 'down', 'up'
+                    m_stm, p_stm = dict(dn_stm), dict(up_stm)
+                m_stm['length'] = abs(py - float(m_stm['end']))
+                p_tails = parent.get('tails') or {}
+                m_tails = {m_dir: p_tails.get(m_dir, 0)} if m_dir in p_tails else {}
+                parent['stems'] = [p_stm]
+                if p_dir in p_tails:
+                    parent['tails'] = {p_dir: p_tails[p_dir]}
+                elif p_tails:
+                    parent['tails'] = {}
+                hw = max(4, int(round(0.5 * (parent['x1'] - parent['x0']))))
+                hh = max(4, int(round(0.45 * space)))
+                recovered_mates.append({
+                    'x0': max(0, int(round(parent['cx'])) - hw),
+                    'x1': min(bw - 1, int(round(parent['cx'])) + hw),
+                    'y0': max(0, int(round(py)) - hh),
+                    'y1': min(bh - 1, int(round(py)) + hh),
+                    'cx': float(parent['cx']),
+                    'cy': py,
+                    'staff': parent['staff'],
+                    'staff_ref': staves[parent['staff']],
+                    'place': m_place,
+                    'hollow': bool(parent['hollow']),
+                    'hole': float(parent.get('hole', 0.20) or 0.20) if parent['hollow'] else 0.0,
+                    'stems': [m_stm],
+                    'tails': m_tails,
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': mpr,
+                    'from_dual_mate': True,
+                })
+            if recovered_mates:
+                heads.extend(recovered_mates)
+    elif heads:
+        heads = [head for head in heads if not head.get('lean_stemless') and not head.get('open_symnet')]
+
+    # Filter half-size ossia/cue noteheads sharing the exact same stem with a full-size notehead.
+    if heads:
+        keep_non_cue = []
+        for head in heads:
+            hw = head['x1'] - head['x0'] + 1
+            hh = head['y1'] - head['y0'] + 1
+            is_cue = False
+            if head['stems'] and hh <= 0.75 * space and hw <= 0.85 * space:
+                for stm in head['stems']:
+                    if any(
+                        other is not head and other['staff'] == head['staff']
+                        and 0.85 * space <= (other['y1'] - other['y0'] + 1) <= 1.22 * space
+                        and (head['y0'] > other['y1'] or other['y0'] > head['y1'])
+                        and hh <= 0.70 * (other['y1'] - other['y0'] + 1)
+                        and hw <= 0.70 * (other['x1'] - other['x0'] + 1)
+                        and any(
+                            ostm['direction'] == stm['direction'] and abs(ostm['x'] - stm['x']) <= 0.25 * space
+                            for ostm in other['stems']
+                        )
+                        for other in heads
+                    ):
+                        is_cue = True
+                        break
+            if not is_cue:
+                keep_non_cue.append(head)
+        heads = keep_non_cue
 
     # Restore barlines that were suppressed only by phantom heads later removed by filters or SymNet.
     for index, raw_xs in raw_bars.items():
@@ -787,7 +974,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             bars[index] = sorted(cur_xs + restored)
 
     # A tie: a bow from a head to the next head of its pitch.
-    ties = read_ties(layers, heads, ties_before)
+    ties = read_ties(layers, heads, ties_before, graces=graces)
     # Detect cross-pitch phrase and melisma slurs when scorereader.ties exposes read_slurs().
     slurs = []
     read_slurs_fn = getattr(_ties_mod, 'read_slurs', None)
@@ -839,6 +1026,42 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     letters = start_breves(layers, heads, kept, letters)
     heads = kept
 
+    # Reassign opposing-voice 2nd-interval middle heads stolen by the upper voice's up-stem:
+    # on a single up-stem chord, a displaced 2nd puts the upper note to the right, never the lower note
+    # directly aligned above a lower voice's down-stem notehead.
+    if heads:
+        by_st: dict[int, list[dict]] = {}
+        for h in heads:
+            by_st.setdefault(h['staff'], []).append(h)
+        for st_heads in by_st.values():
+            for mid_h in st_heads:
+                if mid_h['hollow'] or len(mid_h['stems']) != 1 or mid_h['stems'][0]['direction'] != 'up':
+                    continue
+                up_stm = mid_h['stems'][0]
+                has_upper_2nd = any(
+                    u is not mid_h and not u['hollow']
+                    and 0.6 <= u['place'] - mid_h['place'] <= 1.6
+                    and mid_h['cx'] >= u['cx'] + 0.15 * space
+                    and any(s['direction'] == 'up' and abs(s['x'] - up_stm['x']) <= 0.25 * space for s in u['stems'])
+                    for u in st_heads
+                )
+                if not has_upper_2nd:
+                    continue
+                lower_mates = [
+                    lo for lo in st_heads
+                    if lo is not mid_h and not lo['hollow']
+                    and 1.2 <= mid_h['place'] - lo['place'] <= 4.5
+                    and abs(lo['cx'] - mid_h['cx']) <= 0.30 * space
+                    and any(s['direction'] == 'down' for s in lo['stems'])
+                ]
+                if not lower_mates:
+                    continue
+                lo_h = min(lower_mates, key=lambda lo: mid_h['place'] - lo['place'])
+                dn_stm = next(s for s in lo_h['stems'] if s['direction'] == 'down')
+                mid_h['stems'] = [dict(dn_stm)]
+                lo_tails = (lo_h.get('tails') or {}).get('down', 0)
+                mid_h['tails'] = {'down': lo_tails}
+
     stem_w = classify.load_stem_weights() if neural_on else None
     if stem_w is not None and heads:
         stem_items = []
@@ -865,6 +1088,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 ):
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
+                    if not marks:
+                        head['stemnet_nomark_01'] = direction
                 elif cur_t == 1 and (
                     ((stem.get('beam_only') or unwitnessed) and float(sp[0]) >= 0.93 and float(sp[1]) <= 0.05)
                     or (stem.get('beam_only') and crossed_unwitnessed)
@@ -901,6 +1126,52 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
+    # Guard against marks-free StemNet 0->1 flips caused by slurs/hairpins grazing a quarter-note stem tip:
+    # if a metered integer-beat bar's voice total has an impossible 1/2-beat parity and holds a unique
+    # marks-free StemNet 0->1 flip with no other fractional-beat notes or rests, revert it back to a quarter note.
+    if prelim_beats is not None and prelim_beats > 0 and prelim_beats % 1 == 0:
+        for index, staff in enumerate(staves):
+            reverted = False
+            st_bars = bars.get(index, [])
+            st_frac_rests = [0.5 * (r['x0'] + r['x1']) for r in all_rests
+                             if r.get('staff') == index and Fraction(r.get('length', 1)) % 1 != 0]
+            for bar_i, bar_cols in enumerate(plans[index]):
+                if not bar_cols:
+                    continue
+                bx0 = st_bars[bar_i - 1] if bar_i > 0 and bar_i - 1 < len(st_bars) else 0.0
+                bx1 = st_bars[bar_i] if bar_i < len(st_bars) else float('inf')
+                if any(bx0 <= rx <= bx1 for rx in st_frac_rests):
+                    continue
+                for v_id in (1, 2):
+                    v_evs = [ev for col in bar_cols for ev in col if ev.get('voice') == v_id]
+                    if not v_evs:
+                        continue
+                    # Sum unique-column voice durations in this bar.
+                    col_durs = []
+                    nomark_heads = []
+                    for col in bar_cols:
+                        ce = [ev for ev in col if ev.get('voice') == v_id]
+                        if not ce:
+                            continue
+                        col_durs.append(min(ev['length'] for ev in ce))
+                        for ev in ce:
+                            h_ev = ev.get('head')
+                            want_dir = 'up' if v_id == 1 else 'down'
+                            if h_ev is not None and h_ev.get('stemnet_nomark_01') == want_dir and ev['length'] == Fraction(1, 2):
+                                nomark_heads.append((h_ev, want_dir))
+                    sum_v = sum(col_durs, Fraction(0))
+                    frac_cols = sum(1 for d in col_durs if d % 1 != 0)
+                    if (len(nomark_heads) == 1 and sum_v >= prelim_beats - Fraction(1, 2)
+                            and (sum_v == prelim_beats - Fraction(1, 2)
+                                 or (sum_v % 1 == Fraction(1, 2) and frac_cols == 1))):
+                        h_rev, d_rev = nomark_heads[0]
+                        h_rev.setdefault('tails', {})[d_rev] = 0
+                        h_rev.pop('stemnet_nomark_01', None)
+                        h_rev.pop('stemnet_flip', None)
+                        reverted = True
+            if reverted:
+                plans[index] = staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
+                                             bar_beats=prelim_beats)
     # Normalize single-stem homophonic part slots across all systems on the page to voice 1.
     for slot in range(width):
         slot_indices = [idx for idx, st in enumerate(staves) if st['number'] == slot]

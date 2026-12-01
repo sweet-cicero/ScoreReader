@@ -4160,20 +4160,40 @@ def _lean_halves(layers: dict, holes: np.ndarray, ragged: np.ndarray | None,
         step, thick = staff['space'], staff['thick']
         lines = list(staff['rows']) + [staff['rows'][0] - k * step for k in range(1, 5)] \
             + [staff['rows'][4] + k * step for k in range(1, 5)]
+        max_hgap = max(2, int(round(0.25 * space)))
         for gap in range(1, int(thick + 3) + 1):
             for upper in ends.get(ly - gap, []):
                 ux, uy, uw, uh, ua = (int(value) for value in stats[upper])
-                first, last = max(ux, lx), min(ux + uw, lx + lw) - 1
-                if last < first or last - first + 1 >= over * min(uw, lw) or centres[upper][0] <= centres[lower][0]:
+                if centres[upper][0] <= centres[lower][0]:
                     continue
                 if max(ux + uw, lx + lw) - min(ux, lx) > wide_most * space or ly + lh - uy > high_most * space:
                     continue
-                if not any(uy + uh - 2 <= line <= ly + 1 for line in lines) or ink[uy + uh:ly, first:last + 1].mean() < 0.9:
+                if not any(uy + uh - 2 <= line <= ly + 1 for line in lines):
                     continue
+                first, last = max(ux, lx), min(ux + uw, lx + lw) - 1
+                if last >= first:
+                    if last - first + 1 >= over * min(uw, lw):
+                        continue
+                    if ink[uy + uh:ly, first:last + 1].mean() < 0.9:
+                        continue
+                    b_x0, b_x1 = first, last + 1
+                else:
+                    # Steeply slanted hollow noteheads cut by a staff line can leave a tiny horizontal gap
+                    # between the lower-left and upper-right cavities; verify solid dark ink bridges them.
+                    hgap = ux - (lx + lw)
+                    if hgap < 0 or hgap > max_hgap:
+                        continue
+                    b_x0, b_x1 = max(0, lx + lw - 1), min(ink.shape[1], ux + 1)
+                    if b_x1 <= b_x0 or ink[uy + uh:ly, b_x0:b_x1].mean() < 0.85:
+                        continue
                 both[uy:uy + uh, ux:ux + uw] |= (labels[uy:uy + uh, ux:ux + uw] == upper).astype(np.uint8)
                 both[ly:ly + lh, lx:lx + lw] |= (labels[ly:ly + lh, lx:lx + lw] == lower).astype(np.uint8)
-                both[uy + uh:ly, first:last + 1] = 1
-                through[uy + uh:ly, first:last + 1] = 1
+                both[uy + uh:ly, b_x0:b_x1] = 1
+                # Connect centroids directly with a 4-connected stroke so slanted cavities always merge into 1 component.
+                p_u = (int(round(centres[upper][0])), int(round(centres[upper][1])))
+                p_l = (int(round(centres[lower][0])), int(round(centres[lower][1])))
+                cv2.line(both, p_u, p_l, 1, thickness=2, lineType=cv2.LINE_4)
+                through[uy + uh:ly, b_x0:b_x1] = 1
     return both, through
 
 
@@ -4324,13 +4344,25 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                 # oval that is as high as wide, and fills little of its box.
                 if not (is_open and OPEN_ALONE and wide >= OPEN_SLANT[0] * high and area <= OPEN_SLANT[1] * wide * high):
                     continue
-            fill_min = 0.53 if (is_open and OPEN_ALONE and wide < HOLE_HEADS[2] * high) else HOLE_HEADS[3]
-            if paper is not ragged and paper is not lean and paper is not open_lean and not fill_min <= area / (wide * high) <= HOLE_HEADS[4]:
+            if is_open and OPEN_ALONE and wide < HOLE_HEADS[2] * high:
+                fill_min = 0.53
+            elif not is_open and wide >= HOLE_HEADS[2] * high:
+                fill_min = 0.44
+            else:
+                fill_min = HOLE_HEADS[3]
+            fill_max = 0.96 if (is_open and wide >= HOLE_HEADS[2] * high) else HOLE_HEADS[4]
+            fill_val = area / (wide * high)
+            if paper is not ragged and paper is not lean and paper is not open_lean and not fill_min <= fill_val <= fill_max:
                 continue
+            need_open_sym = bool(is_open and fill_val > HOLE_HEADS[4])
             inside = [head for head in heads + out
                       if head['x0'] - 2 <= cx <= head['x1'] + 2 and head['y0'] - 2 <= cy <= head['y1'] + 2]
             if any(head.get('loop') and head['loop'][0] - 2 <= cx <= head['loop'][2] + 2
-                   and head['loop'][1] - 2 <= cy <= head['loop'][3] + 2 for head in heads):
+                   and head['loop'][1] - 2 <= cy <= head['loop'][3] + 2
+                   and not (head['stems'] and (
+                       (all(s['direction'] == 'down' for s in head['stems']) and cy < head['cy'] - 0.35 * space)
+                       or (all(s['direction'] == 'up' for s in head['stems']) and cy > head['cy'] + 0.35 * space)
+                   )) for head in heads):
                 continue      # a room of the loop of a flag
             second, toward = None, 0
             if paper is ragged and SLIT_BESIDE and layers.get('head'):
@@ -4357,7 +4389,8 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
             # (A broken head that fills the gap has its hole open and round: the test of its box is enough for it.)
             gap = space - layers['staves'][staff]['thick']
             if high >= HOLE_CELL * gap and abs(place - (2 * round((place - 1) / 2) + 1)) <= 0.3 \
-                    and not (is_open and area / (wide * high) <= OPEN_ROUND):
+                    and not (is_open and area / (wide * high) <= OPEN_ROUND) \
+                    and not (not is_open and area / (wide * high) <= 0.65 and wide >= HOLE_HEADS[2] * high):
                 continue
             # The paper between a flag and its stem lies at the far end of a stem. No head stands there.
             if any(abs(stem['x'] - cx) <= (wide / 2 + 0.5 * space) and abs(stem['end'] - cy) <= LOOP_NEAR * space
@@ -4365,18 +4398,44 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                 continue
             # The rim: at the left and at the right of the hole there is ink, and past it paper again.
             row = int(round(cy))
-            band = ink[max(0, row - 1):row + 2].max(axis=0)
-            if through is not None:
-                # The middle of this hole lies in a line: its rim is the ink that is no staff line.
-                band = layers['bare'][max(0, row - 1):row + 2].max(axis=0)
+            is_lean = (paper is lean or paper is open_lean)
+            if is_lean:
+                # Slanted hollow oval cut by a staff line: left rim lies in the lower half, right rim in the upper half.
+                band_l = layers['bare'][max(0, row):min(ink.shape[0], y + high)].max(axis=0)
+                band_r = layers['bare'][max(0, y):min(ink.shape[0], row + 1)].max(axis=0)
+            elif through is not None:
+                band_l = band_r = layers['bare'][max(0, row - 1):row + 2].max(axis=0)
+            else:
+                band_l = band_r = ink[max(0, row - 1):row + 2].max(axis=0)
             closed = True
-            for step, start in ((-1, x - 1), (1, x + wide)):
+            for step, start, b_arr in ((-1, x - 1, band_l), (1, x + wide, band_r)):
                 column, seen = start, 0
-                while 0 <= column < len(band) and band[column] and seen <= far:
+                while 0 <= column < len(b_arr) and b_arr[column] and seen <= far:
                     column += step
                     seen += 1
                 if seen == 0 or (seen > far and step != toward):      # (towards the other head of the mark the ink goes on)
                     closed = False
+            if not closed and is_open and through is None:
+                # Broken-rim open holes can have their break at row cy; retry across the full cavity height
+                # under high-confidence SymNet verification.
+                band_full = ink[max(0, y):min(ink.shape[0], y + high)].max(axis=0)
+                closed_full = True
+                for step, start in ((-1, x - 1), (1, x + wide)):
+                    column, seen = start, 0
+                    while 0 <= column < len(band_full) and band_full[column] and seen <= far:
+                        column += step
+                        seen += 1
+                    adj_hollow = seen > far and any(
+                        o['staff'] == staff and o['hollow'] and abs(o['cy'] - cy) <= 1.0 * space and (
+                            (step == -1 and o['x0'] <= x <= o['x1'] + 0.35 * space)
+                            or (step == 1 and o['x0'] - 0.35 * space <= x + wide <= o['x1'])
+                        ) for o in heads
+                    )
+                    if seen == 0 or (seen > far and step != toward and not adj_hollow):
+                        closed_full = False
+                if closed_full:
+                    closed = True
+                    need_open_sym = True
             if not closed:
                 continue
             mark = {'x0': max(0, x - rim), 'x1': min(ink.shape[1] - 1, x + wide - 1 + rim), 'y0': max(0, y - rim),
@@ -4385,10 +4444,15 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
             head = {'x0': mark['x0'], 'y0': mark['y0'], 'x1': mark['x1'], 'y1': mark['y1'], 'cx': cx, 'cy': cy,
                     'staff': staff, 'place': place, 'hollow': True, 'hole': area / ((wide + 2 * rim) * (high + 2 * rim)),
                     'stems': stems, 'mark': None, 'from_hole': True, 'core': None, 'alt': None}
+            if need_open_sym:
+                head['open_symnet'] = True
             if beyond and not stems:
                 continue      # past the first ledger line only a head with a stem (HOLE_FAR)
-            if is_open and OPEN_FLAT is not None and _open_flat(layers, labels[y:y + high, x:x + wide] == index, x, y):
-                continue      # a cell along a staff line (see OPEN_FLAT)
+            open_flat = bool(is_open and OPEN_FLAT is not None and _open_flat(layers, labels[y:y + high, x:x + wide] == index, x, y))
+            if open_flat:
+                if not stems or abs(place) > 4.6:
+                    continue      # a cell along a staff line (see OPEN_FLAT)
+                head['open_symnet'] = True
             if is_open:
                 # The pieces of the broken rim: the heads that were read in the box of this one. An open hole with
                 # no such piece is the hook of a rest, or the paper between two signs.
@@ -4434,8 +4498,16 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                                            if not any(stem['direction'] == way['direction'] and abs(stem['x'] - way['x']) <= 0.2 * space
                                                       for way in stems)] or second['stems']
                 if not stems:
-                    continue
-                if not head['replaces'] and not unison:
+                    # Allow broken-rim whole notes inside the staff through to high-confidence SymNet verification.
+                    if open_flat or abs(place) > 4.6 or head['replaces'] or wide < 1.15 * high:
+                        continue
+                    y0, x0 = max(0, y - 3), max(0, x - 3)
+                    own_m = (labels[y0:y + high + 3, x0:x + wide + 3] == index).astype(np.uint8)
+                    ring_m = cv2.dilate(own_m, np.ones((7, 7), np.uint8)) & (1 - own_m)
+                    if (ring_m & layers['bare'][y0:y + high + 3, x0:x + wide + 3]).sum() < 0.55 * ring_m.sum():
+                        continue
+                    head['open_symnet'] = True
+                if stems and not head['replaces'] and not unison:
                     if not OPEN_ALONE:
                         continue
                     y0, x0 = max(0, y - 3), max(0, x - 3)
@@ -4464,6 +4536,10 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                 if any(other['y1'] - other['y0'] + 1 >= OPEN_PIECE * layers['head'][1] and not other.get('thin')
                        for other in head['replaces']):
                     continue
+                if head.get('open_symnet') and head['replaces']:
+                    # Defer deleting rim pieces until SymNet confirms the open_symnet candidate.
+                    head['open_symnet_replaces'] = list(head['replaces'])
+                    head['replaces'] = []
             five = False
             if abs(place) > 4.6:
                 # Beside the staff a head lies on its ledger lines. The letter p of the words has a bowl and a stem too.
@@ -4501,7 +4577,9 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                         continue
                 if not stems and _between_strokes(layers, x, wide, cy, space):
                     continue
-            if paper is lean or (five and stems):
+            if paper is lean and not stems:
+                head['lean_stemless'] = True
+            elif paper is lean or (five and stems):
                 if not stems:
                     continue
                 # A head right over or under this one that found the same stems: of two stems, one up and one down,
@@ -4970,6 +5048,45 @@ def gone_stems(layers: dict, heads: list[dict], orphans: list[dict], marks: list
         elif under and not over and not on_top:
             cand['stems'].append(under)
 
+    def attach_detached_stem(cand: dict) -> bool:
+        """Recover a filled oval orphan whose own vertical stem in layers['stems'] sits 1-3px off its rim."""
+        ow, oh = cand['x1'] - cand['x0'] + 1, cand['y1'] - cand['y0'] + 1
+        if not (0.80 * wide <= ow <= 1.35 * wide and 0.75 * high <= oh <= 1.30 * high):
+            return False
+        part_c = thick[cand['y0']:cand['y1'] + 1, cand['x0']:cand['x1'] + 1] > 0
+        if not oval_ok(part_c):
+            return False
+        st_mask = layers['stems']
+        sh, sw = st_mask.shape
+        for want_up in (True, False):
+            sx0 = max(0, int(cand['x1'] - 0.20 * space) if want_up else int(cand['x0'] - 0.25 * space))
+            sx1 = min(sw, int(cand['x1'] + 0.25 * space) + 1 if want_up else int(cand['x0'] + 0.20 * space) + 1)
+            sy0 = max(0, int(cand['y0'] - 4.5 * space)) if want_up else max(0, int(cand['y1'] - 2))
+            sy1 = min(sh, int(cand['y0'] + 3)) if want_up else min(sh, int(cand['y1'] + 4.5 * space))
+            if sy1 <= sy0 or sx1 <= sx0:
+                continue
+            col_sums = (st_mask[sy0:sy1, sx0:sx1] > 0).sum(axis=0)
+            if not col_sums.size or int(col_sums.max()) < int(round(1.8 * space)):
+                continue
+            best_c = int(np.argmax(col_sums))
+            cx_col = sx0 + best_c
+            # Reject barlines passing straight through the opposite side of the head.
+            opp_y0 = min(sh, int(cand['y1'] + 0.3 * space)) if want_up else max(0, int(cand['y0'] - 1.5 * space))
+            opp_y1 = min(sh, int(cand['y1'] + 1.5 * space)) if want_up else max(0, int(cand['y0'] - 0.3 * space))
+            if opp_y1 > opp_y0 and int((st_mask[opp_y0:opp_y1, max(0, cx_col - 1):min(sw, cx_col + 2)] > 0).any(axis=1).sum()) >= int(round(0.6 * space)):
+                continue
+            ys_s = np.nonzero(st_mask[sy0:sy1, cx_col] > 0)[0]
+            stem_end = float(sy0 + ys_s[0]) if want_up else float(sy0 + ys_s[-1])
+            stem_len = abs(cand['cy'] - stem_end)
+            if stem_len >= 1.8 * space:
+                cand['stems'].append({
+                    'direction': 'up' if want_up else 'down',
+                    'x': float(cx_col), 'end': stem_end, 'length': stem_len,
+                })
+                cand['gone'] = True
+                return True
+        return False
+
     orphan_by_mark = {o['mark']: o for o in orphans if o.get('mark') is not None}
     found = []
     handled: set[int] = set()
@@ -5024,6 +5141,37 @@ def gone_stems(layers: dict, heads: list[dict], orphans: list[dict], marks: list
                                 elif twin['stems'] and not head['stems']:
                                     s = twin['stems'][0]
                                     head['stems'].append(dict(s, length=abs(head['cy'] - s['end'])))
+                if id(head) not in handled:
+                    # A filled orphan touching a stemmed chord mate in the same blob whose own detached opposite-side
+                    # stem sits within a tiny horizontal gap (e.g. hand-engraved stem starting 1-3px past the head rim).
+                    mate_h = next((other for other in heads if other.get('mark') == same[0][0]), None)
+                    if mate_h is not None and not mate_h['hollow'] and abs(mate_h['cx'] - head['cx']) <= 0.35 * space \
+                            and 0.7 * space <= abs(mate_h['cy'] - head['cy']) <= 1.4 * space:
+                        ok1, _ = size_ok(head, 0.80)
+                        p1 = thick[head['y0']:head['y1'] + 1, head['x0']:head['x1'] + 1] > 0
+                        if ok1 and oval_ok(p1):
+                            want_up = head['cy'] < mate_h['cy']
+                            st_mask = layers['stems']
+                            sx0 = max(0, int(head['x1'] - 0.20 * space) if want_up else int(head['x0'] - 0.25 * space))
+                            sx1 = min(st_mask.shape[1], int(head['x1'] + 0.25 * space) + 1 if want_up else int(head['x0'] + 0.20 * space) + 1)
+                            sy0 = max(0, int(head['y0'] - 4.5 * space)) if want_up else max(0, int(head['y1'] - 2))
+                            sy1 = min(st_mask.shape[0], int(head['y0'] + 3)) if want_up else min(st_mask.shape[0], int(head['y1'] + 4.5 * space))
+                            if sy1 > sy0 and sx1 > sx0:
+                                col_sums = (st_mask[sy0:sy1, sx0:sx1] > 0).sum(axis=0)
+                                if col_sums.size and int(col_sums.max()) >= int(round(1.8 * space)):
+                                    best_c = int(np.argmax(col_sums))
+                                    stem_x = float(sx0 + best_c)
+                                    ys_s = np.nonzero(st_mask[sy0:sy1, sx0 + best_c] > 0)[0]
+                                    stem_end = float(sy0 + ys_s[0]) if want_up else float(sy0 + ys_s[-1])
+                                    stem_len = abs(head['cy'] - stem_end)
+                                    if stem_len >= 1.8 * space:
+                                        head['stems'].append({
+                                            'direction': 'up' if want_up else 'down',
+                                            'x': stem_x, 'end': stem_end, 'length': stem_len,
+                                        })
+                                        head['gone'] = True
+                                        handled.add(id(head))
+                                        found.append(head)
             continue
         ok, filling = size_ok(head)
         if not ok:
@@ -5075,6 +5223,9 @@ def gone_stems(layers: dict, heads: list[dict], orphans: list[dict], marks: list
                                     pair[0]['stems'].append(dict(s, length=abs(pair[0]['cy'] - s['end'])))
                                 handled.add(id(head))
                                 found.extend(pair)
+            if id(head) not in handled and attach_detached_stem(head):
+                handled.add(id(head))
+                found.append(head)
             continue
         part = thick[head['y0']:head['y1'] + 1, head['x0']:head['x1'] + 1] > 0
         if not oval_ok(part):
@@ -5082,6 +5233,9 @@ def gone_stems(layers: dict, heads: list[dict], orphans: list[dict], marks: list
         around = free[max(0, head['y0'] - reach):head['y1'] + 1 + reach, max(0, head['x0'] - reach):head['x1'] + 1 + reach]
         inside = free[head['y0']:head['y1'] + 1, head['x0']:head['x1'] + 1]
         if (float(around.sum()) - float(inside.sum())) > STEM_GONE[8] * max(1, around.size - inside.size):
+            if attach_detached_stem(head):
+                handled.add(id(head))
+                found.append(head)
             continue
         head['gone'] = True
         if filling and GONE_SPACE_SEEN is not None:
@@ -9259,10 +9413,39 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
             graces.append(grace)
             if GRACE_SEEN is not None:
                 GRACE_SEEN.append(dict(grace, staff_ref=None, ws=ws, knob=[first, last], left=left, right=right, near=float(near_ink.sum()) / space ** 2, rows=rows))
+    # Also detect standard up-stem small flagged/slashed grace notes (acciaccaturas).
+    up_grace_ids = set()
+    for head in heads:
+        if head['hollow'] or len(head['stems']) != 1:
+            continue
+        stm = head['stems'][0]
+        if stm['direction'] != 'up':
+            continue
+        marks = stm.get('marks', [])
+        if not marks or any(m.get('beam') for m in marks):
+            continue
+        hw = head['x1'] - head['x0'] + 1
+        hh = head['y1'] - head['y0'] + 1
+        if not (hw <= 0.82 * space and hh <= 0.68 * space and hw <= 0.72 * head_wide and hh <= 0.65 * head_high):
+            continue
+        stem_len = float(head['cy']) - float(stm['end'])
+        if not (1.0 * space <= stem_len <= 2.6 * space):
+            continue
+        # Do not drop a small chord note sharing its stem with another head.
+        if any(other is not head and other['staff'] == head['staff']
+               and any(s['direction'] == 'up' and abs(s['x'] - stm['x']) <= 0.3 * space for s in other['stems'])
+               for other in heads):
+            continue
+        up_grace_ids.add(id(head))
+        graces.append({
+            'staff': head['staff'], 'cx': head['cx'], 'cy': head['cy'],
+            'place': head['place'], 'x': stm['x'],
+            'top': float(stm['end']), 'bottom': float(head['y1']),
+        })
     if not graces:
         return heads, []
     # the marks that were read from a grace stroke: a head whose stem is the stroke, or whose middle stands on it
-    gone = set()
+    gone = set(up_grace_ids)
     for grace in graces:
         for head in heads:
             on = [stem for stem in head['stems'] if abs(stem['x'] - grace['x']) <= 0.3 * space

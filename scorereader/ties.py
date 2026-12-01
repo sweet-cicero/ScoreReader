@@ -850,8 +850,8 @@ def _in_line(layers: dict, one: dict, two: dict, space: float) -> bool:
     least = max(2.0, TIE_LINE[1] * space)
     ways = {stem['direction'] for head in (one, two) for stem in head['stems']}
     for line in staff['rows']:
-        if not 0.4 * space <= abs(line - one['cy']) <= TIE_LINE[5] * space \
-                or not 0.4 * space <= abs(line - two['cy']) <= TIE_LINE[5] * space:
+        if not 0.30 * space <= abs(line - one['cy']) <= TIE_LINE[5] * space \
+                or not 0.30 * space <= abs(line - two['cy']) <= TIE_LINE[5] * space:
             continue
         if ways == {'up'} and line > one['cy'] or ways == {'down'} and line < one['cy']:
             continue
@@ -964,7 +964,8 @@ def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], spa
     found.extend(extra)
 
 
-def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> list[tuple[dict, dict]]:
+def read_ties(layers: dict, heads: list[dict], before: list | None = None,
+              graces: list[dict] | None = None) -> list[tuple[dict, dict]]:
     """The ties of a page: (first head, second head). Each first head gets 'tie_start' and each second head
     'tie_stop'. A tie over the end of the page marks its head alone ('tie_out' too, where it leaves); `before` are
     such heads of the page before in the same hymn, as (the number of the staff in its system, the place)."""
@@ -1017,6 +1018,8 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None) -> li
                 if (ways & theirs) or (not ways and not theirs) or ((not ways or not theirs) and abs((round(other['place']) if TIE_ROUND else other['place']) - place) < 2):
                     break
             if two is None:
+                continue
+            if graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two['x0'] for g in graces):
                 continue
             tied = _bow(thin, lines, one, two, space, core, swell, layers, staff_bar, own) \
                 or bool(TIE_LINE and _in_line(layers, one, two, space)) \

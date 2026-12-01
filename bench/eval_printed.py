@@ -119,13 +119,22 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
             s0, s1 = eval_f1.frac(item['start']), eval_f1.frac(item['end'])
             keep_at = eval_f1.frac(item['keep'])
             new_len = str(item['len'])
+            only_midi = int(item['midi']) if 'midi' in item else None
             kept = []
             for n in t.get('parts', {}).get(part, []):
                 at = eval_f1.frac(n['at'])
                 if s0 <= at <= s1:
-                    if at == keep_at:
-                        n['len'] = new_len
-                        kept.append(n)
+                    if only_midi is None:
+                        if at == keep_at:
+                            n['len'] = new_len
+                            kept.append(n)
+                    else:
+                        rest_midis = [m for m in n['midi'] if int(m) != only_midi]
+                        has_target = any(int(m) == only_midi for m in n['midi'])
+                        if rest_midis:
+                            kept.append(dict(n, midi=rest_midis))
+                        if has_target and at == keep_at:
+                            kept.append(dict(n, midi=[only_midi], len=new_len))
                 else:
                     kept.append(n)
             if part in t.get('parts', {}):

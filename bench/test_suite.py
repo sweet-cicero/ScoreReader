@@ -2101,6 +2101,82 @@ def test_r6_5c_rest_guards_and_ocr_mending() -> None:
     assert int((upper_img[:, 20:160] < 128).sum()) == 17 * 140, 'lower voice ink not erased'
 
 
+def test_r6_5d_hollow_chords_detached_stems_grace_and_ties() -> None:
+    """Verify R6.5D: slanted _lean_halves diagonal bridge, up-stem grace note detection,
+    grace-note tie blocking, _in_line 0.30*space tie lens, and gone_stems detached stem recovery."""
+    from scorereader import symbols, ties
+
+    # 1. _lean_halves merges diagonally-separated cavities across a staff line into 1 4-connected component.
+    sp = 20.0
+    h, w = 120, 140
+    ink = np.zeros((h, w), dtype=np.uint8)
+    holes = np.zeros((h, w), dtype=np.uint8)
+    staff_rows = [20.0, 40.0, 60.0, 80.0, 100.0]
+    ink[58:63, :] = 1             # staff line at y=60 (thick=5)
+    holes[51:57, 74:84] = 1       # upper-right cavity
+    holes[63:69, 60:70] = 1       # lower-left cavity (4px horizontal diagonal gap <= 0.25*sp)
+    ink[50:70, 56:88] = 1         # dark oval ink bridging them
+    ink[holes > 0] = 0
+    layers_lean = {
+        'ink': ink, 'holes': holes, 'space': sp,
+        'staves': [{'rows': staff_rows, 'space': sp, 'thick': 5.0, 'x0': 0.0, 'x1': float(w)}],
+    }
+    both, through = symbols._lean_halves(layers_lean, holes, None)
+    n_cc, _, _, _ = cv2.connectedComponentsWithStats(both.astype(np.uint8), connectivity=4)
+    assert n_cc - 1 == 1, f'expected 1 merged 4-connected cavity from _lean_halves, got {n_cc - 1}'
+    assert through.sum() > 0
+
+    # 2. Up-stem small flagged grace note is detected by grace_notes() without dropping full-size neighbors.
+    bare_g = np.zeros((160, 260), dtype=np.uint8)
+    layers_g = {'bare': bare_g, 'space': 20.0, 'head': (26.0, 22.0)}
+    staff_g = {'rows': [40.0, 60.0, 80.0, 100.0, 120.0], 'space': 20.0}
+    h_full = {
+        'x0': 40, 'x1': 65, 'y0': 80, 'y1': 102, 'cx': 52.5, 'cy': 91.0,
+        'staff': 0, 'staff_ref': staff_g, 'place': -1.0, 'hollow': False,
+        'stems': [{'direction': 'up', 'x': 64.0, 'end': 25.0, 'marks': []}],
+    }
+    h_grace = {
+        'x0': 110, 'x1': 125, 'y0': 74, 'y1': 86, 'cx': 117.5, 'cy': 80.0,
+        'staff': 0, 'staff_ref': staff_g, 'place': 0.0, 'hollow': False,
+        'stems': [{'direction': 'up', 'x': 124.0, 'end': 42.0,
+                   'marks': [{'right': True, 'beam': False, 'witness': False}]}],
+    }
+    h_next = {
+        'x0': 170, 'x1': 195, 'y0': 80, 'y1': 102, 'cx': 182.5, 'cy': 91.0,
+        'staff': 0, 'staff_ref': staff_g, 'place': -1.0, 'hollow': False,
+        'stems': [{'direction': 'up', 'x': 194.0, 'end': 25.0, 'marks': []}],
+    }
+    kept_g, found_graces = symbols.grace_notes(layers_g, [h_full, h_grace, h_next])
+    assert len(kept_g) == 2 and h_grace not in kept_g and len(found_graces) == 1, (kept_g, found_graces)
+
+    # 3. A slur bridging two same-pitch notes with a removed grace note between them is never read as a tie.
+    bare_t = np.zeros((160, 260), dtype=np.uint8)
+    lines_t = np.zeros((160, 260), dtype=np.uint8)
+    # Draw a clean thin U-bow below h_full (x1=65) to h_next (x0=170) at y~108..116
+    xs_arc = np.arange(68, 168)
+    ys_arc = np.round(108.0 + 7.0 * (1.0 - ((xs_arc - 117.5) / 50.0) ** 2)).astype(int)
+    for ax, ay in zip(xs_arc, ys_arc):
+        bare_t[ay - 1:ay + 2, ax] = 1
+    layers_t = {
+        'bare': bare_t, 'lines': lines_t, 'ink': bare_t, 'black': bare_t,
+        'space': 20.0, 'words': [], 'staves': [{'rows': staff_g['rows'], 'space': 20.0, 'thick': 2.0, 'x1': 250.0, 'system': 0, 'number': 0}],
+    }
+    t_no_grace = ties.read_ties(layers_t, [dict(h_full), dict(h_next)], graces=[])
+    t_with_grace = ties.read_ties(layers_t, [dict(h_full), dict(h_next)], graces=found_graces)
+    assert len(t_no_grace) == 1 and len(t_with_grace) == 0, (len(t_no_grace), len(t_with_grace))
+
+    # 4. _in_line recognizes a tie lens lying 0.35*space from a space-note centroid (between 0.30 and 0.40).
+    ink_l = np.zeros((160, 300), dtype=np.uint8)
+    for r in staff_g['rows']:
+        ink_l[int(r) - 2:int(r) + 3, :] = 1       # thick = 5
+    # Fatten bottom line (y=120) by +3px in the middle between x=60 and x=200
+    ink_l[117:125, 85:175] = 1
+    layers_l = {'ink': ink_l, 'space': 20.0, 'staves': [{'rows': staff_g['rows'], 'space': 20.0, 'thick': 5.0}]}
+    o1 = {'staff': 0, 'x0': 30, 'x1': 55, 'cy': 113.0, 'stems': []}   # abs(120 - 113) = 7 = 0.35 * space
+    o2 = {'staff': 0, 'x0': 205, 'x1': 230, 'cy': 113.0, 'stems': [{'direction': 'down', 'x': 206}]}
+    assert ties._in_line(layers_l, o1, o2, 20.0), 'expected _in_line to detect 0.35*space tie lens'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2138,6 +2214,7 @@ TESTS = [
     test_r6_barline_ocr_cue_and_polyphonic_lyrics,
     test_r6_pedal_rests_noise_gate_and_chunk_ocr,
     test_r6_5c_rest_guards_and_ocr_mending,
+    test_r6_5d_hollow_chords_detached_stems_grace_and_ties,
 ]
 
 
