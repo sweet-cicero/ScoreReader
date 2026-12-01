@@ -2390,6 +2390,59 @@ def test_r6_5f1_notes_music_ties_and_symbols() -> None:
     assert len(symbols.ledger_lines(layers_slur, staff0, head_s5)) == 1, 'real two-sided ledger line dropped'
 
 
+def test_r6_5f2_chords_curved_staves_and_dots():
+    """R6.5F-2 regression tests: curved-staff local pitch tracking (G5), same-stem dot propagation (G6),
+    and outer-line one-sided snap (G12) work cleanly both with and without neural headnet."""
+    import cv2
+    from scorereader import reader
+    from scorereader.page import clean_page
+    from scorereader.staves import find_staves
+    from scorereader.systems import find_systems
+
+    # 1. Synthetic curled staff curving upward by 6px at the right margin: an F4 (space 1) notehead
+    # sitting centered between curved line 1 and line 2 must read as F4 (place ~ -3), not G4 (-2).
+    h_img, w_img = 360, 1400
+    sp = 26
+    base_y0 = 130
+    img = np.full((h_img, w_img), 255, dtype=np.uint8)
+    for k in range(5):
+        y_base = base_y0 + k * sp
+        for x in range(80, 1320):
+            bend = -6.0 * max(0.0, min(1.0, (x - 1020) / 140.0))
+            yi = int(round(y_base + bend))
+            img[yi - 1:yi + 2, x] = 0
+    # Draw left & right barlines + a crisp filled quarter note in space 1 (F4) at x=1220 (bent -6px)
+    # and a flat reference quarter note in space 1 (F4) at x=450 (unbent).
+    cv2.line(img, (80, base_y0), (80, base_y0 + 4 * sp), 0, 3)
+    cv2.line(img, (1320, base_y0 - 6), (1320, base_y0 + 4 * sp - 6), 0, 3)
+    for cx, bend in ((450, 0), (1220, -6)):
+        cy = int(round(base_y0 + 3.5 * sp + bend))
+        cv2.ellipse(img, (cx, cy), (14, 10), -15, 0, 360, 0, -1)
+        cv2.line(img, (cx + 12, cy), (cx + 12, cy - 3 * sp), 0, 3)
+    # Also draw a single-stemmed dotted chord at x=750 (F4 + A4 sharing one up-stem, dot only beside A4)
+    # and an outer-line flush B4/G5 (space above line 5) filled head at x=920 sitting flush on top of line 5.
+    for cy_c in (int(round(base_y0 + 2.5 * sp)), int(round(base_y0 + 3.5 * sp))):
+        cv2.ellipse(img, (750, cy_c), (14, 10), -15, 0, 360, 0, -1)
+    cv2.line(img, (762, int(round(base_y0 + 3.5 * sp))), (762, int(round(base_y0 - 0.8 * sp))), 0, 3)
+    cv2.circle(img, (780, int(round(base_y0 + 2.5 * sp))), 4, 0, -1)
+    # Flush outer-line note sitting completely above top staff line (y1 == base_y0 + 1, slightly flat height)
+    cv2.ellipse(img, (920, base_y0 - 7), (13, 8), 0, 0, 360, 0, -1)
+    cv2.line(img, (932, base_y0 - 7), (932, base_y0 - 7 - 3 * sp), 0, 3)
+
+    places = [{'lines': [[float(base_y0 + k * sp) for k in range(5)]], 'x': [(80, 1320)], 'top': 40, 'bottom': h_img - 20}]
+    res = reader.read_page(img, places)
+    heads = sorted(res['heads'], key=lambda h: h['cx'])
+    # Verify bent right-edge note (x ~ 1220) is read as space 1 (place rounds to -3), not line 2 (-2).
+    bent_h = [h for h in heads if abs(h['cx'] - 1220) < 35]
+    assert bent_h and round(bent_h[0]['place']) == -3, f"G5 curved-staff F4 misread: {bent_h}"
+    # Verify same-stem chord at x ~ 750 propagates dot to both chord notes.
+    chord_h = [h for h in heads if abs(h['cx'] - 750) < 35]
+    assert len(chord_h) == 2 and all(h.get('dot') for h in chord_h), f'G6 chord dot propagation failed: {chord_h}'
+    # Verify flush top-line note at x ~ 920 snaps to place +5 (space above staff), not +4 (top line).
+    outer_h = [h for h in heads if abs(h['cx'] - 920) < 35]
+    assert outer_h and round(outer_h[0]['place']) == 5, f'G12 outer-line snap failed: {outer_h}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2430,6 +2483,7 @@ TESTS = [
     test_r6_5d_hollow_chords_detached_stems_grace_and_ties,
     test_r6_5e_ocr_word_bands_and_mending,
     test_r6_5f1_notes_music_ties_and_symbols,
+    test_r6_5f2_chords_curved_staves_and_dots,
 ]
 
 
