@@ -3720,6 +3720,44 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if inferred is not None:
             opening_meter = inferred
             effective_meter = inferred
+    # Bar-beat corroboration for stacked handwritten opening meters whose top digit was misread as '2':
+    # (a) 2/2 where System 0 Bar 0 clearly sums to 6 quarter beats (min >= 5, max == 6) -> 3/2;
+    # (b) 2/4 with no mid-page meter changes where >=3 full bars (>=50%) share N in {3, 4, 6} beats and <=1 bar is 2 -> N/4.
+    if opening_meter is not None and opening_meter[2] is None:
+        if opening_meter[:2] == (2, 2):
+            sys0_b0 = []
+            for idx, st in enumerate(staves):
+                if st['system'] != 0 or not plans.get(idx):
+                    continue
+                b0_cols = plans[idx][0]
+                if not b0_cols:
+                    continue
+                v_tots: dict[int, Fraction] = {}
+                for col in b0_cols:
+                    for v_id in {ev['voice'] for ev in col}:
+                        ce = [ev for ev in col if ev['voice'] == v_id]
+                        v_tots[v_id] = v_tots.get(v_id, Fraction(0)) + min(ev['length'] for ev in ce)
+                if v_tots:
+                    sys0_b0.append(max(v_tots.values()))
+            if sys0_b0 and Fraction(6) <= max(sys0_b0) <= Fraction(7) and min(sys0_b0) >= Fraction(5):
+                opening_meter = (3, 2, None)
+                effective_meter = opening_meter
+        elif opening_meter[:2] == (2, 4) and not meter_changes:
+            from collections import Counter as _MeterCounter
+            sys_ids_m = sorted({st['system'] for st in staves})
+            all_b_sums = [
+                Fraction(val).limit_denominator(16)
+                for sid_m in sys_ids_m
+                for val in bar_sums({i: plans[i] for i, s in enumerate(staves) if s['system'] == sid_m}, bars, space, rests)
+                if val is not None and val > 0
+            ]
+            if len(all_b_sums) >= 3:
+                mcnt = _MeterCounter(all_b_sums)
+                top_len, top_n = max(mcnt.items(), key=lambda kv: (kv[1], kv[0]))
+                if top_len in (Fraction(3), Fraction(4), Fraction(6)) and top_n >= 3 \
+                        and top_n / len(all_b_sums) >= 0.50 and mcnt.get(Fraction(2), 0) <= 1:
+                    opening_meter = (int(top_len), 4, None)
+                    effective_meter = opening_meter
     bar_beats = Fraction(effective_meter[0] * 4, effective_meter[1]) if effective_meter else None
     # Attach StemNet probabilities to plan events for the global music-grammar solver.
     for plan in plans.values():

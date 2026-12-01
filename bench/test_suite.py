@@ -2696,6 +2696,45 @@ def test_h3_handwritten_rhythms_dots_pitch_and_accidentals() -> None:
     assert isinstance(empty_res, list)
 
 
+def test_h4_handwritten_meters_and_rests() -> None:
+    """Milestone H4: handwritten zigzag quarter rests, diagonal bridging, and HEADNET=off clean fallback."""
+    from scorereader import meter, rests
+
+    # 1. _hand_zig_shape accepts slimmer handwritten zigzag rests (elbows >= 0.15*sp) and rejects vertical bars.
+    sp = 20.0
+    zig = np.zeros((56, 18), dtype=bool)
+    for y in range(56):
+        if y < 18:
+            x = int(round(3 + 8 * (y / 17.0)))
+        elif y < 38:
+            x = int(round(11 - 8 * ((y - 18) / 19.0)))
+        else:
+            x = int(round(3 + 9 * ((y - 38) / 17.0)))
+        zig[y, max(0, x - 1):min(18, x + 2)] = True
+    assert rests._hand_zig_shape(zig, sp) is True, 'expected slim handwritten zigzag accepted'
+    bar = np.zeros((56, 18), dtype=bool)
+    bar[:, 7:11] = True
+    assert rests._hand_zig_shape(bar, sp) is False, 'straight vertical bar must be rejected by _hand_zig_shape'
+
+    # 2. quarter_rests with SCOREREADER_HEADNET=off must drop unconfirmed hand_zig / hand_zig_strict candidates cleanly.
+    bare = np.zeros((160, 260), dtype=np.uint8)
+    bare[52:108, 120:138] = zig.astype(np.uint8)
+    staff = {'rows': [40.0 + k * sp for k in range(5)], 'space': sp, 'thick': 2.0, 'x0': 10, 'x1': 250, 'system': 0}
+    layers = {'bare': bare, 'ink': bare, 'free': bare, 'lines': np.zeros_like(bare), 'stems': np.zeros_like(bare),
+              'space': sp, 'staves': [staff]}
+    old_hn = os.environ.get('SCOREREADER_HEADNET')
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        qr = rests.quarter_rests(layers, [30.0])
+        assert all(not r.get('hand_zig') for r in qr), f'hand_zig must not survive without SymNet: {qr}'
+        assert meter._probe_sys0_meter(layers, [{'clef': 'G', 'x0': 15.0, 'x1': 40.0, 'end': 40.0}], [40.0]) is None
+    finally:
+        if old_hn is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = old_hn
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2742,6 +2781,7 @@ TESTS = [
     test_h1_keys_clefs_and_shifted_staff,
     test_h2_handwritten_recovery_and_models,
     test_h3_handwritten_rhythms_dots_pitch_and_accidentals,
+    test_h4_handwritten_meters_and_rests,
 ]
 
 

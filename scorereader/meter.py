@@ -1058,19 +1058,13 @@ def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tu
             continue
         y0 = max(0, int(rows[0] - 0.45 * sp))
         y1 = min(h, int(rows[4] + 0.45 * sp) + 1)
-        yc0 = max(0, int(rows[0] + 0.05 * sp))
-        yc1 = min(h, int(rows[4] - 0.05 * sp) + 1)
-        band = free[y0:y1, x_lo:x_hi]
-        cols = (band.sum(axis=0) > 0).astype(np.uint8)
-        k_close = max(1, int(round(0.15 * sp)))
-        if k_close > 1:
-            cols = cv2.morphologyEx(cols.reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, k_close), np.uint8)).ravel()
-        edges = np.flatnonzero(np.diff(np.concatenate(([0], cols.astype(np.int8), [0]))))
+        yc0 = max(0, int(rows[0] + 0.15 * sp))
+        yc1 = min(h, int(rows[4] - 0.15 * sp) + 1)
         best: tuple[tuple[int, int, str | None], float] | None = None
 
-        def _score_common_box(bx0_c: int, bx1_c: int, min_c: float) -> None:
+        def _score_common_box(bx0_c: int, bx1_c: int, min_c: float, max_other: float = 0.18) -> None:
             nonlocal best
-            # Test both strict in-staff band (avoids under-staff <o> ison) and full band (for tall cut-time slash).
+            # Test both strict in-staff band (avoids under-staff <o> ison / over-staff title) and full band (for tall cut-time slash).
             for ty0, ty1 in ((yc0, yc1), (y0, y1)):
                 sub_c = free[ty0:ty1, bx0_c:bx1_c]
                 ysc = np.nonzero(sub_c.any(axis=1))[0]
@@ -1083,7 +1077,7 @@ def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tu
                 gy1 = min(h, ty0 + int(ysc[-1]) + 2)
                 mc = _bridge_staff_rows(free, ink, staff, gy0, gy1, bx0_c, bx1_c)
                 sc_c = _digit_scores(mc, ('C', 'cut', 'other'))
-                if sc_c.get('other', 0.0) > 0.18:
+                if sc_c.get('other', 0.0) > max_other:
                     continue
                 if sc_c.get('cut', 0.0) >= min_c:
                     cand = ((2, 2, 'cut'), float(sc_c['cut']))
@@ -1094,56 +1088,84 @@ def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tu
                     if best is None or cand[1] > best[1]:
                         best = cand
 
-        for a, b in zip(edges[::2], edges[1::2]):
-            w_px = int(b - a)
-            if w_px < 0.45 * sp:
-                continue
-            bx0, bx1 = max(0, x_lo + int(a) - 1), min(w, x_lo + int(b) + 2)
-            if w_px <= 2.3 * sp:
-                _score_common_box(bx0, bx1, 0.78)
-                sub = free[y0:y1, bx0:bx1]
-                ys = np.nonzero(sub.any(axis=1))[0]
-                if len(ys):
-                    gh = (ys[-1] - ys[0] + 1) / sp
-                    if 2.00 <= gh <= 4.95:
-                        gy0 = max(0, y0 + int(ys[0]) - 1)
-                        gy1 = min(h, y0 + int(ys[-1]) + 2)
-                        prof = sub[ys[0]:ys[-1] + 1].sum(axis=1)
-                        mid_lo = int(0.32 * len(prof))
-                        mid_hi = max(mid_lo + 1, int(0.68 * len(prof)))
-                        y_val = gy0 + mid_lo + int(np.argmin(prof[mid_lo:mid_hi]))
-                        for y_split in (int(round(rows[2])), y_val):
-                            if y_split <= gy0 + 3 or y_split >= gy1 - 3:
-                                continue
-                            up = _bridge_staff_rows(free, ink, staff, gy0, y_split, bx0, bx1)
-                            dn = _bridge_staff_rows(free, ink, staff, y_split, gy1, bx0, bx1)
-                            us = _digit_scores(up, ('2', '3', '4', '5', '6', '9', '12', 'other'))
-                            ds = _digit_scores(dn, ('2', '4', '8', 'other'))
-                            if us.get('other', 0.0) > 0.28 or ds.get('other', 0.0) > 0.28:
-                                continue
-                            for num, den in VALID_METERS:
-                                ns, d_s = str(num), str(den)
-                                if ns in us and d_s in ds:
-                                    cf = 0.5 * (us[ns] + ds[d_s])
-                                    if us[ns] >= 0.55 and ds[d_s] >= 0.55 and cf >= 0.72:
-                                        cand = ((num, den, None), float(cf))
-                                        if best is None or cand[1] > best[1]:
-                                            best = cand
-            elif w_px <= 3.6 * sp:
-                # Wide touching band (e.g. C touching F# / repeat barline / under-staff ison): slide a 1.5*sp window.
-                win_w = max(8, int(round(1.55 * sp)))
-                step_w = max(4, int(round(0.38 * sp)))
-                for sx0 in range(bx0, max(bx0 + 1, bx1 - win_w + 1), step_w):
-                    _score_common_box(sx0, min(bx1, sx0 + win_w), 0.90)
+        def _score_stacked_box(bx0_s: int, bx1_s: int, by0_s: int, by1_s: int,
+                               min_each: float, min_avg: float, max_other: float = 0.28) -> None:
+            nonlocal best
+            sub = free[by0_s:by1_s, bx0_s:bx1_s]
+            ys = np.nonzero(sub.any(axis=1))[0]
+            if not len(ys):
+                return
+            gh = (ys[-1] - ys[0] + 1) / sp
+            if not (2.00 <= gh <= 4.95):
+                return
+            gy0 = max(0, by0_s + int(ys[0]) - 1)
+            gy1 = min(h, by0_s + int(ys[-1]) + 2)
+            prof = sub[ys[0]:ys[-1] + 1].sum(axis=1)
+            mid_lo = int(0.32 * len(prof))
+            mid_hi = max(mid_lo + 1, int(0.68 * len(prof)))
+            y_val = gy0 + mid_lo + int(np.argmin(prof[mid_lo:mid_hi]))
+            for y_split in (int(round(rows[2])), y_val):
+                if y_split <= gy0 + 3 or y_split >= gy1 - 3:
+                    continue
+                up = _bridge_staff_rows(free, ink, staff, gy0, y_split, bx0_s, bx1_s)
+                dn = _bridge_staff_rows(free, ink, staff, y_split, gy1, bx0_s, bx1_s)
+                us = _digit_scores(up, ('2', '3', '4', '5', '6', '9', '12', 'other'))
+                ds = _digit_scores(dn, ('2', '4', '8', 'other'))
+                if us.get('other', 0.0) > max_other or ds.get('other', 0.0) > max_other:
+                    continue
+                for num, den in VALID_METERS:
+                    ns, d_s = str(num), str(den)
+                    if ns in us and d_s in ds:
+                        cf = 0.5 * (us[ns] + ds[d_s])
+                        if us[ns] >= min_each and ds[d_s] >= min_each and cf >= min_avg:
+                            cand = ((num, den, None), float(cf))
+                            if best is None or cand[1] > best[1]:
+                                best = cand
+
+        # Scan both strict in-staff band (immune to over-staff titles / under-staff dynamics & ison) and full band.
+        for by0, by1 in ((yc0, yc1), (y0, y1)):
+            band = free[by0:by1, x_lo:x_hi]
+            cols = (band.sum(axis=0) > 0).astype(np.uint8)
+            k_close = max(1, int(round(0.15 * sp)))
+            if k_close > 1:
+                cols = cv2.morphologyEx(cols.reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, k_close), np.uint8)).ravel()
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], cols.astype(np.int8), [0]))))
+            for a, b in zip(edges[::2], edges[1::2]):
+                w_px = int(b - a)
+                if w_px < 0.42 * sp:
+                    continue
+                bx0, bx1 = max(0, x_lo + int(a) - 1), min(w, x_lo + int(b) + 2)
+                if w_px <= 2.3 * sp:
+                    _score_common_box(bx0, bx1, 0.78)
+                    _score_stacked_box(bx0, bx1, by0, by1, 0.55, 0.72)
+                else:
+                    # Wide touching band (e.g. C touching F# / repeat barline / under-staff ison / title, or 3/2 touching clef):
+                    # slide a 1.45*sp window across the opening portion of the band.
+                    slide_end = min(bx1, bx0 + int(round(4.5 * sp)))
+                    win_w = max(8, int(round(1.45 * sp)))
+                    step_w = max(4, int(round(0.20 * sp)))
+                    min_c_slid = 0.76 if (len(sys0) == 1 and by0 == yc0) else 0.88
+                    for sx0 in range(bx0, max(bx0 + 1, slide_end - win_w + 1), step_w):
+                        sx1 = min(slide_end, sx0 + win_w)
+                        _score_common_box(sx0, sx1, min_c_slid)
+                        _score_stacked_box(sx0, sx1, by0, by1, 0.70, 0.82, max_other=0.22)
+        if best is None:
+            # Fallback sliding scan for a handwritten time signature merged into the first note stem or clef/key region.
+            f_lo = max(int(staff['x0'] + 2.0 * sp), int(sr.get('x1', staff['x0']) - 0.4 * sp)) if sr.get('clef') else int(staff['x0'] + 2.0 * sp)
+            f_hi = min(w - 1, int(max(ends[idx], f_lo) + 3.0 * sp))
+            win_w = max(8, int(round(1.30 * sp)))
+            step_w = max(4, int(round(0.28 * sp)))
+            for sx0 in range(f_lo, max(f_lo, f_hi - win_w + 1), step_w):
+                _score_stacked_box(sx0, min(w, sx0 + win_w), y0, y1, 0.88, 0.90, max_other=0.12)
         if best is not None:
             votes.setdefault(best[0], []).append(best[1])
     if not votes:
         return None
     best_m = max(votes, key=lambda m: (len(votes[m]), sum(votes[m])))
     if len(sys0) >= 2:
-        if len(votes[best_m]) >= 2 or max(votes[best_m]) >= 0.88:
+        if len(votes[best_m]) >= 2 or max(votes[best_m]) >= 0.85:
             return best_m
-    elif max(votes[best_m]) >= 0.82:
+    elif max(votes[best_m]) >= 0.76:
         return best_m
     return None
 

@@ -174,14 +174,15 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
     out = []
     seen: list[tuple[int, float, float]] = []
 
-    def _scan_mask(mask: np.ndarray, staff_filter: int | None = None, y_offset: int = 0) -> None:
+    def _scan_mask(mask: np.ndarray, staff_filter: int | None = None, y_offset: int = 0,
+                   zig_only: bool = False, diag_zig: bool = False) -> None:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         for number in range(1, count):
             x, y, wide, high = (int(value) for value in stats[number][:4])
-            is_std = (QUARTER[0] * space <= high <= QUARTER[1] * space
+            is_std = (not zig_only and QUARTER[0] * space <= high <= QUARTER[1] * space
                       and QUARTER[2] * space <= wide <= QUARTER[3] * space)
-            is_zig_box = (not is_std and 1.55 * space <= high <= 3.35 * space
-                          and 0.55 * space <= wide <= 1.75 * space)
+            is_zig_box = (not is_std and 1.45 * space <= high <= 4.10 * space
+                          and 0.42 * space <= wide <= 1.75 * space)
             if not (is_std or is_zig_box):
                 continue
             gy = y + y_offset
@@ -212,18 +213,24 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
             elif abs(mid_off) <= 1.25 and _hand_zig_shape(piece, space):
                 seen.append((index, cx, at))
                 out.append({'staff': index, 'x': cx, 'x0': x, 'x1': x + wide, 'top': gy, 'bottom': gy + high,
-                            'middle': mid_off, 'hand_zig': True, 'kind': 'quarter', 'length': Fraction(1)})
+                            'middle': mid_off, 'hand_zig': True, 'hand_zig_diag': diag_zig,
+                            'kind': 'quarter', 'length': Fraction(1)})
 
-    # First scan raw bare mask (exact compatibility), then scan staff-line-bridged bare mask for cut rests.
+    # First scan raw bare mask (exact compatibility), then scan staff-line-bridged bare mask for cut rests,
+    # and finally a diagonal-bridged scan exclusively for thin handwritten zigzag rests cut across staff lines.
     _scan_mask(bare)
+    bw_diag = max(3, int(round(0.24 * space)) | 1)
     for index, staff in enumerate(layers['staves']):
         y0 = max(0, int(staff['rows'][0] - (OUTSIDE + 1.8) * space))
         y1 = min(bare.shape[0], int(staff['rows'][4] + (OUTSIDE + 1.8) * space) + 1)
         if y1 <= y0:
             continue
         bridge_h = max(3, int(round(staff['thick'] + 2))) | 1
-        bridged = cv2.morphologyEx(np.ascontiguousarray(bare[y0:y1]), cv2.MORPH_CLOSE, np.ones((bridge_h, 1), np.uint8))
+        sub_b = np.ascontiguousarray(bare[y0:y1])
+        bridged = cv2.morphologyEx(sub_b, cv2.MORPH_CLOSE, np.ones((bridge_h, 1), np.uint8))
         _scan_mask(bridged, staff_filter=index, y_offset=y0)
+        diag_bridged = cv2.morphologyEx(sub_b, cv2.MORPH_CLOSE, np.ones((bridge_h + 2, bw_diag), np.uint8))
+        _scan_mask(diag_bridged, staff_filter=index, y_offset=y0, zig_only=True, diag_zig=True)
 
     if CROSS:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(bare, connectivity=8)
@@ -268,11 +275,16 @@ def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) 
         for i, rest in enumerate(out):
             probs = probs_map[i]
             if rest.get('hand_zig'):
-                if float(probs[6]) >= 0.85 and float(probs[0] + probs[1] + probs[2] + probs[3]) <= 0.10:
+                min_q = 0.88 if rest.get('hand_zig_diag') else 0.85
+                max_h = 0.06 if rest.get('hand_zig_diag') else 0.10
+                if float(probs[6]) >= min_q and float(probs[0] + probs[1] + probs[2] + probs[3]) <= max_h \
+                        and float(probs[18]) <= 0.06:
                     kept_out.append(rest)
             elif not (not rest.get('cross') and (float(probs[7]) >= 0.85 or float(probs[8]) >= 0.85) and float(probs[6]) < 0.15):
                 kept_out.append(rest)
         out = kept_out
+    elif out:
+        out = [rest for rest in out if not rest.get('hand_zig')]
     if sym_w is not None:
         out = out + _bridged_sixteenth_rests(layers, ends, seen, sym_w)
     return out
@@ -370,7 +382,7 @@ def _hand_zig_shape(piece: np.ndarray, space: float) -> bool:
     t_idx = min(t_candidates, key=lambda i: parts[i])
     trough = parts[t_idx]
     tail = max(parts[6], parts[7])
-    return (peak - parts[0] >= 0.25 and peak - trough >= 0.25 and tail - trough >= 0.25)
+    return (peak - parts[0] >= 0.15 and peak - trough >= 0.15 and tail - trough >= 0.15)
 
 
 def in_rest(head: dict, rests: list[dict], space: float) -> bool:
@@ -726,7 +738,8 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             hole_area = _max_hole_area(piece, space)
             if hole_area >= 0.42:
                 continue
-            has_swing = hole_area < 0.09 and (_slim_rest_swing(piece, space) or _rest_shape(piece, space))
+            has_swing = hole_area < 0.09 and (_slim_rest_swing(piece, space) or _rest_shape(piece, space)
+                                              or _hand_zig_shape(piece, space))
             zig_swing = hole_area < 0.09 and _slim_rest_swing(piece, space)
             cands.append({
                 'staff': index, 'x': cx, 'cy': cy, 'x0': x, 'x1': x + wide, 'top': gy, 'bottom': gy + high,
@@ -940,6 +953,61 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             if cand['hangs'] != cand['sits']:
                 entry['length'] = cand['block_length']
         found.append(entry)
+
+    # Dual-specialist handwritten rest rescue: score remaining isolated non-head candidates with symnet_hand
+    # at ultra-high confidence (>= 0.94 quarter, >= 0.95 eighth/block) and near-zero head/noise probability.
+    hand_w = classify.load_hand_weights() if weights is None else None
+    if hand_w is not None and hand_w is not sym_w and cands:
+        leftovers = [
+            c for c in cands
+            if not any(r['staff'] == c['staff']
+                       and c['x0'] <= r['x1'] + 0.15 * space and c['x1'] >= r['x0'] - 0.15 * space
+                       and c['top'] <= r['bottom'] + 0.2 * space and c['bottom'] >= r['top'] - 0.2 * space
+                       for r in found)
+        ]
+        if leftovers:
+            l_pts = [(c['staff'], float(c['x']), float(c['cy'])) for c in leftovers]
+            l_probs = classify.classify_points(layers, l_pts, hand_w)
+            for cand, pr_h in zip(leftovers, l_probs):
+                p_head_h = float(pr_h[0] + pr_h[1] + pr_h[2] + pr_h[3])
+                p_noise_h = float(pr_h[18]) if len(pr_h) > 18 else 0.0
+                if p_head_h > 0.02 or p_noise_h > 0.02:
+                    continue
+                cls_h = int(np.argmax(pr_h))
+                entry_h = None
+                if cand['is_block']:
+                    p_blk = float(pr_h[4] + pr_h[5])
+                    if cls_h in (4, 5) and p_blk >= 0.95 and (cand['hangs'] or cand['sits']) \
+                            and not (abs(cand['middle']) <= 1.85 and cand['hangs'] != cand['sits']
+                                     and abs(cand['middle'] - round(cand['middle'])) < 0.15):
+                        blen = cand['block_length'] if cand['hangs'] == cand['sits'] else (Fraction(4) if cand['hangs'] else Fraction(2))
+                        entry_h = {
+                            'staff': cand['staff'], 'x': cand['x'], 'x0': cand['x0'], 'x1': cand['x1'],
+                            'top': cand['top'], 'bottom': cand['bottom'], 'middle': cand['middle'],
+                            'kind': 'block', 'length': blen, 'hangs': cand['hangs'], 'sits': cand['sits'],
+                            'neural': True, 'prob': p_blk,
+                        }
+                elif cand.get('hole_area', 0.0) < 0.09:
+                    if cls_h == 6 and float(pr_h[6]) >= 0.94 and abs(cand['middle']) <= 1.35:
+                        if sys_counts[cand['staff']] > 1 or cand.get('has_swing'):
+                            entry_h = {
+                                'staff': cand['staff'], 'x': cand['x'], 'x0': cand['x0'], 'x1': cand['x1'],
+                                'top': cand['top'], 'bottom': cand['bottom'], 'middle': cand['middle'],
+                                'kind': 'quarter', 'length': Fraction(1), 'neural': True, 'prob': float(pr_h[6]),
+                            }
+                    elif cls_h == 7 and float(pr_h[7]) >= 0.95 and abs(cand['middle']) <= 1.45:
+                        entry_h = {
+                            'staff': cand['staff'], 'x': cand['x'], 'x0': cand['x0'], 'x1': cand['x1'],
+                            'top': cand['top'], 'bottom': cand['bottom'], 'middle': cand['middle'],
+                            'kind': 'eighth', 'length': Fraction(1, 2), 'neural': True, 'prob': float(pr_h[7]),
+                        }
+                if entry_h is not None and not any(
+                    r['staff'] == cand['staff']
+                    and cand['x0'] <= r['x1'] + 0.15 * space and cand['x1'] >= r['x0'] - 0.15 * space
+                    and cand['top'] <= r['bottom'] + 0.2 * space and cand['bottom'] >= r['top'] - 0.2 * space
+                    for r in found
+                ):
+                    found.append(entry_h)
 
     # System-mate quarter-rest rescue probe: catches barline-touching or out-of-staff quarter rests
     # directly aligned with a verified quarter rest on another staff of the same system.
