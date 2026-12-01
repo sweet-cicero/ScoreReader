@@ -1548,6 +1548,79 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     stub_added.append(cand_s)
             if stub_added:
                 new_post_heads.extend(stub_added)
+        # Post-SymNet Fix G15: Split an overly tall (>= 1.55*space) ink-merged filled stacked-3rd blob
+        # into its two stacked 3rd heads (cy - 0.5*sp, cy + 0.5*sp) when SymNet confirms >= 0.96 filled at both.
+        split_cands = []
+        usual_h_g15 = float((layers.get('head') or (space, space))[1] or space)
+        for h in heads:
+            if h['hollow'] or len(h['stems']) != 1:
+                continue
+            hh_h = h['y1'] - h['y0'] + 1
+            hw_h = h['x1'] - h['x0'] + 1
+            if hh_h < max(1.62 * space, 1.58 * usual_h_g15) or hh_h < 1.22 * hw_h:
+                continue
+            st_i = h['staff']
+            cx, cy = float(h['cx']), float(h['cy'])
+            py_u, py_d = cy - 0.50 * space, cy + 0.50 * space
+            if any(o is not h and o['staff'] == st_i and abs(float(o['cx']) - cx) <= 0.75 * space
+                   and (abs(float(o['cy']) - py_u) <= 0.70 * space or abs(float(o['cy']) - py_d) <= 0.70 * space)
+                   for o in heads + new_post_heads):
+                continue
+            mid_r = int(round(cy))
+            hx0, hx1 = max(0, int(h['x0'])), min(bw, int(h['x1']) + 1)
+            hy0, hy1 = max(0, int(h['y0'])), min(bh, int(h['y1']) + 1)
+            if mid_r <= hy0 + 2 or mid_r >= hy1 - 2 or hx1 <= hx0 + 2:
+                continue
+            top_ns = bare_l[hy0:mid_r, hx0:hx1] & (~stems_l[hy0:mid_r, hx0:hx1])
+            bot_ns = bare_l[mid_r:hy1, hx0:hx1] & (~stems_l[mid_r:hy1, hx0:hx1])
+            if float(top_ns.mean()) < 0.50 or float(bot_ns.mean()) < 0.50:
+                continue
+            split_cands.append((h, st_i, cx, py_u, py_d))
+        if split_cands:
+            sp_pts = []
+            for _, st_i, cx, py_u, py_d in split_cands:
+                sp_pts.append((st_i, cx, py_u))
+                sp_pts.append((st_i, cx, py_d))
+            sp_probs = classify.classify_points(layers, sp_pts, sym_w)
+            hh_sp = max(4, int(round(0.45 * space)))
+            sp_added = []
+            for k, (h, st_i, cx, py_u, py_d) in enumerate(split_cands):
+                pr_u, pr_d = sp_probs[2 * k], sp_probs[2 * k + 1]
+                if float(pr_u[0]) < 0.96 or float(pr_d[0]) < 0.96:
+                    continue
+                staff = staves[st_i]
+                # Move existing head to the upper 3rd and emit a matching lower 3rd head.
+                h['y1'] = min(bh - 1, int(round(py_u)) + hh_sp)
+                h['cy'] = py_u
+                h['place'] = float(pitch_place(staff, py_u))
+                h['symnet'] = pr_u
+                lo_stm = dict(h['stems'][0])
+                lo_stm['length'] = float(abs(py_d - float(lo_stm['end'])))
+                sp_added.append({
+                    'x0': int(h['x0']),
+                    'x1': int(h['x1']),
+                    'y0': max(0, int(round(py_d)) - hh_sp),
+                    'y1': min(bh - 1, int(round(py_d)) + hh_sp),
+                    'cx': cx,
+                    'cy': py_d,
+                    'staff': st_i,
+                    'staff_ref': staff,
+                    'place': float(pitch_place(staff, py_d)),
+                    'hollow': False,
+                    'hole': 0.0,
+                    'dot': bool(h.get('dot', False)),
+                    'dot_sure': bool(h.get('dot_sure', False)),
+                    'dot_near': bool(h.get('dot_near', False)),
+                    'stems': [lo_stm],
+                    'tails': dict(h.get('tails') or {}),
+                    'mark': None,
+                    'core': None,
+                    'alt': None,
+                    'symnet': pr_d,
+                    'from_stacked_split': True,
+                })
+            if sp_added:
+                heads.extend(sp_added)
         if new_post_heads:
             # Compute augmentation dots for newly recovered post-SymNet heads while preserving existing heads' dots.
             saved_dots = {id(h): (h.get('dot', False), h.get('dot_sure', False), h.get('dot_near', False)) for h in heads}
@@ -1660,12 +1733,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if 0.45 <= float(lo['place']) - want <= 0.62:
                         lo['place'] = want
                         break
-        # Fix G10: Deduplicate physically overlapping same-kind heads within (0.45*sp, 0.45*sp) on one staff.
+        # Fix G10: Deduplicate physically overlapping same-kind hollow heads sharing a stem within (0.45*sp, 0.45*sp).
         if len(heads) >= 2:
-            def _head_rank(h: dict) -> tuple[float, float, float]:
+            def _head_rank(h: dict) -> tuple[int, float, float, float]:
                 pr = h.get('symnet')
                 p_conf = float(pr[1] if h['hollow'] else pr[0]) if pr is not None else 0.0
-                return (p_conf, float(h.get('hole', 0.0) or 0.0), float((h['x1'] - h['x0'] + 1) * (h['y1'] - h['y0'] + 1)))
+                hole = float(h.get('hole', 0.0) or 0.0)
+                has_hole = int(hole >= 0.08) if h['hollow'] else 1
+                return (has_hole, p_conf, hole, float((h['x1'] - h['x0'] + 1) * (h['y1'] - h['y0'] + 1)))
             order = sorted(range(len(heads)), key=lambda i: _head_rank(heads[i]), reverse=True)
             dropped_dup: set[int] = set()
             kept_idx: list[int] = []
@@ -1719,9 +1794,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     wedge_drop.add(id(h))
             if wedge_drop:
                 heads = [h for h in heads if id(h) not in wedge_drop]
-        # Fix G12: Outer staff-line one-sided snap for heads sitting flush outside line 1 or line 5
-        # (borderline |place| in [4.30, 4.55) with almost no head body crossing the outer staff line).
+        # Fix G12: Outer staff-line one-sided snap and bisected on-line hollow recovery.
         solid_g12 = (layers['bare'] > 0) | (layers['holes'] > 0)
+        bare_g12 = layers['bare'] > 0
+        holes_g12 = layers['holes'] > 0
         sh_g12, sw_g12 = solid_g12.shape
         for h in heads:
             if h.get('ledgers'):
@@ -1732,6 +1808,22 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             hx0, hx1 = max(0, int(h['x0'])), min(sw_g12, int(h['x1']) + 1)
             if hx1 <= hx0:
                 continue
+            # Fix G12A: A from_hole hollow head below line 1 whose white interior was bisected by line 1
+            # (with a substantial upper hole & arch ink above line 1) sits ON line 1 (-4.0), not space -5.
+            if h['hollow'] and h.get('from_hole') and -4.85 <= pl <= -4.45:
+                r4 = float(st['rows'][4])
+                if float(h['y0']) >= r4 - 0.15 * sp_s:
+                    ay0 = max(0, int(round(r4 - 0.55 * sp_s)))
+                    ay1 = max(ay0, int(round(r4 - th_s / 2)))
+                    by0 = min(sh_g12, int(round(r4 + th_s / 2)))
+                    by1 = min(sh_g12, int(round(r4 + 0.65 * sp_s)))
+                    if ay1 > ay0 and by1 > by0:
+                        ab_b = float(bare_g12[ay0:ay1, hx0:hx1].mean())
+                        ab_h = int(holes_g12[ay0:ay1, hx0:hx1].sum())
+                        bl_h = int(holes_g12[by0:by1, hx0:hx1].sum())
+                        if ab_b >= 0.50 and ab_h >= 25 and ab_h >= 0.25 * (ab_h + bl_h):
+                            h['place'] = -4.0
+                            continue
             if 4.30 <= pl < 4.55:
                 r0 = float(st['rows'][0])
                 if (float(h['y1']) - r0) <= 0.20 * sp_s:
@@ -1756,6 +1848,74 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         below = float(solid_g12[by0:by1, hx0:hx1].mean())
                         if below >= 0.55 and above <= 0.22 * below:
                             h['place'] = -5.0
+        # Fix G13: Merge an over-sliced top stem-stub fragment with the filled head immediately beneath it
+        # when both share the exact same single up-stem, touch at y1+1==y0, have dy < 0.85*sp on the left of
+        # the stem, and the upper slice sits abnormally close to the stem (sx - hi.cx < 0.25*sp).
+        if len(heads) >= 2:
+            stems_g13 = layers['stems'] > 0
+            drop_g13: set[int] = set()
+            for hi in heads:
+                if hi['hollow'] or len(hi['stems']) != 1 or hi['stems'][0]['direction'] != 'up' or id(hi) in drop_g13:
+                    continue
+                sx = float(hi['stems'][0]['x'])
+                if not (0.0 <= sx - float(hi['cx']) < 0.22 * space):
+                    continue
+                for lo in heads:
+                    if lo is hi or lo['staff'] != hi['staff'] or lo['hollow'] or id(lo) in drop_g13:
+                        continue
+                    if len(lo['stems']) != 1 or lo['stems'][0]['direction'] != 'up':
+                        continue
+                    if abs(float(lo['stems'][0]['x']) - sx) > 0.25 * space:
+                        continue
+                    if hi['y1'] + 1 == lo['y0'] and 0.40 * space <= float(lo['cy']) - float(hi['cy']) < 0.85 * space \
+                            and float(lo['cx']) <= sx and (sx - float(lo['cx'])) >= 0.30 * space:
+                        # Confirm the upper slice is genuinely a stem-stub top over-slice (sparse top third & much lighter than lo).
+                        top_h = max(3, int(round(0.35 * space)))
+                        top_ns = bare_g12[int(hi['y0']):int(hi['y0']) + top_h, int(hi['x0']):int(hi['x1']) + 1] & (
+                            ~stems_g13[int(hi['y0']):int(hi['y0']) + top_h, int(hi['x0']):int(hi['x1']) + 1]
+                        )
+                        hi_ns = bare_g12[int(hi['y0']):int(hi['y1']) + 1, int(hi['x0']):int(hi['x1']) + 1] & (
+                            ~stems_g13[int(hi['y0']):int(hi['y1']) + 1, int(hi['x0']):int(hi['x1']) + 1]
+                        )
+                        lo_ns = bare_g12[int(lo['y0']):int(lo['y1']) + 1, int(lo['x0']):int(lo['x1']) + 1] & (
+                            ~stems_g13[int(lo['y0']):int(lo['y1']) + 1, int(lo['x0']):int(lo['x1']) + 1]
+                        )
+                        if (top_ns.size and float(top_ns.mean()) >= 0.55) or not (hi_ns.size and lo_ns.size) \
+                                or float(hi_ns.mean()) >= 0.72 or float(hi_ns.mean()) > float(lo_ns.mean()) - 0.18:
+                            continue
+                        ny0, ny1 = int(hi['y0']), int(lo['y1'])
+                        nx0, nx1 = min(int(hi['x0']), int(lo['x0'])), max(int(hi['x1']), int(lo['x1']))
+                        ns_m = bare_g12[ny0:ny1 + 1, nx0:nx1 + 1] & (~stems_g13[ny0:ny1 + 1, nx0:nx1 + 1])
+                        ys_m = np.nonzero(ns_m)[0]
+                        if ys_m.size >= 8:
+                            new_cy = ny0 + float(ys_m.mean())
+                            lo['y0'] = ny0
+                            lo['cy'] = new_cy
+                            lo['place'] = float(pitch_place(staves[lo['staff']], new_cy))
+                            if hi.get('dot'):
+                                lo['dot'] = True
+                            drop_g13.add(id(hi))
+                            break
+            if drop_g13:
+                heads = [h for h in heads if id(h) not in drop_g13]
+        # Fix G14: Clear a false downward flag on an upper down-stem chord note when a lower down-stem chord partner
+        # in the same column (|dx| <= 0.35*sp) has zero flags and extends at least as far down.
+        for hi in heads:
+            if hi['hollow'] or len(hi['stems']) != 1 or hi['stems'][0]['direction'] != 'down':
+                continue
+            if not (hi.get('tails') or {}).get('down'):
+                continue
+            hi_end = float(hi['stems'][0]['end'])
+            if any(
+                lo is not hi and lo['staff'] == hi['staff'] and not lo['hollow']
+                and len(lo['stems']) == 1 and lo['stems'][0]['direction'] == 'down'
+                and abs(float(lo['cx']) - float(hi['cx'])) <= 0.35 * space
+                and float(hi['place']) - float(lo['place']) >= 2.0
+                and not (lo.get('tails') or {}).get('down')
+                and float(lo['stems'][0]['end']) >= hi_end - 0.5 * space
+                for lo in heads
+            ):
+                hi['tails']['down'] = 0
 
     # Filter half-size ossia/cue noteheads sharing the exact same stem with a full-size notehead.
     if heads:

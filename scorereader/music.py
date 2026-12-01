@@ -605,6 +605,19 @@ def agree_lengths(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
                         for o_num, o_fol, o_evs, o_len, o_pause in spans
                     ):
                         change = True
+                if not change and not pause and following > number + 1 and length == Fraction(2) and total == Fraction(3) \
+                        and all(not ev.get('rest') and ev['head'].get('hollow') and ev['stem_x'] is not None for ev in events):
+                    # An undotted hollow half note (e.g. dot merged onto a ledger line) paired on the exact same
+                    # multi-column span with a same-staff partner voice carrying a dotted half note of length 3.
+                    staff_idx = events[0]['head']['staff']
+                    if any(
+                        o_num == number and o_fol == following and o_len == Fraction(3) and not o_pause
+                        and o_evs is not events and o_evs and not o_evs[0].get('rest')
+                        and o_evs[0]['head']['staff'] == staff_idx
+                        and all(not oe.get('rest') and oe['head'].get('dot') for oe in o_evs)
+                        for o_num, o_fol, o_evs, o_len, o_pause in spans
+                    ):
+                        change = True
             if change:
                 for event in events:
                     if length == Fraction(1) and total == Fraction(2) and _online_plain_quarter(event):
@@ -916,6 +929,34 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
     tied_alters: dict[tuple[int, tuple[int, int]], int] = {}
     active_ties: dict[tuple[int, tuple[int, int]], tuple[int, dict]] = {}
     for columns in measures:
+        # When a bar has both voices sharing a dual-stem dotted unison head (e.g. Soprano 3/2 + Alto 1),
+        # undot the over-summing voice if its total bar sum exceeds the partner voice's sum by exactly the dot value.
+        if any(any(e['voice'] == 1 for e in col) for col in columns) and any(any(e['voice'] == 2 for e in col) for col in columns):
+            sum1 = sum((min(e['length'] for e in col if e['voice'] == 1) for col in columns if any(e['voice'] == 1 for e in col)), Fraction(0))
+            sum2 = sum((min(e['length'] for e in col if e['voice'] == 2) for col in columns if any(e['voice'] == 2 for e in col)), Fraction(0))
+            if sum1 != sum2:
+                over_v = 2 if sum2 > sum1 else 1
+                under_v = 1 if over_v == 2 else 2
+                diff = abs(sum2 - sum1)
+                for ci, col in enumerate(columns):
+                    v_over = [e for e in col if e['voice'] == over_v and not e.get('rest')]
+                    v_under = [e for e in col if e['voice'] == under_v and not e.get('rest')]
+                    if len(v_over) == 1 and len(v_under) == 1 and v_over[0]['head'] is v_under[0]['head']:
+                        ln = v_over[0]['length']
+                        if ln == v_under[0]['length'] and ln in (Fraction(3, 2), Fraction(3)) and ln * Fraction(1, 3) == diff:
+                            # Confirm the over-summing voice actually advances strictly earlier after this unison.
+                            next_over = next((j for j in range(ci + 1, len(columns)) if any(e['voice'] == over_v for e in columns[j])), None)
+                            next_under = next((j for j in range(ci + 1, len(columns)) if any(e['voice'] == under_v for e in columns[j])), None)
+                            if next_over is not None and next_under is not None and next_over < next_under:
+                                over_col = columns[next_over]
+                                under_col = columns[next_under]
+                                if all(e['voice'] == over_v for e in over_col) and all(e['voice'] == under_v for e in under_col):
+                                    lo_len = min(e['length'] for e in over_col)
+                                    lu_len = min(e['length'] for e in under_col)
+                                    undot = ln * Fraction(2, 3)
+                                    if undot + lo_len == ln + lu_len:
+                                        v_over[0]['length'] = undot
+                                        break
         free = {1: Fraction(0), 2: Fraction(0)}
         last_onset, last_shortest = None, None
         notes = []

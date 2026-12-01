@@ -583,7 +583,8 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
         side_start = max(side_start, int(round((TIE_SIDE + 0.6) * space)))
     if not one['stems'] and last - first >= 6.0 * space:
         side_start = max(side_start, int(round(1.25 * space)))
-    top, bottom = max(0, int(one['cy']) - high), min(thin.shape[0], int(one['cy']) + high + 1)
+    top = max(0, int(one['cy']) - int(round((TIE_HIGH + 0.2) * space)))
+    bottom = min(thin.shape[0], int(one['cy']) + int(round((TIE_HIGH + 0.2) * space)) + 1)
     tried = set()
     for column in range(first, min(last, first + side_start), 2):
         found = np.nonzero(thin[top:bottom, column])[0]
@@ -603,11 +604,16 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
             hidden = [row for row in hidden if not any(abs(row - other) <= 3 for other in starts)]
             starts += hidden
         for row in starts:
+            far_start = abs(row - one['cy']) > high
+            if far_start and low:
+                continue
             # A bow that was followed from an earlier column is not followed again.
             if any(abs(row - other) <= 3 for other in tried):
                 continue
             way = _follow(thin, lines, column, float(row), last, space, thick)
             if way is None:
+                continue
+            if far_start and (way['seen'] < 0.92 * len(way['rows']) or abs(way['rows'][-1] - two['cy']) > high):
                 continue
             if row not in hidden:       # a way from a staff line may be another bow's: that bow is still followed from its own start
                 tried.add(int(round(way['rows'][min(len(way['rows']) - 1, 2)])))
