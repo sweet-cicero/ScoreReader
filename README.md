@@ -7,7 +7,7 @@ Most sheet-music scanners work well on crisp modern computer prints, then fall a
 ### Why it's built this way
 
 - **100% private and offline.** Everything runs on your own computer. Nothing is uploaded, and you don't need an account, internet connection, GPU, or heavy AI framework.
-- **Music rules + built-in local neural networks.** ScoreReader pairs straightforward sheet-music logic with local neural networks bundled right in this repository (~162 MB total). They run on a regular CPU using only Python, NumPy, and OpenCV. You can pass `--headnet off` to switch all neural networks off and run rules-only mode.
+- **Music rules + built-in local neural networks.** ScoreReader pairs straightforward sheet-music logic with local neural networks bundled right in this repository (~163 MB total). They run on a regular CPU using only Python, NumPy, and OpenCV. You can pass `--headnet off` to switch all neural networks off and run rules-only mode.
 - **It shows its work.** One command exports color-coded images of the page so you can see at a glance which ink marks were recognized as lines, stems, notes, or text.
 
 ScoreReader is still under active development. See [How well it works today](#how-well-it-works-today) before relying on it without proofreading.
@@ -31,8 +31,13 @@ python -m scorereader hymn score.pdf --tesseract --out out/my-hymn
 # Also export an ABC text score (.abc) alongside MusicXML (.musicxml)
 python -m scorereader hymn score.pdf --tesseract --abc --out out/my-hymn
 
-# Read a digital Byzantine chant PDF (or the Byzantine half of a dual Western + Byzantine PDF)
+# Read a Byzantine chant PDF or scanned Byzantine page (digital Neanes/EZ, outlined, or scanned)
 python -m scorereader hymn chant.pdf --notation byzantine --abc --out out/my-chant
+
+# Read scanned scores with Russian, Church Slavonic, Greek, or Arabic lyrics (with matching Tesseract language data)
+python -m scorereader hymn slavonic.pdf --tesseract --language slavonic --out out/my-hymn
+python -m scorereader hymn greek.pdf --tesseract --language greek --out out/my-hymn
+python -m scorereader hymn arabic.pdf --tesseract --language arabic --out out/my-hymn
 
 # Read a single page image
 python -m scorereader read page.png --tesseract --out out/my-hymn
@@ -75,7 +80,7 @@ A scanned page goes through six straightforward steps:
 5. **Check the music with rules.** Applies basic sheet-music math so voices singing together stay lined up in time and bars add up properly, catching smudges or misread notes that disagree with the rest of the page.
 6. **Read the lyrics.** Finds the rows of words under the notes, reads them, fixes obvious typos using a built-in choir word list, and places each syllable under the note where it is sung.
 
-**Shortcut for digital PDFs:** If a PDF was saved directly from notation software (Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore, or Microsoft Print to PDF) instead of scanned from paper, ScoreReader skips image scanning and reads every note and word directly from the PDF's own drawing. It also reads digital **Byzantine notation** PDFs made with **Neanes** or **St. Anthony's Monastery (`EZ`)** fonts directly into MusicXML and ABC, including lyrics and ison (drone) parts. On dual-notation PDFs that contain both Western and Byzantine pages, `hymn` reads the Western pages by default and skips the Byzantine pages (pass `--notation byzantine` to read the Byzantine pages instead).
+**Shortcut for digital PDFs & Byzantine notation:** If a PDF was saved directly from notation software (Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore, or Microsoft Print to PDF) instead of scanned from paper, ScoreReader skips image scanning and reads every note and word directly from the PDF's own drawing. It also reads **Byzantine chant notation** — both digital PDFs made with **Neanes** or **St. Anthony's Monastery (`EZ`)** fonts and **scanned, photographed, or outlined Byzantine pages** (including older monochrome books and `BZByzantina` PDFs) — directly into MusicXML and ABC with lyrics and ison (drone) parts. On dual-notation PDFs that contain both Western and Byzantine pages, `hymn` reads the Western pages by default and skips the Byzantine pages (pass `--notation byzantine` to read the Byzantine pages instead).
 
 One guiding idea runs through the whole program: **the page explains itself.** A single copyist draws every note in a consistent style, a hymn keeps the same key across pages, and choir voices move together in time. Whenever one ink mark is blurry or ambiguous, ScoreReader looks at the rest of the page and the rest of the hymn to settle it.
 
@@ -83,7 +88,7 @@ One guiding idea runs through the whole program: **the page explains itself.** A
 
 ## Built-in local neural networks
 
-ScoreReader bundles local neural networks directly in `scorereader/` (~162 MB total). They run completely offline using only NumPy and OpenCV — no cloud calls and no PyTorch required to read music.
+ScoreReader bundles local neural networks directly in `scorereader/` (~163 MB total). They run completely offline using only NumPy and OpenCV — no cloud calls and no PyTorch required to read music.
 
 | What it handles | Model files | Plain-English job |
 |---|---|---|
@@ -91,7 +96,8 @@ ScoreReader bundles local neural networks directly in `scorereader/` (~162 MB to
 | **Double-checking every note** | `notenet.npz`, `notenet_xl.npz`, `notenet_v13.npz` *(28 MB + 46 MB + 28 MB)* | Three close-up networks working together to inspect every detected note — confirming it is real (not a smudge) and checking its exact height, length, dots, flags, and sharp/flat signs. |
 | **Spotting curved tie lines** | `tienet.npz` + `tienet_v4.npz` *(11 MB + 11 MB)* | Paired networks that check matching notes side by side to spot faint or handwritten curved lines that connect them into one longer held note. |
 | **Quick symbol checks** | `symnet.npz`, `symnet_hand.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz` *(~3 MB total)* | Five tiny specialist networks that check symbol types, note stems/flags, beat-count numbers (like `4/4` or `3/4`), and sharp/flat signs. |
-| **Reading handwritten lyrics** | `lyricnet.npz` *(14 MB)*, `lexicon.txt.gz` | Reads rows of handwritten words directly from the page and checks spelling against a built-in dictionary of common choir words. |
+| **Reading scanned Byzantine neumes** | `byznet.npz` *(1.1 MB)* | Reads isolated Byzantine neumes, timing marks (klasma, dipli, gorgon), barlines, and inline martyriai from monochrome or color scans and outlined PDFs. |
+| **Reading handwritten lyrics** | `lyricnet.npz` *(14 MB)*, `lexicon.txt.gz` | Reads rows of handwritten English words directly from the page and checks spelling against a built-in dictionary of common choir words. |
 
 Pass `--headnet off` to turn all neural networks off and read by geometric rules alone.
 
@@ -101,9 +107,10 @@ Pass `--headnet off` to turn all neural networks off and read by geometric rules
 
 Choir music needs its words, so ScoreReader reads the text rows underneath the music and matches every syllable to its note:
 
-- **Digital PDFs:** Lyrics are already stored as text inside the PDF and are read directly.
-- **Scanned & handwritten pages (recommended: `--tesseract`):** ScoreReader isolates each row of lyrics (so text recognition never gets confused by music notes), reads it with **Tesseract** (an open-source offline text reader) alongside ScoreReader's built-in handwritten word neural network (`lyricnet.npz`), and uses a choir word list to fix misread letters and split words into syllables.
-  - Optional: `--second <folder>` lets you point to Tesseract's larger `eng.traineddata` file as a second opinion on tricky lines.
+- **Digital PDFs:** Lyrics are already stored as text inside the PDF and are read directly in UTF-8 — supporting **English, Church Slavonic, Russian Cyrillic, Modern & Polytonic Greek** (including automatic decoding of legacy `SymbolGreek` / `SuperGreek` fonts used in older Orthodox PDFs), and **Arabic** (including automatic right-to-left Presentation Forms cleanup).
+- **Scanned & handwritten pages (recommended: `--tesseract`):** ScoreReader isolates each row of lyrics (so text recognition never gets confused by music notes), reads it with **Tesseract** (an open-source offline text reader) alongside ScoreReader's built-in handwritten word neural network (`lyricnet.npz` for English), and places each syllable under its note.
+  - **Multiple languages:** Pass `--language slavonic`, `--language russian`, `--language greek`, `--language polytonic`, `--language arabic`, or combinations like `--language eng+ell` or `--language eng+ara` (requires the matching Tesseract `.traineddata` pack installed on your computer). English-only cleanup rules and `lyricnet.npz` turn off automatically for non-English scripts.
+  - Optional: `--second <folder>` lets you point to Tesseract's larger or extra `.traineddata` files as a second opinion on tricky lines.
   - Optional: `--words words.txt` lets you supply your own custom list of choir words (`bench/wordlist.py` can build one from plain text).
 - **Rules-only fallback (`--words words.txt` without `--tesseract`):** ScoreReader also includes an experimental alphabet-free reader that groups matching letter shapes across the hymn and solves them against a word list. It uses no neural networks, though `--tesseract` is much more accurate today.
 
@@ -117,7 +124,8 @@ ScoreReader is accurate enough to save hours of manual typing, though results sh
 |---|---:|---:|---:|---:|---|
 | **Crisp printed scans** (52 real choir hymns) | **100.00%** *(all 52 of 52 hymns 100% exact)* | **99.96%** | **100%** pauses & beat counts | **99.74%** | Ready for light proofreading |
 | **Digital Western PDFs** (3,943 real Antiochian choir PDFs; Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore) | **100.00%** *(all 13,225 of 13,225 digital vector pages + 3/3 embedded raster fallback + 69/69 scanned/outlined Western PDFs clean; 97.9% exact cross-check vs. image scan)* | **~99%** | Direct from PDF | **~100%** | Direct vector reading |
-| **Digital Byzantine PDFs** (2,464 real Antiochian `Neanes` + St. Anthony `EZ` PDFs) | **100.00%** *(all 7,314 of 7,314 pages valid MusicXML; `Neanes` 98.5% interval / 97.9% pitch / 94.8% pitch+rhythm; `EZ` 92.0% interval / 86.2% pitch vs. dual Western)* | Melody + Ison | Mode, fthora & rhythm rules | Direct from PDF | Direct vector reading (`--notation byzantine`) |
+| **Digital Byzantine PDFs** (2,464 real Antiochian `Neanes` + St. Anthony `EZ` PDFs) | **100.00%** *(all 7,314 of 7,314 pages valid MusicXML; `Neanes` 98.5% interval / 97.9% pitch / 94.8% pitch+rhythm; `EZ` 94.7% interval / 94.7% pitch / 90.2% MIDI / 85.2% pitch+rhythm vs. dual Western)* | Melody + Ison | Mode, fthora & rhythm rules | Direct from PDF | Direct vector reading (`--notation byzantine`) |
+| **Scanned & outlined Byzantine pages** (held-out `Neanes`/`EZ` scans, degraded photocopies, 14 unseen `BZByzantina` dual PDFs, 2 unseen outlined PDFs) | **94.9% / 93.4%** interval *(clean `Neanes`/`EZ` scans)* · **94.6% / 93.5%** *(degraded scans)* · **76.4%** *(zero-shot unseen `BZByzantina`)* | Melody + martyria anchor | Klasma, dipli, gorgon & barlines | PDF text or `--tesseract` | Offline `byznet.npz` (`--notation auto` or `byzantine`) |
 | **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.18%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
 | **Heavy photocopies** (15 thick/faded scans, raw score) | **93.32%** | **90.20%** | **91.7%** beat counts | **91.78%** | Actively improving |
 
@@ -135,9 +143,9 @@ The core engine lives in the Python package `scorereader/`, grouped by what each
 
 - **Cleaning up the page:** `staves.py` (find music lines), `systems.py` (group rows sung together), `page.py` (straighten & clean), `layers.py` (split ink into color-coded layers).
 - **Reading musical markings:** `symbols.py` (notes, stems, flags, beams, dots), `starts.py` (starting clefs & key signatures), `meter.py` (beat counts), `signs.py` (sharps, flats, naturals), `rests.py` (pauses), `ties.py` (curved connecting lines), `repeats.py` (repeat sections), `triplets.py` (triplet groups), `fermatas.py` (hold marks), `drone.py` (sustained chant-drone cues).
-- **Running local neural networks:** `handdet.py`, `notenet.py`, `tienet.py`, `lyricnet.py`, `classify.py`, and `headnet.py` (controls the `--headnet off` switch).
-- **Reading lyrics:** `words.py` (find text rows), `ocr.py` (Tesseract + neural word reading + spelling cleanup), `letters.py` & `lyrics.py` (shape clustering and syllable placement).
-- **Putting it all together & exporting:** `reader.py` (full single-page pipeline), `grammar.py` (timing & bar-length checking), `music.py` (turns symbols into notes/voices and writes MusicXML), `vector.py` (reads digital Western PDFs directly), `byzantine.py` (reads digital Byzantine chant PDFs directly), `hymn.py` (joins pages of a multi-page hymn), `abc_export.py` (writes `.abc` files), `cli.py` (command-line interface).
+- **Running local neural networks:** `handdet.py`, `notenet.py`, `tienet.py`, `lyricnet.py`, `byz_scan.py`, `classify.py`, and `headnet.py` (controls the `--headnet off` switch).
+- **Reading lyrics:** `words.py` (find text rows), `scripts.py` (Church Slavonic, Russian, Greek/`SymbolGreek`, and Arabic normalization & language handling), `ocr.py` (Tesseract + neural word reading + spelling cleanup), `letters.py` & `lyrics.py` (shape clustering and syllable placement).
+- **Putting it all together & exporting:** `reader.py` (full single-page pipeline), `grammar.py` (timing & bar-length checking), `music.py` (turns symbols into notes/voices and writes MusicXML), `vector.py` (reads digital Western PDFs directly), `byzantine.py` & `byz_scan.py` (read digital and scanned/outlined Byzantine chant pages), `hymn.py` (joins pages of a multi-page hymn), `abc_export.py` (writes `.abc` files), `cli.py` (command-line interface).
 
 Other folders in the repository:
 
@@ -150,11 +158,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 50 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 52 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 50 unit and regression tests
+python bench/test_suite.py    # Runs 52 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
