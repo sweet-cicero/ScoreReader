@@ -2959,10 +2959,25 @@ def test_vector_antiochian_fonts_and_ison_guards() -> None:
     built = build_staff(staff, heads, [], 'G', 0, 20.0)
     assert len(built) == 1 and len(built[0]) >= 1
 
-    # 5. byzantine._split_std_durs splits long held Ison durations (e.g. 11 beats) into valid tied standard chunks.
+    # 5. byzantine._split_std_durs splits long held Ison durations (e.g. 11 beats) into valid tied standard chunks,
+    #    and stripped-ToUnicode Type0 TrueType GID maps decode Maestro/Anastasia/EZPsaltica CIDs cleanly.
     from scorereader import byzantine as byz_mod
     assert byz_mod._split_std_durs(Fraction(11)) == [Fraction(4), Fraction(4), Fraction(3)]
     assert byz_mod._split_std_durs(Fraction(7, 2)) == [Fraction(3), Fraction(1, 2)]
+    assert vector.MAESTRO_GID[161] == 'head black' and vector.MAESTRO_GID[204] == 'head half'
+    assert vector.ANASTASIA_GID[169] == 'head black' and vector.ANASTASIA_GID[31] == 'staff'
+    assert byz_mod._ez_code('(cid:5)', byz_mod.EZ_GID_MAPS[('EZPsaltica', 212)]) == 0x31
+    assert byz_mod._ez_code('(cid:3)', byz_mod.EZ_GID_MAPS[('EZPsaltica', 212)]) == -1  # space skipped
+
+    # 6. All-rests tacet vector page emits whole-rest measures cleanly.
+    tacet_signs = [
+        {'kind': 'clef G', 'x': 55.0, 'y': 115.0, 'wide': 8.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'flat', 'x': 68.0, 'y': 110.0, 'wide': 4.0, 'size': 20.0, 'text': 'b'},
+        {'kind': 'rest 4', 'x': 150.0, 'y': 105.0, 'wide': 6.0, 'size': 20.0, 'text': 'r'},
+        {'kind': 'rest 4', 'x': 280.0, 'y': 105.0, 'wide': 6.0, 'size': 20.0, 'text': 'r'},
+    ]
+    tacet_res = vector._read(staves, tacet_signs, level, [], [], [], 'Tacet Test')
+    assert tacet_res['musicxml'].count('<rest') == 2 and tacet_res['key'] == -1
 
 
 def test_byzantine_neanes_ez_and_cli() -> None:

@@ -31,8 +31,11 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import logging
 import pdfplumber  # noqa: E402
 from scorereader import vector as V  # noqa: E402
+
+logging.getLogger('pdfminer').setLevel(logging.ERROR)
 
 WEST_FONT_RE = re.compile(
     r'leland|bravura|petaluma|gootville|leipzig|maestro|petrucci|engraver|sonata|opus|'
@@ -96,7 +99,7 @@ def _audit_one_pdf(rel_path: str) -> dict[str, Any]:
                 out['west_pages'] += 1
 
                 # Inspect unmapped chars on recognized & unrecognized Western music fonts
-                signs, plain = V._signs(page)
+                signs, plain, music_fonts = V._signs(page)
                 # Track chars in Western music fonts whose font wasn't recognized or codepoint wasn't mapped
                 for c in chars:
                     fn_raw = c.get('fontname', '')
@@ -118,9 +121,12 @@ def _audit_one_pdf(rel_path: str) -> dict[str, Any]:
                 # Run full vector.read_pdf_page logic directly on already-open page to avoid double open
                 try:
                     n_heads_s = sum(1 for s in signs if s['kind'] in V.HEADS)
-                    if n_heads_s == 0:
+                    has_tacet = (sum(1 for s in signs if s['kind'].startswith('rest ')) >= 2
+                                 and any(s['kind'].startswith('clef ') for s in signs))
+                    if n_heads_s == 0 and not has_tacet:
                         out['read_none'] += 1
-                        out['none_reasons'].append(f'p{p_idx}:no_heads(fonts={w_fonts[:3]},signs={len(signs)})')
+                        tag = 'raster_img' if len(page.images) >= 2 and len(signs) <= 6 else 'no_heads'
+                        out['none_reasons'].append(f'p{p_idx}:{tag}(fonts={w_fonts[:3]},signs={len(signs)},imgs={len(page.images)})')
                         continue
                     level, upright, shapes = V._strokes(page)
                     staves = V._staves(level, signs)
@@ -129,7 +135,8 @@ def _audit_one_pdf(rel_path: str) -> dict[str, Any]:
                         out['none_reasons'].append(f'p{p_idx}:no_staves(heads={n_heads_s},level={len(level)},fonts={w_fonts[:2]})')
                         continue
                     words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) if plain else []
-                    words = [w for w in words if not any(f in w['fontname'] for f in V.SONATA_FONTS + V.SMUFL_FONTS)]
+                    words = [w for w in words if w['fontname'] not in music_fonts
+                             and not (V._is_smufl(w['fontname']) or V._is_sonata(w['fontname']) or V._is_special_music(w['fontname']))]
                     res = V._read(staves, signs, level, V._uprights(upright), shapes, words, pdf_path.stem)
                     try:
                         ET.fromstring(res['musicxml'])

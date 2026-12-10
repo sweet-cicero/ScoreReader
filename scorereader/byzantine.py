@@ -358,6 +358,94 @@ EZ_ACCIDENTAL: dict[int, int] = {
 EZ_BARLINES = {0x4A}  # 'J' single barline in EZPsaltica
 NEANES_BARLINES = {0xE210, 0xE213, 0xE214, 0xE215, 0xE21A, 0xE21B}  # Note: 0xE219 is running-elaphron modifier on 0xE025!
 
+# Fixed TrueType GID -> EZ code maps for stripped-ToUnicode Type0 Identity-H EZ subsets,
+# keyed by (normalized font name, TrueType `loca` table byte length).
+EZ_GID_MAPS: dict[tuple[str, int], dict[int, int]] = {
+    ('EZPsaltica', 212): {
+        3: 0x20, 5: 0x31, 6: 0x60, 7: 0x7E, 8: 0xF8, 9: 0xD0, 10: 0xD7, 11: 0x33, 12: 0x32, 13: 0xCE,
+        14: 0x34, 15: 0x35, 17: 0x37, 18: 0x36, 19: 0x49, 20: 0x40, 21: 0x23, 22: 0x5F, 24: 0x61, 25: 0x7A,
+        26: 0x5A, 27: 0x7C, 28: 0x5C, 29: 0x6A, 30: 0x3D, 31: 0x22, 32: 0x5D, 33: 0x27, 34: 0x41, 36: 0x6B,
+        37: 0x4B, 38: 0x91, 40: 0x55, 47: 0x24, 48: 0x57, 49: 0x71, 51: 0x77, 52: 0x74, 53: 0x51, 54: 0x79,
+        55: 0x65, 56: 0x72, 57: 0x7D, 58: 0x29, 59: 0x73, 60: 0x78, 61: 0x58, 62: 0x44, 63: 0x64, 68: 0x3A,
+        69: 0x3B, 70: 0x4F, 71: 0x6F, 72: 0x50, 73: 0x70, 74: 0x67, 75: 0x47, 76: 0x30, 77: 0x76, 78: 0x4E,
+        79: 0x6E, 80: 0x4D, 81: 0x2C, 82: 0x2E, 83: 0x42, 84: 0x3E, 85: 0x2F, 86: 0x63, 87: 0x43, 88: 0x62,
+        89: 0x3C, 90: 0x3F, 91: 0x5B, 92: 0x7B, 93: 0x53, 96: 0x56, 97: 0x6D, 98: 0x75, 100: 0x48, 101: 0x68,
+        102: 0x4A, 103: 0x21, 104: 0x59,
+    },
+    ('EZSpecialII', 170): {
+        3: 0x20, 5: 0x72, 7: 0x77, 8: 0x65, 10: 0x62, 15: 0x63, 16: 0x76, 17: 0x6E, 18: 0x6D, 19: 0x2C,
+        20: 0x2E, 21: 0x2F, 24: 0x34, 25: 0x24, 26: 0x33, 27: 0x23, 30: 0x57, 31: 0x79, 35: 0x68, 38: 0x4E,
+        39: 0x3F, 40: 0x42, 41: 0x56, 42: 0x47, 43: 0x67, 46: 0x49, 47: 0x3C, 48: 0x3E, 51: 0x71, 52: 0x43,
+        53: 0x30, 54: 0x29, 57: 0x39, 61: 0x48, 62: 0x54, 65: 0x5C, 66: 0x7C, 71: 0x4D, 73: 0x70, 80: 0x7E,
+        81: 0x21, 82: 0x31, 83: 0x60,
+    },
+    ('EZFthora', 194): {
+        3: 0x20, 4: 0x5F, 5: 0x2D, 6: 0x3D, 7: 0x2B, 10: 0x44, 11: 0x64, 14: 0x6B, 15: 0x4B, 16: 0x3C,
+        18: 0x46, 19: 0x66, 20: 0x56, 22: 0x47, 23: 0x67, 28: 0x2E, 30: 0x48, 31: 0x68, 34: 0x6D, 35: 0x4D,
+        36: 0x6A, 37: 0x4A, 38: 0x7B, 40: 0x5D, 41: 0x7D, 44: 0x32, 45: 0x40, 46: 0x77, 47: 0x57, 48: 0x21,
+        49: 0x51, 50: 0x31, 51: 0x71, 52: 0x29, 53: 0x30, 54: 0x50, 55: 0x70, 56: 0x28, 57: 0x39, 60: 0x2A,
+        61: 0x38, 63: 0x49, 64: 0x26, 71: 0x61, 73: 0x78, 75: 0x5A, 80: 0x35, 86: 0x73, 88: 0x36, 89: 0x79,
+        90: 0x59, 91: 0x5E, 94: 0x2F,
+    },
+    ('EZOxeia', 212): {
+        3: 0x20, 78: 0x4E, 80: 0x4D, 83: 0x42, 87: 0x43, 89: 0x3C, 96: 0x56,
+    },
+}
+
+
+def _ez_gid_tables(page) -> dict[str, dict[int, int]]:
+    """Returns {raw_fontname: {cid: ez_code}} for stripped-ToUnicode Type0 EZ fonts whose TrueType `loca` matches."""
+    import struct
+    out: dict[str, dict[int, int]] = {}
+    res = getattr(getattr(page, 'page_obj', None), 'resources', None)
+    if not res:
+        return out
+    fonts = res.get('Font')
+    if hasattr(fonts, 'resolve'):
+        fonts = fonts.resolve()
+    if not isinstance(fonts, dict):
+        return out
+    for val in fonts.values():
+        fobj = val.resolve() if hasattr(val, 'resolve') else val
+        if not isinstance(fobj, dict) or 'ToUnicode' in fobj:
+            continue
+        bf = fobj.get('BaseFont')
+        if bf is None:
+            continue
+        fname = bf.name if hasattr(bf, 'name') else str(bf).lstrip('/')
+        nfont = _norm_font(fname)
+        desc = fobj.get('DescendantFonts')
+        if hasattr(desc, 'resolve'):
+            desc = desc.resolve()
+        if not isinstance(desc, (list, tuple)) or not desc:
+            continue
+        d0 = desc[0].resolve() if hasattr(desc[0], 'resolve') else desc[0]
+        if not isinstance(d0, dict):
+            continue
+        fd = d0.get('FontDescriptor')
+        if hasattr(fd, 'resolve'):
+            fd = fd.resolve()
+        if not isinstance(fd, dict) or 'FontFile2' not in fd:
+            continue
+        ff = fd['FontFile2']
+        if hasattr(ff, 'resolve'):
+            ff = ff.resolve()
+        try:
+            raw = ff.get_data()
+        except Exception:
+            continue
+        if len(raw) < 12:
+            continue
+        _, nt = struct.unpack('>IH', raw[:6])
+        loca_len = next(
+            (struct.unpack('>I', raw[12 + i * 16 + 12:12 + i * 16 + 16])[0]
+             for i in range(nt) if 12 + (i + 1) * 16 <= len(raw) and raw[12 + i * 16:12 + i * 16 + 4] == b'loca'),
+            None,
+        )
+        if loca_len is not None and (nfont, loca_len) in EZ_GID_MAPS:
+            out[fname] = EZ_GID_MAPS[(nfont, loca_len)]
+    return out
+
 
 # ---------------------------------------------------------------------------
 # Font classification helpers
@@ -398,7 +486,13 @@ def _is_byz_font(fontname: str, family: str) -> bool:
     return False
 
 
-def _ez_code(ch: str) -> int:
+def _ez_code(ch: str, gid_map: dict[int, int] | None = None) -> int:
+    if gid_map and ch.startswith('(cid:') and ch.endswith(')'):
+        try:
+            code = gid_map.get(int(ch[5:-1]), -1)
+            return -1 if code == 0x20 else code
+        except ValueError:
+            return -1
     if len(ch) != 1:
         return -1
     o = ord(ch)
@@ -1092,13 +1186,15 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         if family is None:
             return None
 
+        gid_tables = _ez_gid_tables(page) if family == 'EZ' else {}
         byz_items: list[dict] = []
         for c in page.chars:
             ch = c.get('text') or ''
             if not ch or ch in (' ', '\uF020'):
                 continue
-            if _is_byz_font(c.get('fontname', ''), family):
-                code = ord(ch) if (family == 'Neanes' and len(ch) == 1) else _ez_code(ch)
+            raw_fn = c.get('fontname', '')
+            if _is_byz_font(raw_fn, family):
+                code = ord(ch) if (family == 'Neanes' and len(ch) == 1) else _ez_code(ch, gid_tables.get(raw_fn))
                 if code < 0:
                     continue
                 byz_items.append({

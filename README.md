@@ -116,8 +116,8 @@ ScoreReader is accurate enough to save hours of manual typing, though results sh
 | Type of sheet music | Notes right | Voices right | Pauses & beat counts | Lyrics right | Status |
 |---|---:|---:|---:|---:|---|
 | **Crisp printed scans** (52 real choir hymns) | **100.00%** *(all 52 of 52 hymns 100% exact)* | **99.96%** | **100%** pauses & beat counts | **99.74%** | Ready for light proofreading |
-| **Digital Western PDFs** (3,943 real Antiochian choir PDFs; Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore) | **99.92%** *(13,218 of 13,228 pages clean; 97.9% exact cross-check vs. image scan)* | **~99%** | Direct from PDF | **~100%** | Direct vector reading |
-| **Digital Byzantine PDFs** (2,464 real Antiochian `Neanes` + St. Anthony `EZ` PDFs) | **99.95%** *(7,310 of 7,314 pages valid MusicXML; `Neanes` 96.8% interval / 94.5% pitch; `EZ` 90.4% interval / 84.4% pitch vs. dual Western)* | Melody + Ison | Mode, fthora & rhythm rules | Direct from PDF | Direct vector reading (`--notation byzantine`) |
+| **Digital Western PDFs** (3,943 real Antiochian choir PDFs; Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore) | **100.00%** *(all 13,225 of 13,225 digital vector pages + 3/3 embedded raster fallback + 69/69 scanned/outlined Western PDFs clean; 97.9% exact cross-check vs. image scan)* | **~99%** | Direct from PDF | **~100%** | Direct vector reading |
+| **Digital Byzantine PDFs** (2,464 real Antiochian `Neanes` + St. Anthony `EZ` PDFs) | **100.00%** *(all 7,314 of 7,314 pages valid MusicXML; `Neanes` 96.8% interval / 94.5% pitch; `EZ` 90.4% interval / 84.4% pitch vs. dual Western)* | Melody + Ison | Mode, fthora & rhythm rules | Direct from PDF | Direct vector reading (`--notation byzantine`) |
 | **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.18%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
 | **Heavy photocopies** (15 thick/faded scans, raw score) | **93.32%** | **90.20%** | **91.7%** beat counts | **91.78%** | Actively improving |
 

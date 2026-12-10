@@ -68,6 +68,20 @@ SPECIAL_MUSIC_FONTS = ('OpusSpecial',)
 ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
 
+# Fixed TrueType GID -> sign maps for Type0 Identity-H fonts whose /ToUnicode CMap was stripped (verified by
+# full-font TrueType `loca` table length: 828 bytes for Maestro.ttf, 864 bytes for Anastasia.ttf).
+MAESTRO_GID = {
+    6: 'sharp', 9: 'clef G', 17: 'dot', 34: 'clef F', 44: 'flag down 1', 52: 'flag down 2',
+    57: 'head breve', 68: 'flat', 75: 'flag up 1', 79: 'natural', 88: 'head whole',
+    160: 'rest 1', 161: 'head black', 182: 'rest 1/2', 192: 'rest 2', 204: 'head half',
+}
+ANASTASIA_GID = {
+    5: 'sharp', 8: 'clef G', 16: 'dot', 31: 'staff', 33: 'clef F', 44: 'flag down 1',
+    57: 'head breve', 65: 'ledger', 68: 'flat', 76: 'flag up 1', 78: 'bar', 80: 'natural',
+    89: 'head whole', 145: 'rest 4', 161: 'stem up', 162: 'stem down', 168: 'rest 1',
+    169: 'head black', 187: 'rest 1/2', 197: 'rest 2', 205: 'head black', 209: 'head half',
+}
+
 LONG = 60.0           # points: a drawn staff line is at least this long (a ledger line is short)
 GAPS = (2.5, 12.0)    # points: the lines of a staff stand this far apart
 EVEN = 0.12           # the four gaps of a staff differ by at most this share of a gap
@@ -132,8 +146,42 @@ def _is_special_music(name: str) -> bool:
     return any(font in base for font in SPECIAL_MUSIC_FONTS)
 
 
+def _ttf_loca_len(fobj: dict) -> int | None:
+    """Returns the TrueType `loca` table byte length of an embedded Type0 FontFile2 stream, or None."""
+    import struct
+    desc = fobj.get('DescendantFonts')
+    if hasattr(desc, 'resolve'):
+        desc = desc.resolve()
+    if not isinstance(desc, (list, tuple)) or not desc:
+        return None
+    d0 = desc[0].resolve() if hasattr(desc[0], 'resolve') else desc[0]
+    if not isinstance(d0, dict):
+        return None
+    fd = d0.get('FontDescriptor')
+    if hasattr(fd, 'resolve'):
+        fd = fd.resolve()
+    if not isinstance(fd, dict) or 'FontFile2' not in fd:
+        return None
+    ff = fd['FontFile2']
+    if hasattr(ff, 'resolve'):
+        ff = ff.resolve()
+    try:
+        raw = ff.get_data()
+    except Exception:
+        return None
+    if len(raw) < 12:
+        return None
+    _, ntables = struct.unpack('>IH', raw[:6])
+    for i in range(ntables):
+        off = 12 + i * 16
+        if off + 16 <= len(raw) and raw[off:off + 4] == b'loca':
+            return struct.unpack('>I', raw[off + 12:off + 16])[0]
+    return None
+
+
 def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
-    """Extracts {fontname: ({raw_code: kind}, base_codec)} from PDF /Encoding /Differences arrays."""
+    """Extracts {fontname: ({raw_code: kind}, base_codec)} from PDF /Encoding /Differences arrays and
+    fixed TrueType GID maps for stripped-ToUnicode Type0 Maestro/Anastasia subsets."""
     out: dict[str, tuple[dict[int, str], str | None]] = {}
     res = getattr(getattr(page, 'page_obj', None), 'resources', None)
     if not res:
@@ -151,6 +199,18 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
         if bf is None:
             continue
         fname = bf.name if hasattr(bf, 'name') else str(bf).lstrip('/')
+        sub = fobj.get('Subtype')
+        sub_name = sub.name if hasattr(sub, 'name') else str(sub or '').lstrip('/')
+        if sub_name == 'Type0' and 'ToUnicode' not in fobj:
+            base = fname.split('+')[-1]
+            if not _is_smufl(fname) and not any(bad in base for bad in SONATA_EXCLUDE):
+                loca_len = _ttf_loca_len(fobj)
+                if 'Maestro' in base and loca_len == 828:
+                    out[fname] = (dict(MAESTRO_GID), None)
+                    continue
+                if 'Anastasia' in base and loca_len == 864:
+                    out[fname] = (dict(ANASTASIA_GID), None)
+                    continue
         enc = fobj.get('Encoding')
         if hasattr(enc, 'resolve'):
             enc = enc.resolve()
@@ -480,7 +540,10 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
             return None
         page = pdf.pages[number - 1]
         signs, plain, music_fonts = _signs(page)
-        if not any(sign['kind'] in HEADS for sign in signs):
+        has_heads = any(sign['kind'] in HEADS for sign in signs)
+        has_tacet = (sum(1 for sign in signs if sign['kind'].startswith('rest ')) >= 2
+                     and any(sign['kind'].startswith('clef ') for sign in signs))
+        if not (has_heads or has_tacet):
             return None
         level, upright, shapes = _strokes(page)
         words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) \
@@ -720,6 +783,14 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
                 later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
                 marks[later[0] if later else len(plan) - 1].append(mark)
         melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
+        if not melody and rests.get(index):
+            for _ in rests[index]:
+                parts[staff['number']].append({
+                    'notes': [],
+                    'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}],
+                    'clef': clef,
+                    'key': keys[index],
+                })
         ison = held(melody, marks, lambda event: build_staff(staff, [], [], clef, keys[index], gap, [[[dict(event, voice=1)]]])[0][0],
                      gap, holding) if width == 1 else []
         for part, built in ((staff['number'], melody), (width, ison)):
