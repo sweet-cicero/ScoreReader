@@ -197,7 +197,8 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                     if dr >= 2.2 * dl:
                         later = [near_l['onset']]
             if not later and ISON_LAST and notes is melody[-1] and event.get('head'):
-                later = [note['onset'] for note in notes if note.get('head') and note['head']['x1'] >= event['head']['x0']]
+                ex0 = event['head'].get('x0', event['x'])
+                later = [note['onset'] for note in notes if note.get('head') and note['head'].get('x1', note['x']) >= ex0]
             cuts.append((min(later) if later else length, event))
         bar, at = [], Fraction(0)
         for onset, event in cuts + [(length, None)]:

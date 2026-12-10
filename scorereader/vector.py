@@ -29,14 +29,43 @@ SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
 # Some PDF writers name these signs after other characters (the code of the sign is lost): what each one shows.
 ODD = {'α': 0x62, 'µ': 0x6E, 'ϖ': 0x77, '−': 0x2E, '∀': 0x23, 'Ι': 0x4A, 'ι': 0x6A}
 ODD_CLEFS = {'%': 'clef G', '>': 'clef F'}     # these two only where a clef stands: at the start of a staff
-# The signs of a SMuFL font (Leland, Bravura), by their code point.
+# The signs of a SMuFL font (Leland, Bravura, FinaleMaestro), by their code point.
 SMUFL = {0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
          0xE0A4: 'head black', 0xE0A3: 'head half', 0xE0A2: 'head whole', 0xE0A0: 'head breve',
+         0xF4BE: 'head black', 0xF4BD: 'head half', 0xF4BC: 'head whole', 0xF4BA: 'head breve', 0xF4BB: 'head breve',
          0xE262: 'sharp', 0xE260: 'flat', 0xE261: 'natural', 0xE1E7: 'dot',
          0xE240: 'flag up 1', 0xE241: 'flag down 1', 0xE242: 'flag up 2', 0xE243: 'flag down 2',
          0xE4E5: 'rest 1', 0xE4E4: 'rest 2', 0xE4E3: 'rest 4', 0xE4E6: 'rest 1/2', 0xE4E7: 'rest 1/4'}
-SONATA_FONTS = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata')
-SMUFL_FONTS = ('Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore')
+# Glyph names stored in PDF /Encoding /Differences tables (LilyPond Emmentaler and subsetted Type 1 Sonata/Maestro).
+GLYPH_NAMES = {
+    'noteheads.s2': 'head black', 'noteheads.s1': 'head half', 'noteheads.s0': 'head whole',
+    'noteheads.sM1': 'head breve', 'noteheads.sM2': 'head breve',
+    'clefs.G': 'clef G', 'clefs.G_change': 'clef G', 'clefs.F': 'clef F', 'clefs.F_change': 'clef F',
+    'clefs.C': 'clef C', 'clefs.C_change': 'clef C',
+    'accidentals.sharp': 'sharp', 'accidentals.2': 'sharp',
+    'accidentals.flat': 'flat', 'accidentals.M2': 'flat',
+    'accidentals.natural': 'natural', 'accidentals.0': 'natural',
+    'flags.u3': 'flag up 1', 'flags.d3': 'flag down 1', 'flags.u4': 'flag up 2', 'flags.d4': 'flag down 2',
+    'flags.u5': 'flag up 2', 'flags.d5': 'flag down 2',
+    'dots.dot': 'dot',
+    'rests.0': 'rest 4', 'rests.0o': 'rest 4', 'rests.1': 'rest 2', 'rests.1o': 'rest 2',
+    'rests.2': 'rest 1', 'rests.3': 'rest 1/2', 'rests.4': 'rest 1/4',
+    'quarternotehead': 'head black', 'halfnotehead': 'head half', 'wholenotehead': 'head whole',
+    'doublewhole': 'head breve', 'brevenotehead': 'head breve',
+    'trebleclef': 'clef G', 'gclef': 'clef G', 'trebleclef8vb': 'clef G8',
+    'bassclef': 'clef F', 'fclef': 'clef F', 'cclef': 'clef C', 'altoclef': 'clef C',
+    'sharp': 'sharp', 'flat': 'flat', 'natural': 'natural', 'dot': 'dot',
+    'eighthflagup': 'flag up 1', 'eighthflagdown': 'flag down 1',
+    'sixteenthflagup': 'flag up 2', 'sixteenthflagdown': 'flag down 2',
+    'quarterrest': 'rest 1', 'halfrest': 'rest 2', 'wholerest': 'rest 4',
+    'eighthrest': 'rest 1/2', 'sixteenthrest': 'rest 1/4',
+    'staff': 'staff', 'barline': 'bar',
+}
+SONATA_FONTS = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet', 'OpusStd', 'Opus', 'Tamburo')
+SONATA_EXCLUDE = ('MaestroTimes', 'OpusText', 'OpusChords', 'OpusSpecial', 'EngraverText')
+SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore')
+SPECIAL_MUSIC_FONTS = ('OpusSpecial',)
+ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
 
 LONG = 60.0           # points: a drawn staff line is at least this long (a ledger line is short)
@@ -86,23 +115,139 @@ def _codec(texts: Counter) -> str:
     return best
 
 
-def _signs(page) -> tuple[list[dict], list[dict]]:
-    """(the signs of the music fonts, the other characters). Each sign: 'kind', 'x' (its origin), 'y' (its baseline,
-    from the top of the page), 'wide' (its advance), 'size'."""
+def _is_smufl(name: str) -> bool:
+    base = name.split('+')[-1]
+    return any(font in base for font in SMUFL_FONTS)
+
+
+def _is_sonata(name: str) -> bool:
+    base = name.split('+')[-1]
+    if _is_smufl(name) or any(bad in base for bad in SONATA_EXCLUDE):
+        return False
+    return any(font in base for font in SONATA_FONTS)
+
+
+def _is_special_music(name: str) -> bool:
+    base = name.split('+')[-1]
+    return any(font in base for font in SPECIAL_MUSIC_FONTS)
+
+
+def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
+    """Extracts {fontname: ({raw_code: kind}, base_codec)} from PDF /Encoding /Differences arrays."""
+    out: dict[str, tuple[dict[int, str], str | None]] = {}
+    res = getattr(getattr(page, 'page_obj', None), 'resources', None)
+    if not res:
+        return out
+    fonts = res.get('Font')
+    if hasattr(fonts, 'resolve'):
+        fonts = fonts.resolve()
+    if not isinstance(fonts, dict):
+        return out
+    for val in fonts.values():
+        fobj = val.resolve() if hasattr(val, 'resolve') else val
+        if not isinstance(fobj, dict):
+            continue
+        bf = fobj.get('BaseFont')
+        if bf is None:
+            continue
+        fname = bf.name if hasattr(bf, 'name') else str(bf).lstrip('/')
+        enc = fobj.get('Encoding')
+        if hasattr(enc, 'resolve'):
+            enc = enc.resolve()
+        if not isinstance(enc, dict) or 'Differences' not in enc:
+            continue
+        diffs = enc.get('Differences')
+        if hasattr(diffs, 'resolve'):
+            diffs = diffs.resolve()
+        if not isinstance(diffs, (list, tuple)):
+            continue
+        base_enc = enc.get('BaseEncoding')
+        base_str = base_enc.name if hasattr(base_enc, 'name') else str(base_enc or '')
+        codec = 'cp1252' if 'WinAnsi' in base_str else ('mac_roman' if 'MacRoman' in base_str else None)
+        code, cmap = 0, {}
+        for item in diffs:
+            if isinstance(item, int):
+                code = item
+            else:
+                gname = item.name if hasattr(item, 'name') else str(item).lstrip('/')
+                if gname in GLYPH_NAMES:
+                    cmap[code] = GLYPH_NAMES[gname]
+                code += 1
+        if cmap:
+            prev, prev_codec = out.get(fname, ({}, codec))
+            prev.update(cmap)
+            out[fname] = (prev, prev_codec or codec)
+    return out
+
+
+def _raw_code(text: str, codec: str | None) -> int | None:
+    if text.startswith('(cid:') and text.endswith(')'):
+        try:
+            return int(text[5:-1])
+        except ValueError:
+            return None
+    if len(text) == 1:
+        if codec:
+            try:
+                return text.encode(codec)[0]
+            except (UnicodeEncodeError, IndexError):
+                pass
+        code = ord(text)
+        return code if code < 256 else None
+    return None
+
+
+def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
+    """(the signs of the music fonts, the other characters, detected music font names). Each sign: 'kind', 'x'
+    (its origin), 'y' (its baseline, from the top of the page), 'wide' (its advance), 'size'."""
     music, plain = [], []
+    glyph_maps = _font_glyph_maps(page)
     fonts: dict[str, Counter] = {}
+    other_chars: dict[str, Counter] = {}
     for char in page.chars:
         name = char['fontname']
-        if any(font in name for font in SONATA_FONTS):
+        if name in glyph_maps or _is_smufl(name) or _is_special_music(name):
+            continue
+        if _is_sonata(name):
             fonts.setdefault(name, Counter())[char['text']] += 1
+        else:
+            other_chars.setdefault(name, Counter())[char['text']] += 1
+    # Detect anonymized music fonts (e.g. Microsoft Print to PDF 'CIDFont+F1') by their unambiguous SMuFL or
+    # Private-Use-Area Sonata code points.
+    auto_smufl: set[str] = set()
+    auto_pua_sonata: set[str] = set()
+    for name, cnt in other_chars.items():
+        smufl_heads = sum(v for ch, v in cnt.items() if len(ch) == 1 and SMUFL.get(ord(ch)) in HEADS)
+        if smufl_heads >= 2:
+            auto_smufl.add(name)
+            continue
+        pua_heads = sum(v for ch, v in cnt.items()
+                        if len(ch) == 1 and 0xF000 <= ord(ch) <= 0xF0FF and SONATA.get(ord(ch) - 0xF000) in HEADS)
+        pua_other = sum(v for ch, v in cnt.items()
+                        if len(ch) == 1 and 0xF000 <= ord(ch) <= 0xF0FF
+                        and (SONATA.get(ord(ch) - 0xF000) or '').startswith(('clef', 'flag', 'sharp', 'flat', 'natural', 'rest')))
+        if pua_heads >= 2 and pua_other >= 1:
+            auto_pua_sonata.add(name)
     codecs = {name: _codec(texts) for name, texts in fonts.items()}
+    music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
         sign = {'x': float(char['x0']), 'y': float(y), 'wide': float(char['x1'] - char['x0']), 'size': float(char['size']),
                 'text': text}
-        if any(font in name for font in SMUFL_FONTS):
+        if name in glyph_maps:
+            cmap, gcodec = glyph_maps[name]
+            rc = _raw_code(text, gcodec)
+            kind = cmap.get(rc) if rc is not None else None
+        elif _is_smufl(name) or name in auto_smufl:
+            music_fonts.add(name)
             kind = SMUFL.get(ord(text[0])) if len(text) == 1 else None
+        elif _is_special_music(name):
+            music_fonts.add(name)
+            # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
+            kind = 'dot' if text == '\u2122' else None
+        elif name in auto_pua_sonata:
+            kind = SONATA.get(ord(text) - 0xF000) if len(text) == 1 and 0xF000 <= ord(text) <= 0xF0FF else None
         elif name in codecs:
             kind = None
             if len(text) == 1:
@@ -116,13 +261,26 @@ def _signs(page) -> tuple[list[dict], list[dict]]:
                     except UnicodeEncodeError:
                         code = None
                 kind = ODD_CLEFS.get(text) and 'maybe ' + ODD_CLEFS[text] or SONATA.get(code)
+                if kind is None and 'Tamburo' in name and code == 0x33:
+                    kind = 'head half'
         else:
             if text.strip():
                 plain.append(char)
             continue
         if kind:
             music.append(dict(sign, kind=kind))
-    return music, plain
+    # Some PDF writers (e.g. LilyPond / Emmentaler) emit identical glyphs twice at the exact same position
+    # (for instance doubling clefs and key-signature sharps); keep one copy per (kind, x, y).
+    if music:
+        music.sort(key=lambda s: (s['kind'], round(s['x'], 1), round(s['y'], 1)))
+        deduped = [music[0]]
+        for s in music[1:]:
+            prev = deduped[-1]
+            if s['kind'] == prev['kind'] and abs(s['x'] - prev['x']) <= 0.2 and abs(s['y'] - prev['y']) <= 0.2:
+                continue
+            deduped.append(s)
+        music = deduped
+    return music, plain, music_fonts
 
 
 def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
@@ -226,8 +384,10 @@ def _staves(level: list[dict], signs: list[dict]) -> list[dict]:
     for first in rows:
         if id(first) in used:
             continue
-        like = [row for row in rows if id(row) not in used and abs(row['x0'] - first['x0']) <= 1.5
-                and abs(row['x1'] - first['x1']) <= 1.5 and 0 <= row['y'] - first['y'] <= 4.2 * GAPS[1]]
+        span = first['x1'] - first['x0']
+        edge_tol = max(1.5, min(12.0, 0.05 * span))
+        like = [row for row in rows if id(row) not in used and abs(row['x0'] - first['x0']) <= edge_tol
+                and abs(row['x1'] - first['x1']) <= edge_tol and 0 <= row['y'] - first['y'] <= 4.2 * GAPS[1]]
         five = None
         for second in like[1:]:
             gap = second['y'] - first['y']
@@ -245,7 +405,7 @@ def _staves(level: list[dict], signs: list[dict]) -> list[dict]:
         if five:
             used.update(id(row) for row in five)
             staves.append({'lines': [row['y'] for row in five], 'gap': (five[4]['y'] - five[0]['y']) / 4,
-                           'x0': min(row['x0'] for row in five), 'x1': max(row['x1'] for row in five)})
+                           'x0': sorted(row['x0'] for row in five)[2], 'x1': sorted(row['x1'] for row in five)[2]})
     # Encore: the staff is a run of '=' signs. The baseline is the bottom line, and the sign is four gaps high.
     runs: dict[tuple, list[dict]] = {}
     for sign in signs:
@@ -311,19 +471,22 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     """Reads page `number` (from 1) of a PDF that notation software wrote. None when the page is not such a page:
     it has no signs of a music font, or no staff. The result is as reader.read_page() gives it; each note has its
     'lyric' where a syllable stands under it."""
+    import logging
     import pdfplumber
 
+    logging.getLogger('pdfminer').setLevel(logging.ERROR)
     with _whole_spacing(), pdfplumber.open(str(path)) as pdf:
         if not 1 <= number <= len(pdf.pages):
             return None
         page = pdf.pages[number - 1]
-        signs, plain = _signs(page)
+        signs, plain, music_fonts = _signs(page)
         if not any(sign['kind'] in HEADS for sign in signs):
             return None
         level, upright, shapes = _strokes(page)
         words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) \
             if plain else []
-        words = [word for word in words if not any(font in word['fontname'] for font in SONATA_FONTS + SMUFL_FONTS)]
+        words = [word for word in words if word['fontname'] not in music_fonts
+                 and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname']) or _is_special_music(word['fontname']))]
     staves = _staves(level, signs)
     if not staves:
         return None
@@ -389,7 +552,9 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
     heads = [head for number, head in enumerate(heads)
              if not (number and heads[number - 1]['staff'] == head['staff'] and heads[number - 1]['place'] == head['place']
                      and heads[number - 1]['hollow'] == head['hollow'] and head['cx'] - heads[number - 1]['cx'] <= TWICE * head['gap'])]
-    # Stems of Encore: the pieces that stand at a head's origin.
+    # Stems of Encore: the pieces that stand at a head's origin. In a chord Encore starts the pile of stem pieces
+    # one step inward (at the inner chord head), so a same-hollowness chord neighbor 1 gap below an up-stem (or
+    # above a down-stem) with no opposite stem of its own shares that stem.
     pieces = [sign for sign in signs if sign['kind'] in ('stem up', 'stem down')]
     for head in heads:
         gap = head['gap']
@@ -397,12 +562,25 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
             own = [piece for piece in pieces if piece['kind'] == 'stem ' + direction and abs(piece['x'] - head['x0']) <= 0.2 * gap
                    and -0.3 * gap <= (head['cy'] - piece['y'] if direction == 'up' else piece['y'] - head['cy']) <= 5 * gap]
             if own and any(abs(piece['y'] - head['cy']) <= 0.3 * gap for piece in own):
+                opp = 'stem down' if direction == 'up' else 'stem up'
                 if direction == 'up':
                     end = min(piece['y'] for piece in own) - gap
-                    stems.append({'x': head['x1'], 'top': end, 'bottom': head['cy']})
+                    low = head['cy']
+                    for other in heads:
+                        if other['staff'] == head['staff'] and not other['whole'] and other['hollow'] == head['hollow'] \
+                                and abs(other['x0'] - head['x0']) <= 0.2 * gap and 0 < other['cy'] - head['cy'] <= 1.15 * gap \
+                                and not any(p['kind'] == opp and abs(p['x'] - other['x0']) <= 0.2 * gap and abs(p['y'] - other['cy']) <= 0.3 * gap for p in pieces):
+                            low = max(low, other['cy'])
+                    stems.append({'x': head['x1'], 'top': end, 'bottom': low})
                 else:
                     end = max(piece['y'] for piece in own) + gap
-                    stems.append({'x': head['x0'], 'top': head['cy'], 'bottom': end})
+                    high = head['cy']
+                    for other in heads:
+                        if other['staff'] == head['staff'] and not other['whole'] and other['hollow'] == head['hollow'] \
+                                and abs(other['x0'] - head['x0']) <= 0.2 * gap and 0 < head['cy'] - other['cy'] <= 1.15 * gap \
+                                and not any(p['kind'] == opp and abs(p['x'] - other['x0']) <= 0.2 * gap and abs(p['y'] - other['cy']) <= 0.3 * gap for p in pieces):
+                            high = min(high, other['cy'])
+                    stems.append({'x': head['x0'], 'top': high, 'bottom': end})
     # A stem and its heads: the stem stands at an edge of the head and passes it or ends at it.
     for stem in stems:
         own = []
@@ -411,8 +589,11 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
             if head['whole'] or stem['bottom'] - stem['top'] < STEM_LEAST * gap:
                 continue
             # A stem that passes a head holds it on either side. A stem that ends at a head stands at the head's
-            # right edge and goes up, or at its left edge and goes down.
-            left, right = abs(stem['x'] - head['x0']), abs(stem['x'] - head['x1'])
+            # right edge and goes up, or at its left edge and goes down. Some fonts (e.g. Sibelius Opus) pad the
+            # glyph advance width with trailing right sidebearing, so the up-stem sits inside [x0 + 1.2*gap, x1].
+            left = abs(stem['x'] - head['x0'])
+            right_lo = min(head['x1'], head['x0'] + 1.2 * gap)
+            right = 0.0 if right_lo <= stem['x'] <= head['x1'] else min(abs(stem['x'] - right_lo), abs(stem['x'] - head['x1']))
             if head['cy'] > stem['bottom']:
                 side = right
             elif head['cy'] < stem['top']:

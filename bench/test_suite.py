@@ -2878,6 +2878,213 @@ def test_h6_notenet_handdet_and_handwritten_omr() -> None:
     assert t_out['parts']['soprano'][1]['len'] == '1' and t_out['rests']['soprano'][0]['at'] == '3'
 
 
+def test_vector_antiochian_fonts_and_ison_guards() -> None:
+    """Covers Antiochian Western vector font upgrades, deduplication, CIDFont auto-detection, Ison guard, and ABC split."""
+    from scorereader import vector
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import parse_abc
+
+    # 1. SMuFL priority over Sonata (FinaleMaestro) and expanded Sonata/Special font classification.
+    assert vector._is_smufl('ABCDEF+FinaleMaestro')
+    assert vector._is_smufl('FinaleBroadway')
+    assert vector._is_sonata('ABCDEF+OpusStd')
+    assert vector._is_sonata('EngraverFontSet')
+    assert vector._is_sonata('Tamburo')
+    assert not vector._is_sonata('ABCDEF+OpusSpecialStd')
+    assert not vector._is_sonata('MaestroTimes')
+    assert vector._is_special_music('ABCDEF+OpusSpecialStd')
+    # Bravura Dorico optical-size noteheads & /Encoding /Differences glyph-name map.
+    assert (vector.SMUFL[0xF4BC], vector.SMUFL[0xF4BD], vector.SMUFL[0xF4BE]) == ('head whole', 'head half', 'head black')
+    assert vector.GLYPH_NAMES['noteheads.s2'] == 'head black'
+    assert vector.GLYPH_NAMES['accidentals.sharp'] == 'sharp'
+    assert vector.GLYPH_NAMES['clefs.G'] == 'clef G'
+
+    # 2. Fake pdfplumber page exercising: (a) duplicate overlapping sign dedup (Emmentaler double-drawn sharps),
+    #    (b) anonymized CIDFont+F1 SMuFL auto-detection, (c) anonymized CIDFont+F2 PUA-Sonata auto-detection.
+    class _FakePage:
+        def __init__(self, chars: list[dict]):
+            self.chars = chars
+            self.page_obj = type('Obj', (), {'resources': {}})()
+
+    def _mk_ch(fontname: str, text: str, x0: float, y: float, size: float = 20.0) -> dict:
+        return {'fontname': fontname, 'text': text, 'x0': x0, 'x1': x0 + 6.0,
+                'top': y - 5.0, 'bottom': y, 'y0': y, 'matrix': (1.0, 0.0, 0.0, 1.0, x0, y), 'size': size}
+
+    fake_chars = [
+        # Duplicate sharp within 0.2 pt -> must deduplicate to 1 sharp.
+        _mk_ch('ABCDEF+FinaleMaestro', '\uE262', 100.0, 200.0),
+        _mk_ch('ABCDEF+FinaleMaestro', '\uE262', 100.05, 200.03),
+        # Anonymized SMuFL font (Microsoft Print to PDF CIDFont+F1)
+        _mk_ch('CIDFont+F1', '\uE050', 80.0, 200.0),
+        _mk_ch('CIDFont+F1', '\uE0A4', 140.0, 200.0),
+        _mk_ch('CIDFont+F1', '\uE0A3', 180.0, 200.0),
+        # Anonymized PUA-Sonata font (CIDFont+F2)
+        _mk_ch('CIDFont+F2', '\uF026', 80.0, 300.0),
+        _mk_ch('CIDFont+F2', '\uF0CF', 140.0, 300.0),
+        _mk_ch('CIDFont+F2', '\uF0FA', 180.0, 300.0),
+        # Sibelius OpusSpecial augmentation dot ('™')
+        _mk_ch('OpusSpecialStd', '\u2122', 150.0, 200.0),
+        # Plain text char
+        _mk_ch('TimesNewRoman', 'A', 140.0, 235.0, size=11.0),
+    ]
+    signs, plain, music_fonts = vector._signs(_FakePage(fake_chars))
+    assert sum(1 for s in signs if s['kind'] == 'sharp') == 1, f'duplicate sharp not deduplicated: {signs}'
+    assert sum(1 for s in signs if s['kind'] == 'clef G') == 2, f'CIDFont auto-detection missed G clefs: {signs}'
+    assert sum(1 for s in signs if s['kind'] == 'head black') == 2
+    assert sum(1 for s in signs if s['kind'] == 'head half') == 2
+    assert sum(1 for s in signs if s['kind'] == 'dot') == 1
+    assert len(plain) == 1 and 'CIDFont+F1' in music_fonts and 'CIDFont+F2' in music_fonts
+
+    # 3. Bracket-hook merged staff line (line 0 extends 4 pt left) still forms a valid 5-line staff.
+    gap = 5.0
+    level = [
+        {'x0': 46.0, 'x1': 500.0, 'y': 100.0},  # top line with 4 pt left bracket hook
+        {'x0': 50.0, 'x1': 500.0, 'y': 105.0},
+        {'x0': 50.0, 'x1': 500.0, 'y': 110.0},
+        {'x0': 50.0, 'x1': 500.0, 'y': 115.0},
+        {'x0': 50.0, 'x1': 500.0, 'y': 120.0},
+    ]
+    st_signs = [{'kind': 'head black', 'x': 120.0, 'y': 110.0, 'x0': 117.0, 'x1': 123.0,
+                 'top': 107.0, 'bottom': 113.0, 'size': 20.0, 'font': 'FinaleMaestro'}]
+    staves = vector._staves(level, st_signs)
+    assert len(staves) == 1 and abs(staves[0]['x0'] - 50.0) < 0.1, f'bracket-hook staff dropped: {staves}'
+
+    # 4. music.py letter_mark ISON_LAST guard (no 'x0'/'x1' keys on synthetic ison head must not raise KeyError).
+    staff = _dummy_staff()
+    heads = [
+        _dummy_head(200, 0, hollow=False, direction='up'),
+        {'cx': 260.0, 'cy': 140.0, 'place': -4.0, 'hollow': True, 'stems': [], 'tails': {},
+         'dot': False, 'letter_mark': True},
+    ]
+    built = build_staff(staff, heads, [], 'G', 0, 20.0)
+    assert len(built) == 1 and len(built[0]) >= 1
+
+    # 5. byzantine._split_std_durs splits long held Ison durations (e.g. 11 beats) into valid tied standard chunks.
+    from scorereader import byzantine as byz_mod
+    assert byz_mod._split_std_durs(Fraction(11)) == [Fraction(4), Fraction(4), Fraction(3)]
+    assert byz_mod._split_std_durs(Fraction(7, 2)) == [Fraction(3), Fraction(1, 2)]
+
+
+def test_byzantine_neanes_ez_and_cli() -> None:
+    """Verifies Neanes & St. Anthony EZ Byzantine decoding, lyrics, Ison splitting, cross-page state, and CLI flags."""
+    import tempfile
+    from scorereader import byzantine, cli
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import parse_abc
+
+    # 1. _detect_family recognizes Neanes & EZ, and rejects Western pages using only EZFthora/EZSpecial-II.
+    neanes_probe = [{'fontname': 'ABCDEF+Neanes', 'text': chr(0xE000)} for _ in range(12)]
+    assert byzantine._detect_family(neanes_probe) == 'Neanes'
+    ez_probe = ([{'fontname': 'ABCDEF+EZPsaltica', 'text': '\uF030'} for _ in range(6)]
+                + [{'fontname': 'ABCDEF+EZSpecial-II', 'text': '\uF043'} for _ in range(6)])
+    assert byzantine._detect_family(ez_probe) == 'EZ'
+    west_ez_only = [{'fontname': 'ABCDEF+EZFthora', 'text': '\uF059'} for _ in range(12)]
+    assert byzantine._detect_family(west_ez_only) is None, 'Western page with EZFthora only misclassified as EZ'
+
+    def _mk_item(code: int, x0: float, y_bot: float, font: str = 'Neanes', size: float = 24.0, w: float = 12.0) -> dict:
+        return {'x0': x0, 'x1': x0 + w, 'cx': x0 + w / 2, 'top': y_bot - size, 'bottom': y_bot,
+                'size': size, 'font': font, 'code': code, 'text': chr(code) if code < 0x110000 else ''}
+
+    # 2. Full Neanes decoding: Tone 1 on Pa (D4, Bb), klasma, running elaphron (0xE025+0xE219),
+    #    oligon+kentemata (0xE083), yphesis flat, fthora modulation, ison indicator, barline, and lyrics.
+    header_n = [_mk_item(0xE2F1, 100, 80), _mk_item(0xF003, 115, 80), _mk_item(0xE2E1, 130, 80)]
+    mel_n = [
+        _mk_item(0xE000, 100, 160), _mk_item(0xE265, 102, 145),        # Pa (D4), ison=Pa, len=1
+        _mk_item(0xE001, 140, 160), _mk_item(0xE0D0, 141, 148),        # Vou (E4), klasma -> len=2
+        _mk_item(0xE001, 180, 160),                                     # Ga (F4), len=1 -> gorgon turns to 0.5
+        _mk_item(0xE025, 220, 160), _mk_item(0xE219, 221, 160),        # running elaphron -> E4 (0.5), D4 (1.0)
+        _mk_item(0xE083, 260, 160),                                     # oligon+kentemata -> E4 (1.0), F4 (1.0)
+        _mk_item(0xE210, 290, 160),                                     # barline
+        _mk_item(0xE003, 310, 160), _mk_item(0xE200, 314, 148),        # +2 -> A4 with yphesis flat -> Ab4 (68)
+        _mk_item(0xE198, 350, 148), _mk_item(0xE024, 350, 160),        # Hard Chromatic Pa fthora + elaphron (-2) -> F#4 (66)
+    ]
+    rows_n = byzantine._cluster_rows(header_n + mel_n)
+    assert byzantine._is_header_row(rows_n[0], 'Neanes') and not byzantine._is_header_row(rows_n[1], 'Neanes')
+    base_dia, scale, label, explicit = byzantine._parse_mode_header(rows_n[0]['items'], 'Neanes', 'Tone 1')
+    assert (base_dia, scale, label, explicit) == (29, 'diatonic_pa', 'Tone 1', True)
+    evs_n, state_n = byzantine._attach_modifiers_and_emit([rows_n[1]], 'Neanes', base_dia, scale, explicit_pitch=explicit)
+    assert [e['midi'] for e in evs_n] == [62, 64, 65, 64, 62, 64, 65, 68, 66], f'bad Neanes pitches: {[e["midi"] for e in evs_n]}'
+    assert [e['length'] for e in evs_n] == [
+        Fraction(1), Fraction(2), Fraction(1, 2), Fraction(1, 2), Fraction(1),
+        Fraction(1), Fraction(1), Fraction(1), Fraction(1),
+    ], f'bad Neanes durations: {[e["length"] for e in evs_n]}'
+    words_n = [
+        {'text': 'Lord', 'x0': 96.0, 'x1': 116.0, 'top': 170.0, 'bottom': 182.0},
+        {'text': 'have', 'x0': 136.0, 'x1': 156.0, 'top': 170.0, 'bottom': 182.0},
+        {'text': 'mer-', 'x0': 176.0, 'x1': 196.0, 'top': 170.0, 'bottom': 182.0},
+        {'text': '-cy', 'x0': 216.0, 'x1': 236.0, 'top': 170.0, 'bottom': 182.0},
+    ]
+    byzantine._attach_lyrics(evs_n, [rows_n[1]], words_n)
+    assert [e['lyric'] for e in evs_n[:4]] == ['Lord', 'have', 'mer', 'cy']
+    key_fifths, amap = byzantine.SCALES[scale]
+    parts_n, names_n, flat_n = byzantine._build_bars_and_ison(evs_n, key_fifths, amap)
+    assert names_n == {1: 'Ison'} and len(parts_n) == 2
+    xml_n = musicxml(parts_n, 'Neanes Unit', names_n)
+    root_n = ET.fromstring(xml_n)
+    assert not [n for n in root_n.findall('.//note') if n.find('type') is None and n.find('rest') is None], (
+        'Neanes MusicXML emitted typeless pitched note')
+    parse_abc(to_abc(parts_n, 'Neanes Unit', names_n), strict_meter=False)
+
+    # 3. Full EZ decoding: backstrike modifiers ('1'+'~'=+2 single note, 'a'=klasma, 'S'=gorgon, EZFthora ')' natural B),
+    #    plus EZ overlapping lyric y-band (w['top'] above neume bottom_med, w['bottom'] below).
+    header_e = [
+        _mk_item(0x68, 100, 80, font='EZSpecialII', size=20.0),
+        _mk_item(0x72, 112, 80, font='EZSpecialII', size=20.0),  # Tone 4
+        _mk_item(0x4D, 124, 80, font='EZOxeia', size=20.0),      # Di (G4 = 32)
+    ]
+    mel_e = [
+        _mk_item(0x30, 100, 160, font='EZPsaltica', size=20.0),                  # ison -> G4 (67)
+        _mk_item(0x4D, 112, 160, font='EZSpecialII', size=20.0, w=0.0),          # backstrike ison Di (G4)
+        _mk_item(0x31, 140, 160, font='EZPsaltica', size=20.0),                  # oligon (+1)
+        _mk_item(0x7E, 152, 160, font='EZPsaltica', size=20.0, w=0.0),           # backstrike '~' -> total +2 -> B4 (71)
+        _mk_item(0x29, 152, 160, font='EZFthora', size=20.0, w=0.0),             # ')' Diatonic Zo -> natural B4
+        _mk_item(0x61, 152, 160, font='EZPsaltica', size=20.0, w=0.0),           # 'a' klasma -> len=2
+        _mk_item(0x21, 180, 160, font='EZPsaltica', size=20.0),                  # apostrophos (-1) -> A4 (69)
+        _mk_item(0x21, 220, 160, font='EZPsaltica', size=20.0),                  # apostrophos (-1) -> G4 (67)
+        _mk_item(0x53, 232, 160, font='EZPsaltica', size=20.0, w=0.0),           # 'S' gorgon -> prev+curr = 0.5, 0.5
+    ]
+    rows_e = byzantine._cluster_rows(header_e + mel_e)
+    ebase, escale, elabel, eexp = byzantine._parse_mode_header(rows_e[0]['items'], 'EZ', 'Tone 4')
+    assert (ebase, escale, elabel, eexp) == (32, 'diatonic_di', 'Tone 4', True)
+    evs_e, state_e = byzantine._attach_modifiers_and_emit([rows_e[1]], 'EZ', ebase, escale, explicit_pitch=eexp)
+    assert [e['midi'] for e in evs_e] == [67, 71, 69, 67], f'bad EZ pitches: {[e["midi"] for e in evs_e]}'
+    assert [e['length'] for e in evs_e] == [Fraction(1), Fraction(2), Fraction(1, 2), Fraction(1, 2)], (
+        f'bad EZ durations: {[e["length"] for e in evs_e]}')
+    # Overlapping EZ lyric y-band (row top=140, bot=160, lyrics top=152, bot=164)
+    words_e = [
+        {'text': 'As', 'x0': 98.0, 'x1': 114.0, 'top': 152.0, 'bottom': 164.0},
+        {'text': 'ma-', 'x0': 138.0, 'x1': 156.0, 'top': 152.0, 'bottom': 164.0},
+        {'text': '-ny', 'x0': 178.0, 'x1': 196.0, 'top': 152.0, 'bottom': 164.0},
+    ]
+    byzantine._attach_lyrics(evs_e, [rows_e[1]], words_e)
+    assert [e['lyric'] for e in evs_e[:3]] == ['As', 'ma', 'ny'], f'EZ overlapping lyrics missed: {[e["lyric"] for e in evs_e]}'
+    parts_e, names_e, _ = byzantine._build_bars_and_ison(evs_e, 0, {})
+    ET.fromstring(musicxml(parts_e, 'EZ Unit', names_e))
+    parse_abc(to_abc(parts_e, 'EZ Unit', names_e), strict_meter=False)
+
+    # 4. Cross-page state continuity + join_pages alignment across 2 Byzantine pages.
+    p2_evs, _ = byzantine._attach_modifiers_and_emit(
+        [byzantine._cluster_rows([_mk_item(0xE001, 100, 160)])[0]],
+        'Neanes', state_n['dia'], state_n['scale'], state_n['ison'], explicit_pitch=True,
+    )
+    assert p2_evs[0]['dia'] == state_n['dia'] + 1 and p2_evs[0]['ison_mark'] == state_n['ison']
+    p2_parts, p2_names, _ = byzantine._build_bars_and_ison(p2_evs, key_fifths, amap)
+    joined_parts, joined_names = join_pages([
+        {'parts': parts_n, 'names': names_n, 'key': key_fifths},
+        {'parts': p2_parts, 'names': p2_names, 'key': key_fifths},
+    ])
+    assert len(joined_parts) == 2 and joined_names.get(1) == 'Ison'
+    assert len(joined_parts[0]) == len(parts_n[0]) + len(p2_parts[0])
+
+    # 5. CLI --notation byzantine error codes on missing file (exit 2) and non-PDF PNG (exit 1).
+    with tempfile.TemporaryDirectory() as td:
+        out_dir = Path(td) / 'out'
+        assert cli.main(['read', str(Path(td) / 'missing.pdf'), '--notation', 'byzantine', '--out', str(out_dir)]) == 2
+        png = Path(td) / 'blank.png'
+        cv2.imwrite(str(png), np.full((64, 64), 255, np.uint8))
+        assert cli.main(['read', str(png), '--notation', 'byzantine', '--out', str(out_dir)]) == 1
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -2927,6 +3134,8 @@ TESTS = [
     test_h4_handwritten_meters_and_rests,
     test_h5_handwritten_lyrics_and_lyricnet,
     test_h6_notenet_handdet_and_handwritten_omr,
+    test_vector_antiochian_fonts_and_ison_guards,
+    test_byzantine_neanes_ez_and_cli,
 ]
 
 

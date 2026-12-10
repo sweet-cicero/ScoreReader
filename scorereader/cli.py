@@ -1,7 +1,7 @@
 """The command: a page of a score in, its notes out. Everything runs on this computer.
 
-usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--abc] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--abc] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--notation auto|western|byzantine] [--abc] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--notation auto|western|byzantine] [--abc] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
        python -m scorereader layers <page.png | score.pdf> --out <folder> [--page N]
        python -m scorereader layout <page.png | score.pdf> --out <folder> [--page N]
 
@@ -21,9 +21,12 @@ hymn    reads the pages of a hymn in order (all pages of a PDF, or those of --pa
 layers  does the first steps and writes the picture of the layers (no reading), to check a hard page at a glance.
 layout  does only the first steps (no reading), to check a page fast.
 
-A PDF that notation software wrote (Finale, MuseScore, Encore) is read from its own drawing, with its words: every
-sign is a character of a music font at its exact place (scorereader.vector; needs pdfplumber). --drawing off reads such
-a page as an image instead.
+A PDF that notation software wrote (Finale, MuseScore, Dorico, Sibelius, LilyPond, Encore) is read from its own
+drawing, with its words: every sign is a character of a music font at its exact place (scorereader.vector; needs
+pdfplumber). Vector Byzantine notation PDFs written with Neanes (SBMuFL) or St. Anthony's EZ fonts are read directly
+as well (scorereader.byzantine). --notation auto|western|byzantine picks which notation to read (in auto mode, a dual
+Western+Byzantine PDF reads its Western pages for `hymn`; pass --notation byzantine to read the Byzantine pages).
+--drawing off reads a Western PDF page as an image instead.
 
 The symbols are read with rules on the ink: no model, and only OpenCV and NumPy are needed. --key-before gives the
 key of the page before in the same hymn (sharps +, flats -), for a page that shows no key signature.
@@ -130,6 +133,22 @@ def drawn(source: Path, page: int, name: str | None) -> dict | None:
         raise
 
 
+def drawn_byzantine(source: Path, page: int, name: str | None, state_before: dict | None = None) -> dict | None:
+    """What a vector Byzantine notation PDF page gives (Neanes SBMuFL or St. Anthony's EZ fonts; needs pdfplumber).
+    Returns None when the page does not hold decodable vector Byzantine notation."""
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        return None
+    try:
+        from .byzantine import read_byzantine_page  # noqa: PLC0415
+        return read_byzantine_page(source, page, title=name or '', state_before=state_before)
+    except (ImportError, OSError):
+        return None
+    except Exception as exc:
+        if type(exc).__module__.startswith(('pdfminer', 'pdfplumber')):
+            return None
+        raise
+
+
 def word_list(path: str | None, ocr: bool = False):
     """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline lexicon
     when `ocr` is enabled and no path is given. Passing 'off' disables the bundled lexicon."""
@@ -200,7 +219,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
              key_before: int | None = None, clefs_before: list[str] | None = None, key_hymn: int | None = None,
              looked: tuple | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
              ties_before: list | None = None, meter_before: tuple | None = None,
-             write_abc: bool = False) -> tuple[int, dict, dict | None]:
+             write_abc: bool = False, notation: str = 'auto',
+             byzantine_state: dict | None = None) -> tuple[int, dict, dict | None]:
     """Does `command` ('read', 'layers' or 'layout') on one page and writes its files to `out`. Returns the exit
     code, the summary that the command prints, and what the reader gave (None when nothing was read). `looked` is
     what a first look at the page gave already: (the drawing's result or None, what prepare() gave or None). With
@@ -209,9 +229,24 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     start = time.time()
     out.mkdir(parents=True, exist_ok=True)
     result, ready = looked if looked else (None, None)
-    if command == 'read' and drawing == 'auto' and result is None and looked is None:
-        # A PDF that notation software wrote holds its signs and its words as they are: no image is read.
-        result = drawn(source, page, name)
+    if command == 'read' and result is None and looked is None:
+        if notation == 'byzantine':
+            if not source.is_file():
+                print(f'ScoreReader: cannot open {source}. Give a PDF file.', file=sys.stderr)
+                return 2, {}, None
+            if source.suffix.lower() != '.pdf':
+                print('ScoreReader: --notation byzantine supports vector Byzantine PDFs (Neanes and St. Anthony EZ fonts).',
+                      file=sys.stderr)
+                return 1, {'name': name or source.stem, 'staves': 0}, None
+            result = drawn_byzantine(source, page, name, state_before=byzantine_state)
+            if result is None:
+                print(f'ScoreReader: no vector Byzantine notation found on {source}, page {page}.', file=sys.stderr)
+                return 1, {'name': name or f'{source.stem}-p{page}', 'staves': 0}, None
+        elif drawing == 'auto':
+            # A PDF that notation software wrote holds its signs and its words as they are: no image is read.
+            result = drawn(source, page, name)
+            if result is None and notation == 'auto':
+                result = drawn_byzantine(source, page, name, state_before=byzantine_state)
     if result is not None:
         name = name or f'{source.stem}-p{page}'
         (out / f'{name}.musicxml').write_text(result['musicxml'])
@@ -221,12 +256,17 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                 to_abc(result['parts'], result.get('title') or name, result.get('names')),
                 encoding='utf-8',
             )
-        (out / f'{name}.notes.json').write_text(json.dumps(
-            {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'], 'key': result['key'],
-             'clefs': result['clefs'], 'drawing': True}))
-        return 0, {'name': name, 'staves': result['staves'], 'systems': result['systems'], 'symbols': 'drawing',
+        notes_payload = {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
+                         'key': result['key'], 'clefs': result['clefs'], 'drawing': True}
+        summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
+                   'symbols': 'byzantine' if result.get('byzantine') else 'drawing',
                    'notes': len(result['notes']), 'syllables': sum(1 for note in result['notes'] if note.get('lyric')),
-                   'key': result['key'], 'clefs': result['clefs'], 'seconds': round(time.time() - start, 1)}, result
+                   'key': result['key'], 'clefs': result['clefs'], 'seconds': round(time.time() - start, 1)}
+        if result.get('byzantine'):
+            notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
+            summary.update(notation='byzantine', family=result.get('byzantine_family'), mode=result.get('mode'))
+        (out / f'{name}.notes.json').write_text(json.dumps(notes_payload))
+        return 0, summary, result
     ready = ready or prepare(source, page)
     if ready is None:
         print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
@@ -290,12 +330,16 @@ def page_numbers(source: Path, wanted: str | None) -> list[int]:
 
 def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: str | None = None, drawing: str = 'auto',
               key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
-              write_abc: bool = False) -> tuple[int, dict]:
+              write_abc: bool = False, notation: str = 'auto') -> tuple[int, dict]:
     """Reads the pages of a hymn in order and joins them: <name>.musicxml holds the whole hymn. Each page is also
     written as `read` writes it. The key signature holds for the whole hymn: a first look at every page lets the
     staves of all pages vote for it together. A page without a key signature has the key of the page before, and
     the clefs of the page before are a witness for the clefs of a page. With `lex` (a list of words) the words of
-    the pages that were read as images are read too, all pages together."""
+    the pages that were read as images are read too, all pages together.
+
+    When a PDF holds both Western and Byzantine notation (dual-notation hymn), `notation='auto'` reads the Western
+    pages (avoiding duplicate hymns) and lists the skipped Byzantine page numbers in the summary; pass
+    `notation='byzantine'` to read the Byzantine pages (carrying mode/pitch/ison state across pages)."""
     from .hymn import join_pages  # noqa: PLC0415
     from .layers import read_layers  # noqa: PLC0415
     from .music import musicxml  # noqa: PLC0415
@@ -304,32 +348,118 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     from .words import word_bands  # noqa: PLC0415
     start = time.time()
     name = name or sources[0].stem
-    # The first look: the first steps on each page, and what the start of each staff shows.
+    for source in sources:
+        if not source.is_file():
+            print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
+            return 2, {}
+
+    # Dedicated Byzantine multi-page path: carries pitch, scale, and ison state across pages cleanly.
+    if notation == 'byzantine':
+        read, told, byz_state = [], [], None
+        page_idx = 0
+        for source in sources:
+            for page in page_numbers(source, pages):
+                page_idx += 1
+                stem = f'{name}-p{page_idx}'
+                b_res = drawn_byzantine(source, page, stem, state_before=byz_state)
+                if b_res is None:
+                    told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
+                    continue
+                byz_state = b_res.get('byzantine_state') or byz_state
+                _, summary, result = read_one('read', source, page, out, stem, drawing, looked=(b_res, None),
+                                              notation='byzantine')
+                told.append(dict(summary, source=str(source), page=page, read=True))
+                read.append(result)
+        if not read:
+            print(f'ScoreReader: no vector Byzantine notation found in {sources[0]}.', file=sys.stderr)
+            return 1, {'name': name, 'pages': told}
+        parts, names = join_pages(read)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+        if write_abc:
+            from .abc_export import to_abc  # noqa: PLC0415
+            (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
+        summary = {'name': name, 'notation': 'byzantine', 'family': read[0].get('byzantine_family'),
+                   'mode': read[0].get('mode'), 'pages': told, 'parts': len(parts),
+                   'bars': max(len(part) for part in parts),
+                   'notes': sum(len(result['notes']) for result in read),
+                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
+                   'seconds': round(time.time() - start, 1)}
+        (out / f'{name}.hymn.json').write_text(json.dumps(summary))
+        return 0, summary
+
+    # The first look: check vector Western (and Byzantine when drawing='auto') before rendering 300-DPI images.
     looked, shown = [], []
+    byz_state = None
+    has_western = False
+    has_byzantine = False
     for source in sources:
         for page in page_numbers(source, pages):
             stem = f'{name}-p{len(looked) + 1}'
             result = drawn(source, page, stem) if drawing == 'auto' else None
-            ready = prepare(source, page) if result is None else None
-            if result is None and ready is None:
+            byz_res = None
+            if result is not None:
+                has_western = True
+            elif drawing == 'auto':
+                byz_res = drawn_byzantine(source, page, stem, state_before=byz_state)
+                if byz_res is not None:
+                    has_byzantine = True
+                    byz_state = byz_res.get('byzantine_state') or byz_state
+            ready = prepare(source, page) if (result is None and byz_res is None) else None
+            if result is None and byz_res is None and ready is None:
                 print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
                 return 2, {}
             if ready is not None and ready['staves']:
+                has_western = True
                 layers = read_layers(ready['clean'], ready['places'])
                 layers['words'] = word_bands(layers)
                 ready['layers'] = layers
                 shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
-            looked.append((source, page, stem, (result, ready)))
+            looked.append((source, page, stem, result, byz_res, ready))
+
+    # Pure Byzantine selection in auto mode: emit the Byzantine pages cleanly without running Western OMR.
+    if notation == 'auto' and has_byzantine and not has_western:
+        read, told = [], []
+        for source, page, stem, _, byz_res, _ in looked:
+            if byz_res is None:
+                told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
+                continue
+            _, summary, result = read_one('read', source, page, out, stem, drawing, looked=(byz_res, None),
+                                          notation='byzantine')
+            told.append(dict(summary, source=str(source), page=page, read=True))
+            read.append(result)
+        parts, names = join_pages(read)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+        if write_abc:
+            from .abc_export import to_abc  # noqa: PLC0415
+            (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
+        summary = {'name': name, 'notation': 'byzantine', 'family': read[0].get('byzantine_family'),
+                   'mode': read[0].get('mode'), 'pages': told, 'parts': len(parts),
+                   'bars': max(len(part) for part in parts),
+                   'notes': sum(len(result['notes']) for result in read),
+                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
+                   'seconds': round(time.time() - start, 1)}
+        (out / f'{name}.hymn.json').write_text(json.dumps(summary))
+        return 0, summary
+
     whole = hymn_key(shown)
     read, told, stems = [], [], []
+    byzantine_skipped: list[int] = []
     clefs_by_width: dict[int, list[str]] = {}
     clefs_before = ties_before = meter_before = None
-    for source, page, stem, first in looked:
-        _, ready = first
+    for source, page, stem, result, byz_res, ready in looked:
+        if result is None and byz_res is not None:
+            # Skip Byzantine pages on a dual-notation PDF when reading the Western hymn.
+            byzantine_skipped.append(page)
+            told.append({'name': stem, 'source': str(source), 'page': page, 'read': False,
+                         'staves': 0, 'skipped': 'byzantine'})
+            continue
+        first = (result, ready)
         page_width = max((len(s) for s in ready['systems']), default=0) if ready and ready.get('systems') else None
         page_clefs_before = clefs_by_width.get(page_width, clefs_before) if page_width else clefs_before
         code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, whole, first,
-                                         ties_before=ties_before, meter_before=meter_before)
+                                         ties_before=ties_before, meter_before=meter_before, notation='western')
         ties_before = result.get('ties_out') if result is not None else None
         told.append(dict(summary, source=str(source), page=page, read=result is not None))
         if result is not None:
@@ -356,6 +486,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                'notes': sum(len(result['notes']) for result in read),
                'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
                'seconds': round(time.time() - start, 1)}
+    if byzantine_skipped:
+        summary['byzantine_pages'] = byzantine_skipped
     if whole is not None:
         summary['key'] = whole
     (out / f'{name}.hymn.json').write_text(json.dumps(summary))
@@ -371,6 +503,8 @@ def main(argv=None) -> int:
     parser.add_argument('--pages', default=None, help="for hymn: the pages of the PDF, as '2-4' or '1,3,5' (all pages without it)")
     parser.add_argument('--name', default=None)
     parser.add_argument('--drawing', choices=['auto', 'off'], default='auto')
+    parser.add_argument('--notation', choices=['auto', 'western', 'byzantine'], default='auto',
+                        help="notation type to read: 'auto' (default), 'western', or 'byzantine' (Neanes / St. Anthony EZ PDFs)")
     parser.add_argument('--words', default=None,
                         help='a text file with a list of words (or SCOREREADER_WORDS): the words of a scan are read with it')
     parser.add_argument('--shapes', default=None,
@@ -410,7 +544,7 @@ def main(argv=None) -> int:
                 parser.error(str(exc))
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
                                   args.drawing, args.key_before, word_list(args.words, ocr=ocr), shapes, ocr,
-                                  write_abc=args.abc)
+                                  write_abc=args.abc, notation=args.notation)
     else:
         if len(args.source) > 1:
             parser.error(f'{args.command} takes one page; `hymn` reads several')
@@ -418,7 +552,8 @@ def main(argv=None) -> int:
             parser.error('--page must be >= 1')
         code, summary, _ = read_one(args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
                                     args.key_before, lex=word_list(args.words, ocr=ocr) if args.command == 'read' else None, shapes=shapes,
-                                    ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read')
+                                    ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read',
+                                    notation=args.notation)
     if summary:
         print(json.dumps(summary))
     return code
