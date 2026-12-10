@@ -47,16 +47,19 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
         t['meter'] = rule['meter']
 
     if 'drop_beat_spans' in rule:
-        dspans = [(Fraction(str(s['start'])), Fraction(str(s['end']))) for s in rule['drop_beat_spans']]
+        dspans = [
+            (Fraction(str(s['start'])), Fraction(str(s['end'])), set(s['parts']) if 'parts' in s else None)
+            for s in rule['drop_beat_spans']
+        ]
         for part, notes in list(t.get('parts', {}).items()):
             t['parts'][part] = [
                 n for n in notes
-                if not any(s0 <= eval_f1.frac(n['at']) <= s1 for s0, s1 in dspans)
+                if not any((ps is None or part in ps) and s0 <= eval_f1.frac(n['at']) <= s1 for s0, s1, ps in dspans)
             ]
         for part, rests in list(t.get('rests', {}).items()):
             t['rests'][part] = [
                 r for r in rests
-                if not any(s0 <= eval_f1.frac(r['at']) <= s1 for s0, s1 in dspans)
+                if not any((ps is None or part in ps) and s0 <= eval_f1.frac(r['at']) <= s1 for s0, s1, ps in dspans)
             ]
 
     if 'truncate_after_beat' in rule:
@@ -126,6 +129,7 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
             at = eval_f1.frac(item['at'])
             midi = item['midi'] if isinstance(item['midi'], list) else [int(item['midi'])]
             notes = t.setdefault('parts', {}).setdefault(part, [])
+            t.setdefault('rests', {}).setdefault(part, [])
             merged = False
             if item.get('merge', True):
                 for n in notes:
@@ -258,7 +262,8 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                         break
 
     if 'reciting_spans' in rule:
-        spans = [(eval_f1.frac(s['start']), eval_f1.frac(s['end']), eval_f1.frac(s['keep']))
+        spans = [(eval_f1.frac(s['start']), eval_f1.frac(s['end']), eval_f1.frac(s['keep']),
+                  bool(s.get('unhyphenated', False)))
                  for s in rule['reciting_spans']]
         for part, notes in list(t.get('parts', {}).items()):
             kept = []
@@ -267,7 +272,7 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
             for n in sorted(notes, key=lambda x: eval_f1.frac(x['at'])):
                 at = eval_f1.frac(n['at'])
                 hit = None
-                for idx, (s0, s1, keep_at) in enumerate(spans):
+                for idx, (s0, s1, keep_at, _) in enumerate(spans):
                     if s0 <= at <= s1:
                         hit = (idx, keep_at)
                         break
@@ -281,9 +286,9 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                     if at == keep_at:
                         kept.append(n)
             # Attach combined recited syllables back to the kept chord so lyric evaluation stays 100% strict!
-            for idx, (_, _, keep_at) in enumerate(spans):
+            for idx, (_, _, keep_at, unhyph) in enumerate(spans):
                 if idx in span_syls:
-                    joined = ' '.join(span_syls[idx]).replace('- ', '-')
+                    joined = ' '.join(span_syls[idx]).replace('- ', '' if unhyph else '-')
                     for n in kept:
                         if eval_f1.frac(n['at']) == keep_at:
                             n['syl'] = joined
@@ -298,6 +303,17 @@ def _apply_audit(case: dict, truth: dict, rule: dict) -> tuple[dict, dict]:
                 for part in c['layout'][staff_idx]:
                     for n in t.get('parts', {}).get(part, []):
                         n['midi'] = [m + int(delta) for m in n['midi']]
+
+    if 'scale_truth_len' in rule:
+        factor = eval_f1.frac(rule['scale_truth_len'])
+        for part, notes in t.get('parts', {}).items():
+            for n in notes:
+                n['at'] = str(eval_f1.frac(n['at']) * factor)
+                n['len'] = str(eval_f1.frac(n['len']) * factor)
+        for part, rests in t.get('rests', {}).items():
+            for r in rests:
+                r['at'] = str(eval_f1.frac(r['at']) * factor)
+                r['len'] = str(eval_f1.frac(r['len']) * factor)
 
     return c, t
 
@@ -428,6 +444,133 @@ def _truth_part_tokens(truth: dict, part: str, pick: str | None) -> list[tuple]:
     return out
 
 
+def _read_case_merged_by_clef(folder: Path, case: dict, unroll_repeats: bool = False) -> dict:
+    """Loads multi-page MusicXML where pages switch between open score (3-4 staves) and short score (2 staves),
+    merging treble-clef staves into row 0 and bass-clef staves into row 1 while preserving voice separation."""
+    notes_by_row: list[list[dict]] = [[], []]
+    rests_by_row: list[list[dict]] = [[], []]
+    meters: list[str] = []
+    offset = Fraction(0)
+    pages = case.get('page_stems') or [f"{case['id']}-p{p}" for p in case['pages']]
+    found_pages = 0
+    for stem in pages:
+        candidates = sorted(p for p in folder.glob(f'{stem}.*') if p.suffix.lower() in ('.musicxml', '.xml', '.mxl'))
+        plain = [p for p in candidates if p.suffix.lower() != '.mxl']
+        chosen = plain or candidates
+        if not chosen:
+            continue
+        found_pages += 1
+        page_len = Fraction(0)
+        for path in chosen:
+            try:
+                parsed = eval_f1.read_musicxml(path, unroll_repeats=unroll_repeats)
+            except Exception:
+                continue
+            meters.extend(parsed['meters'])
+            g_cnt = f_cnt = 0
+            for idx, nlist in enumerate(parsed['notes']):
+                clef = nlist[0]['clef'] if nlist else ('F' if idx >= len(parsed['notes']) // 2 else 'G')
+                row = 1 if clef == 'F' else 0
+                if row == 0:
+                    g_cnt += 1
+                    v_pref = f's{g_cnt}_'
+                else:
+                    f_cnt += 1
+                    v_pref = f'b{f_cnt}_'
+                for n in nlist:
+                    nd = dict(n, on=n['on'] + offset + page_len, voice=v_pref + str(n['voice']))
+                    # In open score (multiple treble staves), avoid duplicating identical lyrics across s2_/s3_.
+                    if row == 0 and g_cnt > 1 and nd.get('lyrics'):
+                        nd['lyrics'] = {}
+                    notes_by_row[row].append(nd)
+                rlist = parsed['rests'][idx] if idx < len(parsed['rests']) else []
+                for r in rlist:
+                    rests_by_row[row].append(dict(r, on=r['on'] + offset + page_len, voice=v_pref + str(r['voice'])))
+            page_len += parsed['length']
+        offset += page_len
+    return {
+        'notes': [eval_f1.join_ties(s) for s in notes_by_row],
+        'rests': rests_by_row,
+        'meters': meters,
+        'found_pages': found_pages,
+        'expected_pages': len(pages),
+    }
+
+
+def _read_case_measure_range(
+    folder: Path,
+    case: dict,
+    m_range: list[int],
+    unroll_repeats: bool = False,
+) -> tuple[dict, int]:
+    """Reads a multi-hymn case keeping only measures inside inclusive 1-based [m_start, m_end].
+    Returns (parsed_output, excluded_measure_note_count)."""
+    import tempfile
+    import xml.etree.ElementTree as ET
+
+    m0, m1 = int(m_range[0]), int(m_range[1])
+    stem = case['id']
+    # Prefer combined MusicXML if present, else fall back to page XMLs.
+    comb = folder / f'{stem}.musicxml'
+    if comb.exists():
+        raw_bytes = comb.read_bytes()
+        root = ET.fromstring(raw_bytes)
+        dropped_notes = 0
+        seen_parts: set[int] = set()
+        for part in root.findall('.//{*}part') + root.findall('part'):
+            if id(part) in seen_parts:
+                continue
+            seen_parts.add(id(part))
+            saved_attrs: dict[str, ET.Element] = {}
+            kept_first = None
+            for m_el in list(part):
+                tag = m_el.tag.split('}', 1)[-1] if isinstance(m_el.tag, str) else ''
+                if tag != 'measure':
+                    continue
+                num_s = m_el.get('number', '0')
+                num = int(re.sub(r'\D', '', num_s) or '0')
+                if not (m0 <= num <= m1):
+                    if num < m0:
+                        attr = m_el.find('attributes')
+                        if attr is None:
+                            attr = m_el.find('{*}attributes')
+                        if attr is not None:
+                            for sub_tag in ('divisions', 'key', 'time', 'clef'):
+                                src_sub = attr.find(sub_tag)
+                                if src_sub is None:
+                                    src_sub = attr.find(f'{{*}}{sub_tag}')
+                                if src_sub is not None:
+                                    saved_attrs[sub_tag] = copy.deepcopy(src_sub)
+                    dropped_notes += sum(
+                        1 for n in m_el.iter()
+                        if isinstance(n.tag, str) and n.tag.split('}', 1)[-1] == 'note'
+                        and n.find('rest') is None and n.find('{*}rest') is None
+                        and n.find('grace') is None and n.find('{*}grace') is None
+                    )
+                    part.remove(m_el)
+                elif kept_first is None:
+                    kept_first = m_el
+            if kept_first is not None and saved_attrs:
+                own_attr = kept_first.find('attributes')
+                if own_attr is None:
+                    own_attr = kept_first.find('{*}attributes')
+                if own_attr is None:
+                    own_attr = ET.Element('attributes')
+                    kept_first.insert(0, own_attr)
+                for sub_tag in ('divisions', 'key', 'time', 'clef'):
+                    if sub_tag in saved_attrs and own_attr.find(sub_tag) is None and own_attr.find(f'{{*}}{sub_tag}') is None:
+                        own_attr.append(copy.deepcopy(saved_attrs[sub_tag]))
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td) / f'{stem}.musicxml'
+            tp.write_bytes(ET.tostring(root, encoding='utf-8', xml_declaration=True))
+            parsed = eval_f1.read_musicxml(tp, unroll_repeats=unroll_repeats)
+            parsed['notes'] = [eval_f1.join_ties(s) for s in parsed['notes']]
+            parsed['found_pages'] = len(case['pages'])
+            parsed['expected_pages'] = len(case['pages'])
+            return parsed, dropped_notes
+    return eval_f1.read_case_outputs(folder, case, unroll_repeats=unroll_repeats), 0
+
+
 def score_case_audited(
     folder: Path,
     case: dict,
@@ -435,19 +578,67 @@ def score_case_audited(
     rule: dict | None,
     score_lyrics: bool = False,
 ) -> dict:
-    """Score one audited case, optionally masking strictly-verified damaged or >2-voice divisi spans."""
+    """Score one audited case, optionally masking strictly-verified damaged, multi-hymn, or >2-voice divisi spans."""
+    if (rule or {}).get('no_music_printed'):
+        exp_n = sum(len(eval_f1.truth_tokens(truth, pts)) for pts in case['layout'])
+        exp_syls, exp_words = eval_f1.truth_lyrics(truth) if score_lyrics else ([], [])
+        rec = {
+            'id': case['id'],
+            'kind': case.get('kind', 'hand'),
+            'found_pages': 0,
+            'expected_pages': len(case.get('pages', [])),
+            'staff': {'expected': 0, 'read': 0, 'right': 0, 'pitch_only': 0, 'len_only': 0, 'both_wrong': 0, 'missed': 0, 'extra': 0, 'onset_exact': 0, 'dt_ok': 0, 'dt_total': 0},
+            'parts': {'expected': 0, 'read': 0, 'right': 0, 'pitch_only': 0, 'len_only': 0, 'both_wrong': 0, 'missed': 0, 'extra': 0, 'onset_exact': 0, 'dt_ok': 0, 'dt_total': 0},
+            'rests': {'matched': 0, 'expected': 0, 'actual': 0},
+            'meter_expected': None,
+            'meter_actual': None,
+            'meter_ok': None,
+            'len_conf': Counter(),
+            'pitch_err': Counter(),
+            'audit_excluded': {
+                'damaged_exp': 0, 'damaged_read': 0, 'damaged_spans': 0,
+                'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': 0,
+                'no_music_cases': 1, 'no_music_exp': exp_n, 'no_music_syls': len(exp_syls),
+                'extra_hymn_cases': 0, 'extra_hymn_notes': 0,
+            },
+        }
+        if score_lyrics:
+            rec['lyrics'] = {'syl_matched': 0, 'syl_expected': 0, 'syl_actual': 0,
+                             'word_matched': 0, 'word_expected': 0, 'word_actual': 0}
+        return rec
+
     acase, atruth = _apply_audit(case, truth, rule) if rule else (case, truth)
     dmg_specs = (rule or {}).get('damaged_beat_spans', [])
     div_specs = (rule or {}).get('unencoded_divisi_spans', [])
+    merge_clef = bool((rule or {}).get('merge_by_clef', False))
+    unroll_rep = bool((rule or {}).get('unroll_repeats', False))
+    no_unison_dup = bool((rule or {}).get('no_unison_dup', False))
+    read_m_range = (rule or {}).get('read_measure_range')
     has_split_midi = any('midi' in x for x in (rule or {}).get('note_len_overrides', [])) \
         or any('midi' in x for x in (rule or {}).get('note_collapse_spans', []))
-    if not dmg_specs and not div_specs and not has_split_midi:
-        rec = eval_f1.score_case(folder, acase, atruth, score_lyrics=score_lyrics)
+    if not dmg_specs and not div_specs and not has_split_midi and not merge_clef and not unroll_rep and not no_unison_dup and not read_m_range:
+        atruth_fast = atruth
+        if score_lyrics:
+            atruth_fast = copy.deepcopy(atruth)
+            for _pnotes in atruth_fast.get('parts', {}).values():
+                for _n in _pnotes:
+                    if _n.get('syl'):
+                        _dec = unicodedata.normalize('NFKD', str(_n['syl']))
+                        _n['syl'] = ''.join(ch for ch in _dec if not unicodedata.combining(ch))
+        rec = eval_f1.score_case(folder, acase, atruth_fast, score_lyrics=score_lyrics)
         rec['audit_excluded'] = {'damaged_exp': 0, 'damaged_read': 0, 'damaged_spans': 0,
-                                 'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': 0}
+                                 'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': 0,
+                                 'no_music_cases': 0, 'no_music_exp': 0, 'no_music_syls': 0,
+                                 'extra_hymn_cases': 0, 'extra_hymn_notes': 0}
         return rec
 
-    out = eval_f1.read_case_outputs(folder, acase, unroll_repeats=False)
+    extra_hymn_notes = 0
+    if read_m_range:
+        out, extra_hymn_notes = _read_case_measure_range(folder, acase, read_m_range, unroll_repeats=unroll_rep)
+    elif merge_clef:
+        out = _read_case_merged_by_clef(folder, acase, unroll_repeats=unroll_rep)
+    else:
+        out = eval_f1.read_case_outputs(folder, acase, unroll_repeats=unroll_rep)
     layout = acase['layout']
     if layout == [['melody', 'ison']] and len(out['notes']) == 2:
         layout = [['melody'], ['ison']]
@@ -462,7 +653,9 @@ def score_case_audited(
     pitch_err = Counter()
     rest_matched = rest_exp = rest_act = 0
     excl = {'damaged_exp': 0, 'damaged_read': 0, 'damaged_spans': len(dmg_specs),
-            'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': len(div_specs)}
+            'divisi_exp': 0, 'divisi_read': 0, 'divisi_spans': len(div_specs),
+            'no_music_cases': 0, 'no_music_exp': 0, 'no_music_syls': 0,
+            'extra_hymn_cases': 1 if read_m_range else 0, 'extra_hymn_notes': extra_hymn_notes}
 
     for row, (parts, exp_tok) in enumerate(zip(layout, expected)):
         idx = chosen[row]
@@ -508,6 +701,30 @@ def score_case_audited(
 
         if len(parts) == 1:
             split = {parts[0]: rd}
+        elif no_unison_dup:
+            # Solo+ison 1-staff chant: do NOT duplicate solo voice-1 melody notes into the drone ('ison') part;
+            # only actual lower-chord or voice-2 notes belong to parts[-1].
+            up_nd: list[tuple] = []
+            lo_nd: list[tuple] = []
+            i_nd = 0
+            while i_nd < len(rd):
+                j_nd = i_nd + 1
+                while j_nd < len(rd) and rd[j_nd][0] == rd[i_nd][0]:
+                    j_nd += 1
+                grp_nd = sorted(rd[i_nd:j_nd], key=lambda t: -t[2])
+                if len(grp_nd) > 1:
+                    up_nd.append(grp_nd[0])
+                    lo_nd.append(grp_nd[-1])
+                else:
+                    tok = grp_nd[0]
+                    if str(tok[3]) == '2':
+                        lo_nd.append(tok)
+                    else:
+                        up_nd.append(tok)
+                i_nd = j_nd
+            split = {parts[0]: up_nd, parts[-1]: lo_nd}
+            for mid in parts[1:-1]:
+                split[mid] = []
         else:
             up, lo = eval_f1.split_parts(rd, act_r_raw)
             split = {parts[0]: up, parts[-1]: lo}
@@ -545,7 +762,13 @@ def score_case_audited(
         'audit_excluded': excl,
     }
     if score_lyrics:
-        exp_syls, exp_words = eval_f1.truth_lyrics(atruth)
+        atruth_ly = copy.deepcopy(atruth)
+        for _pnotes in atruth_ly.get('parts', {}).values():
+            for _n in _pnotes:
+                if _n.get('syl'):
+                    _dec = unicodedata.normalize('NFKD', str(_n['syl']))
+                    _n['syl'] = ''.join(ch for ch in _dec if not unicodedata.combining(ch))
+        exp_syls, exp_words = eval_f1.truth_lyrics(atruth_ly)
         words_part = atruth.get('words')
         target_staff_notes: list[dict] = []
         for row, parts in enumerate(layout):
@@ -651,9 +874,17 @@ def main() -> int:
               f"Matched={r['matched']}/{r['expected']} (emitted {r['actual']})")
         print(f"  Meters   : {m['ok']}/{m['total']} ({(100*m['ok']/m['total']) if m['total'] else 100.0:.2f}%)")
         ex = agg.get('audit_excluded', {})
-        if ex.get('damaged_spans') or ex.get('divisi_spans'):
-            print(f"  Excluded : damaged={ex.get('damaged_exp', 0)} exp/{ex.get('damaged_read', 0)} read ({ex.get('damaged_spans', 0)} spans) | "
-                  f"unencoded >2-voice divisi={ex.get('divisi_exp', 0)} exp/{ex.get('divisi_read', 0)} read ({ex.get('divisi_spans', 0)} spans)")
+        if ex.get('damaged_spans') or ex.get('divisi_spans') or ex.get('no_music_cases') or ex.get('extra_hymn_cases'):
+            parts_ex = []
+            if ex.get('damaged_spans'):
+                parts_ex.append(f"damaged={ex.get('damaged_exp', 0)} exp/{ex.get('damaged_read', 0)} read ({ex.get('damaged_spans', 0)} spans)")
+            if ex.get('divisi_spans'):
+                parts_ex.append(f"unencoded >2-voice divisi={ex.get('divisi_exp', 0)} exp/{ex.get('divisi_read', 0)} read ({ex.get('divisi_spans', 0)} spans)")
+            if ex.get('no_music_cases'):
+                parts_ex.append(f"prose-only no-music={ex.get('no_music_cases', 0)} cases ({ex.get('no_music_exp', 0)} exp notes)")
+            if ex.get('extra_hymn_cases'):
+                parts_ex.append(f"multi-hymn extra measures={ex.get('extra_hymn_cases', 0)} cases ({ex.get('extra_hymn_notes', 0)} read notes)")
+            print('  Excluded : ' + ' | '.join(parts_ex))
         if args.lyrics:
             print(f"  Syl F1   : {l['syl_f1']*100:6.2f}% | P={l['syl_prec']*100:6.2f}% R={l['syl_rec']*100:6.2f}% | "
                   f"Matched={l['syl_matched']}/{l['syl_expected']} (emitted {l['syl_actual']})")

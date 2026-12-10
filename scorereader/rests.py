@@ -421,6 +421,25 @@ def _block_core(box: np.ndarray, space: float) -> tuple[int, int, float, float]:
     return cx0, cx1, fill, square
 
 
+def _is_tie_arc_belly(box: np.ndarray, cx0: int, cx1: int, space: float) -> bool:
+    """Returns True when a free-ink block is actually a concave-up tie/slur arc belly hanging below a line."""
+    bwide = cx1 - cx0
+    high = box.shape[0]
+    if bwide < 1.15 * space or high > 0.65 * space:
+        return False
+    c_box = box[:, cx0:cx1]
+    c_hs = c_box.sum(axis=0)
+    q_w = max(1, bwide // 5)
+    h_l = float(c_hs[:q_w].mean()) / space
+    h_m = float(c_hs[bwide // 3:max(bwide // 3 + 1, 2 * bwide // 3)].mean()) / space
+    h_r = float(c_hs[-q_w:].mean()) / space
+    c_bots = np.array([int(np.nonzero(c_box[:, j])[0][-1]) if c_box[:, j].any() else 0 for j in range(bwide)])
+    b_l = float(c_bots[:q_w].mean()) / space
+    b_m = float(c_bots[bwide // 3:max(bwide // 3 + 1, 2 * bwide // 3)].mean()) / space
+    b_r = float(c_bots[-q_w:].mean()) / space
+    return h_m >= max(h_l, h_r) + 0.05 and b_m >= max(b_l, b_r) + 0.035
+
+
 def _block_length(box: np.ndarray, y: int, high: int, rows: list[float], hangs: bool, sits: bool,
                   core_wide: int) -> Fraction:
     """Returns whole-rest (4) or half-rest (2) duration from line attachment and ledger wings."""
@@ -506,6 +525,8 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
                           and fill >= BLOCK[4] and square >= BLOCK[5]
                           and abs(middle) <= BLOCK[6])
         rest = in_staff_block or slim_block or ledger_block or wide_block
+        if rest and middle > -0.15 and not sits and not ledger_block and _is_tie_arc_belly(box, cx0, cx1, space):
+            rest = False
         if rest or (measure and wide <= 1.9 * space):
             length = _block_length(box, y, high, rows, hangs, sits, bwide)
             found = {'staff': index, 'x': (bx0 + bx1) / 2, 'x0': bx0, 'x1': bx1, 'top': y, 'bottom': y + high,
@@ -525,29 +546,74 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
             for i, (r, pr) in enumerate(zip(out, probs_all)):
                 p_block = float(pr[4] + pr[5])
                 p_noise = float(pr[noise_idx])
-                if (r.get('slim') and p_noise >= 0.90 and p_block < 0.05) or (p_noise >= 0.95 and p_block < 0.03):
+                p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
+                if ((r.get('slim') and p_noise >= 0.90 and p_block < 0.05)
+                        or (p_noise >= 0.95 and p_block < 0.03)
+                        or (p_block < 0.03 and (p_noise + p_head) >= 0.90)
+                        or (abs(float(r['middle'])) >= 1.50 and p_block < 0.05 and (p_noise + p_head) >= 0.85)):
                     drop.add(i)
             if drop:
                 out = [r for i, r in enumerate(out) if i not in drop]
     return out
 
 
-def rest_dot(layers: dict, rest: dict) -> bool:
+def rest_dot(layers: dict, rest: dict, bars: list[float] | None = None) -> bool:
     """Returns True when an augmentation dot stands immediately to the right of a rest."""
     bare, space = layers['bare'], layers['space']
     h, w = bare.shape
-    x0 = min(w, int(rest['x1'] + 0.18 * space))
-    x1 = min(w, int(rest['x1'] + 1.15 * space))
-    y0 = max(0, int(rest['top'] - 0.35 * space))
-    y1 = min(h, int(rest['bottom'] + 0.35 * space))
-    if x1 - x0 < 3 or y1 - y0 < 3:
+    dx0 = float(rest['x1']) + 0.18 * space
+    dx1 = float(rest['x1']) + 1.15 * space
+    dy0 = float(rest['top']) - 0.35 * space
+    dy1 = float(rest['bottom']) + 0.35 * space
+    # For a quarter rest, an augmentation dot always sits near the vertical center of the rest (Space 3/2 or the
+    # voice-shifted rest's own middle), never at the very bottom hook or outside the staff lines.
+    staves = layers.get('staves') or []
+    st_i = rest.get('staff')
+    if rest.get('kind') == 'quarter':
+        rest_cy = 0.5 * (float(rest['top']) + float(rest['bottom']))
+        dy0 = max(dy0, rest_cy - 1.05 * space)
+        dy1 = min(dy1, rest_cy + 0.85 * space)
+        if st_i is not None and 0 <= int(st_i) < len(staves):
+            rows = staves[int(st_i)]['rows']
+            if abs(float(rest.get('middle', 0.0))) <= 1.85:
+                dy0 = max(dy0, float(rows[0]) + 0.10 * space)
+                dy1 = min(dy1, float(rows[4]) - 0.10 * space)
+    # Pad the CC window so a real dot near dx0/dx1 is wholly inside while clipped pieces of the rest,
+    # barlines, stems, or noteheads touch the padded border (or grow larger than a dot) and are rejected.
+    px0 = max(0, int(rest['x1'] + 0.08 * space))
+    px1 = min(w, int(rest['x1'] + 1.35 * space))
+    py0 = max(0, int(rest['top'] - 0.55 * space))
+    py1 = min(h, int(rest['bottom'] + 0.55 * space))
+    win_h, win_w = py1 - py0, px1 - px0
+    if win_w < 3 or win_h < 3:
         return False
-    count, _, stats, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(bare[y0:y1, x0:x1].astype(np.uint8)), connectivity=8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(
+        np.ascontiguousarray(bare[py0:py1, px0:px1].astype(np.uint8)), connectivity=8
+    )
+    bar_xs = bars or ()
     for k in range(1, count):
         dx, dy, dw, dh, area = (int(v) for v in stats[k])
+        if dx == 0 or dy == 0 or dx + dw >= win_w or dy + dh >= win_h:
+            continue
         if 0.18 * space <= dw <= 0.55 * space and 0.18 * space <= dh <= 0.55 * space:
             if area >= 0.55 * dw * dh and 0.55 <= dw / dh <= 1.65:
-                return True
+                gx = px0 + dx + 0.5 * dw
+                gy = py0 + dy + 0.5 * dh
+                if dx0 <= gx <= dx1 and dy0 <= gy <= dy1:
+                    if any(float(rest['x1']) - 0.10 * space <= bx <= gx + 0.20 * space for bx in bar_xs):
+                        continue
+                    # Reject specks past an undetected barline / double-barline stroke between rest and dot.
+                    if rest.get('kind') == 'quarter' and st_i is not None and 0 <= int(st_i) < len(staves):
+                        rows_b = staves[int(st_i)]['rows']
+                        by_top = max(0, int(rows_b[0] - 0.15 * space))
+                        by_bot = min(h, int(rows_b[4] + 0.15 * space) + 1)
+                        sx0 = max(0, int(round(float(rest['x1']) + 0.05 * space)))
+                        sx1 = min(w, int(round(gx + 0.25 * space)) + 1)
+                        if sx1 > sx0 and by_bot > by_top:
+                            col_sums = (layers['ink'][by_top:by_bot, sx0:sx1] > 0).sum(axis=0)
+                            if col_sums.size and int(col_sums.max()) >= int(round(3.1 * space)):
+                                continue
+                    return True
     return False
 
 
@@ -785,11 +851,12 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                 })
                 break
 
-    # Group B: near-miss rectangular blocks on free ink (including ledger-line wings and wide blocks).
+    # Group B: near-miss rectangular blocks on free ink (including ledger-line wings and wide handwritten blocks).
+    word_bands_b = layers.get('words') or []
     count, _, stats, _ = cv2.connectedComponentsWithStats(free, connectivity=8)
     for k in range(1, count):
         x, y, wide, high = (int(v) for v in stats[k][:4])
-        if not (0.8 * space <= wide <= 3.0 * space and 0.28 * space <= high <= 1.0 * space):
+        if not (0.8 * space <= wide <= 4.1 * space and 0.28 * space <= high <= 1.48 * space):
             continue
         at = y + high / 2.0
         index = next((i for i, staff in enumerate(staves)
@@ -801,11 +868,21 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         middle = (at - rows[2]) / space
         if abs(middle) > 3.5:
             continue
+        if abs(middle) > 2.25 and any(
+            wb['top'] - 0.35 * space <= at <= wb['bottom'] + 0.35 * space
+            and wb['x0'] - 0.5 * space <= x + wide / 2.0 <= wb['x1'] + 0.5 * space
+            for wb in word_bands_b
+        ):
+            continue
         box = ink[y:y + high, x:x + wide]
         cx0, cx1, fill, square = _block_core(box, space)
         bwide = cx1 - cx0
         bx0, bx1 = x + cx0, x + cx1
-        if not (0.80 * space <= bwide <= 2.35 * space and fill >= 0.65 and square >= 0.20):
+        is_wide_hw = bwide > 2.35 * space
+        if is_wide_hw:
+            if not (bwide <= 3.90 * space and abs(middle) <= 1.20 and fill >= 0.60 and square >= 0.18):
+                continue
+        elif not (0.80 * space <= bwide <= 2.35 * space and high <= 1.05 * space and fill >= 0.65 and square >= 0.20):
             continue
         sh = heads_by_staff[index]
         sb = bars.get(index, [])
@@ -818,13 +895,32 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         sits_thick = any(0.0 <= y + high - line <= 0.35 * space for line in lines) or any(
             -0.25 * space <= y - line <= 0.15 * space for line in lines
         )
-        # Reject horizontal slurs hanging directly under the top staff line (rows[0]).
+        # Reject horizontal slurs hanging directly under the top staff line (rows[0]) or curved tie-arc bellies.
         if hangs and not sits and -2.15 <= middle <= -1.45:
+            continue
+        if middle > -0.15 and not sits and _is_tie_arc_belly(box, cx0, cx1, space):
+            continue
+        # Check whether this wide handwritten block stands alone in an otherwise completely empty measure.
+        empty_bar_solo = False
+        if is_wide_hw and (hangs or sits or sits_thick) and abs(middle) <= 0.85 and fill >= 0.60 and square >= 0.22:
+            st_edges = [bx for bx in sorted(sb) if staves[index]['x0'] + 2 * space < bx < staves[index]['x1'] - space]
+            cx_m = 0.5 * (bx0 + bx1)
+            m_left = max((bx for bx in st_edges if bx < cx_m), default=float(ends[index]))
+            m_right = min((bx for bx in st_edges if bx > cx_m), default=float(staves[index]['x1']))
+            m_left_chk = m_left
+            if m_left == float(ends[index]):
+                sys_id_b = staves[index]['system']
+                sys_end_max = max((float(ends[j]) for j, stj in enumerate(staves) if stj['system'] == sys_id_b), default=m_left)
+                m_left_chk = max(m_left, sys_end_max - 0.5 * space)
+            if m_right - m_left >= 4.0 * space and not any(m_left_chk < float(h['cx']) < m_right for h in sh):
+                empty_bar_solo = True
+        if high > 1.05 * space and not empty_bar_solo:
             continue
         cands.append({
             'staff': index, 'x': (bx0 + bx1) / 2.0, 'cy': at, 'x0': bx0, 'x1': bx1, 'top': y, 'bottom': y + high,
             'middle': middle, 'is_block': True, 'hangs': hangs, 'sits': sits, 'sits_thick': sits_thick,
-            'bwide': bwide, 'block_length': _block_length(box, y, high, rows, hangs, sits, bwide),
+            'bwide': bwide, 'is_wide_hw': is_wide_hw, 'empty_bar_solo': empty_bar_solo,
+            'block_length': _block_length(box, y, high, rows, hangs, sits, bwide),
             'has_swing': False, 'slim_swing': False,
         })
 
@@ -838,6 +934,12 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         cls_idx = int(np.argmax(probs))
         prob = float(probs[cls_idx])
         if cand['is_block']:
+            if cand.get('empty_bar_solo'):
+                # Wide handwritten whole-bar block rest (> 2.35 sp) standing alone in a completely empty bar
+                # spans beyond SymNet's 3.5-space window; accept directly when notehead prob is near zero.
+                if float(probs[0] + probs[1] + probs[2] + probs[3]) < 0.05:
+                    scored.append((cand, 4, max(threshold, float(probs[4] + probs[5])), probs))
+                continue
             if cls_idx not in (4, 5):
                 continue
             p_block = float(probs[4] + probs[5])
@@ -950,13 +1052,15 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         if cand['is_block']:
             entry['hangs'] = cand['hangs']
             entry['sits'] = cand['sits']
+            if cand.get('empty_bar_solo'):
+                entry['whole_bar'] = True
             if cand['hangs'] != cand['sits']:
                 entry['length'] = cand['block_length']
         found.append(entry)
 
     # Dual-specialist handwritten rest rescue: score remaining isolated non-head candidates with symnet_hand
     # at ultra-high confidence (>= 0.94 quarter, >= 0.95 eighth/block) and near-zero head/noise probability.
-    hand_w = classify.load_hand_weights() if weights is None else None
+    hand_w = classify.load_hand_weights() if (weights is None or weights is classify.load_weights()) else None
     if hand_w is not None and hand_w is not sym_w and cands:
         leftovers = [
             c for c in cands
@@ -971,6 +1075,24 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             for cand, pr_h in zip(leftovers, l_probs):
                 p_head_h = float(pr_h[0] + pr_h[1] + pr_h[2] + pr_h[3])
                 p_noise_h = float(pr_h[18]) if len(pr_h) > 18 else 0.0
+                if cand['is_block'] and cand.get('is_wide_hw'):
+                    p_blk = float(pr_h[4] + pr_h[5])
+                    if p_blk >= 0.90 and p_head_h <= 0.08 and p_noise_h <= 0.05 and (cand['hangs'] or cand['sits']):
+                        blen = cand['block_length'] if cand['hangs'] == cand['sits'] else (Fraction(4) if cand['hangs'] else Fraction(2))
+                        entry_h = {
+                            'staff': cand['staff'], 'x': cand['x'], 'x0': cand['x0'], 'x1': cand['x1'],
+                            'top': cand['top'], 'bottom': cand['bottom'], 'middle': cand['middle'],
+                            'kind': 'block', 'length': blen, 'hangs': cand['hangs'], 'sits': cand['sits'],
+                            'neural': True, 'prob': p_blk,
+                        }
+                        if not any(
+                            r['staff'] == cand['staff']
+                            and cand['x0'] <= r['x1'] + 0.15 * space and cand['x1'] >= r['x0'] - 0.15 * space
+                            and cand['top'] <= r['bottom'] + 0.2 * space and cand['bottom'] >= r['top'] - 0.2 * space
+                            for r in found
+                        ):
+                            found.append(entry_h)
+                    continue
                 if p_head_h > 0.02 or p_noise_h > 0.02:
                     continue
                 cls_h = int(np.argmax(pr_h))
@@ -1009,11 +1131,31 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                 ):
                     found.append(entry_h)
 
-    # System-mate quarter-rest rescue probe: catches barline-touching or out-of-staff quarter rests
-    # directly aligned with a verified quarter rest on another staff of the same system.
-    all_quarter_anchors = [r for r in (existing + found) if r.get('kind') == 'quarter']
+    return found
+
+
+def system_mate_quarter_rests(layers: dict, ends: list[float], heads: list[dict], bars: dict[int, list[float]],
+                              existing: list[dict], weights: dict | None = None) -> list[dict]:
+    """System-mate quarter-rest rescue probe: catches barline-touching or out-of-staff quarter rests
+    directly aligned with a verified quarter rest on another staff of the same system (including
+    rests recovered by HandDetNet)."""
+    sym_w = _symnet_weights(weights)
+    if sym_w is None:
+        return []
+    from . import classify
+    hand_w = classify.load_hand_weights() if (weights is None or weights is classify.load_weights()) else None
+    staves = layers['staves']
+    space = layers['space']
+    bare = layers['bare'].astype(np.uint8)
+    sys_counts = {i: sum(1 for st in staves if st['system'] == staves[i]['system']) for i in range(len(staves))}
+    heads_by_staff: dict[int, list[dict]] = {i: [] for i in range(len(staves))}
+    for h in heads:
+        if 0 <= h['staff'] < len(staves):
+            heads_by_staff[h['staff']].append(h)
+    found: list[dict] = []
+    all_quarter_anchors = [r for r in existing if r.get('kind') == 'quarter']
     if all_quarter_anchors:
-        probe_meta: list[tuple[int, float, float, float, int, int, int, int]] = []
+        probe_meta: list[tuple[int, float, float, float, int, int, int, int, bool]] = []
         probe_pts: list[tuple[int, float, float]] = []
         bh, bw = bare.shape
         for si, staff in enumerate(staves):
@@ -1028,7 +1170,7 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             })
             if not mate_xs:
                 continue
-            cur_rests = [r for r in (existing + found) if r['staff'] == si]
+            cur_rests = [r for r in existing if r['staff'] == si]
             sh = heads_by_staff[si]
             y_cands = (
                 float(rows[2]),
@@ -1036,11 +1178,14 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                 float(rows[4] + 1.50 * space),
                 float(rows[0] - 1.15 * space),
                 float(rows[0] - 1.50 * space),
+                float(rows[0] - 1.90 * space),
+                float(rows[0] - 2.35 * space),
+                float(rows[0] - 2.80 * space),
             )
             for mx in mate_xs:
                 if any(abs(float(r['x']) - mx) <= 0.85 * space for r in cur_rests):
                     continue
-                for dx in (0.0, -0.35 * space, 0.35 * space):
+                for dx in (0.0, -0.35 * space, 0.35 * space, -0.70 * space, 0.70 * space):
                     px = mx + dx
                     if not (ends[si] + 0.25 * space < px < staff['x1'] - 0.25 * space):
                         continue
@@ -1073,10 +1218,15 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                         probe_meta.append((si, mx, px, py, bx0, bx1, by0, by1, has_voice_head))
         if probe_pts:
             p_probs = classify.classify_points(layers, probe_pts, sym_w)
+            p_probs_h = classify.classify_points(layers, probe_pts, hand_w) if hand_w is not None else p_probs
             best_by_slot: dict[tuple[int, float], tuple[float, tuple]] = {}
-            for meta, pr in zip(probe_meta, p_probs):
-                p_q = float(pr[6])
-                p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
+            for meta, pr, pr_h in zip(probe_meta, p_probs, p_probs_h):
+                p_q_s = float(pr[6])
+                p_q_h = float(pr_h[6])
+                p_q = max(p_q_s, p_q_h)
+                p_head_s = float(pr[0] + pr[1] + pr[2] + pr[3])
+                p_head_h = float(pr_h[0] + pr_h[1] + pr_h[2] + pr_h[3])
+                p_ns_h = float(pr_h[18]) if len(pr_h) > 18 else 0.0
                 si_m, _, _, py_m, bx0_m, bx1_m, by0_m, by1_m, has_vh = meta
                 rows_m = staves[si_m]['rows']
                 bw_m, bh_m = bx1_m - bx0_m, by1_m - by0_m
@@ -1084,9 +1234,15 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                     has_vh and abs(py_m - rows_m[2]) >= 2.8 * space
                     and 0.25 * space <= bw_m <= 0.85 * space
                     and 1.30 * space <= bh_m <= 2.50 * space
-                    and p_q >= 0.45 and p_head < 0.03 and int(np.argmax(pr)) == 6
+                    and p_q_s >= 0.45 and p_head_s < 0.03 and int(np.argmax(pr)) == 6
                 )
-                if (p_q >= 0.90 and p_head < 0.05 and int(np.argmax(pr)) == 6) or out_voice_ok:
+                hand_mate_ok = (
+                    p_q_h >= 0.92 and p_head_h <= 0.03 and p_ns_h <= 0.03
+                    and p_head_s <= 0.12 and int(np.argmax(pr_h)) == 6
+                    and 0.25 * space <= bw_m <= 1.25 * space
+                    and 1.20 * space <= bh_m <= 3.00 * space
+                )
+                if (p_q_s >= 0.90 and p_head_s < 0.05 and int(np.argmax(pr)) == 6) or out_voice_ok or hand_mate_ok:
                     slot = (meta[0], meta[1])
                     if slot not in best_by_slot or p_q > best_by_slot[slot][0]:
                         best_by_slot[slot] = (p_q, meta)

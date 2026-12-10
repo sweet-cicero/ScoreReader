@@ -1020,6 +1020,12 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
         good = [(count, abs(value), value) for value, count in shown.items() if count >= min_lost]
         if good:
             key = max(good)[2]
+        elif len(clear) == 1:
+            ck = next(iter(clear))
+            n_clear_ck = sum(1 for row in vote_rows if row['key'] == ck and row['miss'] <= KEY_LOST[0] and not row.get('weak'))
+            n_any_ck = sum(1 for row in vote_rows if row['key'] == ck and row['miss'] <= 1.15)
+            if n_clear_ck >= KEY_LOST[1] and n_any_ck >= max(KEY_LOST[1] + 2, math.ceil(0.30 * n_cleffed)):
+                key = ck
     if KEY_STRONG:
         for sort in (-1, 1):
             shown = {}
@@ -1076,7 +1082,8 @@ def hymn_key(pages: list[list[dict]]) -> int | None:
     return vote_key(rows) if len(pages) >= 2 and rows else None
 
 
-def system_keys(rows: list[dict], systems: list[int], key: int) -> list[int]:
+def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dict] | None = None,
+                key_before: int | None = None) -> list[int]:
     """The key of each staff: the page's key, or with KEY_SYSTEM the key that all the staves of its system show well.
     A system that shows fewer signs of the page's sort has lost signs, and it keeps the page's key."""
     keys = [key] * len(rows)
@@ -1093,6 +1100,99 @@ def system_keys(rows: list[dict], systems: list[int], key: int) -> list[int]:
         if all(rows[index]['miss'] <= KEY_SYSTEM and not rows[index].get('weak') for index in own):
             for index in own:
                 keys[index] = other
+    # Single-staff two-section page (e.g. a hymn in 1 flat followed by a second piece in C major on the same page):
+    # if every system has 1 staff (len >= 6) and a contiguous prefix or suffix of >= 3 staves all clearly show
+    # the same non-zero key while >= 75% of the remaining staves (>= 3) show the page key and none show the other key,
+    # preserve that section's key.
+    if len(rows) >= 6 and len(set(systems)) == len(rows):
+        def _same_other(row: dict, target: int) -> bool:
+            return (row['key'] == target and target != 0 and target != key
+                    and not (target * key > 0 and abs(target) < abs(key))
+                    and row['miss'] <= 1.15)
+
+        def _clear_anchor(row: dict, target: int) -> bool:
+            return _same_other(row, target) and row['miss'] <= KEY_SYSTEM and not row.get('weak')
+
+        k0 = rows[0]['key']
+        if _same_other(rows[0], k0):
+            pref = 0
+            while pref < len(rows) and _same_other(rows[pref], k0):
+                pref += 1
+            block, rest = rows[:pref], rows[pref:]
+            if pref >= 3 and len(rest) >= 3 and any(_clear_anchor(r, k0) for r in block) \
+                    and sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest) \
+                    and not any(_same_other(r, k0) for r in rest):
+                for idx in range(pref):
+                    keys[idx] = k0
+        kn = rows[-1]['key']
+        if _same_other(rows[-1], kn):
+            suff = 0
+            while suff < len(rows) and _same_other(rows[len(rows) - 1 - suff], kn):
+                suff += 1
+            block, rest = rows[len(rows) - suff:], rows[:len(rows) - suff]
+            if suff >= 3 and len(rest) >= 3 and any(_clear_anchor(r, kn) for r in block) \
+                    and sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest) \
+                    and not any(_same_other(r, kn) for r in rest):
+                for idx in range(len(rows) - suff, len(rows)):
+                    keys[idx] = kn
+        if key != 0 and staves is not None and len(staves) == len(rows):
+            max_w = max((float(s['x1']) - float(s['x0']) for s in staves), default=0.0)
+            pref0 = 0
+            while pref0 < len(rows) and rows[pref0]['key'] == 0:
+                pref0 += 1
+            if pref0 >= 3 and len(rows) - pref0 >= 2 and max_w > 0:
+                end_w = float(staves[pref0 - 1]['x1']) - float(staves[pref0 - 1]['x0'])
+                rem = rows[pref0:]
+                n_anc = sum(1 for r in rem if r['key'] == key and r['miss'] <= KEY_SYSTEM and not r.get('weak'))
+                if (end_w <= 0.72 * max_w or key_before == 0) and n_anc >= 2:
+                    for idx in range(pref0):
+                        keys[idx] = 0
+        if key == 0 and staves is not None and len(staves) == len(rows):
+            max_w = max((float(s['x1']) - float(s['x0']) for s in staves), default=0.0)
+            pref0 = 0
+            while pref0 < len(rows) and rows[pref0]['key'] == 0:
+                pref0 += 1
+            if pref0 >= 2 and len(rows) - pref0 >= 2 and max_w > 0:
+                end_w = float(staves[pref0 - 1]['x1']) - float(staves[pref0 - 1]['x0'])
+                gaps_p = [float(staves[i + 1]['rows'][0]) - float(staves[i]['rows'][-1]) for i in range(len(staves) - 1)]
+                med_gap_p = float(np.median(gaps_p)) if gaps_p else 0.0
+                wide_break = med_gap_p > 0 and gaps_p[pref0 - 1] >= 1.65 * med_gap_p
+                rem = rows[pref0:]
+                anc_keys = [r['key'] for r in rem if r['key'] != 0 and r['miss'] <= KEY_SYSTEM and not r.get('weak')]
+                if (end_w <= 0.72 * max_w or wide_break) and len(anc_keys) >= 2 and len(set(anc_keys)) == 1:
+                    other_k = anc_keys[0]
+                    if not any(r['key'] != 0 and r['key'] != other_k and r['miss'] <= 1.15 for r in rem):
+                        for idx in range(pref0, len(rows)):
+                            keys[idx] = other_k
+    if len(rows) >= 5 and len(set(systems)) == len(rows) and key != 0 and staves is not None and len(staves) == len(rows):
+        # Two-hymn single-staff page separated by a wide section gap (e.g. Tone 7 in 1 flat above Tone 8 in C):
+        # preserve C major (key == 0) on the lower hymn when all suffix staves show zero accidentals.
+        gaps = [float(staves[i + 1]['rows'][0]) - float(staves[i]['rows'][-1]) for i in range(len(staves) - 1)]
+        med_gap = float(np.median(gaps)) if gaps else 0.0
+        if med_gap > 0:
+            split_i = 1 + int(np.argmax(gaps))
+            if gaps[split_i - 1] >= 1.65 * med_gap and split_i >= 2 and len(rows) - split_i >= 2:
+                pref_r, suff_r = rows[:split_i], rows[split_i:]
+                n_pref = sum(1 for r in pref_r if r['key'] == key and r['miss'] <= 1.15)
+                if n_pref >= 2 and all(r['key'] == 0 for r in suff_r) and (
+                        suff_r[0].get('time') or gaps[split_i - 1] >= 1.9 * med_gap):
+                    for idx in range(split_i, len(rows)):
+                        keys[idx] = 0
+        # Evenly-spaced pre-lined manuscript paper where a new C-major section opens mid-page with an explicit
+        # time signature after >= 3 staves in `key`, and >= 80% of the >= 3 suffix staves show zero key accidentals
+        # (with zero clear non-weak anchors for `key` anywhere in the suffix).
+        if len(rows) >= 6 and all(k == key for k in keys):
+            for split_i in range(3, len(rows) - 2):
+                if not rows[split_i].get('time') or rows[split_i]['key'] != 0:
+                    continue
+                pref_r, suff_r = rows[:split_i], rows[split_i:]
+                n_pref = sum(1 for r in pref_r if r['key'] == key and r['miss'] <= 1.15)
+                n_zero = sum(1 for r in suff_r if r['key'] == 0)
+                has_clear_key = any(r['key'] == key and r['miss'] <= KEY_SYSTEM and not r.get('weak') for r in suff_r)
+                if n_pref >= max(3, int(0.75 * len(pref_r))) and n_zero >= 0.80 * len(suff_r) and not has_clear_key:
+                    for idx in range(split_i, len(rows)):
+                        keys[idx] = 0
+                    break
     return keys
 
 
@@ -1202,6 +1302,12 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             base_clef = 'G' if clef == 'G8vb' else clef
             if base_clef in tally[number]:
                 tally[number][base_clef] += CLEF_BEFORE
+    slot_clefs = ['G' if tally[n]['G'] > tally[n]['F'] else 'F' for n in range(width)]
+    # In choral/keyboard systems, treble (G) staves never sit strictly below bass (F) staves.
+    for n in range(width - 1):
+        if slot_clefs[n] == 'F' and any(slot_clefs[m] == 'G' for m in range(n + 1, width)):
+            if tally[n]['F'] - tally[n]['G'] < 3.0:
+                slot_clefs[n] = 'G'
     clefs, ends = [], []
     # A clef that the copy lost still takes its room: as much as the clefs that the page shows, from the staff's left end.
     rooms = [(start['x1'] - start['left']) / staff['space'] for start, staff in zip(starts, staves) if start['clef']]
@@ -1209,8 +1315,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     kind = 'sharp' if key > 0 else 'flat'
     seen = []          # for each staff: (where its notes begin, what shows it: 'key', 'clef' or None)
     for start, staff in zip(starts, staves):
-        votes = tally[staff['number']]
-        clefs.append('G' if votes['G'] > votes['F'] else 'F')
+        clefs.append(slot_clefs[staff['number']])
         # Where the notes of this staff begin: after its own key signature when it shows the page's key; if not,
         # after the room that the page's key signature takes.
         own = [found for (clef, sort), (found, _) in start['chains'].items() if sort == kind and len(found) >= abs(key)] if key else []
@@ -1243,10 +1348,21 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             lefts.setdefault(staff['system'], []).append(start['left'])
     shows: dict = {}     # for each system: where the staves that show their own clef or key begin
     guessed = []
+    sys_key_ends: dict[int, list[float]] = {}
+    for (end_k, shown_k), st_k in zip(seen, staves):
+        if shown_k == 'key' and end_k is not None:
+            sys_key_ends.setdefault(st_k['system'], []).append(float(end_k))
     for (end, shown), start, staff in zip(seen, starts, staves):
         left = start['left'] if start['clef'] or staff['system'] not in lefts else float(np.median(lefts[staff['system']]))
         if usual is not None and (end is None or (end - left) / staff['space'] > usual + USUAL_START) and shown != 'reach':
             end, shown = left + usual * staff['space'], None
+        elif (best == 'key' and key and shown == 'clef' and end is not None
+              and len(sys_key_ends.get(staff['system'], ())) >= 2):
+            # When all sibling staves of this system show the page's key signature well past this staff's
+            # clef-only estimate, advance to the system's key-signature end so the missed flat/sharp isn't read as a note.
+            sys_med_end = float(np.median(sys_key_ends[staff['system']]))
+            if sys_med_end - end >= 1.5 * staff['space']:
+                end = sys_med_end
         elif end is None and NO_CLEF is not None and not rooms and clefs_before and len(clefs_before) >= 2 \
                 and sum(1 for other in staves if other['system'] == staff['system']) == len(clefs_before):
             end = left + NO_CLEF * staff['space']
@@ -1255,18 +1371,27 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             end += (abs(key) * 1.1 + 1.0) * staff['space'] if key else 0.0
         ends.append(end)
         guessed.append(shown is None)
-        if shown is not None:
+        if shown is not None and start['left'] - staff['x0'] < 3.0 * staff['space']:
             shows.setdefault(staff['system'], []).append((end, staff['x0']))
     if SYSTEM_START is not None:
         for index, staff in enumerate(staves):
             # The staves of a system have one left end: a staff that begins elsewhere is no witness.
             there = [end for end, left in shows.get(staff['system'], []) if abs(left - staff['x0']) <= SYSTEM_START * staff['space']]
-            if guessed[index] and there and ends[index] - float(np.median(there)) >= SYSTEM_START * staff['space']:
-                ends[index] = float(np.median(there))
+            if not there:
+                continue
+            med_there = float(np.median(there))
+            runaway_clef = (
+                starts[index]['left'] - staff['x0'] >= 3.0 * staff['space']
+                and ends[index] - med_there >= 2.5 * staff['space']
+            )
+            if (guessed[index] and ends[index] - med_there >= SYSTEM_START * staff['space']) or runaway_clef:
+                ends[index] = med_there
     for index, (start, staff) in enumerate(zip(starts, staves)):
-        if start['clef'] is None and start['key'] == 0 and start['time'] is None:
+        if start['clef'] is None and start['key'] == 0 and start['time'] is None \
+                and not (key != 0 and shows.get(staff['system'])):
             # Keep the opening margin tight on a clef-less continuation staff when the clef zone is empty,
-            # so opening half or quarter rests are not clipped.
+            # so opening half or quarter rests (or clef-less system chords) are not clipped (never pull back
+            # before a sibling staff's clef/key start on the same system when a scan clips the left margin).
             sp = staff['space']
             free = _free(layers)
             y0 = max(0, int(staff['rows'][0] - 1.5 * sp))
@@ -1274,13 +1399,21 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             cx0 = max(0, int(start['left'] + 0.45 * sp))
             cx1 = min(free.shape[1], int(start['left'] + 1.9 * sp))
             clef_ink = float(free[y0:y1, cx0:cx1].sum()) / (sp * sp) if cx1 > cx0 and y1 > y0 else 0.0
-            if clef_ink < 0.18:
+            cx0_b = max(0, int(start['left'] + 1.0 * sp))
+            cx1_b = min(free.shape[1], int(start['left'] + 2.6 * sp))
+            clef_ink_b = float(free[y0:y1, cx0_b:cx1_b].sum()) / (sp * sp) if cx1_b > cx0_b and y1 > y0 else 0.0
+            if clef_ink < 0.18 or clef_ink_b < 0.12:
                 ends[index] = min(ends[index], start['end'] + 0.5 * sp)
-    keys = system_keys(starts, [staff['system'] for staff in staves], key)
+    keys = system_keys(starts, [staff['system'] for staff in staves], key, staves=staves, key_before=key_before)
+    for index, (start, staff) in enumerate(zip(starts, staves)):
+        if keys[index] != key and keys[index] != 0 and start['key'] == keys[index]:
+            ends[index] = max(ends[index], float(start['end']))
+        elif keys[index] == 0 and key != 0 and start['clef']:
+            ends[index] = float(start['time']['x1']) if start.get('time') else float(start['x1'])
     if KEY_PLACES and key:
         # A bold key signature that the notes of the staff would begin in: they begin after it.
         for index, (start, staff) in enumerate(zip(starts, staves)):
-            if not start['clef']:
+            if not start['clef'] or keys[index] == 0:
                 continue
             time = start.get('time')
             placed = key_end(layers, staff, start['x1'] + 1, min(start['x0'] + 13 * staff['space'], time['x0'] - 1 if time else float('inf')),

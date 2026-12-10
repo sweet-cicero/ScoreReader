@@ -278,6 +278,48 @@ def _beamed_triplets(layers: dict, heads: list[dict]) -> list[dict]:
                 digit_box = (bx0 + cx, by0 + cy, cw, ch)
                 break
             if digit_box is None:
+                # Fallback for handwritten `- 3 -` under/over a 3-note beamed group: wide/slanted digit `3`
+                # flanked on both sides by short horizontal/slanted dash strokes between x0 and x2.
+                fx0 = max(0, int(x0 - 0.8 * space))
+                fx1 = min(bare.shape[1], int(x2 + 0.8 * space) + 1)
+                if fx1 > fx0 and by1 > by0:
+                    fwin = bare[by0:by1, fx0:fx1].copy()
+                    for lx in range(fx0, fx1):
+                        ly = e0 + (e2 - e0) * (lx - x0) / max(1.0, x2 - x0)
+                        r0, r1 = max(0, int(ly - 0.35 * space) - by0), min(fwin.shape[0], int(ly + 0.35 * space) + 1 - by0)
+                        if r1 > r0:
+                            fwin[r0:r1, lx - fx0] = 0
+                    fncc, flab, fstat, _ = cv2.connectedComponentsWithStats(fwin.astype(np.uint8), connectivity=8)
+                    dashes: list[tuple[float, float, float, float]] = []
+                    cands3: list[tuple[int, int, int, int, float, float]] = []
+                    for lab in range(1, fncc):
+                        cx, cy, cw, ch, ca = (int(v) for v in fstat[lab])
+                        if cw >= 1.0 * space and ch <= 0.90 * space and cw >= 1.8 * max(1, ch) and ca >= 0.25 * cw * ch:
+                            dashes.append((fx0 + cx, fx0 + cx + cw, by0 + cy + ch / 2.0, float(cw)))
+                        elif 0.75 * space <= ch <= 1.85 * space and 0.55 * space <= cw <= 1.95 * space and 0.55 <= ch / max(1, cw) <= 2.3:
+                            m3 = (flab[cy:cy + ch, cx:cx + cw] == lab)
+                            if 0.25 <= float(m3.mean()) <= 0.68:
+                                # No enclosed holes (excludes 0, 6, 8, 9, o, a, e)
+                                pad3 = np.pad((~m3).astype(np.uint8), 1, constant_values=1)
+                                hcnt, _, hst, _ = cv2.connectedComponentsWithStats(pad3, connectivity=4)
+                                h_area = sum(int(hst[j, cv2.CC_STAT_AREA]) for j in range(1, hcnt)
+                                             if hst[j, cv2.CC_STAT_LEFT] > 0 and hst[j, cv2.CC_STAT_TOP] > 0
+                                             and hst[j, cv2.CC_STAT_LEFT] + hst[j, cv2.CC_STAT_WIDTH] < pad3.shape[1]
+                                             and hst[j, cv2.CC_STAT_TOP] + hst[j, cv2.CC_STAT_HEIGHT] < pad3.shape[0])
+                                if h_area <= 0.04 * space * space:
+                                    mx = fx0 + cx + cw / 2.0
+                                    my = by0 + cy + ch / 2.0
+                                    if abs(mx - x1) <= 1.4 * space:
+                                        cands3.append((fx0 + cx, by0 + cy, cw, ch, mx, my))
+                    for d_x, d_y, d_w, d_h, mx, my in cands3:
+                        has_l = any(dx1 <= d_x + 0.15 * space and d_x - dx1 <= 1.6 * space
+                                    and abs(dy - my) <= 0.90 * space for _, dx1, dy, _ in dashes)
+                        has_r = any(dx0 >= d_x + d_w - 0.15 * space and dx0 - (d_x + d_w) <= 1.6 * space
+                                    and abs(dy - my) <= 0.90 * space for dx0, _, dy, _ in dashes)
+                        if has_l and has_r:
+                            digit_box = (d_x, d_y, d_w, d_h)
+                            break
+            if digit_box is None:
                 i += 1
                 continue
             group_heads = [head for col in (c0, c1, c2) for head, _ in col]

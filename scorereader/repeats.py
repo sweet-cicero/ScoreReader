@@ -28,7 +28,8 @@ DOT_SIZE = (0.13, 0.78)  # Allowed dot width and height, in staff spaces.
 DOT_ASPECT = (0.40, 2.25)  # Allowed dot width-to-height ratio.
 DOT_FILL = 0.48          # Minimum solid ink ratio inside a dot bounding box.
 SPACE2_Y = (1.18, 1.82)  # Allowed upper dot center, in staff spaces below rows[0].
-SPACE3_Y = (2.18, 2.82)  # Allowed lower dot center, in staff spaces below rows[0].
+SPACE3_Y = (2.18, 2.82)  # Allowed lower dot center (or upper of shifted pair), in staff spaces below rows[0].
+SPACE4_Y = (3.15, 3.82)  # Allowed lower dot center when handwritten repeat dots sit in spaces 3 & 4.
 DOT_DY = (0.65, 1.35)    # Allowed vertical distance between the two dots, in staff spaces.
 DOT_DX_MAX = 0.30        # Maximum horizontal offset between the two dots, in staff spaces.
 DOT_SIZE_RATIO = 2.2     # Maximum width or height ratio between the two dots.
@@ -110,7 +111,8 @@ def _double_bar_candidates(ink: np.ndarray, no_lines: np.ndarray, staff: dict, s
     candidates: list[dict] = []
     seen_keys: set[tuple[str, int]] = set()
 
-    def _add(direction: str, left_x: int, right_x: int, thin_edge: int, thick_w: int, thin_w: int) -> None:
+    def _add(direction: str, left_x: int, right_x: int, thin_edge: int, thick_w: int, thin_w: int,
+             thin_pair: bool = False) -> None:
         x_mid = (left_x + right_x) / 2.0
         if x_mid <= staff['x0'] + LEFT_GUARD * sp:
             return
@@ -126,6 +128,7 @@ def _double_bar_candidates(ink: np.ndarray, no_lines: np.ndarray, staff: dict, s
             'thin_edge': thin_edge,
             'thick_w': thick_w,
             'thin_w': thin_w,
+            'thin_pair': thin_pair,
             'runs': runs,
         })
 
@@ -137,10 +140,16 @@ def _double_bar_candidates(ink: np.ndarray, no_lines: np.ndarray, staff: dict, s
         gap = b0 - a1 - 1
         if not (gap_lo <= gap <= gap_hi) or not _clean_gap(a1, b0):
             continue
-        if thick_lo <= aw <= thick_hi and thin_lo <= bw <= thin_hi and aw >= THICK_RATIO * bw and _solid_thick(a0, a1):
+        is_std_fwd = thick_lo <= aw <= thick_hi and thin_lo <= bw <= thin_hi and aw >= THICK_RATIO * bw and _solid_thick(a0, a1)
+        is_std_bwd = thick_lo <= bw <= thick_hi and thin_lo <= aw <= thin_hi and bw >= THICK_RATIO * aw and _solid_thick(b0, b1)
+        if is_std_fwd:
             _add('forward', a0, b1, b1, aw, bw)
-        if thick_lo <= bw <= thick_hi and thin_lo <= aw <= thin_hi and bw >= THICK_RATIO * aw and _solid_thick(b0, b1):
+        if is_std_bwd:
             _add('backward', a0, b1, a0, bw, aw)
+        # Handwritten double repeat barlines (||: and :||) often draw both strokes with the same pen width.
+        if not is_std_fwd and not is_std_bwd and thin_lo <= aw <= thick_hi and thin_lo <= bw <= thick_hi:
+            _add('forward', a0, b1, b1, aw, bw, thin_pair=True)
+            _add('backward', a0, b1, a0, bw, aw, thin_pair=True)
 
     # Check thick bars that missed a faint or leaning thin bar on either side.
     for a0, a1 in runs:
@@ -159,6 +168,28 @@ def _double_bar_candidates(ink: np.ndarray, no_lines: np.ndarray, staff: dict, s
                 _add('forward', a0, t1, t1, aw, tw)
             else:
                 _add('backward', t0, a1, t0, aw, tw)
+
+    # Slanted handwritten repeat barlines (e.g. ||: or :|| drawn at a slight slant so 1-px vertical columns drop < 0.72):
+    # require strict cross-staff dot confirmation (thin_pair=True -> n_dots >= 2 on multi-staff systems).
+    wide5 = cv2.dilate(strip, np.ones((1, 5), np.uint8))
+    fill5 = wide5.mean(axis=0)
+    runs5 = _extract_runs(fill5 >= 0.72, x0)
+    for idx in range(len(runs5) - 1):
+        a0, a1 = runs5[idx]
+        b0, b1 = runs5[idx + 1]
+        gap = b0 - a1 - 1
+        aw, bw = a1 - a0 + 1, b1 - b0 + 1
+        if 0 <= gap <= gap_hi and aw <= thick_hi + 6 and bw <= thick_hi + 6:
+            _add('forward', a0, b1, b1, aw, bw, thin_pair=True)
+            _add('backward', a0, b1, a0, bw, aw, thin_pair=True)
+    for a0, a1 in runs5:
+        aw = a1 - a0 + 1
+        if aw <= thick_hi + 8:
+            mid_r = 0.5 * (a0 + a1)
+            if staff['x0'] + LEFT_GUARD * sp < mid_r <= staff['x0'] + 9.5 * sp:
+                _add('forward', a0, a1, a1, aw, aw, thin_pair=True)
+            if mid_r >= staff['x1'] - 2.2 * sp:
+                _add('backward', a0, a1, a0, aw, aw, thin_pair=True)
 
     return candidates
 
@@ -204,10 +235,11 @@ def _has_repeat_dots(
     staff: dict,
     sp: float,
     cand: dict,
+    allow_space34: bool = False,
 ) -> bool:
-    """Checks for two vertically stacked repeat dots in spaces 2 and 3 beside a thin bar."""
+    """Checks for two vertically stacked repeat dots in spaces 2 & 3 (or 3 & 4 when allow_space34) beside a thin bar."""
     height, width = no_lines.shape
-    r0, _, r2, _, r4 = staff['rows']
+    r0, _, r2, r3, r4 = staff['rows']
     direction = cand['direction']
     thin_edge = cand['thin_edge']
 
@@ -239,8 +271,9 @@ def _has_repeat_dots(
     n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(band, 8)
     size_lo = max(2.0, DOT_SIZE[0] * sp)
     size_hi = DOT_SIZE[1] * sp
-    top_dots: list[dict] = []
-    bot_dots: list[dict] = []
+    sp2_dots: list[dict] = []
+    sp3_dots: list[dict] = []
+    sp4_dots: list[dict] = []
 
     for lbl in range(1, n_labels):
         left = int(stats[lbl, cv2.CC_STAT_LEFT])
@@ -257,7 +290,7 @@ def _has_repeat_dots(
         # Reject components clipped by the vertical band edges, the far horizontal edge, or touching the thin bar.
         if top == 0 or top + h >= band.shape[0]:
             continue
-        clear_px = max(2, int(round(DOT_CLEAR * sp)))
+        clear_px = 1 if allow_space34 else max(2, int(round(DOT_CLEAR * sp)))
         if direction == 'forward':
             if left < clear_px or left + w - 1 >= far_edge:
                 continue
@@ -268,13 +301,12 @@ def _has_repeat_dots(
         cx = x_lo + float(centroids[lbl, 0])
         cy = y_lo + float(centroids[lbl, 1])
         dx = (cx - thin_edge) / sp if direction == 'forward' else (thin_edge - cx) / sp
-        if not (DOT_SPAN[0] <= dx <= DOT_SPAN[1]):
+        min_dx = 0.16 if allow_space34 else DOT_SPAN[0]
+        if not (min_dx <= dx <= DOT_SPAN[1]):
             continue
 
         comp_y0 = y_lo + top
         comp_y1 = comp_y0 + h - 1
-        if comp_y0 < r2 - 1.0 and comp_y1 > r2 + 1.0:
-            continue
 
         comp_mask = (labels[top:top + h, left:left + w] == lbl).astype(np.uint8)
         if _has_enclosed_hole(comp_mask):
@@ -283,24 +315,33 @@ def _has_repeat_dots(
         y_norm = (cy - r0) / sp
         item = {'cx': cx, 'cy': cy, 'dx': dx, 'x0': x_lo + left, 'w': w, 'h': h, 'y_norm': y_norm}
         if SPACE2_Y[0] <= y_norm <= SPACE2_Y[1]:
-            top_dots.append(item)
+            if not (comp_y0 < r2 - 1.0 and comp_y1 > r2 + 1.0):
+                sp2_dots.append(item)
         elif SPACE3_Y[0] <= y_norm <= SPACE3_Y[1]:
-            bot_dots.append(item)
+            if not (comp_y0 < r2 - 1.0 and comp_y1 > r2 + 1.0):
+                sp3_dots.append(item)
+        elif allow_space34 and SPACE4_Y[0] <= y_norm <= SPACE4_Y[1]:
+            if not (comp_y0 < r3 - 1.0 and comp_y1 > r3 + 1.0):
+                sp4_dots.append(item)
 
-    for td in top_dots:
-        for bd in bot_dots:
-            dy = bd['cy'] - td['cy']
-            if not (DOT_DY[0] * sp <= dy <= DOT_DY[1] * sp):
-                continue
-            if abs(td['cx'] - bd['cx']) > DOT_DX_MAX * sp:
-                continue
-            if max(td['w'], bd['w']) > DOT_SIZE_RATIO * min(td['w'], bd['w']):
-                continue
-            if max(td['h'], bd['h']) > DOT_SIZE_RATIO * min(td['h'], bd['h']):
-                continue
-            if direction == 'backward' and _looks_like_augmentation_dots(no_lines, td, bd, sp):
-                continue
-            return True
+    pair_groups = [(sp2_dots, sp3_dots)]
+    if allow_space34:
+        pair_groups.append((sp3_dots, sp4_dots))
+    for top_dots, bot_dots in pair_groups:
+        for td in top_dots:
+            for bd in bot_dots:
+                dy = bd['cy'] - td['cy']
+                if not (DOT_DY[0] * sp <= dy <= DOT_DY[1] * sp):
+                    continue
+                if abs(td['cx'] - bd['cx']) > DOT_DX_MAX * sp:
+                    continue
+                if max(td['w'], bd['w']) > DOT_SIZE_RATIO * min(td['w'], bd['w']):
+                    continue
+                if max(td['h'], bd['h']) > DOT_SIZE_RATIO * min(td['h'], bd['h']):
+                    continue
+                if direction == 'backward' and _looks_like_augmentation_dots(no_lines, td, bd, sp):
+                    continue
+                return True
     return False
 
 
@@ -400,11 +441,16 @@ def read_repeats(
                     matched['is_end'] = matched['is_end'] or cand['is_end']
                     matched['x'] = float(np.median([it['x'] for it in matched['items'].values()]))
 
+        has_sys_fwd = any(
+            cl['direction'] == 'forward' and sum(1 for it in cl['items'].values() if it['has_dots']) >= 2
+            for cl in clusters
+        )
         for cl in clusters:
             items = cl['items']
             n_dots = sum(1 for it in items.values() if it['has_dots'])
             n_bars = len(items)
-            if n_dots >= 2 or (n_dots >= 1 and n_bars == len(sys_staves)):
+            all_thin = all(it.get('thin_pair') for it in items.values())
+            if n_dots >= 2 or ((not all_thin or (cl['is_end'] and has_sys_fwd)) and n_dots >= 1 and n_bars == len(sys_staves)):
                 for s_idx in sys_staves:
                     if s_idx in items:
                         confirmed[s_idx].append(items[s_idx])
@@ -417,6 +463,154 @@ def read_repeats(
                             'right': x_pos,
                             'x': x_pos,
                         })
+
+        # Handwritten idiom: double vertical bar at the left system margin (before the clef) paired
+        # with repeat dots directly after the upper (treble) clef, when the system has a closing ':||'.
+        has_sys_bwd = any(c['direction'] == 'backward' for s_idx in sys_staves for c in confirmed[s_idx])
+        has_conf_fwd = any(c['direction'] == 'forward' for s_idx in sys_staves for c in confirmed[s_idx])
+        if has_sys_bwd and not has_conf_fwd:
+            left_dbl_ok = True
+            left_edges: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
+            for s_idx in sys_staves:
+                st = staves[s_idx]
+                sp_l = float(st.get('space') or page_space)
+                r0_l, _, _, _, r4_l = st['rows']
+                t_l, b_l = max(0, int(round(r0_l))), min(ink.shape[0] - 1, int(round(r4_l)))
+                lx0 = max(0, int(round(st['x0'] - 0.6 * sp_l)))
+                lx1 = min(ink.shape[1], int(round(st['x0'] + 1.6 * sp_l)))
+                if b_l <= t_l or lx1 <= lx0:
+                    left_dbl_ok = False
+                    break
+                l_runs = _extract_runs(ink[t_l:b_l + 1, lx0:lx1].mean(axis=0) >= BAR_FILL, lx0)
+                if len(l_runs) < 2:
+                    left_dbl_ok = False
+                    break
+                a0, a1 = l_runs[0]
+                b0, b1 = l_runs[1]
+                lgap = b0 - a1 - 1
+                if not (max(2.0, BAR_GAP[0] * sp_l) <= lgap <= BAR_GAP[1] * sp_l):
+                    left_dbl_ok = False
+                    break
+                left_edges[s_idx] = (a0, b1, l_runs)
+            if left_dbl_ok:
+                # Check upper staff for two stacked round dots in spaces 2 & 3 after the clef
+                # (a treble clef never has two isolated stacked dots in spaces 2 & 3).
+                top_s = sys_staves[0]
+                st0 = staves[top_s]
+                sp0 = float(st0.get('space') or page_space)
+                r0_t, _, r2_t, _, r4_t = st0['rows']
+                yl0 = max(0, int(round(r0_t - 0.15 * sp0)))
+                yl1 = min(ink.shape[0], int(round(r4_t + 0.15 * sp0)) + 1)
+                xl0 = min(ink.shape[1], int(round(st0['x0'] + 1.2 * sp0)))
+                xl1 = min(ink.shape[1], int(round(st0['x0'] + 5.2 * sp0)))
+                if yl1 - yl0 >= 5 and xl1 - xl0 >= 5:
+                    band_l = no_lines[yl0:yl1, xl0:xl1].copy()
+                    n_lbl, lbls, st_cc, cts = cv2.connectedComponentsWithStats(band_l, 8)
+                    sz_lo, sz_hi = max(2.0, DOT_SIZE[0] * sp0), DOT_SIZE[1] * sp0
+                    td_l, bd_l = [], []
+                    for lb in range(1, n_lbl):
+                        lf = int(st_cc[lb, cv2.CC_STAT_LEFT])
+                        tp = int(st_cc[lb, cv2.CC_STAT_TOP])
+                        ww = int(st_cc[lb, cv2.CC_STAT_WIDTH])
+                        hh = int(st_cc[lb, cv2.CC_STAT_HEIGHT])
+                        ar = int(st_cc[lb, cv2.CC_STAT_AREA])
+                        if ar < 4 or not (sz_lo <= ww <= sz_hi and sz_lo <= hh <= sz_hi):
+                            continue
+                        if not (DOT_ASPECT[0] <= (ww / max(1, hh)) <= DOT_ASPECT[1]):
+                            continue
+                        if ar / max(1, ww * hh) < DOT_FILL or tp == 0 or tp + hh >= band_l.shape[0]:
+                            continue
+                        cy_d = yl0 + float(cts[lb, 1])
+                        cx_d = xl0 + float(cts[lb, 0])
+                        if (yl0 + tp) < r2_t - 1.0 and (yl0 + tp + hh - 1) > r2_t + 1.0:
+                            continue
+                        cm = (lbls[tp:tp + hh, lf:lf + ww] == lb).astype(np.uint8)
+                        if _has_enclosed_hole(cm):
+                            continue
+                        yn = (cy_d - r0_t) / sp0
+                        it_d = {'cx': cx_d, 'cy': cy_d, 'w': ww, 'h': hh}
+                        if SPACE2_Y[0] <= yn <= SPACE2_Y[1]:
+                            td_l.append(it_d)
+                        elif SPACE3_Y[0] <= yn <= SPACE3_Y[1]:
+                            bd_l.append(it_d)
+                    post_clef_dots = any(
+                        DOT_DY[0] * sp0 <= (bd['cy'] - td['cy']) <= DOT_DY[1] * sp0
+                        and abs(td['cx'] - bd['cx']) <= DOT_DX_MAX * sp0
+                        and max(td['w'], bd['w']) <= DOT_SIZE_RATIO * min(td['w'], bd['w'])
+                        and max(td['h'], bd['h']) <= DOT_SIZE_RATIO * min(td['h'], bd['h'])
+                        for td in td_l for bd in bd_l
+                    )
+                    if post_clef_dots:
+                        for s_idx in sys_staves:
+                            a0_s, b1_s, _ = left_edges[s_idx]
+                            confirmed[s_idx].append({
+                                'direction': 'forward',
+                                'left': a0_s,
+                                'right': b1_s,
+                                'x': 0.5 * (a0_s + b1_s),
+                            })
+
+    # Page-level fallback: when a page has a confirmed backward repeat (:||) and zero forward repeats yet,
+    # detect a multi-staff system-spanning vertical barline standing after the clef/key (and before the first
+    # interior measure end) with stacked repeat dots (spaces 2&3 or 3&4) immediately to its right.
+    has_page_bwd = any(c['direction'] == 'backward' for cl_list in confirmed.values() for c in cl_list)
+    has_page_fwd = any(c['direction'] == 'forward' for cl_list in confirmed.values() for c in cl_list)
+    if has_page_bwd and not has_page_fwd:
+        for sys_staves in by_system.values():
+            if len(sys_staves) < 2:
+                continue
+            top_st = staves[sys_staves[0]]
+            bot_st = staves[sys_staves[-1]]
+            sp_sys = float(top_st.get('space') or page_space)
+            y_sys0 = max(0, int(round(top_st['rows'][0])))
+            y_sys1 = min(ink.shape[0] - 1, int(round(bot_st['rows'][4])))
+            x_sys0 = max(0, int(round(max(staves[i]['x0'] for i in sys_staves) + 3.0 * sp_sys)))
+            first_edges = [
+                min(x for x in bars_by_staff.get(i, []) if staves[i]['x0'] + 2.0 * sp_sys < x < staves[i]['x1'] - sp_sys)
+                for i in sys_staves
+                if any(staves[i]['x0'] + 2.0 * sp_sys < x < staves[i]['x1'] - sp_sys for x in bars_by_staff.get(i, []))
+            ]
+            x_lim = (min(first_edges) - 1.5 * sp_sys) if first_edges else (x_sys0 + 14.0 * sp_sys)
+            x_sys1 = min(ink.shape[1], int(round(x_lim)))
+            if y_sys1 <= y_sys0 + 10 or x_sys1 <= x_sys0 + 4:
+                continue
+            sys_strip = cv2.dilate(ink[y_sys0:y_sys1 + 1, x_sys0:x_sys1].astype(np.uint8), np.ones((1, 5), np.uint8))
+            sys_runs = _extract_runs(sys_strip.mean(axis=0) >= 0.78, x_sys0)
+            found_sys_bar = None
+            for a0, a1 in sys_runs:
+                if (a1 - a0 + 1) > THICK_MAX * sp_sys + 12:
+                    continue
+                hit_dots = False
+                for i in sys_staves:
+                    st_i = staves[i]
+                    sp_i = float(st_i.get('space') or sp_sys)
+                    rt0 = max(0, int(round(st_i['rows'][0])))
+                    rt4 = min(ink.shape[0] - 1, int(round(st_i['rows'][4])))
+                    sx0 = max(0, a0 - 2)
+                    sx1 = min(ink.shape[1], a1 + 3)
+                    raw_i = _extract_runs(ink[rt0:rt4 + 1, sx0:sx1].mean(axis=0) >= 0.65, sx0) if (rt4 > rt0 and sx1 > sx0) else []
+                    te_i = raw_i[-1][1] if raw_i else a1
+                    runs_i = raw_i if raw_i else [(a0, a1)]
+                    if _has_repeat_dots(
+                        no_lines, st_i, sp_i,
+                        {'direction': 'forward', 'thin_edge': te_i, 'runs': runs_i},
+                        allow_space34=True,
+                    ):
+                        hit_dots = True
+                        break
+                if hit_dots:
+                    found_sys_bar = (a0, a1)
+                    break
+            if found_sys_bar is not None:
+                a0, a1 = found_sys_bar
+                for i in sys_staves:
+                    confirmed[i].append({
+                        'direction': 'forward',
+                        'left': a0,
+                        'right': a1,
+                        'x': 0.5 * (a0 + a1),
+                    })
+                break
 
     out: dict[int, dict[int, dict[str, bool]]] = {}
     for s_idx, staff in enumerate(staves):

@@ -144,12 +144,12 @@ def name_letter(piece: np.ndarray) -> str | None:
     h, w = p.shape
     if h < 8 or w < 5:
         return None
-    # Italic / forward-slanted capital ison letters (e.g. italic E, D): gently deskew top-left relative to bottom.
-    for sh in (0.18, 0.28):
-        pad = int(np.ceil(sh * h)) + 2
+    # Italic / forward- or backward-slanted capital ison letters (e.g. italic E, D, handwritten F).
+    for sh in (0.18, 0.28, -0.18, -0.26):
+        pad = int(np.ceil(abs(sh) * h)) + 2
         deskewed = np.zeros((h, w + pad), dtype=bool)
         for y in range(h):
-            dx = int(round(sh * y))
+            dx = int(round(sh * y)) if sh > 0 else int(round((-sh) * (h - 1 - y)))
             deskewed[y, dx:dx + w] = p[y]
         got = _name_letter_upright(deskewed)
         if got is not None:
@@ -192,7 +192,10 @@ def _name_letter_upright(piece: np.ndarray) -> str | None:
         return max((last - first + 1 for column in range(int(holes[0][2] * wide)) for first, last in _runs(piece[:, column])),
                    default=0) >= HEAVY[1] * high
 
-    if len(holes) == 1 and 0.3 <= holes[0][1] <= 0.7 and holes[0][2] >= 0.35 and band(right, 0.25, 0.75).min() >= 0.8 \
+    mid_lo, mid_hi = int(0.35 * wide), max(int(0.35 * wide) + 1, int(0.65 * wide))
+    gap_lo, gap_hi = int(0.38 * wide), max(int(0.38 * wide) + 1, int(0.62 * wide))
+    open_bottom = band(count, 0.78, 1.0).max() >= 2 and not band(piece, 0.78, 1.0)[:, gap_lo:gap_hi].any(axis=0).all()
+    if not open_bottom and len(holes) == 1 and 0.3 <= holes[0][1] <= 0.7 and holes[0][2] >= 0.35 and band(right, 0.25, 0.75).min() >= 0.8 \
             and (stem or holes[0][0] >= 0.03
                  or (HEAVY_SLIT and holes[0][0] >= HEAVY_SLIT and holes[0][2] >= HEAVY[0] and upright())):
         # D: the bowl closes the right side from top to bottom, and its right corners are round. At the left it has
@@ -201,18 +204,24 @@ def _name_letter_upright(piece: np.ndarray) -> str | None:
         if (corners or (holes[0][2] >= HEAVY[0] and upright())) \
                 and min(band(right, 0.0, 0.06).max(), band(right, 0.94, 1.0).max()) <= 0.92:
             return 'D'
-        return None
-    if len(holes) == 1 and holes[0][0] <= 0.2 and 0.3 <= holes[0][2] <= 0.7 and holes[0][1] <= 0.75 and not stem:
-        # A: a point at the top, two feet at the bottom, the bar closes the paper between its legs.
+    if len(holes) == 1 and holes[0][0] <= 0.2 and 0.3 <= holes[0][2] <= 0.7 and holes[0][1] <= 0.75:
+        # A: a point at the top (or flat handwritten bridge top), two feet at the bottom with open space between them.
         peak = band(right, 0.0, 0.15).max() - band(left, 0.0, 0.15).min()
-        if peak <= 0.6 and band(count, 0.8, 1.0).max() >= 2 and band(left, 0.0, 0.15).min() >= 0.2:
+        if not stem and peak <= 0.6 and band(count, 0.8, 1.0).max() >= 2 and band(left, 0.0, 0.15).min() >= 0.2 \
+                and band(piece, 0.80, 1.0)[:, mid_lo:mid_hi].mean() <= 0.25:
+            return 'A'
+        if 0.015 <= holes[0][0] <= 0.20 and 0.35 <= holes[0][2] <= 0.65 and holes[0][1] <= 0.45 \
+                and 0.45 <= wide / high <= 0.90 and band(count, 0.75, 1.0).max() >= 2 \
+                and band(piece, 0.75, 1.0)[:, mid_lo:mid_hi].mean() <= 0.15:
             return 'A'
         return None
     if holes:
         return None
     # U: two strokes side by side from the top over more than half of the height, one bowl at the bottom.
+    # Require the top edge to stay open (two strokes, not a hairline-cracked D) and avoid ultra-flat G marks.
     upper = band(count, 0.05, 0.6) == 2
-    if upper.mean() >= 0.85 and np.median(band(left, 0.05, 0.6)) <= 0.3 and np.median(band(right, 0.05, 0.6)) >= 0.7 \
+    if wide <= 1.55 * high and upper.mean() >= 0.85 and band(count, 0.0, 0.06).min() >= 2 \
+            and np.median(band(left, 0.05, 0.6)) <= 0.3 and np.median(band(right, 0.05, 0.6)) >= 0.7 \
             and any(len(runs) == 1 and runs[0][1] - runs[0][0] + 1 >= 0.3 * wide for runs in (_runs(row) for row in band(piece, 0.8, 1.0))):
         return 'U'
     if stem and corners:
@@ -230,13 +239,28 @@ def _name_letter_upright(piece: np.ndarray) -> str | None:
     # C and G: round at the left (the top and bottom rows begin further right than the middle), ink at the top and
     # at the bottom, open at the right over the middle.
     round_left = band(left, 0.3, 0.7).max() <= 0.2 and min(band(left, 0.0, 0.08).min(), band(left, 0.92, 1.0).min()) >= 0.12
-    if not round_left or top < 0.75 or bottom < 0.75 or wide < 0.6 * high:
-        return None
-    if band(right, 0.25, 0.45).min() <= 0.55:
+    if round_left and top >= 0.75 and bottom >= 0.75 and wide >= 0.6 * high and band(right, 0.25, 0.45).min() <= 0.55:
         lower = band(right, 0.62, 0.8)
         if lower.min() >= 0.8 and band(count, 0.62, 0.8).max() >= 2:
             return 'G'
         if band(right, 0.4, 0.6).max() <= 0.55 and band(count, 0.4, 0.6).max() == 1:
+            return 'C'
+    # Handwritten capital ison letters (G with protruding mid-crossbar, F with centered stem, C with sweeping base):
+    # only checked when strict printed rules above return None.
+    ur_min = band(right, 0.18, 0.42).min()
+    mr_max = band(right, 0.42, 0.72).max()
+    col_means = piece.mean(axis=0)
+    col_peak_val = float(col_means.max())
+    col_peak_pos = float(np.argmax(col_means)) / wide
+    if 0.75 * high <= wide <= 1.65 * high and band(left, 0.25, 0.75).max() <= 0.25:
+        if 0.45 <= top <= 0.78 and ur_min <= 0.30 and mr_max >= 0.92 and bottom >= 0.65 \
+                and band(count, 0.35, 0.75).max() >= 2:
+            return 'G'
+    if 0.70 * high <= wide <= 1.45 * high and col_peak_val >= 0.86 and 0.25 <= col_peak_pos <= 0.55:
+        if top >= 0.90 and 0.35 <= ur_min <= 0.62 and mr_max >= 0.78 and mr_max - ur_min >= 0.30 and bottom <= 0.72 and mr_max - bottom >= 0.20:
+            return 'F'
+    if 0.70 * high <= wide <= 1.30 * high and col_peak_val < 0.80 and band(left, 0.25, 0.75).max() <= 0.28:
+        if 0.35 <= top <= 0.62 and band(right, 0.20, 0.68).max() <= 0.62 and bottom >= 0.92:
             return 'C'
     return None
 
@@ -261,6 +285,45 @@ def _line_foot(labels: np.ndarray, head: dict, first: int, staff: dict, space: f
     return letter
 
 
+def _stem_foot(labels: np.ndarray, label: int, x: int, y: int, wide: int, high: int,
+               space: float) -> tuple[int, str] | None:
+    """Trims a thin vertical upward note stem joined to the bottom of a handwritten drone letter (e.g. 'A' on A4)."""
+    if not (HIGH[0] * space <= high <= 3.6 * space and wide <= WIDE[1] * HIGH[1] * space):
+        return None
+    piece = labels[y:y + high, x:x + wide] == label
+    max_stem_w = min(0.42 * wide, 0.45 * space)
+    cut = high
+    while cut > 0:
+        runs = _runs(piece[cut - 1])
+        if len(runs) == 1 and (runs[0][1] - runs[0][0] + 1) <= max_stem_w:
+            cut -= 1
+        else:
+            break
+    if high - cut < max(3, int(round(0.35 * space))) or cut < int(round(HIGH[0] * space)):
+        return None
+    cands = []
+    for c_try in (cut, min(high, cut + 1), min(high, cut + 2), min(high, cut + 3)):
+        top_piece = piece[:c_try]
+        rows = np.flatnonzero(top_piece.any(axis=1))
+        cols = np.flatnonzero(top_piece.any(axis=0))
+        if len(rows) == 0 or len(cols) == 0:
+            continue
+        th = int(rows[-1] - rows[0] + 1)
+        tw = int(cols[-1] - cols[0] + 1)
+        if not (HIGH[0] * space <= th <= HIGH[1] * space and WIDE[0] * th <= tw <= WIDE[1] * th):
+            continue
+        sub = top_piece[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+        got = _name_letter_upright(sub)
+        if got is not None and got != 'U':
+            return int(rows[-1] + 1), got
+        cands.append((int(rows[-1] + 1), sub))
+    for end_row, sub in cands:
+        got = name_letter(sub)
+        if got is not None and got != 'U':
+            return end_row, got
+    return None
+
+
 def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace: list | None = None) -> list[dict]:
     """The ison marks over staff `index`: events as music.staff_columns() gives them ({'x', 'place', 'voice', 'head',
     'length', 'stem_x'}, and 'unison' for "Un."), from the left. Only marks right of the column `after` count (the
@@ -276,20 +339,33 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     pieces = []
     for label in range(1, count):
         x, y, wide, high, _ = (int(value) for value in stats[label])
-        if not max(staff['x0'] - space, after) <= x <= staff['x1'] or max(high, wide) < 0.25 * space or y == 0 \
-                or y + high >= ink.shape[0]:
-            continue      # a piece that the band cuts at its top belongs to the line above, at its foot to the staff
+        if not max(staff['x0'] - space, after) <= x <= staff['x1'] or max(high, wide) < 0.25 * space or y == 0:
+            continue      # a piece that the band cuts at its top belongs to the line above
+        stem_letter = None
+        if y + high >= ink.shape[0] or high > HIGH[1] * space:
+            if not layers.get('crisp_page', False):
+                sf = _stem_foot(labels, label, x, y, wide, high, space)
+                if sf is not None:
+                    high, stem_letter = sf
+                elif y + high >= ink.shape[0]:
+                    continue
+            elif y + high >= ink.shape[0]:
+                continue
         if high > HIGH[1] * space or wide > WIDE[1] * HIGH[1] * space:
             continue      # a slur, a pencil stroke
         if any(band['top'] <= y + first + high / 2 <= band['bottom'] and band['x0'] <= x <= band['x1']
                for band in layers.get('words') or []):
             continue      # the words of the line above
-        pieces.append({'x0': x, 'x1': x + wide - 1, 'y0': y, 'y1': y + high - 1, 'label': label})
+        pieces.append({'x0': x, 'x1': x + wide - 1, 'y0': y, 'y1': y + high - 1, 'label': label, 'stem_letter': stem_letter})
     pieces.sort(key=lambda piece: piece['x0'])
     words: list[list[dict]] = []
     for piece in pieces:
+        def _v_need(w_list: list[dict]) -> float:
+            if piece.get('stem_letter') or any(o.get('stem_letter') for o in w_list):
+                return 0.35 * space
+            return -0.3 * space
         near = [word for word in words if piece['x0'] - max(other['x1'] for other in word) <= WORD * space
-                and min(piece['y1'], max(other['y1'] for other in word)) - max(piece['y0'], min(other['y0'] for other in word)) >= -0.3 * space]
+                and min(piece['y1'], max(other['y1'] for other in word)) - max(piece['y0'], min(other['y0'] for other in word)) >= _v_need(word)]
         if near:
             near[-1].append(piece)
         else:
@@ -298,8 +374,8 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     for word in words:
         head = next((piece for piece in word if piece['y1'] - piece['y0'] + 1 >= FLAT * space), word[0]) if FLAT_HEAD else word[0]
         high, wide = head['y1'] - head['y0'] + 1, head['x1'] - head['x0'] + 1
-        letter = None
-        if HIGH[0] * space <= high <= HIGH[1] * space and WIDE[0] * high <= wide <= WIDE[1] * high:
+        letter = head.get('stem_letter')
+        if letter is None and HIGH[0] * space <= high <= HIGH[1] * space and WIDE[0] * high <= wide <= WIDE[1] * high:
             letter = name_letter(labels[head['y0']:head['y1'] + 1, head['x0']:head['x1'] + 1] == head['label'])
         if LINE_FOOT and letter is None:
             letter = _line_foot(labels, head, first, staff, space)
@@ -322,9 +398,10 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     for word in named:
         if word['mark'] is None:
             continue
-        # A mark stands alone: a letter in a row of words is a word.
+        # A mark stands alone: a letter in a row of words is a word (ignore wide flat slurs/ties).
         beside = [max(other['x0'] - word['x1'], word['x0'] - other['x1']) for other in named
                   if other is not word and other['mark'] is None and other['y1'] - other['y0'] + 1 >= 0.6 * space
+                  and (other['x1'] - other['x0'] + 1) <= 2.8 * (other['y1'] - other['y0'] + 1)
                   and min(word['y1'], other['y1']) - max(word['y0'], other['y0']) >= 0.3 * space]
         if any(far <= ALONE * space for far in beside) or sum(far <= ROW[0] * space for far in beside) >= ROW[1]:
             continue
@@ -383,11 +460,21 @@ def is_breve(layers: dict, head: dict) -> bool:
         and _bar(layers, right + int(BREVE[3] * space), right + int(BREVE[4] * space), row)
 
 
-def _stroke(layers: dict, edge: int, step: int, row: float) -> bool:
+def _stroke(layers: dict, edge: int, step: int, row: float,
+            over_f: float | None = None, least_f: float | None = None,
+            far_f: float | None = None, thin_f: float | None = None) -> bool:
     """Whether an upright stroke of its own stands beside the inside of a hollow head, outward (step -1 or 1) from the
     edge of the inside (see BREVE_BARE)."""
     space, ink = layers['space'], layers['bare']
     _, over, least, most, far, thin = BREVE_BARE
+    if over_f is not None:
+        over = over_f
+    if least_f is not None:
+        least = least_f
+    if far_f is not None:
+        far = far_f
+    if thin_f is not None:
+        thin = thin_f
     near, y = int(0.25 * space), int(round(row))
     gap, best = False, None
     for distance in range(1, int(far * space) + 1):
@@ -412,7 +499,7 @@ def _stroke(layers: dict, edge: int, step: int, row: float) -> bool:
     return best is not None and best[0] >= over * space and least * space <= best[1] <= most * space
 
 
-def is_bare_breve(layers: dict, head: dict) -> bool:
+def is_bare_breve(layers: dict, head: dict, mini: bool = False) -> bool:
     """Whether a hollow head has an upright stroke of its own at each side of its inside (see BREVE_BARE)."""
     box = (slice(head['y0'], head['y1'] + 1), slice(head['x0'], head['x1'] + 1))
     inside = (layers['holes'][box] > 0).astype(np.uint8)
@@ -423,6 +510,9 @@ def is_bare_breve(layers: dict, head: dict) -> bool:
     left = head['x0'] + int(stats[big, cv2.CC_STAT_LEFT])
     right = left + int(stats[big, cv2.CC_STAT_WIDTH]) - 1
     row = head['y0'] + float(centres[big][1])
+    if mini:
+        return (_stroke(layers, left, -1, row, over_f=0.14, least_f=0.32, far_f=1.55, thin_f=0.25)
+                and _stroke(layers, right, 1, row, over_f=0.14, least_f=0.32, far_f=1.55, thin_f=0.25))
     return _stroke(layers, left, -1, row) and _stroke(layers, right, 1, row)
 
 
@@ -445,19 +535,222 @@ def without_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict
                             and other['y0'] - 0.5 * space <= stem['end'] <= other['y1'] + 0.5 * space)
                        for other in heads) for stem in head['stems'])
 
+    # On a 1-staff Kazan chant page (letters dict present), detect Kazan |o| drone pages directly even when
+    # named=True (e.g. a few 'G'/'C' letters above staves were recognized, while many miniature |o| breves
+    # below the staff have broken side brackets or sit far from any letter):
+    # - kazan_bare_page (>= 1 confirmed bare |o| breve below staff, low opposing-stem harmony): strip only
+    #   confirmed bare |o| breves (is_bare_breve=True) — preserves plain unbracketed whole-note ison cues on
+    #   pascha-canon-ode-1/6/7/8 while stripping all |o|/<o> drone breves on pascha-stichera & orthros-doxology.
+    # - kazan_heavy_page (>= 3 confirmed bare |o| breves below staff, <= 2 low down-stems): also strip
+    #   staff-start, post-clef, and under-melody miniature Kazan drone breves whose side brackets broke.
+    has_any_letter = bool(letters) and sum(len(marks) for marks in letters.values()) >= 1
+    kazan_bare_page = False
+    kazan_heavy_page = False
+    above_xs_by_st: dict[int, list[float]] = {}
+    if letters and BREVE_BARE is not None:
+        n_low_bare = sum(
+            1 for h in heads
+            if (h['hollow'] or BREVE_FILLED) and float(h.get('place', 0.0)) <= -4.5
+            and (not h['stems'] or filled_mate(h)) and is_bare_breve(layers, h)
+        )
+        n_low_mini = sum(
+            1 for h in heads
+            if (h['hollow'] or BREVE_FILLED) and float(h.get('place', 0.0)) <= -5.0
+            and (not h['stems'] or filled_mate(h)) and is_bare_breve(layers, h, mini=True)
+        )
+        # Detect handwritten Kazan chant pages with small cursive G/C drone cues above the staff aligned
+        # directly over low hollow drone cues (e.g. orthros-doxology-t8--s2), cleanly separated from unlettered
+        # 2-part ison scores (pascha-canon-ode-1/6/7/8) which print zero drone letters above staves.
+        n_above_cues = 0
+        bare_u8 = layers['bare'].astype(np.uint8)
+        word_bands_d = layers.get('words') or []
+        for st_i in letters:
+            st_d = layers['staves'][st_i]
+            low_cands = [
+                h for h in heads
+                if h['staff'] == st_i and (h['hollow'] or BREVE_FILLED) and float(h.get('place', 0.0)) <= -5.0
+                and not any(s['direction'] == 'down' and not s.get('lost') and float(s.get('length', 0.0)) > 2.2 * space for s in h['stems'])
+            ]
+            top_d = int(round(st_d['rows'][0]))
+            ay0, ay1 = max(0, int(top_d - 3.2 * space)), max(0, int(top_d - 0.15 * space))
+            if ay1 <= ay0 + 3:
+                continue
+            cnt_a, _, st_a, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(bare_u8[ay0:ay1]), connectivity=8)
+            for ka in range(1, cnt_a):
+                ax, ay, aw, ah = (int(v) for v in st_a[ka][:4])
+                if not (st_d['x0'] <= ax <= st_d['x1'] and 0.45 * space <= ah <= 1.85 * space and 0.45 * space <= aw <= 1.90 * space):
+                    continue
+                above_sp = (top_d - (ay0 + ay + ah)) / space
+                if not (0.35 <= above_sp <= 2.35):
+                    continue
+                acx = ax + 0.5 * aw
+                acy = ay0 + ay + 0.5 * ah
+                if any(wb['top'] <= acy <= wb['bottom'] and wb['x0'] <= acx <= wb['x1'] for wb in word_bands_d):
+                    continue
+                # Must be a horizontally isolated single drone letter (e.g. 'G', 'F', 'D', 'c'), NOT a letter inside a
+                # multi-letter header word like 'SING THREE TIMES'.
+                ry0_iso = max(ay0, ay0 + ay - int(round(0.2 * space)))
+                ry1_iso = min(ay1, ay0 + ay + ah + int(round(0.2 * space)))
+                lx0 = max(0, ax - int(round(0.75 * space)))
+                lx1 = max(lx0, ax - 1)
+                rx0 = min(bare_u8.shape[1], ax + aw + 1)
+                rx1 = min(bare_u8.shape[1], ax + aw + int(round(0.75 * space)))
+                if (lx1 > lx0 and int(bare_u8[ry0_iso:ry1_iso, lx0:lx1].sum()) >= 6) \
+                        or (rx1 > rx0 and int(bare_u8[ry0_iso:ry1_iso, rx0:rx1].sum()) >= 6):
+                    continue
+                above_xs_by_st.setdefault(st_i, []).append(acx)
+                if low_cands and any(abs(float(h['cx']) - acx) <= 2.0 * space for h in low_cands):
+                    n_above_cues += 1
+        if n_above_cues >= 2 or (has_any_letter and n_low_bare >= 1):
+            opp_cols = 0
+            low_down_stems = 0
+            for st_i in letters:
+                sh = [h for h in heads if h['staff'] == st_i and h['stems']]
+                ups = [h for h in sh if any(s['direction'] == 'up' for s in h['stems'])]
+                dns = [h for h in sh if any(s['direction'] == 'down' and not s.get('lost') for s in h['stems'])]
+                for d in dns:
+                    if (float(d.get('place', 0.0)) <= -4.0 and not filled_mate(d)
+                            and any(s['direction'] == 'down' and not s.get('lost') and float(s.get('length', 0.0)) > 2.2 * space for s in d['stems'])):
+                        low_down_stems += 1
+                for u in ups:
+                    if any(d is not u and abs(d['cx'] - u['cx']) <= 0.85 * space for d in dns):
+                        opp_cols += 1
+            kazan_bare_page = opp_cols < 12 and opp_cols < 0.15 * max(1, len(heads))
+            kazan_heavy_page = kazan_bare_page and (n_low_bare >= 1 or n_above_cues >= 2) and low_down_stems <= 2
+
+    # Detect 1-staff chant pages whose staves each open with a single unmeasured low hollow whole-note
+    # drone cue (e.g. nativity-forefeast-apolytikion: 8/10 staves start with a stemless D4 'o' below the
+    # first melody note, with zero down-stem low notes and <= 1 mid-staff low hollow notes on the page).
+    start_drone_ids: set[int] = set()
+    if letters and len(layers['staves']) >= 6:
+        staves_d = layers['staves']
+        has_low_down = any(
+            float(h.get('place', 0.0)) <= -4.0 and not filled_mate(h)
+            and any(s['direction'] == 'down' and not s.get('lost') and float(s.get('length', 0.0)) > 2.2 * space
+                    for s in h.get('stems') or ())
+            for h in heads
+        )
+        if not has_low_down:
+            start_cands = [
+                h for h in heads
+                if h.get('hollow') and not h.get('stems') and float(h.get('place', 0.0)) <= -4.5
+                and float(h['cx']) <= float(staves_d[h['staff']]['x0']) + 8.0 * space
+                and any(
+                    o is not h and o['staff'] == h['staff']
+                    and -1.5 * space <= float(o['cx']) - float(h['cx']) <= 4.5 * space
+                    and float(o.get('place', 0.0)) >= float(h.get('place', 0.0)) + 1.5
+                    for o in heads
+                )
+            ]
+            mid_low_hollow = sum(
+                1 for h in heads
+                if h.get('hollow') and not h.get('stems') and float(h.get('place', 0.0)) <= -4.5
+                and float(h['cx']) > float(staves_d[h['staff']]['x0']) + 8.0 * space
+                and float(h['cx']) < float(staves_d[h['staff']]['x1']) - 4.0 * space
+            )
+            if len({h['staff'] for h in start_cands}) >= max(4, int(0.4 * len(staves_d))) and mid_low_hollow <= 1:
+                pls_s = [int(round(float(h['place']))) for h in start_cands]
+                mode_s = max(set(pls_s), key=pls_s.count)
+                same_mode = [h for h in start_cands if abs(float(h['place']) - mode_s) <= 0.6]
+                if len({h['staff'] for h in same_mode}) >= max(4, int(0.4 * len(staves_d))):
+                    start_drone_ids = {id(h) for h in same_mode}
+
     out = []
     for head in heads:
-        inside = head['hollow'] or BREVE_FILLED
-        if inside and any(not mark.get('unison') and -BREVE[0] * space <= head['cx'] - mark['x'] <= BREVE[1] * space
-                         and abs(head['place'] - mark['place']) <= BREVE[2] for mark in letters.get(head['staff'], [])) \
-                and is_breve(layers, head):
+        if id(head) in start_drone_ids:
             if BREVE_SEEN is not None:
-                BREVE_SEEN.append({'kind': 'letter', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                BREVE_SEEN.append({'kind': 'start_drone', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
             continue
+        inside = head['hollow'] or BREVE_FILLED
+        if inside:
+            _matched_marks = [
+                mark for mark in letters.get(head['staff'], [])
+                if not mark.get('unison') and -BREVE[0] * space <= head['cx'] - mark['x'] <= BREVE[1] * space
+                and abs(head['place'] - mark['place']) <= BREVE[2]
+            ]
+            if _matched_marks and (is_breve(layers, head) or is_bare_breve(layers, head)):
+                # Anchor the floating drone letter's horizontal onset to its paired |o| breve center
+                # on non-crisp handwritten pages (prevents rightward-drifted letters from snapping 1 beat late).
+                if not layers.get('crisp_page', False):
+                    _bm = min(_matched_marks, key=lambda m: abs(head['cx'] - m['x']))
+                    if abs(float(head['cx']) - float(_bm['x'])) <= 1.8 * space:
+                        _bm['x'] = float(head['cx'])
+                if BREVE_SEEN is not None:
+                    BREVE_SEEN.append({'kind': 'letter', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                continue
+        if has_any_letter and float(head.get('place', 0.0)) <= -2.5 and (not head['stems'] or filled_mate(head)):
+            under_iso = any(abs(float(head['cx']) - ax) <= 1.8 * space for ax in above_xs_by_st.get(head['staff'], ()))
+            if under_iso:
+                has_filled_above = any(
+                    other is not head and other['staff'] == head['staff'] and not other['hollow']
+                    and abs(float(other['cx']) - float(head['cx'])) <= 0.75 * space
+                    and float(other.get('place', 0.0)) >= float(head.get('place', 0.0)) + 1.5
+                    for other in heads
+                )
+                if (is_breve(layers, head) or is_bare_breve(layers, head)) or (head['hollow'] and has_filled_above):
+                    if BREVE_SEEN is not None:
+                        BREVE_SEEN.append({'kind': 'letter_iso', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                    continue
         if named and inside and (not head['stems'] or filled_mate(head)) and is_bare_breve(layers, head):
             if BREVE_SEEN is not None:
                 BREVE_SEEN.append({'kind': 'bare', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
             continue
+        if (
+            named and not layers.get('crisp_page', False) and head['hollow'] and not head['stems']
+            and float(head.get('place', 0.0)) <= -2.5
+            and any(
+                other is not head and other['staff'] == head['staff'] and not other['hollow']
+                and abs(float(other['cx']) - float(head['cx'])) <= 0.65 * space
+                and float(other.get('place', 0.0)) >= float(head.get('place', 0.0)) + 2.0
+                for other in heads
+            )
+        ):
+            if BREVE_SEEN is not None:
+                BREVE_SEEN.append({'kind': 'named_under_mel', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+            continue
+        if kazan_bare_page and inside and (not head['stems'] or filled_mate(head)) and is_bare_breve(layers, head):
+            if BREVE_SEEN is not None:
+                BREVE_SEEN.append({'kind': 'kazan_bare', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+            continue
+        if kazan_heavy_page:
+            if inside and (not head['stems'] or filled_mate(head)) and float(head.get('place', 0.0)) <= -5.0 and is_bare_breve(layers, head, mini=True):
+                if BREVE_SEEN is not None:
+                    BREVE_SEEN.append({'kind': 'kazan_mini', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                continue
+            has_long_down = any(
+                s['direction'] == 'down' and not s.get('lost') and float(s.get('length', 0.0)) > 2.3 * space
+                for s in head['stems']
+            )
+            st_h = layers['staves'][head['staff']]
+            pl_h = float(head.get('place', 0.0))
+            if head['hollow'] and not head['stems'] and pl_h <= -5.5 \
+                    and float(head['cx']) <= float(st_h['x0']) + 11.5 * space:
+                if BREVE_SEEN is not None:
+                    BREVE_SEEN.append({'kind': 'kazan_start', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                continue
+            if not has_long_down and pl_h <= -5.0 and any(
+                other is not head and other['staff'] == head['staff']
+                and abs(other['cx'] - head['cx']) <= 1.65 * space
+                and float(other.get('place', 0.0)) >= pl_h + 2.0
+                for other in heads
+            ):
+                if BREVE_SEEN is not None:
+                    BREVE_SEEN.append({'kind': 'kazan_low', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                continue
+            # Also catch miniature low-ledger |o| breves (place <= -6.5, stemless, with a side bar on at least one side
+            # or smaller than a normal melody whole note) sitting right below mid-system openings / cadences.
+            if not head['stems'] and pl_h <= -6.5 and (
+                head['hollow'] or (BREVE_FILLED and (head['x1'] - head['x0']) <= 1.6 * space)
+            ):
+                if any(
+                    other is not head and other['staff'] == head['staff']
+                    and abs(other['cx'] - head['cx']) <= 3.2 * space
+                    and float(other.get('place', 0.0)) >= pl_h + 1.5
+                    for other in heads
+                ):
+                    if BREVE_SEEN is not None:
+                        BREVE_SEEN.append({'kind': 'kazan_sub', 'hollow': head['hollow'], 'x': head['cx'], 'y': head['cy'], 'staff': head['staff']})
+                    continue
         out.append(head)
     if BREVE_TAIL is not None:
         breves = [head for head in heads if not any(head is kept for kept in out)]
@@ -470,29 +763,279 @@ def without_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict
     return out
 
 
+def is_diamond_breve(layers: dict, head: dict) -> bool:
+    """Whether a hollow head is enclosed by angle/diamond brackets <o> (handwritten Byzantine ison breve)."""
+    if not head.get('hollow'):
+        return False
+    staff = layers['staves'][head['staff']]
+    sp = float(staff.get('space') or layers['space'])
+    x0, x1 = int(head['x0']), int(head['x1'])
+    if x1 >= float(staff['x1']) - 4.2 * sp:
+        return False
+    bare = layers['bare'] > 0
+    bh, bw = bare.shape
+    cy = int(round(float(head['cy'])))
+    ty0, ty1 = max(0, int(round(cy - 1.8 * sp))), min(bh, int(round(cy + 1.8 * sp)))
+    by0, by1 = max(0, int(round(cy - 0.85 * sp))), min(bh, int(round(cy + 0.85 * sp)))
+    if by1 <= by0 + 4:
+        return False
+
+    def _check_chevron(sx0: int, sx1: int, is_left: bool) -> bool:
+        sx0, sx1 = max(0, sx0), min(bw, sx1)
+        if sx1 <= sx0 + 3:
+            return False
+        sub = bare[by0:by1, sx0:sx1].copy()
+        tall = bare[ty0:ty1, sx0:sx1]
+        min_tall = int(2.0 * sp)
+        for col_i in range(sub.shape[1]):
+            col = tall[:, col_i]
+            if int(col.sum()) >= min_tall:
+                runs = np.diff(np.where(np.concatenate(([False], col, [False])))[0])
+                if len(runs) and int(runs[::2].max()) >= min_tall:
+                    sub[:, col_i] = False
+        if int(sub.sum()) < max(8, int(0.12 * sp * sp)):
+            return False
+        ys, xs = np.nonzero(sub)
+        vh = (ys.max() - ys.min() + 1) / sp
+        if not (0.55 <= vh <= 1.75):
+            return False
+        ry = (by0 + ys - cy) / sp
+        top_x = xs[(ry >= -0.75) & (ry <= -0.15)]
+        mid_x = xs[(ry >= -0.22) & (ry <= 0.22)]
+        bot_x = xs[(ry >= 0.15) & (ry <= 0.75)]
+        if len(top_x) == 0 or len(mid_x) == 0 or len(bot_x) == 0:
+            return False
+        if is_left:
+            return (float(mid_x.min()) <= float(top_x.max()) - 0.10 * sp
+                    and float(mid_x.min()) <= float(bot_x.max()) - 0.10 * sp)
+        return (float(mid_x.max()) >= float(top_x.min()) + 0.10 * sp
+                and float(mid_x.max()) >= float(bot_x.min()) + 0.10 * sp)
+
+    return (_check_chevron(int(round(x0 - 0.95 * sp)), int(round(x0 - 0.02 * sp)), True)
+            and _check_chevron(int(round(x1 + 0.02 * sp)), int(round(x1 + 0.95 * sp)), False))
+
+
+def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],
+                   ends: list[float] | None = None,
+                   bars: dict[int, list[float]] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
+    """Detects handwritten diamond-bracketed <o> sustained ison breves on unlettered 1-staff chant pages.
+
+    Returns (kept_heads, cues_by_staff) where cues_by_staff[staff_idx] is a sorted list of
+    {'staff', 'x', 'place', 'head'} cues to be emitted as sustained Ison drone notes.
+    """
+    if not letters or sum(len(ms) for ms in letters.values()) >= 4:
+        return heads, {}
+    space = float(layers['space'])
+    # Reject genuine 2-voice printed scores (many explicit opposite-stem columns, e.g. ascension-kontakion,
+    # lamentations-troparia) and unbarred parenthesized-(o) pages (e.g. annunciation-troparion).
+    if bars is not None:
+        n_inner_bars = sum(
+            1 for st_i, st in enumerate(layers['staves'])
+            for bx in bars.get(st_i, ())
+            if float(st['x0']) + 3.0 * space < float(bx) < float(st['x1']) - 2.0 * space
+        )
+        if n_inner_bars < 2:
+            return heads, {}
+    opp_cols_d = 0
+    by_st_d: dict[int, list[dict]] = {}
+    for _hd in heads:
+        by_st_d.setdefault(int(_hd['staff']), []).append(_hd)
+    for _sh in by_st_d.values():
+        _sh_s = sorted(_sh, key=lambda _h: float(_h['cx']))
+        _grp: list[dict] = []
+        for _h in _sh_s:
+            if not _grp or float(_h['cx']) - float(_grp[0]['cx']) <= 0.85 * space:
+                _grp.append(_h)
+            else:
+                _ups = [g for g in _grp if any(s['direction'] == 'up' for s in g.get('stems') or ())]
+                _dns = [g for g in _grp if any(s['direction'] == 'down' for s in g.get('stems') or ())]
+                if _ups and _dns and any(u is not d for u in _ups for d in _dns):
+                    opp_cols_d += 1
+                _grp = [_h]
+        if _grp:
+            _ups = [g for g in _grp if any(s['direction'] == 'up' for s in g.get('stems') or ())]
+            _dns = [g for g in _grp if any(s['direction'] == 'down' for s in g.get('stems') or ())]
+            if _ups and _dns and any(u is not d for u in _ups for d in _dns):
+                opp_cols_d += 1
+    if opp_cols_d >= 8:
+        return heads, {}
+
+    def _after_clef(st_i: int, cx: float, sp: float) -> bool:
+        if ends is not None and st_i < len(ends):
+            return cx > float(ends[st_i]) + 0.15 * sp
+        return cx > float(layers['staves'][st_i]['x0']) + 3.2 * sp
+
+    def _shared_or_free(head: dict) -> bool:
+        st_i = head['staff']
+        sp = float(layers['staves'][st_i].get('space') or space)
+        if not _after_clef(st_i, float(head['cx']), sp):
+            return False
+        if not any(other is not head and other['staff'] == st_i and float(other['cx']) > float(head['cx']) + 1.5 * sp for other in heads):
+            return False
+        stems = head.get('stems') or ()
+        if not stems:
+            return True
+        nn_d = head.get('notenet')
+        if nn_d is not None and float(nn_d['kind'][1]) >= 0.95 and float(nn_d['kind'][2]) <= 0.03:
+            return False  # confirmed stemmed half note, never a <o> diamond drone breve
+        if len(stems) == 1 and stems[0]['direction'] == 'up' and float(stems[0]['x']) < float(head['cx']):
+            return True  # barline immediately left of <o> misread as an up-stem
+        return any(
+            other is not head and other['staff'] == st_i
+            and abs(float(other['cx']) - float(head['cx'])) <= 2.6 * sp
+            and float(other['place']) >= float(head['place']) - 0.5
+            for other in heads
+        )
+
+    confirmed = [h for h in heads if _shared_or_free(h) and is_diamond_breve(layers, h)]
+    if len(confirmed) < 2:
+        return heads, {}
+    # Reject straight-bar |o| breve pages (e.g. pascha-canon-ode-1/6/7/8 where |o| breves sit at D4/C4
+    # below the staff and represent single printed ison notes, not sustained <o> diamond drones).
+    bare_hits = sum(1 for h in confirmed if is_bare_breve(layers, h))
+    if bare_hits >= 0.35 * len(confirmed):
+        return heads, {}
+    # Require diamond breves to span at least 2 staves so a stray local mark cannot trigger.
+    if len({h['staff'] for h in confirmed}) < 2:
+        return heads, {}
+    # Determine modal drone place for recovering clef-adjacent or line-split <o> breves.
+    places = [int(round(float(h['place']))) for h in confirmed]
+    modal_pl = max(set(places), key=places.count)
+    if modal_pl <= -5:
+        return heads, {}
+    same_pitch_page = all(abs(p - modal_pl) <= 1 for p in places)
+    drop_ids = {id(h) for h in confirmed}
+    cues_by_staff: dict[int, list[dict]] = {}
+    for h in confirmed:
+        pl = int(round(float(h['place'])))
+        cues_by_staff.setdefault(h['staff'], []).append({
+            'staff': h['staff'], 'x': float(h['cx']), 'place': pl, 'head': h,
+        })
+    # Also strip any stray '<' or '>' chevron ink fragment misread as a filled head immediately
+    # beside a confirmed <o> breve at the same pitch.
+    for h in heads:
+        if id(h) in drop_ids or h.get('hollow'):
+            continue
+        sp = float(layers['staves'][h['staff']].get('space') or space)
+        if any(
+            abs(float(h['cx']) - c['x']) <= 1.7 * sp and abs(float(h['place']) - c['place']) <= 0.6
+            for c in cues_by_staff.get(h['staff'], ())
+        ):
+            drop_ids.add(id(h))
+    # On same-pitch <o> pages (e.g. Lamentations Canon Odes with G4 <o> cues), also scan after
+    # the clef (strictly past `ends[st_i]`) and right after barlines for a <o> oval whose interior
+    # hole was bisected by the staff line or omitted from `heads`.
+    if same_pitch_page:
+        holes = layers['holes'] > 0
+        bh, bw = holes.shape
+
+        def _scan_hole_window(st_i: int, staff: dict, sp: float, target_y: float, rx0: int, rx1: int) -> dict | None:
+            rx0 = max(0, rx0)
+            rx1 = min(bw, rx1, int(round(float(staff['x1']) - 4.2 * sp)))
+            ry0 = max(0, int(round(target_y - 0.8 * sp)))
+            ry1 = min(bh, int(round(target_y + 0.8 * sp)))
+            if rx1 <= rx0 + 4 or ry1 <= ry0 + 4:
+                return None
+            sub_h = holes[ry0:ry1, rx0:rx1].astype(np.uint8)
+            nc, _, st_h, cen_h = cv2.connectedComponentsWithStats(sub_h, connectivity=8)
+            cands = []
+            for k in range(1, nc):
+                area = int(st_h[k, cv2.CC_STAT_AREA])
+                cw = int(st_h[k, cv2.CC_STAT_WIDTH])
+                ch = int(st_h[k, cv2.CC_STAT_HEIGHT])
+                if not (max(6, int(0.03 * sp * sp)) <= area <= int(0.95 * sp * sp)):
+                    continue
+                if not (0.35 * sp <= cw <= 1.35 * sp and 0.12 * sp <= ch <= 0.95 * sp):
+                    continue
+                hcx = rx0 + float(cen_h[k][0])
+                hcy = ry0 + float(cen_h[k][1])
+                if abs(hcy - target_y) > 0.45 * sp:
+                    continue
+                if any(abs(hcx - c['x']) <= 3.0 * sp for c in cues_by_staff.get(st_i, ())):
+                    continue
+                # Must not be the melody's own hollow half/whole note already in kept heads
+                if any(id(h) not in drop_ids and h['staff'] == st_i and abs(float(h['cx']) - hcx) <= 0.65 * sp
+                       and abs(float(h['cy']) - hcy) <= 0.65 * sp for h in heads):
+                    continue
+                synth = {
+                    'staff': st_i, 'hollow': True, 'place': float(modal_pl), 'stems': [], 'tails': {},
+                    'x0': int(round(hcx - 0.65 * sp)), 'x1': int(round(hcx + 0.65 * sp)),
+                    'y0': int(round(target_y - 0.45 * sp)), 'y1': int(round(target_y + 0.45 * sp)),
+                    'cx': hcx, 'cy': target_y,
+                }
+                if is_diamond_breve(layers, synth):
+                    cands.append((hcx, synth))
+            if not cands:
+                return None
+            hcx, synth = min(cands, key=lambda item: item[0])
+            return {'staff': st_i, 'x': hcx, 'place': modal_pl, 'head': synth}
+
+        for st_i, staff in enumerate(layers['staves']):
+            sp = float(staff.get('space') or space)
+            target_y = float(staff['rows'][2]) - modal_pl * 0.5 * sp
+            clef_end = float(ends[st_i]) + 0.15 * sp if (ends is not None and st_i < len(ends)) else float(staff['x0']) + 3.2 * sp
+            if st_i > 0 and not any(c['x'] <= float(staff['x0']) + 12.5 * sp for c in cues_by_staff.get(st_i, ())):
+                found_start = False
+                for h in heads:
+                    if id(h) in drop_ids or h['staff'] != st_i or not h.get('hollow'):
+                        continue
+                    if clef_end <= float(h['cx']) <= float(staff['x0']) + 12.5 * sp \
+                            and abs(float(h['place']) - modal_pl) <= 0.55 and _shared_or_free(h):
+                        drop_ids.add(id(h))
+                        cues_by_staff.setdefault(st_i, []).append({
+                            'staff': st_i, 'x': float(h['cx']), 'place': modal_pl, 'head': h,
+                        })
+                        found_start = True
+                        break
+                if not found_start:
+                    hit = _scan_hole_window(st_i, staff, sp, target_y, int(round(clef_end)), int(round(float(staff['x0']) + 12.5 * sp)))
+                    if hit is not None:
+                        cues_by_staff.setdefault(st_i, []).append(hit)
+            # Also recover bar-start line-bisected <o> cues on mid-staff barlines.
+            if bars is not None:
+                for bx in sorted(bars.get(st_i, ())):
+                    if bx <= clef_end + 1.0 * sp or bx >= float(staff['x1']) - 5.0 * sp:
+                        continue
+                    hit = _scan_hole_window(st_i, staff, sp, target_y, int(round(bx + 0.10 * sp)), int(round(bx + 2.8 * sp)))
+                    if hit is not None:
+                        cues_by_staff.setdefault(st_i, []).append(hit)
+    for st_i in cues_by_staff:
+        cues_by_staff[st_i].sort(key=lambda c: c['x'])
+    kept = [h for h in heads if id(h) not in drop_ids]
+    return kept, cues_by_staff
+
+
 def start_breves(layers: dict, heads: list[dict], kept: list[dict], letters: dict[int, list[dict]]) -> dict[int, list[dict]]:
     """The letters of each staff, with an ison mark for each breve at the start of a staff that names another note than
-    the last letter before it (see BREVE_START): `heads` before without_breves(), `kept` after it."""
+    the last letter before it (see BREVE_START), and on handwritten letter-ison pages also any uncovered mid-staff
+    |o| breve whose handwritten letter above it was unread or omitted: `heads` before without_breves(), `kept` after."""
     if not BREVE_START or not letters:
         return letters
     space = layers['space']
     taken = [head for head in heads if not any(head is other for other in kept)]
+    has_letters = any(letters.values())
+    allow_mid_breve = has_letters and not layers.get('crisp_page', False)
     out, last = {}, None
     for index in sorted(letters):
         marks = list(letters[index])
         for breve in sorted((head for head in taken if head['staff'] == index), key=lambda head: head['cx']):
-            if any(other['staff'] == index and other['cx'] < breve['x0'] for other in kept):
-                continue      # the melody began before it: no start of the staff
             if any(-BREVE[0] * space <= breve['cx'] - mark['x'] <= BREVE[1] * space for mark in marks):
                 continue      # a breve under its letter
-            if any(mark['x'] < breve['cx'] for mark in marks):
-                continue      # a letter before it on its staff
+            is_start = (
+                not any(other['staff'] == index and other['cx'] < breve['x0'] for other in kept)
+                and not any(mark['x'] < breve['cx'] for mark in marks)
+            )
             place = int(round(breve['place']))
-            if last is None or last.get('unison') or last['place'] == place:
+            if is_start:
+                if last is None or last.get('unison') or last['place'] == place:
+                    if not (allow_mid_breve and last is None and is_bare_breve(layers, breve)):
+                        continue
+            elif not (allow_mid_breve and is_bare_breve(layers, breve)):
                 continue
             box = {name: breve[name] for name in ('x0', 'x1', 'y0', 'y1', 'cx', 'cy')}
-            marks.insert(0, {'x': breve['cx'], 'place': place, 'voice': 1, 'length': Fraction(4), 'stem_x': None,
-                             'head': dict(box, hollow=True, stems=[], tails={}, staff=index, letter='breve', place=place)})
+            marks.append({'x': breve['cx'], 'place': place, 'voice': 1, 'length': Fraction(4), 'stem_x': None,
+                          'head': dict(box, hollow=True, stems=[], tails={}, staff=index, letter='breve', place=place)})
+        marks.sort(key=lambda m: m['x'])
         out[index] = marks
         if marks:
             last = marks[-1]

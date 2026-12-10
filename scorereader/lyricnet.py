@@ -100,31 +100,34 @@ def _res2d(x: np.ndarray, weights: dict[str, np.ndarray], prefix: str) -> np.nda
     return np.maximum(0.0, h + skip)
 
 
-def forward_logits(crop_h32: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
-    """Runs pure-NumPy Conv-ResNet + 2-layer BiGRU on a (32, W) grayscale strip. Returns (T, 30) logits."""
-    h, w = crop_h32.shape[:2]
-    assert h == 32, f'expected H=32, got {h}'
+def forward_logits(crop_h: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
+    """Runs pure-NumPy Conv-ResNet + multi-layer BiGRU on a (H, W) grayscale strip (H=32 or 48). Returns (T, 30) logits."""
+    h, w = crop_h.shape[:2]
+    exp_h = 16 * int(weights['col_w'].shape[2])
+    assert h == exp_h, f'expected H={exp_h}, got {h}'
     w_pad = ((w + 3) // 4) * 4
-    arr = (255.0 - crop_h32.astype(np.float32)) / 255.0
+    arr = (255.0 - crop_h.astype(np.float32)) / 255.0
     if w_pad > w:
         arr = np.pad(arr, ((0, 0), (0, w_pad - w)), mode='constant')
-    x = arr[None, :, :]  # (1, 32, w_pad)
+    x = arr[None, :, :]  # (1, H, w_pad)
     x = np.maximum(0.0, _conv2d(x, weights['stem_w'], weights['stem_b'], (1, 1)))
-    x = _maxpool2d(x, 2, 2)               # (32, 16, w_pad/2)
+    x = _maxpool2d(x, 2, 2)               # (C1, H/2, w_pad/2)
     x = _res2d(x, weights, 'res2')
-    x = _maxpool2d(x, 2, 2)               # (64, 8, w_pad/4)
+    x = _maxpool2d(x, 2, 2)               # (C2, H/4, w_pad/4)
     x = _res2d(x, weights, 'res3')
-    x = _maxpool2d(x, 2, 1)               # (128, 4, w_pad/4)
+    x = _maxpool2d(x, 2, 1)               # (C3, H/8, w_pad/4)
     x = _res2d(x, weights, 'res4')
-    x = _maxpool2d(x, 2, 1)               # (192, 2, w_pad/4)
-    x = np.maximum(0.0, _conv2d(x, weights['col_w'], weights['col_b'], (0, 1)))  # (192, 1, T)
-    seq = np.ascontiguousarray(x[:, 0, :].T)  # (T, 192)
-    for layer_i in range(2):
+    x = _maxpool2d(x, 2, 1)               # (C4, H/16, w_pad/4)
+    x = np.maximum(0.0, _conv2d(x, weights['col_w'], weights['col_b'], (0, 1)))  # (C5, 1, T)
+    seq = np.ascontiguousarray(x[:, 0, :].T)  # (T, C5)
+    layer_i = 0
+    while f'gru{layer_i}_f_wih' in weights:
         fwd = _gru_dir(seq, weights[f'gru{layer_i}_f_wih'], weights[f'gru{layer_i}_f_bih'],
                        weights[f'gru{layer_i}_f_whh'], weights[f'gru{layer_i}_f_bhh'], reverse=False)
         bwd = _gru_dir(seq, weights[f'gru{layer_i}_b_wih'], weights[f'gru{layer_i}_b_bih'],
                        weights[f'gru{layer_i}_b_whh'], weights[f'gru{layer_i}_b_bhh'], reverse=True)
-        seq = np.concatenate((fwd, bwd), axis=1)  # (T, 384)
+        seq = np.concatenate((fwd, bwd), axis=1)
+        layer_i += 1
     logits = seq @ weights['head_w'].T + weights['head_b'][None, :]  # (T, 30)
     return logits
 
@@ -200,14 +203,16 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
     if w_net is None or crop.size == 0 or crop.shape[0] < 6 or crop.shape[1] < 12:
         return []
     orig_h, orig_w = crop.shape[:2]
-    scale = 32.0 / float(orig_h)
-    nw = max(16, min(1400, int(round(orig_w * scale))))
+    target_h = 16 * int(w_net['col_w'].shape[2])
+    scale = float(target_h) / float(orig_h)
+    max_w = 2600 if target_h > 32 else 1400
+    nw = max(16, min(max_w, int(round(orig_w * scale))))
     interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
-    img32 = cv2.resize(crop, (nw, 32), interpolation=interp)
-    # Add small white margin on left/right (8px) so edge characters aren't clipped
-    pad_x = 8
-    img32 = cv2.copyMakeBorder(img32, 0, 0, pad_x, pad_x, cv2.BORDER_CONSTANT, value=255)
-    logits = forward_logits(img32, w_net)
+    img_r = cv2.resize(crop, (nw, target_h), interpolation=interp)
+    # Add small white margin on left/right so edge characters aren't clipped
+    pad_x = 12 if target_h > 32 else 8
+    img_r = cv2.copyMakeBorder(img_r, 0, 0, pad_x, pad_x, cv2.BORDER_CONSTANT, value=255)
+    logits = forward_logits(img_r, w_net)
     logp = _log_softmax(logits)
     probs = np.exp(logp)
     best_ids = np.argmax(logp, axis=1)
@@ -242,30 +247,82 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
         mean_p = float(np.mean([pp for _, _, _, pp in items]))
         txt = raw_txt
         # Optional lexicon-guided CTC prefix beam search when greedy token is OOV or low-confidence
-        if known is not None and (t1 - t0 + 1) <= 48:
+        max_span = 96 if target_h > 32 else 56
+        if known is not None and (t1 - t0 + 1) <= max_span:
             alpha = ''.join(c for c in raw_txt if c.isalpha())
-            if alpha and (alpha not in known or mean_p < 0.85):
+            if alpha and mean_p >= 0.42 and (alpha not in known or mean_p < 0.85):
                 s0 = max(0, t0 - 1)
                 s1 = min(logp.shape[0], t1 + 2)
-                cands = _beam_decode_span(logp[s0:s1], beam_w=8)
+                cands = _beam_decode_span(logp[s0:s1], beam_w=12)
                 if cands:
                     top_lp = cands[0][1]
+                    best_cs = None
+                    best_score = -1e9
                     for cand_s, lp in cands:
                         cs = cand_s.strip()
-                        if not cs or ' ' in cs:
+                        if not cs or ' ' in cs or (top_lp - lp) > 3.0:
                             continue
                         ca = ''.join(c for c in cs if c.isalpha())
-                        if ca and ca in known and (top_lp - lp) <= 2.8:
-                            txt = cs
-                            mean_p = max(mean_p, 0.78)
-                            break
-        # Map frame coordinates back to original page x coordinates
-        # Frame t covers resized pixels [4*t .. 4*(t+1)], minus pad_x
-        x0_res = max(0.0, 4.0 * t0 - pad_x)
-        x1_res = min(float(nw), 4.0 * (t1 + 1) - pad_x)
-        x0_page = first_x + x0_res / scale
-        x1_page = first_x + max(x0_res + 2.0, x1_res) / scale
-        tokens.append((txt, float(x0_page), float(x1_page), float(min(98.0, mean_p * 100.0))))
+                        if not ca:
+                            continue
+                        freq = known.get(ca, 0)
+                        if freq <= 0 and '-' in cs:
+                            parts_h = [''.join(c for c in p if c.isalpha()) for p in cs.split('-')]
+                            if parts_h and all(p and p in known for p in parts_h):
+                                freq = min(known[p] for p in parts_h)
+                        if freq > 0:
+                            sc = lp + 0.16 * float(np.log1p(freq))
+                            if sc > best_score:
+                                best_score = sc
+                                best_cs = cs
+                    if best_cs is not None:
+                        txt = best_cs
+                        mean_p = max(mean_p, min(0.76, mean_p + 0.14))
+        # Map frame coordinates back to original page x coordinates.
+        # When a hyphenated word spans wide musical/melisma gaps (e.g. 'for-ev-er' or 'hea-vens'),
+        # emit each syllable with its exact per-syllable character frame span instead of one wide box.
+        def _span_to_x(ta: int, tb: int) -> tuple[float, float]:
+            x0_r = max(0.0, 4.0 * ta - pad_x)
+            x1_r = min(float(nw), 4.0 * (tb + 1) - pad_x)
+            min_w = 0.36 * float(target_h)
+            if x1_r - x0_r < min_w:
+                cx_r = 0.5 * (x0_r + x1_r)
+                x0_r = max(0.0, cx_r - 0.5 * min_w)
+                x1_r = min(float(nw), x0_r + min_w)
+                x0_r = max(0.0, x1_r - min_w)
+            return float(first_x + x0_r / scale), float(first_x + max(x0_r + 2.0, x1_r) / scale)
+
+        sure_val = float(min(98.0, mean_p * 100.0))
+        if txt.startswith('-') and len(txt) > 1:
+            if tokens and not tokens[-1][0].endswith('-'):
+                pt, px0, px1, ps = tokens[-1]
+                tokens[-1] = (pt + '-', px0, px1, ps)
+            txt = txt.lstrip('-')
+            while items and items[0][0] == '-':
+                items = items[1:]
+            if not txt or not items:
+                return
+            t0, t1 = items[0][1], items[-1][2]
+        trail_hyph = txt.endswith('-') and len(txt) > 1
+        core_txt = txt.rstrip('-') if trail_hyph else txt
+        if '-' in core_txt:
+            raw_chunks: list[list[tuple[str, int, int, float]]] = [[]]
+            for it in items:
+                if it[0] == '-':
+                    if raw_chunks[-1]:
+                        raw_chunks.append([])
+                else:
+                    raw_chunks[-1].append(it)
+            raw_chunks = [c for c in raw_chunks if c]
+            txt_parts = [p for p in core_txt.split('-') if p]
+            if len(raw_chunks) == len(txt_parts) and len(txt_parts) >= 2:
+                for pi, (part_s, ch_items) in enumerate(zip(txt_parts, raw_chunks)):
+                    px0, px1 = _span_to_x(ch_items[0][1], ch_items[-1][2])
+                    tok_s = part_s + ('-' if (pi < len(txt_parts) - 1 or trail_hyph) else '')
+                    tokens.append((tok_s, px0, px1, sure_val))
+                return
+        x0_page, x1_page = _span_to_x(t0, t1)
+        tokens.append((txt, x0_page, x1_page, sure_val))
 
     for em in emissions:
         if em[0] == ' ':

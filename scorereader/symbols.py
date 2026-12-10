@@ -1888,6 +1888,33 @@ def _at_staff(layers: dict, mark: dict) -> bool:
     return abs(pitch_place(layers['staves'][index], mark['cy'])) <= 5.6 or _on_ledger(layers, mark)
 
 
+def _stemmed_into_staff(layers: dict, mark: dict) -> bool:
+    """True when a mark inside a lyric word band is actually a low/high ledger-line notehead whose genuine
+    slim stem extends >=2.2 staff spaces straight into its staff (never true of lyric letters)."""
+    if mark.get('kind') != 'head':
+        return False
+    st_i = _staff_of(layers, mark['cx'], mark['cy'])
+    if st_i is None:
+        return False
+    st = layers['staves'][st_i]
+    pl = pitch_place(st, mark['cy'])
+    if not (5.0 <= abs(pl) <= 8.2):
+        return False
+    if not (_on_ledger(layers, mark) or ledger_lines(layers, st, mark)):
+        return False
+    sp = float(st.get('space') or layers['space'])
+    ways = mark.get('ways') or {}
+    up_r = ways.get('up_right')
+    dn_l = ways.get('down_left')
+    dn_max = max((ways[k]['past'] for k in ('down_left', 'down_right') if ways.get(k)), default=0.0)
+    up_max = max((ways[k]['past'] for k in ('up_left', 'up_right') if ways.get(k)), default=0.0)
+    if pl < 0 and is_stem(up_r, sp) and up_r['past'] >= 2.2 * sp and up_r['end'] <= float(st['rows'][4]) + 0.25 * sp and dn_max < 0.8 * sp:
+        return True
+    if pl > 0 and is_stem(dn_l, sp) and dn_l['past'] >= 2.2 * sp and dn_l['end'] >= float(st['rows'][0]) - 0.25 * sp and up_max < 0.8 * sp:
+        return True
+    return False
+
+
 def _in_words(layers: dict, mark: dict) -> bool:
     """True when a mark stands in a band of words (scorereader.words): it is a letter."""
     space = layers['space']
@@ -3516,7 +3543,7 @@ def read_symbols(layers: dict) -> dict:
                         and abs(other['cx'] - mark['cx']) <= 0.3 * space
                         and other['x1'] - other['x0'] + 1 >= FLAT_HEAD * wide for other in marks):
             mark['kind'] = 'head'     # the lower of two heads that were one piece of ink: the upper head is no stroke of a flat
-        if WORD_MARKS and mark['kind'] and _in_words(layers, mark):
+        if WORD_MARKS and mark['kind'] and _in_words(layers, mark) and not _stemmed_into_staff(layers, mark):
             mark['kind'] = None       # a letter of the words
         # A beam hangs on two stems that leave it the same way, one at each end. (Right over the words, the two are
         # letters under a head. Under the words a slur hangs on two letters, and that is no head.)
@@ -4360,8 +4387,16 @@ def hole_heads(layers: dict, heads: list[dict], ends: list[float], bars: dict[in
                 pass          # two halves that lean apart: their shape was asked (HALVES_ACROSS)
             elif wide < HOLE_HEADS[2] * high:
                 # A printed half note with a thin rim fills the gap between two staff lines: its inside is a slanted
-                # oval that is as high as wide, and fills little of its box.
-                if not (is_open and OPEN_ALONE and wide >= OPEN_SLANT[0] * high and area <= OPEN_SLANT[1] * wide * high):
+                # oval that is as high as wide, and fills little of its box. A printed stemless whole note sandwiched
+                # directly between two hollow chord partners in the same column also has an upright oval hole.
+                sandwiched_whole = (
+                    not is_open and wide >= 0.55 * high
+                    and any(o['hollow'] and not o.get('thin') and abs(o['cx'] - cx) <= 0.35 * space
+                            and 0.72 * space <= cy - o['cy'] <= 1.38 * space for o in heads + out)
+                    and any(o['hollow'] and not o.get('thin') and abs(o['cx'] - cx) <= 0.35 * space
+                            and 0.72 * space <= o['cy'] - cy <= 1.38 * space for o in heads + out)
+                )
+                if not sandwiched_whole and not (is_open and OPEN_ALONE and wide >= OPEN_SLANT[0] * high and area <= OPEN_SLANT[1] * wide * high):
                     continue
             if is_open and OPEN_ALONE and wide < HOLE_HEADS[2] * high:
                 fill_min = 0.53
@@ -4905,8 +4940,17 @@ def lost_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]], en
                for other in strokes):
             continue
         best = None
+        stroke_mid_y = 0.5 * (top + bottom)
+        in_lyric_band = any(
+            not b.get('few') and b['top'] <= stroke_mid_y <= b['bottom'] and b['x0'] <= x <= b['x1']
+            for b in (layers.get('words') or ())
+        )
         for head in heads + [orphan for orphan in orphans or [] if not orphan['stems']]:
             if head['staff'] != staff or head.get('thin'):
+                continue
+            # Never graft an opposite-direction lost stem from a lyric-band letter ascender/descender onto
+            # a head that already carries a real stem (e.g. trisagion-oldziey Bar 2 Alto low ledger note).
+            if head['stems'] and in_lyric_band:
                 continue
             ways = []
             # The stroke of a mark with no stem at all may run on past the mark for a little: a slur or a tie begins
@@ -9450,9 +9494,12 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
         stem_len = float(head['cy']) - float(stm['end'])
         if not (1.0 * space <= stem_len <= 2.6 * space):
             continue
-        # Do not drop a small chord note sharing its stem with another head.
+        # Do not drop a small chord note sharing its stem or vertical chord column with another head.
         if any(other is not head and other['staff'] == head['staff']
-               and any(s['direction'] == 'up' and abs(s['x'] - stm['x']) <= 0.3 * space for s in other['stems'])
+               and (
+                   abs(float(other['cx']) - float(head['cx'])) <= 0.45 * space
+                   or any(s['direction'] == 'up' and abs(s['x'] - stm['x']) <= 0.3 * space for s in other['stems'])
+               )
                for other in heads):
             continue
         up_grace_ids.add(id(head))

@@ -278,10 +278,65 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
                         rfirst -= 1
                     while rlast + 1 < len(rcover) and rcover[rlast + 1] >= rfloor:
                         rlast += 1
-                    if LINE[2] * space <= rlast - rfirst + 1 <= 2.8 * space and right > left:
-                        bands.append({'top': top + rfirst, 'bottom': top + rlast,
-                                      'x0': left, 'x1': right, 'few': True})
+                    max_rh = (3.8 * space if (upper is not lower and upper.get('system') == lower.get('system'))
+                              else 2.8 * space)
+                    rh = rlast - rfirst + 1
+                    if LINE[2] * space <= rh <= max_rh and rh <= 0.65 * (bottom - top) and right > left:
+                        cand_b = {'top': top + rfirst, 'bottom': top + rlast,
+                                  'x0': left, 'x1': right, 'few': True}
+                        if rh > 2.4 * space:
+                            bands.extend(_split_stacked(cand_b, relaxed, space))
+                        else:
+                            bands.append(cand_b)
                     rcover[max(0, rfirst - edge):rlast + edge + 1] = 0
+        if staggered and top >= upper['rows'][4]:
+            gap_bands = [band for band in bands if top <= band['top'] < bottom]
+            # Promote inter-system cursive handwritten lyric rows mistakenly marked 'few' because joined cursive words
+            # count as fewer connected components than LINE[0], even though their ink spans the full lyric line.
+            if upper is not lower and upper.get('system') == lower.get('system'):
+                left_g, right_g = int(min(upper['x0'], lower['x0'])), int(max(upper['x1'], lower['x1']))
+                for gb in gap_bands:
+                    if not gb.get('few'):
+                        continue
+                    r_in = [
+                        (int(x), int(y), int(w), int(h)) for x, y, w, h, _ in stats[1:count]
+                        if y + h / 2 >= gb['top'] - 0.6 * space and y + h / 2 <= gb['bottom'] + 0.6 * space
+                        and x + w > left_g and x < right_g
+                        and 0.28 * space <= h <= 2.8 * space and w <= 18.0 * space and w <= 10.0 * h
+                    ]
+                    if len(r_in) >= 5:
+                        tot_rw = sum(w for _, _, w, _ in r_in)
+                        span_rw = max(x + w for x, _, w, _ in r_in) - min(x for x, _, _, _ in r_in)
+                        if tot_rw >= 12.0 * space and span_rw >= 0.50 * max(1, right_g - left_g):
+                            gb.pop('few', None)
+            # Drop a thin diacritic/macron band (e.g. Greek/Arabic breves & macrons) sitting right above a lyric band.
+            if len(gap_bands) >= 2:
+                gap_bands.sort(key=lambda b: b['top'])
+                drop_gb: set[int] = set()
+                for b_up, b_dn in zip(gap_bands, gap_bands[1:]):
+                    if b_up.get('few') or b_dn.get('few'):
+                        continue
+                    x_ov = min(b_up['x1'], b_dn['x1']) - max(b_up['x0'], b_dn['x0'])
+                    if x_ov < 0.35 * max(1, b_up['x1'] - b_up['x0']):
+                        continue
+                    if (b_up['bottom'] - b_up['top']) > 1.05 * space and b_dn['top'] >= b_up['bottom']:
+                        continue
+                    if (b_dn['top'] - b_up['bottom']) > 0.50 * space:
+                        continue
+                    up_hs = [h for x, y, w, h in letters
+                             if b_up['top'] <= y + h / 2 <= b_up['bottom'] and b_up['x0'] <= x + w / 2 <= b_up['x1']]
+                    dn_hs = [h for x, y, w, h in letters
+                             if b_dn['top'] <= y + h / 2 <= b_dn['bottom'] and b_dn['x0'] <= x + w / 2 <= b_dn['x1']]
+                    if up_hs and dn_hs:
+                        med_up = float(np.median(up_hs))
+                        med_dn = float(np.median(dn_hs))
+                        is_ov = b_dn['top'] < b_up['bottom']
+                        if (med_up <= 0.72 * space and med_up < 0.60 * med_dn) or (
+                            is_ov and (med_up < 0.78 * med_dn or (b_up['x1'] - b_up['x0']) < 0.85 * (b_dn['x1'] - b_dn['x0']))
+                        ):
+                            drop_gb.add(id(b_up))
+                if drop_gb:
+                    bands = [b for b in bands if id(b) not in drop_gb]
         if BESIDE and staggered:
             _beside([band for band in bands if top <= band['top'] < bottom], letters,
                     bow if HEIGHTS and top >= upper['rows'][4] else None, space)

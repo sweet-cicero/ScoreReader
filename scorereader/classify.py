@@ -268,6 +268,78 @@ def _predict_small(x: np.ndarray, weights: dict) -> np.ndarray:
     return probs.astype(np.float32)
 
 
+def _conv1x1(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
+    """Fast batched 1x1 convolution (N, C, H, W) -> (N, O, H, W)."""
+    n, c, h, w = x.shape
+    o = weight.shape[0]
+    out = x.transpose(0, 2, 3, 1).reshape(n * h * w, c) @ weight.reshape(o, c).T + bias
+    return out.reshape(n, h, w, o).transpose(0, 3, 1, 2)
+
+
+def _resblock_batch(x: np.ndarray, weights: dict, prefix: str) -> np.ndarray:
+    h = _conv3x3_relu(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], relu=True)
+    h = _conv3x3_relu(h, weights[f'{prefix}_c2_w'], weights[f'{prefix}_c2_b'], relu=False)
+    skip = _conv1x1(x, weights[f'{prefix}_sk_w'], weights[f'{prefix}_sk_b']) if f'{prefix}_sk_w' in weights else x
+    return np.maximum(h + skip, 0.0)
+
+
+def extract_stem_patch_v2(grey: np.ndarray, bare: np.ndarray, staff_rows: list[float], space: float,
+                          sx: float, send: float, direction: str,
+                          levels: tuple[float, float] | None = None,
+                          patch_h: int = 48, patch_w: int = 64, px_per_sp: float = 8.0) -> np.ndarray:
+    """Extracts a canonical (3, 48, 64) stem-tip + neighbor-beam patch (6.0 sp tall x 8.0 sp wide)."""
+    h, w = grey.shape
+    sp = max(3.0, float(space))
+    scale = px_per_sp / sp
+    half_h, half_w = patch_h / 2.0, patch_w / 2.0
+    dark, paper = page_levels(grey) if levels is None else levels
+    denom = max(25.0, paper - dark)
+    mat = np.array([
+        [scale, 0.0, half_w - float(sx) * scale],
+        [0.0, scale, half_h - float(send) * scale],
+    ], dtype=np.float32)
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    g_w = cv2.warpAffine(grey.astype(np.float32), mat, (patch_w, patch_h), flags=interp,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=paper)
+    ch0 = np.clip((paper - g_w) / denom, 0.0, 1.0)
+    b_u8 = (bare > 0).astype(np.uint8) * 255
+    ch1 = cv2.warpAffine(b_u8, mat, (patch_w, patch_h), flags=interp,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32) * (1.0 / 255.0)
+    ch2 = np.zeros((patch_h, patch_w), dtype=np.float32)
+    for row in staff_rows:
+        ry = int(round(half_h + (float(row) - float(send)) * scale))
+        if 0 <= ry < patch_h:
+            ch2[ry, :] = 0.85
+    # Mark exact queried stem tip center at (half_h, half_w) so close neighbor stems are disambiguated.
+    ch2[int(half_h) - 1:int(half_h) + 2, int(half_w) - 1:int(half_w) + 2] = 1.0
+    patch = np.stack([ch0, ch1, ch2], axis=0).astype(np.float32)
+    if direction == 'down':
+        patch = patch[:, ::-1, :].copy()
+    return patch
+
+
+def _predict_stem_v2(x: np.ndarray, weights: dict) -> np.ndarray:
+    """Runs StemNet v2 (4-stage ResNet, 48x64) forward pass in pure NumPy."""
+    if len(x) == 0:
+        return np.zeros((0, 3), dtype=np.float32)
+    x = x.astype(np.float32, copy=False)
+    x = _conv3x3_relu(x, weights['stem_w'], weights['stem_b'], relu=True)
+    x = _resblock_batch(_maxpool2x2(x), weights, 'b1')
+    x = _resblock_batch(_maxpool2x2(x), weights, 'b2')
+    x = _resblock_batch(_maxpool2x2(x), weights, 'b3')
+    if 'b4_c1_w' in weights:
+        x = _resblock_batch(x, weights, 'b4')
+    feat = _pool_features(x, int(weights['fc1w'].shape[0]))
+    feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
+    logits = feat @ weights['fc2w'] + weights['fc2b']
+    temp = float(weights['temperature'][0]) if 'temperature' in weights else 1.0
+    logits = logits / max(0.1, temp)
+    logits -= logits.max(axis=1, keepdims=True)
+    probs = np.exp(logits)
+    probs /= probs.sum(axis=1, keepdims=True)
+    return probs.astype(np.float32)
+
+
 def classify_stems(layers: dict, stems: list[tuple[int, float, float, str]],
                    weights: dict | None = None) -> np.ndarray:
     """Classifies canonical stem-tip patches (staff_idx, stem_x, stem_end, direction) -> (N, 3) probs for 0/1/2 tails."""
@@ -278,6 +350,17 @@ def classify_stems(layers: dict, stems: list[tuple[int, float, float, str]],
     bare = layers['bare']
     staves = layers['staves']
     levels = _cached_levels(layers)
+    if 'stem_w' in weights:
+        ph = int(round(float(weights['patch_h'][0]))) if 'patch_h' in weights else 48
+        pw = int(round(float(weights['patch_w'][0]))) if 'patch_w' in weights else 64
+        batch = np.empty((len(stems), 3, ph, pw), dtype=np.float32)
+        for i, (s_idx, sx, send, direction) in enumerate(stems):
+            staff = staves[s_idx]
+            batch[i] = extract_stem_patch_v2(
+                grey, bare, staff['rows'], staff['space'], sx, send, direction,
+                levels=levels, patch_h=ph, patch_w=pw,
+            )
+        return _predict_stem_v2(batch, weights)
     batch = np.empty((len(stems), 3, PATCH_SIZE, PATCH_SIZE), dtype=np.float32)
     for i, (s_idx, sx, send, direction) in enumerate(stems):
         staff = staves[s_idx]

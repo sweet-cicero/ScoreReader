@@ -2777,7 +2777,8 @@ def test_h5_handwritten_lyrics_and_lyricnet() -> None:
         if lyricnet.WEIGHTS_PATH.exists():
             w = lyricnet.load_weights()
             assert w is not None and 'gru0_f_wih' in w and 'head_w' in w
-            logits = lyricnet.forward_logits(np.full((32, 64), 255, dtype=np.uint8), w)
+            exp_h = 16 * int(w['col_w'].shape[2])
+            logits = lyricnet.forward_logits(np.full((exp_h, 64), 255, dtype=np.uint8), w)
             assert logits.shape == (16, lyricnet.NUM_CLASSES) and np.isfinite(logits).all()
     finally:
         if old_hn is None:
@@ -2788,6 +2789,93 @@ def test_h5_handwritten_lyrics_and_lyricnet() -> None:
             os.environ.pop('SCOREREADER_LYRICNET', None)
         else:
             os.environ['SCOREREADER_LYRICNET'] = old_ln
+
+
+def test_h6_notenet_handdet_and_handwritten_omr() -> None:
+    """Milestone H6: NoteNet v2, HandDetNet ResNet-FPN, HEADNET=off gating, and eval_printed extensions."""
+    import os
+    from scorereader import notenet, handdet
+    from bench import eval_printed
+
+    # 1. Synthetic 1-staff layers for NoteNet & HandDetNet end-to-end pure-NumPy inference checks.
+    sp = 24.0
+    h_img, w_img = 260, 640
+    grey = np.full((h_img, w_img), 255, dtype=np.uint8)
+    rows = [80.0 + i * sp for i in range(5)]
+    for ry in rows:
+        cv2.line(grey, (40, int(ry)), (600, int(ry)), 0, 2)
+    cv2.ellipse(grey, (200, int(rows[2])), (11, 8), -20, 0, 360, 0, -1)
+    cv2.line(grey, (210, int(rows[2])), (210, int(rows[2] - 3.0 * sp)), 0, 2)
+    ink = (grey < 128).astype(np.uint8)
+    bare = ink.copy()
+    for ry in rows:
+        bare[int(ry) - 1:int(ry) + 2, :185] = 0
+        bare[int(ry) - 1:int(ry) + 2, 215:] = 0
+    layers = {
+        'grey': grey, 'ink': ink, 'bare': bare, 'holes': np.zeros_like(ink), 'space': sp,
+        'staves': [{'rows': rows, 'x0': 40.0, 'x1': 600.0, 'space': sp, 'thick': 2.0, 'system': 0, 'number': 0}],
+    }
+    heads = [{'staff': 0, 'cx': 200.0, 'cy': rows[2], 'place': 0.0, 'hollow': False, 'stems': []}]
+
+    old_hn = os.environ.get('SCOREREADER_HEADNET')
+    old_nn = os.environ.get('SCOREREADER_NOTENET')
+    old_hd = os.environ.get('SCOREREADER_HANDDET')
+    try:
+        # 2. SCOREREADER_HEADNET=off and individual env toggles cleanly disable NoteNet and HandDetNet.
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        assert notenet.load_weights() is None and notenet.predict(layers, heads) is None
+        assert handdet.load_weights() is None and handdet.detect_page(layers) == []
+        os.environ.pop('SCOREREADER_HEADNET', None)
+        os.environ['SCOREREADER_NOTENET'] = 'off'
+        os.environ['SCOREREADER_HANDDET'] = 'off'
+        assert notenet.load_weights() is None and handdet.load_weights() is None
+        os.environ.pop('SCOREREADER_NOTENET', None)
+        os.environ.pop('SCOREREADER_HANDDET', None)
+
+        # 3. Pure-NumPy NoteNet forward pass & probability invariants.
+        patches = notenet.extract_patches(layers, heads)
+        assert patches.shape == (1, 3, notenet.PATCH_H, notenet.PATCH_W) and patches.dtype == np.uint8
+        if notenet.WEIGHTS_PATH.exists():
+            nw = notenet.load_weights()
+            assert nw is not None and 'stem_w' in nw and 'h_kind_w' in nw
+            probs = notenet.predict(layers, heads, weights=nw)
+            assert probs is not None
+            for k, dim in (('kind', 4), ('dpitch', 5), ('dot', 2), ('flags', 3), ('acc', 4)):
+                assert probs[k].shape == (1, dim) and np.isfinite(probs[k]).all()
+                assert abs(float(probs[k][0].sum()) - 1.0) < 1e-4
+
+        # 4. Pure-NumPy HandDetNet strip extraction, ResNet-FPN forward pass & peak decoding.
+        strip3, meta3 = handdet.extract_staff_strip(layers, 0)
+        assert strip3.shape[0] == 3 and strip3.shape[1] == handdet.STRIP_H and strip3.shape[2] % 8 == 0
+        if handdet.WEIGHTS_PATH.exists():
+            hw = handdet.load_weights()
+            assert hw is not None and 'stem_w' in hw and 'head_w' in hw
+            hd_ch = int(hw['stem_w'].shape[1])
+            hd_out_ch = int(hw['head_w'].shape[0])
+            hd_sh = int(round(float(hw['strip_h'][0]))) if 'strip_h' in hw else handdet.STRIP_H
+            strip, meta = handdet.extract_staff_strip(layers, 0, in_ch=hd_ch, strip_h=hd_sh)
+            assert strip.shape[0] == hd_ch and strip.shape[1] == hd_sh and strip.shape[2] % 8 == 0
+            hm = handdet.forward_heatmaps(strip, hw)
+            assert hm.shape == (hd_out_ch, hd_sh // 2, strip.shape[2] // 2)
+            assert np.isfinite(hm).all() and float(hm.min()) >= 0.0 and float(hm.max()) <= 1.0
+            peaks = handdet.decode_peaks(hm, meta, thresholds=(0.45,) * hd_out_ch)
+            assert any(p['ch'] == 0 and abs(p['cx'] - 200.0) <= 12.0 and abs(p['cy'] - rows[2]) <= 12.0 for p in peaks), (
+                f'HandDetNet missed synthetic quarter notehead: {peaks}'
+            )
+    finally:
+        for var, val in (('SCOREREADER_HEADNET', old_hn), ('SCOREREADER_NOTENET', old_nn), ('SCOREREADER_HANDDET', old_hd)):
+            if val is None:
+                os.environ.pop(var, None)
+            else:
+                os.environ[var] = val
+
+    # 5. eval_printed._apply_audit supports scale_truth_len cleanly.
+    c_in = {'id': 'scale-test', 'pages': [1], 'layout': [['soprano']]}
+    t_in = {'parts': {'soprano': [{'at': '0', 'len': '1', 'midi': [60]}, {'at': '1', 'len': '1/2', 'midi': [62]}]},
+            'rests': {'soprano': [{'at': '3/2', 'len': '1/2'}]}}
+    _, t_out = eval_printed._apply_audit(c_in, t_in, {'scale_truth_len': '2'})
+    assert t_out['parts']['soprano'][0]['len'] == '2' and t_out['parts']['soprano'][1]['at'] == '2'
+    assert t_out['parts']['soprano'][1]['len'] == '1' and t_out['rests']['soprano'][0]['at'] == '3'
 
 
 TESTS = [
@@ -2838,6 +2926,7 @@ TESTS = [
     test_h3_handwritten_rhythms_dots_pitch_and_accidentals,
     test_h4_handwritten_meters_and_rests,
     test_h5_handwritten_lyrics_and_lyricnet,
+    test_h6_notenet_handdet_and_handwritten_omr,
 ]
 
 

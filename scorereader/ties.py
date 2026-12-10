@@ -449,7 +449,7 @@ def _to_bar(way: dict, x: int, first: int, last: int, staff_bar: tuple, layers: 
 
 def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float,
               layers: dict | None = None, staff_heads: list[dict] | None = None,
-              allow_incoming: bool = False) -> bool:
+              allow_incoming: bool = False, min_seen: float = 0.88) -> bool:
     """Is there a tie bow on the stem side of two heads that share one stem direction (for example inside a triplet
     or between two polyphonic half notes whose opposing voice forces the tie to the stem tips)?
     Requires an opposing-voice head on the notehead side of both notes (the engraving reason a tie moves to the stem
@@ -459,14 +459,24 @@ def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: 
     ways = {stem['direction'] for head in (one, two) for stem in head['stems']}
     if ways not in ({'down'}, {'up'}) or not one['stems'] or not two['stems']:
         return False
-    if not allow_incoming and (one['hollow'] or two['hollow']):
+    bar_between = False
+    if not allow_incoming and one['hollow'] and layers is not None and 'staves' in layers:
+        st_b = layers['staves'][one['staff']]
+        r0_b, r4_b = int(round(st_b['rows'][0])), int(round(st_b['rows'][4]))
+        bx0_b = max(0, int(round(one['x1'] + 0.35 * space)))
+        bx1_b = min(layers['bare'].shape[1], int(round(two['x0'] - 0.35 * space)))
+        if r4_b > r0_b + 8 and bx1_b > bx0_b + 2:
+            col_fill = (layers['bare'][r0_b:r4_b + 1, bx0_b:bx1_b] > 0).mean(axis=0)
+            bar_between = bool(col_fill.max() >= 0.85)
+    if not allow_incoming and not bar_between and (one['hollow'] != two['hollow']):
         return False
     if allow_incoming and (not one['hollow'] or not two['hollow']):
         return False
     if staff_heads is None:
         return False
     first, last = int(one['x1']) + 1, int(two['x0']) - 1
-    max_span = 8.5 * space if allow_incoming else 4.5 * space
+    both_hollow = bool(one['hollow'] and two['hollow'])
+    max_span = 8.5 * space if (allow_incoming or bar_between or both_hollow) else 4.5 * space
     if not TIE_LEAST * space <= last - first <= max_span:
         return False
     down = ways == {'down'}
@@ -512,7 +522,7 @@ def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: 
             count = len(way['rows'])
             if way['end'] < end_lo or count < TIE_LEAST * space:
                 continue
-            if way['seen'] < 0.88 * count or way['seen'] + way['hidden'] < TIE_SEEN[1] * count:
+            if way['seen'] < min_seen * count or way['seen'] + way['hidden'] < TIE_SEEN[1] * count:
                 continue
             band_y = int(round(0.25 * space))
             right_pass = thin[max(0, int(way['rows'][-1]) - band_y):min(height, int(way['rows'][-1]) + band_y + 1),
@@ -536,7 +546,7 @@ def _stem_bow(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: 
             else:
                 if has_left:
                     continue
-                if abs(float(way['rows'][0] - way['rows'][-1])) > 0.25 * space:
+                if abs(float(way['rows'][0] - way['rows'][-1])) > (0.45 if bar_between else 0.25) * space:
                     continue
                 if not _is_bow(way, space):
                     continue
@@ -577,12 +587,14 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
     if last - first < TIE_LEAST * space:
         return False
     side, high = int(round(TIE_SIDE * space)), int(round(TIE_HIGH * space))
-    # Dotted notes and long stemless whole-note ties can start slightly past TIE_SIDE (after the dot or a crossing mark).
+    # Dotted notes and long stemless/hollow ties can start past TIE_SIDE (after the dot or a crossing mark).
     side_start = side
     if one.get('dot'):
-        side_start = max(side_start, int(round((TIE_SIDE + 0.6) * space)))
+        side_start = max(side_start, int(round((TIE_SIDE + (1.35 if last - first >= 6.0 * space else 0.6)) * space)))
     if not one['stems'] and last - first >= 6.0 * space:
         side_start = max(side_start, int(round(1.25 * space)))
+    if one.get('hollow') and two.get('hollow') and last - first >= 12.0 * space:
+        side_start = max(side_start, int(round(3.0 * space)))
     top = max(0, int(one['cy']) - int(round((TIE_HIGH + 0.2) * space)))
     bottom = min(thin.shape[0], int(one['cy']) + int(round((TIE_HIGH + 0.2) * space)) + 1)
     tried = set()
@@ -645,7 +657,11 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
                             and _is_bow(fat, space) and not pencil(fat, column):
                         return True
                 continue
-            if abs(way['rows'][-1] - two['cy']) > high:
+            high_end = int(round((TIE_HIGH + 0.14) * space)) if (
+                not low and layers is not None and layers.get('_handwritten_page')
+                and way['seen'] >= 0.90 * count and abs(way['rows'][0] - one['cy']) <= high
+            ) else high
+            if abs(way['rows'][-1] - two['cy']) > high_end:
                 continue
             if way['seen'] + way['hidden'] < TIE_SEEN[1] * count:
                 if TIE_APART and not low and abs(one['cy'] - two['cy']) <= TIE_APART[4] * space \
@@ -674,7 +690,7 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
 
 
 def _half(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict, last: int, space: float,
-          in_line: bool = False) -> dict | None:
+          in_line: bool = False, high_mult: float = 1.0) -> dict | None:
     """The longest thin way that begins beside a head and goes right, toward the column `last`: {'long' (staff spaces),
     'seen' (the share of its columns with ink), 'togo' (staff spaces from its end to `last`), 'drift' (how far it
     moves up or down)}. None without one, when the ink goes on at the left of the head too (a slur that passes), or
@@ -682,7 +698,7 @@ def _half(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict, la
     staff line beside the head (see TIE_BREAK_LINE)."""
     first = int(head['x1']) + 1
     reach = TIE_SIDE + 0.8 if head.get('dot') else TIE_SIDE
-    side, high = int(round(reach * space)), int(round(TIE_HIGH * space))
+    side, high = int(round(reach * space)), int(round(TIE_HIGH * high_mult * space))
     top, bottom = max(0, int(head['cy']) - high), min(thin.shape[0], int(head['cy']) + high + 1)
     best = None
     for column in range(first, min(last, first + side), 2):
@@ -740,49 +756,77 @@ def _half(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict, la
 
 
 def _half_stem(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dict,
-               staff_heads: list[dict], last: int, space: float) -> dict | None:
+               staff_heads: list[dict], last: int, space: float,
+               allow_double: bool = False) -> dict | None:
     """Outgoing cross-system tie leaving from the tip of a single-direction stem when an opposing-voice head
     sits on the notehead side (for example a polyphonic half-note chord at a system break)."""
-    dirs = {s['direction'] for s in head.get('stems') or ()}
-    if dirs not in ({'up'}, {'down'}):
-        return None
-    down = dirs == {'down'}
-    other_dir = 'up' if down else 'down'
-    if not any(other is not head and abs(other['cx'] - head['cx']) <= 0.6 * space
-               and ((down and other['cy'] < head['cy']) or (not down and other['cy'] > head['cy']))
-               and any(s['direction'] == other_dir for s in other.get('stems') or ())
-               for other in staff_heads):
-        return None
-    stm = head['stems'][0]
-    first = int(round(stm['x'])) + 2
-    side = int(round(2.0 * space))
-    if down:
-        top = max(0, int(round(stm['end'] - 0.6 * space)))
-        bottom = min(thin.shape[0], int(round(stm['end'] + 1.2 * space)) + 1)
+    stems_list = head.get('stems') or ()
+    dirs = {s['direction'] for s in stems_list}
+    if dirs in ({'up'}, {'down'}):
+        down = dirs == {'down'}
+        other_dir = 'up' if down else 'down'
+        if not any(other is not head and abs(other['cx'] - head['cx']) <= 0.6 * space
+                   and ((down and other['cy'] < head['cy']) or (not down and other['cy'] > head['cy']))
+                   and any(s['direction'] == other_dir for s in other.get('stems') or ())
+                   for other in staff_heads):
+            return None
+        cand_stems = [stems_list[0]]
+    elif allow_double and dirs == {'up', 'down'}:
+        cand_stems = list(stems_list)
     else:
-        top = max(0, int(round(stm['end'] - 1.2 * space)))
-        bottom = min(thin.shape[0], int(round(stm['end'] + 0.8 * space)) + 1)
+        return None
     best = None
-    for column in range(first, min(last, first + side), 2):
-        found = np.nonzero(thin[top:bottom, column])[0]
-        starts, before = [], None
-        for row in found:
-            if before is None or row != before + 1:
-                starts.append(row + top)
-            before = row
-        for row in starts:
-            way = _follow(thin, lines, column, float(row), last, space)
-            if way is None:
-                continue
-            count = len(way['rows'])
-            if best is not None and count <= best['count']:
-                continue
-            passing = thin[max(0, int(row - 0.25 * space)):int(row + 0.25 * space) + 1,
-                           max(0, int(head['x0'] - 1.0 * space)):max(0, int(head['x0'] - 0.3 * space))]
-            if passing.any() or any(band['top'] <= row <= band['bottom'] and band['x0'] <= column <= band['x1'] for band in words):
-                continue
-            best = {'count': count, 'long': count / space, 'seen': way['seen'] / count, 'togo': (last - way['end']) / space,
-                    'drift': abs(float(way['rows'][-1] - way['rows'][0])) / space, 'way': way}
+    side = int(round(2.0 * space))
+    for stm in cand_stems:
+        down = stm['direction'] == 'down'
+        first = int(round(stm['x'])) + 2
+        if down:
+            top = max(0, int(round(stm['end'] - 0.6 * space)))
+            bottom = min(thin.shape[0], int(round(stm['end'] + 1.2 * space)) + 1)
+        else:
+            top = max(0, int(round(stm['end'] - 1.2 * space)))
+            bottom = min(thin.shape[0], int(round(stm['end'] + 0.8 * space)) + 1)
+        for column in range(first, min(last, first + side), 2):
+            found = np.nonzero(thin[top:bottom, column])[0]
+            starts, before = [], None
+            for row in found:
+                if before is None or row != before + 1:
+                    starts.append(row + top)
+                before = row
+            for row in starts:
+                way = _follow(thin, lines, column, float(row), last, space)
+                if way is None:
+                    continue
+                shown = way['shown']
+                blind_run = 0
+                cut = None
+                for idx, vis in enumerate(shown):
+                    if vis:
+                        blind_run = 0
+                    else:
+                        blind_run += 1
+                        if blind_run >= 1.5 * space and idx - blind_run + 1 >= 0.5 * space:
+                            cut = idx - blind_run + 1
+                            break
+                if cut is not None:
+                    while cut > 0 and not shown[cut - 1]:
+                        cut -= 1
+                    if int(shown[:cut].sum()) >= 2:
+                        way = {
+                            'rows': way['rows'][:cut], 'shown': shown[:cut],
+                            'seen': int(shown[:cut].sum()), 'hidden': int(way['hide'][:cut].sum()),
+                            'end': column + cut - 1, 'tail': 0, 'along': way['along'],
+                            'hide': way['hide'][:cut],
+                        }
+                count = len(way['rows'])
+                if best is not None and count <= best['count']:
+                    continue
+                passing = thin[max(0, int(row - 0.25 * space)):int(row + 0.25 * space) + 1,
+                               max(0, int(head['x0'] - 1.0 * space)):max(0, int(head['x0'] - 0.3 * space))]
+                if passing.any() or any(band['top'] <= row <= band['bottom'] and band['x0'] <= column <= band['x1'] for band in words):
+                    continue
+                best = {'count': count, 'long': count / space, 'seen': way['seen'] / count, 'togo': (last - way['end']) / space,
+                        'drift': abs(float(way['rows'][-1] - way['rows'][0])) / space, 'way': way}
     return best
 
 
@@ -807,12 +851,18 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
             continue
         mine = sorted((head for head in heads if head['staff'] == index), key=lambda head: head['cx'])
         theirs = sorted((head for head in heads if head['staff'] == target), key=lambda head: head['cx'])
+        theirs_mir = [
+            dict(h, cx=width - 1 - h['cx'], x0=width - 1 - h['x1'], x1=width - 1 - h['x0'],
+                 stems=[dict(s, x=width - 1 - s['x']) for s in h.get('stems') or ()])
+            for h in theirs
+        ]
         for number, one in enumerate(mine):
             place, ways = round(one['place']), voices[id(one)]
             if one.get('tie_start') or any(round(other['place']) == place or (voices[id(other)] & ways)
                                            for other in mine[number + 1:] if other['x0'] - one['x1'] >= 0.5 * space):
                 continue
-            two = next((other for other in theirs if round(other['place']) == place), None)
+            two_idx = next((ti for ti, other in enumerate(theirs) if round(other['place']) == place), None)
+            two = theirs[two_idx] if two_idx is not None else None
             if two is None or two.get('tie_stop') or any(voices[id(other)] & voices[id(two)] for other in theirs
                                                          if two['x0'] - other['x1'] >= 0.5 * space):
                 continue
@@ -825,10 +875,27 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
             for way in (go, inside):
                 tied = tied or (way is not None and way['long'] >= TIE_BREAK[0] and way['seen'] >= TIE_BREAK[1]
                                 and way['togo'] <= TIE_BREAK[2] and way['drift'] <= TIE_BREAK[3])
+            if not tied and not layers.get('crisp_page', False) and one.get('hollow') and two.get('hollow') and go is not None:
+                if go['long'] >= 1.80 and go['seen'] >= 0.72 and go['togo'] <= 1.20 and go['drift'] <= 0.65:
+                    tied = True
+            go_stem = None
             if not tied:
-                go_stem = _half_stem(thin, lines, words, one, mine, min(width - 1, int(staff['x1'] + space)), space)
+                go_stem = _half_stem(thin, lines, words, one, mine, min(width - 1, int(staff['x1'] + space)), space,
+                                     allow_double=not layers.get('crisp_page', False))
                 if go_stem is not None and go_stem['long'] >= TIE_BREAK[0] and go_stem['seen'] >= TIE_BREAK[1] \
                         and go_stem['togo'] <= TIE_BREAK[2] and go_stem['drift'] <= max(TIE_BREAK[3], 2.2):
+                    tied = True
+            if not tied and not layers.get('crisp_page', False) and ((len(ways) == 1 and ways == voices[id(two)]) or (ways == {'up', 'down'} and len(voices[id(two)]) == 1)):
+                come_stem = _half_stem(
+                    flipped, flipped_lines, flipped_words, theirs_mir[two_idx], theirs_mir,
+                    width - 1 - int(staves[target]['x0']), space, allow_double=True,
+                )
+                has_out_hint = (
+                    (go is not None and go['long'] >= 0.80 and go['togo'] <= 1.50)
+                    or (go_stem is not None and go_stem['long'] >= 0.80 and go_stem['togo'] <= 2.00)
+                )
+                if come_stem is not None and come_stem['long'] >= 1.45 and come_stem['seen'] >= 0.80 \
+                        and come_stem['drift'] <= 1.20 and has_out_hint:
                     tied = True
             if not tied and go is not None and inside is not None \
                     and go['long'] >= TIE_BREAK[0] and go['seen'] >= TIE_BREAK[1] and go['drift'] <= TIE_BREAK[3] \
@@ -838,12 +905,32 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
                 end_x = min(width - 1, int(staff['x1']))
                 if _in_line(layers, one, {'x0': end_x, 'x1': end_x, 'cy': one['cy'], 'stems': one['stems']}, space):
                     tied = True
-            if go is None and not tied:
-                continue
-            if not tied and go['long'] >= TIE_BREAK[4] and go['seen'] >= TIE_BREAK[5] and go['togo'] <= TIE_BREAK[6]:
+            come = None
+            if not tied and go is not None and go['long'] >= TIE_BREAK[4] and go['seen'] >= TIE_BREAK[5] and go['togo'] <= TIE_BREAK[6]:
                 mirror = dict(two, x0=width - 1 - two['x1'], x1=width - 1 - two['x0'], dot=False)
                 come = _half(flipped, flipped_lines, flipped_words, mirror, width - 1 - int(staves[target]['x0']), space)
                 tied = come is not None and come['long'] >= TIE_BREAK[7] and come['seen'] >= TIE_BREAK[8]
+            if not tied and not layers.get('crisp_page', False):
+                has_out_strong = (
+                    (go is not None and go['long'] >= 0.85 and go['seen'] >= 0.45 and go['togo'] <= 1.35)
+                    or (go_stem is not None and go_stem['long'] >= 1.20 and go_stem['seen'] >= 0.70 and go_stem['togo'] <= 3.00)
+                )
+                is_wide_whole_tail = (
+                    one.get('hollow') and not one.get('stems')
+                    and two.get('hollow') and not two.get('stems')
+                    and float(staff['x1']) - float(one['x1']) >= 4.0 * space
+                )
+                if has_out_strong or is_wide_whole_tail:
+                    if come is None:
+                        mirror = dict(two, x0=width - 1 - two['x1'], x1=width - 1 - two['x0'], dot=False)
+                        come = _half(flipped, flipped_lines, flipped_words, mirror, width - 1 - int(staves[target]['x0']), space,
+                                     high_mult=1.45 if is_wide_whole_tail else 1.0)
+                    if has_out_strong and come is not None and come['long'] >= 1.40 and come['seen'] >= 0.75 and come['drift'] <= 0.75:
+                        tied = True
+                    elif is_wide_whole_tail and come is not None and come['long'] >= 2.20 and come['seen'] >= 0.70 and come['drift'] <= 1.65:
+                        tied = True
+            if not tied:
+                continue
             if tied and not _explicit_sign_conflict(one, two):
                 found.append((one, two))
                 if TIE_BREAK_BOTH and ways == {'up', 'down'} and len(voices[id(two)]) < 2:
@@ -1007,31 +1094,184 @@ def _syllable(layers: dict, head: dict) -> bool | None:
     return False
 
 
-def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], space: float) -> None:
+def _dashed_tie(layers: dict, thin: np.ndarray, one: dict, two: dict, space: float) -> bool:
+    """Detect a handwritten dashed tie (`- - -`) connecting two same-pitch hollow noteheads."""
+    x0 = int(round(float(one['x1']) + 0.15 * space))
+    x1 = int(round(float(two['x0']) - 0.15 * space))
+    span = x1 - x0
+    if span < int(round(1.6 * space)) or span > int(round(14.0 * space)):
+        return False
+    h_img, w_img = thin.shape
+    x0 = max(0, min(w_img - 1, x0))
+    x1 = max(x0 + 1, min(w_img, x1))
+    ym = 0.5 * (float(one['cy']) + float(two['cy']))
+    words = layers.get('words') or []
+    st_rows = layers['staves'][one['staff']]['rows']
+    ways = {s['direction'] for h in (one, two) for s in (h.get('stems') or ())}
+    sides = []
+    if ways != {'up'}:
+        sides.append(1)   # below
+    if ways != {'down'}:
+        sides.append(-1)  # above
+    for sgn in sides:
+        if sgn > 0:
+            y0 = max(0, int(round(ym - 0.15 * space)))
+            y1 = min(h_img, int(round(ym + 1.55 * space)))
+        else:
+            y0 = max(0, int(round(ym - 1.55 * space)))
+            y1 = min(h_img, int(round(ym + 0.15 * space)))
+        if y1 <= y0 + 3:
+            continue
+        roi = (thin[y0:y1, x0:x1] > 0).astype(np.uint8)
+        cnt, _, stats, cents = cv2.connectedComponentsWithStats(roi, connectivity=8)
+        dashes = []
+        for k in range(1, cnt):
+            dx, dy, dw, dh, area = (int(v) for v in stats[k])
+            if not (0.14 * space <= dw <= 0.85 * space and dh <= 0.48 * space and dw >= 1.30 * max(1, dh)):
+                continue
+            cx_d = x0 + float(cents[k][0])
+            cy_d = y0 + float(cents[k][1])
+            if cx_d < float(one['x1']) + 0.35 * space or cx_d > float(two['x0']) - 0.35 * space:
+                continue
+            if any(abs(cy_d - float(r)) <= 0.20 * space for r in st_rows):
+                continue
+            if any(wb['top'] <= cy_d <= wb['bottom'] and wb['x0'] <= cx_d <= wb['x1'] for wb in words):
+                continue
+            dashes.append((x0 + dx, x0 + dx + dw, cx_d, cy_d))
+        if len(dashes) < 3:
+            continue
+        dashes.sort(key=lambda d: d[0])
+        # Longest monotonic chain of evenly spaced dashes aligned horizontally.
+        best_chain = []
+        for si in range(len(dashes)):
+            chain = [dashes[si]]
+            for sj in range(si + 1, len(dashes)):
+                prev = chain[-1]
+                cur = dashes[sj]
+                gap = (cur[0] - prev[1]) / space
+                if gap < 0.10:
+                    continue
+                if gap > 1.35:
+                    break
+                if abs(cur[3] - prev[3]) <= 0.40 * space:
+                    chain.append(cur)
+            if len(chain) > len(best_chain):
+                best_chain = chain
+        if len(best_chain) >= 3:
+            cov = (best_chain[-1][1] - best_chain[0][0]) / float(max(1, span))
+            ys_c = [d[3] for d in best_chain]
+            if cov >= 0.45 and (max(ys_c) - min(ys_c)) <= 0.55 * space:
+                return True
+    return False
+
+
+def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], space: float,
+                          thin: np.ndarray | None = None, lines: np.ndarray | None = None,
+                          layers: dict | None = None) -> None:
     """Propagates a verified tie across homophonic stemless whole-note chords (e.g. single-tie 2-note chords or
-    inner voices of divisi whole-note chords) when both chords align cleanly with zero intervening notes."""
+    inner voices of divisi whole-note chords), and recovers line-occluded stem-side ties on stemmed hollow chord
+    partners when an opposing-voice partner in the same chord is already tied."""
     by_staff: dict[int, list[dict]] = {}
     for h in heads:
         by_staff.setdefault(h['staff'], []).append(h)
     extra: list[tuple[dict, dict]] = []
     for one, two in list(found):
-        if not (one.get('hollow') and not one.get('stems')):
-            continue
         s1, s2 = one['staff'], two['staff']
         own1 = by_staff.get(s1, [])
         own2 = by_staff.get(s2, [])
-        # Strictly homophonic check: zero intervening heads between the two chord columns.
+        if one.get('hollow') and two.get('hollow') and s1 == s2 and one.get('stems') and thin is not None and lines is not None:
+            inter_s = [h for h in own1 if one['x1'] + 0.5 * space <= h['cx'] <= two['x0'] - 0.5 * space]
+            if not inter_s:
+                col1_s = [h for h in own1 if h is not one and h.get('hollow') and h.get('stems')
+                          and abs(h['cx'] - one['cx']) <= 0.6 * space and not h.get('tie_start')]
+                col2_s = [h for h in own1 if h is not two and h.get('hollow') and h.get('stems')
+                          and abs(h['cx'] - two['cx']) <= 0.6 * space and not h.get('tie_stop')]
+                for o1 in col1_s:
+                    p1 = round(o1['place'])
+                    match = next((o2 for o2 in col2_s if round(o2['place']) == p1 and not _explicit_sign_conflict(o1, o2)), None)
+                    if match is not None and _stem_bow(thin, lines, o1, match, space, layers, own1, min_seen=0.35):
+                        o1['tie_start'] = True
+                        match['tie_stop'] = True
+                        col2_s.remove(match)
+                        extra.append((o1, match))
+        if (s1 != s2 and layers is not None and not layers.get('crisp_page', False)
+                and thin is not None and lines is not None
+                and not any(h['x0'] - one['x1'] >= 0.5 * space for h in own1)
+                and not any(two['x0'] - h['x1'] >= 0.5 * space for h in own2)):
+            words_p = layers.get('words') or []
+            staves_p = layers.get('staves') or []
+            w_p = thin.shape[1]
+            col1_x = [h for h in own1 if h is not one and abs(h['cx'] - one['cx']) <= 0.65 * space
+                      and not h.get('tie_start') and bool(h.get('hollow')) == bool(one.get('hollow'))]
+            col2_x = [h for h in own2 if h is not two and abs(h['cx'] - two['cx']) <= 0.65 * space
+                      and not h.get('tie_stop') and bool(h.get('hollow')) == bool(two.get('hollow'))]
+            if col1_x and col2_x and s1 < len(staves_p) and s2 < len(staves_p):
+                fl_thin = np.ascontiguousarray(thin[:, ::-1])
+                fl_lines = np.ascontiguousarray(lines[:, ::-1])
+                fl_words = [dict(band, x0=w_p - 1 - band['x1'], x1=w_p - 1 - band['x0']) for band in words_p]
+                own2_mir = [
+                    dict(h, cx=w_p - 1 - h['cx'], x0=w_p - 1 - h['x1'], x1=w_p - 1 - h['x0'],
+                         stems=[dict(s, x=w_p - 1 - s['x']) for s in h.get('stems') or ()])
+                    for h in own2
+                ]
+                for o1 in col1_x:
+                    p1 = round(o1['place'])
+                    match = next((o2 for o2 in col2_x if round(o2['place']) == p1 and not _explicit_sign_conflict(o1, o2)), None)
+                    if match is None:
+                        continue
+                    go_x = _half(thin, lines, words_p, o1, min(w_p - 1, int(staves_p[s1]['x1'] + space)), space)
+                    go_sx = _half_stem(thin, lines, words_p, o1, own1, min(w_p - 1, int(staves_p[s1]['x1'] + space)), space)
+                    mir_x = dict(match, cx=w_p - 1 - match['cx'], x0=w_p - 1 - match['x1'], x1=w_p - 1 - match['x0'],
+                                 dot=False, stems=[dict(s, x=w_p - 1 - s['x']) for s in match.get('stems') or ()])
+                    come_x = _half(fl_thin, fl_lines, fl_words, mir_x, w_p - 1 - int(staves_p[s2]['x0']), space)
+                    come_sx = _half_stem(fl_thin, fl_lines, fl_words, mir_x, own2_mir, w_p - 1 - int(staves_p[s2]['x0']), space)
+                    if ((go_x is not None and go_x['long'] >= 0.60 and go_x['seen'] >= 0.50 and go_x['togo'] <= 1.80)
+                            or (come_x is not None and come_x['long'] >= 0.90 and come_x['seen'] >= 0.55)
+                            or (go_sx is not None and go_sx['long'] >= 0.65 and go_sx['seen'] >= 0.55 and go_sx['togo'] <= 2.40)
+                            or (come_sx is not None and come_sx['long'] >= 0.90 and come_sx['seen'] >= 0.60)):
+                        o1['tie_start'] = True
+                        match['tie_stop'] = True
+                        col2_x.remove(match)
+                        extra.append((o1, match))
+        if not (one.get('hollow') and not one.get('stems')):
+            continue
+        # Homophonic or pedal-voice whole-note chord check: zero intervening stemless/same-voice heads
+        # between the two chord columns (allow an opposite-voice moving part strictly above or below the chord).
+        inter_up_min = None
+        inter_dn_max = None
         if s1 == s2:
-            if any(one['x1'] + 0.5 * space <= h['cx'] <= two['x0'] - 0.5 * space for h in own1):
-                continue
+            inter = [h for h in own1 if one['x1'] + 0.5 * space <= h['cx'] <= two['x0'] - 0.5 * space]
+            if inter:
+                def _is_inter_dir(h_i: dict, want_d: str) -> bool:
+                    if h_i.get('stems') and all(s['direction'] == want_d for s in h_i['stems']):
+                        return True
+                    if not h_i.get('stems') or not h_i.get('hollow'):
+                        return any(
+                            m is not h_i and not m.get('hollow') and m.get('stems')
+                            and all(s['direction'] == want_d for s in m['stems'])
+                            and abs(m['cx'] - h_i['cx']) <= 0.45 * space
+                            for m in own1
+                        )
+                    return False
+                all_up = all(_is_inter_dir(h, 'up') for h in inter)
+                all_dn = all(_is_inter_dir(h, 'down') for h in inter)
+                if all_up and min(float(h['place']) for h in inter) > max(float(one['place']), float(two['place'])) + 1.0:
+                    inter_up_min = min(float(h['place']) for h in inter)
+                elif all_dn and max(float(h['place']) for h in inter) < min(float(one['place']), float(two['place'])) - 1.0:
+                    inter_dn_max = max(float(h['place']) for h in inter)
+                else:
+                    continue
         else:
             if any(h['x0'] - one['x1'] >= 0.5 * space for h in own1) \
                     or any(two['x0'] - h['x1'] >= 0.5 * space for h in own2):
                 continue
         col1 = [h for h in own1 if h is not one and h.get('hollow') and not h.get('stems')
-                and abs(h['cx'] - one['cx']) <= 0.6 * space and not h.get('tie_start')]
+                and abs(h['cx'] - one['cx']) <= 0.6 * space and not h.get('tie_start')
+                and (inter_up_min is None or float(h['place']) < inter_up_min - 1.0)
+                and (inter_dn_max is None or float(h['place']) > inter_dn_max + 1.0)]
         col2 = [h for h in own2 if h is not two
-                and abs(h['cx'] - two['cx']) <= 0.6 * space and not h.get('tie_stop')]
+                and abs(h['cx'] - two['cx']) <= 0.6 * space and not h.get('tie_stop')
+                and ((inter_up_min is None and inter_dn_max is None) or (h.get('hollow') and not h.get('stems')))]
         for o1 in col1:
             p1 = round(o1['place'])
             match = next((o2 for o2 in col2 if round(o2['place']) == p1 and not _explicit_sign_conflict(o1, o2)), None)
@@ -1057,6 +1297,8 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
     bold = _thin(bare, int(round(TIE_BOLD * space)) + 2)[1] if TIE_BOLD else None
     swell = _thin(bare, int(round(TIE_SWELL[0] * space)) + 2)[1] if TIE_SWELL else None
     found = []
+    cand_pairs: list[tuple[dict, dict, bool]] = []
+    blocked_pairs: list[tuple[dict, dict]] = []
     for staff in sorted({head['staff'] for head in heads}):
         own = sorted((head for head in heads if head['staff'] == staff), key=lambda head: head['cx'])
         staff_bar = (layers['staves'][staff]['rows'], [stem['x'] for head in own for stem in head['stems']]) \
@@ -1068,14 +1310,30 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                 # The whole note of one voice in the column of the other voice's note: its stem would go the other way.
                 beside = [(abs(other['cx'] - one['cx']), other) for other in own if len({stem['direction'] for stem in other['stems']}) == 1
                           and (abs(other['cx'] - one['cx']) <= TIE_PARTNER[0] * space
-                               or (abs(round(other['place']) - round(one['place'])) <= 1 and abs(other['cx'] - one['cx']) <= TIE_PARTNER[1] * space))]
+                               or (abs(round(other['place']) - round(one['place'])) <= 1
+                                   and abs(other['cx'] - one['cx']) <= (TIE_PARTNER[1] + (0.85 if other.get('dot') else 0.0)) * space))]
                 if beside:
                     partner = min(beside, key=lambda item: item[0])[1]
                     voices[id(one)] = {'down' if partner['stems'][0]['direction'] == 'up' else 'up'}
+                elif not layers.get('crisp_page', False) and one.get('hollow'):
+                    # Two stemless whole notes stacked in the same column belong to opposite voices
+                    # (prevents upper whole notes from blocking wide ties on lower whole notes and vice versa).
+                    w_mates = [
+                        other for other in own
+                        if other is not one and not other['stems'] and other.get('hollow')
+                        and abs(other['cx'] - one['cx']) <= 0.65 * space
+                        and abs(round(other['place']) - round(one['place'])) >= 2
+                    ]
+                    if w_mates:
+                        if all(one['place'] > m['place'] for m in w_mates):
+                            voices[id(one)] = {'up'}
+                        elif all(one['place'] < m['place'] for m in w_mates):
+                            voices[id(one)] = {'down'}
         for number, one in enumerate(own):
             place = round(one['place'])
             ways = voices[id(one)]
             two = None
+            blocker_h = None
             for other in own[number + 1:]:
                 if other['x0'] - one['x1'] > TIE_FAR * space:
                     break
@@ -1085,24 +1343,61 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                     two = other
                     break
                 # The other note of a chord stands beside the second head, not between the two: it is in its column
-                # and has its stems (or is a second-interval chord partner offset by one head width at the same beat).
+                # and has its stems (or is stacked at the exact same beat, or a second-interval chord partner).
                 if TIE_COLUMN and any(round(head['place']) == place and abs(head['cx'] - other['cx']) <= TIE_COLUMN * space
                                       and (voices[id(head)] == voices[id(other)]
+                                           or abs(head['cx'] - other['cx']) <= 0.45 * space
                                            or abs(round(other['place']) - place) <= 1
                                            or (TIE_SHARED and voices[id(other)] and voices[id(other)] < voices[id(head)]))
                                       for head in own[number + 1:] if head is not other):
                     continue
                 # Another note of this voice between the two heads: a bow over it is a slur.
                 theirs = voices[id(other)]
+                # A stemless whole note should not be aborted by an opposite-register chord member
+                # sitting in the exact column of a filled stemmed note (e.g. missed or flipped stem on a tenor chord).
+                if not one['stems'] and one.get('hollow') and abs(round(other['place']) - place) >= 3:
+                    opp_dir = 'up' if round(other['place']) > place else 'down'
+                    if (not other['stems'] or (not other.get('hollow') and theirs == ways)) and any(
+                        m is not other and not m.get('hollow') and m['stems']
+                        and all(s['direction'] == opp_dir for s in m['stems'])
+                        and abs(m['cx'] - other['cx']) <= 0.45 * space
+                        for m in own
+                    ):
+                        continue
                 if (ways & theirs) or (not ways and not theirs) or ((not ways or not theirs) and abs((round(other['place']) if TIE_ROUND else other['place']) - place) < 2):
+                    blocker_h = other
                     break
             if two is None:
+                # On non-crisp pages, if a single far-register intervening head (>= 2.5 steps away, e.g. a
+                # mis-stemmed opposite voice or barline-tie blob) blocked a hollow same-pitch pair within 8 sp,
+                # allow high-confidence TieNet (>= 0.97) to inspect the pair.
+                if (blocker_h is not None and not layers.get('crisp_page', False)
+                        and one.get('hollow') and abs(round(blocker_h['place']) - place) >= 2.5):
+                    two_b = None
+                    inter_cnt = 0
+                    for cand in own[number + 1:]:
+                        if cand['x0'] - one['x1'] > 8.0 * space:
+                            break
+                        if cand['x0'] - one['x1'] < 0.5 * space:
+                            continue
+                        if round(cand['place']) == place:
+                            two_b = cand
+                            break
+                        if not (TIE_COLUMN and any(round(head['place']) == place and abs(head['cx'] - cand['cx']) <= 0.45 * space
+                                                   for head in own[number + 1:] if head is not cand)):
+                            inter_cnt += 1
+                    if (two_b is not None and inter_cnt == 1 and two_b.get('hollow')
+                            and not _explicit_sign_conflict(one, two_b)
+                            and not (graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two_b['x0'] for g in graces))):
+                        blocked_pairs.append((one, two_b))
                 continue
             if graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two['x0'] for g in graces):
                 continue
             tied = _bow(thin, lines, one, two, space, core, swell, layers, staff_bar, own) \
                 or bool(TIE_LINE and _in_line(layers, one, two, space)) \
                 or (bold is not None and _way(bold, lines, one, two, space, False, TIE_BOLD))
+            if not _explicit_sign_conflict(one, two):
+                cand_pairs.append((one, two, bool(tied)))
             if tied and not _explicit_sign_conflict(one, two):
                 one['tie_start'] = True
                 two['tie_stop'] = True
@@ -1115,6 +1410,66 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                                 other['tie_stop'] = True
                                 found.append((one, other))
                             break
+    if cand_pairs or blocked_pairs:
+        from . import tienet as _tienet
+        tn_w = _tienet.load_weights()
+        is_crisp = bool(layers.get('crisp_page', False))
+        if tn_w is not None:
+            if not is_crisp:
+                tied_pairs = [(one, two) for one, two, c_tied in cand_pairs if c_tied]
+                if tied_pairs:
+                    tn_tied_probs = _tienet.predict(layers, tied_pairs, thin=thin, weights=tn_w)
+                    if tn_tied_probs is not None:
+                        vetoed = {
+                            (id(one), id(two))
+                            for (one, two), p_t in zip(tied_pairs, tn_tied_probs)
+                            if float(p_t) <= (0.115 if not one.get('hollow') else 0.075)
+                        }
+                        if vetoed:
+                            removed = [(o, t) for o, t in found if (id(o), id(t)) in vetoed]
+                            found = [(o, t) for o, t in found if (id(o), id(t)) not in vetoed]
+                            for o, t in removed:
+                                o['tie_start'] = any(x is o for x, _ in found)
+                                t['tie_stop'] = any(y is t for _, y in found)
+            untied_pairs = [
+                (one, two) for one, two, c_tied in cand_pairs
+                if not c_tied and not one.get('tie_start') and not two.get('tie_stop')
+            ]
+            tn_add_w = (
+                tn_w['_ensemble'][-1]
+                if (not is_crisp and isinstance(tn_w, dict) and '_ensemble' in tn_w and len(tn_w['_ensemble']) >= 2)
+                else tn_w
+            )
+            if untied_pairs:
+                tn_probs = _tienet.predict(layers, untied_pairs, thin=thin, weights=tn_add_w)
+                if tn_probs is not None:
+                    tn_min_p = 0.985 if is_crisp else 0.92
+                    for (one, two), p_t in zip(untied_pairs, tn_probs):
+                        if float(p_t) >= tn_min_p and not one.get('tie_start') and not two.get('tie_stop'):
+                            one['tie_start'] = True
+                            two['tie_stop'] = True
+                            found.append((one, two))
+            if blocked_pairs and not is_crisp:
+                blk_live = [(one, two) for one, two in blocked_pairs if not one.get('tie_start') and not two.get('tie_stop')]
+                if blk_live:
+                    blk_probs = _tienet.predict(layers, blk_live, thin=thin, weights=tn_add_w)
+                    if blk_probs is not None:
+                        for (one, two), p_t in zip(blk_live, blk_probs):
+                            if float(p_t) >= 0.97 and not one.get('tie_start') and not two.get('tie_stop'):
+                                one['tie_start'] = True
+                                two['tie_stop'] = True
+                                found.append((one, two))
+    if not layers.get('crisp_page', False):
+        for one, two, c_tied in cand_pairs:
+            if (not c_tied and not one.get('tie_start') and not two.get('tie_stop')
+                    and one.get('hollow') and two.get('hollow')
+                    and not one.get('stems') and not two.get('stems')
+                    and not _explicit_sign_conflict(one, two)
+                    and _dashed_tie(layers, thin, one, two, space)):
+                one['tie_start'] = True
+                two['tie_stop'] = True
+                found.append((one, two))
+    _rescue_slur_arc_ties(layers, heads, found, space, graces=graces)
     if TIE_WORD:
         # A page whose bows go from syllable to syllable (see TIE_WORD).
         asked = [(one, two, _syllable(layers, two)) for one, two in found]
@@ -1165,7 +1520,7 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                 incoming_h['tie_start'] = True
                 nxt['tie_stop'] = True
                 found.append((incoming_h, nxt))
-    _propagate_chord_ties(found, heads, space)
+    _propagate_chord_ties(found, heads, space, thin=thin, lines=lines, layers=layers)
     if TIE_PAGE:
         _over_page(layers, heads, thin, {id(head): {stem['direction'] for stem in head['stems']} for head in heads}, before)
     return found
@@ -1212,7 +1567,7 @@ def _slur_voices(own: list[dict], space: float) -> tuple[dict[int, set[str]], bo
                     abs(other['cx'] - one['cx']) <= TIE_PARTNER[0] * space
                     or (
                         abs(round(other['place']) - round(one['place'])) <= 1
-                        and abs(other['cx'] - one['cx']) <= TIE_PARTNER[1] * space
+                        and abs(other['cx'] - one['cx']) <= (TIE_PARTNER[1] + (0.85 if other.get('dot') else 0.0)) * space
                     )
                 )
             ]
@@ -1241,6 +1596,7 @@ def _slur_mask(
     own: list[dict],
     bars: list[float],
     space: float,
+    keep_wide_arcs: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, int, int, int]:
     """Build thin slur ink, occluder mask, and optional beam mask for one staff region."""
     bare = layers['bare']
@@ -1284,6 +1640,7 @@ def _slur_mask(
         clean_roi = clean_roi & (1 - beam_roi)
 
     roi_h, roi_w = clean_roi.shape
+    min_arc_w = max(12, int(round(3.2 * space)))
     for word in layers.get('words') or ():
         if word.get('few'):
             continue
@@ -1292,7 +1649,17 @@ def _slur_mask(
         wx0 = max(0, int(word['x0']) - 2 - x_lo)
         wx1 = min(roi_w, int(word['x1']) + 2 - x_lo)
         if wy1 > wy0 and wx1 > wx0:
-            clean_roi[wy0:wy1, wx0:wx1] = 0
+            if keep_wide_arcs:
+                w_sub = clean_roi[wy0:wy1, wx0:wx1]
+                n_wl, w_lbls, w_st, _ = cv2.connectedComponentsWithStats(w_sub, 8)
+                if n_wl > 1:
+                    kill_l = np.zeros(n_wl, dtype=bool)
+                    for k_l in range(1, n_wl):
+                        if int(w_st[k_l, cv2.CC_STAT_WIDTH]) < min_arc_w:
+                            kill_l[k_l] = True
+                    w_sub[kill_l[w_lbls]] = 0
+            else:
+                clean_roi[wy0:wy1, wx0:wx1] = 0
 
     occ_roi = ((lines_roi > 0) | (stems_roi > 0) | (ink_roi > 0)).astype(np.uint8)
     bar_y0 = max(0, int(round(rows[0] - 0.3 * space)) - y_top)
@@ -2006,3 +2373,189 @@ def read_slurs(layers: dict, staff: dict, heads: list[dict], bars: list[float]) 
 
     chosen.sort(key=lambda item: (item['start']['cx'], item['stop']['cx']))
     return chosen
+
+
+def _rescue_slur_arc_ties(
+    layers: dict,
+    heads: list[dict],
+    found: list[tuple[dict, dict]],
+    space: float,
+    graces: list[dict] | None = None,
+) -> None:
+    """Rescue stem-tip and overarching multi-bar same-pitch ties traced by the slur arc fitter.
+
+    When a smooth single-sided curve connects two or more consecutive same-voice notes of the exact
+    same pitch (with zero different-pitch notes of that voice in between) either across a barline
+    or involving at least one hollow note, mark every untied adjacent link along that chain as tied.
+    """
+    staves = layers.get('staves') or []
+    if not staves or layers.get('bare') is None or layers.get('lines') is None or not heads or space <= 2.0:
+        return
+    tie_bars = layers.get('tie_bars') or {}
+    ink = layers.get('ink')
+    for s_idx, staff in enumerate(staves):
+        own = sorted(
+            (h for h in heads if h.get('staff') == s_idx),
+            key=lambda h: (h['cx'], h['cy']),
+        )
+        if len(own) < 2:
+            continue
+        bar_xs = list(tie_bars.get(s_idx, ()))
+        voices, polyphonic = _slur_voices(own, space)
+        core_roi, occ_roi, beam_roi, x_lo, y_top, most = _slur_mask(
+            layers, staff, own, bar_xs, space, keep_wide_arcs=True,
+        )
+        if core_roi.size == 0:
+            continue
+        frags = _trace_fragments(core_roi, space, most)
+        merged = _bridge_fragments(frags, occ_roi, space)
+        for frag in merged:
+            arc = _fit_slur_arc(frag, occ_roi, beam_roi, x_lo, y_top, space)
+            if arc is None or _is_tie_arc(arc, own, space) or _is_fermata_arc(arc, own, ink, space):
+                continue
+            side = arc['side']
+            left_tips = [(arc['vis_x0'], arc['vis_y0']), (arc['ext_x0'], arc['ext_y0'])]
+            right_tips = [(arc['vis_x1'], arc['vis_y1']), (arc['ext_x1'], arc['ext_y1'])]
+
+            starts = []
+            stops = []
+            for head in own:
+                if arc['vis_x0'] >= head['x0'] - 0.9 * space:
+                    c0 = _head_anchor_cost(head, left_tips, side, True, space)
+                    if c0 is None and head.get('hollow') and not head.get('stems'):
+                        # Wide stemless whole notes often start an overarching tie 1.25..2.75*sp to their right.
+                        for tx, ty in left_tips:
+                            dx_w = tx - head['cx']
+                            dy_w = (head['cy'] - ty) if side == 'above' else (ty - head['cy'])
+                            if 1.25 * space < dx_w <= 2.75 * space and -0.25 * space <= dy_w <= 2.5 * space:
+                                cw = 0.75 * (dx_w / space) + 0.55 * max(0.0, dy_w - 1.15 * space) / space + 0.45 * max(0.0, -dy_w) / space
+                                if c0 is None or cw < c0:
+                                    c0 = cw
+                    if c0 is not None:
+                        starts.append((c0, head))
+                if arc['vis_x1'] <= head['x1'] + 0.9 * space:
+                    c1 = _head_anchor_cost(head, right_tips, side, False, space)
+                    if c1 is None and head.get('hollow'):
+                        c1_alt = None
+                        for tx, ty in right_tips:
+                            dx_e = tx - head['cx']
+                            dy_e = (head['cy'] - ty) if side == 'above' else (ty - head['cy'])
+                            if -2.35 * space <= dx_e < -1.25 * space and -0.25 * space <= dy_e <= 2.5 * space:
+                                ce = 0.75 * (abs(dx_e) / space) + 0.55 * max(0.0, dy_e - 1.15 * space) / space + 0.45 * max(0.0, -dy_e) / space
+                                if c1_alt is None or ce < c1_alt:
+                                    c1_alt = ce
+                        if c1_alt is not None:
+                            c1 = (c1_alt, True)  # requires multi-bar sustained_wholes chain
+                    if c1 is not None:
+                        stops.append((c1, head))
+            if not starts or not stops:
+                continue
+
+            best_pair = None
+            for c0, one in starts:
+                v1 = voices[id(one)]
+                p1 = round(one['place'])
+                for c1_raw, two in stops:
+                    if isinstance(c1_raw, tuple):
+                        c1, need_chain = c1_raw
+                    else:
+                        c1, need_chain = c1_raw, False
+                    if two is one or two['cx'] - one['cx'] < 2.2 * space or round(two['place']) != p1:
+                        continue
+                    head_span = two['cx'] - one['cx']
+                    if arc['span'] < 0.45 * head_span or arc['span'] > head_span + 1.8 * space:
+                        continue
+                    v2 = voices[id(two)]
+                    if polyphonic:
+                        shared = v1 & v2
+                        if not shared and v1 and v2:
+                            continue
+                        pair_voices = shared or v1 or v2
+                        want_v = 'up' if side == 'above' else 'down'
+                        if pair_voices and want_v not in pair_voices:
+                            continue
+                    else:
+                        pair_voices = set()
+                    # Reject buried inner voice.
+                    buried = False
+                    for end_h in (one, two):
+                        for other in own:
+                            if other is end_h or abs(other['cx'] - end_h['cx']) > 0.7 * space:
+                                continue
+                            if (side == 'above' and other['cy'] < end_h['cy'] - 0.55 * space) or (
+                                side == 'below' and other['cy'] > end_h['cy'] + 0.55 * space
+                            ):
+                                buried = True
+                                break
+                        if buried:
+                            break
+                    if buried:
+                        continue
+                    # Allow multi-bar intermediate heads ONLY when every active voice on the staff across
+                    # [one .. mid_heads[-1]] is a sustained stemless whole note repeating the exact same chord.
+                    mid_heads = [
+                        h for h in own
+                        if one['cx'] + 0.55 * space < h['cx'] < two['cx'] - 0.55 * space
+                        and (
+                            round(h['place']) == p1
+                            or not polyphonic
+                            or not pair_voices
+                            or (bool(voices[id(h)]) and bool(voices[id(h)] & pair_voices))
+                        )
+                    ]
+                    if need_chain and not mid_heads:
+                        continue
+                    if mid_heads:
+                        _mid_same_whole = (
+                            one.get('hollow') and not one.get('stems')
+                            and all(round(mh['place']) == p1 and mh.get('hollow') and not mh.get('stems') for mh in mid_heads)
+                        )
+                        sustained_wholes = _mid_same_whole and (
+                            all(
+                                o.get('hollow') and not o.get('stems')
+                                for o in own
+                                if one['cx'] - 0.6 * space <= o['cx'] <= mid_heads[-1]['cx'] + 0.6 * space
+                            )
+                            or (
+                                not layers.get('crisp_page', False)
+                                and two.get('hollow') and not two.get('stems')
+                                and all(
+                                    (round(o['place']) == p1 and o.get('hollow') and not o.get('stems'))
+                                    or (
+                                        bool(o.get('stems'))
+                                        and (
+                                            (side == 'below' and round(o['place']) >= p1 + 2)
+                                            or (side == 'above' and round(o['place']) <= p1 - 2)
+                                        )
+                                    )
+                                    for o in own
+                                    if one['cx'] - 0.6 * space <= o['cx'] <= two['cx'] + 0.6 * space
+                                )
+                            )
+                        )
+                        if not sustained_wholes:
+                            continue
+                    score = c0 + c1 + 0.20 * max(0.0, head_span - arc['span']) / space
+                    if best_pair is None or score < best_pair[0]:
+                        best_pair = (score, one, two, mid_heads)
+            if best_pair is None:
+                continue
+            _, a, b, chain_mids = best_pair
+            if _slur_soft(layers, arc, a, b, staff):
+                continue
+            chain = [a, *chain_mids, b]
+            for h_prev, h_next in zip(chain, chain[1:]):
+                if h_prev.get('tie_start') or h_next.get('tie_stop') or _explicit_sign_conflict(h_prev, h_next):
+                    continue
+                if graces and any(g['staff'] == s_idx and h_prev['x1'] < g['cx'] < h_next['x0'] for g in graces):
+                    continue
+                crosses_bar = any(h_prev['cx'] + 0.2 * space < bx < h_next['cx'] - 0.2 * space for bx in bar_xs)
+                if crosses_bar and not chain_mids and bool(h_prev.get('stems')) != bool(h_next.get('stems')):
+                    continue
+                if not crosses_bar and (not (h_prev.get('hollow') or h_next.get('hollow')) or (h_next['cx'] - h_prev['cx']) < 3.5 * space):
+                    continue
+                if _syllable(layers, h_next) is True:
+                    continue
+                h_prev['tie_start'] = True
+                h_next['tie_stop'] = True
+                found.append((h_prev, h_next))

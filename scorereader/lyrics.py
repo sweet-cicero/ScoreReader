@@ -1137,6 +1137,9 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
         over = [i for i, st in enumerate(staves) if st['rows'][4] < b['top']]
         if over:
             up_i = max(over, key=lambda i: staves[i]['rows'][4])
+            if up_i == len(staves) - 1 and (b['top'] - staves[up_i]['rows'][4]) > 4.5 * space \
+                    and len(sorted_rows[n]) >= max(5, 2 * len(cols_by_staff.get(up_i, ()))):
+                continue
             under_map[up_i].append(n)
         else:
             above_only.append(n)

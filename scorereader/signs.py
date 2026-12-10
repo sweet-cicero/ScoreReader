@@ -312,7 +312,11 @@ def pair_signs(layers: dict, staff: dict, strokes: list[dict]) -> list[dict]:
                 kind, middle = 'natural', (top + bottom) / 2
         else:
             return None
-        if kind != 'sharp' and max(left['wide'], right['wide']) > (NATURAL_WIDE if kind == 'natural' else 0.45) \
+        wide_nat_step = (
+            kind == 'natural' and higher >= 0.70 and lower >= 0.70
+            and bottom - top <= 1.65 * space and abs(left['high'] - right['high']) <= 0.45
+        )
+        if kind != 'sharp' and max(left['wide'], right['wide']) > ((0.60 if wide_nat_step else NATURAL_WIDE) if kind == 'natural' else 0.45) \
                 and not (FLAT_BOLD and kind == 'flat' and left['wide'] <= min(0.45, FLAT_BOLD * right['wide'])):
             return None      # only a sharp has two heavy strokes: the rim of a large hollow head is no flat
         return {'kind': kind, 'x0': float(left['x0']), 'x1': float(right['x1']), 'pair': True,
@@ -325,9 +329,15 @@ def pair_signs(layers: dict, staff: dict, strokes: list[dict]) -> list[dict]:
         if id(left) in used:
             continue
         for right in slim[number + 1:]:
-            if id(right) in used or not PAIR[0] * space <= right['x'] - left['x'] <= PAIR[1] * space:
+            dx_lr = right['x'] - left['x']
+            if id(right) in used or not PAIR[0] * space <= dx_lr <= 1.02 * space:
                 continue
             sign = fit(left, right)
+            if sign is not None and dx_lr > PAIR[1] * space:
+                if not (sign['kind'] == 'natural'
+                        and (right['top'] - left['top']) >= 0.70 * space
+                        and (right['bottom'] - left['bottom']) >= 0.70 * space):
+                    sign = None
             if sign is None and PAIR_LINE:
                 # The end of a stroke is not the staff line that it was followed into.
                 cut = [_own_ends(layers, staff, stroke) for stroke in (left, right)]

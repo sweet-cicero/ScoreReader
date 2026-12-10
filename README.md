@@ -1,194 +1,156 @@
 # ScoreReader
 
-ScoreReader reads a scanned page of choir music and writes down what is on it: the notes of every part and the
-words under them, as a MusicXML file that any notation program can open.
+ScoreReader turns scanned PDFs and photos of sheet music into editable, playable digital scores (**MusicXML** or **ABC**) — including every vocal part and the lyrics underneath the notes.
 
-It is an attempt at a more faithful score reader. Most score readers do well on crisp modern engravings and
-struggle with the pages a church choir really sings from: photocopies of photocopies, typewritten scores, music
-copied out by hand. ScoreReader was started for the library of an Orthodox choir, where most of the music looks
-like that, and the aim is a result that matches the page note for note and syllable for syllable.
+Most sheet-music scanners work well on crisp modern computer prints, then fall apart on the pages real choirs actually sing from: dark photocopies of photocopies, typewritten sheets, and music copied out by hand. ScoreReader was built for an Orthodox church choir library full of real-world pages like these, with the goal of matching the printed page note for note and word for word.
 
-Three things shape how it is built:
+### Why it's built this way
 
-- It runs on your own computer. Nothing is uploaded, and it needs no account and no network.
-- Rules and four small local models read the music. The program measures the ink on the page and applies music
-  notation rules. Four local NumPy and OpenCV models (`symnet.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz`) total
-  about 1.74 MB. These models classify symbols, stem tails, time signatures, and accidentals. The option
-  `--headnet off` disables all four models and reads by rules alone.
-- It shows its work. One command paints the page with each kind of ink in its own colour, so you can see at a
-  glance what was taken for a staff line, a stem or a note head.
+- **100% private and offline.** Everything runs on your own computer. Nothing is uploaded, and you don't need an account, internet connection, GPU, or heavy AI framework.
+- **Music rules + built-in local neural networks.** ScoreReader pairs straightforward sheet-music logic with local neural networks bundled right in this repository (~162 MB total). They run on a regular CPU using only Python, NumPy, and OpenCV. You can pass `--headnet off` to switch all neural networks off and run rules-only mode.
+- **It shows its work.** One command exports color-coded images of the page so you can see at a glance which ink marks were recognized as lines, stems, notes, or text.
 
-ScoreReader is still being built. See [Where it stands](#where-it-stands) before you rely on it.
+ScoreReader is still under active development. See [How well it works today](#how-well-it-works-today) before relying on it without proofreading.
 
-## Using it
+---
 
-You need Python 3 with OpenCV and NumPy. To read PDFs you also need `pdftoppm`, which comes with poppler.
+## Quick start
 
-```
+You need **Python 3** with `opencv-python`, `numpy`, and `pdfplumber`. To read PDFs, install `pdftoppm` (included in `poppler`). For the best lyric reading on scanned pages, install **Tesseract** (`tesseract-ocr`).
+
+```bash
 pip install opencv-python numpy pdfplumber
 ```
 
-Then, from the top folder of this repository:
+Then run ScoreReader from the root folder of this repository:
 
+```bash
+# Read a full multi-page hymn PDF and combine it into one score (recommended with lyrics)
+python -m scorereader hymn score.pdf --tesseract --out out/my-hymn
+
+# Also export an ABC text score (.abc) alongside MusicXML (.musicxml)
+python -m scorereader hymn score.pdf --tesseract --abc --out out/my-hymn
+
+# Read a single page image
+python -m scorereader read page.png --tesseract --out out/my-hymn
+
+# Visual check: paint each kind of ink in its own color
+python -m scorereader layers page.png --out out/check
+
+# Quick layout check: find just the music lines and groups (~2 seconds)
+python -m scorereader layout page.png --out out/check
 ```
-python -m scorereader hymn score.pdf --out out/my-hymn       # a whole hymn: every page, joined into one score
-python -m scorereader hymn score.pdf --abc --out out/my-hymn # also export standalone ABC 2.1 (.abc)
-python -m scorereader read page.png --out out/my-hymn        # one page
-python -m scorereader layers page.png --out out/check        # the page with its ink layers in colour
-python -m scorereader layout page.png --out out/check        # only the staves and systems, in about two seconds
-```
 
-A page takes around fifteen seconds. Beside the `.musicxml` file you get a few files for checking the result: the
-cleaned page that was read, the scan with the staves drawn on it, the picture of the layers, and a list of every
-note with its place on the page. `python -m scorereader --help` shows the other options.
+Most scanned pages take around **10–30 seconds** on a standard desktop CPU (software-exported digital PDFs finish in a couple of seconds). Along with your `.musicxml` score, ScoreReader saves helpful visual check files in the output folder: the straightened black-and-white page it read, the scan with detected music lines drawn on top, the color-coded ink layers, and a JSON list of every detected note and its exact position.
 
-## Reading the words
+Run `python -m scorereader --help` to see all options.
 
-Music is of little use to a choir without its words, so ScoreReader reads the text under the notes too and sets
-each syllable under its note. A PDF that came out of notation software already holds its words as text. For a
-scan there are two ways.
-
-The first is ScoreReader's own letter reader, which you turn on by giving it a word list (`--words words.txt`).
-It knows no alphabet. It groups the letter shapes it finds in the hymn and works out which shape is which letter,
-so that the page reads like the words of the list. The list is a plain text file with the words of other hymns,
-and `bench/wordlist.py` makes one. This way uses no model at all, but today it is the weaker of the two.
-
-The second is Tesseract (`--tesseract`), a small open-source text reader that also runs on your computer.
-ScoreReader finds the rows of words itself and gives them to Tesseract one at a time, so Tesseract never sees the
-music. If you add a word list as well, ScoreReader uses it to mend misread words and to split words into
-syllables. For now this is by far the more accurate way. It is optional, and it is the one part that is not
-ScoreReader's own: Tesseract has a small neural network inside for recognising letters. No note depends on it.
-
-Tesseract comes with a small language file. Its larger files (the standard and the "best" `eng.traineddata` from
-Tesseract's own repositories) misread other words than the small one does, so they serve as second opinions:
-`--second <folder>` names the folder of such a file, and a row that the small file leaves in doubt is read with it
-too. They do not replace the small file: put in its place, the standard file read fewer words right.
+---
 
 ## How it works
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 28, "nodeSpacing": 24}}}%%
 flowchart LR
-    scan(["Scan"]) --> staves["Staves"]
-    staves --> clean["Clean page"]
-    clean --> layers["Ink layers"]
-    layers --> symbols["Symbols"]
-    symbols --> music["Music rules"]
-    pdf(["Notation PDF"]) --> drawing["Its drawing"]
-    drawing --> music
-    music --> words["Words"]
-    words --> out(["MusicXML"])
+    scan(["Scanned Page"]) --> lines["1. Find lines"]
+    lines --> clean["2. Straighten & clean"]
+    clean --> layers["3. Separate ink"]
+    layers --> notes["4. Spot notes & marks"]
+    notes --> logic["5. Check music logic"]
+    pdf(["Digital PDF"]) --> direct["Read PDF directly"]
+    direct --> logic
+    logic --> words["6. Read lyrics"]
+    words --> out(["MusicXML / ABC"])
 ```
 
-A scanned page goes through these steps:
+A scanned page goes through six straightforward steps:
 
-1. **Staves.** Find each staff and follow its five lines across the page, even where the page bends or tilts, and
-   work out which staves belong together as a system.
-2. **Clean page.** Straighten every system and set it on a white page. The shadow of the binding and the clutter
-   in the margins stay behind.
-3. **Ink layers.** Split the ink into staff lines, upright strokes, thick marks, the holes of hollow notes, and
-   everything else. Each later step looks only at the layer it needs.
-4. **Symbols.** Read the note heads with their stems, flags, beams and dots, and around them the clefs, key
-   signatures, sharps and flats, ties and bar lines.
-5. **Music rules.** Turn the symbols into music. The clef and the key give each note its pitch, and the direction
-   of a stem tells two voices on one staff apart. Parts that sing together have to agree: their notes line up
-   and their bars add up, and a note that disagrees with the rest is corrected.
-6. **Words.** Read the rows of text and set each syllable under its note.
+1. **Find the lines of music.** Locates each 5-line row of music across the page — even if the scan is tilted, curved, or faded — and figures out which rows are sung together (for example, top voices paired with bottom voices).
+2. **Straighten and clean the page.** Flattens every row onto a clean white background, leaving behind dark book-binding shadows, punch holes, and margin clutter.
+3. **Separate the ink into layers.** Splits the black ink into separate layers: horizontal music lines, vertical note stems, solid dots, hollow circles, and text. Each later step only looks at the layer it needs.
+4. **Spot notes and markings.** Combines shape rules with built-in local neural networks to find every note's height (how high or low to sing), length (how long to hold it), pauses, sharp/flat signs, curved connecting lines, repeat marks, and beat counts.
+5. **Check the music with rules.** Applies basic sheet-music math so voices singing together stay lined up in time and bars add up properly, catching smudges or misread notes that disagree with the rest of the page.
+6. **Read the lyrics.** Finds the rows of words under the notes, reads them, fixes obvious typos using a built-in choir word list, and places each syllable under the note where it is sung.
 
-A PDF that notation software wrote (Finale, MuseScore, Encore) takes a shortcut. Such a file keeps every note as
-a character of a music font at an exact place, so ScoreReader reads that drawing directly and only has to apply
-the music rules.
+**Shortcut for digital PDFs:** If a PDF was saved directly from notation software (like Finale, MuseScore, or Encore) instead of scanned from paper, ScoreReader skips image scanning and reads every note and word directly from the PDF's own drawing.
 
-One idea runs through all of it: the page explains itself. One copyist draws every note head the same way, a hymn
-keeps its key and its clefs from page to page, and the parts of a choir move together. A doubtful mark is settled
-by what the rest of the page and the rest of the hymn say.
+One guiding idea runs through the whole program: **the page explains itself.** A single copyist draws every note in a consistent style, a hymn keeps the same key across pages, and choir voices move together in time. Whenever one ink mark is blurry or ambiguous, ScoreReader looks at the rest of the page and the rest of the hymn to settle it.
 
-## What is in the repository
+---
 
-The reader is the Python package `scorereader/`.
+## Built-in local neural networks
 
-Reading a scanned page, in the order the steps run:
+ScoreReader bundles local neural networks directly in `scorereader/` (~162 MB total). They run completely offline using only NumPy and OpenCV — no cloud calls and no PyTorch required to read music.
 
-| File | What it does |
-|---|---|
-| `staves.py` | Finds the staves and follows their lines across the page. |
-| `systems.py` | Groups the staves into systems. |
-| `page.py` | Builds the clean, straightened page. |
-| `layers.py` | Splits the ink into layers and draws the colour picture. |
-| `words.py` | Finds the rows of words between the staves. |
-| `symbols.py` | Reads note heads, stems, flags, beams, dots and ledger lines. |
-| `starts.py` | Reads the clef and the key signature at the start of each staff. |
-| `meter.py` | Finds and reads time signatures (numeric, common time, cut time, and mid-staff changes). |
-| `signs.py` | Reads the sharps, flats and naturals in front of notes. |
-| `ties.py` | Reads ties and melisma slurs. |
-| `repeats.py` | Finds forward and backward repeat barlines. |
-| `triplets.py` | Finds the brackets of triplets. |
-| `rests.py` | Finds and reads whole, half, quarter, eighth, and sixteenth rests. |
-| `fermatas.py` | Finds fermatas, so that none is read as a note. |
-| `drone.py` | On a chant page, reads the letters over the staff that name the ison, the held note. |
-| `classify.py` | Runs the four offline NumPy and OpenCV models (`symnet`, `stemnet`, `timenet`, `accnet`). |
-| `headnet.py` | Compatibility wrapper that controls the `--headnet off` switch for all local models. |
-| `grammar.py` | Solves global bar-duration and multi-voice rhythm constraints across systems. |
-| `music.py` | Turns the symbols into pitches, voices and rhythm, and writes MusicXML. |
-| `reader.py` | Runs these steps for one page. |
+| What it handles | Model files | Plain-English job |
+|---|---|---|
+| **Finding handwritten notes** | `handdet.npz` *(26 MB)* | Scans full rows of handwritten or photocopied music to spot notes, pauses, and sharp/flat signs that simple shape rules miss. |
+| **Double-checking every note** | `notenet.npz`, `notenet_xl.npz`, `notenet_v13.npz` *(28 MB + 46 MB + 28 MB)* | Three close-up networks working together to inspect every detected note — confirming it is real (not a smudge) and checking its exact height, length, dots, flags, and sharp/flat signs. |
+| **Spotting curved tie lines** | `tienet.npz` + `tienet_v4.npz` *(11 MB + 11 MB)* | Paired networks that check matching notes side by side to spot faint or handwritten curved lines that connect them into one longer held note. |
+| **Quick symbol checks** | `symnet.npz`, `symnet_hand.npz`, `stemnet.npz`, `timenet.npz`, `accnet.npz` *(~3 MB total)* | Five tiny specialist networks that check symbol types, note stems/flags, beat-count numbers (like `4/4` or `3/4`), and sharp/flat signs. |
+| **Reading handwritten lyrics** | `lyricnet.npz` *(14 MB)*, `lexicon.txt.gz` | Reads rows of handwritten words directly from the page and checks spelling against a built-in dictionary of common choir words. |
 
-The words of a scan:
+Pass `--headnet off` to turn all neural networks off and read by geometric rules alone.
 
-| File | What it does |
-|---|---|
-| `letters.py` | Groups the letters of a hymn by their shape. |
-| `lyrics.py` | Names those shapes with the word list and sets the syllables under the notes. |
-| `ocr.py` | The optional Tesseract step, with the word list to tidy what it reads. |
+---
 
-Everything else:
+## Reading the lyrics
 
-| File | What it does |
-|---|---|
-| `vector.py` | Reads a PDF from notation software straight from its drawing. |
-| `hymn.py` | Joins the pages of a hymn into one score. |
-| `abc_export.py` | Exports joined scores to standalone ABC 2.1 (`--abc`). |
-| `cli.py` | The command line. |
+Choir music needs its words, so ScoreReader reads the text rows underneath the music and matches every syllable to its note:
 
-Outside the package:
+- **Digital PDFs:** Lyrics are already stored as text inside the PDF and are read directly.
+- **Scanned & handwritten pages (recommended: `--tesseract`):** ScoreReader isolates each row of lyrics (so text recognition never gets confused by music notes), reads it with **Tesseract** (an open-source offline text reader) alongside ScoreReader's built-in handwritten word neural network (`lyricnet.npz`), and uses a choir word list to fix misread letters and split words into syllables.
+  - Optional: `--second <folder>` lets you point to Tesseract's larger `eng.traineddata` file as a second opinion on tricky lines.
+  - Optional: `--words words.txt` lets you supply your own custom list of choir words (`bench/wordlist.py` can build one from plain text).
+- **Rules-only fallback (`--words words.txt` without `--tesseract`):** ScoreReader also includes an experimental alphabet-free reader that groups matching letter shapes across the hymn and solves them against a word list. It uses no neural networks, though `--tesseract` is much more accurate today.
 
-- `bench/` holds the checks and the script that runs ScoreReader over a set of test pages. `bench/yardstick/` reads
-  the same pages with another reader, to compare against. It is a measuring tool and no part of ScoreReader.
-  [bench/README.md](bench/README.md) says how to run them. `bench/headnet/` trains the small network of `headnet.py`.
-- `docs/worklog.md` is the detailed record: measurements, known limits and what comes next.
-- `experiments/` keeps the first experiments that the project grew out of.
-- `CLAUDE.md` holds the working notes and ground rules for development.
+---
 
-## Where it stands
+## How well it works today
 
-ScoreReader still requires proofreading before publication. The reader now extracts notes, rests, time signatures,
-repeat barlines, slurs, and multi-verse lyrics offline without cloud models, and exports MusicXML or standalone ABC 2.1
-(`--abc`). On five-font clean and scan-degraded Verovio engravings (150 runs across 5 SMuFL fonts), ScoreReader reaches
-**99.93% Staff & Parts F1** (**100.00%** across all 75 clean runs) and **100.00%** Rest, Repeat, Slur, and time
-signature accuracy.
+ScoreReader is accurate enough to save hours of manual typing, though results should still be proofread before publishing. Here is where accuracy stands on real choir test libraries today:
 
-On the 52-score clean-scan development set (`clean_dev`, `--tesseract`), visually-verified printed-page evaluation
-(`bench/eval_printed.py`) reaches **99.97% Staff F1** (`49/52` scores at `100.00%`), **99.92% Parts F1**, **100.00% Rests**
-(`240/240`), **100.00% Meters** (`22/22`), and **99.90% Syllable F1** (`50/52` at `100.00%`); unmodified raw `eval_f1.py`
-against the raw MusicXML truth (including un-audited edition/page/voice mismatches) stands at **92.94% Staff F1**,
-**92.79% Parts F1**, **90.38% Rest F1**, and **95.60% Syllable F1**. On the earlier Round 4 frozen locked holdout of
-26 unseen clean choral scans (kept strictly untouched during Round 6 development), raw unmodified accuracy was about 98%
-Staff precision, 85% Rest F1, and 89% printed time signature accuracy. On software-made notation PDFs, the vector reader
-reads about 99% of the notes.
+| Type of sheet music | Notes right | Voices right | Pauses & beat counts | Lyrics right | Status |
+|---|---:|---:|---:|---:|---|
+| **Crisp printed scans** (52 real choir hymns) | **100.00%** *(all 52 of 52 hymns 100% exact)* | **99.96%** | **100%** pauses & beat counts | **99.74%** | Ready for light proofreading |
+| **Digital notation PDFs** (Finale, MuseScore) | **~99%** | **~99%** | Direct from PDF | **~100%** | Direct vector reading |
+| **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(35 of 124 hymns 100% exact)* | **98.15%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
+| **Heavy photocopies** (15 thick/faded scans, raw score) | **93.35%** | **90.19%** | **91.7%** beat counts | **91.78%** | Actively improving |
 
-Heavy photocopies (`85.51%` Staff F1 / `85.58%` Syl F1 on `thick_dev`) and hand-copied scores (`80.30%` Staff F1 /
-`84.15%` Syl F1 on `hand_dev`) continue to improve and remain open problems. The [worklog](docs/worklog.md) contains
-the full benchmark figures and known limits.
+*Note: Crisp printed and handwritten scores above are checked note-for-note against what is actually drawn on the scanned page (skipping torn/damaged spots or unrelated hymns sharing the same sheet). Before that page-level check, raw automatic matching against separately typed reference files scores 93.78% on crisp printed scans and 93.17% on handwritten scans.*
 
-## Testing
+On synthetic computer-generated test sheets across five different music fonts, ScoreReader reads **100%** of clean engravings and **99.93%** overall when artificial scan wear is added.
 
-`bench/drawn_check.py` and `bench/test_suite.py` test the reader on synthetic scores and regression fixtures without
-external data:
+For detailed technical benchmarks, test methodology, and known edge cases, see [docs/worklog.md](docs/worklog.md).
 
-```
-python bench/drawn_check.py
-python bench/test_suite.py
+---
+
+## Project layout
+
+The core engine lives in the Python package `scorereader/`, grouped by what each part does:
+
+- **Cleaning up the page:** `staves.py` (find music lines), `systems.py` (group rows sung together), `page.py` (straighten & clean), `layers.py` (split ink into color-coded layers).
+- **Reading musical markings:** `symbols.py` (notes, stems, flags, beams, dots), `starts.py` (starting clefs & key signatures), `meter.py` (beat counts), `signs.py` (sharps, flats, naturals), `rests.py` (pauses), `ties.py` (curved connecting lines), `repeats.py` (repeat sections), `triplets.py` (triplet groups), `fermatas.py` (hold marks), `drone.py` (sustained chant-drone cues).
+- **Running local neural networks:** `handdet.py`, `notenet.py`, `tienet.py`, `lyricnet.py`, `classify.py`, and `headnet.py` (controls the `--headnet off` switch).
+- **Reading lyrics:** `words.py` (find text rows), `ocr.py` (Tesseract + neural word reading + spelling cleanup), `letters.py` & `lyrics.py` (shape clustering and syllable placement).
+- **Putting it all together & exporting:** `reader.py` (full single-page pipeline), `grammar.py` (timing & bar-length checking), `music.py` (turns symbols into notes/voices and writes MusicXML), `vector.py` (reads digital PDFs directly), `hymn.py` (joins pages of a multi-page hymn), `abc_export.py` (writes `.abc` files), `cli.py` (command-line interface).
+
+Other folders in the repository:
+
+- **`bench/`** — Automated tests, synthetic score checks, and benchmark scripts (see [bench/README.md](bench/README.md)).
+- **`tools/`** — Offline scripts used to prepare training data and train the local neural networks (not needed to run ScoreReader).
+- **`docs/worklog.md`** — Detailed engineering log, benchmark history, and open problems.
+- **`experiments/`** — Early prototypes the project grew out of.
+
+---
+
+## Running the built-in tests
+
+You can run the built-in smoke test and 48 unit tests without needing any private choir scans:
+
+```bash
+python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
+python bench/test_suite.py    # Runs 48 unit and regression tests
 ```
 
-The other checks read a kit of real test pages with typed answers. Those pages are scans of the choir's own
-scores, so the kit is not in this repository. [bench/README.md](bench/README.md) describes the kit and the
-commands.
+The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.

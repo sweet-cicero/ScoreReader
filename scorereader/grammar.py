@@ -100,7 +100,27 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
         return -8.5
 
     score = 0.0
-    if sym is not None:
+    nn = None if head.get('crisp_page') else head.get('notenet')
+    if nn is not None:
+        nk = nn['kind']
+        n_tot = max(1e-4, float(nk[0]) + float(nk[1]) + float(nk[2]))
+        n_f, n_h, n_w = float(nk[0]) / n_tot, float(nk[1]) / n_tot, float(nk[2]) / n_tot
+        if sym is not None:
+            s_tot = max(1e-4, float(sym[0]) + float(sym[1]) + float(sym[2]) + float(sym[3]))
+            s_f, s_h, s_w, s_b = float(sym[0]) / s_tot, float(sym[1]) / s_tot, float(sym[2]) / s_tot, float(sym[3]) / s_tot
+            w_nn = 0.85 if (hole > 0.0 or hollow or head.get('from_handdet')) else 0.65
+            kind_prob = {
+                'filled': w_nn * n_f + (1.0 - w_nn) * s_f,
+                'hollow': w_nn * n_h + (1.0 - w_nn) * s_h,
+                'whole': w_nn * n_w + (1.0 - w_nn) * s_w,
+                'breve': s_b,
+            }[want_kind]
+            if want_kind == 'hollow' and not hollow and hole <= 0.0 and not head.get('from_handdet') and not head.get('net_flip'):
+                kind_prob = max(kind_prob, s_h)
+        else:
+            kind_prob = {'filled': n_f, 'hollow': n_h, 'whole': n_w, 'breve': 1e-3}[want_kind]
+        score += 1.20 * _safe_log(kind_prob, 1.5e-2)
+    elif sym is not None:
         p_fill, p_holl, p_whole, p_breve = float(sym[0]), float(sym[1]), float(sym[2]), float(sym[3])
         p_head_tot = max(1e-4, p_fill + p_holl + p_whole + p_breve)
         kind_prob = {
@@ -113,10 +133,11 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
 
     # Protect clear hollow heads with large interior holes from casual conversion to filled heads.
     if want_kind == 'filled' and hollow and hole >= 0.22 and not has_flag_ink and cur_tails == 0:
-        score -= 1.5
+        if nn is None or float(nn['kind'][0]) < 0.65:
+            score -= 1.5
 
     stem_probs = event.get('stemnet')
-    if stem_probs is not None and want_kind == 'filled' and has_stem:
+    if (stem_probs is not None or nn is not None) and want_kind == 'filled' and has_stem:
         base_d = _base_duration(dur)
         if base_d == Fraction(1):
             t_idx = 0
@@ -127,40 +148,61 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
         else:
             t_idx = None
         if t_idx is not None:
-            stem_ref = _event_stem(event)
-            unw = _unwitnessed_beam(stem_ref)
-            marks = stem_ref.get('marks', []) if stem_ref is not None else []
-            if t_idx == 1 and cur_tails == 0 and unw:
-                weight = 0.25
-            elif cur_tails == 1 and t_idx in (0, 1) and float(stem_probs[0]) > float(stem_probs[1]) \
-                    and stem_ref is not None and not stem_ref.get('beam_only') and not unw:
-                # Ignore StemNet 1->0 pulls on solid rule-detected flags and witnessed beams,
-                # while keeping full weight when StemNet confirms the eighth note.
-                weight = 0.0
-            elif cur_tails == 2 and t_idx in (1, 2) and float(stem_probs[1]) > float(stem_probs[2]) \
-                    and not any(m.get('beam') for m in marks):
-                # Preserve printed double-flagged 16th notes against low-tail_2 StemNet models.
-                weight = 0.0
-            else:
-                weight = 1.0
-            score += weight * _safe_log(float(stem_probs[t_idx]), 5e-3)
+            if stem_probs is not None:
+                stem_ref = _event_stem(event)
+                unw = _unwitnessed_beam(stem_ref)
+                marks = stem_ref.get('marks', []) if stem_ref is not None else []
+                if t_idx == 1 and cur_tails == 0 and unw:
+                    weight = 0.25
+                elif cur_tails == 1 and t_idx in (0, 1) and float(stem_probs[0]) > float(stem_probs[1]) \
+                        and stem_ref is not None and not stem_ref.get('beam_only') and not unw:
+                    # Ignore StemNet 1->0 pulls on solid rule-detected flags and witnessed beams,
+                    # while keeping full weight when StemNet confirms the eighth note.
+                    weight = 0.0
+                elif cur_tails == 2 and t_idx in (1, 2) and float(stem_probs[1]) > float(stem_probs[2]) \
+                        and not any(m.get('beam') for m in marks):
+                    # Preserve printed double-flagged 16th notes against low-tail_2 StemNet models.
+                    weight = 0.0
+                else:
+                    weight = 1.0
+                score += weight * _safe_log(float(stem_probs[t_idx]), 5e-3)
+            if nn is not None:
+                score += 1.35 * _safe_log(float(nn['flags'][t_idx]), 1e-2)
 
     if dur == d0:
         return score
 
     # 1. Exact dotted / undotted toggle (d0 <-> 1.5 * d0).
     if dur == d0 * Fraction(3, 2):
-        # Never invent a dot without nearby dot ink solely to satisfy bar balance.
-        score -= 1.0 if dot_near else 3.4
+        # Never invent a dot without nearby dot ink or NoteNet dot support solely to satisfy bar balance.
+        if nn is not None and float(nn['dot'][1]) >= 0.72:
+            score -= 0.75
+        elif nn is not None and float(nn['dot'][0]) >= 0.95 and float(nn['dot'][1]) <= 0.03:
+            score -= 4.8
+        else:
+            score -= 1.0 if dot_near else 3.4
         return score
     if d0 == dur * Fraction(3, 2):
-        score -= 3.4 if dot_sure else (1.5 if dot else 2.6)
+        if nn is not None and float(nn['dot'][1]) >= 0.992 and float(nn['dot'][0]) <= 0.006:
+            score -= 4.8
+        elif nn is not None and float(nn['dot'][0]) >= 0.88 and not dot_sure:
+            score -= 0.85
+        else:
+            score -= 3.4 if dot_sure else (1.5 if dot else 2.6)
         return score
 
     # 2. Filled <-> Hollow head flip (same dot state).
     if (d0 == Fraction(1) and dur == Fraction(2)) or (d0 == Fraction(2) and dur == Fraction(1)) or \
        (d0 == Fraction(3, 2) and dur == Fraction(3)) or (d0 == Fraction(3) and dur == Fraction(3, 2)):
-        if sym is not None:
+        if nn is not None:
+            score -= 0.85
+            if dur > d0 and (hole > 0.0 or head.get('from_handdet')) and float(nn['kind'][0]) >= 0.90 and float(nn['kind'][1]) <= 0.08:
+                score -= 2.0
+            elif dur > d0 and hole <= 0.0 and not head.get('slit'):
+                score -= 0.75
+            elif dur < d0 and float(nn['kind'][1]) >= 0.90 and float(nn['kind'][0]) <= 0.08:
+                score -= 1.8
+        elif sym is not None:
             score -= 0.85
             if dur > d0 and hole <= 0.0 and not head.get('slit'):
                 score -= 0.75
@@ -204,6 +246,15 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
     if d0 == Fraction(2) and dur == Fraction(1, 2) and has_flag_ink:
         score -= 1.2
         return score
+
+    # 9. Burnt-out dotted quarter mistaken for hollow half (photocopy erosion creates an interior white hole
+    #    while SymNet still favors filled and NoteNet shows dotted-quarter ambiguity).
+    if d0 == Fraction(2) and dur == Fraction(3, 2):
+        raw_nn = head.get('notenet')
+        if (sym is not None and float(sym[0]) >= 0.85 and float(sym[1]) <= 0.12
+                and raw_nn is not None and float(raw_nn['kind'][0]) >= 0.35 and float(raw_nn['dot'][1]) >= 0.35):
+            score -= 1.15
+            return score
 
     return score - 6.5
 
@@ -422,6 +473,72 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                 elif s1 > s0 + 1 and not has_pause and after is not None:
                     # Only track spans with a definite following note in the bar.
                     long_spans.append((s0, s1, evs))
+
+        # Per-voice burnt-out dotted-quarter overflow check (runs even when counterpoint creates
+        # staggered columns where raw_step has None): if an interior metered voice with no rests
+        # overflows bar_target by exactly +1/2 beat while another voice in the same bar sums exactly
+        # to bar_target, and a unique hollow-half event has SymNet filled >= 0.85 plus NoteNet
+        # filled & dot ambiguity, snap that single note from 2 -> 3/2.
+        if (bar_target is not None and not (is_first_system and item_idx == 0)
+                and item_idx < len(bar_items) - 1 and not triplet_steps):
+            _v_sums = {
+                vk: sum((min(ev['length'] for ev in evs) for _, evs in seq), Fraction(0))
+                for vk, seq in where.items()
+            }
+            if any(vs == bar_target for vs in _v_sums.values()):
+                for (st_i, _vc), seq in where.items():
+                    if _v_sums[(st_i, _vc)] != bar_target + Fraction(1, 2):
+                        continue
+                    if any(r['staff'] == st_i for r in bar_rests):
+                        continue
+                    _bo_cands = []
+                    for _si, evs in seq:
+                        if all(ev['length'] == Fraction(2) for ev in evs):
+                            _ok_bo = True
+                            for ev in evs:
+                                _h = ev.get('head') or {}
+                                _sym = _h.get('symnet')
+                                _rnn = _h.get('notenet')
+                                if not (_sym is not None and float(_sym[0]) >= 0.85 and float(_sym[1]) <= 0.12
+                                        and _rnn is not None and float(_rnn['kind'][0]) >= 0.35
+                                        and float(_rnn['dot'][1]) >= 0.35):
+                                    _ok_bo = False
+                                    break
+                            if _ok_bo:
+                                _bo_cands.append(evs)
+                    if len(_bo_cands) == 1:
+                        for ev in _bo_cands[0]:
+                            ev['length'] = Fraction(3, 2)
+                            ev['agreed'] = True
+                            ev['grammar'] = True
+                            changed += 1
+
+        # Solo full-bar hollow notes in a 3/4 measure on non-crisp scans: when every active voice
+        # has a single hollow note (2 or 3 beats) and zero rests, and >= 1 voice is already dotted (3)
+        # while >= 2 voices have either a detected dot or NoteNet dot >= 0.72, snap solo undotted
+        # half notes (2) to dotted half notes (3) so cross-barline ties do not fracture.
+        if (bar_target == Fraction(3, 1) and n_steps == 1 and not bar_rests
+                and not (is_first_system and item_idx == 0) and not triplet_steps):
+            _all_solo_evs = [ev for grp in step_groups[0] for ev in grp]
+            if (len(step_groups[0]) >= 2 and _all_solo_evs
+                    and not all(ev['head'].get('crisp_page') for ev in _all_solo_evs)
+                    and all(ev['head'].get('hollow') and ev['length'] in (Fraction(2), Fraction(3))
+                            for ev in _all_solo_evs)):
+                _n_dot3 = sum(1 for grp in step_groups[0] if all(ev['length'] == Fraction(3) for ev in grp))
+                _n_sup = sum(
+                    1 for grp in step_groups[0]
+                    if all(ev['length'] == Fraction(3) for ev in grp)
+                    or any(ev['head'].get('notenet') is not None
+                           and float(ev['head']['notenet']['dot'][1]) >= 0.72 for ev in grp)
+                )
+                _is_last = (item_idx == len(bar_items) - 1)
+                if _n_dot3 >= 1 and _n_sup >= 2 and (not _is_last or _n_sup >= 3 or all(ev['head'].get('tie_stop') for ev in _all_solo_evs)):
+                    for ev in _all_solo_evs:
+                        if ev['length'] == Fraction(2):
+                            ev['length'] = Fraction(3)
+                            ev['agreed'] = True
+                            ev['grammar'] = True
+                            changed += 1
 
         def _resolve_local() -> int:
             local_changed = 0

@@ -795,6 +795,8 @@ def staff_lines(solid: np.ndarray, staves: list[dict]) -> np.ndarray:
         thin = solid & (1 - tall)
         half = int(np.ceil(thick / 2 + 2))
         first, last = max(0, int(staff['x0'] - 1.5 * staff['space'])), min(width, int(staff['x1'] + 1.5 * staff['space']))
+        if last <= first:
+            continue
         for row in staff['rows']:
             row = int(round(row))
             out[max(0, row - half):row + half + 1, first:last] |= thin[max(0, row - half):row + half + 1, first:last]
@@ -833,12 +835,32 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     if not staves:
         raise ValueError('a page without staves has no layers')
     space = float(np.median([staff['space'] for staff in staves]))
+    blot_mask = blots(ink, space)
+    if blot_mask.any():
+        # Trim any right-margin 3-hole-punch blot that dragged a staff's x1 past its system sibling(s).
+        by_sys: dict[int, list[dict]] = {}
+        for st in staves:
+            by_sys.setdefault(st['system'], []).append(st)
+        for sys_st in by_sys.values():
+            if len(sys_st) < 2:
+                continue
+            min_x1 = min(s['x1'] for s in sys_st)
+            for st in sys_st:
+                if st['x1'] > min_x1 + 0.65 * space:
+                    top_b = max(0, int(st['rows'][0]) - int(space))
+                    bot_b = min(ink.shape[0], int(st['rows'][4]) + int(space) + 1)
+                    c_lo = max(0, min_x1)
+                    c_hi = min(ink.shape[1], st['x1'] + 1)
+                    if c_hi > c_lo:
+                        bcols = np.nonzero(blot_mask[top_b:bot_b, c_lo:c_hi].any(axis=0))[0]
+                        if bcols.size:
+                            st['x1'] = max(min_x1, c_lo + int(bcols[0]) - 1)
     for staff in staves:
         top, bottom = int(staff['rows'][0]), int(staff['rows'][4])
         columns = ink[top:bottom + 1, max(0, int(staff['x1'] - END_BAR[0] * space)):int(staff['x1'] + END_BAR[1] * space) + 1]
         staff['end_ink'] = float(columns.mean(axis=0).max()) if columns.size else 0.0
         staff['end_bar'] = staff['end_ink'] >= END_BAR[2]
-    ink = ink & (1 - blots(ink, space))
+    ink = ink & (1 - blot_mask)
     ink = ink & (1 - stray_lines(ink, places))
     ink = ink & (1 - scan_lines(grey, ink, places))
     clip = clips(grey, ink, space)
@@ -884,6 +906,8 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     for staff in staves:
         half = int(np.ceil(staff['thick'] / 2 + 2))
         first, last = max(0, int(staff['x0'] - 1.5 * staff['space'])), min(width, int(staff['x1'] + 1.5 * staff['space']))
+        if last <= first:
+            continue
         for row in staff['rows']:
             row = int(round(row))
             top, bottom = row - half - 1, row + half + 1

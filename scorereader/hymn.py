@@ -7,6 +7,7 @@ every system of every page is one part of the hymn. The pages follow each other 
 from __future__ import annotations
 
 from collections import Counter
+from fractions import Fraction
 
 
 def _part_clef(bars_list: list[dict]) -> str | None:
@@ -80,8 +81,9 @@ def _align_page_parts(
     return mapping
 
 
-def _pad_bar_meta(active_parts: list[list[dict]], bar_idx: int, clef: str, key: int) -> dict:
-    """Builds one empty padding bar synchronized with time and repeat barlines of active parts."""
+def _pad_bar_meta(active_parts: list[list[dict]], bar_idx: int, clef: str, key: int,
+                  include_dur: bool = True) -> dict:
+    """Builds one empty padding bar synchronized with time, duration, and repeat barlines of active parts."""
     entry: dict = {'notes': [], 'clef': clef, 'key': key}
     present = [own[bar_idx] for own in active_parts if bar_idx < len(own)]
     if not present:
@@ -93,6 +95,30 @@ def _pad_bar_meta(active_parts: list[list[dict]], bar_idx: int, clef: str, key: 
         entry['repeat_forward'] = True
     if all(bar.get('repeat_backward') for bar in present):
         entry['repeat_backward'] = True
+    end_starts = {bar.get('ending_start') for bar in present if bar.get('ending_start')}
+    if len(end_starts) == 1:
+        entry['ending_start'] = next(iter(end_starts))
+    if any(bar.get('ending_stop') for bar in present):
+        entry['ending_stop'] = True
+    if any(bar.get('ending_num') for bar in present):
+        entry['ending_num'] = next(bar['ending_num'] for bar in present if bar.get('ending_num'))
+    if include_dur:
+        durs: list[Fraction] = []
+        for bar in present:
+            bar_notes = bar.get('notes') or []
+            bar_rests = bar.get('rests') or []
+            ends = [
+                Fraction(ev['onset']) + Fraction(ev['length'])
+                for ev in (*bar_notes, *bar_rests)
+                if isinstance(ev, dict) and 'onset' in ev and 'length' in ev
+            ]
+            if ends:
+                mx = max(ends)
+                if mx > 0:
+                    durs.append(mx)
+        if durs:
+            durs.sort()
+            entry['pad_length'] = durs[(len(durs) - 1) // 2]
     return entry
 
 
@@ -151,7 +177,7 @@ def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
             part.extend(own)
             last = part[-1] if part else {'clef': ref_clefs[number] or 'G', 'key': fallback_key}
             for bar_idx in range(len(own), bars):
-                part.append(_pad_bar_meta(page_parts, bar_idx, last['clef'], last['key']))
+                part.append(_pad_bar_meta(page_parts, bar_idx, last['clef'], last['key'], include_dur=(len(own) == 0)))
     for part in parts:
         _page_ties(part, [])
     return parts, names
@@ -171,9 +197,21 @@ def _page_ties(before: list[dict], after: list[dict]) -> None:
                           and other['onset'] < note['onset'] for other in first)]
     if not before:
         return
+    last_voices = {n.get('voice', 1) for n in last}
+    first_voices = {n.get('voice', 1) for n in first}
+    shared_to_split = (len(last_voices) == 1 and len(going) >= 2 and len(first_voices) == 2)
+    split_to_shared = (len(first_voices) == 1 and len(coming) >= 2 and len(last_voices) == 2)
+
+    def _matches(a: dict, pool: list[dict], allow_shared_voice: bool) -> bool:
+        if any(other['midi'] == a['midi'] and other.get('voice', 1) == a.get('voice', 1) for other in pool):
+            return True
+        if allow_shared_voice:
+            return any(other['midi'] == a['midi'] for other in pool)
+        return False
+
     for note in going:
-        if not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1) for other in coming):
+        if not _matches(note, coming, shared_to_split or split_to_shared):
             note['tie_start'] = False
     for note in coming:
-        if not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1) for other in going):
+        if not _matches(note, going, shared_to_split or split_to_shared):
             note['tie_stop'] = False

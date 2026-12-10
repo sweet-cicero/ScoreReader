@@ -708,8 +708,8 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
             elif piece and piece[0] not in LINES and any(sign.isalpha() for sign in piece):
                 start = at
                 for part in _at_stops(piece) if STOP_INSIDE else [piece]:
-                    # Strip stray dust-speck interior apostrophes in 2-letter non-contraction tokens (e.g. "t'o" -> "to",
-                    # or hyphenated syllable "la-d'y" -> "la-dy") and trailing dust "'f"/"'t" on hyphenated syllables.
+                    # Strip stray dust-speck interior apostrophes in non-contraction tokens (e.g. "t'o" -> "to",
+                    # "m'ight" -> "might", "k'ind" -> "kind", "ve'rse" -> "verse", "la-d'y" -> "la-dy", "dwel-lin'g").
                     if "'" in part or '’' in part or '‘' in part:
                         norm_p = part.replace('’', "'").replace('‘', "'")
                         alpha_p = ''.join(ch for ch in norm_p.lower() if ch.isalpha())
@@ -718,6 +718,15 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                                 and (prev_joined or not known or alpha_p in known):
                             if re.match(r"^[A-Za-z]['][A-Za-z][.,;:!?]*$", norm_p):
                                 part = norm_p.replace("'", '')
+                        elif len(alpha_p) >= 3 and re.match(r"^[A-Za-z]+['][A-Za-z]+[.,;:!?]*$", norm_p):
+                            bare_ap = norm_p.lower().strip(STOPS)
+                            pre_ap, suf_ap = bare_ap.split("'", 1)
+                            _CONTR_SUF = {'s', 'd', 't', 'm', 'll', 've', 're', 'st', 'th', 'n', 'r', 'rs', 'ry', 'er', 'reign', 'est', 'eth'}
+                            _CONTR_PRE = {'o', 'e', 'ne', 'ev', 'th', 'l', 'd'}
+                            if suf_ap not in _CONTR_SUF and pre_ap not in _CONTR_PRE and known:
+                                prev_a = ''.join(ch for ch in found[-1]['text'].lower() if ch.isalpha()) if prev_joined else ''
+                                if known.get(alpha_p, 0) >= 2 or (prev_joined and prev_a and known.get(prev_a + alpha_p, 0) >= 1):
+                                    part = norm_p.replace("'", '')
                     found.append({'text': part, 'x0': left + wide * start, 'x1': left + wide * (start + len(part)),
                                   'join': False, 'sure': sure})
                     if spared:
@@ -1594,6 +1603,11 @@ def _mend(syllables: list[dict], known: dict[str, int], mended: list | None = No
             ):
                 # Do not invent an extra syllable across an explicit printed poetic apostrophe elision (e.g. hon'-ra-ble).
                 continue
+        if how == 'more' and sure >= 80.0 and any(
+            re.search(r"[A-Za-z]['’][A-Za-z]", p['text']) for p in parts
+        ):
+            # Do not expand high-confidence explicit poetic contractions (e.g. pray'rs -> pray'ers, ev'ry -> every).
+            continue
         if mended is not None and (how != 'less' or sum(sign.isalpha() for sign in text) > 1):
             mended.append(read)
         if how == 'less':
@@ -2186,21 +2200,22 @@ def _enhance_crop(src: np.ndarray, tall: int, band_height: float, mode: str) -> 
 def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, band: dict,
               known: dict[str, int], mend: bool = True, alone: bool = False, mending: bool = True,
               agreed: frozenset[str] | set[str] = frozenset(), alike=None, short=None,
-              first_file: bool = True, ways: dict[str, tuple[str, ...]] | None = None) -> tuple[list[dict], float, bool]:
+              first_file: bool = True, ways: dict[str, tuple[str, ...]] | None = None,
+              is_lyricnet: bool = False) -> tuple[list[dict], float, bool]:
     """What one reading of a row gives: its syllables, how well the reading fits, and whether the list of words
     holds each of its words. The fit is the number of letters in words that the list holds, and among readings
     that are level there, or with no list, how sure Tesseract is of the letters. `alone`: the reading is a second
     look at a row that no reading of the picture as it is took for a row of words; it is tested as a row that
     Tesseract is not sure of. The reading of a row of few words (band['few'], words.SPARSE) must hold only words of
     the list."""
-    if SOLID:
+    if SOLID and not is_lyricnet:
         words = _no_solid(words, grey, band)
     unsure = alone or not _words_row(words)       # alone: no reading of the picture as it is gave a row of words
     letters = [(sum(sign.isalpha() for sign in text), sure) for text, _, _, sure in words]
     count = sum(number for number, _ in letters)
     sure = sum(number * sure for number, sure in letters) / count if count else 0.0
     if unsure or band.get('few'):
-        if known:
+        if known and mend:
             if not ROW_HELD:
                 return [], -1.0, False
         else:
@@ -2217,14 +2232,21 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         for idx_w, word in enumerate(words):
             alpha_w = ''.join(sign for sign in word[0].lower() if sign.isalpha())
             in_clef = word[2] <= band['clef'][1] and word[1] >= band['clef'][0]
-            oov_edge = (idx_w == 0 and mend and known and len(alpha_w) == 2
+            nxt_tok = next((w[0] for w in words[idx_w + 1:] if any(c.isalpha() for c in w[0])), '')
+            nxt_alpha = ''.join(sign for sign in nxt_tok.lower() if sign.isalpha())
+            nxt_join = idx_w + 1 < len(words) and all(c in JOINS for c in words[idx_w + 1][0])
+            is_hyph_open = (word[0].rstrip().endswith('-') or nxt_join) and bool(nxt_alpha)
+            hyph_valid = is_hyph_open and bool(known) and (
+                (alpha_w + nxt_alpha) in known
+                or (alpha_w + nxt_alpha) in (getattr(known, 'heads', None) or ())
+                or (is_lyricnet and word[3] >= 85.0 and alpha_w in (getattr(known, 'heads', None) or ()))
+            )
+            oov_edge = (idx_w == 0 and mend and known and len(alpha_w) == 2 and not hyph_valid
                         and alpha_w not in known and not (carried_c and carried_c + alpha_w in known))
             # A leading 1-letter artifact sitting in the left margin/clef/brace region (before the first note):
             # - strictly left of staff x0 (voice label 'S'/'A'/'T'/'B'), OR
             # - inside clef box with low confidence <= 55 ('I,' from brace/barline), OR
             # - lowercase 'o' from the treble clef curl right before a capitalized lyric word ('o Vir-gin').
-            nxt_tok = next((w[0] for w in words[idx_w + 1:] if any(c.isalpha() for c in w[0])), '')
-            nxt_join = idx_w + 1 < len(words) and all(c in JOINS for c in words[idx_w + 1][0])
             in_margin = sp_c > 0 and word[2] <= staff_x0 + 0.15 * sp_c
             in_curl = sp_c > 0 and word[2] <= staff_x0 + 3.8 * sp_c and word[1] >= band['clef'][0]
             lone_clef = (
@@ -2241,21 +2263,22 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         words = [word for word, stays in zip(words, keep) if stays]
         stray = CLEF_WHOLE and not all(keep)
         letters = [pair for pair, stays in zip(letters, keep) if stays]
-    if LONE_I:
-        words = _lone_i(words, grey, band)
-    if FOUR_A:
-        words = _four_a(words, grey, band)
-    if BOW and known and mend:
-        words = _no_bow(words, grey, band, known)
-    if CUT:
-        words = _cut_wide(words, grey, band, bool(known) and mend)
+    if not is_lyricnet:
+        if LONE_I:
+            words = _lone_i(words, grey, band)
+        if FOUR_A:
+            words = _four_a(words, grey, band)
+        if BOW and known and mend:
+            words = _no_bow(words, grey, band, known)
+        if CUT:
+            words = _cut_wide(words, grey, band, bool(known) and mend)
     def reading(short) -> tuple[list[dict], float, bool, bool]:
         syl_meta: dict = {}
         row = _syllables(words, known, band['bottom'] - band['top'], band.get('carried', '') if MEND_BEFORE else '', short, meta=syl_meta)
         spared = any(syllable.get('spared') for syllable in row)
         for syllable in row:
             syllable['read'] = syllable['text']         # the piece as it was read (see 'cut' in _parted)
-        if not known:
+        if not known or not mend:
             if _is_dynamic_only(row):
                 return [], -1.0, False, spared
             if unsure or band.get('few'):
@@ -2332,11 +2355,18 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                 return [], -1.0, False, spared
         few_rescued = False
         lettered = [text for (text, _, _, _), (number, _) in zip(words, letters) if number]
+        ultra_hyph = (
+            sure >= 94.0 and total >= 5 and len(row) >= 3 and any(s.get('join') for s in row)
+            and _lyric_sane(words, row, min_chars=5, min_vowel_words=1)
+        )
         if band.get('few'):
             is_label = len(lettered) == 1 and lettered[0].endswith(':')
             if is_label:
                 return [], -1.0, False, spared
             if mended or not 0 < total == held:
+                if (mended and 0 < total == held and total >= 6 and len(row) >= 3
+                        and any(s.get('join') for s in row) and sure >= 90.0) or ultra_hyph:
+                    few_rescued = True
                 # Sparse multi-word lyric row (e.g. "And to thy spi-rit." read as "Rnd o thy spi-vf."):
                 # allow through only if >=3 words with >=1 confident known >=3-letter word AND post-mend
                 # trigram+hyphenated recovery yields >=80% held letters (>=8) and >=2 distinct known words.
@@ -2351,7 +2381,7 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                     and min(p.get('sure', 0.0) for p in r_words[j] + r_words[j + 1]) >= 35.0
                     for j in range(len(r_words) - 1)
                 )
-                if mend and len(r_words) >= 3 and has_conf_known:
+                if not few_rescued and mend and len(r_words) >= 3 and has_conf_known:
                     trial = [dict(s) for s in row]
                     if ways:
                         trial = _mend_hyphenated(trial, known, ways, carried=band.get('carried', ''))
@@ -2372,7 +2402,7 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                         few_rescued = True
                 if not few_rescued:
                     return [], -1.0, False, spared
-        if unsure and not few_rescued and not (
+        if unsure and not few_rescued and not ultra_hyph and not (
             (total >= ROW_HELD[1] and held_min >= ROW_HELD[0] * total)
             or (sure >= 30.0 and total >= 8 and held_min >= 0.40 * total)
             or (band.get('few') and total >= 4 and held == total and sure >= 70.0)
@@ -2470,7 +2500,7 @@ def _vowel_words(row: list[dict]) -> int:
     return count
 
 
-def _stray_first(rows: list[tuple[list[dict], float]]) -> bool:
+def _stray_first(rows: list[tuple[list[dict], float]], known: dict[str, int] | None = None) -> bool:
     """Whether the first of the rows under one staff is stray ink and the next one holds the words (see FIRST).
     Each row: its syllables, and how sure Tesseract is of the winning reading."""
     if not FIRST or len(rows) < 2:
@@ -2503,6 +2533,18 @@ def _stray_first(rows: list[tuple[list[dict], float]]) -> bool:
         return True
     if clean_one_letter_lyric(first, sure):
         return False
+    # Never drop a genuine multi-word Verse 1 lyric line just because Tesseract gave lower confidence on
+    # handwritten ink than LyricNet gave on Verse 2 (e.g. lamentations-stasis-1 Sys 2 & Sys 4).
+    if known is not None:
+        held_f, tot_f = _held(first, known, least=2)
+        words_f = _read_words(first)
+        known_w = sum(
+            1 for w in words_f
+            if len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 2
+            and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in known
+        )
+        if known_w >= 3 and tot_f >= 8 and held_f >= 0.65 * tot_f:
+            return False
     if sure < FIRST[0] and (other >= FIRST[1] or (other >= 65.0 and _vowel_words(second) >= 3)):
         return True
     if sure < 60.0 and other >= 80.0 and _vowel_words(first) <= 1 and len(first) >= 4 and _vowel_words(second) >= 4:
@@ -2522,28 +2564,52 @@ def _fits(rows: list[tuple[list[tuple[str, float, float, float]], dict]], grey: 
     return bool(MEND) and held >= MEND[4] * total
 
 
+def _poetic_known(raw_text: str, alpha: str, known: dict[str, int]) -> bool:
+    """True when an elided poetic contraction (e.g. pray'rs, ev'ry, heav'n, pow'r, o'er) expands into `known`."""
+    if not alpha or ("'" not in raw_text and "’" not in raw_text):
+        return False
+    low = raw_text.lower().replace("’", "'").strip(STOPS + '"\'“”')
+    if low in ("o'er", "e'er", "ne'er"):
+        return True
+    if "'" in low:
+        cand = ''.join(c for c in low.replace("'", "e") if c.isalpha())
+        if len(cand) >= 4 and cand in known:
+            return True
+    return False
+
+
 def _held(row: list[dict], known: dict[str, int], least: int = 1) -> tuple[int, int]:
     """How many letters of a row stand in words that the list of words holds (words of `least` letters or more),
     and how many letters the row has."""
     held = total = 0
     now = ''
+    raw_now = ''
     heads = getattr(known, 'heads', None) or ()
     for number, syllable in enumerate(row):
         now += ''.join(sign for sign in syllable['text'].lower() if sign.isalpha())
+        raw_now += syllable['text']
         if not syllable['join'] or number + 1 == len(row):
             total += len(now)
-            if (now in known and len(now) >= least) or (
+            if ((now in known or _poetic_known(raw_now, now, known)) and len(now) >= least) or (
                 syllable['join'] and number + 1 == len(row) and len(now) >= max(3, least) and now in heads
             ):
                 held += len(now)
             now = ''
+            raw_now = ''
     return held, total
 
 
 def _lacking(row: list[dict], known: dict[str, int]) -> set[str]:
     """The words of a reading that the list of words does not hold, by their letters."""
-    words = (''.join(sign for part in word for sign in part['text'].lower() if sign.isalpha()) for word in _read_words(row))
-    return {word for word in words if word and word not in known} if known else set()
+    if not known:
+        return set()
+    out = set()
+    for word in _read_words(row):
+        raw_w = ''.join(part['text'] for part in word)
+        alpha_w = ''.join(sign for sign in raw_w.lower() if sign.isalpha())
+        if alpha_w and alpha_w not in known and not _poetic_known(raw_w, alpha_w, known):
+            out.add(alpha_w)
+    return out
 
 
 def _read_words(row: list[dict]) -> list[list[dict]]:
@@ -2567,8 +2633,9 @@ def _other_size(row: list[dict], others: list[list[dict]], known: dict[str, int]
     found: list[dict] = []
     for word in _read_words(row):
         text = letters(word)
+        raw_w = ''.join(part['text'] for part in word)
         choice = None
-        if text and text not in known:
+        if text and text not in known and not _poetic_known(raw_w, text, known):
             left, right = word[0]['x0'], word[-1]['x1']
             begins = _begins(known, text) if MEND_HEAD and word[-1]['join'] else 0    # the word goes on in the next row
             for other in others:
@@ -2607,7 +2674,8 @@ def _other_pair(row: list[dict], others: list[list[dict]], known: dict[str, int]
     texts = [letters(word) for word in words]
     for number in range(1, len(words) - 1):
         text, before, after = texts[number], texts[number - 1], texts[number + 1]
-        if not text or ((before, text) in pairs and (text, after) in pairs):
+        raw_n = ''.join(p['text'] for p in words[number])
+        if not text or _poetic_known(raw_n, text, known) or ((before, text) in pairs and (text, after) in pairs):
             continue
         cur_sure = min(p.get('sure', 0.0) for p in words[number])
         no_pair = (before, text) not in pairs and (text, after) not in pairs
@@ -2635,8 +2703,18 @@ def _other_pair(row: list[dict], others: list[list[dict]], known: dict[str, int]
 
 
 def _open(row: list[dict], known: dict[str, int] | None = None) -> str:
-    """The letters of the word that a row leaves open at its end (its last syllable has a hyphen), or ''."""
-    if not row or not row[-1].get('join'):
+    """The letters of the word that a row leaves open at its end (its last syllable has a hyphen,
+    or its last word is an unhyphenated OOV prefix in `known.heads` at a clipped right margin), or ''."""
+    if not row:
+        return ''
+    if not row[-1].get('join'):
+        heads_o = getattr(known, 'heads', None) if known else None
+        if not heads_o:
+            return ''
+        tail_w = _read_words(row)[-1]
+        tail_a = ''.join(sign for p in tail_w for sign in p['text'].lower() if sign.isalpha())
+        if len(tail_a) >= 2 and tail_a not in known and tail_a in heads_o:
+            return tail_a
         return ''
     word = []
     for syllable in reversed(row):
@@ -3044,6 +3122,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
         )
         unparted_1syl = (
             len(w_parts) == 2 and cur_cnt >= 1 and whole not in ways and whole not in parted_w
+            and not (whole.endswith('s') and whole[:-1] in ways)
             and not ((prev_w, whole) in pairs or (whole, nxt_w) in pairs)
         )
         if unparted_1syl and p_alphas[0] in known:
@@ -3088,6 +3167,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                     continue
         rare_no_pair = (
             1 <= cur_cnt <= 2 and whole not in ways
+            and not (whole.endswith('s') and whole[:-1] in ways)
             and not ((prev_w, whole) in pairs or (whole, nxt_w) in pairs)
         )
         if not has_bad_stub and not rare_no_pair:
@@ -3384,6 +3464,13 @@ def _prune_stray_letters(row: list[dict], known: dict[str, int] | None = None) -
         prev_join = bool(idx > 0 and row[idx - 1].get('join'))
         if not syl.get('join') and not prev_join:
             if len(alpha) == 1 and alpha not in ('a', 'i', 'o'):
+                # Preserve real 1-letter syllables (e.g. 'Transfig u ration', 'e ver') that merge with neighbors into a known word.
+                if known and alpha in VOWELS:
+                    la = ''.join(ch for ch in row[idx - 1]['text'].lower() if ch.isalpha()) if idx > 0 else ''
+                    ra = ''.join(ch for ch in row[idx + 1]['text'].lower() if ch.isalpha()) if idx + 1 < len(row) else ''
+                    if (la and ra and (la + alpha + ra) in known) or (la and (la + alpha) in known and len(la) >= 2) or (ra and (alpha + ra) in known and len(ra) >= 2):
+                        kept.append(syl)
+                        continue
                 continue
             if known and 2 <= len(alpha) <= 3 and alpha not in known and not any(c in VOWELS for c in alpha):
                 continue
@@ -3856,7 +3943,10 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                        for other, first, last, _ in read(size)) for size in sizes)
 
     raw_passed = False
+    only_ln = False
     for number, size in enumerate((HIGH,) + tuple(AGAIN or ()) + tuple(more)):
+        if only_ln and size > -ENH_LYRICNET:
+            continue
         if FEW_DASHES and -ENH_SPLIT < size < -FEW_SIZE and best is not None and best[1] >= 0:
             continue          # a row without its dashes is read only where no other reading is a row (see FEW_DASHES)
         if number == 1 + len(AGAIN or ()):
@@ -3872,25 +3962,105 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 elif raw_passed:
                     continue
+        def _has_tess_junk(eval_r: list[dict]) -> bool:
+            for idx_j, s_j in enumerate(eval_r):
+                t_j = s_j.get('text', '')
+                if any(ch in '@#$%^&*=+<>~\\{}/|“”‘[]"' or ord(ch) > 127 for ch in t_j):
+                    return True
+                if any(a.islower() and b.isupper() for a, b in zip(t_j, t_j[1:])) \
+                        or any(a.isupper() and b.isupper() and c.islower() for a, b, c in zip(t_j, t_j[1:], t_j[2:])):
+                    return True
+                if idx_j > 0 and eval_r[idx_j - 1].get('join') and t_j[:1].isupper() \
+                        and any(c.islower() for c in eval_r[idx_j - 1].get('text', '')):
+                    return True
+                t_st = t_j.strip(STOPS)
+                if t_st.count("'") + t_st.count("’") >= 2:
+                    return True
+                if known and re.match(r"^[A-Za-z]['’][A-Za-z]$", t_st):
+                    t_low = t_st.lower().replace("’", "'")
+                    a_j = ''.join(c for c in t_low if c.isalpha())
+                    if a_j in known and t_low not in ("i'm", "i'd"):
+                        return True
+                if known and re.match(r"^[A-Za-z]{2,}['’][A-Za-z]$", t_st):
+                    t_low = t_st.lower().replace("’", "'")
+                    if t_low.split("'")[-1] not in ('s', 'd', 't'):
+                        return True
+                if known and re.match(r"^[A-Za-z]['’][A-Za-z]{2,}$", t_st):
+                    a_j = ''.join(c for c in t_j.lower() if c.isalpha())
+                    if a_j in known and t_j.lower().strip(STOPS).split("'")[0].split("’")[0] not in ('o', 'i', 'l', 'd'):
+                        return True
+            return False
+
+        crisp_page = bool(band.get('crisp_page'))
+
+        def _has_leading_stray_1let(eval_r: list[dict]) -> bool:
+            if len(eval_r) < 2 or eval_r[0].get('join'):
+                return False
+            t0 = eval_r[0].get('text', '').strip(STOPS + '"\'‘’“”')
+            a0 = ''.join(c for c in t0.lower() if c.isalpha())
+            if len(a0) != 1 or a0 not in ('a', 'o'):
+                return False
+            if float(eval_r[0].get('sure', 100.0)) < 60.0:
+                return True
+            t1 = eval_r[1].get('text', '').strip(STOPS + '"\'‘’“”')
+            a1 = ''.join(c for c in t1.lower() if c.isalpha())
+            if t0 in ('A', 'a') and t1 and (
+                t1[:1].isupper() or a1 in ('bless', 'praise', 'let', 'come', 'sing', 'rejoice', 'magnify', 'shine', 'glory')
+            ):
+                return True
+            return False
+
+        def _has_bad_hyph(eval_r: list[dict]) -> bool:
+            if not (ways and known):
+                return False
+            parted_h = getattr(ways, 'parted', set())
+            for w_h in _read_words(eval_r):
+                if len(w_h) >= 2:
+                    syls_a = tuple(''.join(c for c in p['text'].lower() if c.isalpha()) for p in w_h)
+                    wh_a = ''.join(syls_a)
+                    if wh_a in known:
+                        if wh_a not in ways and wh_a not in parted_h:
+                            return True
+                        if wh_a in ways and len(syls_a) == len(ways[wh_a]) and syls_a != ways[wh_a]:
+                            return True
+            return False
+
         if size <= -ENH_LYRICNET:
-            # Lazy local pure-NumPy LyricNet CTC fallback: invoke only when previous Tesseract passes failed,
-            # left substantial OOV / low-confidence OCR on an English row (never overrides rows that already
-            # match >=85% of the English lexicon!), or produced garbled low-confidence (<48) non-English OCR.
+            # Lazy local pure-NumPy LyricNet CTC reader: skip on genuinely crisp clean-scan rows
+            # (zero OOV, clean hyphenation, no stray leading 1-letter artifact, and high Tesseract confidence).
             if best is not None and best[1] >= 0:
                 if known:
                     h_old, t_old = _held(best[0], known)
                     oov_old = t_old - h_old
-                    if t_old >= 8 and oov_old <= 3 and (h_old / t_old) >= 0.85:
-                        continue
-                    if mend and oov_old < 4 and _row_sure(best[0]) >= 68.0:
-                        continue
-                    if mend and t_old >= 12 and (h_old / t_old) >= 0.80 and _row_sure(best[0]) >= 68.0:
-                        continue
+                    s_old_sk = _row_sure(best[0])
+                    min_s_sk = min((float(s.get('sure', 0.0)) for s in best[0]), default=0.0)
+                    heads_sk = getattr(known, 'heads', None) or {}
+                    last_w_sk = ''.join(c for p in _read_words(best[0])[-1] for c in p['text'].lower() if c.isalpha()) if best[0] else ''
+                    bad_open_sk = bool(best[0]) and bool(best[0][-1].get('join')) and bool(last_w_sk) and last_w_sk not in heads_sk
+                    if crisp_page:
+                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk \
+                                and (s_old_sk >= 84.0 or (s_old_sk >= 76.0 and min_s_sk >= 60.0)):
+                            continue
+                    else:
+                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk \
+                                and not _has_leading_stray_1let(best[0]) and not _has_bad_hyph(best[0]) \
+                                and s_old_sk >= 90.0 and min_s_sk >= 65.0:
+                            continue
                 if not (known and mend):
-                    # Non-English rows (e.g. Byzantine solfege vs handwritten Greek/Arabic with diacritics):
-                    # only try LyricNet when Tesseract confidence is very low (<48) or has >=2 garbled symbol tokens.
-                    junk_n = sum(1 for s in best[0] if any(ch in '@#$%^&*=+<>~\\{}' for ch in s.get('text', '')))
-                    if junk_n < 2 and _row_sure(best[0]) >= 48.0:
+                    def _is_garbled_tok(t_s: str) -> bool:
+                        if any(ch in '@#$%^&*=+<>~\\{}/|“”' for ch in t_s):
+                            return True
+                        if any(ch.isdigit() for ch in t_s) and any(ch.isalpha() for ch in t_s):
+                            return True
+                        if any(a.islower() and b.isupper() for a, b in zip(t_s, t_s[1:])):
+                            return True
+                        return False
+                    junk_n = sum(1 for s in best[0] if _is_garbled_tok(s.get('text', '')))
+                    has_long_unhyph = any(
+                        not s.get('join') and sum(c.isalpha() for c in s.get('text', '')) >= 6
+                        for s in best[0]
+                    )
+                    if junk_n < 1 and _row_sure(best[0]) >= 86.0 and not has_long_unhyph:
                         continue
         elif -ENH_LYRICNET < size <= -ENH_DESKEW:
             # Lazy cursive/italic deskew fallback: only when previous readings failed, or on an English/mended row
@@ -3929,7 +4099,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                                     first_file=not second,
                                     alike=alike if MEND_ALIKE and known else None,
                                     short=short if SURE_ALIKE and known and (SURE_ALIKE > 1 or not second) else None,
-                                    ways=ways)
+                                    ways=ways,
+                                    is_lyricnet=(size <= -ENH_LYRICNET))
         lacking = _lacking(row, known)
         if -ENH_CHUNK < size <= -ENH_SPLIT:
             if fit < 0:
@@ -3991,52 +4162,178 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                 rows.append(row)
                 continue
         elif size <= -ENH_LYRICNET:
-            # Pure-NumPy LyricNet CTC handwritten fallback: rescue dropped rows, strictly improve held lexicon
-            # coverage on English/mended rows, or rescue low-confidence transliterated handwritten lines.
+            # Pure-NumPy LyricNet CTC handwritten reader: rescue dropped rows, improve held lexicon
+            # coverage or confidence on imperfect/handwritten rows, and supply word candidates for fusion.
             if fit < 0:
                 continue
+            if known and mend:
+                # LyricNet's alphabet is lowercase-only, so standalone 'i' is the English pronoun 'I'
+                # (must not be deleted later by Tesseract's SMALL_I noise filter).
+                for _idx_ln, _s_ln in enumerate(row):
+                    _s_ln['from_lyricnet'] = True
+                    if _s_ln.get('text', '').strip(STOPS) == 'i' and not _s_ln.get('join') \
+                            and not (_idx_ln > 0 and row[_idx_ln - 1].get('join')):
+                        _s_ln['text'] = _s_ln['text'].replace('i', 'I', 1)
             force_ln = False
             if known and mend:
                 row_eval = _mend_hyphenated([dict(s) for s in row], known, ways, band.get('carried', '')) if ways else row
                 if ONE and ways:
                     row_eval = _whole(row_eval, known, ways, bar_xs=band.get('bar_xs'))
                 h_new, t_new = _held(row_eval, known)
+                carried_ln = band.get('carried', '')
+                heads_ln = getattr(known, 'heads', None) or {}
+                h_new += _carried_on(row_eval, known, carried_ln)
                 words_new = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in _read_words(row_eval)]
+                if words_new and words_new[-1] not in known and len(words_new[-1]) >= 2 and words_new[-1] in heads_ln:
+                    h_new += len(words_new[-1])
+                h_new = min(h_new, t_new)
                 has_real_word = any(len(w) >= 2 and w in known for w in words_new)
                 if best is None or best[1] < 0:
-                    if h_new < 4 or not has_real_word:
-                        continue
+                    s_new_r = _row_sure(row)
+                    oov_new_r = t_new - h_new
+                    max_w_len = max((len(w) for w in words_new if w in known), default=0)
+                    max_any_len = max((len(w) for w in words_new), default=0)
+                    ultra_lit = (s_new_r >= 94.0 and len(row) >= 3 and t_new >= 5 and max_any_len >= 5)
+                    if not ultra_lit:
+                        if not has_real_word or s_new_r < 82.0 or oov_new_r > max(2, t_new // 4):
+                            continue
+                        if not ((h_new >= 8 and max_w_len >= 3) or (h_new >= 4 and max_w_len >= 4 and s_new_r >= 88.0)):
+                            continue
                     force_ln = True
                 else:
                     old_eval = _mend_hyphenated([dict(s) for s in best[0]], known, ways, band.get('carried', '')) if ways else best[0]
                     if ONE and ways:
                         old_eval = _whole(old_eval, known, ways, bar_xs=band.get('bar_xs'))
                     h_old, t_old = _held(old_eval, known)
+                    h_old += _carried_on(old_eval, known, carried_ln)
+                    words_old = [''.join(ch for p in w for ch in p['text'].lower() if ch.isalpha()) for w in _read_words(old_eval)]
+                    if words_old and words_old[-1] not in known and len(words_old[-1]) >= 2 and words_old[-1] in heads_ln:
+                        h_old += len(words_old[-1])
+                    h_old = min(h_old, t_old)
                     oov_new, oov_old = t_new - h_new, t_old - h_old
-                    # Require strict gain in real lexicon coverage without losing existing lexicon letters
-                    # or dropping syllables on already high-coverage printed rows.
-                    old_crisp = _row_sure(best[0]) >= 68.0 and t_old > 0 and (h_old / t_old) >= 0.80
-                    drops_syl = len(row_eval) < len(old_eval) and t_old > 0 and (h_old / t_old) >= 0.75
-                    if not old_crisp and not drops_syl and ((h_new >= h_old + 3 and oov_new <= oov_old)
-                                                            or (oov_new <= oov_old - 4 and h_new >= h_old)
-                                                            or (oov_new == 0 and oov_old >= 4 and h_new >= h_old)):
+                    s_new, s_old = _row_sure(row), _row_sure(best[0])
+                    min_s_old = min((float(s.get('sure', 0.0)) for s in best[0]), default=0.0)
+                    min_s_new = min((float(s.get('sure', 0.0)) for s in row), default=0.0)
+                    old_has_junk = _has_tess_junk(best[0])
+                    old_has_stray_lead = _has_leading_stray_1let(old_eval) or _has_leading_stray_1let(best[0])
+                    new_has_stray_lead = _has_leading_stray_1let(row_eval) or _has_leading_stray_1let(row)
+                    old_open_bad = (
+                        bool(old_eval) and bool(old_eval[-1].get('join')) and bool(words_old)
+                        and words_old[-1] not in heads_ln and bool(words_new) and words_new[-1] in heads_ln
+                    )
+                    old_bad_hyph = _has_bad_hyph(old_eval)
+                    new_bad_hyph = _has_bad_hyph(row_eval)
+                    old_crisp = (oov_old == 0 and t_old >= 6 and not old_has_junk and not old_open_bad
+                                 and (
+                                     (crisp_page and (s_old >= 84.0 or (s_old >= 76.0 and min_s_old >= 60.0)))
+                                     or (not crisp_page and not old_has_stray_lead and not old_bad_hyph
+                                         and s_old >= 90.0 and min_s_old >= 65.0)
+                                 ))
+                    drops_syl = (len(row_eval) < len(old_eval) and t_old > 0 and oov_old <= 1
+                                 and s_old >= 80.0 and not old_has_junk and not old_open_bad
+                                 and not (not crisp_page and old_has_stray_lead and not new_has_stray_lead and len(row_eval) >= len(old_eval) - 1))
+                    old_span = (float(best[0][-1]['x1']) - float(best[0][0]['x0'])) if best[0] else 0.0
+                    new_span = (float(row[-1]['x1']) - float(row[0]['x0'])) if row else 0.0
+                    trunc_ln = (len(old_eval) >= 4 and (len(row_eval) < 0.78 * len(old_eval)
+                                                        or (old_span > 1.0 and new_span < 0.78 * old_span)))
+                    if trunc_ln and (
+                        ((old_has_junk or oov_old >= 6) and oov_new <= 1 and h_new >= h_old and s_new >= 82.0)
+                        or (not crisp_page and oov_old >= 8 and oov_new <= oov_old - 4
+                            and h_new >= h_old + 3 and s_new >= 88.0 and not new_has_stray_lead)
+                        or (len(row_eval) >= len(old_eval) and (old_has_junk or s_old < 55.0)
+                            and h_new >= h_old + 3 and oov_new <= oov_old and s_new >= 92.0)
+                    ):
+                        trunc_ln = False
+                    avg_f_new = float(sum(np.log1p(known.get(w, 0)) for w in words_new if w)) / max(1, len(words_new))
+                    avg_f_old = float(sum(np.log1p(known.get(w, 0)) for w in words_old if w)) / max(1, len(words_old))
+                    ln_freq_win = (
+                        not crisp_page and oov_new == 0 and oov_old == 0 and words_new != words_old
+                        and len(words_new) <= len(words_old) and len(row_eval) == len(old_eval)
+                        and has_real_word and min_s_new >= 84.0 and s_new >= 93.0
+                        and avg_f_new >= avg_f_old + 1.2 and h_new >= h_old - 1
+                        and (s_new >= s_old + 4.0 or min_s_old < 72.0)
+                    )
+                    ln_clean_override = (
+                        not crisp_page and oov_new == 0 and min_s_new >= 90.0 and s_new >= 96.0 and has_real_word
+                        and h_new >= h_old - 1
+                        and len(row_eval) >= len(old_eval) - (1 if (old_has_stray_lead and not new_has_stray_lead) else 0)
+                        and (
+                            (old_bad_hyph and not new_bad_hyph)
+                            or (old_has_stray_lead and not new_has_stray_lead)
+                            or (min_s_old < 60.0 and s_old < 91.0)
+                            or (s_old < 88.0 and s_new >= s_old + 7.0)
+                            or (min_s_new >= 94.0 and s_new >= 97.0 and bool(words_new) and bool(words_old)
+                                and words_new[-1] in heads_ln and words_old[-1] != words_new[-1]
+                                and float(old_eval[-1].get('sure', 100.0)) < 75.0)
+                        )
+                    )
+                    if not old_crisp and not drops_syl and not trunc_ln and (
+                        ln_clean_override
+                        or ln_freq_win
+                        or (old_has_stray_lead and not new_has_stray_lead and oov_new <= oov_old
+                            and s_new >= 93.0 and h_new >= h_old - 1 and has_real_word)
+                        or (h_new >= h_old + 2 and oov_new <= oov_old)
+                        or (oov_new <= oov_old - 2 and h_new >= h_old - 1 and has_real_word)
+                        or (old_has_junk and oov_new < oov_old and h_new >= h_old and has_real_word)
+                        or (old_has_junk and s_old < 86.0 and s_new >= 94.0 and oov_new <= oov_old
+                            and h_new >= h_old - 2 and has_real_word)
+                        or (old_open_bad and s_old < 84.0 and s_new >= 94.0 and oov_new <= oov_old
+                            and h_new >= h_old - 2 and has_real_word)
+                        or (s_old < 55.0 and s_new >= 95.0 and h_new >= h_old + 4 and has_real_word)
+                        or ((h_new - 2 * oov_new) >= (h_old - 2 * oov_old) + 3 and oov_new < oov_old and h_new >= h_old and has_real_word)
+                        or (s_old < 68.0 and s_new >= s_old + 18.0 and s_new >= 84.0
+                            and oov_new <= oov_old - 2 and h_new >= 0.90 * h_old and has_real_word)
+                        or (s_old < 68.0 and s_new >= 95.0 and s_new >= s_old + 22.0
+                            and oov_new <= oov_old and h_new >= h_old - 2 and has_real_word)
+                        or (s_old < 76.0 and s_new >= 96.0 and s_new >= s_old + 20.0
+                            and oov_new <= oov_old and (h_new >= h_old or (oov_new == 0 and h_new >= h_old - 1)) and has_real_word)
+                        or (oov_new == 0 and oov_old >= 1 and h_new >= h_old and s_new >= 82.0)
+                        or (oov_old >= 1 and oov_new <= oov_old and h_new >= h_old and s_new >= s_old + 12.0 and s_new >= 85.0 and has_real_word)
+                        or (oov_new == 0 and s_old < 68.0 and s_new >= s_old + 18.0 and s_new >= 88.0
+                            and h_new >= h_old + 2 and has_real_word)
+                        or (h_old <= 2 and oov_old >= 4 and s_old < 72.0 and s_new >= 93.0
+                            and s_new >= s_old + 15.0 and t_new >= 5)
+                        or (s_old < 72.0 and min_s_old < 40.0 and s_new >= 94.0 and oov_new <= 1
+                            and h_new >= h_old - 2 and has_real_word)
+                        or (old_bad_hyph and not new_bad_hyph and oov_new == 0 and h_new >= h_old
+                            and s_new >= 90.0 and s_new >= s_old + 12.0)
+                    ):
                         force_ln = True
                     else:
-                        if row and has_real_word:
+                        if not old_crisp and row and has_real_word:
                             rows.append(row)
                         continue
             elif best is None or best[1] < 0:
-                if _alpha_len(row) >= 4 and _row_sure(row) >= 65.0:
+                if _alpha_len(row) >= 4 and _row_sure(row) >= 75.0:
                     force_ln = True
             else:
-                junk_n = sum(1 for s in best[0] if any(ch in '@#$%^&*=+<>~\\{}' for ch in s.get('text', '')))
-                if (junk_n >= 2 or _row_sure(best[0]) < 48.0) and _row_sure(row) >= 75.0 \
-                        and _alpha_len(row) >= 0.75 * _alpha_len(best[0]):
+                def _is_garbled_tok2(t_s: str) -> bool:
+                    if any(ch in '@#$%^&*=+<>~\\{}/|“”' for ch in t_s):
+                        return True
+                    if any(ch.isdigit() for ch in t_s) and any(ch.isalpha() for ch in t_s):
+                        return True
+                    if any(a.islower() and b.isupper() for a, b in zip(t_s, t_s[1:])):
+                        return True
+                    return False
+                junk_old = sum(1 for s in best[0] if _is_garbled_tok2(s.get('text', '')))
+                junk_new = sum(1 for s in row if _is_garbled_tok2(s.get('text', '')))
+                join_old = sum(1 for s in best[0] if s.get('join'))
+                join_new = sum(1 for s in row if s.get('join'))
+                s_old_ne, s_new_ne = _row_sure(best[0]), _row_sure(row)
+                a_old_ne = ''.join(c for s in best[0] for c in s.get('text', '').lower() if c.isalpha())
+                a_new_ne = ''.join(c for s in row for c in s.get('text', '').lower() if c.isalpha())
+                sim_ne = (len(a_old_ne) > 0 and len(a_new_ne) > 0
+                          and abs(len(a_old_ne) - len(a_new_ne)) <= max(3, int(0.15 * len(a_old_ne)))
+                          and _edit_dist(a_old_ne, a_new_ne, max(4, int(0.25 * len(a_old_ne)))) <= max(3, int(0.20 * len(a_old_ne))))
+                if ((junk_old >= 1 and junk_new < junk_old)
+                        or (s_old_ne < 62.0 and s_new_ne >= s_old_ne + 12.0)
+                        or (s_old_ne < 72.0 and join_new > join_old and s_new_ne >= 80.0 and sim_ne)) \
+                        and s_new_ne >= 78.0 and _alpha_len(row) >= 0.60 * _alpha_len(best[0]):
                     force_ln = True
             if force_ln:
                 best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
                 rows.append(row)
-                continue
+            continue
         elif -ENH_LYRICNET < size <= -ENH_NOMUSIC:
             # Music-masked or deskewed handwritten fallback: rescue dropped rows (>=4 held lexicon letters + >=1 real word)
             # or strictly improve held lexicon letters without adding OOV noise.
@@ -4109,6 +4406,13 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         if whole and not again and known and mend and _unread(read(size), grey, band):
             whole = False        # a letter of the row stands in no word of this reading: the other sizes are read
         if whole:
+            if known and mend and any(s <= -ENH_LYRICNET for s in more) and (
+                (_row_sure(row) < 80.0 or any(s.get('sure', 0.0) < 50.0 for s in row))
+                or (not crisp_page and (_row_sure(row) < 90.0 or any(s.get('sure', 0.0) < 65.0 for s in row)
+                                        or _has_leading_stray_1let(row) or _has_bad_hyph(row)))
+            ):
+                only_ln = True
+                continue
             break
     row = best[0] if best else []
     if MEND_BEFORE and known and mend and band.get('carried') and len(rows) > 1:
@@ -4158,8 +4462,9 @@ def _mask_music(part: np.ndarray, band: dict, top: int, first: int,
     out = part.copy()
     cleared = 0
     for hd in heads:
-        hx0 = int(hd['x0']) - first - 2
-        hx1 = int(hd['x1']) - first + 3
+        pad_x = int(round(0.65 * space)) if hd.get('is_breve') else 2
+        hx0 = int(hd['x0']) - first - pad_x
+        hx1 = int(hd['x1']) - first + pad_x + 1
         hy0 = int(hd['y0']) - top - 2
         hy1 = int(hd['y1']) - top + 3
         if hx1 > 0 and hx0 < w and hy1 > 0 and hy0 < h:
@@ -4246,9 +4551,11 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
     others = second_files()
     from . import lyricnet as _lyricnet
     ln_w = _lyricnet.load_weights()
+    ln_use_lex = [bool(known)]
     found = []
     with tempfile.TemporaryDirectory() as folder:
         readers = []
+        seen_dicts: list[dict] = []
         for number, band in enumerate(bands):
             top, bottom = max(0, int(band['top'] - ROOM[0] * space)), min(height, int(band['bottom'] + ROOM[0] * space) + 1)
             first, last = max(0, int(band['x0'] - ROOM[1] * space)), min(width, int(band['x1'] + ROOM[1] * space) + 1)
@@ -4270,9 +4577,11 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 clear, dashes = _no_dashes(part if bare is None else bare, band['top'] - top, band['bottom'] - top, first)
                 if not dashes:
                     clear = None
+            _ocr_mask_heads = list(layers.get('ocr_heads') or ()) + list(layers.get('ocr_breves') or ())
             nomusic = _mask_music(part if bare is None else bare, band, top, first,
-                                  layers.get('ocr_heads') or [], layers.get('ocr_bars') or {}, space)
+                                  _ocr_mask_heads, layers.get('ocr_bars') or {}, space)
             seen: dict[int, list] = {}
+            seen_dicts.append(seen)
 
             def read(size: int, part=part, bare=bare, first=first, top=top, band=band, number=number, seen=seen,
                      clear=clear, dashes=dashes, nomusic=nomusic, ln_w=ln_w) -> list[tuple[str, float, float, float]]:
@@ -4284,7 +4593,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                             seen[size] = []
                             return seen[size]
                         src_ln = nomusic if nomusic is not None else (bare if bare is not None else part)
-                        seen[size] = _lyricnet.read_line(src_ln, float(first), known=known, weights=ln_w)
+                        ln_known = known if ln_use_lex[0] else None
+                        seen[size] = _lyricnet.read_line(src_ln, float(first), known=ln_known, weights=ln_w)
                         return seen[size]
                     if -ENH_LYRICNET < size <= -ENH_DESKEW:
                         tall = -size - ENH_DESKEW
@@ -4382,7 +4692,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             bar_cache: dict[tuple[int, int], list[float]] = {}
             marked = []
             for band in bands:
-                extra: dict = {'space': space}
+                extra: dict = {'space': space, 'crisp_page': bool(layers.get('crisp_page'))}
                 over = [i for i, staff in enumerate(staves) if staff['rows'][4] < band['top']]
                 under_s = [i for i, staff in enumerate(staves) if staff['rows'][0] > band['bottom']]
                 up_i = max(over, key=lambda i: staves[i]['rows'][4]) if over else None
@@ -4408,12 +4718,18 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
         tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
         mend = bool(known) and _fits(tess_first, grey, known)
         if not mend and known and ln_w is not None:
-            # Only let LyricNet unlock English mending when Tesseract genuinely struggled on handwriting
-            # (never flip clean printed non-English / Byzantine solfege pages like orthros-apichima).
+            # Probe language with unconstrained CTC (known=None) so non-English Greek/Spanish/Arabic pages
+            # never hallucinate English lexicon words (e.g. 'ganesh', 'belay') or falsely trigger English mending.
             tess_sures = [s for words, _ in tess_first for _, _, _, s in words]
             tess_mean = (sum(tess_sures) / len(tess_sures)) if tess_sures else 0.0
             if tess_mean < 68.0 or len(tess_sures) < max(3, len(bands) * 2):
+                ln_use_lex[0] = False
                 mend = _fits([(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)], grey, known)
+                if mend:
+                    ln_use_lex[0] = True
+                    for seen_d in seen_dicts:
+                        seen_d.pop(-(ENH_LYRICNET + HIGH), None)
+        ln_use_lex[0] = bool(mend)
         under: dict[int, list[tuple[list[dict], float]]] = {}
         under_meta: dict[int, list[tuple[int, dict, object, tuple, object]]] = {}
         under_bands: dict[int, dict] = {}
@@ -4431,7 +4747,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             rows = under.get(above_idx)
             if not rows:
                 return
-            if _stray_first(rows):
+            if _stray_first(rows, known=known if mend else None):
                 rows[0][0].clear()
                 voice = staves[above_idx].get('number')
                 meta = under_meta.get(above_idx, [])
@@ -4524,6 +4840,96 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             found[number] = row
         if prev_above is not None:
             flush_staff(prev_above, pre_opened)
+        # Cross-staff homophonic lyric consensus: on multi-staff systems where two staves print the same
+        # homophonic lyric line (e.g. Treble inter-staff lyrics sliced by vertical system barlines while the
+        # Bass row below reads cleanly), repair the degraded/truncated row from its clean sibling when
+        # spatially-aligned anchor words confirm both staves carry the exact same text.
+        if mend and known and len(staves) >= 2:
+            from difflib import SequenceMatcher as _SM
+            sys_primary: dict[int, list[tuple[int, int]]] = {}
+            for above_g, num_g, _, _, b_g in grouped:
+                if above_g is None or not found[num_g] or b_g.get('with') is not None or b_g.get('twin') is not None:
+                    continue
+                if num_g not in leaders:
+                    continue
+                # Only primary (verse-1) row of each staff in each system
+                if isinstance(leaders[num_g], tuple):
+                    continue
+                sid_g = staves[above_g].get('system')
+                if sid_g is None:
+                    continue
+                sid_g = int(sid_g)
+                if not any(st_p == above_g for st_p, _ in sys_primary.get(sid_g, ())):
+                    sys_primary.setdefault(sid_g, []).append((above_g, num_g))
+
+            def _row_words_x(r_syls: list[dict]) -> list[tuple[str, float, float]]:
+                out_w: list[tuple[str, float, float]] = []
+                for w_parts in _read_words(r_syls):
+                    w_txt = ''.join(ch for p in w_parts for ch in p['text'].lower() if ch.isalpha())
+                    if len(w_txt) >= 2:
+                        xm = 0.5 * (float(w_parts[0]['x0']) + float(w_parts[-1]['x1']))
+                        ws = float(sum(float(p.get('sure', 0.0)) for p in w_parts)) / max(1, len(w_parts))
+                        out_w.append((w_txt, xm, ws))
+                return out_w
+
+            for _sid_g, pairs_g in sys_primary.items():
+                if len(pairs_g) < 2:
+                    continue
+                scored_g = []
+                for st_g, num_g in pairs_g:
+                    r_g = found[num_g]
+                    h_g, t_g = _held(r_g, known)
+                    sr_g = _row_sure(r_g)
+                    wx_g = _row_words_x(r_g)
+                    x0_g = float(r_g[0]['x0']) if r_g else 0.0
+                    x1_g = float(r_g[-1]['x1']) if r_g else 0.0
+                    scored_g.append((st_g, num_g, r_g, h_g, t_g, t_g - h_g, sr_g, wx_g, x0_g, x1_g))
+                for i_b, (st_b, num_b, r_b, h_b, t_b, oov_b, sr_b, wx_b, x0_b, x1_b) in enumerate(scored_g):
+                    best_rep = None
+                    for i_g, (st_g, num_g, r_g, h_g, t_g, oov_g, sr_g, wx_g, x0_g, x1_g) in enumerate(scored_g):
+                        if i_b == i_g or t_g < 12 or h_g < h_b + 5:
+                            continue
+                        if h_g / max(1, t_g) < 0.85 or oov_g > 4:
+                            continue
+                        # Check whether row_b is degraded or truncated compared to row_g.
+                        is_oov_bad = oov_b >= oov_g + 4 and (h_b / max(1, t_b)) < 0.80
+                        is_low_sure = sr_b < 55.0 and sr_g >= sr_b + 25.0 and sr_g >= 78.0
+                        span_g = max(1.0, x1_g - x0_g)
+                        span_b = max(1.0, x1_b - x0_b)
+                        is_trunc = h_g >= h_b + 8 and span_b < 0.75 * span_g
+                        if not (is_oov_bad or is_low_sure or is_trunc):
+                            continue
+                        # Verify homophonic identity via spatially-aligned matching words.
+                        matched_w = []
+                        crisp_long_tot = 0
+                        crisp_long_hit = 0
+                        for wb, xmb, wsb in wx_b:
+                            m_ok = any(
+                                abs(xmb - xmg) <= 5.5 * space
+                                and (wb == wg or (len(wb) >= 3 and len(wg) >= 3 and _SM(None, wb, wg).ratio() >= 0.70))
+                                for wg, xmg, _ in wx_g
+                            )
+                            if m_ok:
+                                matched_w.append(wb)
+                            if len(wb) >= 4 and wsb >= 82.0 and wb in known:
+                                crisp_long_tot += 1
+                                if m_ok:
+                                    crisp_long_hit += 1
+                        if crisp_long_tot >= 2 and crisp_long_hit < 0.5 * crisp_long_tot:
+                            continue
+                        has_anchors = (
+                            (len(matched_w) >= 2 and any(len(w) >= 3 for w in matched_w))
+                            or len(matched_w) >= 3
+                        )
+                        if is_trunc and not (is_oov_bad or is_low_sure):
+                            if not (wx_b and len(matched_w) >= 0.70 * len(wx_b)):
+                                continue
+                        if has_anchors:
+                            score_rep = (h_g - oov_g, sr_g)
+                            if best_rep is None or score_rep > best_rep[0]:
+                                best_rep = (score_rep, r_g)
+                    if best_rep is not None:
+                        found[num_b][:] = [dict(s, band=(page, num_b)) for s in best_rep[1]]
         if mend and known:
             by_voice: dict[object, list[list[dict]]] = {}
             for _, num_g, _, _, _ in grouped:

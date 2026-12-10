@@ -14,7 +14,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from .drone import letter_marks, start_breves, without_breves
+from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties
 from .layers import read_layers
@@ -25,6 +25,8 @@ from . import music as _music
 from . import classify
 from . import grammar as _grammar
 from . import headnet
+from . import handdet as _handdet_mod
+from . import notenet as _notenet_mod
 from . import rests as _rests_mod
 from .rests import block_rests, eighth_rests, in_rest, quarter_rests, rest_dot
 try:
@@ -242,12 +244,16 @@ def other_time(head: dict, staves: list[dict], starts: list[dict], times: dict, 
     return False
 
 
-def _rest_length(rest: dict, empty_bar: bool, bar_beats: Fraction | None) -> Fraction:
-    """Computes the musical duration of a rest, using bar_beats only for hanging whole-bar rests in empty bars."""
+def _rest_length(rest: dict, empty_bar: bool, bar_beats: Fraction | None, solo_empty: bool = False) -> Fraction:
+    """Computes the musical duration of a rest, using bar_beats for solitary block rests in empty bars."""
     kind = rest.get('kind', 'quarter')
     length = Fraction(rest.get('length', 1))
-    if kind == 'block' and rest.get('hangs') and not rest.get('sits'):
-        return bar_beats if (bar_beats is not None and empty_bar) else Fraction(4)
+    if kind == 'block':
+        if empty_bar and bar_beats is not None and bar_beats >= 2 and not rest.get('dot') \
+                and (rest.get('hangs') or rest.get('whole_bar') or solo_empty):
+            return bar_beats
+        if rest.get('hangs') and not rest.get('sits'):
+            return bar_beats if (bar_beats is not None and empty_bar) else Fraction(4)
     return length
 
 
@@ -408,7 +414,7 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
             middle = float(rest.get('middle', 0.0))
             shifted = (kind in ('quarter', 'eighth', '16th') and abs(middle) >= 0.75) or (
                 kind == 'block' and abs(middle) >= 1.15)
-            length = _rest_length(rest, not bar_events, bar_beats)
+            length = _rest_length(rest, not bar_events, bar_beats, solo_empty=(not bar_events and len(free_rests) == 1))
 
             if not bar_events:
                 # Keep whole, half, quarter, eighth, and 16th rests in empty or anacrusis bars.
@@ -537,8 +543,80 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # A printed quarter rest is no note: its thick middle was read as a head and its thin strokes as a stem.
     rests = quarter_rests(layers, ends)
     heads = [head for head in heads if not in_rest(head, rests, space)]
+    # Local offline neural weights (loaded once; None when --headnet off).
+    neural_on = headnet.weights() is not None
+    sym_w = classify.load_weights() if neural_on else None
+    hand_w = classify.load_hand_weights() if neural_on else None
+    # Narrow-clef 1-flat / 1-sharp handwritten key-signature rescue (AccNet): when a handwritten flat/sharp
+    # sits tucked tightly against a skinny clef (within 0.9..3.2*sp of staff x0) so classical FIRST=(1.6, 6.5)
+    # missed it, verify consensus at the exact Bb / F# key-signature rows across >= half of the page's staves.
+    if key == 0 and key_before is None and neural_on and len(staves) >= 2 and all(k == 0 for k in keys):
+        acc_w_ks = classify.load_acc_weights()
+        if acc_w_ks is not None:
+            _ks_found = None
+            _ks_ends: dict[int, float] = {}
+            for cand_k, cls_i, opp_i, pl_map in (
+                (-1, 2, 1, {'G': 0.0, 'G8vb': 0.0, 'F': -2.0}),
+                (1, 1, 2, {'G': 4.0, 'G8vb': 4.0, 'F': 2.0}),
+            ):
+                _pts_k: list[tuple[int, float, float]] = []
+                _meta_k: list[tuple[int, float]] = []
+                for si_k, st_k in enumerate(staves):
+                    cf_k = clefs[si_k]
+                    if cf_k not in pl_map:
+                        continue
+                    sp_k = float(st_k.get('space') or space)
+                    cy_k = float(st_k['rows'][2]) - 0.5 * sp_k * pl_map[cf_k]
+                    t_k = begin['starts'][si_k].get('time')
+                    x_hi = float(st_k['x0']) + 3.2 * sp_k
+                    if t_k is not None:
+                        x_hi = min(x_hi, float(t_k['x0']) - 0.25 * sp_k)
+                    x_lo = float(st_k['x0']) + 0.95 * sp_k
+                    x_cur = x_lo
+                    while x_cur <= x_hi:
+                        _pts_k.append((si_k, x_cur, cy_k))
+                        _meta_k.append((si_k, x_cur))
+                        x_cur += 0.25 * sp_k
+                if not _pts_k:
+                    continue
+                _ap_k = classify.classify_accidentals(layers, _pts_k, acc_w_ks)
+                _best_by_st: dict[int, tuple[float, float, float]] = {}
+                for (si_k, x_cur), pr_k in zip(_meta_k, _ap_k):
+                    pv = float(pr_k[cls_i])
+                    ov = float(pr_k[opp_i])
+                    prev = _best_by_st.get(si_k)
+                    if prev is None or pv > prev[0]:
+                        _best_by_st[si_k] = (pv, ov, x_cur)
+                if not _best_by_st:
+                    continue
+                max_p = max(v[0] for v in _best_by_st.values())
+                max_opp = max(v[1] for v in _best_by_st.values())
+                n_good = sum(1 for v in _best_by_st.values() if v[0] >= 0.60)
+                if max_p >= 0.92 and max_opp < 0.35 and n_good >= max(2, (len(staves) + 1) // 2):
+                    _ks_found = cand_k
+                    _ks_ends = {si_k: v[2] for si_k, v in _best_by_st.items() if v[0] >= 0.60}
+                    break
+            if _ks_found is not None:
+                key = _ks_found
+                keys = [_ks_found] * len(staves)
+                for si_k, bx_k in _ks_ends.items():
+                    sp_k = float(staves[si_k].get('space') or space)
+                    ends[si_k] = max(ends[si_k], bx_k + 0.35 * sp_k)
+                heads = [head for head in heads if head['cx'] > ends[head['staff']] + 0.3 * space]
     # A printed whole or half rest is no note either: it is a block that hangs from a line or sits on it.
     blocks = block_rests(layers, ends)
+    if blocks and neural_on and sym_w is not None:
+        _b_pts = [(b['staff'], float(b['x']), 0.5 * (float(b['top']) + float(b['bottom']))) for b in blocks]
+        _b_sym = classify.classify_points(layers, _b_pts, sym_w)
+        _b_hand = classify.classify_points(layers, _b_pts, hand_w) if hand_w is not None else _b_sym
+        blocks = [
+            b for b, ps, ph in zip(blocks, _b_sym, _b_hand)
+            if not (
+                max(float(ps[4] + ps[5]), float(ph[4] + ph[5])) < 0.18
+                and int(np.argmax(ps)) in (0, 1, 2, 3, 18)
+                and int(np.argmax(ph)) in (0, 1, 2, 3, 18)
+            )
+        ]
     if REST_HEADS:
         heads = [head for head in heads if not in_rest(head, blocks, space)]
     # The pieces of a thick bar line between the staff lines are no heads, and the thin line beside it is no stem.
@@ -615,10 +693,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads = without_end_marks(layers, heads)
     for head in heads:
         head['staff_ref'] = staves[head['staff']]
-    # Local offline neural weights (loaded once; None when --headnet off).
-    neural_on = headnet.weights() is not None
-    sym_w = classify.load_weights() if neural_on else None
-    hand_w = classify.load_hand_weights() if neural_on else None
     heads_at_f1 = list(heads)
     # Bare orphan-stem SymNet recovery: recover missed heads (broken-rim half notes, touching 2nd/3rd chords)
     # attached to unowned slim vertical stem strokes before tail/dot/accidental/tie reading.
@@ -1197,17 +1271,38 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # A mark that hangs on a line of the system is a head only by its own shape: no stem goes on through the next staff.
     heads = without_line_marks(layers, heads, bars)
     # The letters of the dynamics: the paper between the two letters of an ff is no head, and the bowl of a p is no
-    # whole note.
+    # whole note. Track semantic non-notehead rejections so HandDetNet never resurrects dynamics/dot-columns/graces/cues.
+    _hd_blocked_pts: list[tuple[int, float, float]] = []
+    _hd_grace_pts: list[tuple[int, float, float]] = []
+    _hd_cue_pts: list[tuple[int, float, float]] = []
+    _hd_blocked_cols: list[tuple[int, float]] = []
+    _pre_sem = list(heads)
     heads = without_f_marks(layers, heads)
     heads = without_p_bowls(layers, heads)
     # A letter of a row of words beside the staff (a heading, a short row right over the staff) is no whole note.
     heads = without_row_letters(layers, heads)
     heads = without_stem_meets(layers, heads)
     # A column of printed dots is no head: its top dot was read with the others as its stem.
+    _pre_dotc = list(heads)
     heads = without_dot_columns(layers, heads)
+    _kept_dotc = {id(h) for h in heads}
+    for _dh in _pre_dotc:
+        if id(_dh) not in _kept_dotc:
+            _hd_blocked_cols.append((_dh['staff'], float(_dh['cx'])))
+    _kept_pre_grace_ids = {id(h) for h in heads}
+    for _dh in _pre_sem:
+        if id(_dh) not in _kept_pre_grace_ids:
+            _hd_blocked_pts.append((_dh['staff'], float(_dh['cx']), float(_dh['cy'])))
     # A grace note is no note of the bar: the marks that were read from it go, and it is written before the next note
     # of its staff (scorereader.symbols.GRACE).
+    _pre_grace = list(heads)
     heads, graces = grace_notes(layers, heads)
+    _kept_grace_ids = {id(h) for h in heads}
+    for _dh in _pre_grace:
+        if id(_dh) not in _kept_grace_ids:
+            _hd_grace_pts.append((_dh['staff'], float(_dh['cx']), float(_dh['cy'])))
+    for _gr in graces:
+        _hd_grace_pts.append((_gr['staff'], float(_gr['cx']), float(_gr['cy'])))
     # A fermata is no note: the thick middle of its arc was read as a flat head, with an arm of the arc as its stem.
     holds = fermatas(layers)
     heads = [head for head in heads if not on_fermata(head, holds, space)]
@@ -1230,6 +1325,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 sign['head']['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
                 found.append(sign)
         gone = {id(head) for sign in found for head in sign['drop']} - {id(sign['head']) for sign in found}
+        for _dh in heads:
+            if id(_dh) in gone:
+                _hd_blocked_pts.append((_dh['staff'], float(_dh['cx']), float(_dh['cy'])))
         heads = [head for head in heads if id(head) not in gone]
         for sign in at_bars:
             if any(sign['head'] is head for head in heads):
@@ -1350,6 +1448,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             m_pl = float(alt['mass'])
                             if abs(float(head['place']) - m_pl) >= 0.35 and round(float(alt['box'])) == round(m_pl):
                                 st_f = staves[head['staff']]
+                                head.setdefault('raw_cy', float(head['cy']))
                                 head['place'] = m_pl
                                 head['cy'] = float(st_f['rows'][2] - 0.5 * st_f['space'] * m_pl)
                 elif not has_tails and ((hole > 0.0 or head.get('slit')) and p_hollow >= 0.90 and p_filled <= 0.08
@@ -1375,6 +1474,30 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     kept_heads.append(head)
         if open_drop_ids:
             kept_heads = [head for head in kept_heads if id(head) not in open_drop_ids]
+        # Veto lyric-letter false heads (e.g. 'd'/'b'/'o' in a lyric band right below/above a staff)
+        # when a far-outside head sits strictly inside a non-'few' word band and SymNet-Hand classifies
+        # it as unmistakable noise (p_noise >= 0.92, p_head <= 0.05).
+        if hand_w is not None and kept_heads and layers.get('words'):
+            _wb_nonfew = [b for b in layers['words'] if not b.get('few')]
+            _wb_cands = [
+                h for h in kept_heads
+                if abs(float(h.get('place', 0.0))) >= 5.5
+                and any(b['top'] <= float(h['cy']) <= b['bottom'] and b['x0'] <= float(h['cx']) <= b['x1']
+                        for b in _wb_nonfew)
+            ]
+            if _wb_cands:
+                _wb_probs = classify.classify_points(
+                    layers, [(h['staff'], float(h['cx']), float(h['cy'])) for h in _wb_cands], hand_w
+                )
+                _wb_drop = {
+                    id(h) for h, pr in zip(_wb_cands, _wb_probs)
+                    if float(pr[18]) >= 0.80 and float(pr[0] + pr[1] + pr[2] + pr[3]) <= 0.18
+                }
+                if _wb_drop:
+                    for h in _wb_cands:
+                        if id(h) in _wb_drop:
+                            _hd_blocked_pts.append((h['staff'], float(h['cx']), float(h['cy'])))
+                    kept_heads = [h for h in kept_heads if id(h) not in _wb_drop]
         # Reject hollow inter-head background cells (giant hole >= 0.52, low SymNet hollow < 0.85)
         # tightly sandwiched between two high-confidence (>= 0.95) same-pitch hollow neighbors.
         if len(kept_heads) >= 3:
@@ -2537,6 +2660,82 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for h in heads:
                 if id(h) in saved_dots:
                     h['dot'], h['dot_sure'], h['dot_near'] = saved_dots[id(h)]
+        # Post-SymNet Fix G25: A stemless whole note sandwiched directly between two hollow chord notes
+        # two 3rds (4 steps) apart whose top and bottom hairlines fused with a staff line and a ledger line.
+        if heads and layers.get('ink') is not None and layers.get('bare') is not None:
+            _ink_sw = layers['ink'] > 0
+            _bare_sw = layers['bare'] > 0
+            _hs_sw, _ws_sw = _ink_sw.shape
+            _sw_added: list[dict] = []
+            _hol_by_st: dict[int, list[dict]] = {}
+            for _hw in heads:
+                if _hw.get('hollow') and not _hw.get('stems'):
+                    _hol_by_st.setdefault(_hw['staff'], []).append(_hw)
+            for _si_sw, _hlist_sw in _hol_by_st.items():
+                _st_sw = staves[_si_sw]
+                _sp_sw = float(_st_sw.get('space') or space)
+                for _i_sw, _h1_sw in enumerate(_hlist_sw):
+                    for _h2_sw in _hlist_sw[_i_sw + 1:]:
+                        if abs(float(_h1_sw['cx']) - float(_h2_sw['cx'])) > 0.35 * _sp_sw:
+                            continue
+                        _hi_sw, _lo_sw = (_h1_sw, _h2_sw) if float(_h1_sw['place']) > float(_h2_sw['place']) else (_h2_sw, _h1_sw)
+                        _dpl_sw = round(float(_hi_sw['place'])) - round(float(_lo_sw['place']))
+                        if _dpl_sw != 4:
+                            continue
+                        _pl_mid = 0.5 * (round(float(_hi_sw['place'])) + round(float(_lo_sw['place'])))
+                        _cx_mid = 0.5 * (float(_hi_sw['cx']) + float(_lo_sw['cx']))
+                        _cy_mid = float(_st_sw['rows'][2]) - 0.5 * _sp_sw * _pl_mid
+                        if any(
+                            o['staff'] == _si_sw and abs(float(o['cx']) - _cx_mid) <= 0.65 * _sp_sw
+                            and abs(float(o['cy']) - _cy_mid) <= 0.45 * _sp_sw
+                            for o in heads + _sw_added
+                        ):
+                            continue
+                        _cy0_c = max(0, int(round(_cy_mid - 0.16 * _sp_sw)))
+                        _cy1_c = min(_hs_sw, int(round(_cy_mid + 0.16 * _sp_sw)) + 1)
+                        _cx0_c = max(0, int(round(_cx_mid - 0.15 * _sp_sw)))
+                        _cx1_c = min(_ws_sw, int(round(_cx_mid + 0.15 * _sp_sw)) + 1)
+                        _ay0 = max(0, int(round(_cy_mid - 0.24 * _sp_sw)))
+                        _ay1 = min(_hs_sw, int(round(_cy_mid + 0.24 * _sp_sw)) + 1)
+                        _lx0 = max(0, int(round(_cx_mid - 0.72 * _sp_sw)))
+                        _lx1 = max(0, int(round(_cx_mid - 0.22 * _sp_sw)))
+                        _rx0 = min(_ws_sw, int(round(_cx_mid + 0.22 * _sp_sw)))
+                        _rx1 = min(_ws_sw, int(round(_cx_mid + 0.72 * _sp_sw)))
+                        if _cy1_c <= _cy0_c or _cx1_c <= _cx0_c or _ay1 <= _ay0 or _lx1 <= _lx0 or _rx1 <= _rx0:
+                            continue
+                        if (
+                            float(_ink_sw[_cy0_c:_cy1_c, _cx0_c:_cx1_c].mean()) <= 0.08
+                            and float(_bare_sw[_ay0:_ay1, _lx0:_lx1].mean()) >= 0.45
+                            and float(_bare_sw[_ay0:_ay1, _rx0:_rx1].mean()) >= 0.45
+                        ):
+                            _hw_b = int(round(0.75 * _sp_sw))
+                            _hh_b = int(round(0.48 * _sp_sw))
+                            _sw_added.append({
+                                'x0': max(0, int(round(_cx_mid)) - _hw_b),
+                                'x1': min(_ws_sw - 1, int(round(_cx_mid)) + _hw_b),
+                                'y0': max(0, int(round(_cy_mid)) - _hh_b),
+                                'y1': min(_hs_sw - 1, int(round(_cy_mid)) + _hh_b),
+                                'cx': float(_cx_mid),
+                                'cy': float(_cy_mid),
+                                'staff': _si_sw,
+                                'staff_ref': _st_sw,
+                                'place': float(_pl_mid),
+                                'hollow': True,
+                                'hole': 0.20,
+                                'stems': [],
+                                'tails': {},
+                                'mark': None,
+                                'from_hole': True,
+                                'from_sandwiched_whole': True,
+                                'core': None,
+                                'alt': None,
+                                'ledgers': [],
+                                'arcs': True,
+                            })
+                            if _hi_sw.get('dot') and _lo_sw.get('dot'):
+                                _sw_added[-1]['dot'] = True
+            if _sw_added:
+                heads.extend(_sw_added)
         # Post-SymNet clipped lower hollow rim recentering: a thin (<= 0.62*sp, hole==0) hollow fragment
         # directly beneath a tall touching hollow head belongs 1 staff space below the upper head;
         # otherwise, if continuous hollow side-wall ink extends below y1 (or above y0) on bare_l (Fix G22),
@@ -2908,7 +3107,2153 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         break
             if not is_cue:
                 keep_non_cue.append(head)
+            else:
+                _hd_cue_pts.append((head['staff'], float(head['cx']), float(head['cy'])))
         heads = keep_non_cue
+
+    # Estimate page engraving crispness from classical SymNet quantiles so HandDetNet v2 & NoteNet v3.2
+    # keep full handwritten recall while never adding weak proposals onto crisp engraved pages.
+    _sym_scores = sorted(float(max(h['symnet'][:3])) for h in heads if h.get('symnet') is not None)
+    _n_sym = len(_sym_scores)
+    page_med_sym = _sym_scores[_n_sym // 2] if _n_sym >= 10 else 0.0
+    page_p25_sym = _sym_scores[int(_n_sym * 0.25)] if _n_sym >= 10 else 0.0
+    page_p10_sym = _sym_scores[int(_n_sym * 0.10)] if _n_sym >= 10 else 0.0
+    _n_st_crisp = sum(1 for h in heads if h.get('stems'))
+    _n_lo_crisp = sum(1 for h in heads if any(s.get('lost') for s in h.get('stems', ())))
+    _lost_r_crisp = _n_lo_crisp / max(1, _n_st_crisp)
+    crisp_engraved_page = (
+        page_p10_sym >= 0.9950 and page_p25_sym >= 0.9975 and page_med_sym >= 0.9980
+        and _lost_r_crisp < 0.039
+    )
+    layers['crisp_page'] = bool(crisp_engraved_page)
+
+    # Milestone H6: Pure-NumPy dense staff-strip ResNet-FPN detector (HandDetNet).
+    # Runs AFTER classical/SymNet filters and RIGHT BEFORE NoteNet v2 so:
+    #   (1) real handwritten heads mistakenly dropped by classical without_* / clean-only SymNet are rescued;
+    #   (2) every HandDetNet proposal is verified in a two-stage neural ensemble by NoteNet v2!
+    hd_w = _handdet_mod.load_weights() if neural_on else None
+    hd_rest_dets: list[dict] = []
+    hd_acc_dets: list[dict] = []
+    _sys_bar_sk: dict[int, list[float]] = {}
+    if hd_w is not None and staves:
+        hd_dets = _handdet_mod.detect_page(
+            layers, weights=hd_w, thresholds=(0.44, 0.44, 0.48, 0.12, 0.25, 0.20, 0.38, 0.38, 0.25)
+        )
+        hd_rest_dets = [d for d in hd_dets if int(d['ch']) in (3, 4, 5)]
+        hd_acc_dets = [d for d in hd_dets if int(d['ch']) in (6, 7, 8)]
+        hd_head_dets = [d for d in hd_dets if int(d['ch']) < 3]
+        if not crisp_engraved_page and hd_head_dets and heads:
+            for _h_tag in heads:
+                _st_t = int(_h_tag['staff'])
+                _sp_t = float(staves[_st_t].get('space') or space)
+                _hx_t, _hy_t = float(_h_tag['cx']), float(_h_tag['cy'])
+                _max_hp = 0.0
+                for _dh_t in hd_head_dets:
+                    if int(_dh_t['staff']) == _st_t \
+                            and abs(float(_dh_t['cx']) - _hx_t) <= 0.65 * _sp_t \
+                            and abs(float(_dh_t['cy']) - _hy_t) <= 0.65 * _sp_t:
+                        _p_t = float(_dh_t['prob'])
+                        if _p_t > _max_hp:
+                            _max_hp = _p_t
+                _h_tag['hd_max_head_prob'] = _max_hp
+            for _dw in hd_head_dets:
+                if int(_dw['ch']) != 2 or float(_dw['prob']) < 0.70:
+                    continue
+                _st_w = int(_dw['staff'])
+                _sp_w = float(staves[_st_w].get('space') or space)
+                _wx, _wy, _wp = float(_dw['cx']), float(_dw['cy']), float(_dw['prob'])
+                for _hw in heads:
+                    if _hw['staff'] == _st_w and _hw.get('hollow') \
+                            and abs(float(_hw['cx']) - _wx) <= 0.60 * _sp_w \
+                            and abs(float(_hw['cy']) - _wy) <= 1.05 * _sp_w:
+                        if _wp > float(_hw.get('hd_whole_prob', 0.0)):
+                            _hw['hd_whole_prob'] = _wp
+            # Split classical filled chord blobs that merged two touching 3rd-interval notes at their midpoint
+            # when HandDetNet resolves BOTH separate filled noteheads symmetrically above & below the blob.
+            _bh_sp, _bw_sp = layers['bare'].shape
+            _single_staff_hd = (len({int(st['system']) for st in staves}) == len(staves))
+            _ch0_by_st: dict[int, list[dict]] = {}
+            for _d0 in hd_head_dets:
+                if int(_d0['ch']) == 0 and float(_d0['prob']) >= 0.70:
+                    _ch0_by_st.setdefault(int(_d0['staff']), []).append(_d0)
+            _split_replace: dict[int, list[dict]] = {}
+            for _hm in heads:
+                if _hm.get('hollow') or _hm.get('from_handdet') or not _hm.get('stems'):
+                    continue
+                _st_m = int(_hm['staff'])
+                _cands_m = _ch0_by_st.get(_st_m)
+                if not _cands_m or len(_cands_m) < 2:
+                    continue
+                _sp_m = float(staves[_st_m].get('space') or space)
+                _bh_m = float(_hm['y1'] - _hm['y0'] + 1)
+                _need_tight_pair = not (_bh_m >= 1.45 * _sp_m or (not _single_staff_hd and len(_hm['stems']) == 1 and float(_hm['place']) >= 4.5))
+                if _need_tight_pair and len(_hm['stems']) != 1:
+                    continue
+                _hcx, _hcy = float(_hm['cx']), float(_hm['cy'])
+                _near_m = [
+                    d for d in _cands_m
+                    if abs(float(d['cx']) - _hcx) <= 0.65 * _sp_m
+                    and abs(float(d['cy']) - _hcy) <= 0.80 * _sp_m
+                ]
+                if len(_near_m) < 2:
+                    continue
+                _best_pair = None
+                for _ia in range(len(_near_m)):
+                    for _ib in range(_ia + 1, len(_near_m)):
+                        _da, _db = _near_m[_ia], _near_m[_ib]
+                        _d_hi, _d_lo = (_da, _db) if float(_da['cy']) < float(_db['cy']) else (_db, _da)
+                        _dy_p = float(_d_lo['cy']) - float(_d_hi['cy'])
+                        if not (0.70 * _sp_m <= _dy_p <= 1.35 * _sp_m):
+                            continue
+                        if abs(float(_d_hi['cx']) - float(_d_lo['cx'])) > (0.15 if _need_tight_pair else 0.30) * _sp_m:
+                            continue
+                        if _need_tight_pair and (_dy_p < 0.90 * _sp_m or min(float(_d_hi['prob']), float(_d_lo['prob'])) < 0.75):
+                            continue
+                        if not (float(_d_hi['cy']) + 0.15 * _sp_m <= _hcy <= float(_d_lo['cy']) - 0.15 * _sp_m):
+                            continue
+                        if abs(_hcx - 0.5 * (float(_d_hi['cx']) + float(_d_lo['cx']))) > 0.55 * _sp_m:
+                            continue
+                        if any(
+                            o is not _hm and o['staff'] == _st_m
+                            and (
+                                (abs(float(o['cx']) - float(_d_hi['cx'])) <= 0.65 * _sp_m
+                                 and abs(float(o['cy']) - float(_d_hi['cy'])) <= 0.45 * _sp_m)
+                                or (abs(float(o['cx']) - float(_d_lo['cx'])) <= 0.65 * _sp_m
+                                    and abs(float(o['cy']) - float(_d_lo['cy'])) <= 0.45 * _sp_m)
+                            )
+                            for o in heads
+                        ):
+                            continue
+                        _sc_p = float(_d_hi['prob']) + float(_d_lo['prob'])
+                        if _best_pair is None or _sc_p > _best_pair[0]:
+                            _best_pair = (_sc_p, _d_hi, _d_lo)
+                if _best_pair is not None:
+                    _, _d_hi, _d_lo = _best_pair
+                    _hw_m = max(4, int(round(0.55 * _sp_m)))
+                    _hh_m = max(4, int(round(0.45 * _sp_m)))
+                    _pair_hs = []
+                    _hm_stems = _hm['stems']
+                    _has_both_dirs = ({s['direction'] for s in _hm_stems} >= {'up', 'down'})
+                    for _dk_i, _dk in enumerate((_d_hi, _d_lo)):
+                        _nx, _ny = float(_dk['cx']), float(_dk['cy'])
+                        if _has_both_dirs:
+                            _want_d = 'up' if _dk_i == 0 else 'down'
+                            _use_stms = [s for s in _hm_stems if s['direction'] == _want_d] or _hm_stems
+                        else:
+                            _use_stms = _hm_stems
+                        _nh = {
+                            'x0': max(0, int(round(_nx)) - _hw_m),
+                            'x1': min(_bw_sp - 1, int(round(_nx)) + _hw_m),
+                            'y0': max(0, int(round(_ny)) - _hh_m),
+                            'y1': min(_bh_sp - 1, int(round(_ny)) + _hh_m),
+                            'cx': _nx, 'cy': _ny, 'staff': _st_m, 'staff_ref': staves[_st_m],
+                            'place': float(pitch_place(staves[_st_m], _ny)),
+                            'hollow': False, 'hole': 0.0,
+                            'stems': [dict(s, length=float(abs(_ny - float(s['end'])))) for s in _use_stms],
+                            'tails': {k: v for k, v in (_hm.get('tails') or {}).items()
+                                      if not _has_both_dirs or k == ('up' if _dk_i == 0 else 'down')},
+                            'dot': bool(_hm.get('dot', False)),
+                            'dot_sure': bool(_hm.get('dot_sure', False)),
+                            'dot_near': bool(_hm.get('dot_near', False)),
+                            'mark': None, 'core': None, 'alt': None,
+                            'sign': None,
+                            'from_handdet': True, 'handdet_prob': float(_dk['prob']), 'handdet_ch': 0,
+                        }
+                        if _hm.get('triplet'):
+                            _nh['triplet'] = _hm['triplet']
+                        _pair_hs.append(_nh)
+                    if _hm.get('sign') is not None:
+                        _cl_i = 0 if abs(float(_d_hi['cy']) - _hcy) <= abs(float(_d_lo['cy']) - _hcy) else 1
+                        _pair_hs[_cl_i]['sign'] = _hm['sign']
+                    _split_replace[id(_hm)] = _pair_hs
+            if _split_replace:
+                _new_hs: list[dict] = []
+                for _hm in heads:
+                    if id(_hm) in _split_replace:
+                        _new_hs.extend(_split_replace[id(_hm)])
+                    else:
+                        _new_hs.append(_hm)
+                heads = _new_hs
+        if hd_head_dets:
+            bare_hd = layers['bare'] > 0
+            ink_hd = layers['ink'] > 0
+            holes_hd = layers['holes'] > 0
+            bh_hd, bw_hd = bare_hd.shape
+            all_rest_hd = rests + (blocks if REST_HEADS else [])
+            hd_owned: dict[int, list[tuple[float, float, float, float, float]]] = {}
+            for _h in heads:
+                for _s in _h['stems']:
+                    hd_owned.setdefault(_h['staff'], []).append(
+                        (float(_s['x']), min(float(_h['cy']), float(_s['end'])),
+                         max(float(_h['cy']), float(_s['end'])), float(_h['cx']), float(_h['cy']))
+                    )
+            # Detect missed system-aligned full-staff barline strokes (spanning rows[0]..rows[4] at the
+            # exact same x across >= 2 sibling staves) so HandDetNet proposals never grab a barline as a stem.
+            _full_st_sk: dict[int, list[float]] = {}
+            for _si_b, _st_b in enumerate(staves):
+                _sp_b = float(_st_b.get('space') or space)
+                _r0_b, _r4_b = float(_st_b['rows'][0]), float(_st_b['rows'][4])
+                _xs_b = [
+                    float(_sk['x']) for _sk in layers['strokes']
+                    if int(_sk['y0']) <= _r0_b + 0.25 * _sp_b and int(_sk['y1']) >= _r4_b - 0.25 * _sp_b
+                    and float(_st_b['x0']) + 1.5 * _sp_b < float(_sk['x']) < float(_st_b['x1']) - 0.5 * _sp_b
+                ]
+                if _xs_b:
+                    _full_st_sk[_si_b] = _xs_b
+            _sys_bar_sk: dict[int, list[float]] = {}
+            for _si_b, _xs_b in _full_st_sk.items():
+                _sys_id_b = staves[_si_b]['system']
+                _sp_b = float(staves[_si_b].get('space') or space)
+                _peers_b = [j for j in _full_st_sk if j != _si_b and staves[j]['system'] == _sys_id_b]
+                if _peers_b:
+                    _aligned_b = [
+                        xb for xb in _xs_b
+                        if any(abs(xb - pxb) <= 0.50 * _sp_b for pj in _peers_b for pxb in _full_st_sk[pj])
+                    ]
+                    if _aligned_b:
+                        _sys_bar_sk[_si_b] = _aligned_b
+
+            def _hd_find_bare_stem(cx_f: float, cy_f: float, x0_f: int, y0_f: int, x1_f: int, y1_f: int,
+                                   st_idx: int, sp_f: float) -> dict | None:
+                sx_lo = max(1, int(round(cx_f - 0.80 * sp_f)))
+                sx_hi = min(bw_hd - 2, int(round(cx_f + 0.80 * sp_f)))
+                if sx_hi <= sx_lo:
+                    return None
+                bar_xs_f = bars.get(st_idx, ())
+                owned_f = hd_owned.get(st_idx, ())
+                max_gap = max(3, int(round(0.85 * sp_f)))
+                max_reach = int(round(3.6 * sp_f))
+                break_tol = max(2, int(round(0.18 * sp_f)))
+                max_slim_w = max(3, int(round(0.45 * sp_f)))
+                w_near = [wb for wb in (words or ()) if wb['x0'] <= sx_hi and wb['x1'] >= sx_lo]
+                best = None
+                for direction, sgn in (('up', -1), ('down', 1)):
+                    y_start = int(y0_f) if direction == 'up' else int(y1_f)
+                    for x in range(sx_lo, sx_hi + 1, 2):
+                        if any(abs(x - bx) <= 0.30 * sp_f for bx in bar_xs_f):
+                            continue
+                        w_sp = [(wb['top'], wb['bottom']) for wb in w_near if wb['x0'] <= x <= wb['x1']]
+                        y_hit = None
+                        for d_step in range(0, max_gap + 1):
+                            yy = y_start + sgn * d_step
+                            if not (0 <= yy < bh_hd):
+                                break
+                            if bare_hd[yy, x]:
+                                y_hit = yy
+                                break
+                        if y_hit is None or (w_sp and any(wt <= y_hit <= wb_ for wt, wb_ in w_sp)):
+                            continue
+                        yy = y_hit
+                        gap = 0
+                        slim_n = 0
+                        tot_n = 0
+                        end_y = y_hit
+                        while 0 <= yy < bh_hd and abs(yy - y_start) <= max_reach:
+                            if w_sp and any(wt <= yy <= wb_ for wt, wb_ in w_sp):
+                                break
+                            if bare_hd[yy, x] or bare_hd[yy, x - 1] or bare_hd[yy, x + 1]:
+                                gap = 0
+                                tot_n += 1
+                                end_y = yy
+                                lx = x
+                                while lx > 0 and x - lx <= max_slim_w and bare_hd[yy, lx - 1]:
+                                    lx -= 1
+                                rx_r = x
+                                while rx_r + 1 < bw_hd and rx_r - lx <= max_slim_w and bare_hd[yy, rx_r + 1]:
+                                    rx_r += 1
+                                if rx_r - lx + 1 <= max_slim_w:
+                                    slim_n += 1
+                            else:
+                                gap += 1
+                                if gap > break_tol:
+                                    break
+                            yy += sgn
+                        seg_len = abs(end_y - y_hit) + 1
+                        if seg_len < 0.65 * sp_f or slim_n < 0.50 * sp_f or slim_n < 0.50 * max(1, tot_n):
+                            continue
+                        seg_top, seg_bot = min(y_hit, end_y), max(y_hit, end_y)
+                        stolen = False
+                        for ox, oy0, oy1, hcx, hcy in owned_f:
+                            if abs(x - ox) <= 0.30 * sp_f and seg_top <= oy1 + 0.3 * sp_f and seg_bot >= oy0 - 0.3 * sp_f:
+                                if not (abs(cx_f - hcx) <= 0.60 * sp_f and abs(cy_f - hcy) >= 0.70 * sp_f):
+                                    stolen = True
+                                    break
+                        if stolen:
+                            continue
+                        side_dx = (x - cx_f) / sp_f
+                        side_bonus = 0.25 * sp_f if (direction == 'up' and side_dx >= -0.15) or (direction == 'down' and side_dx <= 0.15) else 0.0
+                        rank = seg_len - 0.75 * abs(y_hit - y_start) + side_bonus
+                        if best is None or rank > best[0]:
+                            best = (rank, direction, x, end_y)
+                if best is None:
+                    return None
+                _, direction, sx_b, ey_b = best
+                return {'direction': direction, 'x': int(sx_b), 'end': int(ey_b),
+                        'length': float(abs(cy_f - ey_b)), 'handdet_stem': True}
+
+            hd_added: list[dict] = []
+            hd_staves: set[int] = set()
+            # Precompute repeat-dot x-spans near double barlines so HandDetNet never turns repeat dots into noteheads.
+            _hd_rep_spans: dict[int, list[tuple[float, float]]] = {}
+            if _repeats_mod is not None:
+                _ink_rp = layers['ink'].astype(bool)
+                _lines_rp = layers.get('lines')
+                _nol_rp = (_ink_rp & ~_lines_rp.astype(bool)).astype(np.uint8) if _lines_rp is not None else _ink_rp.astype(np.uint8)
+                for _si_r, _st_r in enumerate(staves):
+                    _sp_r = float(_st_r.get('space') or space)
+                    for _rc in _repeats_mod._double_bar_candidates(_ink_rp, _nol_rp, _st_r, _sp_r):
+                        if _repeats_mod._has_repeat_dots(_nol_rp, _st_r, _sp_r, _rc):
+                            _te = float(_rc['thin_edge'])
+                            _span_r = (_te - 1.45 * _sp_r, _te + 0.30 * _sp_r) if _rc['direction'] == 'backward' else (_te - 0.30 * _sp_r, _te + 1.45 * _sp_r)
+                            for _sj_r, _st_j in enumerate(staves):
+                                if _st_j['system'] == _st_r['system']:
+                                    _hd_rep_spans.setdefault(_sj_r, []).append(_span_r)
+                    # Also guard staff-end thin double barlines (gap up to 1.65*sp) against handwritten `:||` repeat dots.
+                    _st_bars_r = sorted(bars.get(_si_r, ()))
+                    if len(_st_bars_r) >= 2 and _st_bars_r[-1] >= float(_st_r['x1']) - 2.0 * _sp_r \
+                            and 0.25 * _sp_r <= _st_bars_r[-1] - _st_bars_r[-2] <= 1.65 * _sp_r:
+                        _b_in = float(_st_bars_r[-2])
+                        _hd_rep_spans.setdefault(_si_r, []).append((_b_in - 1.45 * _sp_r, _b_in - 0.25 * _sp_r))
+                    elif not crisp_engraved_page and len(_st_bars_r) >= 1 \
+                            and 0.45 * _sp_r <= float(_st_r['x1']) - _st_bars_r[-1] <= 1.85 * _sp_r:
+                        _b_in = float(_st_bars_r[-1])
+                        _hd_rep_spans.setdefault(_si_r, []).append((_b_in - 1.45 * _sp_r, _b_in - 0.25 * _sp_r))
+                if _hd_rep_spans:
+                    heads = [
+                        h for h in heads
+                        if not (
+                            (not h.get('stems') or all(s.get('lost') for s in h.get('stems', ())))
+                            and abs(float(pitch_place(staves[h['staff']], h['cy']))) <= 3.0
+                            and any(rx0 <= float(h['cx']) <= rx1 for rx0, rx1 in _hd_rep_spans.get(h['staff'], ()))
+                            and (
+                                (not h.get('hollow')
+                                 and (float(h['x1']) - float(h['x0'])) <= 0.90 * float(staves[h['staff']].get('space') or space))
+                                or (not crisp_engraved_page and h.get('hollow') and not h.get('stems')
+                                    and abs(float(pitch_place(staves[h['staff']], h['cy']))) <= 2.5
+                                    and (float(h['x1']) - float(h['x0'])) <= 1.10 * float(staves[h['staff']].get('space') or space)
+                                    and any(
+                                        o is not h and o['staff'] == h['staff']
+                                        and not o.get('stems')
+                                        and abs(float(o['cx']) - float(h['cx'])) <= 0.45 * float(staves[h['staff']].get('space') or space)
+                                        and 1.2 <= abs(float(pitch_place(staves[h['staff']], o['cy'])) - float(pitch_place(staves[h['staff']], h['cy']))) <= 3.0
+                                        and abs(float(pitch_place(staves[h['staff']], o['cy']))) <= 2.8
+                                        for o in heads
+                                    )
+                                    and any(
+                                        o is not h and o['staff'] == h['staff']
+                                        and float(h['cx']) - float(o['cx']) >= 2.5 * float(staves[h['staff']].get('space') or space)
+                                        and not any(float(o['cx']) < bx < float(h['cx']) for bx in bars.get(h['staff'], ()))
+                                        for o in heads
+                                    ))
+                            )
+                        )
+                    ]
+            for det in hd_head_dets:
+                st_i = int(det['staff'])
+                ch = int(det['ch'])
+                cx = float(det['cx'])
+                cy = float(det['cy'])
+                prob = float(det['prob'])
+                if crisp_engraved_page and prob < 0.62:
+                    continue
+                staff = staves[st_i]
+                sp = float(staff.get('space') or space)
+                if cx <= ends[st_i] + 0.25 * sp or cx >= staff['x1'] - (0.68 if staff.get('end_bar') else 0.50) * sp:
+                    continue
+                pl = float(pitch_place(staff, cy))
+                if abs(pl) > 11.5:
+                    continue
+                if prob < 0.55 and abs(pl - round(pl)) > 0.32:
+                    continue
+                if any(bs == st_i and abs(bx - cx) <= 0.70 * sp and abs(by - cy) <= 0.70 * sp
+                       for bs, bx, by in _hd_blocked_pts):
+                    continue
+                if (crisp_engraved_page or prob < 0.78) and any(
+                    bs == st_i and abs(bx - cx) <= 0.70 * sp and abs(by - cy) <= 0.70 * sp
+                    for bs, bx, by in _hd_grace_pts
+                ):
+                    continue
+                if (crisp_engraved_page or prob < 0.72) and any(
+                    bs == st_i and abs(bx - cx) <= 0.70 * sp and abs(by - cy) <= 0.70 * sp
+                    for bs, bx, by in _hd_cue_pts
+                ):
+                    continue
+                if ch == 0 and any(bs == st_i and abs(bx - cx) <= 0.60 * sp for bs, bx in _hd_blocked_cols):
+                    continue
+                if (ch == 0 or (not crisp_engraved_page and ch == 2 and abs(pl) <= 2.5)) \
+                        and any(rx0 <= cx <= rx1 for rx0, rx1 in _hd_rep_spans.get(st_i, ())):
+                    if ch == 0 or any(
+                        o['staff'] == st_i and cx - float(o['cx']) >= 2.5 * sp
+                        and not any(float(o['cx']) < bx < cx for bx in bars.get(st_i, ()))
+                        for o in heads
+                    ):
+                        continue
+                if abs(pl) > 4.5:
+                    d_own = abs(cy - float(staff['rows'][2]))
+                    if any(j != st_i and abs(cy - float(m['rows'][2])) < d_own for j, m in enumerate(staves)):
+                        continue
+                if any(abs(cx - bx) <= 0.28 * sp for bx in bars.get(st_i, ())):
+                    continue
+                if ch == 1 and prob < 0.52 and any(abs(cx - sbx) <= 0.65 * sp for sbx in _sys_bar_sk.get(st_i, ())):
+                    continue
+                if TIMES and (crisp_engraved_page or abs(pl) <= 4.3) and any(
+                        sign['x0'] - 0.2 * sp <= cx <= sign['x1'] + 0.2 * sp for sign in times.get(st_i, [])):
+                    continue
+                if any(sign['staff'] == st_i and sign['x0'] - 0.2 * sp <= cx <= sign['x1'] + 0.2 * sp
+                       and sign['top'] - 0.3 * sp <= cy <= sign['bottom'] + 0.3 * sp for sign in at_bars):
+                    continue
+                if any(rd['staff'] == st_i and rd['prob'] >= 0.50
+                       and abs(rd['cx'] - cx) <= 0.60 * sp and abs(rd['cy'] - cy) <= 1.10 * sp for rd in hd_rest_dets):
+                    continue
+                if prob < 0.62 and any(ad['staff'] == st_i and ad['prob'] >= 0.68
+                                       and abs(ad['cx'] - cx) <= 0.45 * sp and abs(ad['cy'] - cy) <= 0.55 * sp
+                                       for ad in hd_acc_dets):
+                    continue
+                if any(abs(float(h['cx']) - cx) <= 0.65 * sp and abs(float(h['cy']) - cy) <= 0.58 * sp
+                       for h in heads + hd_added if h['staff'] == st_i):
+                    continue
+                if ch == 2 and abs(pl) > 3.5 and any(
+                    wb['x0'] <= cx <= wb['x1'] and wb['top'] - 0.25 * sp <= cy <= wb['bottom'] + 0.25 * sp
+                    for wb in (words or ())
+                ):
+                    if prob < 0.72:
+                        continue
+                    # A stemless whole note far below the staff (pl <= -5.5) inside a lyric word band
+                    # with no ledger line between the staff bottom and the oval is a lyric letter 'o' (e.g. "on").
+                    if pl <= -5.5:
+                        ly_t = max(0, int(round(float(staff['rows'][4]) + 0.45 * sp)))
+                        ly_b = min(bh_hd, int(round(cy - 0.50 * sp)))
+                        lx_l = max(0, int(round(cx - 0.90 * sp)))
+                        lx_r = min(bw_hd, int(round(cx + 0.90 * sp)))
+                        has_ledg_above = (
+                            ly_b > ly_t and lx_r > lx_l
+                            and int(bare_hd[ly_t:ly_b, lx_l:lx_r].sum(axis=1).max(initial=0)) >= int(round(1.05 * sp))
+                        )
+                        if not has_ledg_above:
+                            continue
+                if ch < 2 and abs(pl) > 5.8 and prob < 0.56 and any(
+                    wb['x0'] <= cx <= wb['x1'] and wb['top'] <= cy <= wb['bottom']
+                    for wb in (words or ())
+                ):
+                    continue
+                hw = max(4, int(round((0.65 if ch == 2 else 0.55) * sp)))
+                hh = max(4, int(round(0.45 * sp)))
+                ix0, ix1 = max(0, int(round(cx)) - hw), min(bw_hd, int(round(cx)) + hw + 1)
+                iy0, iy1 = max(0, int(round(cy)) - hh), min(bh_hd, int(round(cy)) + hh + 1)
+                if ix1 - ix0 < 4 or iy1 - iy0 < 4:
+                    continue
+                if int(ink_hd[iy0:iy1, ix0:ix1].sum()) < max(4, int(round(0.08 * sp * sp))):
+                    continue
+                cy_use = cy
+                hole_share = 0.0
+                if ch in (1, 2):
+                    hpatch = holes_hd[iy0:iy1, ix0:ix1]
+                    h_area = int(hpatch.sum())
+                    if h_area >= max(4, int(round(0.05 * sp * sp))):
+                        cy_h = iy0 + float(np.nonzero(hpatch)[0].mean())
+                        if abs(cy_h - cy) <= 0.30 * sp:
+                            cy_use = cy_h
+                        hole_share = float(h_area) / max(1.0, (iy1 - iy0) * (ix1 - ix0))
+                    else:
+                        # A low-confidence stemless whole note well outside the staff must have a real enclosed hole
+                        # (rejects open-sided rehearsal digits like '5' or '3' sitting above the staff; above 0.72
+                        # NoteNet Stage-2 verifies ledger whole notes whose hand-drawn rings have a 1px scan break).
+                        if ch == 2 and abs(pl) >= 5.2 and prob < 0.72:
+                            continue
+                        hole_share = 0.16
+                pl_use = float(pitch_place(staff, cy_use))
+                if prob < 0.55 and abs(pl_use - round(pl_use)) > 0.32:
+                    continue
+                x0_b = max(0, int(round(cx)) - hw)
+                x1_b = min(bw_hd - 1, int(round(cx)) + hw)
+                y0_b = max(0, int(round(cy_use)) - hh)
+                y1_b = min(bh_hd - 1, int(round(cy_use)) + hh)
+                # Measure actual local ink width of this HandDetNet proposal (important for distinguishing
+                # small stencil/burned-out circles ~0.6*sp from wide hollow half/whole ovals ~1.2*sp).
+                _lx0 = max(0, int(round(cx - 0.80 * sp)))
+                _lx1 = min(bw_hd, int(round(cx + 0.80 * sp)) + 1)
+                _ly0 = max(0, int(round(cy_use - 0.50 * sp)))
+                _ly1 = min(bh_hd, int(round(cy_use + 0.50 * sp)) + 1)
+                _ink_w_sp = (x1_b - x0_b) / sp
+                if _lx1 > _lx0 + 2 and _ly1 > _ly0 + 2:
+                    _sub_b = bare_hd[_ly0:_ly1, _lx0:_lx1]
+                    _col_has = np.nonzero(_sub_b.any(axis=0))[0]
+                    if len(_col_has) >= 3:
+                        # Measure contiguous ink cluster containing cx (trimming distant neighboring stems/notes).
+                        _cx_rel = int(round(cx)) - _lx0
+                        _cuts = np.nonzero(np.diff(_col_has) > max(2, int(round(0.18 * sp))))[0]
+                        _runs = [(_col_has[a], _col_has[b]) for a, b in zip(np.r_[0, _cuts + 1], np.r_[_cuts, len(_col_has) - 1])]
+                        _best_r = min(_runs, key=lambda r: 0 if r[0] <= _cx_rel <= r[1] else min(abs(r[0] - _cx_rel), abs(r[1] - _cx_rel)))
+                        if _best_r[0] - 2 <= _cx_rel <= _best_r[1] + 2:
+                            _ink_w_sp = float(_best_r[1] - _best_r[0] + 1) / sp
+                cand_box = {'x0': x0_b, 'x1': x1_b, 'y0': y0_b, 'y1': y1_b, 'cx': cx, 'cy': cy_use, 'staff': st_i}
+                _no_hd_rest = not any(
+                    rd['staff'] == st_i and rd['prob'] >= 0.30
+                    and abs(rd['cx'] - cx) <= 0.80 * sp and abs(rd['cy'] - cy_use) <= 1.20 * sp
+                    for rd in hd_rest_dets
+                )
+                _rest_skip = (not crisp_engraved_page and prob >= 0.78 and _no_hd_rest)
+                _block_skip = (not crisp_engraved_page and prob >= 0.72 and _no_hd_rest and not in_rest(cand_box, rests, sp))
+                if (not _rest_skip and in_rest(cand_box, rests if _block_skip else all_rest_hd, sp)) or on_fermata(cand_box, holds, sp):
+                    continue
+                stems_hd: list[dict] = []
+                if ch in (0, 1):
+                    is_hol = (ch == 1)
+                    # Priority 1: Attach to an independent stroke terminating near cy_use (short stems >= 0.85*sp).
+                    bar_xs_s = list(bars.get(st_i, ())) + list(_sys_bar_sk.get(st_i, ()))
+                    best_sk = None
+                    max_dx_hd = (0.85 if crisp_engraved_page else 0.95) * sp
+                    for stroke in layers['strokes']:
+                        sx_k = float(stroke['x'])
+                        if abs(sx_k - cx) > max_dx_hd:
+                            continue
+                        if any(abs(sx_k - bx) <= 0.30 * sp for bx in bar_xs_s):
+                            continue
+                        sy0, sy1 = int(stroke['y0']), int(stroke['y1'])
+                        slen = sy1 - sy0 + 1
+                        if slen < 0.85 * sp or any(abs(yc - cy_use) > 0.75 * sp for yc in (_f_cross(stroke, sp) or ())):
+                            continue
+                        if any(j != st_i and m['system'] == staff['system'] and sy0 <= m['rows'][4] and sy1 >= m['rows'][0]
+                               for j, m in enumerate(staves)):
+                            continue
+                        for d_k in ('up', 'down'):
+                            if d_k == 'up':
+                                if sy0 > cy_use - 0.80 * sp or not (cy_use - 0.85 * sp <= sy1 <= cy_use + 0.90 * sp):
+                                    continue
+                                side_ok = -0.35 * sp <= (sx_k - cx) <= max_dx_hd
+                                ey_k = sy0
+                            else:
+                                if sy1 < cy_use + 0.80 * sp or not (cy_use - 0.90 * sp <= sy0 <= cy_use + 0.85 * sp):
+                                    continue
+                                side_ok = -max_dx_hd <= (sx_k - cx) <= 0.35 * sp
+                                ey_k = sy1
+                            if not side_ok:
+                                continue
+                            stolen_k = False
+                            for ox, oy0, oy1, hcx, hcy in hd_owned.get(st_i, ()):
+                                if abs(sx_k - ox) <= 0.30 * sp and sy0 <= oy1 + 0.3 * sp and sy1 >= oy0 - 0.3 * sp:
+                                    if not (abs(cx - hcx) <= 0.65 * sp and abs(cy_use - hcy) >= 0.65 * sp):
+                                        stolen_k = True
+                                        break
+                            if stolen_k:
+                                continue
+                            dist_k = abs(sx_k - (cx + (0.45 * sp if d_k == 'up' else -0.45 * sp)))
+                            score_k = min(slen, 3.5 * sp) - 1.5 * dist_k
+                            if best_sk is None or score_k > best_sk[0]:
+                                best_sk = (score_k, d_k, sx_k, ey_k)
+                    if best_sk is not None:
+                        _, d_k, sx_k, ey_k = best_sk
+                        stems_hd = [{'direction': d_k, 'x': int(round(sx_k)), 'end': int(round(ey_k)),
+                                     'length': float(abs(cy_use - ey_k)), 'handdet_stem': True}]
+                    # Priority 2: Trace a short or floating vertical stem directly on bare ink.
+                    if not stems_hd:
+                        b_stm = _hd_find_bare_stem(cx, cy_use, x0_b, y0_b, x1_b, y1_b, st_i, sp)
+                        if b_stm is not None:
+                            stems_hd = [b_stm]
+                    # Priority 3: Share an existing same-kind chord stem in the same column
+                    # (on non-crisp pages, verify actual vertical ink connects vertically separated heads so a
+                    # floating-stem upper voice never steals an opposite-voice bass/alto down-stem across white paper).
+                    if not stems_hd:
+                        _bare_p3 = layers['bare']
+                        _bh_p3, _bw_p3 = _bare_p3.shape
+                        for o in heads + hd_added:
+                            if o['staff'] != st_i or bool(o['hollow']) != is_hol or not o['stems']:
+                                continue
+                            if abs(float(o['cx']) - cx) > 0.90 * sp or abs(float(o['cy']) - cy_use) < 0.45 * sp:
+                                continue
+                            for os_s in o['stems']:
+                                sx_o = float(os_s['x'])
+                                ey_o = float(os_s['end'])
+                                d_o = os_s['direction']
+                                if abs(sx_o - cx) > 0.85 * sp:
+                                    continue
+                                if not crisp_engraved_page and abs(cy_use - float(o['cy'])) >= 0.90 * sp:
+                                    _iy0 = max(0, int(round(min(cy_use, float(o['cy'])) + 0.35 * sp)))
+                                    _iy1 = min(_bh_p3, int(round(max(cy_use, float(o['cy'])) - 0.35 * sp)))
+                                    _ix0 = max(0, int(round(sx_o)) - 2)
+                                    _ix1 = min(_bw_p3, int(round(sx_o)) + 3)
+                                    if _iy1 > _iy0 + 3 and _ix1 > _ix0:
+                                        _bridge_cov = float((_bare_p3[_iy0:_iy1, _ix0:_ix1] > 0).any(axis=1).mean())
+                                        if _bridge_cov < 0.45:
+                                            continue
+                                if d_o == 'up' and (ey_o <= cy_use - 0.70 * sp) and (cy_use <= float(o['cy']) + 2.2 * sp):
+                                    stems_hd = [{'direction': 'up', 'x': int(round(sx_o)), 'end': int(round(ey_o)),
+                                                 'length': float(abs(cy_use - ey_o)), 'handdet_stem': True}]
+                                    break
+                                if d_o == 'down' and (ey_o >= cy_use + 0.70 * sp) and (cy_use >= float(o['cy']) - 2.2 * sp):
+                                    stems_hd = [{'direction': 'down', 'x': int(round(sx_o)), 'end': int(round(ey_o)),
+                                                 'length': float(abs(cy_use - ey_o)), 'handdet_stem': True}]
+                                    break
+                            if stems_hd:
+                                break
+                    # Priority 4: High-confidence fallback virtual stem when ink stem was badly broken/erased.
+                    if not stems_hd:
+                        if (ch == 0 and prob >= 0.50) or (ch == 1 and prob >= 0.56):
+                            same_col = [o for o in heads + hd_added
+                                        if o['staff'] == st_i and abs(float(o['cx']) - cx) <= 0.65 * sp]
+                            if not same_col and not crisp_engraved_page:
+                                same_col = [o for o in heads + hd_added
+                                            if o['staff'] == st_i and abs(float(o['cx']) - cx) <= 1.25 * sp
+                                            and abs(float(o['cy']) - cy_use) >= 1.8 * sp]
+                            if same_col:
+                                d_v = 'up' if cy_use < min(float(o['cy']) for o in same_col) else 'down'
+                            else:
+                                d_v = 'up' if float(pitch_place(staff, cy_use)) < 0 else 'down'
+                            sx_v = int(round(x1_b if d_v == 'up' else x0_b))
+                            ey_v = int(round(cy_use - 2.2 * sp if d_v == 'up' else cy_use + 2.2 * sp))
+                            stems_hd = [{'direction': d_v, 'x': sx_v, 'end': ey_v,
+                                         'length': 2.2 * sp, 'lost': True, 'handdet_stem': True}]
+                        else:
+                            continue
+                else:
+                    # ch == 2 (whole note / breve): do not discard breves '|o|' flanked by side strokes
+                    # at +/- 0.5..0.65*sp; only drop low-confidence proposals bisected through their center.
+                    if (crisp_engraved_page or prob < 0.65) and any(
+                           abs(float(sk['x']) - cx) <= (0.65 if crisp_engraved_page else 0.25) * sp
+                           and sk['y0'] <= cy_use + 0.50 * sp and sk['y1'] >= cy_use - 0.50 * sp
+                           and (sk['y1'] - sk['y0'] + 1) >= 1.6 * sp
+                           for sk in layers['strokes']
+                           if not any(abs(float(sk['x']) - bx) <= 0.30 * sp for bx in bars.get(st_i, ()))):
+                        continue
+                cand_hd = {
+                    'x0': x0_b, 'y0': y0_b, 'x1': x1_b, 'y1': y1_b,
+                    'cx': cx, 'cy': cy_use, 'staff': st_i, 'staff_ref': staff,
+                    'place': float(pitch_place(staff, cy_use)),
+                    'hollow': (ch in (1, 2)), 'hole': hole_share,
+                    'stems': stems_hd, 'tails': {}, 'mark': None, 'core': None, 'alt': None,
+                    'from_handdet': True, 'handdet_prob': prob, 'handdet_ch': ch, 'local_ink_w': _ink_w_sp,
+                }
+                hd_added.append(cand_hd)
+                hd_staves.add(st_i)
+                for _s in stems_hd:
+                    hd_owned.setdefault(st_i, []).append(
+                        (float(_s['x']), min(cy_use, float(_s['end'])), max(cy_use, float(_s['end'])), cx, cy_use)
+                    )
+            # Stage-2 SymNet-Hand Non-Head Veto: reject unmistakable rests, accidentals, dots, clefs,
+            # dynamics, fermatas, and 100%-noise false positives BEFORE extending heads (prevents Petaluma
+            # rests from being swallowed into noteheads while preserving 100% of real handwritten heads).
+            if hd_added and (hand_w is not None or sym_w is not None):
+                hd_pts = [(int(h['staff']), float(h['cx']), float(h['cy'])) for h in hd_added]
+                hd_ph = classify.classify_points(layers, hd_pts, hand_w) if hand_w is not None else None
+                hd_ps = classify.classify_points(layers, hd_pts, sym_w) if sym_w is not None else None
+                hd_kept = []
+                for idx_h, cand_h in enumerate(hd_added):
+                    ph = hd_ph[idx_h] if hd_ph is not None else None
+                    ps = hd_ps[idx_h] if hd_ps is not None else None
+                    if ph is not None:
+                        p_head_h = float(ph[:4].sum())
+                        p_sym_h = float(ph[4:18].sum())
+                        p_ns_h = float(ph[18]) if len(ph) > 18 else 0.0
+                        if p_sym_h >= 0.65 and p_head_h <= 0.15:
+                            _ledg_sharp_fp = (
+                                not crisp_engraved_page
+                                and abs(float(cand_h['place'])) >= 5.5
+                                and float(cand_h.get('handdet_prob', 0.0)) >= 0.68
+                                and int(np.argmax(ph)) in (9, 11)
+                                and not any(
+                                    o['staff'] == cand_h['staff']
+                                    and abs(float(o['cx']) - float(cand_h['cx'])) <= 0.85 * space
+                                    and abs(float(o['cy']) - float(cand_h['cy'])) <= 1.35 * space
+                                    for o in heads
+                                )
+                                and not any(
+                                    ad['staff'] == cand_h['staff'] and int(ad['ch']) in (6, 8)
+                                    and float(ad['prob']) >= 0.45
+                                    and abs(float(ad['cx']) - float(cand_h['cx'])) <= 0.75 * space
+                                    and abs(float(ad['cy']) - float(cand_h['cy'])) <= 0.75 * space
+                                    for ad in hd_acc_dets
+                                )
+                            )
+                            if not _ledg_sharp_fp:
+                                continue
+                        if crisp_engraved_page and p_ns_h >= 0.985 and p_head_h <= 0.01:
+                            continue
+                    if ps is not None:
+                        p_head_s = float(ps[:4].sum())
+                        p_sym_s = float(ps[4:18].sum())
+                        p_head_h = float(ph[:4].sum()) if ph is not None else p_head_s
+                        if p_sym_s >= 0.92 and p_head_s <= 0.05 and p_head_h <= 0.20:
+                            continue
+                    hd_kept.append(cand_h)
+                hd_added = hd_kept
+                hd_staves = {int(h['staff']) for h in hd_added}
+            if hd_added:
+                # Non-destructively compute stems/tails/dots/accidentals for newly added HandDetNet heads
+                # while keeping every pre-existing head's tails/dots/accidentals 100% untouched.
+                cut_stems(layers, hd_added, words)
+                broken_stems(layers, hd_added)
+                saved_hd_dots = {id(h): (h.get('dot', False), h.get('dot_sure', False), h.get('dot_near', False)) for h in heads}
+                saved_hd_tails = {id(h): dict(h.get('tails') or {}) for h in heads if h['staff'] in hd_staves}
+                heads.extend(hd_added)
+                st_sub_hd = [h for h in heads if h['staff'] in hd_staves]
+                count_tails(layers, st_sub_hd)
+                loops_have_flags(layers, hd_added)
+                for h in st_sub_hd:
+                    if id(h) in saved_hd_tails:
+                        h['tails'] = saved_hd_tails[id(h)]
+                dots(layers, heads)
+                for h in heads:
+                    if id(h) in saved_hd_dots:
+                        h['dot'], h['dot_sure'], h['dot_near'] = saved_hd_dots[id(h)]
+                if 'strokes' in SIGNS:
+                    for st_i in hd_staves:
+                        for sign in note_signs(layers, st_i, hd_added, ends[st_i], staff_bars=bars.get(st_i)):
+                            if any(time['x0'] - 0.2 * space <= (sign['x0'] + sign['x1']) / 2 <= time['x1'] + 0.2 * space
+                                   for time in times.get(st_i, [])):
+                                continue
+                            sign['head']['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+
+    # Polyphonic photocopy-faded upper-2nd partner recovery: when a two-voice staff has a lone
+    # down-stem filled notehead with no up-stem partner in its column, probe 1 step (0.5*sp) above
+    # for a faded touching upper-voice notehead backed by a broken upward stem trace and dual SymNet
+    # agreement (SymNet-Hand >= 0.990 and SymNet-Clean >= 0.85).
+    if crisp_engraved_page and neural_on and sym_w is not None and hand_w is not None and heads:
+        _bare_p2 = layers['bare'] > 0
+        _stems_p2 = layers['stems'] > 0
+        _bh_p2, _bw_p2 = _bare_p2.shape
+        _by_st_p2: dict[int, list[dict]] = {}
+        for _h2 in heads:
+            _by_st_p2.setdefault(int(_h2['staff']), []).append(_h2)
+        _p2_cands: list[tuple[int, float, float, float, int, int, float]] = []
+        for _st_i, _sh2 in _by_st_p2.items():
+            _st2 = staves[_st_i]
+            _sp2 = float(_st2.get('space') or space)
+            _ups2 = [float(o['cx']) for o in _sh2 if any(s['direction'] == 'up' for s in o.get('stems') or ())]
+            _dns2 = [float(o['cx']) for o in _sh2 if any(s['direction'] == 'down' for s in o.get('stems') or ())]
+            if len(_ups2) < 4 or len(_dns2) < 4:
+                continue
+            _opp_cols = sum(1 for ux in _ups2 if any(abs(ux - dx) <= 1.2 * _sp2 for dx in _dns2))
+            if _opp_cols < 4:
+                continue
+            _rx2 = max(3, int(round(0.45 * _sp2)))
+            _ry2 = max(3, int(round(0.35 * _sp2)))
+            _st_bars2 = bars.get(_st_i, ())
+            for _h2 in _sh2:
+                if _h2.get('hollow') or len(_h2.get('stems') or ()) != 1 or _h2['stems'][0]['direction'] != 'down':
+                    continue
+                _cx2 = float(_h2['cx'])
+                if any(o is not _h2 and abs(float(o['cx']) - _cx2) <= 1.2 * _sp2 for o in _sh2):
+                    continue
+                _pl_up = round(float(_h2['place'])) + 1
+                if abs(_pl_up) > 6:
+                    continue
+                _gy2 = float(_st2['rows'][2]) - 0.5 * _pl_up * _sp2
+                if any(abs(float(o['cx']) - _cx2) <= 0.85 * _sp2 and abs(float(o['cy']) - _gy2) <= 0.42 * _sp2
+                       for o in _sh2):
+                    continue
+                _y0p = max(0, int(round(_gy2)) - _ry2)
+                _y1p = min(_bh_p2, int(round(_gy2)) + _ry2 + 1)
+                _x0p = max(0, int(round(_cx2)) - _rx2)
+                _x1p = min(_bw_p2, int(round(_cx2)) + _rx2 + 1)
+                if _y1p - _y0p < 4 or _x1p - _x0p < 4:
+                    continue
+                _ns2 = _bare_p2[_y0p:_y1p, _x0p:_x1p] & (~_stems_p2[_y0p:_y1p, _x0p:_x1p])
+                if float(_ns2.mean()) < 0.25 or float(_ns2.any(axis=0).mean()) < 0.75:
+                    continue
+                # Require real notehead ink strictly in the upper half above the lower partner
+                # (prevents borrowing only the top edge of a lone notehead).
+                _uy0 = max(0, int(round(_gy2 - 0.45 * _sp2)))
+                _uy1 = min(_bh_p2, int(round(_gy2 - 0.05 * _sp2)))
+                _ux0 = max(0, int(round(_cx2 - 0.55 * _sp2)))
+                _ux1 = min(_bw_p2, int(round(_cx2 + 0.55 * _sp2)))
+                if _uy1 <= _uy0 or _ux1 <= _ux0:
+                    continue
+                _uns2 = _bare_p2[_uy0:_uy1, _ux0:_ux1] & (~_stems_p2[_uy0:_uy1, _ux0:_ux1])
+                if float(_uns2.mean()) < 0.16:
+                    continue
+                _sy0 = max(0, int(round(_gy2 - 2.6 * _sp2)))
+                _sy1 = max(_sy0 + 1, int(round(_gy2 - 0.5 * _sp2)))
+                if _sy1 - _sy0 < max(8, int(round(1.0 * _sp2))):
+                    continue
+                _best_cov = 0.0
+                _best_sx = int(round(_cx2))
+                for _sx_i in range(max(2, int(round(_cx2 - 0.25 * _sp2))),
+                                   min(_bw_p2 - 2, int(round(_cx2 + 0.60 * _sp2))) + 1):
+                    if any(abs(_sx_i - bx) <= 0.40 * _sp2 for bx in _st_bars2):
+                        continue
+                    _strip = _bare_p2[_sy0:_sy1, _sx_i - 1:_sx_i + 2].any(axis=1)
+                    _cov = float(_strip.mean())
+                    if _cov < 0.24 or _cov <= _best_cov:
+                        continue
+                    # Verify the upward trace is a slim vertical stem (<= 0.22*sp wide), never a rest or beam.
+                    _ws_r = []
+                    for _dr in np.nonzero(_strip)[0]:
+                        _yr = _sy0 + int(_dr)
+                        _lx = _sx_i
+                        while _lx > 0 and _bare_p2[_yr, _lx - 1]:
+                            _lx -= 1
+                        _rx = _sx_i
+                        while _rx < _bw_p2 - 1 and _bare_p2[_yr, _rx + 1]:
+                            _rx += 1
+                        _ws_r.append(_rx - _lx + 1)
+                    if not _ws_r or float(np.median(_ws_r)) > 0.22 * _sp2:
+                        continue
+                    _best_cov = _cov
+                    _best_sx = _sx_i
+                if _best_cov < 0.24:
+                    continue
+                _p2_cands.append((_st_i, _cx2, _gy2, float(_pl_up), _best_sx, _sy0, _sp2))
+        if _p2_cands:
+            _p2_pts = [(c[0], c[1], c[2]) for c in _p2_cands]
+            _p2_ph = classify.classify_points(layers, _p2_pts, hand_w)
+            _p2_ps = classify.classify_points(layers, _p2_pts, sym_w)
+            _p2_added: list[dict] = []
+            _p2_staves: set[int] = set()
+            for (_st_i, _cx2, _gy2, _pl_up, _sx2, _sy0, _sp2), _prh, _prs in zip(_p2_cands, _p2_ph, _p2_ps):
+                if float(_prh[0]) < 0.990 or float(_prh[18]) > 0.01 or float(_prs[0]) < 0.85:
+                    continue
+                _hw2 = max(4, int(round(0.55 * _sp2)))
+                _hh2 = max(4, int(round(0.45 * _sp2)))
+                _cand2 = {
+                    'x0': max(0, int(round(_cx2)) - _hw2),
+                    'x1': min(_bw_p2 - 1, int(round(_cx2)) + _hw2),
+                    'y0': max(0, int(round(_gy2)) - _hh2),
+                    'y1': min(_bh_p2 - 1, int(round(_gy2)) + _hh2),
+                    'cx': _cx2, 'cy': _gy2, 'staff': _st_i, 'staff_ref': staves[_st_i],
+                    'place': _pl_up, 'hollow': False, 'hole': 0.0,
+                    'stems': [{'direction': 'up', 'x': _sx2, 'end': _sy0, 'length': float(abs(_gy2 - _sy0))}],
+                    'tails': {}, 'mark': None, 'core': None, 'alt': None,
+                    'symnet': _prs, 'from_poly_2nd': True,
+                }
+                if not in_rest(_cand2, all_rest_boxes, _sp2):
+                    _p2_added.append(_cand2)
+                    _p2_staves.add(_st_i)
+            if _p2_added:
+                _saved_p2_dots = {id(h): (h.get('dot', False), h.get('dot_sure', False), h.get('dot_near', False)) for h in heads}
+                _saved_p2_tails = {id(h): dict(h.get('tails') or {}) for h in heads if h['staff'] in _p2_staves}
+                heads.extend(_p2_added)
+                _sub_p2 = [h for h in heads if h['staff'] in _p2_staves]
+                count_tails(layers, _sub_p2)
+                for h in _sub_p2:
+                    if id(h) in _saved_p2_tails:
+                        h['tails'] = _saved_p2_tails[id(h)]
+                dots(layers, heads)
+                for h in heads:
+                    if id(h) in _saved_p2_dots:
+                        h['dot'], h['dot_sure'], h['dot_near'] = _saved_p2_dots[id(h)]
+
+    # Milestone H6: Local pure-NumPy multi-task NoteNet refinement (kind, dpitch, dot, flags, acc).
+    # Runs once per page in a single vectorized batch; cleanly disabled when HEADNET=off or NOTENET=off.
+    nn_w = _notenet_mod.load_weights() if neural_on else None
+    if nn_w is not None and heads:
+        nn_probs = _notenet_mod.predict(layers, heads, weights=nn_w)
+        if nn_probs is not None:
+            # Two-stage accidental verification & false-accidental veto:
+            # (1) Confirm NoteNet v3 accidental proposals with SymNet-Hand left of the notehead so synthetic
+            #     accidental priors never fire on clean stems/barlines.
+            # (2) Veto classical false-positive accidentals (e.g. left vertical bar '|' of a reciting breve
+            #     '|•|' mistaken for a sharp '#') when BOTH NoteNet (p_none >= 0.94) and SymNet-Hand agree.
+            _acc_ver_map: dict[int, bool] = {}
+            _acc_veto_set: set[int] = set()
+            _acc_flip_map: dict[int, int] = {}
+            _acc_w = hand_w or sym_w
+            if _acc_w is not None:
+                _acc_cands: list[tuple[int, int, int, float, float, float, float, float]] = []
+                _veto_cands: list[tuple[int, int, float, float, float]] = []
+                for hi_ac, h_ac in enumerate(heads):
+                    pac_i = nn_probs['acc'][hi_ac]
+                    st_ac = int(h_ac['staff'])
+                    sp_ac = float(staves[st_ac].get('space') or space)
+                    if h_ac.get('sign') is None:
+                        bac = int(pac_i.argmax())
+                        p_bac = float(pac_i[bac])
+                        p_non = float(pac_i[0])
+                        min_acc_p = 0.95 if crisp_engraved_page else 0.88
+                        max_non_p = 0.025 if crisp_engraved_page else 0.10
+                        hd_match_cand = (
+                            not crisp_engraved_page and bac in (1, 2, 3) and (
+                                (p_bac >= 0.65 and p_non <= 0.25
+                                 and any(
+                                     int(ad['staff']) == st_ac and int(ad['ch']) == bac + 5 and float(ad['prob']) >= 0.42
+                                     and 0.40 * sp_ac <= float(h_ac['cx']) - float(ad['cx']) <= 2.85 * sp_ac
+                                     and abs(float(ad['cy']) - float(h_ac['cy'])) <= 0.95 * sp_ac
+                                     for ad in hd_acc_dets
+                                 ))
+                                or (p_bac >= 0.84 and p_non <= 0.14
+                                    and any(
+                                        int(ad['staff']) == st_ac and float(ad['prob']) >= 0.55
+                                        and 0.40 * sp_ac <= float(h_ac['cx']) - float(ad['cx']) <= 2.85 * sp_ac
+                                        and abs(float(ad['cy']) - float(h_ac['cy'])) <= 1.15 * sp_ac
+                                        for ad in hd_acc_dets
+                                    ))
+                            )
+                        )
+                        if bac in (1, 2, 3) and (
+                            (p_bac >= min_acc_p and p_non <= max_non_p)
+                            or (not crisp_engraved_page and p_bac >= 0.94 and p_non <= 0.03)
+                            or hd_match_cand
+                        ):
+                            if float(h_ac['cx']) > ends[st_ac] + 0.55 * sp_ac:
+                                _acc_cands.append((hi_ac, bac, st_ac, float(h_ac['cx']), float(h_ac['cy']), sp_ac, p_bac, p_non))
+                    elif (
+                        (float(pac_i[0]) >= 0.94 and float(pac_i[1:].max()) <= 0.03)
+                        or (
+                            not crisp_engraved_page
+                            and float(pac_i[0]) >= 0.88
+                            and float(pac_i[{1: 1, -1: 2, 0: 3}.get(h_ac.get('sign'), 1)]) <= 0.05
+                        )
+                    ):
+                        _want_hd_ch = {1: 6, -1: 7, 0: 8}.get(h_ac.get('sign'))
+                        _cur_nn_v = {1: 1, -1: 2, 0: 3}.get(h_ac.get('sign'), 1)
+                        _nn_ultra_noacc = (
+                            not crisp_engraved_page
+                            and float(pac_i[0]) >= 0.985 and float(pac_i[_cur_nn_v]) <= 0.006
+                        )
+                        if _nn_ultra_noacc or not (_want_hd_ch is not None and any(
+                            int(ad['staff']) == st_ac and int(ad['ch']) == _want_hd_ch and float(ad['prob']) >= 0.55
+                            and 0.35 * sp_ac <= float(h_ac['cx']) - float(ad['cx']) <= 2.75 * sp_ac
+                            and abs(float(ad['cy']) - float(h_ac['cy'])) <= 0.90 * sp_ac
+                            for ad in hd_acc_dets
+                        )):
+                            _veto_cands.append((hi_ac, st_ac, float(h_ac['cx']), float(h_ac['cy']), sp_ac))
+                    elif not crisp_engraved_page:
+                        _cur_cls = {1: 1, -1: 2, 0: 3}.get(h_ac.get('sign'))
+                        _best_cls = int(pac_i.argmax())
+                        if _cur_cls is not None and _best_cls in (1, 2, 3) and _best_cls != _cur_cls:
+                            _p_best = float(pac_i[_best_cls])
+                            _p_cur = float(pac_i[_cur_cls])
+                            _p_non = float(pac_i[0])
+                            _hd_conf = any(
+                                int(ad['staff']) == st_ac and int(ad['ch']) == _best_cls + 5 and float(ad['prob']) >= 0.45
+                                and 0.35 * sp_ac <= float(h_ac['cx']) - float(ad['cx']) <= 2.85 * sp_ac
+                                and abs(float(ad['cy']) - float(h_ac['cy'])) <= 0.95 * sp_ac
+                                for ad in hd_acc_dets
+                            )
+                            if (_p_best >= 0.92 and _p_cur <= 0.04 and _p_non <= 0.04) or (_hd_conf and _p_best >= 0.70 and _p_cur <= 0.15):
+                                _acc_flip_map[hi_ac] = {1: 1, 2: -1, 3: 0}[_best_cls]
+                if _acc_cands:
+                    _acc_offs = (0.95, 1.45, 1.95, 2.45)
+                    _acc_pts: list[tuple[int, float, float]] = []
+                    for _, _, st_ac, cx_ac, cy_ac, sp_ac, _, _ in _acc_cands:
+                        for off_a in _acc_offs:
+                            _acc_pts.append((st_ac, cx_ac - off_a * sp_ac, cy_ac))
+                    _acc_prs_h = classify.classify_points(layers, _acc_pts, hand_w) if hand_w is not None else None
+                    _acc_prs_s = classify.classify_points(layers, _acc_pts, sym_w) if sym_w is not None else None
+                    bare_ac = layers['bare'] > 0
+                    bh_ac, bw_ac = bare_ac.shape
+                    # Build corroborated barline list per staff on multi-staff systems so a tall flat/sharp stem
+                    # temporarily mis-detected as a single-staff barline (later dropped at line 4325) never blocks
+                    # verification of its own accidental.
+                    _sys_to_staves: dict[int, list[int]] = {}
+                    for _si_l, _st_l in enumerate(staves):
+                        _sys_to_staves.setdefault(int(_st_l['system']), []).append(_si_l)
+                    _ver_bars_ac: dict[int, list[float]] = {}
+                    for _si_b, _bxs in bars.items():
+                        _peers = [p for p in _sys_to_staves.get(int(staves[_si_b]['system']), [_si_b]) if p != _si_b]
+                        if not _peers:
+                            _ver_bars_ac[_si_b] = list(_bxs)
+                        else:
+                            _sp_b = float(staves[_si_b].get('space') or space)
+                            _ver_bars_ac[_si_b] = [
+                                bx for bx in _bxs
+                                if any(abs(bx - pbx) <= 1.0 * _sp_b for p in _peers for pbx in bars.get(p, ()))
+                            ]
+                    _nn_is_fp = [
+                        (float(nn_probs['kind'][_ji][3]) >= 0.50
+                         or (bool(heads[_ji].get('from_handdet')) and float(nn_probs['kind'][_ji][3]) >= 0.30))
+                        for _ji in range(len(heads))
+                    ]
+                    for idx_c, (hi_ac, bac, st_ac, cx_ac, cy_ac, sp_ac, p_bac, p_non) in enumerate(_acc_cands):
+                        cls_sym = {1: 9, 2: 10, 3: 11}[bac]
+                        want_sign = {1: 1, 2: -1, 3: 0}[bac]
+                        st_bars_a = bars.get(st_ac, ()) if crisp_engraved_page else _ver_bars_ac.get(st_ac, ())
+                        h_cur_a = heads[hi_ac]
+                        # Never steal an accidental already owned by a displaced 2nd-interval chord mate to our left,
+                        # or (on crisp engraved pages) by a same-column chord partner within 2.5 steps!
+                        if any(
+                            o_a is not h_cur_a and not _nn_is_fp[oi_a] and o_a['staff'] == st_ac and o_a.get('sign') == want_sign
+                            and (
+                                (0.35 * sp_ac <= cx_ac - float(o_a['cx']) <= 1.65 * sp_ac
+                                 and abs(float(o_a['place']) - float(h_cur_a['place'])) <= 1.55)
+                                or (crisp_engraved_page
+                                    and abs(cx_ac - float(o_a['cx'])) <= 0.60 * sp_ac
+                                    and abs(float(o_a['place']) - float(h_cur_a['place'])) <= 2.5)
+                            )
+                            for oi_a, o_a in enumerate(heads)
+                        ):
+                            _acc_ver_map[hi_ac] = False
+                            continue
+                        ok_ac = False
+                        need_cls = 0.85 if crisp_engraved_page else (0.30 if p_bac >= 0.94 else 0.55)
+                        need_all = 0.90 if crisp_engraved_page else (0.45 if p_bac >= 0.94 else 0.70)
+                        prs_pool = (_acc_prs_s,) if crisp_engraved_page else (_acc_prs_h, _acc_prs_s)
+                        if not crisp_engraved_page and hd_acc_dets and p_bac >= 0.65 and p_non <= 0.25:
+                            for ad in hd_acc_dets:
+                                if int(ad['staff']) != st_ac or int(ad['ch']) != bac + 5 or float(ad['prob']) < 0.42:
+                                    continue
+                                adx, ady = float(ad['cx']), float(ad['cy'])
+                                if not (0.40 * sp_ac <= cx_ac - adx <= 2.85 * sp_ac and abs(ady - cy_ac) <= 0.95 * sp_ac):
+                                    continue
+                                if adx <= ends[st_ac] + 0.15 * sp_ac:
+                                    continue
+                                if any(adx - 0.10 * sp_ac <= bx <= cx_ac for bx in st_bars_a):
+                                    continue
+                                if any(
+                                    o_a is not h_cur_a and not _nn_is_fp[oi_a] and o_a['staff'] == st_ac
+                                    and adx - 0.15 * sp_ac <= float(o_a['cx']) <= cx_ac - 0.45 * sp_ac
+                                    and abs(float(o_a['cy']) - cy_ac) <= 1.15 * sp_ac
+                                    for oi_a, o_a in enumerate(heads)
+                                ):
+                                    continue
+                                ok_ac = True
+                                break
+                        for k_off, off_a in enumerate(_acc_offs):
+                            px_a = cx_ac - off_a * sp_ac
+                            # Do not probe across a barline or across an intervening real notehead!
+                            if any(px_a - 0.10 * sp_ac <= bx <= cx_ac for bx in st_bars_a):
+                                continue
+                            if any(
+                                o_a is not h_cur_a and not _nn_is_fp[oi_a] and o_a['staff'] == st_ac
+                                and px_a - 0.15 * sp_ac <= float(o_a['cx']) <= cx_ac - 0.45 * sp_ac
+                                and abs(float(o_a['cy']) - cy_ac) <= 1.15 * sp_ac
+                                for oi_a, o_a in enumerate(heads)
+                            ):
+                                continue
+                            gi = idx_c * len(_acc_offs) + k_off
+                            for prs_arr in prs_pool:
+                                if prs_arr is None:
+                                    continue
+                                pr_a = prs_arr[gi]
+                                p_hd = float(pr_a[0] + pr_a[1] + pr_a[2] + pr_a[3])
+                                p_ac_all = float(pr_a[9] + pr_a[10] + pr_a[11])
+                                if p_hd <= 0.25 and (float(pr_a[cls_sym]) >= need_cls or (p_bac >= 0.94 and p_ac_all >= need_all)):
+                                    ok_ac = True
+                                    break
+                            if ok_ac:
+                                break
+                        # On handwritten pages (or crisp pages when the NoteNet+NoteNet-XL ensemble is >=99.5% unanimous),
+                        # trust ultra-confident NoteNet accidentals when genuine non-head, non-barline bare ink sits left
+                        # of the notehead (handles ledger-line sharps/flats and squeezed naturals touching a prior stem).
+                        if not ok_ac and (
+                            (not crisp_engraved_page and p_bac >= 0.965 and p_non <= 0.018)
+                            or (crisp_engraved_page and p_bac >= 0.995 and p_non <= 0.003)
+                        ):
+                            ax0 = max(0, int(round(cx_ac - 2.65 * sp_ac)))
+                            ax1 = min(bw_ac, int(round(cx_ac - (0.48 if crisp_engraved_page else 0.55) * sp_ac)))
+                            ay0 = max(0, int(round(cy_ac - 1.00 * sp_ac)))
+                            ay1 = min(bh_ac, int(round(cy_ac + 1.00 * sp_ac)))
+                            if ax1 > ax0 + 3 and ay1 > ay0 + 3:
+                                # Exclude barlines and neighboring real notehead boxes from left bare-ink check.
+                                left_bar = [bx for bx in st_bars_a if ax0 <= bx <= ax1]
+                                if left_bar:
+                                    ax0 = max(ax0, int(round(max(left_bar) + 0.22 * sp_ac)))
+                                if ax1 > ax0 + 2:
+                                    win_a = bare_ac[ay0:ay1, ax0:ax1].copy()
+                                    for oi_a, o_a in enumerate(heads):
+                                        if o_a['staff'] != st_ac or o_a is heads[hi_ac] or _nn_is_fp[oi_a]:
+                                            continue
+                                        ox0 = max(0, int(o_a['x0']) - ax0)
+                                        ox1 = min(win_a.shape[1], int(o_a['x1']) - ax0 + 1)
+                                        oy0 = max(0, int(o_a['y0']) - ay0)
+                                        oy1 = min(win_a.shape[0], int(o_a['y1']) - ay0 + 1)
+                                        if ox1 > ox0 and oy1 > oy0:
+                                            win_a[oy0:oy1, ox0:ox1] = False
+                                    min_acc_px = max(6, int(round((0.06 if (not crisp_engraved_page and p_bac >= 0.992 and p_non <= 0.004) else (0.09 if crisp_engraved_page else 0.14)) * sp_ac * sp_ac)))
+                                    if int(win_a.sum()) >= min_acc_px:
+                                        ok_ac = True
+                        _acc_ver_map[hi_ac] = ok_ac
+                if _veto_cands:
+                    _v_pts: list[tuple[int, float, float]] = []
+                    for _, st_ac, cx_ac, cy_ac, sp_ac in _veto_cands:
+                        _v_pts.append((st_ac, cx_ac - 1.15 * sp_ac, cy_ac))
+                        _v_pts.append((st_ac, cx_ac - 1.75 * sp_ac, cy_ac))
+                        _v_pts.append((st_ac, cx_ac - 2.15 * sp_ac, cy_ac))
+                    _v_prs = classify.classify_points(layers, _v_pts, _acc_w)
+                    for idx_v, (hi_ac, _, _, _, _) in enumerate(_veto_cands):
+                        pr1 = _v_prs[3 * idx_v]
+                        pr2 = _v_prs[3 * idx_v + 1]
+                        pr3 = _v_prs[3 * idx_v + 2]
+                        p_ac1 = float(pr1[9] + pr1[10] + pr1[11])
+                        p_ac2 = float(pr2[9] + pr2[10] + pr2[11])
+                        p_ac3 = float(pr3[9] + pr3[10] + pr3[11])
+                        if p_ac1 <= 0.15 and p_ac2 <= 0.15 and p_ac3 <= 0.18:
+                            _acc_veto_set.add(hi_ac)
+                        elif not crisp_engraved_page:
+                            cur_sym = {1: 9, -1: 10, 0: 11}.get(heads[hi_ac].get('sign'))
+                            cur_max = max(float(pr1[cur_sym]), float(pr2[cur_sym]), float(pr3[cur_sym])) if cur_sym is not None else 1.0
+                            if cur_sym is not None and cur_max <= 0.06:
+                                best_alt_s, best_alt_p = None, 0.0
+                                for alt_sym, alt_sign in ((9, 1), (10, -1), (11, 0)):
+                                    if alt_sym != cur_sym:
+                                        ap = max(float(pr1[alt_sym]), float(pr2[alt_sym]), float(pr3[alt_sym]))
+                                        if ap > best_alt_p:
+                                            best_alt_s, best_alt_p = alt_sign, ap
+                                if best_alt_s is not None and best_alt_p >= (0.45 if cur_max <= 0.05 else 0.80):
+                                    _acc_flip_map[hi_ac] = best_alt_s
+                                else:
+                                    _pac_v = nn_probs['acc'][hi_ac]
+                                    _cur_nn_c = {1: 1, -1: 2, 0: 3}.get(heads[hi_ac].get('sign'), 1)
+                                    if (cur_max <= 0.04 and best_alt_p <= 0.35
+                                            and float(_pac_v[0]) >= 0.92 and float(_pac_v[_cur_nn_c]) <= 0.03):
+                                        _acc_veto_set.add(hi_ac)
+                            elif cur_sym in (9, 10):
+                                _pac_v = nn_probs['acc'][hi_ac]
+                                _cur_nn_c = 1 if cur_sym == 9 else 2
+                                _near_cur = max(float(pr1[cur_sym]), float(pr2[cur_sym]))
+                                _near_nat = max(float(pr1[11]), float(pr2[11]))
+                                if (float(_pac_v[0]) >= 0.97 and float(_pac_v[_cur_nn_c]) <= 0.015
+                                        and _near_cur <= 0.25 and _near_nat >= max(0.30, _near_cur + 0.10)):
+                                    _acc_flip_map[hi_ac] = 0
+                                elif (float(_pac_v[0]) >= 0.985 and float(_pac_v[_cur_nn_c]) <= 0.006
+                                      and cur_max <= 0.35):
+                                    if _near_nat >= max(0.45, _near_cur + 0.15):
+                                        _acc_flip_map[hi_ac] = 0
+                                    else:
+                                        _acc_veto_set.add(hi_ac)
+
+            nn_kept = []
+            _nn_single_staff = (max((int(st.get('number', 0)) for st in staves), default=0) == 0)
+            for hi_nn, head in enumerate(heads):
+                pk = nn_probs['kind'][hi_nn]
+                pdp = nn_probs['dpitch'][hi_nn]
+                pdt = nn_probs['dot'][hi_nn]
+                pfl = nn_probs['flags'][hi_nn]
+                pac = nn_probs['acc'][hi_nn]
+                head['notenet'] = {'kind': pk, 'dpitch': pdp, 'dot': pdt, 'flags': pfl, 'acc': pac}
+                head['crisp_page'] = bool(crisp_engraved_page)
+                h_sym = head.get('symnet')
+                sym_head_p = float(h_sym[0] + h_sym[1] + h_sym[2] + h_sym[3]) if h_sym is not None else 0.0
+                # 1. Reject unmistakable false positives (two-stage ensemble verification for HandDetNet proposals;
+                # never drop classical heads already confirmed by SymNet >= 0.85, nor <o> diamond drone cues on
+                # 1-staff chant pages which diamond_breves() converts cleanly into the Ison part downstream).
+                is_diam_cue = (_nn_single_staff and bool(head.get('hollow')) and is_diamond_breve(layers, head))
+                is_bare_br = (_nn_single_staff and bool(head.get('hollow')) and is_bare_breve(layers, head))
+                if head.get('from_handdet'):
+                    if (
+                        float(pk[3]) >= 0.30
+                        or (float(pk[:3].max()) < 0.65 and float(pk[3]) >= 0.12)
+                        or (not crisp_engraved_page
+                            and float(head.get('handdet_prob', 1.0)) < 0.50
+                            and float(pk[3]) >= 0.15 and float(pk[:3].max()) < 0.85)
+                    ):
+                        if is_diam_cue:
+                            head['_nn_fp_diam_defer'] = True
+                        else:
+                            continue
+                    if crisp_engraved_page:
+                        hd_p_c = float(head.get('handdet_prob', 0.0))
+                        if not (hd_p_c >= 0.85 and float(pk[:3].max()) >= 0.90):
+                            continue
+                    if not head['hollow'] and float(pk[2]) >= 0.85 and float(pk[0]) <= 0.08:
+                        head['hollow'] = True
+                        head['stems'] = []
+                        head['tails'] = {}
+                        head['net_flip'] = True
+                    elif not head['hollow'] and float(pk[1]) >= 0.85 and float(pk[0]) <= 0.10:
+                        head['hollow'] = True
+                        head['tails'] = {}
+                        head['net_flip'] = True
+                    elif head['hollow'] and head['stems'] and float(pk[0]) >= 0.85 and float(pk[1]) <= 0.10 and float(pk[2]) <= 0.08:
+                        head['hollow'] = False
+                        head['net_flip'] = True
+                    elif head['hollow'] and not head['stems'] and float(pk[0]) >= 0.88 and float(pk[1]) <= 0.08 and float(pk[2]) <= 0.06:
+                        head['hollow'] = False
+                        d_v = 'up' if float(head['place']) < 0 else 'down'
+                        sp_v = float(staves[head['staff']].get('space') or space)
+                        sx_v = int(round(head['x1'] if d_v == 'up' else head['x0']))
+                        ey_v = int(round(float(head['cy']) - 2.2 * sp_v if d_v == 'up' else float(head['cy']) + 2.2 * sp_v))
+                        head['stems'] = [{'direction': d_v, 'x': sx_v, 'end': ey_v,
+                                          'length': 2.2 * sp_v, 'lost': True, 'handdet_stem': True}]
+                        head['net_flip'] = True
+                    elif head['hollow'] and head['stems'] and all(s.get('lost') for s in head['stems']) \
+                            and float(pk[2]) >= 0.88 and float(pk[1]) <= 0.08:
+                        head['stems'] = []
+                        head['net_flip'] = True
+                elif ((not crisp_engraved_page and (
+                        (float(pk[3]) >= 0.95 and float(pk[:3].max()) <= 0.030)
+                        or (abs(float(head['place'])) >= 5.5 and float(pk[3]) >= 0.88 and float(pk[:3].max()) <= 0.080)
+                        or (head['hollow'] and float(head['place']) >= 5.8 and not head.get('ledgers') and float(pk[3]) >= 0.25
+                            and any(o is not head and o['staff'] == head['staff']
+                                    and abs(float(o['cx']) - float(head['cx'])) <= 1.50 * space
+                                    and abs(float(o['place'])) <= 4.0 for o in heads))
+                        or (head['hollow'] and float(head['place']) >= 5.7 and not head.get('ledgers')
+                            and len(head.get('stems') or ()) == 1
+                            and float(head['stems'][0].get('length', 99.0)) <= 1.85 * space
+                            and (head['stems'][0]['direction'] == 'up'
+                                 or any(o is not head and o['staff'] == head['staff']
+                                        and abs(float(o['cx']) - float(head['cx'])) <= 1.50 * space
+                                        and float(o['place']) <= 4.0 for o in heads)))
+                        or (float(pk[3]) >= 0.90 and float(pk[:3].max()) <= 0.060 and sym_head_p < 0.97)
+                        or (float(pk[3]) >= 0.85 and float(pk[:3].max()) <= 0.100 and sym_head_p < 0.80)
+                        or (head['hollow'] and float(pk[3]) >= 0.93 and float(pk[:3].max()) <= 0.060
+                            and any(
+                                o is not head and o['staff'] == head['staff'] and o.get('hollow')
+                                and abs(float(o['cx']) - float(head['cx'])) <= 0.40 * space
+                                and abs(float(o['place']) - float(head['place'])) <= 1.25
+                                and float(nn_probs['kind'][oi][3]) < 0.15
+                                for oi, o in enumerate(heads)
+                            ))
+                        or (head['hollow'] and float(pk[3]) >= 0.85 and float(pk[:3].max()) <= 0.120
+                            and len(head.get('stems') or ()) == 1
+                            and any(abs(float(head['stems'][0]['x']) - sbx) <= 0.35 * space
+                                    for sbx in _sys_bar_sk.get(head['staff'], ())))))
+                        or (float(pk[3]) >= 0.97 and float(pk[:3].max()) <= 0.020)
+                        or (float(pk[3]) >= 0.93 and float(pk[:3].max()) <= 0.040 and sym_head_p < 0.85)):
+                    if is_diam_cue:
+                        head['_nn_fp_diam_defer'] = True
+                    elif not head.get('from_sandwiched_whole'):
+                        continue
+                # Reject oversized hollow inter-stem cavities (e.g. white trapezoid enclosed by beamed stems + staff line)
+                # that exceed any real whole-note bbox and are rejected as whole notes by both NoteNet and SymNet.
+                if (not crisp_engraved_page and head['hollow'] and not head['stems']
+                        and (float(head['x1']) - float(head['x0'])) >= 1.95 * space
+                        and (float(head['y1']) - float(head['y0'])) >= 1.35 * space
+                        and float(pk[2]) <= 0.35 and sym_head_p < 0.85
+                        and (h_sym is None or float(h_sym[2]) <= 0.25)
+                        and any(other is not head and other['staff'] == head['staff'] and other.get('stems')
+                                and abs(float(other['cx']) - float(head['cx'])) <= 1.25 * space
+                                for other in heads)):
+                    continue
+                # 2. Filled <-> Hollow / Whole kind refinement (never override crisp engraved pages).
+                has_t = any(head.get('tails', {}).values()) or bool(head.get('flag_ink'))
+                if head['hollow']:
+                    crisp_hollow = (h_sym is not None and float(h_sym[1]) >= 0.96
+                                    and float(head.get('hole', 0.0) or 0.0) >= 0.05)
+                    if head['stems']:
+                        if not is_bare_br and ((not crisp_engraved_page and (
+                            (not crisp_hollow and float(pk[0]) >= 0.84 and float(pk[1]) <= 0.12 and float(pk[2]) <= 0.06)
+                            or (not crisp_hollow and float(pk[0]) >= 0.95 and float(pk[1]) <= 0.03 and float(pk[2]) <= 0.02)
+                            or (crisp_hollow and (
+                                (float(pk[0]) >= 0.980 and float(pk[1]) <= 0.012 and float(pk[2]) <= 0.015)
+                                or (float(pk[0]) >= 0.965 and float(pk[1]) <= 0.020 and float(pfl[1]) >= 0.90)
+                            ))
+                        )) or (float(pk[0]) >= 0.990 and float(pk[1]) <= 0.005 and float(pk[2]) <= 0.005)):
+                            if (
+                                not crisp_engraved_page
+                                and not head.get('from_handdet')
+                                and 'hd_max_head_prob' in head
+                                and float(head['hd_max_head_prob']) < 0.15
+                                and len(head['stems']) == 1
+                                and float(pk[1]) + float(pk[2]) <= 0.12
+                                and any(
+                                    o is not head and o['staff'] == head['staff'] and not o.get('hollow')
+                                    and abs(float(o['cx']) - float(head['cx'])) <= 1.15 * space
+                                    and any(abs(float(os['x']) - float(head['stems'][0]['x'])) <= 0.25 * space
+                                            for os in (o.get('stems') or ()))
+                                    for o in heads
+                                )
+                            ):
+                                continue
+                            head['hollow'] = False
+                            head['net_flip'] = True
+                        elif not crisp_engraved_page and len(head['stems']) == 1:
+                            _s0 = head['stems'][0]
+                            _s0_down = (_s0['direction'] == 'down')
+                            _same_stem_mates = [
+                                other for other in heads
+                                if other is not head and other['staff'] == head['staff']
+                                and any(os['direction'] == _s0['direction']
+                                        and abs(os['x'] - _s0['x']) <= 0.35 * space
+                                        for os in other['stems'])
+                            ]
+                            _far_end_of_mates = (
+                                bool(_same_stem_mates)
+                                and all((float(o['cy']) > float(head['cy'])) if _s0_down
+                                        else (float(o['cy']) < float(head['cy']))
+                                        for o in _same_stem_mates)
+                            )
+                            _solid_mate_closer = (
+                                _far_end_of_mates
+                                and any(not o['hollow'] for o in _same_stem_mates)
+                            )
+                            _stub_whole = (
+                                float(_s0.get('length', 99.0)) < 0.80 * space
+                                and float(pk[2]) >= 0.40 and float(pk[0]) <= 0.05
+                            )
+                            _hd_ledger_whole = False
+                            _hdw_p = float(head.get('hd_whole_prob', 0.0) or 0.0)
+                            if not has_t and _hdw_p >= 0.72:
+                                _shared_hi = (
+                                    not _s0_down and (
+                                        (float(head['place']) <= -7.5 and _hdw_p >= 0.90 and any(
+                                            o is not head and o['staff'] == head['staff']
+                                            and float(o['place']) >= float(head['place']) + 3.0
+                                            and any(abs(float(os['x']) - float(_s0['x'])) <= 0.45 * space for os in o['stems'])
+                                            for o in heads
+                                        ))
+                                        or (any(
+                                            o is not head and o['staff'] == head['staff'] and o.get('hollow')
+                                            and float(o['place']) >= float(head['place']) + 1.5
+                                            and abs(float(o['cx']) - float(head['cx'])) <= 0.65 * space
+                                            and any(os['direction'] == 'up' and abs(float(os['x']) - float(_s0['x'])) <= 0.30 * space for os in o['stems'])
+                                            for o in heads
+                                        ) and any(
+                                            m is not head and m['staff'] == head['staff']
+                                            and float(m['cx']) > float(head['cx']) + 0.8 * space
+                                            and not any(float(head['cx']) < bx < float(m['cx']) for bx in bars.get(head['staff'], ()))
+                                            and any(ms['direction'] == 'up' for ms in (m.get('stems') or ()))
+                                            for m in heads
+                                        ))
+                                    )
+                                )
+                                _down_in_words = (
+                                    _s0_down and float(head['place']) <= -5.5 and _hdw_p >= 0.88
+                                    and not (not head.get('dot') and float(pdt[1]) < 0.80 and float(pk[1]) >= 0.95 and float(pk[2]) <= 0.02) and (
+                                        abs(float(_s0['x']) - float(head['cx'])) <= 0.22 * space
+                                        or (bool(words) and any(
+                                            wb['x0'] - 0.3 * space <= float(_s0['x']) <= wb['x1'] + 0.3 * space
+                                            and wb['top'] <= float(_s0['end']) + 0.35 * space
+                                            and wb['bottom'] >= float(head['y1']) - 0.25 * space
+                                            for wb in words
+                                        ))
+                                    )
+                                )
+                                _hd_ledger_whole = _shared_hi or _down_in_words
+                            if (
+                                (not has_t and not head.get('dot')
+                                 and float(pk[2]) >= 0.90 and float(pk[1]) <= 0.07 and float(pk[0]) <= 0.04
+                                 and not _same_stem_mates)
+                                or (float(pk[2]) >= 0.96 and float(pk[1]) <= 0.03 and float(pk[0]) <= 0.02)
+                                or (not has_t and _far_end_of_mates
+                                    and float(pk[2]) >= 0.76 and float(pk[1]) <= 0.22 and float(pk[0]) <= 0.05)
+                                or (not has_t and _solid_mate_closer and float(pk[2]) >= 0.55 and float(pk[2]) > float(pk[1]))
+                                or _stub_whole
+                                or _hd_ledger_whole
+                            ):
+                                head['stems'] = []
+                                head['tails'] = {}
+                                head['net_flip'] = True
+                                head['_no_detached_stem'] = True
+                                head.pop('half_stemless', None)
+                                head.pop('half_stemless_multi', None)
+                                if (_stub_whole or _hd_ledger_whole) and any(
+                                    o is not head and o['staff'] == head['staff']
+                                    and (o.get('dot') or float(nn_probs['dot'][oi][1]) >= 0.90)
+                                    and abs(float(o['cx']) - float(head['cx'])) <= (0.45 if _hd_ledger_whole else 0.35) * space
+                                    and abs(float(o['place']) - float(head['place'])) <= (4.5 if _hd_ledger_whole else 2.6)
+                                    for oi, o in enumerate(heads)
+                                ):
+                                    head['dot'] = False
+                                    head['dot_sure'] = False
+                                    head['_no_nn_dot'] = True
+                    else:
+                        _wide_whole_under_half = (
+                            not crisp_engraved_page and float(head['place']) <= -5.5
+                            and not (float(pk[1]) >= 0.96 and float(pk[2]) <= 0.02)
+                            and any(
+                                o is not head and o['staff'] == head['staff'] and o.get('hollow')
+                                and abs(float(o['cx']) - float(head['cx'])) <= 0.45 * space
+                                and float(o['place']) >= float(head['place']) + 1.5
+                                and any(os['direction'] == 'up' for os in (o.get('stems') or ()))
+                                and (float(head['x1']) - float(head['x0'])) >= 1.15 * max(1.0, float(o['x1']) - float(o['x0']))
+                                for o in heads
+                            )
+                        )
+                        if not crisp_engraved_page and not _wide_whole_under_half and float(pk[1]) >= 0.84 and float(pk[2]) <= 0.12 and float(pk[0]) <= 0.05:
+                            head['half_stemless'] = True
+                            head['net_flip'] = True
+                        elif not is_bare_br and not crisp_engraved_page and float(pk[0]) >= 0.92 and float(pk[1]) <= 0.05 and float(pk[2]) <= 0.03:
+                            head['hollow'] = False
+                            head['net_flip'] = True
+                else:
+                    crisp_filled = (h_sym is not None and float(h_sym[0]) >= 0.96
+                                    and float(head.get('hole', 0.0) or 0.0) < 0.08)
+                    if not crisp_engraved_page and head['stems'] and (
+                        (not has_t and (
+                            (not crisp_filled and float(pk[1]) >= 0.86 and float(pk[0]) <= 0.10)
+                            or (float(pk[1]) >= 0.95 and float(pk[0]) <= 0.03)
+                            or (float(pk[1]) >= 0.935 and float(pk[0]) <= 0.015)
+                        ))
+                        or (float(pk[1]) >= 0.965 and float(pk[0]) <= 0.025 and float(pfl[0]) >= 0.70)
+                    ):
+                        head['hollow'] = True
+                        if has_t:
+                            head['tails'] = {}
+                        head['net_flip'] = True
+                    elif (not crisp_engraved_page and not has_t
+                          and float(pk[2]) >= 0.92 and float(pk[0]) <= 0.04 and float(pk[1]) <= 0.06):
+                        head['hollow'] = True
+                        head['stems'] = []
+                        head['tails'] = {}
+                        head['net_flip'] = True
+                        head['_no_detached_stem'] = True
+                        head.pop('half_stemless', None)
+                        head.pop('half_stemless_multi', None)
+                # 3. Diatonic pitch step correction (+/- 1 or 2 steps for flat slash / ledger / curved-line drift):
+                # never override centered classical heads on crisp engraved pages; use calibrated NoteNet v4
+                # thresholds on handwritten/non-crisp scans while preventing chord collisions.
+                best_dp = int(pdp.argmax())
+                if best_dp != 2:
+                    d_step = _notenet_mod.DPITCH_VALS[best_dp]
+                    pl_cur = float(head['place'])
+                    crisp_head = (not head.get('from_handdet') and sym_head_p >= 0.95)
+                    if crisp_engraved_page:
+                        dp_ok = (
+                            abs(d_step) == 1 and (
+                                (float(pdp[best_dp]) >= 0.992 and float(pdp[2]) <= 0.008
+                                 and (head.get('from_handdet') or abs(pl_cur) > 4.2 or abs(pl_cur - round(pl_cur)) > 0.32))
+                                or (float(pdp[best_dp]) >= 0.965 and float(pdp[2]) <= 0.025
+                                    and abs(pl_cur - round(pl_cur)) >= 0.36)
+                            )
+                        )
+                    else:
+                        super_centered = (
+                            not head.get('from_handdet') and sym_head_p >= 0.995
+                            and abs(pl_cur) <= 3.5 and abs(pl_cur - round(pl_cur)) <= 0.20
+                        )
+                        dir_mass = float(pdp[3] + pdp[4]) if d_step > 0 else float(pdp[0] + pdp[1])
+                        dp_ok = (
+                            (abs(d_step) == 1 and (
+                                (float(pdp[best_dp]) >= (0.94 if super_centered else 0.84)
+                                 and float(pdp[2]) <= (0.03 if super_centered else 0.11))
+                                or (not super_centered and dir_mass >= 0.90 and float(pdp[2]) <= 0.04)
+                                or (abs(pl_cur - round(pl_cur)) >= 0.36
+                                    and (pl_cur - round(pl_cur)) * d_step > 0
+                                    and float(pdp[best_dp]) >= 0.62 and float(pdp[2]) <= 0.12)
+                            ))
+                            or (abs(d_step) == 2 and float(pdp[best_dp]) >= 0.92 and float(pdp[2]) <= 0.05
+                                and (not crisp_head
+                                     or (abs(pl_cur) >= 4.8 and float(pdp[best_dp]) >= 0.96 and float(pdp[2]) <= 0.015)
+                                     or (float(pdp[best_dp]) >= 0.985 and float(pdp[2]) <= 0.005)))
+                        )
+                    if dp_ok:
+                        st_ref = staves[head['staff']]
+                        sp_dp = float(st_ref.get('space') or space)
+                        new_pl = float(round(pl_cur) + d_step)
+                        h_dirs_dp = {s['direction'] for s in (head.get('stems') or ())}
+                        collides = any(
+                            o is not head and o['staff'] == head['staff']
+                            and float(nn_probs['kind'][oi_c][3]) < 0.50
+                            and abs(float(o['cx']) - float(head['cx'])) <= (0.95 if crisp_engraved_page else 0.45) * sp_dp
+                            and (
+                                abs(float(o['place']) - new_pl) <= 0.65
+                                or (
+                                    not crisp_engraved_page
+                                    and not head.get('hollow') and not o.get('hollow')
+                                    and float(nn_probs['kind'][oi_c][3]) < 0.25
+                                    and (abs(pl_cur) >= 5.0 or abs(new_pl) >= 5.0)
+                                    and abs(float(o['place']) - pl_cur) >= 1.65
+                                    and abs(float(o['place']) - new_pl) <= 1.35
+                                    and any(
+                                        si['direction'] == sj['direction']
+                                        and abs(float(si['x']) - float(sj['x'])) <= 0.35 * sp_dp
+                                        for si in (head.get('stems') or ()) for sj in (o.get('stems') or ())
+                                    )
+                                )
+                            )
+                            and (
+                                crisp_engraved_page
+                                or not h_dirs_dp
+                                or not {s['direction'] for s in (o.get('stems') or ())}
+                                or not h_dirs_dp.isdisjoint({s['direction'] for s in (o.get('stems') or ())})
+                            )
+                            for oi_c, o in enumerate(heads)
+                        )
+                        if abs(new_pl) <= 11.5 and not collides:
+                            head.setdefault('raw_cy', float(head['cy']))
+                            head['place'] = new_pl
+                            head['cy'] = float(st_ref['rows'][2] - 0.5 * st_ref['space'] * new_pl)
+                # 4. Augmentation dot refinement (isolated right-side dot CC or ultra-confident NoteNet v4 with
+                # right-side non-head/non-barline bare ink for dots touching a staff line/stem/slur).
+                if not head.get('triplet'):
+                    if not crisp_engraved_page and not head.get('dot') and float(pdt[1]) >= 0.88 and float(pdt[0]) <= 0.09:
+                        st_dt = staves[head['staff']]
+                        sp_dt = float(st_dt.get('space') or space)
+                        bare_dt = layers['bare']
+                        bh_dt, bw_dt = bare_dt.shape
+                        d_x0 = float(head['x1']) + 0.12 * sp_dt
+                        d_x1 = float(head['cx']) + 2.35 * sp_dt
+                        d_y0 = float(head['cy']) - 0.72 * sp_dt
+                        d_y1 = float(head['cy']) + 0.72 * sp_dt
+                        px0 = max(0, int(d_x0 - 0.15 * sp_dt))
+                        px1 = min(bw_dt, int(d_x1 + 0.20 * sp_dt))
+                        py0 = max(0, int(d_y0 - 0.20 * sp_dt))
+                        py1 = min(bh_dt, int(d_y1 + 0.20 * sp_dt))
+                        st_bar_xs = bars.get(head['staff'], ())
+                        has_own_dot = False
+                        if px1 - px0 >= 3 and py1 - py0 >= 3:
+                            win_h, win_w = py1 - py0, px1 - px0
+                            cnt_d, _, st_d, _ = cv2.connectedComponentsWithStats(
+                                np.ascontiguousarray(bare_dt[py0:py1, px0:px1].astype(np.uint8)), connectivity=8
+                            )
+                            for kd in range(1, cnt_d):
+                                ddx, ddy, ddw, ddh, dda = (int(v) for v in st_d[kd])
+                                if ddx == 0 or ddy == 0 or ddx + ddw >= win_w or ddy + ddh >= win_h:
+                                    continue
+                                if 0.14 * sp_dt <= ddw <= 0.62 * sp_dt and 0.14 * sp_dt <= ddh <= 0.62 * sp_dt:
+                                    if dda >= 0.45 * ddw * ddh and 0.45 <= ddw / ddh <= 2.2:
+                                        gx = px0 + ddx + 0.5 * ddw
+                                        gy = py0 + ddy + 0.5 * ddh
+                                        if d_x0 <= gx <= d_x1 and d_y0 <= gy <= d_y1:
+                                            if any(float(head['x1']) - 0.10 * sp_dt <= bx <= gx + 0.25 * sp_dt for bx in st_bar_xs):
+                                                continue
+                                            if any(o is not head and o['staff'] == head['staff']
+                                                   and o['x0'] - 0.15 * sp_dt <= gx <= o['x1'] + 0.15 * sp_dt
+                                                   and o['y0'] - 0.15 * sp_dt <= gy <= o['y1'] + 0.15 * sp_dt
+                                                   for o in heads):
+                                                continue
+                                            has_own_dot = True
+                                            break
+                        if not has_own_dot and float(pdt[1]) >= 0.955 and float(pdt[0]) <= 0.035:
+                            # Ultra-confident NoteNet v4 dot touching a staff line/stem: verify non-head, non-bar ink to right.
+                            next_b = min((bx for bx in st_bar_xs if bx > float(head['x1']) - 0.10 * sp_dt), default=float(bw_dt))
+                            rx0_base = float(head['x1']) + 0.12 * sp_dt
+                            if float(pdt[1]) >= 0.985 and float(pdt[0]) <= 0.010 and abs(float(head['place'])) >= 4.5:
+                                rx0_base = min(rx0_base, float(head['cx']) + 0.72 * sp_dt)
+                            rx0 = max(0, int(round(rx0_base)))
+                            rx1 = min(bw_dt, int(round(min(next_b - 0.18 * sp_dt, float(head['cx']) + 2.30 * sp_dt))))
+                            ry0 = max(0, int(round(d_y0)))
+                            ry1 = min(bh_dt, int(round(d_y1)))
+                            if rx1 > rx0 + 2 and ry1 > ry0 + 2:
+                                sub_d = (bare_dt[ry0:ry1, rx0:rx1] > 0).copy()
+                                for o in heads:
+                                    if o is head or o['staff'] != head['staff']:
+                                        continue
+                                    ox0 = max(0, int(o['x0']) - rx0)
+                                    ox1 = min(sub_d.shape[1], int(o['x1']) - rx0 + 1)
+                                    oy0 = max(0, int(o['y0']) - ry0)
+                                    oy1 = min(sub_d.shape[0], int(o['y1']) - ry0 + 1)
+                                    if ox1 > ox0 and oy1 > oy0:
+                                        sub_d[oy0:oy1, ox0:ox1] = False
+                                if int(sub_d.sum()) >= 4:
+                                    has_own_dot = True
+                        if not has_own_dot and float(pdt[1]) >= 0.985 and float(pdt[0]) <= 0.010:
+                            # Ultra-confident NoteNet dot sitting directly on/touching a staff line (stripped from bare):
+                            # strip continuous horizontal staff lines and vertical stems/barlines from layers['ink']
+                            # so only genuine dot bulges to the right of the notehead pass.
+                            ink_dt = layers['ink']
+                            next_b = min((bx for bx in st_bar_xs if bx > float(head['x1']) - 0.10 * sp_dt), default=float(bw_dt))
+                            rx0 = max(0, int(round(float(head['x1']) + 0.12 * sp_dt)))
+                            rx1 = min(bw_dt, int(round(min(next_b - 0.18 * sp_dt, float(head['cx']) + 2.35 * sp_dt))))
+                            ry0 = max(0, int(round(d_y0)))
+                            ry1 = min(bh_dt, int(round(d_y1)))
+                            if rx1 > rx0 + 2 and ry1 > ry0 + 2:
+                                pad_h = max(6, int(round(0.95 * sp_dt)))
+                                pad_v = max(6, int(round(0.85 * sp_dt)))
+                                ex0 = max(0, rx0 - pad_h)
+                                ex1 = min(bw_dt, rx1 + pad_h)
+                                ey0 = max(0, ry0 - pad_v)
+                                ey1 = min(bh_dt, ry1 + pad_v)
+                                sub_ext = (ink_dt[ey0:ey1, ex0:ex1] > 0).astype(np.uint8)
+                                h_ker = np.ones((1, max(9, int(round(0.95 * sp_dt)))), np.uint8)
+                                v_ker = np.ones((max(9, int(round(1.15 * sp_dt))), 1), np.uint8)
+                                h_lines = cv2.morphologyEx(sub_ext, cv2.MORPH_OPEN, h_ker)
+                                v_lines = cv2.morphologyEx(sub_ext, cv2.MORPH_OPEN, v_ker)
+                                bulge = (sub_ext > 0) & (h_lines == 0) & (v_lines == 0)
+                                sub_i = bulge[ry0 - ey0:ry1 - ey0, rx0 - ex0:rx1 - ex0].copy()
+                                for o in heads:
+                                    if o is head or o['staff'] != head['staff']:
+                                        continue
+                                    ox0 = max(0, int(o['x0']) - rx0)
+                                    ox1 = min(sub_i.shape[1], int(o['x1']) - rx0 + 1)
+                                    oy0 = max(0, int(o['y0']) - ry0)
+                                    oy1 = min(sub_i.shape[0], int(o['y1']) - ry0 + 1)
+                                    if ox1 > ox0 and oy1 > oy0:
+                                        sub_i[oy0:oy1, ox0:ox1] = False
+                                if int(sub_i.sum()) >= 5:
+                                    has_own_dot = True
+                        if has_own_dot and not head.get('_no_nn_dot'):
+                            head['dot'] = True
+                    elif head.get('dot') and (
+                        (not crisp_engraved_page and head['stems'] and not head.get('dot_sure')
+                         and float(pdt[0]) >= 0.92 and float(pdt[1]) <= 0.06)
+                        or (not crisp_engraved_page and not head['stems']
+                            and float(pdt[0]) >= 0.96 and float(pdt[1]) <= 0.025)
+                        or (not crisp_engraved_page and float(pdt[0]) >= 0.960 and float(pdt[1]) <= 0.040)
+                        or (head['stems'] and not head.get('dot_sure') and space >= 15.0
+                            and float(pdt[0]) >= 0.992 and float(pdt[1]) <= 0.008)
+                    ):
+                        head['dot'] = False
+                        head['dot_sure'] = False
+                # 5. Two-stage accidental recovery & false-accidental veto (NoteNet + SymNet-Hand consensus).
+                best_ac = int(pac.argmax())
+                if head.get('sign') is None and _acc_ver_map.get(hi_nn, False):
+                    head['sign'] = {1: 1, 2: -1, 3: 0}[best_ac]
+                elif head.get('sign') is not None and hi_nn in _acc_veto_set:
+                    head['sign'] = None
+                elif head.get('sign') is not None and hi_nn in _acc_flip_map:
+                    head['sign'] = _acc_flip_map[hi_nn]
+                nn_kept.append(head)
+            heads = nn_kept
+
+            # On single-staff monophonic chant pages, drop phantom filled heads formed by the thick
+            # top-right rim+stem corner of a hollow half note (transferring its up-stem back to the hollow note).
+            if not crisp_engraved_page and _nn_single_staff and len(heads) >= 6:
+                _poly_cols_m = 0
+                for _hm in heads:
+                    if any(s['direction'] == 'up' for s in _hm.get('stems') or ()):
+                        if any(
+                            o is not _hm and o['staff'] == _hm['staff']
+                            and any(s['direction'] == 'down' for s in o.get('stems') or ())
+                            and abs(float(o['cx']) - float(_hm['cx'])) <= 0.90 * space
+                            and abs(float(o['place']) - float(_hm['place'])) >= 1.5
+                            for o in heads
+                        ):
+                            _poly_cols_m += 1
+                if _poly_cols_m <= 1:
+                    _rim_drop: set[int] = set()
+                    for _hf in heads:
+                        if _hf.get('hollow') or _hf.get('from_handdet'):
+                            continue
+                        _sp_m = float(staves[int(_hf['staff'])].get('space') or space)
+                        _hol_m = next((
+                            o for o in heads
+                            if o is not _hf and o['staff'] == _hf['staff'] and o.get('hollow')
+                            and 0.0 <= float(_hf['cx']) - float(o['cx']) <= 0.65 * _sp_m
+                            and 0.30 <= float(_hf['place']) - float(o['place']) <= 1.25
+                        ), None)
+                        if _hol_m is not None:
+                            _rim_drop.add(id(_hf))
+                            _up_f = [s for s in (_hf.get('stems') or ()) if s['direction'] == 'up']
+                            if _up_f and not any(s['direction'] == 'up' for s in (_hol_m.get('stems') or ())):
+                                _hol_m['stems'] = _up_f
+                    if _rim_drop:
+                        heads = [h for h in heads if id(h) not in _rim_drop]
+
+    # Drop pancake-flat horizontal ledger-line crossings mistakenly detected as classical filled heads
+    # sitting strictly between the staff and a real outer filled notehead on the exact same stem.
+    if heads and not crisp_engraved_page:
+        _ledg_drop: set[int] = set()
+        for h_ld in heads:
+            if h_ld.get('hollow') or h_ld.get('from_handdet') or len(h_ld.get('stems') or ()) != 1:
+                continue
+            pl_ld = float(h_ld['place'])
+            if abs(pl_ld) < 5.5:
+                continue
+            sp_ld = float(staves[int(h_ld['staff'])].get('space') or space)
+            bw_ld = float(h_ld['x1'] - h_ld['x0'] + 1)
+            bh_ld = float(h_ld['y1'] - h_ld['y0'] + 1)
+            if not (bw_ld >= 1.45 * sp_ld and bh_ld <= 0.62 * sp_ld and bw_ld >= 2.4 * max(1.0, bh_ld)):
+                continue
+            st_ld = h_ld['stems'][0]
+            dir_ld, sx_ld = st_ld['direction'], float(st_ld['x'])
+            if any(
+                o is not h_ld and o['staff'] == h_ld['staff'] and not o.get('hollow')
+                and float(o['y1'] - o['y0'] + 1) >= 0.70 * sp_ld
+                and ((pl_ld > 0 and float(o['place']) >= pl_ld + 1.2)
+                     or (pl_ld < 0 and float(o['place']) <= pl_ld - 1.2))
+                and any(os_s['direction'] == dir_ld and abs(float(os_s['x']) - sx_ld) <= 0.40 * sp_ld
+                        for os_s in (o.get('stems') or ()))
+                for o in heads
+            ):
+                _ledg_drop.add(id(h_ld))
+        if _ledg_drop:
+            heads = [h for h in heads if id(h) not in _ledg_drop]
+
+    # Milestone H6: Standalone high-confidence HandDetNet v3 accidental association (Ch 6=sharp, 7=flat, 8=natural)
+    # on non-crisp handwritten pages, corroborated by SymNet-Hand or NoteNet v4 on the single nearest right-hand head.
+    if not crisp_engraved_page and hd_acc_dets and heads and (hand_w is not None or sym_w is not None):
+        strong_accs = [ad for ad in hd_acc_dets if float(ad['prob']) >= 0.58]
+        if strong_accs:
+            acc_pts_hd = [(int(ad['staff']), float(ad['cx']), float(ad['cy'])) for ad in strong_accs]
+            acc_pr_h = classify.classify_points(layers, acc_pts_hd, hand_w) if hand_w is not None else None
+            acc_pr_s = classify.classify_points(layers, acc_pts_hd, sym_w) if sym_w is not None else None
+            for idx_ad, ad in enumerate(strong_accs):
+                st_a = int(ad['staff'])
+                ch_a = int(ad['ch'])
+                adx, ady = float(ad['cx']), float(ad['cy'])
+                prob_a = float(ad['prob'])
+                sp_a = float(staves[st_a].get('space') or space)
+                if adx <= ends[st_a] + 0.15 * sp_a:
+                    continue
+                if TIMES and any(sign['x0'] - 0.2 * sp_a <= adx <= sign['x1'] + 0.2 * sp_a for sign in times.get(st_a, [])):
+                    continue
+                st_bars_ad = bars.get(st_a, ())
+                if any(abs(adx - bx) <= 0.18 * sp_a for bx in st_bars_ad):
+                    continue
+                # Find the single nearest un-signed notehead strictly to the right on the same staff.
+                want_sign_a = {6: 1, 7: -1, 8: 0}[ch_a]
+                want_nn_cls = ch_a - 5  # 1=sharp, 2=flat, 3=natural
+                want_sym_cls = {6: 9, 7: 10, 8: 11}[ch_a]
+                cands_r = []
+                for h_r in heads:
+                    if h_r['staff'] != st_a:
+                        continue
+                    dx_r = float(h_r['cx']) - adx
+                    dy_r = abs(float(h_r['cy']) - ady)
+                    max_dx_ad = 2.90 if prob_a >= 0.78 else 2.75
+                    if not (0.40 * sp_a <= dx_r <= max_dx_ad * sp_a and dy_r <= 0.85 * sp_a):
+                        continue
+                    if any(adx - 0.10 * sp_a <= bx <= float(h_r['cx']) for bx in st_bars_ad):
+                        continue
+                    cands_r.append((dx_r + 1.4 * dy_r, h_r))
+                if not cands_r:
+                    continue
+                cands_r.sort(key=lambda t: t[0])
+                tgt_h = cands_r[0][1]
+                if tgt_h.get('sign') is not None:
+                    continue
+                nn_t = tgt_h.get('notenet')
+                p_nn_want = float(nn_t['acc'][want_nn_cls]) if nn_t is not None else 0.0
+                p_nn_none = float(nn_t['acc'][0]) if nn_t is not None else 0.5
+                pr_ah = acc_pr_h[idx_ad] if acc_pr_h is not None else acc_pr_s[idx_ad]
+                pr_as = acc_pr_s[idx_ad] if acc_pr_s is not None else pr_ah
+                p_sym_want = max(float(pr_ah[want_sym_cls]), float(pr_as[want_sym_cls]))
+                p_sym_head = min(float(pr_ah[:4].sum()), float(pr_as[:4].sum()))
+                ok_hd_acc = (
+                    (prob_a >= 0.58 and p_nn_want >= 0.45 and p_nn_none <= 0.45)
+                    or (prob_a >= 0.68 and p_sym_want >= 0.65 and p_sym_head <= 0.12 and p_nn_none <= 0.82)
+                    or (prob_a >= 0.82 and p_sym_want >= 0.40 and p_sym_head <= 0.10 and p_nn_none <= 0.75)
+                    or (prob_a >= 0.68 and p_sym_want >= 0.92 and p_sym_head <= 0.03
+                        and (float(tgt_h['cx']) - adx) >= 2.05 * sp_a and p_nn_none <= 0.94)
+                    or (prob_a >= 0.80 and p_sym_want >= 0.92 and p_sym_head <= 0.03
+                        and (float(tgt_h['cx']) - adx) >= 0.95 * sp_a)
+                    or (prob_a >= 0.82 and p_sym_want >= 0.62 and p_sym_head <= 0.03
+                        and (float(tgt_h['cx']) - adx) >= 1.05 * sp_a)
+                )
+                if ok_hd_acc:
+                    tgt_h['sign'] = want_sign_a
+
+    # Dual-SymNet & same-pitch cancellation natural (♮) recovery on non-crisp handwritten pages:
+    # rescues crisp naturals missed by NoteNet/HandDetNet (e.g. staggered double naturals, key-sig
+    # cancellations, and same-bar #/b cancellations confirmed by SymNet-Hand + SymNet-Clean).
+    if not crisp_engraved_page and heads and hand_w is not None and sym_w is not None:
+        _nat_offs = (0.95, 1.35, 1.75, 2.25, 2.65)
+        _sys_to_st_n: dict[int, list[int]] = {}
+        for _si_n, _st_n in enumerate(staves):
+            _sys_to_st_n.setdefault(int(_st_n['system']), []).append(_si_n)
+        _ver_bars_n: dict[int, list[float]] = {}
+        for _si_n, _bxs_n in bars.items():
+            _peers_n = [p for p in _sys_to_st_n.get(int(staves[_si_n]['system']), [_si_n]) if p != _si_n]
+            if not _peers_n:
+                _ver_bars_n[_si_n] = list(_bxs_n)
+            else:
+                _sp_n = float(staves[_si_n].get('space') or space)
+                _ver_bars_n[_si_n] = [
+                    bx for bx in _bxs_n
+                    if any(abs(bx - pbx) <= 1.0 * _sp_n for p in _peers_n for pbx in bars.get(p, ()))
+                ]
+        _nat_cands: list[tuple[dict, int, float, float, float, bool, bool, list[float]]] = []
+        _bare_n = layers['bare'] > 0
+        _bh_n, _bw_n = _bare_n.shape
+        for _hn in heads:
+            if _hn.get('sign') is not None:
+                continue
+            _st_n = int(_hn['staff'])
+            _sp_n = float(staves[_st_n].get('space') or space)
+            _cx_n, _cy_n = float(_hn['cx']), float(_hn['cy'])
+            if _cx_n <= ends[_st_n] + 0.55 * _sp_n:
+                continue
+            _st_bars_n = _ver_bars_n.get(_st_n, ())
+            _pl_n = round(float(_hn['place']))
+            _recent_acc = any(
+                o is not _hn and o['staff'] == _st_n and o.get('sign') in (1, -1)
+                and round(float(o['place'])) == _pl_n
+                and 0.8 * _sp_n <= _cx_n - float(o['cx']) <= 18.0 * _sp_n
+                for o in heads
+            )
+            _has_hd_nat = any(
+                int(ad['staff']) == _st_n and int(ad['ch']) == 8 and float(ad['prob']) >= 0.25
+                and 0.40 * _sp_n <= _cx_n - float(ad['cx']) <= 2.95 * _sp_n
+                and abs(float(ad['cy']) - _cy_n) <= 0.90 * _sp_n
+                for ad in hd_acc_dets
+            )
+            _valid_offs: list[float] = []
+            _ny0 = max(0, int(round(_cy_n - 0.65 * _sp_n)))
+            _ny1 = min(_bh_n, int(round(_cy_n + 0.65 * _sp_n)))
+            for _off_n in _nat_offs:
+                _px_n = _cx_n - _off_n * _sp_n
+                if _px_n <= ends[_st_n] + 0.15 * _sp_n:
+                    continue
+                if any(_px_n - 0.10 * _sp_n <= bx <= _cx_n for bx in _st_bars_n):
+                    continue
+                if any(
+                    o is not _hn and o['staff'] == _st_n
+                    and _px_n - 0.15 * _sp_n <= float(o['cx']) <= _cx_n - 0.45 * _sp_n
+                    and abs(float(o['cy']) - _cy_n) <= 1.15 * _sp_n
+                    for o in heads
+                ):
+                    continue
+                _nx0 = max(0, int(round(_px_n - 0.45 * _sp_n)))
+                _nx1 = min(_bw_n, int(round(_px_n + 0.45 * _sp_n)))
+                if _ny1 <= _ny0 or _nx1 <= _nx0 or int(_bare_n[_ny0:_ny1, _nx0:_nx1].sum()) < 8:
+                    continue
+                _valid_offs.append(_off_n)
+            if _valid_offs:
+                _nat_cands.append((_hn, _st_n, _cx_n, _cy_n, _sp_n, _recent_acc, _has_hd_nat, _valid_offs))
+        if _nat_cands:
+            _nat_pts: list[tuple[int, float, float]] = []
+            for _, _st_n, _cx_n, _cy_n, _sp_n, _, _, _voffs in _nat_cands:
+                for _off_n in _voffs:
+                    _nat_pts.append((_st_n, _cx_n - _off_n * _sp_n, _cy_n))
+            _nat_ph = classify.classify_points(layers, _nat_pts, hand_w)
+            _nat_ps = classify.classify_points(layers, _nat_pts, sym_w)
+            _gi_n = 0
+            for _hn, _st_n, _cx_n, _cy_n, _sp_n, _recent_acc, _has_hd_nat, _voffs in _nat_cands:
+                _ok_nat = False
+                for _ in _voffs:
+                    _prh_n = _nat_ph[_gi_n]
+                    _prs_n = _nat_ps[_gi_n]
+                    _gi_n += 1
+                    if _ok_nat:
+                        continue
+                    _sh_n, _sc_n = float(_prh_n[11]), float(_prs_n[11])
+                    _sh_hd = float(_prh_n[:4].sum())
+                    _sc_hd = float(_prs_n[:4].sum())
+                    if (
+                        (_sh_n >= 0.95 and _sc_n >= 0.92 and _sh_hd <= 0.05 and _sc_hd <= 0.05)
+                        or (_recent_acc and _sh_n >= 0.80 and _sh_hd <= 0.06
+                            and _sh_n > max(float(_prh_n[9]), float(_prh_n[10])) + 0.50)
+                        or (_recent_acc and _has_hd_nat and _sh_n >= 0.60 and _sh_hd <= 0.10)
+                    ):
+                        _ok_nat = True
+                if _ok_nat:
+                    _hn['sign'] = 0
+
+    # Clear false duplicate accidentals on displaced 2nd-interval chord mates when NoteNet confirms
+    # one mate owns the accidental (>= 0.85) and the other mate has no accidental (p_none >= 0.92).
+    if not crisp_engraved_page and heads:
+        _sign_to_cls = {1: 1, -1: 2, 0: 3}
+        for h_a in heads:
+            sg_a = h_a.get('sign')
+            nn_a = h_a.get('notenet')
+            if sg_a not in _sign_to_cls or nn_a is None:
+                continue
+            cls_a = _sign_to_cls[sg_a]
+            if float(nn_a['acc'][0]) < 0.92 or float(nn_a['acc'][cls_a]) > 0.04:
+                continue
+            sp_a = float(staves[int(h_a['staff'])].get('space') or space)
+            if any(
+                h_b is not h_a and h_b['staff'] == h_a['staff'] and h_b.get('sign') == sg_a
+                and abs(float(h_b['cx']) - float(h_a['cx'])) <= 1.25 * sp_a
+                and 0.50 <= abs(float(h_b['place']) - float(h_a['place'])) <= 1.55
+                and h_b.get('notenet') is not None
+                and float(h_b['notenet']['acc'][cls_a]) >= 0.85
+                for h_b in heads
+            ):
+                h_a['sign'] = None
+
+    # Burned-out / hollow-stencil quarter-note classifier (e.g. Karam photocopy-hollowed small circles ~0.6*sp
+    # with floating detached stems vs genuine wide hollow half/whole ovals ~1.25*sp on the same page).
+    if not crisp_engraved_page and len(heads) >= 24:
+        def _head_ink_w(h_k: dict) -> float:
+            sp_k = float(staves[h_k['staff']].get('space') or space)
+            if 'local_ink_w' in h_k:
+                return float(h_k['local_ink_w'])
+            return float(h_k['x1'] - h_k['x0']) / max(1.0, sp_k)
+
+        n_hol_st = sum(1 for h in heads if h['hollow'] and h['stems'])
+        n_fil_st = sum(1 for h in heads if not h['hollow'] and h['stems'])
+        small_hol = [h for h in heads if h['hollow'] and h['stems'] and _head_ink_w(h) <= 0.86]
+        big_hol = [h for h in heads if h['hollow'] and _head_ink_w(h) >= 1.05]
+        hol_with_t = sum(1 for h in heads if h['hollow'] and h['stems'] and any((h.get('tails') or {}).values()))
+        if (n_hol_st >= 20 and n_hol_st >= 2.2 * max(1, n_fil_st)
+                and len(small_hol) >= 10 and len(big_hol) >= 6):
+            med_sm = float(np.median([_head_ink_w(h) for h in small_hol]))
+            med_bg = float(np.median([_head_ink_w(h) for h in big_hol]))
+            if hol_with_t >= 2 or (med_bg >= 1.42 * med_sm and len(small_hol) >= 0.22 * n_hol_st):
+                w_split = float(np.clip(0.5 * (med_sm + med_bg) + 0.08, 0.94, 1.10))
+                for h in heads:
+                    if not h['hollow']:
+                        continue
+                    wk = _head_ink_w(h)
+                    has_tk = any((h.get('tails') or {}).values())
+                    if h['stems']:
+                        _nn_st_k = h.get('notenet')
+                        _nn_keeps_hol = (
+                            _nn_st_k is not None
+                            and float(_nn_st_k['kind'][1]) >= 0.90 and float(_nn_st_k['kind'][0]) <= 0.06
+                        )
+                        if (wk < w_split or has_tk) and not _nn_keeps_hol:
+                            h['hollow'] = False
+                    else:
+                        # Stemless circle/oval on a detached-stem stencil page: look for a floating vertical stem tick above/below.
+                        st_k = staves[h['staff']]
+                        sp_k = float(st_k.get('space') or space)
+                        cx_k, cy_k = float(h['cx']), float(h['cy'])
+                        found_d = None
+                        for sk in layers['strokes']:
+                            sx_k = float(sk['x'])
+                            if abs(sx_k - cx_k) > 0.72 * sp_k:
+                                continue
+                            if any(abs(sx_k - bx) <= 0.25 * sp_k for bx in bars.get(h['staff'], ())):
+                                continue
+                            sy0, sy1 = int(sk['y0']), int(sk['y1'])
+                            if (sy1 - sy0 + 1) < 0.55 * sp_k:
+                                continue
+                            if sy0 < cy_k - 0.55 * sp_k and sy1 <= cy_k + 0.35 * sp_k and cy_k - sy1 <= 2.3 * sp_k:
+                                found_d = ('up', int(round(sx_k)), sy0)
+                                break
+                            if sy1 > cy_k + 0.55 * sp_k and sy0 >= cy_k - 0.35 * sp_k and sy0 - cy_k <= 2.3 * sp_k:
+                                found_d = ('down', int(round(sx_k)), sy1)
+                                break
+                        _nn_st_k = h.get('notenet')
+                        _nn_keeps_hol = (
+                            _nn_st_k is not None
+                            and float(_nn_st_k['kind'][1]) >= 0.90 and float(_nn_st_k['kind'][0]) <= 0.06
+                        )
+                        if found_d is not None:
+                            dk, sx_f, ey_f = found_d
+                            h['stems'] = [{'direction': dk, 'x': sx_f, 'end': ey_f, 'length': float(abs(cy_k - ey_f))}]
+                            if wk < w_split and not _nn_keeps_hol:
+                                h['hollow'] = False
+                        elif wk < w_split - 0.06 and float(h.get('hole', 0.0) or 0.0) < 0.25 and not _nn_keeps_hol:
+                            dk = 'up' if float(h['place']) < 0 else 'down'
+                            h['stems'] = [{'direction': dk, 'x': int(round(cx_k)), 'end': int(round(cy_k + (-2.0 if dk == 'up' else 2.0) * sp_k)), 'length': 2.0 * sp_k, 'lost': True}]
+                            h['hollow'] = False
+
+    # Generalized detached-stem recovery for handwritten pages where floating vertical stems sit 2..8px
+    # detached from small filled/hollow noteheads (e.g. Pascha/Karam manuscripts): recover true stem
+    # direction, voice assignment, and beamed/flagged 8th-note tails.
+    if not crisp_engraved_page and layers.get('strokes'):
+        detached_staves: set[int] = set()
+        for h in heads:
+            if h.get('_no_detached_stem'):
+                continue
+            has_real_stem = any(not s.get('lost') for s in h.get('stems') or ())
+            if has_real_stem:
+                continue
+            nn_d = h.get('notenet')
+            if h['hollow']:
+                if not (h.get('half_stemless') or (nn_d is not None and float(nn_d['kind'][1]) >= 0.72 and float(nn_d['kind'][2]) <= 0.18)):
+                    continue
+            st_i = int(h['staff'])
+            st_d = staves[st_i]
+            sp_d = float(st_d.get('space') or space)
+            cx_d, cy_d = float(h['cx']), float(h['cy'])
+            st_bars_d = bars.get(st_i, ())
+            best_det = None
+            for sk in layers['strokes']:
+                sx_d = float(sk['x'])
+                dx_d = sx_d - cx_d
+                if abs(dx_d) > 0.72 * sp_d:
+                    continue
+                if any(abs(sx_d - bx) <= 0.25 * sp_d for bx in st_bars_d):
+                    continue
+                sy0, sy1 = int(sk['y0']), int(sk['y1'])
+                slen_d = sy1 - sy0 + 1
+                if slen_d < 0.75 * sp_d:
+                    continue
+                if sy0 < cy_d - 0.85 * sp_d and sy1 <= cy_d + 0.35 * sp_d and (cy_d - sy1) <= 1.65 * sp_d:
+                    if dx_d < -0.30 * sp_d:
+                        continue
+                    dist = abs(dx_d) + max(0.0, cy_d - sy1)
+                    if best_det is None or dist < best_det[0]:
+                        best_det = (dist, 'up', int(round(sx_d)), sy0)
+                elif sy1 > cy_d + 0.85 * sp_d and sy0 >= cy_d - 0.35 * sp_d and (sy0 - cy_d) <= 1.65 * sp_d:
+                    if dx_d > 0.30 * sp_d:
+                        continue
+                    dist = abs(dx_d) + max(0.0, sy0 - cy_d)
+                    if best_det is None or dist < best_det[0]:
+                        best_det = (dist, 'down', int(round(sx_d)), sy1)
+            if best_det is not None:
+                _, dk_d, sx_f, ey_f = best_det
+                h['stems'] = [{'direction': dk_d, 'x': sx_f, 'end': ey_f, 'length': float(abs(cy_d - ey_f))}]
+                h.pop('half_stemless', None)
+                if not h['hollow'] and nn_d is not None and float(nn_d['kind'][1]) >= 0.95 and float(nn_d['kind'][0]) <= 0.03:
+                    h['hollow'] = True
+                    h['tails'] = {}
+                    h['net_flip'] = True
+                detached_staves.add(st_i)
+        if detached_staves:
+            st_sub_d = [h for h in heads if h['staff'] in detached_staves]
+            saved_t_d = {id(h): dict(h.get('tails') or {}) for h in st_sub_d}
+            count_tails(layers, st_sub_d)
+            for h in st_sub_d:
+                if id(h) in saved_t_d:
+                    for d_k, v_k in saved_t_d[id(h)].items():
+                        h.setdefault('tails', {})[d_k] = max(v_k, h.get('tails', {}).get(d_k, 0))
+
+    # Detached opposing slim stem recovery on two-voice staves: when a photocopy break detaches
+    # the opposite-direction unison stem (e.g. a flagged downward eighth stem starting ~1*sp below
+    # an up-stem unison notehead), attach the slim stroke and re-read its flag/beam cleanly.
+    if crisp_engraved_page and heads and layers.get('strokes'):
+        _opp_staves: set[int] = set()
+        _by_st_opp: dict[int, list[dict]] = {}
+        for _ho in heads:
+            _by_st_opp.setdefault(int(_ho['staff']), []).append(_ho)
+        for _st_i, _sho in _by_st_opp.items():
+            _sto = staves[_st_i]
+            _spo = float(_sto.get('space') or space)
+            _upso = [float(o['cx']) for o in _sho if any(s['direction'] == 'up' for s in o.get('stems') or ())]
+            _dnso = [float(o['cx']) for o in _sho if any(s['direction'] == 'down' for s in o.get('stems') or ())]
+            if len(_upso) < 4 or len(_dnso) < 4:
+                continue
+            if sum(1 for ux in _upso if any(abs(ux - dx) <= 1.2 * _spo for dx in _dnso)) < 4:
+                continue
+            _bxs_o = sorted(float(bx) for bx in bars.get(_st_i, ()))
+            _owned_stms = [
+                (float(s['x']), min(float(o['cy']), float(s['end'])), max(float(o['cy']), float(s['end'])))
+                for o in _sho for s in (o.get('stems') or ())
+            ]
+            for _ho in _sho:
+                if _ho.get('hollow') or len(_ho.get('stems') or ()) != 1:
+                    continue
+                _cur_dir = _ho['stems'][0]['direction']
+                _opp_dir = 'down' if _cur_dir == 'up' else 'up'
+                _cxo, _cyo = float(_ho['cx']), float(_ho['cy'])
+                if any(o is not _ho and abs(float(o['cx']) - _cxo) <= 0.85 * _spo
+                       and any(s['direction'] == _opp_dir for s in o.get('stems') or ()) for o in _sho):
+                    continue
+                _bl = max((bx for bx in _bxs_o if bx < _cxo), default=float(_sto['x0']))
+                _br = min((bx for bx in _bxs_o if bx > _cxo), default=float(_sto['x1']))
+                if not any(_bl < float(o['cx']) < _br and any(s['direction'] == _opp_dir for s in o.get('stems') or ())
+                           for o in _sho):
+                    continue
+                _best_sk = None
+                for _sk in layers['strokes']:
+                    if not _sk.get('slim'):
+                        continue
+                    _sxo = float(_sk['x'])
+                    _dxo = _sxo - _cxo
+                    _sy0, _sy1 = int(_sk['y0']), int(_sk['y1'])
+                    _sleno = _sy1 - _sy0 + 1
+                    if _sleno < 1.35 * _spo:
+                        continue
+                    if any(abs(_sxo - bx) <= 0.35 * _spo for bx in _bxs_o):
+                        continue
+                    if any(abs(_sxo - ox) <= 0.35 * _spo and _sy0 <= oy1 + 4 and _sy1 >= oy0 - 4
+                           for ox, oy0, oy1 in _owned_stms):
+                        continue
+                    if any(j != _st_i and m['system'] == _sto['system'] and _sy0 <= m['rows'][4] and _sy1 >= m['rows'][0]
+                           for j, m in enumerate(staves)):
+                        continue
+                    if _opp_dir == 'down':
+                        if not (-0.68 * _spo <= _dxo <= -0.22 * _spo):
+                            continue
+                        if not (_cyo + 0.35 * _spo <= _sy0 <= _cyo + 1.35 * _spo):
+                            continue
+                        if _sy1 - _cyo < 2.2 * _spo:
+                            continue
+                        _dist_o = abs(_dxo + 0.48 * _spo) + (_sy0 - _cyo)
+                        if _best_sk is None or _dist_o < _best_sk[0]:
+                            _best_sk = (_dist_o, int(round(_sxo)), _sy1)
+                    else:
+                        if not (0.22 * _spo <= _dxo <= 0.68 * _spo):
+                            continue
+                        if not (_cyo - 1.35 * _spo <= _sy1 <= _cyo - 0.35 * _spo):
+                            continue
+                        if _cyo - _sy0 < 2.2 * _spo:
+                            continue
+                        _dist_o = abs(_dxo - 0.48 * _spo) + (_cyo - _sy1)
+                        if _best_sk is None or _dist_o < _best_sk[0]:
+                            _best_sk = (_dist_o, int(round(_sxo)), _sy0)
+                if _best_sk is not None:
+                    _, _sxf, _eyf = _best_sk
+                    _ho['stems'].append({'direction': _opp_dir, 'x': _sxf, 'end': _eyf, 'length': float(abs(_cyo - _eyf))})
+                    _owned_stms.append((float(_sxf), min(_cyo, float(_eyf)), max(_cyo, float(_eyf))))
+                    _opp_staves.add(_st_i)
+        if _opp_staves:
+            _sub_o = [h for h in heads if h['staff'] in _opp_staves]
+            _saved_to = {id(h): dict(h.get('tails') or {}) for h in _sub_o}
+            count_tails(layers, _sub_o)
+            for h in _sub_o:
+                if id(h) in _saved_to:
+                    for d_k, v_k in _saved_to[id(h)].items():
+                        h.setdefault('tails', {})[d_k] = max(v_k, h.get('tails', {}).get(d_k, 0))
+
+    # Re-run triplet detection on systems with newly added HandDetNet heads (since line 1315 ran before HandDetNet).
+    if heads and not crisp_engraved_page and any(h.get('from_handdet') for h in heads):
+        _hd_trip_sys = {staves[int(h['staff'])]['system'] for h in heads if h.get('from_handdet')}
+        _hd_trip_sub = [h for h in heads if staves[int(h['staff'])]['system'] in _hd_trip_sys]
+        _seen_tr = {(round(float(b['x0'])), round(float(b['x1'])), round(float(b['y']))) for b in triplets}
+        for _tb in mark_triplets(layers, _hd_trip_sub):
+            _tk = (round(float(_tb['x0'])), round(float(_tb['x1'])), round(float(_tb['y'])))
+            if _tk not in _seen_tr:
+                _seen_tr.add(_tk)
+                triplets.append(_tb)
+
+    # Never let staff_columns() silently drop a confirmed filled notehead on handwritten/faint-photocopy scans
+    # merely because its thin vertical stem faded or broke into 2-3 dashes (e.g. wedding-come-bless Soprano E4).
+    if heads and not crisp_engraved_page:
+        grey_fs = layers.get('grey')
+        paper_fs = float(np.percentile(grey_fs[::9, ::9], 85)) if (grey_fs is not None and grey_fs.size > 100) else 255.0
+        bh_fs, bw_fs = layers['bare'].shape
+        for h in heads:
+            if h['hollow'] or h.get('stems'):
+                continue
+            nn_fs = h.get('notenet')
+            sym_fs = h.get('symnet')
+            p_fil_nn = float(nn_fs['kind'][0]) if nn_fs is not None else 0.0
+            p_fp_nn = float(nn_fs['kind'][3]) if nn_fs is not None else 0.0
+            p_fil_sym = float(sym_fs[0]) if sym_fs is not None else 0.0
+            if not ((p_fil_nn >= 0.80 and p_fp_nn <= 0.08) or (p_fil_sym >= 0.85 and p_fp_nn <= 0.15)):
+                continue
+            st_i = int(h['staff'])
+            sp_fs = float(staves[st_i].get('space') or space)
+            cx_fs, cy_fs = float(h['cx']), float(h['cy'])
+            same_col = [o for o in heads if o is not h and o['staff'] == st_i and o.get('stems')
+                        and abs(float(o['cx']) - cx_fs) <= 0.65 * sp_fs]
+            d_v = None
+            if same_col:
+                if any(float(o['place']) < float(h['place']) - 0.5 and any(s['direction'] == 'down' for s in o['stems'])
+                       for o in same_col):
+                    d_v = 'up'
+                elif any(float(o['place']) > float(h['place']) + 0.5 and any(s['direction'] == 'up' for s in o['stems'])
+                         for o in same_col):
+                    d_v = 'down'
+            if d_v is None and grey_fs is not None:
+                rx_u = int(np.clip(round(float(h['x1'])), 2, bw_fs - 3))
+                rx_d = int(np.clip(round(float(h['x0'])), 2, bw_fs - 3))
+                y_u0 = max(0, int(round(cy_fs - 3.0 * sp_fs)))
+                y_u1 = max(y_u0 + 1, int(round(cy_fs - 0.5 * sp_fs)))
+                y_d0 = min(bh_fs - 1, int(round(cy_fs + 0.5 * sp_fs)))
+                y_d1 = min(bh_fs, int(round(cy_fs + 3.0 * sp_fs)))
+                up_dark = float((grey_fs[y_u0:y_u1, rx_u - 2:rx_u + 3].min(axis=1) < paper_fs - 25.0).mean()) if y_u1 > y_u0 + 4 else 0.0
+                dn_dark = float((grey_fs[y_d0:y_d1, rx_d - 2:rx_d + 3].min(axis=1) < paper_fs - 25.0).mean()) if y_d1 > y_d0 + 4 else 0.0
+                if up_dark >= dn_dark + 0.12:
+                    d_v = 'up'
+                elif dn_dark >= up_dark + 0.12:
+                    d_v = 'down'
+            if d_v is None:
+                d_v = 'up' if float(h['place']) < 0 else 'down'
+            sx_v = int(round(float(h['x1']) if d_v == 'up' else float(h['x0'])))
+            ey_v = int(round(cy_fs - 2.3 * sp_fs if d_v == 'up' else cy_fs + 2.3 * sp_fs))
+            h['stems'] = [{'direction': d_v, 'x': sx_v, 'end': ey_v, 'length': 2.3 * sp_fs, 'lost': True}]
+            if nn_fs is not None and float(nn_fs['flags'][1]) >= 0.85 and float(nn_fs['flags'][0]) <= 0.10:
+                h.setdefault('tails', {})[d_v] = 1
+
+    # Suppress same-stem same-side adjacent-step ledger-line duplicates: two real chord noteheads a 2nd
+    # apart on one stem must sit on OPPOSITE sides of the stem (|dx| >= 0.70*sp); stacked heads within
+    # 0.45*sp horizontally and <= 1.35 steps vertically on the same stem are a ledger-line/stem T-junction ghost.
+    if len(heads) >= 2:
+        drop_dup: set[int] = set()
+        for i in range(len(heads)):
+            if i in drop_dup:
+                continue
+            hi = heads[i]
+            if not hi.get('stems'):
+                continue
+            st_i = hi['staff']
+            sp_i = float(staves[st_i].get('space') or space)
+            for j in range(i + 1, len(heads)):
+                if j in drop_dup:
+                    continue
+                hj = heads[j]
+                if hj['staff'] != st_i or not hj.get('stems'):
+                    continue
+                in_staff_hd_dup = (
+                    not crisp_engraved_page
+                    and bool(hi.get('from_handdet')) != bool(hj.get('from_handdet'))
+                    and bool(hi.get('hollow')) == bool(hj.get('hollow'))
+                    and abs(float(hi['cx']) - float(hj['cx'])) <= 0.35 * sp_i
+                    and abs(float(hi['place']) - float(hj['place'])) <= 0.85
+                )
+                if abs(float(hi['place'])) < 5.0 and abs(float(hj['place'])) < 5.0 and not in_staff_hd_dup:
+                    continue
+                if abs(float(hi['cx']) - float(hj['cx'])) > 0.45 * sp_i:
+                    continue
+                dpl = abs(float(hi['place']) - float(hj['place']))
+                if dpl > 1.35:
+                    continue
+                shared_stem = any(
+                    si['direction'] == sj['direction'] and abs(float(si['x']) - float(sj['x'])) <= 0.35 * sp_i
+                    for si in hi['stems'] for sj in hj['stems']
+                )
+                if not shared_stem:
+                    continue
+                if in_staff_hd_dup and abs(float(hi['place'])) < 5.0 and abs(float(hj['place'])) < 5.0:
+                    if hj.get('from_handdet'):
+                        drop_dup.add(j)
+                    else:
+                        drop_dup.add(i)
+                        break
+                    continue
+                def _dup_score(h_cand: dict) -> float:
+                    nn_c = h_cand.get('notenet')
+                    sc = float(nn_c['kind'][:3].max()) if nn_c is not None else 0.5
+                    pl_c = abs(float(h_cand['place']))
+                    # Outside the staff, the ledger-line T-junction always lies closer to the staff than the notehead.
+                    if pl_c >= 5.5 and abs(pl_c - round(pl_c)) <= 0.35 and int(round(pl_c)) % 2 == 1:
+                        sc += 0.08
+                    return sc
+                if _dup_score(hi) >= _dup_score(hj):
+                    drop_dup.add(j)
+                else:
+                    drop_dup.add(i)
+                    break
+        if drop_dup:
+            heads = [h for idx_h, h in enumerate(heads) if idx_h not in drop_dup]
 
     # Restore barlines that were suppressed only by phantom heads later removed by filters or SymNet.
     for index, raw_xs in raw_bars.items():
@@ -2932,7 +5277,237 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if restored:
             bars[index] = sorted(cur_xs + restored)
 
+    # Unbroken grand-staff barline strokes: a continuous vertical stroke spanning from the top line of
+    # one staff across the inter-staff gap down to the bottom line of the next staff in the same system
+    # is always a true system barline (never a note stem).
+    by_sys_b: dict[int, list[int]] = {}
+    for si_b, st_b in enumerate(staves):
+        by_sys_b.setdefault(int(st_b['system']), []).append(si_b)
+    for sys_st_ids in by_sys_b.values():
+        if len(sys_st_ids) < 2:
+            continue
+        for si_a, si_b in zip(sys_st_ids, sys_st_ids[1:]):
+            st_a, st_b = staves[si_a], staves[si_b]
+            sp_ab = 0.5 * (float(st_a.get('space') or space) + float(st_b.get('space') or space))
+            y_top_a = float(st_a['rows'][0]) + 0.5 * sp_ab
+            y_bot_b = float(st_b['rows'][4]) - 0.5 * sp_ab
+            x_min_ab = max(ends[si_a], ends[si_b]) + 0.5 * sp_ab
+            x_max_ab = min(float(st_a['x1']), float(st_b['x1'])) - 0.5 * sp_ab
+            for sk in layers.get('strokes') or ():
+                sx_k = float(sk['x'])
+                if not (x_min_ab < sx_k < x_max_ab):
+                    continue
+                if float(sk['y0']) <= y_top_a and float(sk['y1']) >= y_bot_b:
+                    for si_u in (si_a, si_b):
+                        if not any(abs(sx_k - bx) <= 0.85 * sp_ab for bx in bars.get(si_u, ())):
+                            bars[si_u] = sorted(bars.get(si_u, []) + [sx_k])
+
+    # Cross-staff within-system barline synchronization: in multi-staff systems, barlines span all staves
+    # vertically (modulo slight scan tilt). Propagate interior barlines confirmed by sibling staves when
+    # vertical ink confirms the barline on a missing staff, and suppress single-staff orphan interior bars
+    # on 3+/4-staff systems that have zero ink support on any sibling staff.
+    ink_bar = layers['ink']
+    bh_b, bw_b = ink_bar.shape
+    for sys_st_ids in by_sys_b.values():
+        n_sys = len(sys_st_ids)
+        if n_sys < 2:
+            continue
+        # Gather interior barlines from all staves in this system and cluster horizontally within 1.0*space.
+        all_pts: list[tuple[float, int]] = []
+        for si_b in sys_st_ids:
+            st_b = staves[si_b]
+            for bx in bars.get(si_b, []):
+                if ends[si_b] + 0.5 * space < bx < float(st_b['x1']) - 0.6 * space:
+                    all_pts.append((float(bx), si_b))
+        all_pts.sort(key=lambda t: t[0])
+        clusters: list[list[tuple[float, int]]] = []
+        for bx, si_b in all_pts:
+            if clusters and bx - clusters[-1][-1][0] <= 1.0 * space and all(s != si_b for _, s in clusters[-1]):
+                clusters[-1].append((bx, si_b))
+            else:
+                clusters.append([(bx, si_b)])
+
+        def _bar_col_cov(si_t: int, x_est: float) -> tuple[float, float]:
+            st_t = staves[si_t]
+            sp_t = float(st_t.get('space') or space)
+            r0 = max(0, int(round(float(st_t['rows'][0]))))
+            r4 = min(bh_b - 1, int(round(float(st_t['rows'][4]))))
+            if r4 <= r0 + 4:
+                return 0.0, x_est
+            c0 = max(0, int(round(x_est - 0.75 * sp_t)))
+            c1 = min(bw_b, int(round(x_est + 0.75 * sp_t)) + 1)
+            if c1 <= c0:
+                return 0.0, x_est
+            sh_t = [h for h in heads if h['staff'] == si_t]
+            stems_t = [float(s['x']) for h in sh_t for s in h.get('stems', ())]
+            sub = ink_bar[r0:r4 + 1, c0:c1] > 0
+            # Allow +/-1 px per-row horizontal jitter for slightly tilted handwritten barlines.
+            col_cov = cv2.dilate(sub.astype(np.uint8), np.ones((1, 3), np.uint8)).mean(axis=0)
+            best_c = 0.0
+            best_x = x_est
+            for k_c in range(c1 - c0):
+                gx = float(c0 + k_c)
+                if any(float(h['x0']) - 0.22 * sp_t <= gx <= float(h['x1']) + 0.22 * sp_t for h in sh_t):
+                    continue
+                if any(abs(gx - sx) <= 0.42 * sp_t for sx in stems_t):
+                    continue
+                cv_v = float(col_cov[k_c])
+                if cv_v > best_c:
+                    best_c = cv_v
+                    best_x = gx
+            return best_c, best_x
+
+        for cl in clusters:
+            present_s = {s for _, s in cl}
+            if len(cl) == 1 and n_sys >= 3:
+                # Rule 2: Suppress single-staff orphan barline on 3+/4-staff systems if zero siblings show vertical ink;
+                # otherwise, when missing siblings exhibit solid unobstructed barline ink (>= 0.90), propagate cleanly.
+                bx_o, si_o = cl[0]
+                sib_covs = [(s_other, *_bar_col_cov(s_other, bx_o)) for s_other in sys_st_ids if s_other != si_o]
+                if not any(cov >= 0.72 for _, cov, _ in sib_covs):
+                    bars[si_o] = [x for x in bars.get(si_o, []) if abs(x - bx_o) > 1e-3]
+                    continue
+                strong_sibs = [
+                    (s_other, best_x) for s_other, cov, best_x in sib_covs
+                    if cov >= 0.90
+                    and ends[s_other] + 0.5 * space < best_x < float(staves[s_other]['x1']) - 0.5 * space
+                    and not any(abs(best_x - cx) <= 1.2 * space for cx in bars.get(s_other, []))
+                ]
+                if len(strong_sibs) >= max(1, n_sys - 2):
+                    for s_other, best_x in strong_sibs:
+                        bars[s_other] = sorted(bars.get(s_other, []) + [best_x])
+                continue
+            if (n_sys == 2 and len(cl) == 1) or (n_sys >= 3 and len(cl) >= 2):
+                # Rule 1: Linear-tilt estimate of barline x on missing sibling staves (strictly clear of stems/heads).
+                ys_c = np.array([float(staves[s]['rows'][2]) for _, s in cl], dtype=np.float64)
+                xs_c = np.array([bx for bx, _ in cl], dtype=np.float64)
+                if len(cl) >= 2 and float(ys_c.max() - ys_c.min()) > 10.0:
+                    slope, intercept = np.polyfit(ys_c, xs_c, 1)
+                else:
+                    slope, intercept = 0.0, float(xs_c.mean())
+                for si_m in sys_st_ids:
+                    if si_m in present_s:
+                        continue
+                    x_est = float(slope * float(staves[si_m]['rows'][2]) + intercept)
+                    if not (ends[si_m] + 0.5 * space < x_est < float(staves[si_m]['x1']) - 0.5 * space):
+                        continue
+                    if any(abs(x_est - cx) <= 1.2 * space for cx in bars.get(si_m, [])):
+                        continue
+                    cov, best_x = _bar_col_cov(si_m, x_est)
+                    need_cov = 0.90 if n_sys == 2 else (0.72 if len(cl) == 2 else 0.55)
+                    unanimous_open = (n_sys >= 3 and len(cl) >= n_sys - 1
+                                      and not any(float(h['x0']) <= x_est <= float(h['x1'])
+                                                  for h in heads if h['staff'] == si_m))
+                    if cov >= need_cov:
+                        bars[si_m] = sorted(bars.get(si_m, []) + [best_x])
+                    elif unanimous_open:
+                        bars[si_m] = sorted(bars.get(si_m, []) + [best_x if cov >= 0.35 else x_est])
+
+    # Split duplicated opposing stems on stacked 3rd/4th chord pairs: when two vertically stacked heads
+    # in the same column both grabbed the exact same up-stem AND the exact same down-stem, the upper head
+    # owns the up-stem (Voice 1) and the lower head owns the down-stem (Voice 2).
+    if len(heads) >= 2:
+        for _i_ds, _h1_ds in enumerate(heads):
+            if len(_h1_ds.get('stems') or ()) != 2:
+                continue
+            _dirs1 = {s['direction'] for s in _h1_ds['stems']}
+            if _dirs1 != {'up', 'down'}:
+                continue
+            _sp_ds = float(staves[_h1_ds['staff']].get('space') or space)
+            for _h2_ds in heads[_i_ds + 1:]:
+                if _h2_ds['staff'] != _h1_ds['staff'] or bool(_h2_ds.get('hollow')) != bool(_h1_ds.get('hollow')):
+                    continue
+                if len(_h2_ds.get('stems') or ()) != 2 or {s['direction'] for s in _h2_ds['stems']} != {'up', 'down'}:
+                    continue
+                if abs(float(_h1_ds['cx']) - float(_h2_ds['cx'])) > 0.55 * _sp_ds:
+                    continue
+                if abs(float(_h1_ds['place']) - float(_h2_ds['place'])) < 1.35:
+                    continue
+                _u1 = next(s for s in _h1_ds['stems'] if s['direction'] == 'up')
+                _d1 = next(s for s in _h1_ds['stems'] if s['direction'] == 'down')
+                _u2 = next(s for s in _h2_ds['stems'] if s['direction'] == 'up')
+                _d2 = next(s for s in _h2_ds['stems'] if s['direction'] == 'down')
+                if abs(float(_u1['x']) - float(_u2['x'])) <= 0.30 * _sp_ds and abs(float(_d1['x']) - float(_d2['x'])) <= 0.30 * _sp_ds:
+                    _hi_ds, _lo_ds = (_h1_ds, _h2_ds) if float(_h1_ds['place']) > float(_h2_ds['place']) else (_h2_ds, _h1_ds)
+                    _hi_ds['stems'] = [s for s in _hi_ds['stems'] if s['direction'] == 'up']
+                    _lo_ds['stems'] = [s for s in _lo_ds['stems'] if s['direction'] == 'down']
+                    if _hi_ds.get('tails'):
+                        _hi_ds['tails'] = {k: v for k, v in _hi_ds['tails'].items() if k == 'up'}
+                    if _lo_ds.get('tails'):
+                        _lo_ds['tails'] = {k: v for k, v in _lo_ds['tails'].items() if k == 'down'}
+                    break
+
+    # Recover tie-crossed multi-staff barlines on ruler-aligned pages: when every other system on a 3+ system
+    # page shares an aligned interior barline column at x_p AND every staff of the remaining multi-staff system
+    # simultaneously shows >= 0.95 unobstructed vertical ink coverage (with >= 65% slim barline rows <= 0.38*sp),
+    # restore that tie-crossed barline across the system.
+    if len(by_sys_b) >= 3:
+        _page_bxs = sorted(
+            (float(bx), int(st_pb['system']))
+            for si_pb, st_pb in enumerate(staves)
+            for bx in bars.get(si_pb, ())
+            if ends[si_pb] + 1.5 * space < bx < float(st_pb['x1']) - 1.5 * space
+        )
+        _page_cols: list[list[tuple[float, int]]] = []
+        for _bx_p, _sy_p in _page_bxs:
+            if _page_cols and _bx_p - _page_cols[-1][-1][0] <= 0.9 * space:
+                _page_cols[-1].append((_bx_p, _sy_p))
+            else:
+                _page_cols.append([(_bx_p, _sy_p)])
+        _need_sys = len(by_sys_b) - 1
+        for _pcol in _page_cols:
+            if len(_pcol) < 2 * _need_sys or len({sy for _, sy in _pcol}) < _need_sys:
+                continue
+            _x_ref = float(np.median([bx for bx, _ in _pcol]))
+            for _sys_ids in by_sys_b.values():
+                if len(_sys_ids) < 2:
+                    continue
+                if any(abs(bx - _x_ref) <= 2.4 * space for _si in _sys_ids for bx in bars.get(_si, ())):
+                    continue
+                _hits_tc: list[tuple[int, float]] = []
+                for _si in _sys_ids:
+                    _st_i = staves[_si]
+                    _sp_i = float(_st_i.get('space') or space)
+                    if not (ends[_si] + 1.5 * _sp_i < _x_ref < float(_st_i['x1']) - 1.5 * _sp_i):
+                        break
+                    _sh_i = [h for h in heads if h['staff'] == _si]
+                    _stms_i = [float(s['x']) for h in _sh_i for s in (h.get('stems') or ())]
+                    _r0_i = max(0, int(round(float(_st_i['rows'][0]))))
+                    _r4_i = min(bh_b - 1, int(round(float(_st_i['rows'][4]))))
+                    _c0_i = max(0, int(round(_x_ref - 0.85 * _sp_i)))
+                    _c1_i = min(bw_b, int(round(_x_ref + 0.85 * _sp_i)) + 1)
+                    if _r4_i <= _r0_i + 4 or _c1_i <= _c0_i + 2:
+                        break
+                    _sub_i = (ink_bar[_r0_i:_r4_i + 1, _c0_i:_c1_i] > 0).astype(np.uint8)
+                    _cov_arr = cv2.dilate(_sub_i, np.ones((1, 3), np.uint8)).mean(axis=0)
+                    _best_k = None
+                    for _kc in range(_c1_i - _c0_i):
+                        _gx = float(_c0_i + _kc)
+                        if float(_cov_arr[_kc]) < 0.95:
+                            continue
+                        if any(float(h['x0']) - 0.22 * _sp_i <= _gx <= float(h['x1']) + 0.22 * _sp_i for h in _sh_i):
+                            continue
+                        if any(abs(_gx - sx) <= 0.42 * _sp_i for sx in _stms_i):
+                            continue
+                        _xi = int(round(_gx))
+                        _max_run = max(5, int(round(0.38 * _sp_i)))
+                        _w0 = max(0, _xi - _max_run)
+                        _w1 = min(bw_b, _xi + _max_run + 1)
+                        _slim_sh = float(((ink_bar[_r0_i:_r4_i + 1, _w0:_w1] > 0).sum(axis=1) <= _max_run).mean())
+                        if _slim_sh < 0.65:
+                            continue
+                        if _best_k is None or float(_cov_arr[_kc]) > _best_k[0]:
+                            _best_k = (float(_cov_arr[_kc]), _gx)
+                    if _best_k is None:
+                        break
+                    _hits_tc.append((_si, _best_k[1]))
+                if len(_hits_tc) == len(_sys_ids) and (max(x for _, x in _hits_tc) - min(x for _, x in _hits_tc)) <= 0.75 * space:
+                    for _si, _gx in _hits_tc:
+                        bars[_si] = sorted(bars.get(_si, []) + [_gx])
+
     # A tie: a bow from a head to the next head of its pitch.
+    layers['_handwritten_page'] = not crisp_engraved_page
+    layers['tie_bars'] = bars
     ties = read_ties(layers, heads, ties_before, graces=graces)
     # Detect cross-pitch phrase and melisma slurs when scorereader.ties exposes read_slurs().
     slurs = []
@@ -3030,8 +5605,43 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if opp_cols >= 12 and opp_cols >= 0.25 * max(1, tot_cols):
                 letters = {index: [] for index in range(len(staves))}
     kept = without_breves(layers, heads, letters)
+    _kept_ids = {id(h) for h in kept}
+    layers['ocr_breves'] = [dict(h, is_breve=True) for h in heads if id(h) not in _kept_ids]
     letters = start_breves(layers, heads, kept, letters)
-    heads = kept
+    heads, diamond_cues = diamond_breves(layers, kept, letters, ends=ends, bars=bars)
+    if diamond_cues:
+        # Clear any single stray false letter mark on a diamond-breve page so no phantom Ison part is spawned.
+        letters = {idx: [] for idx in letters}
+        _diam_kept_ids = {id(h) for h in heads}
+        layers['ocr_breves'].extend(dict(h, is_breve=True) for h in kept if id(h) not in _diam_kept_ids)
+    # Drop any hollow false-positive heads spared solely for diamond_breves() that were NOT consumed as diamond cues.
+    heads = [h for h in heads if not h.get('_nn_fp_diam_defer')]
+    if width == 1 and not diamond_cues and not any(letters.values()):
+        # On unlettered 1-staff chant pages (e.g. Kazan Pascha Canon), |o| drone breves stay as whole-note
+        # ison cues; their short left vertical side-bar '|' touching lyrics below often gets traced as a
+        # short (<= 2.15*sp) down-stem, turning a 4-beat breve into a 2-beat half note.
+        for _hb in heads:
+            if not _hb.get('hollow') or len(_hb.get('stems') or ()) != 1 or float(_hb.get('place', 0.0)) > -4.0:
+                continue
+            _bs = _hb['stems'][0]
+            _st_sp = float(staves[_hb['staff']].get('space') or space)
+            if _bs.get('direction') != 'down' or float(_bs.get('length', 0.0)) > 2.15 * _st_sp:
+                continue
+            if not is_bare_breve(layers, _hb):
+                continue
+            _nn_hb = _hb.get('notenet')
+            if (not crisp_engraved_page and _nn_hb is not None
+                    and float(_nn_hb['kind'][1]) >= 0.98 and float(_nn_hb['kind'][2]) <= 0.01):
+                continue
+            if any(
+                _mo is not _hb and _mo['staff'] == _hb['staff']
+                and abs(float(_mo['cx']) - float(_hb['cx'])) <= 1.25 * _st_sp
+                and float(_mo.get('place', 0.0)) >= float(_hb.get('place', 0.0)) + 2.0
+                for _mo in heads
+            ):
+                _hb['stems'] = []
+                _hb['tails'] = {}
+                _hb['half_stemless'] = False
 
     # Reassign opposing-voice middle or displaced 2nd-interval heads stolen by the upper voice's up-stem:
     # (1) On a single up-stem chord, a displaced 2nd puts the upper note to the right, never the lower note
@@ -3252,12 +5862,74 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     head.setdefault('tails', {})[direction] = 1
                     head['stemnet_flip'] = True
 
+    # Milestone H6: Post-StemNet NoteNet flag/beam refinement on single-stem filled notes.
+    # Never override a confident StemNet tip classification (sp0[cur_t] > 0.65), since StemNet inspects the
+    # exact stem tip while NoteNet's wider 64x64 head crop can see neighboring beamed notes.
+    for head in heads:
+        nn_info = head.get('notenet')
+        if nn_info is None or head['hollow'] or head.get('triplet') or not head['stems']:
+            continue
+        pfl = nn_info['flags']
+        if len(head['stems']) != 1:
+            # On non-crisp pages, refine flags on dual-stem unison notes when NoteNet is >=96% certain.
+            if not crisp_engraved_page and float(pfl[0]) >= 0.96 and float(pfl[1]) <= 0.02 and float(pfl[2]) <= 0.02:
+                if any((head.get('tails') or {}).values()):
+                    for s_u in head['stems']:
+                        head.setdefault('tails', {})[s_u['direction']] = 0
+                    head['stemnet_flip'] = True
+            elif not crisp_engraved_page and float(pfl[1]) >= 0.97 and float(pfl[0]) <= 0.015 and float(pfl[2]) <= 0.015:
+                if not any((head.get('tails') or {}).values()):
+                    for s_u in head['stems']:
+                        head.setdefault('tails', {})[s_u['direction']] = 1
+                    head['stemnet_flip'] = True
+            continue
+        stem0 = head['stems'][0]
+        sp0 = stem0.get('stemnet')
+        direction = stem0['direction']
+        cur_t = int((head.get('tails') or {}).get(direction, 0))
+        h_sym_fl = head.get('symnet')
+        sym_fl_p = float(h_sym_fl[0] + h_sym_fl[1] + h_sym_fl[2] + h_sym_fl[3]) if h_sym_fl is not None else 0.0
+        sp0_ok_01 = (sp0 is None or (
+            float(sp0[0]) <= 0.25 and float(sp0[1]) >= 0.45
+            if (not head.get('from_handdet') and sym_fl_p >= 0.98)
+            else float(sp0[0]) <= 0.40
+        ))
+        if cur_t == 0 and (
+            (not crisp_engraved_page and float(pfl[1]) >= 0.92 and float(pfl[0]) <= 0.05)
+            or (not crisp_engraved_page and float(pfl[1]) >= 0.86 and float(pfl[0]) <= 0.10 and sp0_ok_01)
+            or (head.get('from_handdet') and float(pfl[1]) >= 0.72 and float(pfl[0]) <= 0.22)
+        ):
+            head.setdefault('tails', {})[direction] = 1
+            head['stemnet_flip'] = True
+        elif cur_t == 1 and (
+            (not crisp_engraved_page and float(pfl[0]) >= 0.92 and float(pfl[1]) <= 0.05)
+            or (float(pfl[0]) >= 0.988 and float(pfl[1]) <= 0.008)
+        ):
+            head.setdefault('tails', {})[direction] = 0
+            head['stemnet_flip'] = True
+        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[0]) >= 0.94 and float(pfl[2]) <= 0.03:
+            head.setdefault('tails', {})[direction] = 0
+            head['stemnet_flip'] = True
+        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[1]) >= 0.94 and float(pfl[2]) <= 0.03:
+            head.setdefault('tails', {})[direction] = 1
+            head['stemnet_flip'] = True
+        elif cur_t < 2 and (
+            (not crisp_engraved_page and float(pfl[2]) >= 0.88 and float(pfl[cur_t]) <= 0.08)
+            or (float(pfl[2]) >= 0.96 and float(pfl[cur_t]) <= 0.025 and (sp0 is None or float(sp0[cur_t]) <= 0.65))
+        ):
+            head.setdefault('tails', {})[direction] = 2
+            head['stemnet_flip'] = True
+
     # Fix G14 (post-StemNet): Clear a false downward flag on an upper down-stem chord note when a lower
     # down-stem chord partner in the same column (|dx| <= 0.35*sp) has zero flags and extends at least as far down.
     for hi in heads:
         if hi['hollow'] or len(hi['stems']) != 1 or hi['stems'][0]['direction'] != 'down':
             continue
         if not (hi.get('tails') or {}).get('down'):
+            continue
+        _nn_g14 = hi.get('notenet')
+        if (not crisp_engraved_page and _nn_g14 is not None
+                and float(_nn_g14['flags'][1]) >= 0.95 and float(_nn_g14['flags'][0]) <= 0.03):
             continue
         hi_end = float(hi['stems'][0]['end'])
         if any(
@@ -3401,7 +6073,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                     continue
             # Case 2: Stemmed head with tails==0 whose stem tip sits directly on a beam bridging two beamed neighbors,
             # or extending a >=2-note beamed run collinearly across a thick staff-line beam.
-            if (h.get('tails') or {}).get(cur_d, 0) == 0 and not h.get('dot'):
+            _nn_g25 = h.get('notenet')
+            _nn_forbids_beam = (
+                not crisp_engraved_page and _nn_g25 is not None
+                and float(_nn_g25['flags'][0]) >= 0.95 and float(_nn_g25['flags'][1]) <= 0.03
+            )
+            if (h.get('tails') or {}).get(cur_d, 0) == 0 and not h.get('dot') and not _nn_forbids_beam:
                 lefts = [
                     o for o in heads
                     if o is not h and o['staff'] == st_i and not o['hollow']
@@ -3604,19 +6281,346 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         ink_cov = float(np.mean([ink_g25[max(0, y - 5):min(bh23, y + 6), x].any() for x, y in zip(xs_b, ys_b)]))
                         if ink_cov >= 0.70:
                             if lt >= 1 and rt == 0:
-                                rh.setdefault('tails', {})[d] = 1
+                                _nn_g26 = rh.get('notenet')
+                                if not (not crisp_engraved_page and _nn_g26 is not None
+                                        and float(_nn_g26['flags'][0]) >= 0.95 and float(_nn_g26['flags'][1]) <= 0.03):
+                                    rh.setdefault('tails', {})[d] = 1
                             elif rt >= 1 and lt == 0:
-                                lh.setdefault('tails', {})[d] = 1
+                                _nn_g26 = lh.get('notenet')
+                                if not (not crisp_engraved_page and _nn_g26 is not None
+                                        and float(_nn_g26['flags'][0]) >= 0.95 and float(_nn_g26['flags'][1]) <= 0.03):
+                                    lh.setdefault('tails', {})[d] = 1
+
+    # Dual-consensus SymNet + SymNet-Hand veto on unmistakable false classical quarter rests
+    # (e.g., <o> drone cues or noise blobs where BOTH networks predict <=2% rest and >=90% head/noise).
+    if rests and neural_on and sym_w is not None and hand_w is not None:
+        qr_pts = [(int(r['staff']), float(r['x']), 0.5 * (float(r['top']) + float(r['bottom']))) for r in rests]
+        qr_p1 = classify.classify_points(layers, qr_pts, sym_w)
+        qr_p2 = classify.classify_points(layers, qr_pts, hand_w)
+        kept_qr: list[dict] = []
+        for r_q, p1, p2 in zip(rests, qr_p1, qr_p2):
+            pr1 = float(p1[4] + p1[5] + p1[6] + p1[7] + p1[8])
+            pr2 = float(p2[4] + p2[5] + p2[6] + p2[7] + p2[8])
+            hn1 = float(p1[0] + p1[1] + p1[2] + p1[3] + p1[18])
+            hn2 = float(p2[0] + p2[1] + p2[2] + p2[3] + p2[18])
+            if pr1 <= 0.02 and pr2 <= 0.02 and hn1 >= 0.90 and hn2 >= 0.90:
+                continue
+            kept_qr.append(r_q)
+        rests = kept_qr
 
     # Detect printed eighth and sixteenth rests plus optional neural rest candidates, then apply rest dots.
     short_rests = eighth_rests(layers, ends, heads, bars)
+    if short_rests and neural_on and sym_w is not None and hand_w is not None:
+        sr_pts = [(int(r['staff']), float(r['x']), 0.5 * (float(r['top']) + float(r['bottom']))) for r in short_rests]
+        sr_p1 = classify.classify_points(layers, sr_pts, sym_w)
+        sr_p2 = classify.classify_points(layers, sr_pts, hand_w)
+        kept_sr: list[dict] = []
+        for r_s, p1, p2 in zip(short_rests, sr_p1, sr_p2):
+            st_rs = int(r_s['staff'])
+            sp_s = float(staves[st_rs].get('space') or space)
+            hd_ok = any(
+                int(d['staff']) == st_rs and int(d['ch']) == 4 and float(d['prob']) >= 0.30
+                and abs(float(d['cx']) - float(r_s['x'])) <= 0.85 * sp_s
+                for d in hd_rest_dets
+            )
+            in_clipped_key_zone = (
+                key != 0 and begin['starts'][st_rs]['clef'] is None
+                and float(r_s['x']) <= float(staves[st_rs]['x0']) + (abs(key) * 1.1 + 2.5) * sp_s
+            )
+            if (in_clipped_key_zone and float(p1[7] + p1[8]) <= 0.08 and float(p1[18]) >= 0.50) or (
+                not hd_ok and (
+                    (float(p1[7] + p1[8]) <= 0.08 and float(p2[7] + p2[8]) <= 0.08
+                     and float(p1[18]) >= 0.50 and float(p2[18]) >= 0.50)
+                    or (not crisp_engraved_page and float(p1[7] + p1[8]) <= 0.06 and float(p1[18]) >= 0.50)
+                )
+            ):
+                continue
+            kept_sr.append(r_s)
+        short_rests = kept_sr
     all_rests = rests + blocks + short_rests
     neural_rests_fn = getattr(_rests_mod, 'neural_rest_candidates', None)
     if neural_rests_fn is not None and neural_on:
-        all_rests = all_rests + neural_rests_fn(layers, ends, heads, bars, all_rests, weights=sym_w)
+        nr_cands = neural_rests_fn(layers, ends, heads, bars, all_rests, weights=sym_w)
+        if nr_cands and not crisp_engraved_page and hd_w is not None:
+            kept_nr: list[dict] = []
+            for r_n in nr_cands:
+                if r_n.get('kind') == 'quarter':
+                    st_rn = int(r_n['staff'])
+                    sp_rn = float(staves[st_rn].get('space') or space)
+                    rx_rn = float(r_n['x'])
+                    ry_rn = 0.5 * (float(r_n['top']) + float(r_n['bottom']))
+                    hd_q_ok = any(
+                        int(d['staff']) == st_rn and int(d['ch']) == 3 and float(d['prob']) >= 0.20
+                        and abs(float(d['cx']) - rx_rn) <= 1.20 * sp_rn
+                        for d in hd_rest_dets
+                    )
+                    if not hd_q_ok:
+                        if float(r_n.get('prob', 1.0)) < 0.50:
+                            continue
+                        if any(
+                            h['staff'] == st_rn and h.get('hollow')
+                            and abs(float(h['cx']) - rx_rn) <= 0.65 * sp_rn
+                            and 0.50 * sp_rn <= abs(float(h['cy']) - ry_rn) <= 2.60 * sp_rn
+                            for h in heads
+                        ):
+                            continue
+                kept_nr.append(r_n)
+            nr_cands = kept_nr
+        all_rests = all_rests + nr_cands
+    if hd_rest_dets:
+        bare_hr = layers['bare'] > 0
+        bh_hr, bw_hr = bare_hr.shape
+        hr_cands: list[tuple[dict, int, int, int, int, float]] = []
+        near_crisp_rest_page = crisp_engraved_page
+        named_chant_page = (width == 1 and sum(len(m) for m in letters.values()) >= 2)
+        for det in hd_rest_dets:
+            st_i = int(det['staff'])
+            ch = int(det['ch'])
+            cx = float(det['cx'])
+            cy = float(det['cy'])
+            prob = float(det['prob'])
+            min_p = (0.65 if near_crisp_rest_page else (0.55 if (named_chant_page and ch == 3) else (0.12 if ch == 3 else (0.20 if ch == 5 else 0.25))))
+            if prob < min_p:
+                continue
+            staff = staves[st_i]
+            sp = float(staff.get('space') or space)
+            rows = staff['rows']
+            right_margin = -0.35 if (ch == 3 and prob >= 0.70 and not near_crisp_rest_page) else 0.55
+            if cx <= ends[st_i] + 0.10 * sp or cx > staff['x1'] - right_margin * sp:
+                continue
+            mid_off = (cy - float(rows[2])) / sp
+            if ch == 3 and width == 1 and mid_off < -0.90:
+                continue
+            if abs(mid_off) > 1.85 and not (ch == 3 and prob >= 0.65 and not near_crisp_rest_page and -3.80 <= mid_off <= 2.00):
+                continue
+            if any(abs(cx - bx) <= 0.16 * sp for bx in bars.get(st_i, ())):
+                continue
+            if TIMES and (
+                any(sign['x0'] - 0.2 * sp <= cx <= sign['x1'] + 0.2 * sp for sign in times.get(st_i, []))
+                or (TIME_COLUMN and other_time({'staff': st_i, 'cx': cx}, staves, begin['starts'], times, sp))
+            ):
+                continue
+            if any(r['staff'] == st_i and abs(float(r['x']) - cx) <= 0.70 * sp
+                   and abs(0.5 * (float(r['top']) + float(r['bottom'])) - cy) <= 1.15 * sp for r in all_rests):
+                continue
+            v_col = 1.05 * sp if ch == 3 else 0.80 * sp
+            ov_heads = [h for h in heads if h['staff'] == st_i and abs(float(h['cx']) - cx) <= 0.55 * sp
+                        and abs(float(h['cy']) - cy) <= v_col]
+            if ov_heads:
+                # Allow ultra-high-prob handwritten quarter rests to challenge bogus heads (e.g. a quarter rest's
+                # lower bulge misread as a head) in Stage-2 consensus verification (HandDetNet + SymNet-Hand + SymNet).
+                can_evict = (
+                    ch == 3 and prob >= 0.75 and not near_crisp_rest_page and len(ov_heads) <= 2
+                    and (
+                        (prob >= 0.80 and all(abs(float(h['cx']) - cx) <= 0.45 * sp for h in ov_heads))
+                        or all(
+                            (not h.get('stems')
+                             or (h.get('notenet') is not None and float(h['notenet']['kind'][3]) >= 0.25)
+                             or (h.get('symnet') is not None and float(h['symnet'][:4].sum()) <= 0.15))
+                            for h in ov_heads
+                        )
+                    )
+                )
+                if not can_evict:
+                    continue
+            rx_w = max(4, int(round((0.55 if ch == 3 else 0.60) * sp)))
+            ry_h = max(4, int(round((1.35 if ch == 3 else (0.95 if ch == 4 else 0.55)) * sp)))
+            wx0, wx1 = max(0, int(round(cx)) - rx_w), min(bw_hr, int(round(cx)) + rx_w + 1)
+            wy0, wy1 = max(0, int(round(cy)) - ry_h), min(bh_hr, int(round(cy)) + ry_h + 1)
+            if wx1 <= wx0 or wy1 <= wy0:
+                continue
+            win = bare_hr[wy0:wy1, wx0:wx1]
+            if int(win.sum()) < max(5, int(round((0.20 if ch == 3 else 0.14) * sp * sp))):
+                continue
+            ys_w, xs_w = np.nonzero(win)
+            bx0, bx1 = wx0 + int(xs_w.min()), wx0 + int(xs_w.max()) + 1
+            by0, by1 = wy0 + int(ys_w.min()), wy0 + int(ys_w.max()) + 1
+            if (ch == 3 and ((by1 - by0) < 1.05 * sp or (bx1 - bx0) < 0.38 * sp)) or (ch == 4 and (by1 - by0) < 0.80 * sp):
+                continue
+            if ch == 3:
+                # Never allow a HandDetNet quarter-rest proposal to land directly on a real note's stem
+                # (when ov_heads was empty only because the rest box centered higher/lower along the stem).
+                ov_stem_h = [
+                    h for h in heads if h['staff'] == st_i and not h.get('from_handdet')
+                    and any(
+                        abs(float(s['x']) - cx) <= 0.42 * sp
+                        and min(float(h['cy']), float(s['end'])) - 0.35 * sp <= cy <= max(float(h['cy']), float(s['end'])) + 0.35 * sp
+                        for s in (h.get('stems') or ())
+                    )
+                ]
+                if ov_stem_h and not ov_heads:
+                    ov_heads = ov_stem_h
+                # Reject breath commas / upper-staff marks paired with an unrelated lower speck by requiring
+                # a single vertically-bridged ink component of genuine quarter-rest height (>= 0.95 * sp).
+                _bh_c = max(3, int(round(float(staff.get('thick') or 2.0) + 3))) | 1
+                _win_cl = cv2.morphologyEx(win.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((_bh_c, 1), np.uint8))
+                _nc, _, _st_c, _ = cv2.connectedComponentsWithStats(_win_cl, connectivity=8)
+                _max_ch = int(_st_c[1:, cv2.CC_STAT_HEIGHT].max()) if _nc > 1 else 0
+                if _max_ch < int(round((1.20 if width == 1 and prob < 0.50 else 0.95) * sp)):
+                    continue
+            hr_cands.append((det, bx0, bx1, by0, by1, sp, ov_heads))
+        # Stage-2 verification with dual-specialist symnet_hand + SymNet consensus: catches low-threshold
+        # Kazan zigzags and felt-tip block rests while maintaining zero false rests on clean_dev and Verovio.
+        hr_w = hand_w or sym_w
+        if hr_cands and hr_w is not None:
+            n_inner_bars_r = sum(
+                1 for st_b, st_d in enumerate(staves)
+                for bx_b in bars.get(st_b, ())
+                if float(st_d['x0']) + 3.0 * space < float(bx_b) < float(st_d['x1']) - 2.0 * space
+            )
+            hr_pts = [(int(d['staff']), float(d['cx']), float(d['cy'])) for d, *_ in hr_cands]
+            hr_probs_h = classify.classify_points(layers, hr_pts, hand_w) if hand_w is not None else None
+            hr_probs_s = classify.classify_points(layers, hr_pts, sym_w) if sym_w is not None else None
+            evict_head_ids: set[int] = set()
+            for idx_hr, (det, bx0, bx1, by0, by1, sp, ov_heads) in enumerate(hr_cands):
+                pr = hr_probs_h[idx_hr] if hr_probs_h is not None else hr_probs_s[idx_hr]
+                prs = hr_probs_s[idx_hr] if hr_probs_s is not None else pr
+                st_i = int(det['staff'])
+                ch = int(det['ch'])
+                cx = float(det['cx'])
+                cy = float(det['cy'])
+                prob = float(det['prob'])
+                rows = staves[st_i]['rows']
+                p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
+                p_head_s = float(prs[0] + prs[1] + prs[2] + prs[3])
+                p_ns = float(pr[18]) if len(pr) > 18 else 0.0
+                if any(r['staff'] == st_i and abs(float(r['x']) - cx) <= 0.70 * sp
+                       and abs(0.5 * (float(r['top']) + float(r['bottom'])) - cy) <= 1.15 * sp for r in all_rests):
+                    continue
+                if ch == 3:
+                    qh, qs = float(pr[6]), float(prs[6])
+                    if ov_heads:
+                        # Require overwhelming multi-network consensus (HandDetNet + SymNet-Hand + SymNet,
+                        # or four-network consensus when NoteNet also classifies every overlapping head as FP)
+                        # before evicting an overlapping classical head.
+                        nn_all_fp = all(
+                            h.get('notenet') is not None and float(h['notenet']['kind'][3]) >= 0.85
+                            for h in ov_heads
+                        )
+                        nn_all_susp = all(
+                            h.get('notenet') is not None and float(h['notenet']['kind'][3]) >= 0.30
+                            for h in ov_heads
+                        )
+                        had_strong_stem = any(
+                            h.get('stems') and not (h.get('symnet') is not None and float(h['symnet'][:4].sum()) <= 0.15)
+                            for h in ov_heads
+                        )
+                        if nn_all_fp and prob >= 0.70 and qh >= 0.95 and qs >= 0.75 and p_head <= 0.03:
+                            pass
+                        elif (not near_crisp_rest_page and nn_all_susp and prob >= 0.92
+                              and (by1 - by0) >= 2.25 * sp and p_head <= 0.06):
+                            pass
+                        elif had_strong_stem:
+                            if not (prob >= 0.80 and qh >= 0.98 and qs >= 0.98 and p_head <= 0.01 and p_head_s <= 0.01):
+                                continue
+                        elif not (prob >= 0.75 and qh >= 0.95 and qs >= 0.95 and p_head <= 0.02 and p_head_s <= 0.02):
+                            continue
+                        for oh in ov_heads:
+                            evict_head_ids.add(id(oh))
+                    elif near_crisp_rest_page:
+                        if not (prob >= 0.65 and qh >= 0.90 and qs >= 0.90 and p_head <= 0.04 and p_head_s <= 0.04 and p_ns <= 0.05):
+                            continue
+                    else:
+                        min_q_p = 0.68 if n_inner_bars_r == 0 else 0.55
+                        ok_q = (
+                            (prob >= min_q_p and max(qh, qs) >= 0.72 and min(p_head, p_head_s) <= 0.12 and p_ns <= 0.12)
+                            or (prob >= 0.84 and max(qh, qs) >= 0.62 and min(p_head, p_head_s) <= 0.18 and p_ns <= 0.05)
+                            or (prob >= 0.84 and max(qh, qs) >= 0.70 and min(p_head, p_head_s) <= 0.25 and p_ns <= 0.05)
+                            or (prob >= 0.88 and p_head_s <= 0.15)
+                            or (prob >= 0.85 and p_head <= 0.05 and p_head_s <= 0.05)
+                            or (prob >= 0.90 and (by1 - by0) >= 1.60 * sp)
+                            or (prob >= 0.83 and (by1 - by0) >= 2.30 * sp and (p_head_s <= 0.10 or p_head <= 0.04))
+                            or (prob >= 0.68 and qh >= 0.58 and qs >= 0.58 and p_head <= 0.12)
+                            or (n_inner_bars_r > 0 and prob >= 0.16 and qh >= 0.88 and p_head <= 0.05 and p_ns <= 0.09)
+                            or (n_inner_bars_r > 0 and prob >= 0.12 and qh >= 0.90 and qs >= 0.88 and p_head <= 0.05)
+                        )
+                        if not ok_q:
+                            continue
+                    all_rests.append({
+                        'staff': st_i, 'x': 0.5 * (bx0 + bx1), 'x0': bx0, 'x1': bx1,
+                        'top': by0, 'bottom': by1, 'middle': (0.5 * (by0 + by1) - float(rows[2])) / sp,
+                        'kind': 'quarter', 'length': Fraction(1), 'neural': True, 'from_handdet': True, 'prob': prob,
+                    })
+                elif ch == 4:
+                    if near_crisp_rest_page or not (prob >= 0.25 and float(pr[7]) >= 0.90 and p_head <= 0.04 and p_ns <= 0.04):
+                        continue
+                    all_rests.append({
+                        'staff': st_i, 'x': 0.5 * (bx0 + bx1), 'x0': bx0, 'x1': bx1,
+                        'top': by0, 'bottom': by1, 'middle': (0.5 * (by0 + by1) - float(rows[2])) / sp,
+                        'kind': 'eighth', 'length': Fraction(1, 2), 'neural': True, 'from_handdet': True, 'prob': prob,
+                    })
+                else:
+                    bh_p = float(pr[4] + pr[5])
+                    bs_p = float(prs[4] + prs[5])
+                    if near_crisp_rest_page:
+                        ok_b = prob >= 0.70 and bh_p >= 0.95 and bs_p >= 0.95 and p_head <= 0.02 and p_ns <= 0.02
+                    else:
+                        ok_b = (
+                            (prob >= 0.25 and bh_p >= 0.92 and p_head <= 0.04 and p_ns <= 0.04)
+                            or (prob >= 0.45 and max(bh_p, bs_p) >= 0.85 and min(bh_p, bs_p) >= 0.65 and p_head <= 0.08)
+                            or (prob >= 0.20 and max(bh_p, bs_p) >= 0.92 and min(bh_p, bs_p) >= 0.65 and p_head <= 0.08)
+                        )
+                    if not ok_b:
+                        continue
+                    cy_b = 0.5 * (by0 + by1)
+                    d_top = cy_b - float(rows[1])
+                    d_bot = float(rows[2]) - cy_b
+                    hangs = 0.05 * sp <= d_top <= 0.65 * sp
+                    sits = 0.05 * sp <= d_bot <= 0.65 * sp
+                    if not (hangs or sits):
+                        continue
+                    if hangs and not sits:
+                        blen = Fraction(4)
+                    elif sits and not hangs:
+                        blen = Fraction(2)
+                    else:
+                        # Ambiguous middle of space 2: use SymNet/SymNet-Hand whole vs half rest vote, else geometry.
+                        w_vote = float(pr[4]) + float(prs[4])
+                        h_vote = float(pr[5]) + float(prs[5])
+                        blen = Fraction(4) if (w_vote > h_vote + 0.15 or (abs(w_vote - h_vote) <= 0.15 and d_top < d_bot)) else Fraction(2)
+                    all_rests.append({
+                        'staff': st_i, 'x': 0.5 * (bx0 + bx1), 'x0': bx0, 'x1': bx1,
+                        'top': by0, 'bottom': by1, 'middle': (cy_b - float(rows[2])) / sp,
+                        'kind': 'block', 'length': blen, 'hangs': hangs, 'sits': sits,
+                        'neural': True, 'from_handdet': True, 'prob': prob,
+                    })
+            if evict_head_ids:
+                heads = [h for h in heads if id(h) not in evict_head_ids]
+    # Run system-mate quarter-rest rescue AFTER HandDetNet rests are added so HandDetNet quarter rests
+    # on one staff can rescue aligned/barline-touching/out-of-staff quarter rests on sibling staves.
+    mate_rests_fn = getattr(_rests_mod, 'system_mate_quarter_rests', None)
+    if mate_rests_fn is not None and neural_on:
+        all_rests = all_rests + mate_rests_fn(layers, ends, heads, bars, all_rests, weights=sym_w)
+    # Deduplicate overlapping/same-position rests produced by classical, neural, and HandDetNet detectors
+    # (e.g. hand_zig quarter rest + SymNet neural quarter rest 7px apart on triodion-prodigal Bar 1).
+    if len(all_rests) >= 2:
+        dedup_rests: list[dict] = []
+        # Prefer classical / high-prob rests first so neural duplicates drop cleanly.
+        for r_cand in sorted(all_rests, key=lambda r: (bool(r.get('neural')), -float(r.get('prob', 1.0)))):
+            st_r = r_cand['staff']
+            sp_r = float(staves[st_r].get('space') or space)
+            rx = float(r_cand['x'])
+            ry = 0.5 * (float(r_cand['top']) + float(r_cand['bottom']))
+            rx0, rx1 = float(r_cand.get('x0', rx)), float(r_cand.get('x1', rx))
+            is_dup = False
+            for r_ex in dedup_rests:
+                if r_ex['staff'] != st_r:
+                    continue
+                ex_x = float(r_ex['x'])
+                ex_y = 0.5 * (float(r_ex['top']) + float(r_ex['bottom']))
+                if abs(ry - ex_y) > 1.25 * sp_r:
+                    continue
+                ex_x0, ex_x1 = float(r_ex.get('x0', ex_x)), float(r_ex.get('x1', ex_x))
+                ov = min(rx1, ex_x1) - max(rx0, ex_x0)
+                if abs(rx - ex_x) <= 0.72 * sp_r or ov >= 0.25 * sp_r:
+                    is_dup = True
+                    break
+            if not is_dup:
+                dedup_rests.append(r_cand)
+        all_rests = dedup_rests
     for rest in all_rests:
         base_len = Fraction(rest.get('length', 1))
-        if base_len in (Fraction(2), Fraction(1), Fraction(1, 2)) and rest_dot(layers, rest):
+        if base_len in (Fraction(2), Fraction(1), Fraction(1, 2)) and rest_dot(layers, rest, bars=bars.get(rest['staff'])):
             rest['length'] = base_len * Fraction(3, 2)
             rest['dot'] = True
     opening_meter, meter_changes = page_meter(layers, begin['starts'], times, ends)
@@ -3651,16 +6655,25 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     # Sum unique-column voice durations in this bar.
                     col_durs = []
                     nomark_heads = []
+                    weak_dot_cols = []
                     for col in bar_cols:
                         ce = [ev for ev in col if ev.get('voice') == v_id]
                         if not ce:
                             continue
-                        col_durs.append(min(ev['length'] for ev in ce))
+                        col_d = min(ev['length'] for ev in ce)
+                        col_durs.append(col_d)
+                        col_weak_heads = []
                         for ev in ce:
                             h_ev = ev.get('head')
                             want_dir = 'up' if v_id == 1 else 'down'
                             if h_ev is not None and h_ev.get('stemnet_nomark_01') == want_dir and ev['length'] == Fraction(1, 2):
                                 nomark_heads.append((h_ev, want_dir))
+                            if h_ev is not None and h_ev.get('dot') and not h_ev.get('dot_sure'):
+                                nn_d = h_ev.get('notenet')
+                                if nn_d is not None and float(nn_d['dot'][0]) >= 0.90 and float(nn_d['dot'][1]) <= 0.10:
+                                    col_weak_heads.append(h_ev)
+                        if col_weak_heads and len(col_weak_heads) == len(ce) and col_d in (Fraction(3, 2), Fraction(3)):
+                            weak_dot_cols.append((col_weak_heads, col_d // 3))
                     sum_v = sum(col_durs, Fraction(0))
                     frac_cols = sum(1 for d in col_durs if d % 1 != 0)
                     if (len(nomark_heads) == 1 and sum_v >= prelim_beats - Fraction(1, 2)
@@ -3671,9 +6684,79 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         h_rev.pop('stemnet_nomark_01', None)
                         h_rev.pop('stemnet_flip', None)
                         reverted = True
+                    elif len(weak_dot_cols) == 1 and sum_v - weak_dot_cols[0][1] == prelim_beats:
+                        for h_wd in weak_dot_cols[0][0]:
+                            h_wd['dot'] = False
+                        reverted = True
             if reverted:
                 plans[index] = staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                              bar_beats=prelim_beats)
+    # In metered 3/4 scores, an interior full bar containing a single undotted half note (2 beats) with no
+    # rests while a sibling staff in the same system+measure sums to 3 beats is a missed handwritten dot
+    # when supported by either NoteNet dot probability or a right-side ink speck within 0.45..2.3*sp.
+    if prelim_beats == Fraction(3) and len(staves) >= 2:
+        bare_dot = layers['bare'] > 0
+        bh_d, bw_d = bare_dot.shape
+        by_sys_st: dict[int, list[int]] = {}
+        for idx_s, st_s in enumerate(staves):
+            by_sys_st.setdefault(int(st_s['system']), []).append(idx_s)
+        for sys_sts in by_sys_st.values():
+            if len(sys_sts) < 2:
+                continue
+            for idx_s in sys_sts:
+                staff_s = staves[idx_s]
+                sp_s = float(staff_s.get('space') or space)
+                st_bars = bars.get(idx_s, [])
+                st_rest_xs = [0.5 * (r['x0'] + r['x1']) for r in all_rests if r.get('staff') == idx_s]
+                dotted_any = False
+                for bar_i, bar_cols in enumerate(plans[idx_s]):
+                    if bar_i == 0 or len(bar_cols) != 1:
+                        continue
+                    bx0 = st_bars[bar_i - 1] if bar_i - 1 < len(st_bars) else 0.0
+                    bx1 = st_bars[bar_i] if bar_i < len(st_bars) else float(staff_s['x1'])
+                    if any(bx0 <= rx <= bx1 for rx in st_rest_xs):
+                        continue
+                    evs = [ev for ev in bar_cols[0] if not ev.get('rest')]
+                    if not evs or any(ev['length'] != Fraction(2) for ev in evs):
+                        continue
+                    # Confirm at least one sibling staff in the exact same system + bar index sums to 3 beats.
+                    sib_3 = False
+                    for sib_i in sys_sts:
+                        if sib_i == idx_s or bar_i >= len(plans[sib_i]) or not plans[sib_i][bar_i]:
+                            continue
+                        sib_sum = sum(
+                            (min(e['length'] for e in col if not e.get('rest'))
+                             for col in plans[sib_i][bar_i] if any(not e.get('rest') for e in col)),
+                            Fraction(0),
+                        )
+                        if sib_sum == Fraction(3):
+                            sib_3 = True
+                            break
+                    if not sib_3:
+                        continue
+                    for ev in evs:
+                        h_ev = ev.get('head')
+                        if h_ev is None or h_ev.get('dot') or not h_ev.get('hollow'):
+                            continue
+                        nn_ev = h_ev.get('notenet')
+                        p_dot = float(nn_ev['dot'][1]) if nn_ev is not None else 0.0
+                        # Check for a small right-side handwritten dot speck (0.45..2.3*sp right of cx).
+                        dx0 = max(0, int(round(float(h_ev['x1']) + 0.20 * sp_s)))
+                        dx1 = min(bw_d, int(round(min(bx1 - 0.25 * sp_s, float(h_ev['cx']) + 2.35 * sp_s))))
+                        dy0 = max(0, int(round(float(h_ev['cy']) - 0.85 * sp_s)))
+                        dy1 = min(bh_d, int(round(float(h_ev['cy']) + 0.85 * sp_s)))
+                        has_speck = False
+                        if dx1 > dx0 + 2 and dy1 > dy0 + 2:
+                            sub_b = bare_dot[dy0:dy1, dx0:dx1]
+                            s_ink = int(sub_b.sum())
+                            if 3 <= s_ink <= int(round(0.9 * sp_s * sp_s)):
+                                has_speck = True
+                        if p_dot >= 0.08 or has_speck:
+                            h_ev['dot'] = True
+                            dotted_any = True
+                if dotted_any:
+                    plans[idx_s] = staff_columns(staff_s, [h for h in heads if h['staff'] == idx_s], bars[idx_s], space,
+                                                 bar_beats=prelim_beats)
     # Normalize single-stem homophonic part slots across all systems on the page to voice 1.
     for slot in range(width):
         slot_indices = [idx for idx, st in enumerate(staves) if st['number'] == slot]
@@ -3703,23 +6786,43 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             for ev in col:
                                 if not ev.get('rest'):
                                     ev['voice'] = 1
-    # Infer an opening meter on excerpt pages that have mid-page meter changes and no printed opening meter.
+    # Infer an opening meter on pages without a printed opening meter:
+    # (a) excerpt pages with mid-page meter changes (use bars prior to the first change);
+    # (b) strictly regular un-metered pages (>= 4 bars where >= 65% share a standard 3- or 4-beat bar length).
     infer_fn = getattr(_meter_mod, 'infer_opening_meter', None)
-    if opening_meter is None and meter_before is None and meter_changes and infer_fn is not None:
-        first_change_sys = min(staves[idx]['system'] for idx in meter_changes)
-        pre_sys_ids = sorted({staff['system'] for staff in staves if staff['system'] < first_change_sys})
-        if not pre_sys_ids:
-            pre_sys_ids = sorted({staff['system'] for staff in staves})
-        pre_sums = [
-            value
-            for sys_id in pre_sys_ids
-            for value in bar_sums({idx: plans[idx] for idx, st in enumerate(staves) if st['system'] == sys_id},
-                                  bars, space, rests)
-        ]
-        inferred = infer_fn(pre_sums)
-        if inferred is not None:
-            opening_meter = inferred
-            effective_meter = inferred
+    if opening_meter is None and meter_before is None and infer_fn is not None:
+        if meter_changes:
+            first_change_sys = min(staves[idx]['system'] for idx in meter_changes)
+            pre_sys_ids = sorted({staff['system'] for staff in staves if staff['system'] < first_change_sys})
+            if not pre_sys_ids:
+                pre_sys_ids = sorted({staff['system'] for staff in staves})
+            pre_sums = [
+                value
+                for sys_id in pre_sys_ids
+                for value in bar_sums({idx: plans[idx] for idx, st in enumerate(staves) if st['system'] == sys_id},
+                                      bars, space, rests)
+            ]
+            inferred = infer_fn(pre_sums)
+            if inferred is not None:
+                opening_meter = inferred
+                effective_meter = inferred
+        else:
+            from collections import Counter as _InferCounter
+            sys_ids_i = sorted({st['system'] for st in staves})
+            all_i_sums = [
+                Fraction(val).limit_denominator(16)
+                for sid_i in sys_ids_i
+                for val in bar_sums({i: plans[i] for i, s in enumerate(staves) if s['system'] == sid_i}, bars, space, rests)
+                if val is not None and val > 0
+            ]
+            if len(all_i_sums) >= 4:
+                check_sums = all_i_sums[1:] if (len(all_i_sums) >= 5 and all_i_sums[0] < Fraction(4)) else all_i_sums
+                icnt = _InferCounter(check_sums)
+                best_l, best_n = max(icnt.items(), key=lambda kv: (kv[1], kv[0]))
+                if best_l in (Fraction(3), Fraction(4)) and best_n >= 4 \
+                        and best_n / len(check_sums) >= 0.65 and all_i_sums[0] <= best_l:
+                    opening_meter = (int(best_l), 4, None)
+                    effective_meter = opening_meter
     # Bar-beat corroboration for stacked handwritten opening meters whose top digit was misread as '2':
     # (a) 2/2 where System 0 Bar 0 clearly sums to 6 quarter beats (min >= 5, max == 6) -> 3/2;
     # (b) 2/4 with no mid-page meter changes where >=3 full bars (>=50%) share N in {3, 4, 6} beats and <=1 bar is 2 -> N/4.
@@ -3755,7 +6858,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 mcnt = _MeterCounter(all_b_sums)
                 top_len, top_n = max(mcnt.items(), key=lambda kv: (kv[1], kv[0]))
                 if top_len in (Fraction(3), Fraction(4), Fraction(6)) and top_n >= 3 \
-                        and top_n / len(all_b_sums) >= 0.50 and mcnt.get(Fraction(2), 0) <= 1:
+                        and top_n / len(all_b_sums) >= 0.50 \
+                        and (mcnt.get(Fraction(2), 0) <= 1
+                             or (top_len == Fraction(4) and top_n >= 5 and top_n >= 3 * mcnt.get(Fraction(2), 0))):
                     opening_meter = (int(top_len), 4, None)
                     effective_meter = opening_meter
     bar_beats = Fraction(effective_meter[0] * 4, effective_meter[1]) if effective_meter else None
@@ -3828,6 +6933,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     best = (v_gap, st_idx)
             if best is not None:
                 staff_holds.setdefault(best[1], []).append(hold)
+    sys_bar_ranges: dict[int, list[tuple[int, int, int]]] = {}
+    diamond_drone_state: dict | None = None
     for index, staff in enumerate(staves):
         staff_rests = [r for r in all_rests if r['staff'] == index]
         # Exclude blocks trapped between stems (ties printed into staff lines).
@@ -3847,19 +6954,337 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         pl = int(round(ev['head']['place']))
                         if pl in prev_tied_alters:
                             ev['head']['tied_alter'] = prev_tied_alters[pl]
-        built = build_staff(staff, [], bars[index], clefs[index], keys[index], space, plan_with_rests)
-        if width == 1 and built:
+        st_cancel_bars: list[float] | None = None
+        if not crisp_engraved_page:
+            from .starts import _free as _cb_free
+            _cb_sp = float(staff.get('space') or space)
+            _cb_top, _cb_bot = int(staff['rows'][0]), int(staff['rows'][4])
+            _cb_x0 = max(0, int(ends[index] + 0.5 * _cb_sp))
+            _cb_x1 = min(layers['ink'].shape[1], int(staff['x1'] - 0.8 * _cb_sp))
+            if _cb_x1 > _cb_x0 + 4 and _cb_bot > _cb_top + 4:
+                _cb_full = layers['ink'][_cb_top:_cb_bot + 1, _cb_x0:_cb_x1].mean(axis=0) >= 0.94
+                _cb_gs = []
+                for _c in np.nonzero(_cb_full)[0]:
+                    if _cb_gs and _c - _cb_gs[-1][1] <= 2:
+                        _cb_gs[-1][1] = int(_c)
+                    else:
+                        _cb_gs.append([int(_c), int(_c)])
+                if _cb_gs:
+                    _cb_f = _cb_free(layers)[_cb_top:_cb_bot + 1, _cb_x0:_cb_x1].copy()
+                    for _a, _b in _cb_gs:
+                        _cb_f[:, max(0, _a - 2):_b + 3] = 0
+                    _cb_side = max(3, int(0.35 * _cb_sp))
+                    _st_h = [h for h in heads if h['staff'] == index]
+                    _st_s = [float(s['x']) for h in _st_h for s in (h.get('stems') or ())]
+                    _st_r = [r for r in all_rests if r.get('staff') == index]
+                    _st_t = times.get(index, ())
+                    _cands_cb = []
+                    for _a, _b in _cb_gs:
+                        if (_b - _a + 1) > 0.35 * _cb_sp:
+                            continue
+                        _cx = (_a + _b) / 2.0 + _cb_x0
+                        if any(abs(_cx - bx) < 0.9 * _cb_sp for bx in bars[index]):
+                            continue
+                        if any(float(h['x0']) - 0.45 * _cb_sp <= _cx <= float(h['x1']) + 0.45 * _cb_sp for h in _st_h):
+                            continue
+                        if any(abs(_cx - sx) <= 0.42 * _cb_sp for sx in _st_s):
+                            continue
+                        if any(float(r['x0']) - 0.45 * _cb_sp <= _cx <= float(r['x1']) + 0.45 * _cb_sp for r in _st_r):
+                            continue
+                        if any(float(t['x0']) - 0.35 * _cb_sp <= _cx <= float(t['x1']) + 0.35 * _cb_sp for t in _st_t):
+                            continue
+                        _l = _cb_f[:, max(0, _a - 2 - _cb_side):max(0, _a - 2)]
+                        _r = _cb_f[:, _b + 3:_b + 3 + _cb_side]
+                        _lm = float(_l.mean()) if _l.size else 0.0
+                        _rm = float(_r.mean()) if _r.size else 0.0
+                        if _lm < 0.21 and _rm < 0.21 and min(_lm, _rm) < 0.14:
+                            _cands_cb.append(_cx)
+                    if _cands_cb:
+                        st_cancel_bars = _cands_cb
+        built = build_staff(staff, [], bars[index], clefs[index], keys[index], space, plan_with_rests,
+                            cancel_bars=st_cancel_bars)
+        if width == 1 and built and diamond_cues:
+            st_cues = diamond_cues.get(index, [])
+            st_sp = float(staff.get('space') or space)
+            st_bar_edges = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - space]
+            # Assign each diamond <o> cue to its target measure index in `built`.
+            cues_by_bar: dict[int, list[dict]] = {}
+            for cue in st_cues:
+                c_slot = sum(1 for bx in st_bar_edges if bx < cue['x'])
+                best_b = None
+                for b_i, b_plan in enumerate(plan_with_rests):
+                    if b_plan and b_plan[0]:
+                        b_slot = sum(1 for bx in st_bar_edges if bx < b_plan[0][0]['x'])
+                        if b_slot == c_slot:
+                            best_b = b_i
+                            break
+                if best_b is None:
+                    later = [b_i for b_i, b_plan in enumerate(plan_with_rests)
+                             if any(col[0]['x'] >= cue['x'] - 1.5 * st_sp for col in b_plan)]
+                    best_b = later[0] if later else (len(built) - 1)
+                cues_by_bar.setdefault(best_b, []).append(cue)
+            base_alt = key_alters(keys[index])
+            _all_dpl = [int(c['place']) for cs in diamond_cues.values() for c in cs]
+            _modal_dpl = max(set(_all_dpl), key=_all_dpl.count) if _all_dpl else None
+            _modal_dmidi = (
+                pitch_of(_modal_dpl, clefs[index], base_alt.get((MIDDLE[clefs[index]] + _modal_dpl) % 7, 0))[3]
+                if _modal_dpl is not None else None
+            )
+            for b_i, bar_notes in enumerate(built):
+                # Detect genuine simultaneous 2-voice harmony (two distinct pitches at the same onset).
+                # Emit pure melody on Staff 1 (Voice 1) and the sustained <o> / unison / explicit harmony
+                # ison into Part 2 ('Ison') so eval_f1/MusicXML never confuse drone notes above melody dips.
+                non_rest = [n for n in bar_notes if not n.get('rest')]
+                by_on: dict[Fraction, list[dict]] = {}
+                for n in non_rest:
+                    by_on.setdefault(n['onset'], []).append(n)
+                harm_onsets = sorted(on for on, grp in by_on.items() if len({g['midi'] for g in grp}) >= 2)
+                explicit_v2: list[dict] = []
+                if not harm_onsets:
+                    seen_mono: set[tuple[Fraction, int]] = set()
+                    dedup_bar: list[dict] = []
+                    for n in bar_notes:
+                        if n.get('rest'):
+                            dedup_bar.append(n)
+                            continue
+                        key_m = (n['onset'], int(n['midi']))
+                        if key_m in seen_mono:
+                            continue
+                        seen_mono.add(key_m)
+                        n['voice'] = 1
+                        dedup_bar.append(n)
+                    bar_notes[:] = dedup_bar
+                    non_rest = [n for n in bar_notes if not n.get('rest')]
+                else:
+                    first_h = harm_onsets[0]
+                    seen_pre: set[tuple[Fraction, int]] = set()
+                    dedup_bar = []
+                    for n in bar_notes:
+                        if n.get('rest'):
+                            dedup_bar.append(n)
+                            continue
+                        if n['onset'] < first_h:
+                            key_m = (n['onset'], int(n['midi']))
+                            if key_m in seen_pre:
+                                continue
+                            seen_pre.add(key_m)
+                            n['voice'] = 1
+                            dedup_bar.append(n)
+                        elif n['voice'] == 2:
+                            explicit_v2.append({k: v for k, v in n.items() if k != 'head'} | {'voice': 1})
+                        else:
+                            dedup_bar.append(n)
+                    bar_notes[:] = dedup_bar
+                    non_rest = [n for n in bar_notes if not n.get('rest')]
+                    if _modal_dmidi is not None and len(explicit_v2) >= 3:
+                        explicit_v2.sort(key=lambda n: n['onset'])
+                        merged_v2: list[dict] = []
+                        _i2 = 0
+                        while _i2 < len(explicit_v2):
+                            if explicit_v2[_i2]['midi'] == _modal_dmidi:
+                                _j2 = _i2 + 1
+                                while (_j2 < len(explicit_v2)
+                                       and explicit_v2[_j2]['midi'] == _modal_dmidi
+                                       and explicit_v2[_j2 - 1]['onset'] + explicit_v2[_j2 - 1]['length'] == explicit_v2[_j2]['onset']):
+                                    _j2 += 1
+                                if _j2 - _i2 >= 3:
+                                    _m = dict(explicit_v2[_i2])
+                                    _m['length'] = sum((explicit_v2[k]['length'] for k in range(_i2, _j2)), Fraction(0))
+                                    _m['tie_start'] = bool(explicit_v2[_j2 - 1].get('tie_start'))
+                                    merged_v2.append(_m)
+                                else:
+                                    merged_v2.extend(explicit_v2[_i2:_j2])
+                                _i2 = _j2
+                            else:
+                                merged_v2.append(explicit_v2[_i2])
+                                _i2 += 1
+                        explicit_v2 = merged_v2
+                v1_notes = sorted((n for n in non_rest if n['voice'] == 1), key=lambda n: n['onset'])
+                v2_start = harm_onsets[0] if harm_onsets else None
+                bar_end = max((n['onset'] + n['length'] for n in bar_notes), default=Fraction(0))
+                bar_cues = cues_by_bar.get(b_i, [])
+                if bar_cues:
+                    cue = bar_cues[0]
+                    c_pl = int(cue['place'])
+                    c_name = (MIDDLE[clefs[index]] + c_pl) % 7
+                    c_alt = base_alt.get(c_name, 0)
+                    c_step, c_alt, c_oct, c_midi = pitch_of(c_pl, clefs[index], c_alt)
+                    if not v1_notes or cue['x'] <= float(v1_notes[0]['x']) + 1.8 * st_sp:
+                        start_on = Fraction(0)
+                    else:
+                        # A <o> diamond drawn immediately to the right of a melody note on the same drone pitch
+                        # belongs to that preceding note (especially dotted-half/half notes or when the following
+                        # note is on a different pitch, e.g. Lamentations Canon Ode 1 st3 & Ode 9 st1/st2).
+                        prev_cands = [n for n in v1_notes if float(n['x']) < cue['x']]
+                        next_cands = [n for n in v1_notes if float(n['x']) >= cue['x']]
+                        if (prev_cands and prev_cands[-1]['midi'] == c_midi
+                                and (
+                                    (prev_cands[-1]['length'] >= 2
+                                     and next_cands and next_cands[0]['midi'] != c_midi
+                                     and cue['x'] - float(prev_cands[-1]['x']) <= 4.5 * st_sp)
+                                    or (prev_cands[-1] is v1_notes[0]
+                                        and cue['x'] - float(prev_cands[-1]['x']) <= 2.9 * st_sp)
+                                )):
+                            start_on = prev_cands[-1]['onset']
+                        else:
+                            nearest = min(v1_notes, key=lambda n: abs(float(n['x']) - cue['x']))
+                            start_on = nearest['onset']
+                    if (diamond_drone_state is not None
+                            and diamond_drone_state['place'] == c_pl
+                            and start_on == Fraction(0)):
+                        # Courtesy staff-start <o> restatement: continue existing tied drone seamlessly.
+                        pass
+                    else:
+                        diamond_drone_state = {
+                            'place': c_pl, 'step': c_step, 'alter': c_alt, 'octave': c_oct,
+                            'midi': c_midi, 'last': None, 'head': cue['head'], 'start_on': start_on,
+                        }
+                elif diamond_drone_state is not None:
+                    # Stop active drone on a new staff without a staff-start <o>, or on explicit 2-voice
+                    # harmony at beat 0.
+                    if b_i == 0:
+                        diamond_drone_state = None
+                    elif v2_start == Fraction(0):
+                        diamond_drone_state = None
+                if diamond_drone_state is not None and v1_notes:
+                    cur_start = diamond_drone_state.get('start_on', Fraction(0))
+                    next_has_start_cue = bool(
+                        index + 1 < len(staves)
+                        and any(c['x'] <= float(staves[index + 1]['x0']) + 7.5 * float(staves[index + 1].get('space') or space)
+                                for c in diamond_cues.get(index + 1, ()))
+                    )
+                    is_last_bar = (b_i == len(built) - 1)
+                    _dm = diamond_drone_state['midi']
+                    cad_idx = next(
+                        (ni for ni, n in enumerate(v1_notes)
+                         if (n['onset'] > cur_start if bar_cues else n['onset'] >= cur_start)
+                         and n['midi'] <= _dm - 3
+                         and (
+                             n['length'] >= 2
+                             or (is_last_bar and not next_has_start_cue and n['length'] >= 1)
+                             or (
+                                 n['length'] >= 1
+                                 and ni >= 1 and v1_notes[ni - 1]['midi'] == _dm - 2
+                                 and ni + 1 < len(v1_notes) and v1_notes[ni + 1]['midi'] == _dm - 2
+                             )
+                         )),
+                        None,
+                    )
+                    # Cross-staff cadence: last bar of a staff with no <o> on the next staff ending on G->F
+                    # stepping into the next staff's opening E cadence note, or a 2-note F->G cadence bar.
+                    if (cad_idx is None and is_last_bar and not next_has_start_cue
+                            and len(v1_notes) >= 2 and v1_notes[-1]['onset'] >= cur_start):
+                        if v1_notes[-1]['midi'] == _dm - 2 and v1_notes[-2]['midi'] == _dm:
+                            cad_idx = len(v1_notes) - 1
+                        elif len(v1_notes) == 2 and v1_notes[0]['midi'] == _dm - 2 and v1_notes[1]['midi'] == _dm:
+                            cad_idx = 0
+                    if cad_idx is not None:
+                        # Stop at the start of the descending cadence (just before dropping below the drone),
+                        # including a single upper-neighbor lead-in note (midi == drone + 1, e.g. Ab4->G4->F4->E4),
+                        # or at beat 0 if the bar opens with the descending cadence.
+                        stop_on = v1_notes[cad_idx]['onset']
+                        k_back = cad_idx - 1
+                        while k_back >= 0 and v1_notes[k_back]['onset'] >= cur_start and v1_notes[k_back]['midi'] <= _dm:
+                            stop_on = v1_notes[k_back]['onset']
+                            k_back -= 1
+                        # Check for single upper-neighbor (drone + 1, len <= 1) leading directly into a
+                        # long (len >= 2) descending cadence (Ab4 -> G4 -> F4 -> E4).
+                        is_long_cad = (v1_notes[cad_idx]['midi'] <= _dm - 3 and v1_notes[cad_idx]['length'] >= 2)
+                        if (is_long_cad and k_back >= 0 and v1_notes[k_back]['onset'] >= cur_start
+                                and v1_notes[k_back]['midi'] == _dm + 1 and v1_notes[k_back]['length'] <= 1):
+                            stop_on = v1_notes[k_back]['onset']
+                        elif (is_long_cad and stop_on == Fraction(0) and not bar_cues
+                              and b_i > 0 and drone and diamond_drone_state['last'] is not None):
+                            prev_v1 = sorted(
+                                (n for n in built[b_i - 1] if not n.get('rest') and n['voice'] == 1),
+                                key=lambda n: n['onset'],
+                            )
+                            if (prev_v1 and diamond_drone_state['last'] in drone[-1]['notes']):
+                                k_p = len(prev_v1) - 1
+                                while k_p >= 0 and prev_v1[k_p]['midi'] <= _dm:
+                                    k_p -= 1
+                                if k_p >= 0 and prev_v1[k_p]['midi'] == _dm + 1 and prev_v1[k_p]['length'] <= 1:
+                                    k_p -= 1
+                                tail_cad = prev_v1[k_p + 1:]
+                                if tail_cad and any(n['midi'] != _dm for n in tail_cad):
+                                    tail_len = sum((n['length'] for n in tail_cad), Fraction(0))
+                                    if diamond_drone_state['last']['length'] > tail_len:
+                                        diamond_drone_state['last']['length'] -= tail_len
+                                        diamond_drone_state['last']['tie_start'] = False
+                                        for _p_un in tail_cad:
+                                            drone[-1]['notes'].append({k: v for k, v in _p_un.items() if k != 'head'})
+                        if stop_on <= cur_start and not bar_cues:
+                            diamond_drone_state = None
+                        elif stop_on > cur_start:
+                            diamond_drone_state['cad_stop'] = stop_on
+                iso_bar: list[dict] = []
+                if diamond_drone_state is not None and bar_end > Fraction(0):
+                    d_start = diamond_drone_state.pop('start_on', Fraction(0))
+                    cad_stop = diamond_drone_state.pop('cad_stop', None)
+                    v2_after = next((on for on in harm_onsets if on >= d_start), None)
+                    d_end = bar_end
+                    if v2_after is not None:
+                        d_end = min(d_end, v2_after)
+                    if cad_stop is not None:
+                        d_end = min(d_end, cad_stop)
+                    # Copy any unison notes/rests strictly before d_start so onset alignment stays exact.
+                    for n in bar_notes:
+                        if n['onset'] < d_start:
+                            iso_bar.append({k: v for k, v in n.items() if k != 'head'})
+                    if d_end > d_start:
+                        h_src = diamond_drone_state['head']
+                        d_note = {
+                            'onset': d_start, 'length': d_end - d_start, 'voice': 1,
+                            'step': diamond_drone_state['step'], 'alter': diamond_drone_state['alter'],
+                            'octave': diamond_drone_state['octave'], 'midi': diamond_drone_state['midi'],
+                            'x': float(v1_notes[0]['x']) if v1_notes else float(h_src['cx']),
+                            'place': diamond_drone_state['place'],
+                            'agreed': False, 'tie_start': False,
+                            'tie_stop': diamond_drone_state['last'] is not None,
+                            'slur_start': False, 'slur_stop': False, 'votes': None,
+                        }
+                        if diamond_drone_state['last'] is not None:
+                            diamond_drone_state['last']['tie_start'] = True
+                        iso_bar.append(d_note)
+                        diamond_drone_state['last'] = d_note
+                    if cad_stop is not None:
+                        for n in bar_notes:
+                            if n['onset'] >= cad_stop and (v2_after is None or n['onset'] < v2_after):
+                                iso_bar.append({k: v for k, v in n.items() if k != 'head'})
+                        diamond_drone_state = None
+                    if v2_after is not None:
+                        iso_bar.extend(n for n in explicit_v2 if n['onset'] >= v2_after)
+                        diamond_drone_state = None
+                else:
+                    cutoff = v2_start if v2_start is not None else None
+                    for n in bar_notes:
+                        if cutoff is None or n['onset'] < cutoff:
+                            iso_bar.append({k: v for k, v in n.items() if k != 'head'})
+                    if explicit_v2:
+                        iso_bar.extend(explicit_v2)
+                drone.append({'notes': iso_bar, 'clef': clefs[index], 'key': keys[index]})
+        if width == 1 and built and not diamond_cues:
             marks = [[] for _ in built]
             for mark in letters[index]:
-                later = [number for number, bar in enumerate(plan_with_rests) if any(column[0]['x'] >= mark['x'] - 0.6 * space for column in bar)]
+                mx = float(mark['x'])
+                # Pick the bar containing the closest matching column (handles letters drifting 0.6..1.35*sp right).
+                later = [number for number, bar in enumerate(plan_with_rests) if any(column[0]['x'] >= mx - 0.6 * space for column in bar)]
+                _all_cols = [(number, float(column[0]['x'])) for number, bar in enumerate(plan_with_rests) for column in bar]
+                _left_c = [(num, cx) for num, cx in _all_cols if mx - 1.35 * space <= cx < mx - 0.6 * space]
+                if _left_c:
+                    _nl_num, _nl_x = max(_left_c, key=lambda it: it[1])
+                    _dr = min((cx - mx for _, cx in _all_cols if cx >= mx - 0.6 * space), default=float('inf'))
+                    if _dr >= 2.2 * (mx - _nl_x):
+                        later = [_nl_num]
                 marks[later[0] if later else len(built) - 1].append(mark)
 
             def pitch(event: dict, staff=staff, index=index) -> dict:
                 return build_staff(staff, [], [], clefs[index], keys[index], space, [[[dict(event, voice=1)]]])[0][0]
 
             for bar in held(built, marks, pitch, space, holding):
-                drone.append({'notes': [{name: value for name, value in note.items() if name != 'head'} for note in bar],
-                              'clef': clefs[index], 'key': keys[index]})
+                for note in bar:
+                    note.pop('head', None)
+                drone.append({'notes': bar, 'clef': clefs[index], 'key': keys[index]})
         quiet = voice_rests(staff, built, plan_with_rests, bars[index], leftover_rests, space,
                             places.get(staff['number'])) if REST_VOICE else {}
         if staff_holds.get(index):
@@ -3958,6 +7383,96 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx'])})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
+        sys_bar_ranges.setdefault(int(staff['system']), []).append((int(staff['number']), first, len(built)))
+    # Keep multi-staff systems rhythmically synchronized across measure boundaries when all staves
+    # of a system have the same bar count so a single missed rest or short note never shifts later bars.
+    for _sys_ranges in sys_bar_ranges.values():
+        if len(_sys_ranges) < 2:
+            continue
+        _counts = {cnt for _, _, cnt in _sys_ranges}
+        if len(_counts) != 1:
+            continue
+        _nb = next(iter(_counts))
+        for _bi in range(_nb):
+            _sb = [parts[pnum][f0 + _bi] for pnum, f0, _ in _sys_ranges]
+            _ds = [
+                max(
+                    (Fraction(ev['onset']) + Fraction(ev['length'])
+                     for ev in (*b.get('notes', ()), *b.get('rests', ()))),
+                    default=Fraction(0),
+                )
+                for b in _sb
+            ]
+            _pos = [d for d in _ds if d > 0]
+            if not _pos:
+                continue
+            _max_d = max(_pos)
+            if _max_d > min(_ds) and _max_d <= Fraction(24):
+                for b, d in zip(_sb, _ds):
+                    if d == 0:
+                        b['pad_length'] = _max_d
+                    elif d < _max_d:
+                        b['pad_to'] = _max_d
+    # Detect 1st / 2nd ending horizontal volta brackets above the top staff of any system with an interior :|| repeat.
+    if layers.get('ink') is not None and layers.get('lines') is not None:
+        _no_lines_v = (layers['ink'].astype(bool) & (~layers['lines'].astype(bool))).astype(np.uint8)
+        for _sys_id_v, _sys_ranges_v in sys_bar_ranges.items():
+            _counts_v = {cnt for _, _, cnt in _sys_ranges_v}
+            if len(_counts_v) != 1:
+                continue
+            _nb_v = next(iter(_counts_v))
+            if _nb_v < 2:
+                continue
+            _top_si_v = min((si for si, st in enumerate(staves) if int(st['system']) == _sys_id_v), default=None)
+            if _top_si_v is None:
+                continue
+            _top_st_v = staves[_top_si_v]
+            _sp_v = float(_top_st_v.get('space') or space)
+            _r0_v = int(round(_top_st_v['rows'][0]))
+            _vy0 = max(0, int(round(_r0_v - 2.25 * _sp_v)))
+            _vy1 = max(0, int(round(_r0_v - 0.12 * _sp_v)))
+            if _vy1 <= _vy0 + 3:
+                continue
+            _edges_v = [x for x in sorted(bars.get(_top_si_v, ())) if _top_st_v['x0'] + 2 * _sp_v < x < _top_st_v['x1'] - _sp_v]
+
+            def _bar_xspan_v(bi: int) -> tuple[int, int]:
+                xa = _edges_v[bi - 1] if (bi > 0 and bi - 1 < len(_edges_v)) else ends[_top_si_v]
+                if bi < len(_edges_v):
+                    xb = _edges_v[bi]
+                else:
+                    all_xs = [
+                        float(n['x'])
+                        for pnum, f0, _ in _sys_ranges_v
+                        for n in parts[pnum][f0 + bi].get('notes', ())
+                        if 'x' in n
+                    ]
+                    xb = (max(all_xs) + 1.8 * _sp_v) if all_xs else float(_top_st_v['x1'])
+                return int(round(xa)) + 2, int(round(xb)) - 2
+
+            def _volta_cov(bi: int) -> float:
+                xa, xb = _bar_xspan_v(bi)
+                if xb - xa < max(12, int(round(1.5 * _sp_v))) or xa < 0 or xb > _no_lines_v.shape[1]:
+                    return 0.0
+                sub = _no_lines_v[_vy0:_vy1, xa:xb]
+                if sub.shape[0] < 4:
+                    return 0.0
+                return float(cv2.dilate(sub, np.ones((4, 1), np.uint8)).mean(axis=1).max())
+
+            for _bi_v in range(_nb_v - 1):
+                if not any(parts[pnum][f0 + _bi_v].get('repeat_backward') for pnum, f0, _ in _sys_ranges_v):
+                    continue
+                if _volta_cov(_bi_v) >= 0.65 and _volta_cov(_bi_v + 1) >= 0.65:
+                    _b_start1 = _bi_v
+                    while _b_start1 > 0 and _volta_cov(_b_start1 - 1) >= 0.72:
+                        _b_start1 -= 1
+                    for pnum, f0, _ in _sys_ranges_v:
+                        parts[pnum][f0 + _b_start1]['ending_start'] = '1'
+                        parts[pnum][f0 + _bi_v]['ending_stop'] = True
+                        parts[pnum][f0 + _bi_v]['ending_num'] = '1'
+                        parts[pnum][f0 + _bi_v + 1]['ending_start'] = '2'
+                        parts[pnum][f0 + _bi_v + 1]['ending_stop'] = True
+                        parts[pnum][f0 + _bi_v + 1]['ending_num'] = '2'
+
     for pn, rn in note_pairs:
         rn['tie_start'] = pn.get('tie_start', False)
         rn['tie_stop'] = pn.get('tie_stop', False)
@@ -3969,8 +7484,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     words = layers['words'] = word_rows(layers)
     layers['ocr_heads'] = heads
     layers['ocr_bars'] = bars
+    out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
-            'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': key, 'clefs': clefs, 'layers': layers,
+            'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
             'meter': effective_meter, 'opening_meter': opening_meter,
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
             'ties_out': [
