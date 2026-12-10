@@ -890,23 +890,30 @@ _SHORT_LYRIC_WORDS = frozenset({
 })
 
 
+def _alpha_lower(text: str) -> str:
+    """Extracts Unicode letters in lowercase (supports Latin, Cyrillic/Slavonic, Greek, and Arabic)."""
+    return ''.join(ch for ch in text.lower() if ch.isalpha())
+
+
 def _strip_edge_dynamics(row: list[dict], above: bool = False) -> list[dict]:
     """Drops isolated dynamic marks (p, pp, f, ff, mf, mp) clinging to the start or end of a lyric row."""
+    from .scripts import is_latin_only  # noqa: PLC0415
+
     out = list(row)
     while len(out) >= 2 and not out[0].get('join'):
         raw = out[0].get('text', '').strip(".,;:!?'\"()[]")
-        alpha = re.sub(r'[^a-z]', '', raw.lower())
+        alpha = _alpha_lower(raw)
         is_dyn = raw.lower() in _EDGE_DYNAMICS and (len(raw) >= 2 or raw.islower())
-        is_above_noise = above and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
+        is_above_noise = above and is_latin_only(raw) and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
         if is_dyn or is_above_noise:
             out.pop(0)
         else:
             break
     while len(out) >= 2 and not out[-2].get('join'):
         raw = out[-1].get('text', '').strip(".,;:!?'\"()[]")
-        alpha = re.sub(r'[^a-z]', '', raw.lower())
+        alpha = _alpha_lower(raw)
         is_dyn = raw.lower() in _EDGE_DYNAMICS and (len(raw) >= 2 or raw.islower())
-        is_above_noise = above and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
+        is_above_noise = above and is_latin_only(raw) and 1 <= len(alpha) <= 2 and alpha not in _SHORT_LYRIC_WORDS
         if is_dyn or is_above_noise:
             out.pop()
         else:
@@ -917,7 +924,7 @@ def _strip_edge_dynamics(row: list[dict], above: bool = False) -> list[dict]:
 def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: list[dict] | None,
                  staff: dict, space: float) -> bool:
     """Returns True when a band is a non-sung performance/editorial cue (e.g. 'Alternate-Tenor', 'end alt. tenor')."""
-    toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+    toks = [_alpha_lower(s.get('text', '')) for s in row]
     toks = [t for t in toks if t]
     if not toks:
         return True
@@ -925,7 +932,7 @@ def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: 
     whole_words: list[str] = []
     cur = ''
     for s in row:
-        part = re.sub(r'[^a-z]', '', s.get('text', '').lower())
+        part = _alpha_lower(s.get('text', ''))
         cur += part
         if not s.get('join'):
             if cur:
@@ -954,7 +961,7 @@ def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: 
         gap = float(next_band['top'] - band['bottom'])
         staff_w = max(space, float(staff['x1'] - staff['x0']))
         real_toks = [t for t in toks if len(t) >= 2]
-        next_real = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in next_row]
+        next_real = [_alpha_lower(s.get('text', '')) for s in next_row]
         next_real = [t for t in next_real if len(t) >= 2]
         max_cue = 5 if 'end' in real_toks else 4
         if 0 <= gap <= 3.0 * space and len(real_toks) <= max_cue and len(next_real) >= max(5, int(1.4 * len(real_toks))):
@@ -983,7 +990,7 @@ def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: fl
             return False
     if row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
         return False
-    toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+    toks = [_alpha_lower(s.get('text', '')) for s in row]
     toks = [t for t in toks if t]
     if not toks:
         return False
@@ -1074,9 +1081,10 @@ def _align_row_to_columns(row: list[dict], columns: list[list[int]], result: dic
             dist = (0.0 if row_x0 <= places[best_j] <= row_x1
                     else min(abs(places[best_j] - row_x0), abs(places[best_j] - row_x1)))
             limit = (12.0 if any(s.get('join') for s in work) else 8.0) * space
-            toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in work]
+            from .scripts import has_vowel_or_abjad  # noqa: PLC0415
+            toks = [_alpha_lower(s.get('text', '')) for s in work]
             toks = [t for t in toks if t]
-            has_vowel_word = any(len(t) >= 2 and any(c in 'aeiouy' for c in t) for t in toks)
+            has_vowel_word = any(len(t) >= 2 and has_vowel_or_abjad(t) for t in toks)
             is_rubric = bool(work and work[0].get('text', '').strip().lower() in RUBRIC_LABELS)
             is_dyn = bool(toks and all(t in _DYNAMIC_TOKENS for t in toks) and any(t in _STRICT_MUSICAL for t in toks))
             if dist <= limit and has_vowel_word and not is_rubric and not is_dyn:
@@ -1178,7 +1186,8 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 return False
             if _is_cue_band(bands[n], row, None, None, staves[dn_i], space):
                 return False
-            toks = [re.sub(r'[^a-z]', '', s.get('text', '').lower()) for s in row]
+            from .scripts import is_latin_only  # noqa: PLC0415
+            toks = [_alpha_lower(s.get('text', '')) for s in row]
             toks = [t for t in toks if t]
             if not toks or any(t in _HEADER_WORDS for t in toks[:2]):
                 return False
@@ -1196,16 +1205,17 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             real_syls = [t for t in toks if len(t) >= 2 or t in ('a', 'i', 'o')]
             if len(real_syls) < (3 if has_join else 4):
                 return False
-            # Require real English/choral words (blocks garbled tempo/dynamic markings like 'din- ,eggiera CoOn n- ,o').
+            # Require real English/choral words on Latin rows (skip English lexicon check on Cyrillic/Greek/Arabic rows!).
             avg_sure = sum(float(s.get('sure', 0.0)) for s in row) / max(1, len(row))
             if avg_sure < 38.0:
                 return False
-            lex = default_words()
+            latin_row = all(is_latin_only(t) for t in toks)
+            lex = default_words() if latin_row else None
             if lex:
                 words_in_row: list[str] = []
                 cur = ''
                 for s in row:
-                    cur += re.sub(r'[^a-z]', '', s.get('text', '').lower())
+                    cur += _alpha_lower(s.get('text', ''))
                     if not s.get('join'):
                         if cur:
                             words_in_row.append(cur)
@@ -1224,7 +1234,7 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             # Distinguish true contrapuntal two-text polyphony (different text above vs below, e.g. Soprano vs Alto)
             # from imitative/staggered echoes of the same phrase already printed below the staff.
             below_toks = {
-                re.sub(r'[^a-z]', '', s.get('text', '').lower())
+                _alpha_lower(s.get('text', ''))
                 for bn in under_map.get(dn_i, [])
                 for s in sorted_rows.get(bn, [])
             }

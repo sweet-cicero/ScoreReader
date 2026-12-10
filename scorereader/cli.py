@@ -185,6 +185,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     if kept:
                         pdf_words = [{
                             'text': w['text'],
+                            'fontname': w.get('fontname', ''),
                             'x0': float(w['x0']) * sx,
                             'x1': float(w['x1']) * sx,
                             'top': float(w['top']) * sy,
@@ -198,13 +199,16 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
 
 
 def word_list(path: str | None, ocr: bool = False):
-    """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline lexicon
-    when `ocr` is enabled and no path is given. Passing 'off' disables the bundled lexicon."""
+    """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline English
+    lexicon when `ocr` is enabled with English active and no path is given. Passing 'off' disables the lexicon."""
     path = path or setting('WORDS')
     if path and path.lower() in ('off', 'none'):
         return None
     if not path:
         if not ocr:
+            return None
+        from . import ocr as _ocr, scripts as _scripts  # noqa: PLC0415
+        if not _scripts.has_english(_ocr.language()):
             return None
         from .lyrics import default_words  # noqa: PLC0415
         return default_words()
@@ -251,7 +255,7 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', 
 
 def write_page(out: Path, name: str, result: dict, write_abc: bool = False) -> None:
     """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
-    (out / f'{name}.musicxml').write_text(result['musicxml'])
+    (out / f'{name}.musicxml').write_text(result['musicxml'], encoding='utf-8')
     if write_abc and result.get('parts') is not None:
         from .abc_export import to_abc  # noqa: PLC0415
         (out / f'{name}.abc').write_text(
@@ -260,7 +264,8 @@ def write_page(out: Path, name: str, result: dict, write_abc: bool = False) -> N
         )
     (out / f'{name}.notes.json').write_text(json.dumps(
         {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
-         'key': result['key'], 'clefs': result['clefs'], 'space': result['layers']['space']}))
+         'key': result['key'], 'clefs': result['clefs'], 'space': result['layers']['space']},
+        ensure_ascii=False), encoding='utf-8')
 
 
 def read_one(command: str, source: Path, page: int, out: Path, name: str | None = None, drawing: str = 'auto',
@@ -314,7 +319,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
         if result.get('byzantine'):
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
             summary.update(notation='byzantine', family=result.get('byzantine_family'), mode=result.get('mode'))
-        (out / f'{name}.notes.json').write_text(json.dumps(notes_payload), encoding='utf-8')
+        (out / f'{name}.notes.json').write_text(json.dumps(notes_payload, ensure_ascii=False), encoding='utf-8')
         return 0, summary, result
     ready = ready or prepare(source, page)
     if ready is None:
@@ -441,7 +446,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'notes': sum(len(result['notes']) for result in read),
                    'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
                    'seconds': round(time.time() - start, 1)}
-        (out / f'{name}.hymn.json').write_text(json.dumps(summary), encoding='utf-8')
+        (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         return 0, summary
 
     # The first look: check vector Western (and Byzantine when drawing='auto') before rendering 300-DPI images.
@@ -539,7 +544,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             if result.get('layers'):
                 write_page(out, stem, result)
     parts, names = join_pages(read)
-    (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+    (out / f'{name}.musicxml').write_text(musicxml(parts, name, names), encoding='utf-8')
     if write_abc:
         from .abc_export import to_abc  # noqa: PLC0415
         (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
@@ -551,7 +556,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         summary['byzantine_pages'] = byzantine_skipped
     if whole is not None:
         summary['key'] = whole
-    (out / f'{name}.hymn.json').write_text(json.dumps(summary))
+    (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
     return 0, summary
 
 
@@ -573,7 +578,8 @@ def main(argv=None) -> int:
     parser.add_argument('--tesseract', action='store_true',
                         help='read the words of a scan with Tesseract (or SCOREREADER_OCR=tesseract); it must be installed')
     parser.add_argument('--language', default=None,
-                        help="the language file of Tesseract (or SCOREREADER_OCR_LANGUAGE): 'eng' when not given, 'ron', 'eng+ell'")
+                        help="lyric language for Tesseract (or SCOREREADER_OCR_LANGUAGE): 'eng' (default), 'rus'/'russian', "
+                             "'chu'/'slavonic', 'ell'/'greek', 'grc'/'polytonic', 'ara'/'arabic', or combos like 'eng+ell', 'eng+ara'")
     parser.add_argument('--second', default=None,
                         help="the folder of a second language file of Tesseract (or SCOREREADER_OCR_SECOND), as its standard "
                              "'eng.traineddata': a second opinion on the rows that the first file does not read whole")
@@ -588,15 +594,20 @@ def main(argv=None) -> int:
     shapes = args.shapes or setting('SHAPES')
     ocr = args.tesseract or setting('OCR') == 'tesseract'
     if args.language:
-        os.environ['SCOREREADER_OCR_LANGUAGE'] = args.language
+        from .scripts import resolve_language  # noqa: PLC0415
+        os.environ['SCOREREADER_OCR_LANGUAGE'] = resolve_language(args.language)
     if args.second:
         os.environ['SCOREREADER_OCR_SECOND'] = args.second
     if args.headnet:
         os.environ['SCOREREADER_HEADNET'] = args.headnet
     if ocr:
-        from .ocr import available  # noqa: PLC0415
+        from .ocr import available, missing_languages  # noqa: PLC0415
+        from .scripts import format_missing_langs_message  # noqa: PLC0415
         if not available():
             parser.error('Tesseract is not installed on this computer; without --tesseract the reader needs no model')
+        miss = missing_languages()
+        if miss:
+            parser.error(format_missing_langs_message(miss))
     if args.command == 'hymn':
         if args.pages is not None:
             try:

@@ -20,6 +20,7 @@ import re
 from fractions import Fraction
 
 from .music import STEPS, musicxml
+from .scripts import has_lyric_letters, normalize_lyric
 
 # ---------------------------------------------------------------------------
 # Diatonic pitch utilities (C4 = 28 = Ni, D4 = 29 = Pa, ..., B4 = 34 = Zo)
@@ -1181,9 +1182,10 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         max_dy = min(44.0, max(18.0, (next_ry - ry) * 0.72))
         top_lo = min(ry - 4.0, rtop + 0.35 * rsize)
         top_hi = min(ry + max_dy, next_top - 2.0)
-        cands = [w for w in words if top_lo <= w['top'] <= top_hi and w['bottom'] >= ry - 2.0]
+        cands = [dict(w, text=normalize_lyric(w['text'], w.get('fontname', '')))
+                 for w in words if top_lo <= w['top'] <= top_hi and w['bottom'] >= ry - 2.0]
         # Strip pure standalone hyphens / punctuation / URLs / page numbers
-        cands = [w for w in cands if re.search(r'[A-Za-z\u0370-\u03FF\u1F00-\u1FFF\u0400-\u052F\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]', w['text'])
+        cands = [w for w in cands if has_lyric_letters(w['text'])
                  and 'www.' not in w['text'].lower() and 'http' not in w['text'].lower()]
         if not cands:
             continue

@@ -18,6 +18,7 @@ from collections import Counter
 from fractions import Fraction
 
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
+from .scripts import normalize_lyric
 
 # The signs of the fonts that follow Adobe's Sonata (Maestro, Petrucci, Anastasia), by their code.
 SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
@@ -923,7 +924,7 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     A row of words belongs to the staff over it; a syllable to the head it stands under."""
     rows: dict[tuple, list[dict]] = {}
     for word in words:
-        text = word['text'].strip('-_–—')
+        text = normalize_lyric(word['text'], word.get('fontname', '')).strip('-_–—')
         if not text:
             continue
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']

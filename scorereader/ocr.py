@@ -20,7 +20,7 @@ import unicodedata
 import cv2
 import numpy as np
 
-from . import setting
+from . import scripts, setting
 
 PROGRAM = 'tesseract'    # the program's name, or its path (SCOREREADER_TESSERACT names another)
 LANGUAGE = 'eng'         # the language file (SCOREREADER_OCR_LANGUAGE names another, as 'eng+ell')
@@ -407,15 +407,35 @@ def available() -> bool:
     return program() is not None
 
 
+def language() -> str:
+    """Active Tesseract language code(s) resolved from SCOREREADER_OCR_LANGUAGE / --language."""
+    return scripts.resolve_language(setting('OCR_LANGUAGE', LANGUAGE), default=LANGUAGE)
+
+
+def missing_languages() -> list[str]:
+    """Returns any requested Tesseract traineddata codes missing from both default and --second folders."""
+    prog = program()
+    if not prog:
+        return []
+    lang = language()
+    miss = scripts.missing_tesseract_langs(lang, prog)
+    if not miss:
+        return []
+    for folder in (setting('OCR_SECOND') or '').split(os.pathsep):
+        if folder and all(os.path.exists(os.path.join(folder, code + '.traineddata')) for code in lang.split('+')):
+            return []
+    return miss
+
+
 def second_files() -> list[str]:
     """The folders of further language files of Tesseract (SCOREREADER_OCR_SECOND: one folder, or several with the
     path separator between them), each when it holds the file of the language that is read. Tesseract comes with a
     small file; its standard and its 'best' file hold a larger network that reads other words wrongly than the
     small one, and than each other. See SECOND."""
-    language = setting('OCR_LANGUAGE', LANGUAGE)
+    lang = language()
     folders = [folder for folder in (setting('OCR_SECOND') or '').split(os.pathsep) if folder] if SECOND else []
     return [folder for folder in folders
-            if all(os.path.exists(os.path.join(folder, name + '.traineddata')) for name in language.split('+'))]
+            if all(os.path.exists(os.path.join(folder, name + '.traineddata')) for name in lang.split('+'))]
 
 
 def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None) -> list[tuple[str, int, int, float]]:
@@ -426,7 +446,7 @@ def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None) ->
     # One thread: on a line of text Tesseract's threads only wait for each other, most of all on a busy computer.
     # The table of the words is asked for by its setting, not by the config file 'tsv': a folder with only a
     # language file has no config files.
-    done = subprocess.run([program(), path, '-', '--psm', '7', '-l', setting('OCR_LANGUAGE', LANGUAGE)]
+    done = subprocess.run([program(), path, '-', '--psm', '7', '-l', language()]
                           + (['--tessdata-dir', files] if files else []) + ['-c', 'tessedit_create_tsv=1'],
                           capture_output=True, text=True, check=False,
                           env=dict(os.environ, OMP_THREAD_LIMIT='1'))
@@ -435,7 +455,9 @@ def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None) ->
         cells = row.split('\t')
         if len(cells) < 12 or cells[0] != '5' or not cells[11].strip():
             continue
-        found.append((cells[11].strip(), int(cells[6]), int(cells[6]) + int(cells[8]), float(cells[10])))
+        tok = scripts.normalize_lyric(cells[11].strip())
+        if tok:
+            found.append((tok, int(cells[6]), int(cells[6]) + int(cells[8]), float(cells[10])))
     return found
 
 
@@ -443,6 +465,9 @@ def _no_digits(text: str, first: bool = False) -> str:
     """A word in which Tesseract read a letter as a digit: a 0 that stands alone is the word O, a 1 that stands
     alone is the word I (not at the start of a row or before a full stop: the number of a verse), and among letters
     a 0 is an o and a 1 is an I between capitals and an l between small letters. Other digits stay."""
+    # Never substitute Latin O/I/l inside Cyrillic, Church Slavonic, Greek, or Arabic words!
+    if not scripts.is_latin_only(text):
+        return text
     core = text.strip(STOPS + '\'"‘’“”' + (JOINS + LINES if DIGIT_JOIN else ''))
     if ROUND_SIDE and core.strip(ROUND_SIDE[0]) == '0' and core != '0' and '(0)' not in core:
         return text.replace('0', 'O')
@@ -568,7 +593,7 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                 if ''.join(sign for sign in _no_digits(tried).lower() if sign.isalpha()) in known:
                     text = tried
                     break
-        if PLUS_T and '+' in text and any(sign.isalpha() for sign in text):
+        if PLUS_T and '+' in text and any(sign.isalpha() for sign in text) and scripts.is_latin_only(text):
             # Handwritten 't' with a wide horizontal crossbar is frequently read as '+' by Tesseract
             # ('+he', '+how', '+es', '+i', '+ion', '+that').
             stripped_t = re.sub(r'\+(?=[tT])|(?<=[tT])\+', '', text)
@@ -2117,7 +2142,7 @@ def _is_dynamic_only(row: list[dict]) -> bool:
     """Whether a row consists solely of musical dynamic/tempo/expression markings."""
     if not row:
         return False
-    toks = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+    toks = [''.join(c for c in s['text'].lower() if c.isalpha()) for s in row]
     toks = [t for t in toks if t]
     if not toks:
         return False
@@ -2135,7 +2160,7 @@ def _lyric_sane(words: list[tuple[str, float, float, float]], row: list[dict],
     """Rejects musical expression/tempo/dynamic markings and consonant/punctuation garbage."""
     if not row or _is_dynamic_only(row):
         return False
-    toks = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+    toks = [''.join(c for c in s['text'].lower() if c.isalpha()) for s in row]
     toks = [t for t in toks if t]
     if not toks:
         return False
@@ -2143,11 +2168,11 @@ def _lyric_sane(words: list[tuple[str, float, float, float]], row: list[dict],
     if total_alpha < min_chars:
         return False
     word_toks = [
-        ''.join(re.sub(r'[^a-z]', '', p['text'].lower()) for p in w)
+        ''.join(c for p in w for c in p['text'].lower() if c.isalpha())
         for w in _read_words(row)
     ]
-    syl_vowel_toks = [t for t in toks if len(t) >= 2 and any(c in VOWELS for c in t)]
-    word_vowel_toks = [t for t in word_toks if len(t) >= 2 and any(c in VOWELS for c in t)]
+    syl_vowel_toks = [t for t in toks if len(t) >= 2 and scripts.has_vowel_or_abjad(t)]
+    word_vowel_toks = [t for t in word_toks if len(t) >= 2 and scripts.has_vowel_or_abjad(t)]
     if max(len(word_vowel_toks), len(syl_vowel_toks)) < min_vowel_words:
         return False
     raw_non_bar = sum(len(w[0].strip('|')) for w in words if w[0].strip('|'))
@@ -2293,9 +2318,9 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                     if not _lyric_sane(words, row, min_chars=4, min_vowel_words=need_v):
                         return [], -1.0, False, spared
                 else:
-                    toks3 = [re.sub(r'[^a-z]', '', s['text'].lower()) for s in row]
+                    toks3 = [''.join(c for c in s['text'].lower() if c.isalpha()) for s in row]
                     if not _lyric_sane(words, row, min_chars=6, min_vowel_words=2) \
-                            or sum(len(t) >= 3 and any(c in VOWELS for c in t) for t in toks3) < 2:
+                            or sum(len(t) >= 3 and scripts.has_vowel_or_abjad(t) for t in toks3) < 2:
                         return [], -1.0, False, spared
             return row, sure, False, spared
         if _is_dynamic_only(row):
@@ -2413,8 +2438,8 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
         # so clean readings beat noise-prefixed readings without penalizing valid OOV multi-letter words.
         stray_pen = sum(
             0.5 for w in _read_words(row)
-            if len(w) == 1 and len(re.sub(r'[^a-z]', '', w[0]['text'].lower())) == 1
-            and re.sub(r'[^a-z]', '', w[0]['text'].lower()) not in known
+            if len(w) == 1 and len(''.join(c for c in w[0]['text'].lower() if c.isalpha())) == 1
+            and ''.join(c for c in w[0]['text'].lower() if c.isalpha()) not in known
         )
         # Never early-stop (whole=True) when a low-confidence/trailing token was dropped, when a carried
         # open word from the previous system wasn't completed, or when a 1-syllable word was erroneously hyphenated.
@@ -2495,7 +2520,7 @@ def _vowel_words(row: list[dict]) -> int:
     count = 0
     for word in _read_words(row):
         letters = ''.join(sign for part in word for sign in part['text'].lower() if sign.isalpha())
-        if len(letters) >= 2 and any(sign in VOWELS for sign in letters):
+        if len(letters) >= 2 and scripts.has_vowel_or_abjad(letters):
             count += 1
     return count
 
@@ -4550,7 +4575,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
     ways = _ways(lex, known)
     others = second_files()
     from . import lyricnet as _lyricnet
-    ln_w = _lyricnet.load_weights()
+    # LyricNet is English/Latin-only; automatically disable it when reading Russian, Slavonic, Greek, or Arabic!
+    ln_w = _lyricnet.load_weights() if scripts.is_english_only(language()) else None
     ln_use_lex = [bool(known)]
     found = []
     with tempfile.TemporaryDirectory() as folder:

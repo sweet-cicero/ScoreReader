@@ -3227,6 +3227,130 @@ def test_scanned_byzantine_cnn_geom_and_cli() -> None:
             os.environ['SCOREREADER_HEADNET'] = prev_hn
 
 
+def test_multilingual_slavonic_russian_greek_arabic() -> None:
+    """Verifies Church Slavonic, Russian Cyrillic, Modern/Polytonic/SymbolGreek, and Arabic (including
+    Presentation Forms & visual L->R PDF reordering) across scripts.py, vector, byzantine, ocr, lyrics,
+    MusicXML, and ABC 2.1 export."""
+    import os
+    import unicodedata
+    import xml.etree.ElementTree as ET
+    from scorereader import byzantine, lyrics, ocr, scripts, vector
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import parse_abc
+
+    # 1. Friendly language resolution & English-only guards
+    assert scripts.resolve_language('slavonic') == 'chu'
+    assert scripts.resolve_language('church_slavonic') == 'chu'
+    assert scripts.resolve_language('russian') == 'rus'
+    assert scripts.resolve_language('greek') == 'ell'
+    assert scripts.resolve_language('polytonic') == 'grc'
+    assert scripts.resolve_language('arabic') == 'ara'
+    assert scripts.resolve_language('english+greek,arabic') == 'eng+ell+ara'
+    assert scripts.is_english_only('eng') and not scripts.is_english_only('eng+rus')
+    assert scripts.has_english('eng+ara') and not scripts.has_english('chu')
+
+    # 2. Legacy SymbolGreek / SuperGreek decoding -> authentic NFC Polytonic UTF-8 Greek
+    assert scripts.normalize_lyric('Megavla', 'ABCDEF+SymbolGreek') == 'Μεγάλα'
+    assert scripts.normalize_lyric('$Otan', 'SymbolGreek,Bold') == 'Ὅταν'
+    assert scripts.normalize_lyric('e[lqh/"', 'SymbolGreek') == 'ἔλθῃς'
+    assert scripts.normalize_lyric('@O', 'SymbolGreek') == 'Ὁ'
+    assert scripts.normalize_lyric('Qeov"', 'SymbolGreek') == 'Θεός'
+    assert scripts.normalize_lyric('Dovxa', 'SymbolGreek') == 'Δόξα'
+    assert scripts.normalize_lyric('ceivr', 'SuperGreek') == 'χείρ'
+
+    # 3. Arabic Presentation Forms (visual L->R PDF order) -> logical UTF-8 Arabic + tashkeel preserved
+    # Visual L->R order for "هللويا" (H-L-L-W-Y-A): final alef \uFE8E, initial/medial ya \uFEF3, isolated waw \uFEED,
+    # medial lam \uFEE0, medial lam \uFEE0, initial ha \uFEEB
+    visual_ara = '\uFE8E\uFEF3\uFEED\uFEE0\uFEE0\uFEEB'
+    logical_ara = scripts.normalize_lyric(visual_ara)
+    assert logical_ara == 'هللويا', f'Arabic visual->logical failed: {logical_ara!r}'
+    # Logical Arabic with tashkeel diacritics & BiDi marks stripped cleanly
+    tashkeel_ara = '\u200fقُدُّوسٌ'
+    assert scripts.normalize_lyric(tashkeel_ara) == 'قُدُّوسٌ'
+
+    # 4. Church Slavonic (yat ѣ, uk ꙋ, combining titlo ҃, superscript ⷭ) & Russian Cyrillic preserved in NFC
+    slavonic_words = ['Гдⷭ҇и', 'поми́лꙋй', 'Вѣ́рꙋю', 'Ст҃ы́й']
+    for sw in slavonic_words:
+        assert scripts.normalize_lyric(sw) == unicodedata.normalize('NFC', sw)
+        assert scripts.has_lyric_letters(sw) and scripts.has_vowel_or_abjad(sw)
+    assert scripts.detect_script('Гдⷭ҇и поми́лꙋй Вѣ́рꙋю') == 'slavonic'
+    assert scripts.detect_script('Господи помилуй') == 'cyrillic'
+    assert scripts.detect_script('Κύριε ἐλέησον') == 'greek'
+    assert scripts.detect_script('يا رب ارحم') == 'arabic'
+
+    # 5. OCR multilingual guards: _no_digits must NOT corrupt non-Latin scripts; _lyric_sane must ACCEPT all 4!
+    assert ocr._no_digits('Господи1') == 'Господи1'
+    assert ocr._no_digits('Κύριε0') == 'Κύριε0'
+    for sample_syls in (
+        ['Гдⷭ҇и', 'по-', 'ми́-', 'лꙋй'],
+        ['Гос-', 'по-', 'ди', 'по-', 'ми-', 'луй'],
+        ['Κύ-', 'ρι-', 'ε', 'ἐ-', 'λέ-', 'η-', 'σον'],
+        ['يا', 'رب', 'ارحم', 'هللويا'],
+    ):
+        row = [{'text': t, 'join': t.endswith('-'), 'sure': 85.0} for t in sample_syls]
+        raw = [(t, 0, 40, 85.0) for t in sample_syls]
+        assert ocr._lyric_sane(raw, row), f'_lyric_sane rejected valid multilingual row: {sample_syls}'
+
+    # 6. End-to-end attachment via lyrics.set_under(), vector._words(), byzantine._attach_lyrics(), MusicXML, and ABC!
+    staves = [_dummy_staff()]
+    bands = [{'top': 210, 'bottom': 230, 'x0': 100, 'x1': 1500}]
+    for script_tag, syls in (
+        ('Slavonic', ['Гдⷭ҇и', 'по', 'ми́', 'лꙋй']),
+        ('Russian',  ['Гос', 'по', 'ди', 'пой']),
+        ('Greek',    ['Κύ', 'ρι', 'ε', 'σῶ']),
+        ('Arabic',   ['يا', 'رب', 'ارحم', 'آمين']),
+    ):
+        base_notes = [
+            {'staff': 0, 'x': float(300 + 100 * i), 'voice': 1, 'midi': 67 + i, 'onset': Fraction(i),
+             'length': Fraction(1), 'step': ['G', 'A', 'B', 'C'][i], 'alter': 0, 'octave': 4 if i < 3 else 5}
+            for i in range(4)
+        ]
+        notes = [dict(n) for n in base_notes]
+        part_notes = [dict(n) for n in base_notes]
+        res = {'layers': {'staves': staves, 'words': bands, 'space': 20.0}, 'notes': notes, 'part_notes': part_notes}
+        syl_objs = [{'band': (0, 0), 'x0': float(285 + 100 * i), 'x1': float(315 + 100 * i),
+                     'text': t, 'join': (i < 2 and script_tag != 'Arabic')} for i, t in enumerate(syls)]
+        placed = lyrics.set_under(res, syl_objs, 0)
+        assert placed == 4, f'set_under failed for {script_tag}: placed={placed}'
+        assert [n.get('lyric') for n in notes] == syls, f'bad lyrics for {script_tag}: {[n.get("lyric") for n in notes]}'
+        xml_txt = musicxml([[{'notes': part_notes, 'clef': 'G', 'key': 0}]], f'{script_tag} Hymn')
+        root_x = ET.fromstring(xml_txt)
+        xml_lyrs = [el.text for el in root_x.findall('.//lyric/text')]
+        assert xml_lyrs == syls, f'MusicXML mangled {script_tag} lyrics: {xml_lyrs}'
+        abc_txt = to_abc([[{'notes': part_notes, 'clef': 'G', 'key': 0}]], f'{script_tag} Hymn')
+        parsed = parse_abc(abc_txt, strict_meter=False)
+        for s_tok in syls:
+            assert s_tok in abc_txt, f'ABC missing {script_tag} syllable {s_tok!r}:\n{abc_txt}'
+
+    # 7. Byzantine _attach_lyrics with SymbolGreek + Arabic + Slavonic words
+    evs = [{'row': 0, 'cx': 110.0, 'x0': 100.0, 'melisma_cont': False, 'lyric': None},
+           {'row': 0, 'cx': 150.0, 'x0': 140.0, 'melisma_cont': False, 'lyric': None},
+           {'row': 0, 'cx': 190.0, 'x0': 180.0, 'melisma_cont': False, 'lyric': None}]
+    rows_b = [{'y': 160.0, 'top': 140.0, 'size': 20.0}]
+    byz_words = [
+        {'text': 'Dovxa', 'fontname': 'SymbolGreek', 'x0': 100.0, 'x1': 120.0, 'top': 168.0, 'bottom': 180.0},
+        {'text': 'Гдⷭ҇и', 'fontname': 'PonomarUnicode', 'x0': 140.0, 'x1': 160.0, 'top': 168.0, 'bottom': 180.0},
+        {'text': visual_ara, 'fontname': 'NotoNaskhArabic', 'x0': 180.0, 'x1': 200.0, 'top': 168.0, 'bottom': 180.0},
+    ]
+    byzantine._attach_lyrics(evs, rows_b, byz_words)
+    assert [e['lyric'] for e in evs] == ['Δόξα', 'Гдⷭ҇и', 'هللويا'], f'bad Byzantine multilingual lyrics: {[e["lyric"] for e in evs]}'
+
+    # 8. Non-English --language disables auto English lexicon & LyricNet!
+    prev_lang = os.environ.get('SCOREREADER_OCR_LANGUAGE')
+    try:
+        os.environ['SCOREREADER_OCR_LANGUAGE'] = 'rus'
+        assert ocr.language() == 'rus' and not scripts.is_english_only(ocr.language())
+        from scorereader import cli as _cli
+        assert _cli.word_list(None, ocr=True) is None, 'Russian OCR must not auto-load bundled English lexicon'
+        os.environ['SCOREREADER_OCR_LANGUAGE'] = 'eng+ell'
+        assert _cli.word_list(None, ocr=True) is not None, 'eng+ell should still load English lexicon'
+    finally:
+        if prev_lang is None:
+            os.environ.pop('SCOREREADER_OCR_LANGUAGE', None)
+        else:
+            os.environ['SCOREREADER_OCR_LANGUAGE'] = prev_lang
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -3279,6 +3403,7 @@ TESTS = [
     test_vector_antiochian_fonts_and_ison_guards,
     test_byzantine_neanes_ez_and_cli,
     test_scanned_byzantine_cnn_geom_and_cli,
+    test_multilingual_slavonic_russian_greek_arabic,
 ]
 
 
