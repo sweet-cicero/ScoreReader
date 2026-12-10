@@ -114,8 +114,8 @@ ScoreReader is accurate enough to save hours of manual typing, though results sh
 |---|---:|---:|---:|---:|---|
 | **Crisp printed scans** (52 real choir hymns) | **100.00%** *(all 52 of 52 hymns 100% exact)* | **99.96%** | **100%** pauses & beat counts | **99.74%** | Ready for light proofreading |
 | **Digital notation PDFs** (Finale, MuseScore) | **~99%** | **~99%** | Direct from PDF | **~100%** | Direct vector reading |
-| **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(35 of 124 hymns 100% exact)* | **98.15%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
-| **Heavy photocopies** (15 thick/faded scans, raw score) | **93.35%** | **90.19%** | **91.7%** beat counts | **91.78%** | Actively improving |
+| **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.18%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
+| **Heavy photocopies** (15 thick/faded scans, raw score) | **93.32%** | **90.20%** | **91.7%** beat counts | **91.78%** | Actively improving |
 
 *Note: Crisp printed and handwritten scores above are checked note-for-note against what is actually drawn on the scanned page (skipping torn/damaged spots or unrelated hymns sharing the same sheet). Before that page-level check, raw automatic matching against separately typed reference files scores 93.78% on crisp printed scans and 93.17% on handwritten scans.*
 

@@ -5907,10 +5907,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         ):
             head.setdefault('tails', {})[direction] = 0
             head['stemnet_flip'] = True
-        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[0]) >= 0.94 and float(pfl[2]) <= 0.03:
+        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[0]) >= 0.94 and float(pfl[2]) <= 0.03 and (sp0 is None or float(sp0[2]) < 0.45):
             head.setdefault('tails', {})[direction] = 0
             head['stemnet_flip'] = True
-        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[1]) >= 0.94 and float(pfl[2]) <= 0.03:
+        elif cur_t >= 2 and not crisp_engraved_page and float(pfl[1]) >= 0.94 and float(pfl[2]) <= 0.03 and (sp0 is None or float(sp0[2]) < 0.45):
             head.setdefault('tails', {})[direction] = 1
             head['stemnet_flip'] = True
         elif cur_t < 2 and (

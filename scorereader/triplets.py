@@ -170,7 +170,7 @@ def _is_digit_three(mask: np.ndarray, space: float) -> bool:
         return False
     if not (0.95 <= high / max(1, wide) <= 2.3):
         return False
-    if not (0.24 <= float(mask.mean()) <= 0.65):
+    if not (0.22 <= float(mask.mean()) <= 0.74):
         return False
     # A numeral 3 has no enclosed holes, unlike 0, 6, 8, 9, or closed lyric letters.
     padded = np.pad((~mask).astype(np.uint8), 1, constant_values=1)
@@ -179,7 +179,7 @@ def _is_digit_three(mask: np.ndarray, space: float) -> bool:
                     if stats[i, cv2.CC_STAT_LEFT] > 0 and stats[i, cv2.CC_STAT_TOP] > 0
                     and stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] < padded.shape[1]
                     and stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] < padded.shape[0])
-    if hole_area > 0.04 * space * space:
+    if hole_area > 0.07 * space * space:
         return False
     # Check vertical and italic-sheared slices for three strokes (top arch, middle waist, bottom arch).
     best_three = 0
@@ -262,7 +262,7 @@ def _beamed_triplets(layers: dict, heads: list[dict]) -> list[dict]:
             win = bare[by0:by1, bx0:bx1].copy()
             for lx in range(bx0, bx1):
                 ly = e0 + (e2 - e0) * (lx - x0) / max(1.0, x2 - x0)
-                r0, r1 = max(0, int(ly - 0.35 * space) - by0), min(win.shape[0], int(ly + 0.35 * space) + 1 - by0)
+                r0, r1 = max(0, int(ly - 0.48 * space) - by0), min(win.shape[0], int(ly + 0.48 * space) + 1 - by0)
                 if r1 > r0:
                     win[r0:r1, lx - bx0] = 0
             ncc, labels, stats, _ = cv2.connectedComponentsWithStats(win.astype(np.uint8), connectivity=8)

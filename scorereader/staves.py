@@ -18,9 +18,16 @@ import numpy as np
 
 
 def ink_mask(grey: np.ndarray) -> np.ndarray:
-    """1 where the page is dark. The limit is Otsu's, kept between 110 and 190."""
+    """1 where the page is dark. The limit is Otsu's, kept between 110 and 190
+    (and raised adaptively on genuinely faint low-toner scans on bright paper so thin stems stay whole)."""
     limit, _ = cv2.threshold(grey, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    return (grey < min(190, max(110, limit))).astype(np.uint8)
+    eff = min(190.0, max(110.0, float(limit)))
+    sample = grey[::4, ::4]
+    p1, p25, p50, p75 = np.percentile(sample, [1.0, 25.0, 50.0, 75.0])
+    if p1 >= 75.0 and p50 >= 235.0 and (p75 - p25) <= 14.0 and (p50 - p1) >= 80.0:
+        faint_lim = min(float(p50) - 18.0, float(p1) + 0.80 * (float(p50) - float(p1)), 228.0)
+        eff = max(eff, faint_lim)
+    return (grey < eff).astype(np.uint8)
 
 
 def line_ink(ink: np.ndarray, length: int) -> np.ndarray:

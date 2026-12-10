@@ -410,8 +410,13 @@ def sign_candidates(layers: dict, staff: dict, strokes: list[dict], beams: bool 
                 continue
             # The two bars of a sharp cross both strokes: ink joins the strokes.
             top, bottom = max(left['top'], right['top']), min(left['bottom'], right['bottom'])
-            between = _ink(layers, left['x1'] + 1, right['x0'] - 1, top, bottom)
-            gap = max(1.0, right['x0'] - left['x1'] - 1)
+            bx0, bx1 = left['x1'] + 1, right['x0'] - 1
+            if bx0 > bx1:
+                # Slightly slanted parallel sharp bars whose x-bboxes touch: check ink between their stroke centers.
+                bx0 = int(round(left['x'])) + 1
+                bx1 = int(round(right['x'])) - 1
+            between = _ink(layers, bx0, bx1, top, bottom)
+            gap = max(1.0, bx1 - bx0 + 1)
             if between < 0.25 * gap * 0.5 * space:
                 continue
             if PAIR_FLAT and (right['top'] - left['top']) / space >= PAIR_FLAT[0] \
@@ -439,7 +444,7 @@ def sign_candidates(layers: dict, staff: dict, strokes: list[dict], beams: bool 
         if FLAT_BEAM and beams and sides and sides['top'] > 0.65 and stroke['wide'] <= 0.45 and (cut := _under_beam(layers, stroke, space)):
             stroke = cut
             sides = stroke_sides(layers, stroke, space)
-        if FLAT_FOOT and beams and sides is None and stroke['high'] >= 1.3 and stroke['wide'] <= 0.45 \
+        if FLAT_FOOT and sides is None and stroke['high'] >= 1.3 and stroke['wide'] <= 0.45 \
                 and (cut := _foot_cut(layers, stroke, space)) and (cut_sides := stroke_sides(layers, cut, space)):
             # The foot of a flat that stands on a staff line or touches the stem of its note: the box of the stroke goes
             # on under it, and its lowest rows hold no ink of its own.
@@ -1026,6 +1031,21 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
             n_any_ck = sum(1 for row in vote_rows if row['key'] == ck and row['miss'] <= 1.15)
             if n_clear_ck >= KEY_LOST[1] and n_any_ck >= max(KEY_LOST[1] + 2, math.ceil(0.30 * n_cleffed)):
                 key = ck
+        if key == 0 and len(rows) > len(vote_rows):
+            # If full-width staves lost signs on a shadowed/faded edge, allow clear same-sign consensus across all staves
+            # when zero staves clearly show the opposite accidental sign.
+            all_shown: dict[int, int] = {}
+            for row in rows:
+                if row['key'] and row['miss'] <= KEY_LOST[0] and not row.get('weak'):
+                    all_shown[row['key']] = all_shown.get(row['key'], 0) + 1
+            all_good = [
+                (cnt, abs(val), val) for val, cnt in all_shown.items()
+                if cnt >= max(KEY_LOST[1], math.ceil(0.30 * len(rows)))
+                and any(r['key'] * val > 0 and r['miss'] <= 0.50 and not r.get('weak') for r in vote_rows)
+                and not any(r['key'] * val < 0 and r['miss'] <= 0.50 and not r.get('weak') for r in rows)
+            ]
+            if all_good:
+                key = max(all_good)[2]
     if KEY_STRONG:
         for sort in (-1, 1):
             shown = {}
@@ -1056,7 +1076,11 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
             if value:
                 shown[value] = shown.get(value, 0) + 1
         clear = sum(1 for row in vote_rows if row['clef'])
-        good = [(count, abs(value), value) for value, count in shown.items() if count >= max(2, (clear + 1) // 2)]
+        good = [
+            (count, abs(value), value) for value, count in shown.items()
+            if count >= max(2, (clear + 1) // 2)
+            and not any(r['key'] * value < 0 and r['miss'] <= 0.50 and not r.get('weak') for r in rows)
+        ]
         if good:
             key = max(good)[2]
     if key == 0 and before:
