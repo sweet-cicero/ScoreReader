@@ -3140,13 +3140,91 @@ def test_byzantine_neanes_ez_and_cli() -> None:
     assert len(joined_parts) == 2 and joined_names.get(1) == 'Ison'
     assert len(joined_parts[0]) == len(parts_n[0]) + len(p2_parts[0])
 
-    # 5. CLI --notation byzantine error codes on missing file (exit 2) and non-PDF PNG (exit 1).
+    # 5. CLI --notation byzantine error codes on missing file (exit 2) and blank PNG (exit 1).
     with tempfile.TemporaryDirectory() as td:
         out_dir = Path(td) / 'out'
         assert cli.main(['read', str(Path(td) / 'missing.pdf'), '--notation', 'byzantine', '--out', str(out_dir)]) == 2
         png = Path(td) / 'blank.png'
         cv2.imwrite(str(png), np.full((64, 64), 255, np.uint8))
         assert cli.main(['read', str(png), '--notation', 'byzantine', '--out', str(out_dir)]) == 1
+
+
+def test_scanned_byzantine_cnn_geom_and_cli() -> None:
+    """Self-contained check for scorereader.byz_scan: segmentation, pure-NumPy byznet CNN,
+    Viterbi martyria correction, --headnet off geometric fallback, and CLI --notation auto/byzantine on PNGs."""
+    import os
+    import tempfile
+    import xml.etree.ElementTree as ET
+    from scorereader import byz_scan, cli
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import parse_abc
+
+    # Draw a crisp synthetic 3-row Byzantine score image (no 5-line staves!) with Oligons, Isons, Apostrophoi, barlines
+    img = np.full((1100, 1400), 255, dtype=np.uint8)
+    for row_y in (220, 480, 740):
+        x = 140
+        for kind in ('ison', 'oligon', 'oligon', 'apost', 'bar', 'oligon', 'apost', 'ison'):
+            if kind == 'ison':
+                cv2.ellipse(img, (x + 28, row_y + 2), (24, 9), 0, 180, 360, 0, 5)
+                cv2.line(img, (x + 4, row_y + 4), (x + 52, row_y + 4), 0, 5)
+                x += 120
+            elif kind == 'oligon':
+                cv2.line(img, (x, row_y + 4), (x + 56, row_y + 4), 0, 7)
+                x += 120
+            elif kind == 'apost':
+                cv2.ellipse(img, (x + 14, row_y + 2), (14, 14), 0, -40, 130, 0, 6)
+                x += 105
+            elif kind == 'bar':
+                cv2.line(img, (x + 6, row_y - 24), (x + 6, row_y + 26), 0, 4)
+                x += 65
+
+    # 1. Verify segmentation & Byzantine detection (and rejection of blank image)
+    assert not byz_scan.is_byzantine_image(np.full((400, 400), 255, np.uint8))
+    seg = byz_scan.segment_byzantine_image(img, deskew=False)
+    assert len(seg['rows']) == 3, f'expected 3 Byzantine rows, got {len(seg["rows"])}'
+    assert byz_scan.is_byzantine_image(img, seg)
+
+    # 2. Verify Viterbi phrase correction fixes a 1-step uncertain error to land on target martyria pitch class
+    probs = np.full((3, len(byz_scan.STEP_CLASSES)), 1e-4, dtype=np.float32)
+    probs[0, byz_scan.STEP_TO_ID[(1,)]] = 0.95
+    probs[1, byz_scan.STEP_TO_ID[(1,)]] = 0.52
+    probs[1, byz_scan.STEP_TO_ID[(2,)]] = 0.45   # #2 candidate fixes +1 -> +2 to hit target pc!
+    probs[2, byz_scan.STEP_TO_ID[(0,)]] = 0.95
+    fixed = byz_scan._viterbi_phrase(probs, start_pc=0, target_pc=3)
+    assert fixed == [byz_scan.STEP_TO_ID[(1,)], byz_scan.STEP_TO_ID[(2,)], byz_scan.STEP_TO_ID[(0,)]], f'bad viterbi: {fixed}'
+
+    # 3. Verify CNN path (byznet.npz) AND geometric fallback (--headnet off) both produce valid MusicXML + ABC
+    assert byz_scan.DEFAULT_WEIGHTS.is_file(), f'missing {byz_scan.DEFAULT_WEIGHTS}'
+    prev_hn = os.environ.get('SCOREREADER_HEADNET')
+    try:
+        os.environ.pop('SCOREREADER_HEADNET', None)
+        res_cnn = byz_scan.read_byzantine_image(img, title='Synth Byz CNN', page_text='Tone 1')
+        assert res_cnn is not None and res_cnn['byzantine_family'] == 'scanned-cnn' and len(res_cnn['notes']) >= 12
+        ET.fromstring(res_cnn['musicxml'])
+        parse_abc(to_abc(res_cnn['parts'], 'Synth Byz CNN', res_cnn['names']), strict_meter=False)
+
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        res_geom = byz_scan.read_byzantine_image(img, title='Synth Byz Geom', page_text='Tone 1')
+        assert res_geom is not None and res_geom['byzantine_family'] == 'scanned-geom' and len(res_geom['notes']) >= 12
+        ET.fromstring(res_geom['musicxml'])
+        parse_abc(to_abc(res_geom['parts'], 'Synth Byz Geom', res_geom['names']), strict_meter=False)
+
+        # 4. Verify CLI read on PNG works under BOTH --notation byzantine AND --notation auto!
+        os.environ.pop('SCOREREADER_HEADNET', None)
+        with tempfile.TemporaryDirectory() as td:
+            png_p = Path(td) / 'byz_scan.png'
+            cv2.imwrite(str(png_p), img)
+            out1 = Path(td) / 'out_byz'
+            out2 = Path(td) / 'out_auto'
+            assert cli.main(['read', str(png_p), '--notation', 'byzantine', '--abc', '--out', str(out1)]) == 0
+            assert (out1 / 'byz_scan.musicxml').is_file() and (out1 / 'byz_scan.abc').is_file()
+            assert cli.main(['read', str(png_p), '--notation', 'auto', '--out', str(out2)]) == 0
+            assert (out2 / 'byz_scan.musicxml').is_file()
+    finally:
+        if prev_hn is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = prev_hn
 
 
 TESTS = [
@@ -3200,6 +3278,7 @@ TESTS = [
     test_h6_notenet_handdet_and_handwritten_omr,
     test_vector_antiochian_fonts_and_ison_guards,
     test_byzantine_neanes_ez_and_cli,
+    test_scanned_byzantine_cnn_geom_and_cli,
 ]
 
 

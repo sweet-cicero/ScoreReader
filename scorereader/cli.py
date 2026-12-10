@@ -149,6 +149,54 @@ def drawn_byzantine(source: Path, page: int, name: str | None, state_before: dic
         raise
 
 
+def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
+                      state_before: dict | None = None, ocr: bool = False) -> dict | None:
+    """Reads a scanned, photographed, outlined, or non-vector (e.g. BZByzantina) Byzantine page."""
+    # Never misread a vector Western page on a dual-notation PDF as scanned Byzantine!
+    if grey is None and source.suffix.lower() == '.pdf' and source.is_file():
+        if drawn(source, page, None) is not None:
+            return None
+    if grey is None:
+        grey, _ = load(source, page)
+        if grey is None:
+            return None
+    # Guard against scanned Western staff pages (5-line staves)
+    if find_staves(flat_paper(grey)):
+        return None
+    page_text = ''
+    pdf_words: list[dict] | None = None
+    if source.suffix.lower() == '.pdf' and source.is_file():
+        try:
+            import logging
+            import pdfplumber  # noqa: PLC0415
+
+            logging.getLogger('pdfminer').setLevel(logging.ERROR)
+            with pdfplumber.open(str(source)) as pdf:
+                if 1 <= page <= len(pdf.pages):
+                    pg = pdf.pages[page - 1]
+                    sx = grey.shape[1] / float(pg.width)
+                    sy = grey.shape[0] / float(pg.height)
+                    raw_words = pg.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname'])
+                    skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
+                                  'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
+                                  'EZOxeia', 'EZ-Oxeia', 'Neanes')
+                    kept = [w for w in raw_words if not any(sf in (w.get('fontname') or '') for sf in skip_fonts)]
+                    page_text = ' '.join(w['text'] for w in kept[:40])
+                    if kept:
+                        pdf_words = [{
+                            'text': w['text'],
+                            'x0': float(w['x0']) * sx,
+                            'x1': float(w['x1']) * sx,
+                            'top': float(w['top']) * sy,
+                            'bottom': float(w['bottom']) * sy,
+                        } for w in kept]
+        except Exception:
+            pass
+    from .byz_scan import read_byzantine_image  # noqa: PLC0415
+    return read_byzantine_image(grey, title=name or '', state_before=state_before,
+                                page_text=page_text, pdf_words=pdf_words, ocr=ocr)
+
+
 def word_list(path: str | None, ocr: bool = False):
     """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline lexicon
     when `ocr` is enabled and no path is given. Passing 'off' disables the bundled lexicon."""
@@ -232,32 +280,33 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     if command == 'read' and result is None and looked is None:
         if notation == 'byzantine':
             if not source.is_file():
-                print(f'ScoreReader: cannot open {source}. Give a PDF file.', file=sys.stderr)
+                print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
                 return 2, {}, None
-            if source.suffix.lower() != '.pdf':
-                print('ScoreReader: --notation byzantine supports vector Byzantine PDFs (Neanes and St. Anthony EZ fonts).',
-                      file=sys.stderr)
-                return 1, {'name': name or source.stem, 'staves': 0}, None
-            result = drawn_byzantine(source, page, name, state_before=byzantine_state)
+            if source.suffix.lower() == '.pdf' and drawing == 'auto':
+                result = drawn_byzantine(source, page, name, state_before=byzantine_state)
             if result is None:
-                print(f'ScoreReader: no vector Byzantine notation found on {source}, page {page}.', file=sys.stderr)
-                return 1, {'name': name or f'{source.stem}-p{page}', 'staves': 0}, None
+                result = scanned_byzantine(source, page, name, state_before=byzantine_state, ocr=ocr)
+            if result is None:
+                loc = f'{source}, page {page}' if source.suffix.lower() == '.pdf' else str(source)
+                print(f'ScoreReader: no Byzantine notation found on {loc}.', file=sys.stderr)
+                return 1, {'name': name or (f'{source.stem}-p{page}' if source.suffix.lower() == '.pdf' else source.stem), 'staves': 0}, None
         elif drawing == 'auto':
             # A PDF that notation software wrote holds its signs and its words as they are: no image is read.
             result = drawn(source, page, name)
             if result is None and notation == 'auto':
                 result = drawn_byzantine(source, page, name, state_before=byzantine_state)
     if result is not None:
-        name = name or f'{source.stem}-p{page}'
-        (out / f'{name}.musicxml').write_text(result['musicxml'])
+        name = name or (f'{source.stem}-p{page}' if source.suffix.lower() == '.pdf' else source.stem)
+        (out / f'{name}.musicxml').write_text(result['musicxml'], encoding='utf-8')
         if write_abc and result.get('parts') is not None:
             from .abc_export import to_abc  # noqa: PLC0415
             (out / f'{name}.abc').write_text(
                 to_abc(result['parts'], result.get('title') or name, result.get('names')),
                 encoding='utf-8',
             )
+        is_vec = bool(result.get('vector', True))
         notes_payload = {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
-                         'key': result['key'], 'clefs': result['clefs'], 'drawing': True}
+                         'key': result['key'], 'clefs': result['clefs'], 'drawing': is_vec}
         summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
                    'symbols': 'byzantine' if result.get('byzantine') else 'drawing',
                    'notes': len(result['notes']), 'syllables': sum(1 for note in result['notes'] if note.get('lyric')),
@@ -265,7 +314,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
         if result.get('byzantine'):
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
             summary.update(notation='byzantine', family=result.get('byzantine_family'), mode=result.get('mode'))
-        (out / f'{name}.notes.json').write_text(json.dumps(notes_payload))
+        (out / f'{name}.notes.json').write_text(json.dumps(notes_payload), encoding='utf-8')
         return 0, summary, result
     ready = ready or prepare(source, page)
     if ready is None:
@@ -274,6 +323,11 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     grey, staves = ready['grey'], ready['staves']
     name = name or ready['stem']
     if not staves:
+        if command == 'read' and notation == 'auto':
+            byz_img = scanned_byzantine(source, page, name, grey=grey, state_before=byzantine_state, ocr=ocr)
+            if byz_img is not None:
+                return read_one(command, source, page, out, name, drawing, looked=(byz_img, None),
+                                write_abc=write_abc, notation='byzantine', byzantine_state=byzantine_state)
         print(f'ScoreReader: no staff found on {source}' + (f', page {page}' if source.suffix.lower() == '.pdf' else '')
               + '. Check that the page is upright and holds music.', file=sys.stderr)
         return 1, {'name': name, 'staves': 0}, None
@@ -361,21 +415,23 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             for page in page_numbers(source, pages):
                 page_idx += 1
                 stem = f'{name}-p{page_idx}'
-                b_res = drawn_byzantine(source, page, stem, state_before=byz_state)
+                b_res = drawn_byzantine(source, page, stem, state_before=byz_state) if drawing == 'auto' else None
+                if b_res is None:
+                    b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
                 if b_res is None:
                     told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
                     continue
                 byz_state = b_res.get('byzantine_state') or byz_state
                 _, summary, result = read_one('read', source, page, out, stem, drawing, looked=(b_res, None),
-                                              notation='byzantine')
+                                              write_abc=write_abc, notation='byzantine')
                 told.append(dict(summary, source=str(source), page=page, read=True))
                 read.append(result)
         if not read:
-            print(f'ScoreReader: no vector Byzantine notation found in {sources[0]}.', file=sys.stderr)
+            print(f'ScoreReader: no Byzantine notation found in {sources[0]}.', file=sys.stderr)
             return 1, {'name': name, 'pages': told}
         parts, names = join_pages(read)
         out.mkdir(parents=True, exist_ok=True)
-        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names), encoding='utf-8')
         if write_abc:
             from .abc_export import to_abc  # noqa: PLC0415
             (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
@@ -385,7 +441,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'notes': sum(len(result['notes']) for result in read),
                    'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
                    'seconds': round(time.time() - start, 1)}
-        (out / f'{name}.hymn.json').write_text(json.dumps(summary))
+        (out / f'{name}.hymn.json').write_text(json.dumps(summary), encoding='utf-8')
         return 0, summary
 
     # The first look: check vector Western (and Byzantine when drawing='auto') before rendering 300-DPI images.
@@ -415,6 +471,11 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 layers['words'] = word_bands(layers)
                 ready['layers'] = layers
                 shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
+            elif ready is not None and not ready['staves'] and notation == 'auto':
+                byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state, ocr=ocr)
+                if byz_res is not None:
+                    has_byzantine = True
+                    byz_state = byz_res.get('byzantine_state') or byz_state
             looked.append((source, page, stem, result, byz_res, ready))
 
     # Pure Byzantine selection in auto mode: emit the Byzantine pages cleanly without running Western OMR.
@@ -504,7 +565,7 @@ def main(argv=None) -> int:
     parser.add_argument('--name', default=None)
     parser.add_argument('--drawing', choices=['auto', 'off'], default='auto')
     parser.add_argument('--notation', choices=['auto', 'western', 'byzantine'], default='auto',
-                        help="notation type to read: 'auto' (default), 'western', or 'byzantine' (Neanes / St. Anthony EZ PDFs)")
+                        help="notation type to read: 'auto' (default), 'western', or 'byzantine' (vector Neanes/EZ PDFs and scanned/outlined Byzantine pages)")
     parser.add_argument('--words', default=None,
                         help='a text file with a list of words (or SCOREREADER_WORDS): the words of a scan are read with it')
     parser.add_argument('--shapes', default=None,
