@@ -12,12 +12,12 @@ Measures:
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import logging
 import sys
 import xml.etree.ElementTree as ET
-from collections import Counter
-from difflib import SequenceMatcher
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,13 +35,26 @@ def _dia(n: dict) -> int:
 
 
 def _seq_f1(a: list, b: list) -> float:
+    """Exact Longest Common Subsequence F1 (Hunt-Szymanski, immune to SequenceMatcher greedy/autojunk bugs)."""
     if not a and not b:
         return 100.0
     if not a or not b:
         return 0.0
-    sm = SequenceMatcher(None, a, b, autojunk=False)
-    matches = sum(blk.size for blk in sm.get_matching_blocks())
-    return 200.0 * matches / (len(a) + len(b))
+    pos: dict = defaultdict(list)
+    for j, x in enumerate(b):
+        pos[x].append(j)
+    tails: list[int] = []
+    for x in a:
+        js = pos.get(x)
+        if not js:
+            continue
+        for j in reversed(js):
+            idx = bisect.bisect_left(tails, j)
+            if idx == len(tails):
+                tails.append(j)
+            else:
+                tails[idx] = j
+    return 200.0 * len(tails) / (len(a) + len(b))
 
 
 def eval_pdf(pdf_path: Path, family: str) -> dict | None:
@@ -59,7 +72,13 @@ def eval_pdf(pdf_path: Path, family: str) -> dict | None:
     for pno in w_pages:
         wr = read_pdf_page(pdf_path, pno)
         if wr:
-            w_notes.extend(n for n in wr['notes'] if not n.get('ison'))
+            for n in wr['notes']:
+                if n.get('ison'):
+                    continue
+                if n.get('tie_stop') and w_notes and w_notes[-1]['midi'] == n['midi']:
+                    w_notes[-1] = dict(w_notes[-1], length=w_notes[-1]['length'] + n['length'])
+                else:
+                    w_notes.append(n)
 
     b_notes = []
     state = None

@@ -31,15 +31,20 @@ BYZ_BASE_DIA = {
 }
 STEP_TO_BYZ = ['Ni', 'Pa', 'Vou', 'Ga', 'Di', 'Ke', 'Zo']
 
-# Byzantine scale alteration presets (maps diatonic letter 'C'..'B' -> semitone alter -1, 0, +1)
+# Byzantine scale alteration presets (maps diatonic letter 'C'..'B' or octave-specific 'C5' -> semitone alter)
 SCALES: dict[str, tuple[int, dict[str, int]]] = {
     'diatonic_ni': (0, {}),                                            # Tone 8 / Plagal 4 / Diatonic C major
     'diatonic_pa': (-1, {'B': -1}),                                    # Tone 1 / Plagal 1 (D minor / Bb)
     'diatonic_ga': (-1, {'B': -1}),                                    # Tone 3 / Enharmonic (F major / Bb)
     'diatonic_di': (0, {}),                                            # Tone 4 Diatonic (G)
     'soft_chromatic': (0, {'A': -1}),                                  # Tone 2 / Legetos / Soft Chromatic on Di (Ab)
-    'hard_chromatic_pa': (0, {'E': -1, 'F': 1, 'B': -1, 'C': 1}),      # Plagal 2 Hard Chromatic on Pa (D Eb F# G A Bb C# D)
-    'hard_chromatic_di': (0, {'E': -1, 'F': 1, 'B': -1}),              # Hard Chromatic on Di (Eb F# Bb)
+    'soft_chromatic_ga': (0, {'A': -1, 'D': -1}),                      # Soft/Hard Chromatic on Ga/Ni (Db, Ab)
+    'soft_chromatic_ke': (-1, {'B': -1}),                              # Soft Chromatic on Ke (A4, Bb)
+    'hard_chromatic_pa': (0, {'E': -1, 'F': 1, 'B': -1, 'C5': 1}),     # Plagal 2 Hard Chromatic on Pa (C4 nat, D Eb F# G A Bb C#5 D5)
+    'hard_chromatic_t2': (0, {'E': -1, 'F': 1, 'C5': 1}),              # Tone 2 Hard Chromatic on Pa ("House of Ephratha": B natural!)
+    'hard_chromatic_di': (0, {'E': -1, 'F': 1, 'B': -1, 'C5': 1}),     # Hard Chromatic on Di (Eb F# Bb C#5, C4 nat)
+    'hard_chromatic_ke_nat': (0, {'E': -1, 'F': 1, 'B': -1}),          # Hard Chromatic with diatonic Ke (Eb F# Bb, C5 nat)
+    'zygos': (0, {'F': 1, 'B': -1}),                                   # Zygos / Kliton modulation (F#, Bb)
     'grave': (-1, {'B': -1}),                                          # Tone 7 Grave / Varys (F / B-flat)
 }
 
@@ -48,7 +53,12 @@ def _dia_to_pitch(dia: int, alter_map: dict[str, int], local_alter: int | None =
     """Converts diatonic index `dia` (C4=28) -> (step, alter, octave, midi)."""
     octave, idx = divmod(dia, 7)
     step = STEPS[idx]
-    alter = local_alter if local_alter is not None else alter_map.get(step, 0)
+    if local_alter is not None:
+        alter = local_alter
+    elif f'{step}{octave}' in alter_map:
+        alter = alter_map[f'{step}{octave}']
+    else:
+        alter = alter_map.get(step, 0)
     midi = 12 * (octave + 1) + NAT_SEMI[step] + alter
     return step, alter, octave, midi
 
@@ -93,7 +103,7 @@ NEANES_STEPS: dict[int, tuple[int, ...]] = {
     0xE022: (-1, -1),   # hyporrhoe (-1, -1)
     0xE023: (-1, -1),   # running elaphron / hyporrhoe (-1, -1)
     0xE024: (-2,),      # elaphron (-2)
-    0xE025: (-1,),      # apostrophos variant / running (-1, verified 88/88)
+    0xE025: (-1, -1),   # syneches elaphron / running elaphron (-1, -1 with gorgon on prev+first)
     0xE026: (-3,),      # elaphron + apostrophos (-3, verified 52/52)
     0xE027: (-4,),      # chamili (-4, verified 15/15)
     0xE028: (-5,),      # chamili + apostrophos (-5)
@@ -125,8 +135,9 @@ NEANES_STEPS: dict[int, tuple[int, ...]] = {
     0xE088: (-1, 1),    # apostrophos + kentemata (-1, +1, verified 22/22)
     0xE089: (-2, 1),    # elaphron + kentemata (-2, +1)
     0xE08A: (-2, 1),    # elaphron + kentemata variant (-2, +1)
-    0xE08B: (-1, 1),    # apostrophos + kentemata variant (-1, +1, verified 8/8)
-    # Special Neanes running double apostrophos (verified on Exapost-0103 cadences)
+    0xE08B: (-1, -1, 1),  # syneches elaphron + kentemata (-1, -1, +1 with gorgon on prev+first)
+    # Special Neanes running flourishes (verified on Exapost-0103 & Trisagion-3rdMode)
+    0xF008: (1, -1),    # upper-neighbor trigorgon flourish (+1, -1 at 0.5 each with prev/next 0.5)
     0xF009: (-1, -1),   # running hyporrhoe / double apostrophos (-1, -1)
 }
 
@@ -144,7 +155,7 @@ NEANES_TIME: dict[int, str] = {
     0xE0F2: 'digorgon',     # 3 notes in 1 beat (or 0.5, 0.25, 0.25)
     0xE0F3: 'trigorgon',    # 4 notes in 1 beat (0.25 x 4)
     0xE0F4: 'gorgon_dot_l', # dotted gorgon left (1.5 + 0.5)
-    0xE0FC: 'gorgon_dot_r', # dotted gorgon right (0.5 + 1.5)
+    0xE0FC: 'argon_gorgon', # argon = gorgon on (prev, first) + klasma (+1) on second note (0.5, 0.5, 2.0)
     0xE0FD: 'gorgon_dot_l',
     0xE0FE: 'gorgon_dot_r',
     0xF002: 'parestigmene', # dot modifier before/with hapli+gorgon (1.5 + 0.5)
@@ -182,20 +193,51 @@ NEANES_MODE_NOTE: dict[int, int] = {
 
 # Fthorai (scale modulations) in Neanes
 NEANES_FTHORA: dict[int, str] = {
-    0xE190: 'diatonic_ga',        # Diatonic Ni/Ga
+    0xE190: 'diatonic_ga',        # Diatonic Ni/Ga (Bb)
     0xE191: 'diatonic_pa',        # Diatonic Pa (Bb)
     0xE192: 'diatonic_ni',        # Diatonic Vou
     0xE193: 'diatonic_ga',        # Enharmonic Ga (Bb)
-    0xE194: 'diatonic_di',        # Diatonic Di (G)
-    0xE195: 'diatonic_ni',        # Diatonic Ke
+    0xE194: 'diatonic_pa',        # Diatonic Di (contextually Bb in return from chromatic)
+    0xE195: 'diatonic_pa',        # Diatonic Ke (Bb; preserves lower Eb/F# in Plagal 2)
     0xE196: 'diatonic_ga',        # Diatonic Zo
     0xE197: 'diatonic_ga',        # Enharmonic Zo (Bb)
-    0xE198: 'hard_chromatic_pa',  # Hard Chromatic Pa (Eb, F#, Bb, C#)
-    0xE199: 'hard_chromatic_di',  # Hard Chromatic Di (Eb, F#, Bb)
-    0xE19A: 'soft_chromatic',     # Soft Chromatic Di (Ab)
+    0xE198: 'hard_chromatic_pa',  # Hard Chromatic Pa (Eb, F#, Bb, C#5)
+    0xE199: 'hard_chromatic_di',  # Hard Chromatic Di (on G: Eb/F#/Bb; on F/C: Db/Ab)
+    0xE19A: 'soft_chromatic',     # Soft Chromatic Di (Ab; on Ke: Bb)
     0xE19B: 'soft_chromatic',     # Soft Chromatic Vou
-    0xE19C: 'diatonic_di',        # Zygos / Kliton
+    0xE19C: 'hard_chromatic_pa',  # Kliton / Hard Chromatic Zo (Bb, C#5)
+    0xE1C5: 'zygos',              # Zygos (F#, Bb — verified 100%)
+    0xE1C9: 'hard_chromatic_di',  # Chromatic modulation variant
+    0xE1CA: 'soft_chromatic',     # Soft chromatic / general flat return (context-dependent on host)
 }
+
+
+def _resolve_neanes_fthora(code: int, host_dia: int, cur_scale: str) -> str:
+    """Resolves a Neanes fthora codepoint into a scale preset using the pitch class it lands on."""
+    pc = host_dia % 7  # 0=C/Ni, 1=D/Pa, 2=E/Vou, 3=F/Ga, 4=G/Di, 5=A/Ke, 6=B/Zo
+    if code == 0xE199:
+        # On Ga (F) or Ni (C), Hard Chromatic Di shifts the chromatic tetrachord to Db / Ab!
+        if pc in (0, 3):
+            return 'soft_chromatic_ga'
+        return 'hard_chromatic_di'
+    if code == 0xE1CA:
+        if pc == 1:  # Pa (D4) -> Hard Chromatic Di (Eb, F#, Bb, natural C4)
+            return 'hard_chromatic_di'
+        if pc == 3:  # Ga (F4) -> Bb
+            return 'diatonic_ga'
+        return 'soft_chromatic'
+    if code == 0xE195:
+        # Diatonic Ke (A) inside Plagal 2 cancels high C#5 while keeping lower Eb/F#/Bb!
+        if cur_scale in ('hard_chromatic_pa', 'hard_chromatic_di', 'hard_chromatic_ke_nat'):
+            return 'hard_chromatic_ke_nat'
+        return 'diatonic_pa'
+    if code == 0xE19C:
+        if cur_scale in ('hard_chromatic_pa', 'hard_chromatic_di', 'hard_chromatic_ke_nat'):
+            return 'hard_chromatic_pa'
+        return 'diatonic_ga'
+    if code == 0xE19A and pc == 5:
+        return 'soft_chromatic_ke'
+    return NEANES_FTHORA.get(code, cur_scale)
 
 # Local accidentals in Neanes (above-neume yphesis/diesis; note 0xE1F0/E1F1 below-neume are syndesmos/expression)
 NEANES_ACCIDENTAL: dict[int, int] = {
@@ -560,12 +602,16 @@ def _parse_mode_header(header_items: list[dict], family: str, page_text: str) ->
         # Explicit fthora in mode header takes priority for scale
         for cd in codes:
             if cd in NEANES_FTHORA:
-                scale = NEANES_FTHORA[cd]
+                scale = _resolve_neanes_fthora(cd, base_dia if base_dia is not None else 29, scale or 'diatonic_ni')
         # Mode number indicators
         is_plagal = 0xE2F0 in cset
         if 0xE2A8 in cset:
             label = 'Tone 2'
-            scale = scale or 'soft_chromatic'
+            # Tone 2 on Pa with Hard Chromatic fthora ("House of Ephratha") keeps upper Zo (B) natural!
+            if 0xE198 in cset and base_dia == 29:
+                scale = 'hard_chromatic_t2'
+            else:
+                scale = scale or 'soft_chromatic'
             base_dia = base_dia if base_dia is not None else 32
         elif 0xE2B0 in cset or 0xE2B1 in cset:
             label = 'Tone 3'
@@ -761,11 +807,17 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 if prev_q:
                     bound_mods[prev_q[-1]].append(it)
                 continue
-            # Other Neanes modifiers (klasma, gorgon, ison, fthora) bind to the preceding neume when placed
-            # right-after its x0, or nearest neume within tolerance.
-            nearest_q = min(q_indices, key=lambda qi: abs(items[qi]['cx'] - it['cx']))
-            if abs(items[nearest_q]['cx'] - it['cx']) <= attach_tol * 2.2:
-                bound_mods[nearest_q].append(it)
+            # Other Neanes modifiers (klasma, gorgon, ison, fthora): first prefer any quantity neume whose
+            # horizontal span [x0 - 2, x1 + 3] encloses this modifier (crucial for wide compounds like 0xE08B!),
+            # otherwise bind to the nearest quantity neume within tolerance.
+            enclosing = [qi for qi in q_indices if items[qi]['x0'] - 2.0 <= it['cx'] <= items[qi]['x1'] + 3.0]
+            if enclosing:
+                bound_mods[enclosing[-1]].append(it)
+            else:
+                nearest_q = min(q_indices, key=lambda qi: abs(items[qi]['cx'] - it['cx']))
+                max_tol = attach_tol * (3.2 if cd in NEANES_FTHORA else 2.2)
+                if abs(items[nearest_q]['cx'] - it['cx']) <= max_tol:
+                    bound_mods[nearest_q].append(it)
 
         # Handle any barline/martyria at the very start of the row (slot -1)
         for st_it in standalone.get(-1, []):
@@ -807,7 +859,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     elif mcd in NEANES_TIME:
                         times.append(NEANES_TIME[mcd])
                     elif mcd in NEANES_FTHORA:
-                        scale_name = NEANES_FTHORA[mcd]
+                        host_dia_est = cur_dia + (steps[0] if steps else 0)
+                        scale_name = _resolve_neanes_fthora(mcd, host_dia_est, scale_name)
                         _, alter_map = SCALES.get(scale_name, (0, {}))
                         alter_map = dict(alter_map)
                     elif mcd in NEANES_ACCIDENTAL:
@@ -832,13 +885,17 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     elif mfn == 'EZSpecialII' and mcd in EZSPEC2_ISON:
                         cur_ison = EZSPEC2_ISON[mcd]
 
-            # Neanes running elaphron (0xE025 + 0xE219): 2 descending notes (-1, -1) with gorgon on (prev, first)!
-            if family == 'Neanes' and cd == 0xE025 and has_running_e219:
-                steps = (-1, -1)
-                times.append('gorgon')
-            # EZ combining kentema '~' adds +1 to preceding oligon ('1'+'~' -> +2 single note)
-            if add_step and len(steps) == 1:
-                steps = (steps[0] + add_step,)
+            # Neanes syneches elaphron (0xE025), syneches elaphron + kentemata (0xE08B), and 0xF008 flourish
+            if family == 'Neanes' and cd in (0xE025, 0xE08B, 0xF008):
+                if cd == 0xE025:
+                    times.append('gorgon')
+                elif cd == 0xF008:
+                    times.append('flourish_f008')
+                else:
+                    times.append('gorgon_first_pair')
+            # EZ combining kentema '~' adds +1 to preceding neume's first step ('1'+'~' -> +2, 'O'+'~' -> (+2, +1))
+            if add_step and steps:
+                steps = (steps[0] + add_step,) + steps[1:]
 
             # Emit 1, 2, or 3 notes for this neume
             is_standalone_kentemata = (family == 'Neanes' and cd in (0xE080, 0xE081)) or (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x60, 0x22))
@@ -895,6 +952,28 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             if 'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times:
                 events[last_i]['length'] += Fraction(1)
 
+            if 'flourish_f008' in times:
+                if first_i > 0:
+                    events[first_i - 1]['length'] = Fraction(1, 2)
+                for ei_f in emitted_indices:
+                    events[ei_f]['length'] = Fraction(1, 2)
+                pending_gorgon_next = True
+            if 'gorgon_first_pair' in times and first_i > 0:
+                prev_ev = events[first_i - 1]
+                if prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
+                    prev_ev['length'] = Fraction(3, 2)
+                else:
+                    prev_ev['length'] = Fraction(1, 2)
+                events[first_i]['length'] = Fraction(1, 2)
+            if 'argon_gorgon' in times:
+                if len(emitted_indices) == 2 and first_i > 0:
+                    prev_ev = events[first_i - 1]
+                    prev_ev['length'] = Fraction(3, 2) if prev_ev.get('_dotted') else Fraction(1, 2)
+                    events[first_i]['length'] = Fraction(1, 2)
+                    events[last_i]['length'] += Fraction(1)
+                elif first_i > 0:
+                    events[first_i - 1]['length'] = Fraction(1, 2)
+                    events[first_i]['length'] = Fraction(3, 2)
             if 'gorgon_next' in times:
                 pending_gorgon_next = True
             elif 'gorgon_dot_l' in times:
@@ -915,12 +994,16 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     for k in range(first_i - 3, first_i + 1):
                         events[k]['length'] = Fraction(1, 4)
             elif 'gorgon' in times:
-                if len(emitted_indices) == 2:
+                if len(emitted_indices) == 3:
+                    # 3-note compound (e.g. 0xE08B with trailing 0xE0F0): gorgon on (second, third)!
+                    events[emitted_indices[1]]['length'] = Fraction(1, 2)
+                    events[emitted_indices[2]]['length'] = Fraction(1, 2)
+                elif len(emitted_indices) == 2:
                     first_half = (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)) or \
                                  (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x6F, 0x29))
                     if first_half and first_i > 0:
                         prev_ev = events[first_i - 1]
-                        if prev_ev.get('_dotted') or (family == 'EZ' and prev_ev['length'] >= Fraction(2)):
+                        if prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
                             prev_ev['length'] = Fraction(3, 2)
                         else:
                             prev_ev['length'] = Fraction(1, 2)
@@ -997,7 +1080,7 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         top_hi = min(ry + max_dy, next_top - 2.0)
         cands = [w for w in words if top_lo <= w['top'] <= top_hi and w['bottom'] >= ry - 2.0]
         # Strip pure standalone hyphens / punctuation / URLs / page numbers
-        cands = [w for w in cands if re.search(r'[A-Za-z\u0370-\u03FF\u0400-\u04FF]', w['text'])
+        cands = [w for w in cands if re.search(r'[A-Za-z\u0370-\u03FF\u1F00-\u1FFF\u0400-\u052F\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]', w['text'])
                  and 'www.' not in w['text'].lower() and 'http' not in w['text'].lower()]
         if not cands:
             continue
@@ -1006,6 +1089,19 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         rwords = sorted([w for w in cands if abs(w['top'] - wy_med) <= 10.0], key=lambda w: w['x0'])
         if len(rwords) < 1:
             continue
+        # Merge illuminated Neanes drop-cap initial (large single letter aligned at baseline to rwords[0])
+        if row_idx == 0 and rwords:
+            first_w = rwords[0]
+            drop_cands = [
+                w for w in words
+                if len(w['text'].strip()) == 1 and w['text'].strip().isalpha()
+                and w['top'] < first_w['top'] - 10.0
+                and abs(w['bottom'] - first_w['bottom']) <= 8.0
+                and -4.0 <= first_w['x0'] - w['x1'] <= 36.0
+            ]
+            if drop_cands:
+                dc = min(drop_cands, key=lambda w: abs(first_w['x0'] - w['x1']))
+                rwords[0] = dict(first_w, text=dc['text'].strip() + first_w['text'])
 
         # Assign each syllable to the nearest primary note in the row (monotonically preferred)
         used_evs: set[int] = set()

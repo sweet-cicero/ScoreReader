@@ -3024,13 +3024,20 @@ def test_byzantine_neanes_ez_and_cli() -> None:
         Fraction(1), Fraction(1), Fraction(1), Fraction(1),
     ], f'bad Neanes durations: {[e["length"] for e in evs_n]}'
     words_n = [
-        {'text': 'Lord', 'x0': 96.0, 'x1': 116.0, 'top': 170.0, 'bottom': 182.0},
+        {'text': 'L', 'x0': 65.0, 'x1': 90.0, 'top': 132.0, 'bottom': 182.0},   # illuminated drop-cap initial
+        {'text': 'ord', 'x0': 96.0, 'x1': 116.0, 'top': 170.0, 'bottom': 182.0},
         {'text': 'have', 'x0': 136.0, 'x1': 156.0, 'top': 170.0, 'bottom': 182.0},
         {'text': 'mer-', 'x0': 176.0, 'x1': 196.0, 'top': 170.0, 'bottom': 182.0},
         {'text': '-cy', 'x0': 216.0, 'x1': 236.0, 'top': 170.0, 'bottom': 182.0},
     ]
     byzantine._attach_lyrics(evs_n, [rows_n[1]], words_n)
     assert [e['lyric'] for e in evs_n[:4]] == ['Lord', 'have', 'mer', 'cy']
+    # Verify Neanes contextual fthora & compound glyphs (0xE08B 3-note, 0xE0FC argon, 0xE199 on Ga vs Di, C4 nat vs C#5)
+    assert byzantine._resolve_neanes_fthora(0xE199, 31, 'soft_chromatic') == 'soft_chromatic_ga'
+    assert byzantine._resolve_neanes_fthora(0xE199, 32, 'hard_chromatic_pa') == 'hard_chromatic_di'
+    assert byzantine._resolve_neanes_fthora(0xE1C5, 33, 'diatonic_pa') == 'zygos'
+    assert byzantine._dia_to_pitch(28, byzantine.SCALES['hard_chromatic_pa'][1]) == ('C', 0, 4, 60)
+    assert byzantine._dia_to_pitch(35, byzantine.SCALES['hard_chromatic_pa'][1]) == ('C', 1, 5, 73)
     key_fifths, amap = byzantine.SCALES[scale]
     parts_n, names_n, flat_n = byzantine._build_bars_and_ison(evs_n, key_fifths, amap)
     assert names_n == {1: 'Ison'} and len(parts_n) == 2
