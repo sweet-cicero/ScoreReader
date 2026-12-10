@@ -289,10 +289,9 @@ EZ_STEPS: dict[int, tuple[int, ...]] = {
     0x24: (-4,),      # '$' chamili (-4)
     0x25: (-5,),      # '%' chamili + apostrophos (-5)
     0x5E: (-6,),      # '^' chamili + elaphron (-6)
-    0x5F: (-1,),      # '_' apostrophos variant (-1, verified 98.4%)
-    0x5B: (-1,),      # '[' apostrophos variant (-1, verified 12/13)
-    0x5D: (-2,),      # ']' elaphron variant (-2)
+    0x5F: (-1, -1),   # '_' syneches elaphron (-1, -1 with gorgon on prev+first; verified 324/350)
     0x29: (-1, -1),   # ')' hyporrhoe (-1, -1)
+    0x2D: (-1, -1),   # '-' descending hyporrhoe variant (-1, -1; verified 4/4 = -2)
     # Petasti row (p, q, w, e, r, t, y)
     0x70: (0,),       # 'p' petasti + ison (0, verified 100%)
     0x71: (1,),       # 'q' petasti (+1, verified 100%)
@@ -301,9 +300,10 @@ EZ_STEPS: dict[int, tuple[int, ...]] = {
     0x72: (4,),       # 'r' petasti + hypsili right (+4)
     0x74: (5,),       # 't' petasti + hypsili left (+5)
     0x79: (6,),       # 'y' petasti +6
-    # Compound kentemata neumes
-    0x22: (1,),       # '"' backstrike kentemata (+1 note after host)
+    # Compound kentemata & additional verified quantity neumes
     0x60: (1,),       # '`' standalone kentemata (+1)
+    0x3D: (2,),       # '=' oligon + kentema variant (+2; verified 9/12)
+    0x49: (-1,),      # 'I' apostrophos / petasti-apostrophos variant (-1; verified 9/10)
     0x4F: (1, 1),     # 'O' oligon + kentemata (+1, +1)
     0x6F: (1, 1),     # 'o' kentemata below oligon (+1, +1)
     0x50: (0, 1),     # 'P' ison + kentemata (0, +1)
@@ -311,12 +311,17 @@ EZ_STEPS: dict[int, tuple[int, ...]] = {
     0x55: (-1, 1),    # 'U' apostrophos + kentemata (-1, +1)
     0x59: (-2, 1),    # 'Y' elaphron + kentemata (-2, +1)
     0xD7: (1, 1),     # 0xF0D7 (+0xF0F8) oligon + kentemata + gorgon (+1, +1)
-    0xCE: (1, 1),     # 0xF0CE kentemata below oligon + dotted gorgon (+1, +1)
+    0xCE: (1, 1),     # 0xF0CE kentemata below oligon (+1, +1)
 }
 
 EZ_SPEC1_STEPS: dict[int, tuple[int, ...]] = {
-    0x75: (4,),          # 'u' hypsili (+4) in EZSpecialI
-    0x48: (1, -1, -1),   # 'H' antikenoma-hyporrhoe cadence flourish (+1, -1, -1 at 0.5 each)
+    0x75: (4, 1),       # 'u' hypsili + kentemata (+4, +1; verified 6/6 = +5)
+    0x79: (-1, -1, 1),  # 'y' syneches elaphron + kentemata (-1, -1, +1; verified 15/15 = -1)
+    0x6F: (1, 1),       # 'o' kentemata below oligon variant (+1, +1; verified 6/6 = +2)
+    0x74: (-1, -1, 1),  # 't' descending-ascending compound (-1, -1, +1; verified 2/2 = -1)
+    0x47: (-1, -1),     # 'G' hyporrhoe variant (-1, -1; verified 4/4 = -2)
+    0x3D: (2,),         # '=' oligon + kentema variant (+2)
+    0x50: (-1,),        # 'P' apostrophos variant (-1)
 }
 
 # Combining pitch-adding modifier in EZPsaltica: '~' adds +1 step to the preceding oligon ('1'+'~' = +2, single note)
@@ -326,7 +331,7 @@ EZ_ADD_STEP: dict[int, int] = {
 
 EZ_PRECOMP_DUR: dict[int, str] = {
     0xD7: 'gorgon',       # 0xF0D7 = oligon + kentemata + gorgon
-    0xCE: 'gorgon_dot_l', # 0xF0CE = dotted gorgon on prev + first (1.5, 0.5, 1.0)
+    0x5F: 'gorgon',       # '_' = syneches elaphron (-1, -1 with gorgon on prev+first)
 }
 
 EZ_TIME: dict[int, str] = {
@@ -338,12 +343,12 @@ EZ_TIME: dict[int, str] = {
     0x4B: 'dipli',        # 'K' dipli below (+2 beats)
     0x53: 'gorgon',       # 'S' gorgon above (0.5 + 0.5)
     0x73: 'gorgon',       # 's' gorgon below
-    0x3A: 'gorgon',       # ':' gorgon variant
-    0x78: 'half_self',    # 'x' half-beat duration (0.5) on current note
+    0x3A: 'parestigmene', # ':' dotted hapli / parestigmene (verified 4/4)
+    0x78: 'gorgon',       # 'x' gorgon variant (0.5 + 0.5, or 1.5 + 0.5 after 2-beat note)
     0x7D: 'parestigmene', # '}' dotted hapli (1.5 + 0.5 with gorgon)
     0x3B: 'gorgon_next',  # ';' gorgon bridging backstrike kentemata '"' to following note
     0xF8: 'gorgon',       # 0xF0F8 gorgon companion to 0xF0D7
-    0x91: 'gorgon',       # 0xF091 gorgon companion to 'Q'/petasti
+    0x91: 'gorgon_nobar', # 0xF091 gorgon companion to 'Q'/petasti (only when no barline precedes host)
     0xD0: 'gorgon',       # 0xF0D0 gorgon on hyporrhoe
 }
 
@@ -376,23 +381,40 @@ EZSPEC2_ISON: dict[int, str | int] = {
     0x4E: 31, 0x6E: 31,  # N/n -> Ga (F4)
     0x4D: 32, 0x6D: 32,  # M/m -> Di (G4)
     0x3C: 33, 0x2C: 33,  # </, -> Ke (A4)
-    0x3F: 'unison',      # '?' / '/' unison
+    0x3F: 'unison', 0x2F: 'unison',  # '?' / '/' unison
 }
 
 # EZFthora scale codes & local accidentals
 EZ_FTHORA: dict[int, str] = {
     0x46: 'diatonic_pa',       # 'F' Diatonic Pa (Bb)
     0x44: 'diatonic_ga',       # 'D' Diatonic Ga (Bb)
-    0x40: 'soft_chromatic',    # '@' Soft Chromatic Di (Ab)
+    0x40: 'soft_chromatic',    # '@' Soft Chromatic Di (Ab; on Ke -> Bb)
     0x5E: 'hard_chromatic_pa', # '^' Hard Chromatic Pa
-    0x29: 'diatonic_ni',       # ')' Diatonic Zo (natural B) / Varys fthora
+    0x36: 'hard_chromatic_di', # '6' Hard Chromatic Di
+    0x29: 'diatonic_ni',       # ')' Varys/Enharmonic (on Ga -> grave Bb; on Zo/Ni -> natural B)
     0x6A: 'diatonic_di',
     0x4A: 'diatonic_di',
     0x4B: 'diatonic_pa',
+    0x7B: 'diatonic_ga',       # '{' Diatonic/Enharmonic Ga (Bb, verified 24/24)
+    0x5F: 'diatonic_pa',       # '_' Diatonic Pa (Bb, verified 15/15)
+    0x48: 'diatonic_ga',       # 'H' contextual: Ni(C)->diatonic_ni, Ga(F)->diatonic_ga
 }
 
+
+def _resolve_ez_fthora(code: int, host_dia: int, cur_scale: str) -> str:
+    """Resolves an EZFthora codepoint into a scale preset using the pitch class it lands on."""
+    pc = host_dia % 7  # 0=C/Ni, 1=D/Pa, 2=E/Vou, 3=F/Ga, 4=G/Di, 5=A/Ke, 6=B/Zo
+    if code == 0x40:
+        return 'soft_chromatic_ke' if pc == 5 else 'soft_chromatic'
+    if code == 0x29:
+        return 'grave' if pc == 3 else 'diatonic_ni'
+    if code == 0x48:
+        return 'diatonic_ni' if pc == 0 else 'diatonic_ga'
+    return EZ_FTHORA.get(code, cur_scale)
+
+
 EZ_ACCIDENTAL: dict[int, int] = {
-    0x2B: +1,  # '+' diesis (sharp) in EZFthora
+    0x5D: +1,  # ']' diesis (sharp) in EZFthora (verified 9/11)
     0x7D: +1,  # '}' sharp/diesis variant in EZFthora
     0x2D: -1,  # '-' yphesis (flat) in EZFthora
 }
@@ -644,24 +666,48 @@ def _parse_mode_header(header_items: list[dict], family: str, page_text: str) ->
             base_dia = base_dia if base_dia is not None else 32
 
     elif family == 'EZ':
-        for it in header_items:
+        oxeia_dia: int | None = None
+        mart_dia: int | None = None
+        last_pitch_idx = -1
+        ez_fthora_codes: list[int] = []
+        for hi, it in enumerate(header_items):
             fn, cd = it['font'], it['code']
             if fn == 'EZOxeia' and cd in EZOXEIA_MODE_NOTE:
-                base_dia = EZOXEIA_MODE_NOTE[cd]
-                explicit_pitch = True
+                oxeia_dia = EZOXEIA_MODE_NOTE[cd]
+                last_pitch_idx = hi
             elif fn == 'EZPsaltica' and cd in EZ_MARTYRIA:
-                base_dia = EZ_MARTYRIA[cd]
-                explicit_pitch = True
+                mart_dia = EZ_MARTYRIA[cd]
+                last_pitch_idx = hi
             elif fn == 'EZFthora' and cd in EZ_FTHORA:
-                scale = EZ_FTHORA[cd]
-        # Check EZSpecialII mode digits ('q'=1, 'w'=2, 'p'=3, 'r'=4, 'H'=Plagal)
+                ez_fthora_codes.append(cd)
+        # EZOxeia base pitch takes priority over earlier EZPsaltica martyria letters
+        base_dia = oxeia_dia if oxeia_dia is not None else mart_dia
+        if base_dia is not None:
+            explicit_pitch = True
+        for fcd in ez_fthora_codes:
+            scale = _resolve_ez_fthora(fcd, base_dia if base_dia is not None else 29, scale or 'diatonic_ni')
+        # Check EZSpecialII mode digits ('q'=1, 'w'/'W'=2, 'p'=3, 'r'=4, 'H'=Plagal, 'g'=hard chrom, 'G'/'y'=soft chrom)
         s2 = {it['code'] for it in header_items if it['font'] == 'EZSpecialII'}
         is_plagal = 0x48 in s2  # 'H'
-        if 0x77 in s2:  # 'w'
+        is_soft_s2 = bool(s2 & {0x47, 0x79})  # 'G' or 'y' -> Soft Chromatic on Di (G4)
+        if is_soft_s2 and base_dia is None:
+            base_dia = 32
+        if 0x77 in s2 or 0x57 in s2:  # 'w' or 'W'
             label = 'Plagal 2' if is_plagal else 'Tone 2'
-            scale = scale or ('hard_chromatic_pa' if is_plagal else 'soft_chromatic')
-            if base_dia is None:
-                base_dia = 29 if is_plagal else 32
+            # Hard chromatic when 'g' is present, or Plagal 2 starting on Pa (D4) / unspecified without G/y.
+            # Tone 2 / Plagal 2 starting on Di (G4=32) or Vou (E4=30) or with G/y is Soft Chromatic (Ab)!
+            if 0x67 in s2:
+                scale = 'hard_chromatic_pa'
+                if base_dia is None:
+                    base_dia = 29
+            elif base_dia in (30, 32) or is_soft_s2 or not is_plagal:
+                scale = 'soft_chromatic'
+                if base_dia is None:
+                    base_dia = 32
+            else:
+                scale = 'hard_chromatic_pa'
+                if base_dia is None:
+                    base_dia = 29
         elif 0x71 in s2:  # 'q'
             label = 'Plagal 1' if is_plagal else 'Tone 1'
             scale = scale or ('diatonic_ni' if base_dia == 33 else 'diatonic_pa')
@@ -672,19 +718,38 @@ def _parse_mode_header(header_items: list[dict], family: str, page_text: str) ->
             scale = scale or 'diatonic_ga'
             if base_dia is None:
                 base_dia = 31
+        elif 0x75 in s2 or 0x45 in s2:  # 'u' / 'E' -> Grave (Tone 7 / Varys)
+            label = 'Grave (Tone 7)'
+            scale = 'grave'
+            if base_dia is None:
+                base_dia = 31
         elif 0x72 in s2:  # 'r'
             label = 'Plagal 4' if is_plagal else 'Tone 4'
             scale = scale or ('diatonic_ni' if base_dia in (28, 30) or is_plagal else 'diatonic_di')
             if base_dia is None:
                 base_dia = 28 if is_plagal else 32
-        # Check ascending offset neume in header (e.g. EZPsaltica '3' after Plagal 4th Ni -> Ga/F4!)
+        elif 0x47 in s2 or 0x79 in s2:  # 'G' or 'y' -> Soft Chromatic Di (G4)
+            label = 'Plagal 2' if is_plagal else 'Tone 2'
+            scale = scale or 'soft_chromatic'
+            if base_dia is None:
+                base_dia = 32
+        elif 0x67 in s2:  # 'g' -> Hard Chromatic Pa (D4)
+            label = 'Plagal 2' if is_plagal else 'Tone 2'
+            scale = 'hard_chromatic_pa'
+            if base_dia is None:
+                base_dia = 29
+        # Only add positive offset neumes in header when they appear AFTER any explicit pitch letter
+        # (avoids double-adding '3' before 'n' in headers like [h, H, r, 3, Fthora D, n, C]!)
         if base_dia is not None:
-            for it in header_items:
-                if it['font'] == 'EZPsaltica' and it['code'] in EZ_STEPS and sum(EZ_STEPS[it['code']]) > 0:
+            for hi, it in enumerate(header_items):
+                if hi > last_pitch_idx and it['font'] == 'EZPsaltica' and it['code'] in EZ_STEPS and sum(EZ_STEPS[it['code']]) > 0:
                     base_dia += sum(EZ_STEPS[it['code']])
                     explicit_pitch = True
-        if s2 & {0x77, 0x71, 0x70, 0x72}:
+        if s2 & {0x77, 0x57, 0x71, 0x70, 0x75, 0x45, 0x72, 0x47, 0x79, 0x67}:
             explicit_pitch = True
+        # Headerless / martyria-only Soft Chromatic header (e.g. [P:b, P:<, P:?] -> Vou Soft Chromatic!)
+        if scale is None and any(it['font'] == 'EZPsaltica' and it['code'] == 0x3F for it in header_items):
+            scale = 'hard_chromatic_pa' if base_dia == 29 else 'soft_chromatic'
 
     # Fill any gaps from page text ("Tone 4", "First Mode", etc.)
     t_dia, t_scale, t_label = _parse_mode_text(page_text)
@@ -715,7 +780,7 @@ def _cluster_rows(items: list[dict]) -> list[dict]:
             rows[-1]['y_max'] = max(rows[-1]['y_max'], it['bottom'])
             rows[-1]['items'].append(it)
     for row in rows:
-        row['items'].sort(key=lambda z: (z['x0'], z['bottom']))
+        row['items'].sort(key=lambda z: (round(z['x0'], 2), z.get('_ord', 0), z['bottom']))
         ys = sorted(z['bottom'] for z in row['items'])
         ts = sorted(z['top'] for z in row['items'])
         ss = sorted(z['size'] for z in row['items'])
@@ -735,19 +800,24 @@ def _is_quantity(it: dict, family: str) -> bool:
     return False
 
 
-def _is_header_row(row: dict, family: str) -> bool:
-    """True when a row is a mode-signature / title line rather than a melody line."""
+def _is_mid_header_row(row: dict, family: str) -> bool:
+    """True when a row is an explicit mode-signature line (starting a new hymn mid-page)."""
     items = row['items']
     q_count = sum(1 for it in items if _is_quantity(it, family))
     if family == 'Neanes':
         has_prefix = any(it['code'] in (0xE2F1, 0xE2F0, 0xE2A8, 0xE2B0, 0xE2C0, 0xE2C8, 0xE2D8) for it in items)
-        if has_prefix and q_count <= 2:
-            return True
-    elif family == 'EZ':
+        return has_prefix and q_count <= 2
+    if family == 'EZ':
         has_prefix = any(it['font'] == 'EZSpecialII' and it['code'] == 0x68 for it in items)
-        if has_prefix and q_count <= 2:
-            return True
-    return q_count == 0
+        return has_prefix and q_count <= 2
+    return False
+
+
+def _is_header_row(row: dict, family: str) -> bool:
+    """True when a row is a mode-signature / title line rather than a melody line."""
+    if _is_mid_header_row(row, family):
+        return True
+    return sum(1 for it in row['items'] if _is_quantity(it, family)) == 0
 
 
 def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, init_scale: str,
@@ -766,6 +836,17 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
     first_martyria_anchor: tuple[int, int] | None = None  # (note_idx, target_dia)
 
     for row_idx, row in enumerate(rows):
+        if row.get('_mid_header'):
+            new_dia, new_scale, _, _ = _parse_mode_header(row['items'], family, '')
+            cur_dia = new_dia
+            scale_name = new_scale
+            _, alter_map = SCALES.get(scale_name, (0, {}))
+            alter_map = dict(alter_map)
+            cur_ison = None
+            pending_bar = True
+            pending_acc = None
+            pending_gorgon_next = False
+            continue
         items = row['items']
         if not items:
             continue
@@ -785,16 +866,21 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             fn, cd = it['font'], it['code']
             is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (family == 'EZ' and fn == 'EZPsaltica' and cd in EZ_BARLINES)
             is_mart = (family == 'Neanes' and cd in NEANES_MARTYRIA) or (family == 'EZ' and fn == 'EZPsaltica' and cd in EZ_MARTYRIA)
-            if is_bar or is_mart:
-                prev_q = [qi for qi in q_indices if items[qi]['x0'] <= it['x0'] + 2.0]
+            is_high_mart_mark = (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x2F)
+            if is_bar or is_mart or is_high_mart_mark:
+                if family == 'EZ':
+                    prev_q = [qi for qi in q_indices if items[qi]['x0'] < it['x0'] - 0.05 or (abs(items[qi]['x0'] - it['x0']) <= 0.05 and qi < idx)]
+                else:
+                    prev_q = [qi for qi in q_indices if items[qi]['x0'] <= it['x0'] + 2.0]
                 slot = prev_q[-1] if prev_q else -1
                 standalone.setdefault(slot, []).append(it)
                 continue
             if family == 'EZ':
                 # In St. Anthony's EZ fonts, ALL combining marks (klasma a/A, dipli k/K, gorgon S/s/0xF8,
                 # isons EZSpecialII, fthorai EZFthora) are zero-width backstrike glyphs typed immediately
-                # AFTER their host neume (so x0 == prev_neume.x1). Always bind to the preceding quantity neume!
-                prev_q = [qi for qi in q_indices if items[qi]['x0'] <= it['x0'] + 1.0]
+                # AFTER their host neume (so x0 == prev_neume.x1). Use strict x0/stream-order check so a
+                # tightly-kerned following neume (0.0-0.8 pt away) never steals the preceding backstrike!
+                prev_q = [qi for qi in q_indices if items[qi]['x0'] < it['x0'] - 0.05 or (abs(items[qi]['x0'] - it['x0']) <= 0.05 and qi < idx)]
                 if prev_q:
                     bound_mods[prev_q[-1]].append(it)
                 else:
@@ -879,7 +965,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     elif mfn == 'EZFthora' and mcd in EZ_ACCIDENTAL:
                         local_acc = EZ_ACCIDENTAL[mcd]
                     elif mfn == 'EZFthora' and mcd in EZ_FTHORA:
-                        scale_name = EZ_FTHORA[mcd]
+                        host_dia_est = cur_dia + (steps[0] if steps else 0)
+                        scale_name = _resolve_ez_fthora(mcd, host_dia_est, scale_name)
                         _, alter_map = SCALES.get(scale_name, (0, {}))
                         alter_map = dict(alter_map)
                     elif mfn == 'EZSpecialII' and mcd in EZSPEC2_ISON:
@@ -893,13 +980,15 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     times.append('flourish_f008')
                 else:
                     times.append('gorgon_first_pair')
+            # EZSpecialI 'y' (syneches elaphron + kentemata, -1, -1, +1) -> gorgon on (prev, first)
+            if family == 'EZ' and fn == 'EZSpecialI' and cd == 0x79:
+                times.append('gorgon_first_pair')
             # EZ combining kentema '~' adds +1 to preceding neume's first step ('1'+'~' -> +2, 'O'+'~' -> (+2, +1))
             if add_step and steps:
                 steps = (steps[0] + add_step,) + steps[1:]
 
             # Emit 1, 2, or 3 notes for this neume
-            is_standalone_kentemata = (family == 'Neanes' and cd in (0xE080, 0xE081)) or (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x60, 0x22))
-            is_spec1_flourish = (family == 'EZ' and fn == 'EZSpecialI' and cd == 0x48)
+            is_standalone_kentemata = (family == 'Neanes' and cd in (0xE080, 0xE081)) or (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x60)
             emitted_indices: list[int] = []
             for s_idx, delta in enumerate(steps):
                 cur_dia += delta
@@ -915,10 +1004,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     'alter': alt,
                     'octave': oct_,
                     'midi': midi,
-                    'length': Fraction(1, 2) if is_spec1_flourish else Fraction(1),
+                    'length': Fraction(1),
                     'bar_before': pending_bar and s_idx == 0,
                     'ison_mark': cur_ison,
-                    'melisma_cont': (s_idx > 0) or is_standalone_kentemata or is_spec1_flourish,
+                    'melisma_cont': (s_idx > 0) or is_standalone_kentemata,
                     'scale': scale_name,
                     'lyric': None,
                 }
@@ -926,7 +1015,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events.append(ev)
                 emitted_indices.append(len(events) - 1)
 
-            # Apply pending gorgon from a preceding backstrike kentemata '"' + 's'/';'
+            # Apply pending gorgon from a preceding gorgon_next
             first_i = emitted_indices[0]
             last_i = emitted_indices[-1]
             if pending_gorgon_next:
@@ -934,9 +1023,6 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 if first_i > 0:
                     events[first_i - 1]['length'] = Fraction(1, 2)
                 events[first_i]['length'] = Fraction(1, 2)
-
-            if is_spec1_flourish and first_i > 0:
-                events[first_i - 1]['length'] = Fraction(1, 2)
 
             # Apply temporal modifiers to the emitted note(s) and predecessor!
             if 'half_self' in times:
@@ -951,6 +1037,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['length'] += Fraction(1)
             if 'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times:
                 events[last_i]['length'] += Fraction(1)
+
+            # In EZ, gorgon + parestigmene (e.g. 'S' + ':') on the same note = dotted-right gorgon (0.5 + 1.5)!
+            if family == 'EZ' and 'gorgon' in times and 'parestigmene' in times:
+                times = [t for t in times if t not in ('gorgon', 'parestigmene')] + ['gorgon_dot_r']
 
             if 'flourish_f008' in times:
                 if first_i > 0:
@@ -993,14 +1083,14 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 if first_i >= 3:
                     for k in range(first_i - 3, first_i + 1):
                         events[k]['length'] = Fraction(1, 4)
-            elif 'gorgon' in times:
+            elif 'gorgon' in times or ('gorgon_nobar' in times and not events[first_i].get('bar_before')):
                 if len(emitted_indices) == 3:
                     # 3-note compound (e.g. 0xE08B with trailing 0xE0F0): gorgon on (second, third)!
                     events[emitted_indices[1]]['length'] = Fraction(1, 2)
                     events[emitted_indices[2]]['length'] = Fraction(1, 2)
                 elif len(emitted_indices) == 2:
                     first_half = (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)) or \
-                                 (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x6F, 0x29))
+                                 (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F))
                     if first_half and first_i > 0:
                         prev_ev = events[first_i - 1]
                         if prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
@@ -1024,14 +1114,16 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['_dotted'] = True
 
             # Handle barlines and inline martyriai immediately following this neume!
-            for st_it in standalone.get(qi, []):
+            slot_items = standalone.get(qi, [])
+            has_high_oct = any(s['font'] == 'EZPsaltica' and s['code'] == 0x2F for s in slot_items)
+            for st_it in slot_items:
                 sfn, scd = st_it['font'], st_it['code']
                 if (family == 'Neanes' and scd in NEANES_BARLINES) or (family == 'EZ' and sfn == 'EZPsaltica' and scd in EZ_BARLINES):
                     pending_bar = True
                 elif (family == 'Neanes' and scd in NEANES_MARTYRIA) or (family == 'EZ' and sfn == 'EZPsaltica' and scd in EZ_MARTYRIA):
-                    target_dia = NEANES_MARTYRIA[scd] if family == 'Neanes' else EZ_MARTYRIA[scd]
+                    target_dia = NEANES_MARTYRIA[scd] if family == 'Neanes' else EZ_MARTYRIA[scd] + (7 if has_high_oct else 0)
                     if first_martyria_anchor is None and events:
-                        first_martyria_anchor = (len(events) - 1, target_dia)
+                        first_martyria_anchor = (len(events) - 1, target_dia, has_high_oct)
                     snapped = _snap_to_pitch_class(cur_dia, target_dia % 7)
                     if snapped != cur_dia:
                         if abs(snapped - cur_dia) <= 2:
@@ -1042,17 +1134,28 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
 
     # Only back-shift from the first inline martyria when the mode header lacked an explicit base pitch!
     if not explicit_pitch and first_martyria_anchor is not None and events:
-        m_idx, target_dia = first_martyria_anchor
+        m_idx, target_dia, exact_oct = first_martyria_anchor
         ev_m = events[m_idx]
-        if ev_m['dia'] % 7 != target_dia % 7:
+        if exact_oct:
+            shift = target_dia - ev_m['dia']
+            max_sh = 6
+        elif ev_m['dia'] % 7 != target_dia % 7:
             snapped = _snap_to_pitch_class(ev_m['dia'], target_dia % 7)
             shift = snapped - ev_m['dia']
-            if 0 < abs(shift) <= 3:
-                for k in range(m_idx + 1):
-                    events[k]['dia'] += shift
-                    _, amap = SCALES.get(events[k]['scale'], (0, {}))
-                    step_l, alt, oct_, midi = _dia_to_pitch(events[k]['dia'], amap)
-                    events[k].update(step=step_l, alter=alt, octave=oct_, midi=midi)
+            max_sh = 3
+        else:
+            shift = 0
+            max_sh = 0
+        if 0 < abs(shift) <= max_sh:
+            # When exact_oct is known on a headerless page, shift ALL events on the page (not just up to m_idx)!
+            end_k = len(events) if exact_oct else (m_idx + 1)
+            for k in range(end_k):
+                events[k]['dia'] += shift
+                _, amap = SCALES.get(events[k]['scale'], (0, {}))
+                step_l, alt, oct_, midi = _dia_to_pitch(events[k]['dia'], amap)
+                events[k].update(step=step_l, alter=alt, octave=oct_, midi=midi)
+            if exact_oct:
+                cur_dia += shift
 
     end_state = {'dia': cur_dia, 'scale': scale_name, 'ison': cur_ison}
     return events, end_state
@@ -1303,6 +1406,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
                     'font': _norm_font(c['fontname']),
                     'code': code,
                     'text': ch,
+                    '_ord': len(byz_items),
                 })
 
         words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'])
@@ -1318,10 +1422,13 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     for row in all_rows:
         if not melody_rows and _is_header_row(row, family):
             header_items.extend(row['items'])
+        elif melody_rows and _is_mid_header_row(row, family):
+            row['_mid_header'] = True
+            melody_rows.append(row)
         elif sum(1 for it in row['items'] if _is_quantity(it, family)) >= 1:
             melody_rows.append(row)
 
-    if not melody_rows:
+    if not any(not r.get('_mid_header') for r in melody_rows):
         return None
 
     if state_before is not None and not header_items:
@@ -1333,6 +1440,24 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     else:
         init_dia, init_scale, mode_label, explicit_pitch = _parse_mode_header(header_items, family, page_text)
         init_ison = state_before.get('ison') if state_before is not None else None
+        # On a headerless EZ page (e.g. standalone Katavasia), infer chromatic scale from inline chromatic martyriai ('?')!
+        if family == 'EZ' and not header_items and init_scale == 'diatonic_ni':
+            pa_q = 0
+            soft_q = 0
+            for rw in melody_rows:
+                r_its = rw['items']
+                for k, it in enumerate(r_its):
+                    if it['font'] == 'EZPsaltica' and it['code'] == 0x3F:
+                        prev_m = [r_its[j]['code'] for j in range(max(0, k - 2), k)
+                                  if r_its[j]['font'] == 'EZPsaltica' and r_its[j]['code'] in EZ_MARTYRIA]
+                        if 0x76 in prev_m:  # 'v' = Pa + '?' -> Hard Chromatic Pa
+                            pa_q += 1
+                        elif any(c in (0x62, 0x6D) for c in prev_m):  # 'b' Vou or 'm' Di + '?' -> Soft Chromatic
+                            soft_q += 1
+            if pa_q >= 2 and soft_q == 0:
+                init_scale = 'hard_chromatic_pa'
+            elif soft_q >= 2:
+                init_scale = 'soft_chromatic'
 
     events, end_state = _attach_modifiers_and_emit(melody_rows, family, init_dia, init_scale, init_ison, explicit_pitch=explicit_pitch)
     if not events:
@@ -1344,16 +1469,17 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     xml = musicxml(parts, title, names)
 
+    n_staves = sum(1 for r in melody_rows if not r.get('_mid_header'))
     return {
         'musicxml': xml,
         'parts': parts,
         'names': names,
         'notes': flat_notes,
-        'staves': len(melody_rows),
-        'systems': len(melody_rows),
+        'staves': n_staves,
+        'systems': n_staves,
         'key': key_fifths,
-        'clefs': ['G'] * len(melody_rows),
-        'keys': [key_fifths] * len(melody_rows),
+        'clefs': ['G'] * n_staves,
+        'keys': [key_fifths] * n_staves,
         'vector': True,
         'byzantine': True,
         'byzantine_family': family,

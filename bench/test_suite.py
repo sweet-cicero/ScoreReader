@@ -3084,6 +3084,48 @@ def test_byzantine_neanes_ez_and_cli() -> None:
     ET.fromstring(musicxml(parts_e, 'EZ Unit', names_e))
     parse_abc(to_abc(parts_e, 'EZ Unit', names_e), strict_meter=False)
 
+    # 3b. EZ Round 1-3 regressions: strict backstrike non-stealing, zero-step marks ('"', '[', ']', S1:'H'),
+    #     '_' syneches elaphron (-1,-1 with gorgon), S1:'u' (+4,+1), contextual EZFthora ('@', ')'),
+    #     dotted-right gorgon ('S'+':'), and mid-page mode header reset!
+    def _mk_ez(code, x0, y_bot, font='EZPsaltica', w=20.0, _ord=0):
+        it = _mk_item(code, x0, y_bot, font=font, size=20.0, w=w)
+        it['_ord'] = _ord
+        return it
+
+    row_ez2 = byzantine._cluster_rows([
+        _mk_ez(0x31, 100.0, 160, w=20.0, _ord=0),               # '1' (+1 -> D4=62)
+        _mk_ez(0x61, 120.0, 160, w=0.0, _ord=1),                # 'a' klasma -> 2.0 (next note only 0.3 pt away!)
+        _mk_ez(0x31, 120.3, 160, w=20.0, _ord=2),               # '1' (+1 -> E4=64), must NOT steal 'a'!
+        _mk_ez(0x22, 140.3, 160, w=0.0, _ord=3),                # '"' zero-step expression mark (0 notes!)
+        _mk_ez(0x5B, 140.4, 160, w=0.0, _ord=4),                # '[' omalon (0 notes!)
+        _mk_ez(0x5D, 140.5, 160, w=0.0, _ord=5),                # ']' zero-step (0 notes!)
+        _mk_ez(0x48, 140.6, 160, font='EZSpecialI', w=0.0, _ord=6),  # S1:'H' (0 notes!)
+        _mk_ez(0x5F, 145.0, 160, w=25.0, _ord=7),               # '_' syneches elaphron -> D4(0.5), C4(1.0) & prev E4=0.5
+        _mk_ez(0x75, 175.0, 160, font='EZSpecialI', w=30.0, _ord=8), # S1:'u' (+4, +1 -> G4=67, A4=69)
+        _mk_ez(0x21, 210.0, 160, w=15.0, _ord=9),               # '!' (-1 -> G4=67)
+        _mk_ez(0x53, 225.0, 160, w=0.0, _ord=10),               # 'S' + ':' -> dotted-right gorgon (prev=0.5, curr=1.5)
+        _mk_ez(0x3A, 225.1, 160, w=0.0, _ord=11),
+    ])[0]
+    mid_hdr = byzantine._cluster_rows([
+        _mk_ez(0x68, 200.0, 260, font='EZSpecialII', w=15.0, _ord=20),
+        _mk_ez(0x75, 215.0, 260, font='EZSpecialII', w=15.0, _ord=21),  # Grave Mode (Tone 7 -> Ga=F4, Bb)
+        _mk_ez(0x4E, 230.0, 260, font='EZOxeia', w=15.0, _ord=22),      # Ga (F4=31)
+        _mk_ez(0x29, 245.0, 260, font='EZFthora', w=0.0, _ord=23),      # ')' on Ga -> grave (Bb)!
+    ])[0]
+    mid_hdr['_mid_header'] = True
+    row_ez3 = byzantine._cluster_rows([
+        _mk_ez(0x33, 100.0, 340, w=20.0, _ord=30),               # '3' (+3 from F4 -> Bb4=70!)
+    ])[0]
+    evs_ez2, _ = byzantine._attach_modifiers_and_emit([row_ez2, mid_hdr, row_ez3], 'EZ', 28, 'diatonic_ni', explicit_pitch=True)
+    assert [e['midi'] for e in evs_ez2] == [62, 64, 62, 60, 67, 69, 67, 70], f'bad EZ R1-3 pitches: {[e["midi"] for e in evs_ez2]}'
+    assert [e['length'] for e in evs_ez2] == [
+        Fraction(2), Fraction(1, 2), Fraction(1, 2), Fraction(1), Fraction(1), Fraction(1, 2), Fraction(3, 2), Fraction(1),
+    ], f'bad EZ R1-3 durs: {[e["length"] for e in evs_ez2]}'
+    assert byzantine._resolve_ez_fthora(0x40, 32, 'diatonic_di') == 'soft_chromatic'
+    assert byzantine._resolve_ez_fthora(0x40, 33, 'diatonic_pa') == 'soft_chromatic_ke'
+    assert byzantine._resolve_ez_fthora(0x29, 31, 'diatonic_ni') == 'grave'
+    assert byzantine._resolve_ez_fthora(0x29, 34, 'grave') == 'diatonic_ni'
+
     # 4. Cross-page state continuity + join_pages alignment across 2 Byzantine pages.
     p2_evs, _ = byzantine._attach_modifiers_and_emit(
         [byzantine._cluster_rows([_mk_item(0xE001, 100, 160)])[0]],

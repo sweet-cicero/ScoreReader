@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import pdfplumber
-from scorereader.byzantine import read_byzantine_page
+from scorereader.byzantine import _detect_family, read_byzantine_page
 from scorereader.music import STEPS
 from scorereader.vector import read_pdf_page
 
@@ -61,9 +61,7 @@ def eval_pdf(pdf_path: Path, family: str) -> dict | None:
     w_pages, b_pages = [], []
     with pdfplumber.open(str(pdf_path)) as pdf:
         for i, p in enumerate(pdf.pages, 1):
-            pfonts = {c['fontname'].split('+')[-1] for c in p.chars}
-            is_b = (family == 'Neanes' and any('Neanes' in f for f in pfonts)) or \
-                   (family == 'EZ' and any('EZPsaltica' in f or 'EZ-Psaltica' in f for f in pfonts))
+            is_b = (_detect_family(p.chars) == family)
             (b_pages if is_b else w_pages).append(i)
     if not w_pages or not b_pages:
         return None
@@ -196,6 +194,9 @@ def run_family(family: str, limit: int = 80):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=80)
+    ap.add_argument('--family', choices=('all', 'Neanes', 'EZ'), default='all')
     args = ap.parse_args()
-    run_family('Neanes', args.limit)
-    run_family('EZ', args.limit)
+    if args.family in ('all', 'Neanes'):
+        run_family('Neanes', args.limit)
+    if args.family in ('all', 'EZ'):
+        run_family('EZ', args.limit)
