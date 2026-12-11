@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 import urllib.error
@@ -127,6 +128,34 @@ def build_catalog(out_dir: Path, delay: float, max_categories: int | None = None
     return _save_catalog(cat_cache, crawled_cats)
 
 
+def _atomic_write_bytes(dest: Path, blob: bytes) -> None:
+    tmp = dest.with_name(dest.name + '.part')
+    try:
+        tmp.write_bytes(blob)
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _is_complete_pdf(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    size = path.stat().st_size
+    if size <= 1000:
+        return False
+    try:
+        with path.open('rb') as fh:
+            head = fh.read(8)
+            if not head.startswith(b'%PDF'):
+                return False
+            fh.seek(max(0, size - 2048))
+            tail = fh.read(2048)
+            return b'%%EOF' in tail
+    except OSError:
+        return False
+
+
 def _save_catalog(cat_cache: Path, crawled_cats: dict[str, dict]) -> dict:
     unique: dict[str, dict] = {}
     for slug, info in sorted(crawled_cats.items()):
@@ -143,12 +172,17 @@ def _save_catalog(cat_cache: Path, crawled_cats: dict[str, dict]) -> dict:
         'categories': crawled_cats,
         'files': sorted(unique.values(), key=lambda r: r['rel_path']),
     }
-    cat_cache.write_text(json.dumps(data, indent=2))
+    _atomic_write_bytes(cat_cache, json.dumps(data, indent=2).encode('utf-8'))
     return data
 
 
 def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None = None,
                    stratified: bool = False, only_categories: list[str] | None = None) -> None:
+    # Clean up any leftover .part temp files from an interrupted run so restarts are always clean.
+    if out_dir.is_dir():
+        for stray in out_dir.rglob('*.part'):
+            stray.unlink(missing_ok=True)
+
     files = list(catalog.get('files', []))
     if only_categories:
         wanted = {c.lower() for c in only_categories}
@@ -169,7 +203,7 @@ def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None
     ok = skipped = err = 0
     for i, rec in enumerate(files, 1):
         dest = out_dir / rec['rel_path']
-        if dest.is_file() and dest.stat().st_size > 1000:
+        if _is_complete_pdf(dest):
             skipped += 1
             continue
         if delay > 0 and ok > 0:
@@ -177,11 +211,11 @@ def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
             blob = _fetch_bytes(rec['url'], timeout=30.0)
-            if not blob.startswith(b'%PDF'):
+            if not blob.startswith(b'%PDF') or b'%%EOF' not in blob[-2048:]:
                 err += 1
-                print(f'  [{i}/{len(files)}] NOT_PDF {rec["rel_path"]} ({len(blob)}B)')
+                print(f'  [{i}/{len(files)}] INVALID_PDF {rec["rel_path"]} ({len(blob)}B)', flush=True)
                 continue
-            dest.write_bytes(blob)
+            _atomic_write_bytes(dest, blob)
             ok += 1
             if ok <= 10 or ok % 25 == 0 or i == len(files):
                 print(f'  [{i}/{len(files)}] downloaded={ok} skipped={skipped} err={err} last={rec["rel_path"]}', flush=True)
