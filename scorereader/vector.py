@@ -67,7 +67,8 @@ SONATA_EXCLUDE = ('MaestroTimes', 'OpusText', 'OpusChords', 'OpusSpecial', 'Engr
 SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore')
 SPECIAL_MUSIC_FONTS = ('OpusSpecial',)
 ALOISEN_FONTS = ('Aloisen',)
-ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS + ALOISEN_FONTS
+NWC_FONTS = ('NWC2STDA', 'NWC2SwingD')
+ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS + ALOISEN_FONTS + NWC_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
 
 # GenieSoft Overture / ScoreWriter `Aloisen` / `AloisenNew` music font glyph table
@@ -77,6 +78,38 @@ ALOISEN = {
     0xC7: 'dot', 0x49: 'flag up 1', 0x59: 'flag down 1', 0x4A: 'flag up 2', 0x5A: 'flag down 2',
     0x21: 'sharp', 0x22: 'flat', 0x28: 'natural',
     0xF080: 'clef G', 0xF081: 'clef F', 0xF082: 'clef C',
+}
+
+# NoteWorthy Composer 2 (`NWC2STDA` / `NWC2SwingD`) glyph table (low byte after stripping 0xF000 / cp1252 decode)
+NWC2 = {
+    0x61: 'clef G', 0x62: 'clef F', 0x63: 'clef C',
+    0x4D: 'clef 8vb',
+    0x64: 'sharp', 0x65: 'natural', 0x66: 'flat',
+    0x69: 'head whole', 0x6A: 'head half', 0x6B: 'head black',
+    0x6C: 'rest 4', 0x6D: 'rest 2', 0x6E: 'rest 1', 0x6F: 'rest 1/2', 0x70: 'rest 1/4',
+    0x7A: 'dot',
+    0x82: 'flag up 1', 0x83: 'flag up 2', 0x84: 'flag up 3',
+    0x87: 'flag down 1', 0x88: 'flag down 2', 0x89: 'flag down 3',
+}
+
+# SHA-1 (first 12 hex chars) TrueType `glyf` contour fingerprints for sequentially re-encoded Petrucci & Maestro
+# subset fonts whose /ToUnicode maps glyphs to sequential ASCII/CID/PUA codes (0x01..0x4F / 0xF001..0xF04F).
+GLYF_HASH_MAP = {
+    '075bb0e440d9': 'clef F', '4de6b2388caf': 'clef F', '677a8b49b238': 'clef F', '8aaa41e78762': 'clef F',
+    '27c794f72354': 'clef G', '8cf9531a7984': 'clef G', '914340492b9c': 'clef G', 'f939e6748245': 'clef G',
+    '21b86c9ac427': 'dot', '61cab81a1572': 'dot', 'c01b846a300a': 'dot', 'e348c4e7c04d': 'dot',
+    '14dac91b65c5': 'flag down 1', 'd48ade35505e': 'flag down 1',
+    '5c92bb64f1cc': 'flag up 1', '8793fd7b5f57': 'flag up 1', 'a997e5079e0a': 'flag up 1',
+    '5944128d2263': 'flat', 'a59dac6eb1fa': 'flat',
+    '063af8e79186': 'head black', '7daf401a511f': 'head black', 'b723eac868ef': 'head black',
+    '29b97d1eace6': 'head half', '3f7809de2481': 'head half', '93dc9812b146': 'head half',
+    '0fd6403c4e47': 'head whole', '78e23bb8a286': 'head whole', 'f67fe921716c': 'head whole', 'f8db3da49f80': 'head whole',
+    '59ac912d9fe1': 'natural', '69949e927666': 'natural', 'acbb574fe671': 'natural',
+    'ae4340bc0822': 'natural', 'b5c60347fab6': 'natural',
+    '5e5ce7c53761': 'rest 1', 'cd08738a087d': 'rest 1', 'd14c6c2d78de': 'rest 1',
+    '2f40ce320c90': 'rest 1/2',
+    '0adceb88329d': 'sharp', '1e9ee83fb5b5': 'sharp', '42e270547743': 'sharp', 'a2a9d524fb9f': 'sharp',
+    '9017c8ce8599': 'stem down',
 }
 
 # Fixed TrueType GID -> sign maps for Type0 Identity-H fonts whose /ToUnicode CMap was stripped (verified by
@@ -162,6 +195,137 @@ def _is_aloisen(name: str) -> bool:
     return any(font in base for font in ALOISEN_FONTS)
 
 
+def _is_nwc(name: str) -> bool:
+    base = name.split('+')[-1]
+    return any(font in base for font in NWC_FONTS)
+
+
+def _ttf_glyf_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
+    """Decodes sequentially re-encoded TrueType / Type0 subset music fonts (e.g. InDesign/Acrobat/PScript
+    Petrucci & Maestro subsets with codes 0x01..0x4F or PUA 0xF001..0xF04F) by SHA-1 hashing each glyph's
+    TrueType `glyf` contour bytes."""
+    import hashlib
+    import re
+    import struct
+    src = fobj
+    if is_type0:
+        desc = fobj.get('DescendantFonts')
+        if hasattr(desc, 'resolve'):
+            desc = desc.resolve()
+        if not isinstance(desc, (list, tuple)) or not desc:
+            return {}
+        src = desc[0].resolve() if hasattr(desc[0], 'resolve') else desc[0]
+        if not isinstance(src, dict):
+            return {}
+    fd = src.get('FontDescriptor')
+    if hasattr(fd, 'resolve'):
+        fd = fd.resolve()
+    if not isinstance(fd, dict):
+        return {}
+    ff2 = fd.get('FontFile2')
+    if hasattr(ff2, 'resolve'):
+        ff2 = ff2.resolve()
+    if ff2 is None or not hasattr(ff2, 'get_data'):
+        return {}
+    try:
+        raw = ff2.get_data()
+    except Exception:
+        return {}
+    if not raw or len(raw) < 12:
+        return {}
+    _, nt = struct.unpack('>IH', raw[:6])
+    tabs: dict[str, tuple[int, int]] = {}
+    for i in range(nt):
+        off = 12 + i * 16
+        if off + 16 <= len(raw):
+            tag = raw[off:off + 4].decode('latin1', errors='ignore')
+            tabs[tag] = struct.unpack('>II', raw[off + 8:off + 16])
+    if not all(k in tabs for k in ('head', 'maxp', 'loca', 'glyf')):
+        return {}
+    head_off = tabs['head'][0]
+    maxp_off = tabs['maxp'][0]
+    loca_off, loca_len = tabs['loca']
+    glyf_off = tabs['glyf'][0]
+    if head_off + 52 > len(raw) or maxp_off + 6 > len(raw):
+        return {}
+    idx_fmt = struct.unpack('>H', raw[head_off + 50:head_off + 52])[0]
+    nglyphs = struct.unpack('>H', raw[maxp_off + 4:maxp_off + 6])[0]
+    if idx_fmt == 0:
+        if loca_off + 2 * (nglyphs + 1) > len(raw):
+            return {}
+        offs = [2 * x for x in struct.unpack(f'>{nglyphs + 1}H', raw[loca_off:loca_off + 2 * (nglyphs + 1)])]
+    else:
+        if loca_off + 4 * (nglyphs + 1) > len(raw):
+            return {}
+        offs = list(struct.unpack(f'>{nglyphs + 1}I', raw[loca_off:loca_off + 4 * (nglyphs + 1)]))
+
+    c2g: dict[int, int] = {}
+    if is_type0:
+        tu = fobj.get('ToUnicode')
+        if hasattr(tu, 'resolve'):
+            tu = tu.resolve()
+        if tu is None or not hasattr(tu, 'get_data'):
+            return {}
+        try:
+            tu_txt = tu.get_data().decode('latin1', errors='ignore')
+        except Exception:
+            return {}
+        for m in re.finditer(r'<([0-9A-Fa-f]{2,4})>\s*<([0-9A-Fa-f]{4})>', tu_txt):
+            gid, uni = int(m.group(1), 16), int(m.group(2), 16)
+            if 0xF001 <= uni <= 0xF04F and 0 < gid < nglyphs:
+                c2g[uni] = gid
+    else:
+        if 'cmap' not in tabs:
+            return {}
+        cmap_off = tabs['cmap'][0]
+        if cmap_off + 4 > len(raw):
+            return {}
+        _, nsub = struct.unpack('>HH', raw[cmap_off:cmap_off + 4])
+        for j in range(nsub):
+            sub_hdr = cmap_off + 4 + j * 8
+            if sub_hdr + 8 > len(raw):
+                break
+            _pid, _eid, so = struct.unpack('>HHI', raw[sub_hdr:sub_hdr + 8])
+            st = cmap_off + so
+            if st + 10 > len(raw):
+                continue
+            fmt = struct.unpack('>H', raw[st:st + 2])[0]
+            if fmt == 6:
+                fc, ec = struct.unpack('>HH', raw[st + 6:st + 10])
+                if st + 10 + 2 * ec <= len(raw):
+                    for k, g in enumerate(struct.unpack(f'>{ec}H', raw[st + 10:st + 10 + 2 * ec])):
+                        if g:
+                            c2g[fc + k] = g
+            elif fmt == 0 and st + 262 <= len(raw):
+                for k, g in enumerate(raw[st + 6:st + 262]):
+                    if g:
+                        c2g[k] = g
+        # Only engage fingerprint mapping on sequentially re-encoded subsets (all codes <= 0x4F).
+        if not c2g or max(c2g) > 0x4F:
+            return {}
+    if not c2g:
+        return {}
+    cmap: dict[int, str] = {}
+    maestro_hits = 0
+    for code, gid in c2g.items():
+        if gid < nglyphs and offs[gid + 1] > offs[gid] and glyf_off + offs[gid + 1] <= len(raw):
+            blob = raw[glyf_off + offs[gid]:glyf_off + offs[gid + 1]]
+            kind = GLYF_HASH_MAP.get(hashlib.sha1(blob).hexdigest()[:12])
+            if kind:
+                cmap[code] = kind
+                if MAESTRO_GID.get(gid) == kind:
+                    maestro_hits += 1
+    if not cmap:
+        return {}
+    # When a subset is confirmed Maestro.ttf (loca_len==828 / >=2 GID-aligned hash hits), decode any remaining
+    # rare Maestro glyphs (flat, natural, flags, rests) directly via MAESTRO_GID.
+    if maestro_hits >= 2 and loca_len == 828:
+        for code, gid in c2g.items():
+            if code not in cmap and gid in MAESTRO_GID:
+                cmap[code] = MAESTRO_GID[gid]
+    return cmap
+
+
 def _ttf_loca_len(fobj: dict) -> int | None:
     """Returns the TrueType `loca` table byte length of an embedded Type0 FontFile2 stream, or None."""
     import struct
@@ -207,6 +371,14 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
         fonts = fonts.resolve()
     if not isinstance(fonts, dict):
         return out
+    # Gather raw text chars per font first so we only invoke TrueType glyf fingerprinting on fonts whose extracted
+    # PDF text is actually sequentially re-encoded (all code points <= 0x4F, no normal Sonata noteheads).
+    chars_by_font: dict[str, set[str]] = {}
+    for char in getattr(page, 'chars', ()):
+        t = char.get('text') or ''
+        if t.strip():
+            chars_by_font.setdefault(char['fontname'], set()).add(t)
+
     for val in fonts.values():
         fobj = val.resolve() if hasattr(val, 'resolve') else val
         if not isinstance(fobj, dict):
@@ -230,6 +402,23 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
         enc = fobj.get('Encoding')
         if hasattr(enc, 'resolve'):
             enc = enc.resolve()
+        fchars = chars_by_font.get(fname, set())
+        if sub_name == 'Type0' and fchars and all(len(ch) == 1 and 0xF001 <= ord(ch) <= 0xF04F for ch in fchars):
+            gmap = _ttf_glyf_map(fobj, is_type0=True)
+            if gmap:
+                out[fname] = (gmap, None)
+                continue
+        if sub_name == 'TrueType' and (_is_sonata(fname) or '+' in fname) and fchars:
+            is_seq_text = all(
+                (ch.startswith('(cid:') and ch.endswith(')'))
+                or (len(ch) == 1 and 0x01 <= ord(ch) <= 0x4F)
+                for ch in fchars
+            )
+            if is_seq_text:
+                gmap = _ttf_glyf_map(fobj, is_type0=False)
+                if gmap:
+                    out[fname] = (gmap, None)
+                    continue
         if not isinstance(enc, dict) or 'Differences' not in enc:
             continue
         diffs = enc.get('Differences')
@@ -269,7 +458,7 @@ def _raw_code(text: str, codec: str | None) -> int | None:
             except (UnicodeEncodeError, IndexError):
                 pass
         code = ord(text)
-        return code if code < 256 else None
+        return code if (code < 256 or 0xF000 <= code <= 0xF0FF) else None
     return None
 
 
@@ -282,16 +471,17 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     other_chars: dict[str, Counter] = {}
     for char in page.chars:
         name = char['fontname']
-        if name in glyph_maps or _is_smufl(name) or _is_special_music(name) or _is_aloisen(name):
+        if name in glyph_maps or _is_smufl(name) or _is_special_music(name) or _is_aloisen(name) or _is_nwc(name):
             continue
         if _is_sonata(name):
             fonts.setdefault(name, Counter())[char['text']] += 1
         else:
             other_chars.setdefault(name, Counter())[char['text']] += 1
-    # Detect anonymized music fonts (e.g. Microsoft Print to PDF 'CIDFont+F1') by their unambiguous SMuFL or
-    # Private-Use-Area Sonata code points.
+    # Detect anonymized music fonts (e.g. Microsoft Print to PDF 'CIDFont+F1' or Windows PScript 'TTE...t00')
+    # by their unambiguous SMuFL, Private-Use-Area Sonata, MacRoman/WinAnsi Sonata, or NWC2STDA code points.
     auto_smufl: set[str] = set()
     auto_pua_sonata: set[str] = set()
+    auto_nwc: set[str] = set()
     for name, cnt in other_chars.items():
         smufl_heads = sum(v for ch, v in cnt.items() if len(ch) == 1 and SMUFL.get(ord(ch)) in HEADS)
         if smufl_heads >= 2:
@@ -304,8 +494,21 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                         and (SONATA.get(ord(ch) - 0xF000) or '').startswith(('clef', 'flag', 'sharp', 'flat', 'natural', 'rest')))
         if pua_heads >= 2 and pua_other >= 1:
             auto_pua_sonata.add(name)
+            continue
+        mac_heads = sum(v for ch, v in cnt.items() if ch in ('\u0153', '\u02d9', '\u00cf', '\u00fa'))
+        son_other = sum(v for ch, v in cnt.items() if ch in ('&', '?', '#', 'b', 'n', 'j', 'J', 'w'))
+        tot_m = max(1, sum(cnt.values()))
+        if mac_heads >= 2 and son_other >= 1 and sum(cnt.get(v, 0) for v in ('a', 'e', 'i', 'o')) <= 0.10 * tot_m:
+            fonts[name] = cnt
+            continue
+        tot_c = sum(v for ch, v in cnt.items() if ch.strip())
+        nwc_heads = sum(v for ch, v in cnt.items() if ch in ('k', 'j', 'i', '\uf06b', '\uf06a', '\uf069'))
+        nwc_flags = sum(v for ch, v in cnt.items() if ch in ('\u201a', '\u2021', '\uf082', '\uf087'))
+        nwc_clefs = sum(v for ch, v in cnt.items() if ch in ('a', 'b', '\uf061', '\uf062'))
+        if tot_c >= 10 and nwc_heads >= 4 and nwc_heads >= 0.35 * tot_c and nwc_flags >= 1 and nwc_clefs >= 1:
+            auto_nwc.add(name)
     codecs = {name: _codec(texts) for name, texts in fonts.items()}
-    music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata
+    music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata | auto_nwc
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
@@ -330,6 +533,24 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                     sign['y'] -= shift
                 else:
                     sign['y'] += shift
+        elif _is_nwc(name) or name in auto_nwc:
+            music_fonts.add(name)
+            kind = None
+            if len(text) == 1:
+                cp = ord(text)
+                if 0xF000 <= cp <= 0xF0FF:
+                    nwc_code = cp - 0xF000
+                elif cp < 256:
+                    nwc_code = cp
+                else:
+                    try:
+                        nwc_code = text.encode('cp1252')[0]
+                    except (UnicodeEncodeError, IndexError):
+                        nwc_code = None
+                kind = NWC2.get(nwc_code) if nwc_code is not None else None
+            # NWC2STDA upward flags sit ~2 staff spaces (0.40 * size) below the stem tip; downward flags sit right at it.
+            if kind and kind.startswith('flag up '):
+                sign['y'] -= 0.40 * sign['size']
         elif _is_special_music(name):
             music_fonts.add(name)
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
@@ -357,6 +578,15 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             continue
         if kind:
             music.append(dict(sign, kind=kind))
+    # Upgrade NoteWorthy Composer treble clefs paired with a small '8' below them (`clef 8vb`) to `clef G8` (G8vb).
+    oct8 = [s for s in music if s['kind'] == 'clef 8vb']
+    if oct8:
+        music = [s for s in music if s['kind'] != 'clef 8vb']
+        for o in oct8:
+            for s in music:
+                if s['kind'] == 'clef G' and abs(o['x'] - s['x']) <= 0.8 * s['size'] and 0 < o['y'] - s['y'] <= 1.2 * s['size']:
+                    s['kind'] = 'clef G8'
+                    break
     # Some PDF writers (e.g. LilyPond / Emmentaler) emit identical glyphs twice at the exact same position
     # (for instance doubling clefs and key-signature sharps); keep one copy per (kind, x, y).
     if music:
@@ -375,8 +605,11 @@ def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
     """The drawn lines of a page as (level strokes, upright strokes, slanted thick strokes and filled shapes).
     A level stroke: 'y', 'x0', 'x1', 'thick'. An upright stroke: 'x', 'top', 'bottom'. A shape: its corner points."""
     level, upright, shapes = [], [], []
+    pg_h = float(getattr(page, 'height', 0) or 0)
 
     def add(x0, top, x1, bottom, thick):
+        if pg_h > 0 and (bottom < -5.0 or top > pg_h + 5.0):
+            return
         if abs(bottom - top) <= THIN and x1 - x0 > abs(bottom - top):
             level.append({'y': (top + bottom) / 2, 'x0': x0, 'x1': x1, 'thick': max(thick, abs(bottom - top))})
         elif abs(x1 - x0) <= THIN:
@@ -504,7 +737,48 @@ def _staves(level: list[dict], signs: list[dict]) -> list[dict]:
             gap = size / 4
             staves.append({'lines': [y - 4 * gap + step * gap for step in range(5)], 'gap': gap,
                            'x0': min(sign['x'] for sign in run), 'x1': max(sign['x'] + sign['wide'] for sign in run)})
-    return sorted(staves, key=lambda staff: staff['lines'][0])
+    staves.sort(key=lambda staff: staff['lines'][0])
+    if len(staves) > 1 and signs:
+        def _staff_score(st: dict) -> tuple[int, int]:
+            g = st['gap']
+            top_l, bot_l, mid_l = st['lines'][0], st['lines'][-1], st['lines'][2]
+            clefs_rests = 0
+            on_grid_heads = 0
+            for s in signs:
+                if not (st['x0'] - 2 * g <= s['x'] <= st['x1'] + 2 * g):
+                    continue
+                k = s['kind'].replace('maybe ', '')
+                if k in HEADS and top_l - 3.5 * g <= s['y'] <= bot_l + 3.5 * g:
+                    place = (mid_l - s['y']) / (g / 2)
+                    if abs(place - round(place)) <= ON_GRID:
+                        on_grid_heads += 1
+                elif (k.startswith('clef') or k.startswith('rest')) and top_l - 2.0 * g <= s['y'] <= bot_l + 2.0 * g:
+                    # Bonus when a clef sits squarely on a staff line (distinguishes visible vs shifted clipped copy)
+                    if k.startswith('clef') and any(abs(s['y'] - ly) <= 0.35 * g for ly in st['lines']):
+                        clefs_rests += 4
+                    else:
+                        clefs_rests += 1
+            return (clefs_rests * 2 + on_grid_heads, on_grid_heads + clefs_rests)
+
+        scored = [(st, _staff_score(st)) for st in staves]
+        # 1. Resolve vertically overlapping staves from clipped/pasted PDF graphic frames: keep the one matching glyphs.
+        resolved: list[tuple[dict, tuple[int, int]]] = []
+        for st, sc in scored:
+            if resolved:
+                prev_st, prev_sc = resolved[-1]
+                x_ov = min(st['x1'], prev_st['x1']) - max(st['x0'], prev_st['x0'])
+                y_ov = st['lines'][0] < prev_st['lines'][-1] + 0.5 * min(st['gap'], prev_st['gap'])
+                if y_ov and x_ov > 0.5 * min(st['x1'] - st['x0'], prev_st['x1'] - prev_st['x0']):
+                    if sc > prev_sc:
+                        resolved[-1] = (st, sc)
+                    continue
+            resolved.append((st, sc))
+        # 2. Drop clipped-out ghost staves (0 clefs, 0 rests, 0 heads) when real staves exist on the page.
+        if any(sc[1] > 0 for _, sc in resolved):
+            staves = [st for st, sc in resolved if sc[1] > 0]
+        else:
+            staves = [st for st, _ in resolved]
+    return staves
 
 
 def _uprights(upright: list[dict]) -> list[dict]:
@@ -578,7 +852,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
             if plain else []
         words = [word for word in words if word['fontname'] not in music_fonts
                  and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname'])
-                          or _is_special_music(word['fontname']) or _is_aloisen(word['fontname']))]
+                          or _is_special_music(word['fontname']) or _is_aloisen(word['fontname'])
+                          or _is_nwc(word['fontname']))]
     staves = _staves(level, signs)
     if not staves:
         return None
@@ -707,7 +982,7 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
             if sign['kind'].startswith('flag') and abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap \
                     and abs(sign['y'] - end) <= FLAG_NEAR[1] * gap:
                 tails = max(tails, int(sign['kind'][-1]))
-        seen = []
+        reaches: list[float] = []
         for shape in shapes:
             if shape.get('bow'):
                 continue
@@ -719,9 +994,19 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
             middle = (rows[0] + rows[1]) / 2
             reach = (middle - end) if direction == 'up' else (end - middle)
             if BEAM_THICK[0] * gap <= thick <= BEAM_THICK[1] * gap and max(xs) - min(xs) >= 0.7 * gap \
-                    and -0.6 * gap <= reach <= BEAM_REACH * gap and all(abs(middle - other) > 0.3 * gap for other in seen):
-                seen.append(middle)
-        tails = max(tails, len(seen))
+                    and -0.6 * gap <= reach <= BEAM_REACH * gap and all(abs(reach - other) > 0.3 * gap for other in reaches):
+                reaches.append(reach)
+        reaches.sort()
+        # Consecutive multi-beams (16th/32nd) stack tightly (~0.6-0.95*gap apart) from the free end of the stem;
+        # skip isolated distant shapes separated by > 1.15*gap (e.g. clipped duplicate graphic frames).
+        chained: list[float] = []
+        for r in reaches:
+            if not chained:
+                if r <= 1.2 * gap:
+                    chained.append(r)
+            elif r - chained[-1] <= 1.15 * gap:
+                chained.append(r)
+        tails = max(tails, len(chained))
         for head in own:
             if all(other['direction'] != direction for other in head['stems']):
                 head['stems'].append({'direction': direction, 'x': stem['x'], 'end': end})
@@ -973,6 +1258,8 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     rows: dict[tuple, list[dict]] = {}
     row_hyphs: dict[tuple, list[float]] = {}
     for word in words:
+        if '(cid:' in word.get('text', ''):
+            continue
         raw_norm = normalize_lyric(word['text'], word.get('fontname', ''))
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']
                 and staff['x0'] - 2 * staff['gap'] <= word['x0'] <= staff['x1']]

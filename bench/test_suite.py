@@ -3497,6 +3497,116 @@ def test_oca_aloisen_reciting_lyrics_and_outlined_pdf() -> None:
     assert mock_res['notes'][1]['syllabic'] == 'begin' and mock_res['notes'][2]['syllabic'] == 'end'
 
 
+def test_oca_nwc2_tte_glyf_hash_and_clipped_staves() -> None:
+    """Self-contained check for NWC2STDA (named & anonymized TT...t00), anonymized TTE...t00 MacRoman Sonata,
+    clipped/overlapping staff resolution, stacked-beam spacing guard, and Type3 'unknown' font filtering."""
+    from types import SimpleNamespace
+    from scorereader import cli, vector
+
+    def _ch(font: str, ch: str, x0: float, y: float, size: float = 24.0) -> dict:
+        return {
+            'fontname': font, 'text': ch,
+            'x0': x0, 'x1': x0 + 6.5, 'top': y - size, 'bottom': y,
+            'y0': 0.0, 'matrix': (size, 0, 0, size, x0, 0.0), 'size': size,
+        }
+
+    # 1. Named NWC2STDA: PUA + CP1252 glyphs, clef G + '8' -> clef G8, flag up shift (-0.40*size).
+    assert vector._is_nwc('ZRVDPU+NWC2STDA') and not vector._is_nwc('TimesNewRoman')
+    nwc_page = SimpleNamespace(
+        page_obj=None,
+        chars=[
+            _ch('ZRVDPU+NWC2STDA', '\uf061', 45.0, 170.0, 29.0),  # clef G
+            _ch('ZRVDPU+NWC2STDA', '\uf04d', 50.0, 185.0, 29.0),  # 8vb below clef G -> upgrades to clef G8
+            _ch('ZRVDPU+NWC2STDA', '\uf062', 45.0, 260.0, 29.0),  # clef F
+            _ch('ZRVDPU+NWC2STDA', '\uf066', 68.0, 158.0, 29.0),  # flat
+            _ch('ZRVDPU+NWC2STDA', '\uf064', 82.0, 152.0, 29.0),  # sharp
+            _ch('ZRVDPU+NWC2STDA', '\uf06b', 110.0, 158.0, 29.0), # head black
+            _ch('ZRVDPU+NWC2STDA', '\uf07a', 120.0, 158.0, 29.0), # dot
+            _ch('ZRVDPU+NWC2STDA', '\uf082', 116.5, 155.0, 29.0), # flag up 1 -> shifted -0.40*29
+            _ch('ZRVDPU+NWC2STDA', '\uf087', 140.0, 180.0, 29.0), # flag down 1 -> unshifted
+        ],
+    )
+    signs, plain, mfonts = vector._signs(nwc_page)
+    assert not plain and 'ZRVDPU+NWC2STDA' in mfonts
+    by_k = {s['kind']: s for s in signs}
+    assert set(by_k) == {'clef G8', 'clef F', 'flat', 'sharp', 'head black', 'dot', 'flag up 1', 'flag down 1'}
+    assert abs(by_k['flag up 1']['y'] - (155.0 - 0.40 * 29.0)) < 1e-6
+    assert abs(by_k['flag down 1']['y'] - 180.0) < 1e-6
+
+    # 2. Anonymized TT27At00 NWC2STDA and TTE1DEABE0t00 MacRoman Sonata auto-detection.
+    anon_nwc_chars = (
+        [_ch('LYBKVP+TT27At00', 'a', 45.0, 170.0), _ch('LYBKVP+TT27At00', 'b', 45.0, 260.0),
+         _ch('LYBKVP+TT27At00', '\u201a', 120.0, 150.0), _ch('LYBKVP+TT27At00', '\u2021', 140.0, 180.0),
+         _ch('LYBKVP+TT27At00', 'f', 68.0, 158.0)]
+        + [_ch('LYBKVP+TT27At00', 'k', 100.0 + 15 * i, 158.0) for i in range(8)]
+    )
+    s_an, p_an, mf_an = vector._signs(SimpleNamespace(page_obj=None, chars=anon_nwc_chars))
+    assert not p_an and 'LYBKVP+TT27At00' in mf_an
+    assert sum(1 for s in s_an if s['kind'] == 'head black') == 8
+
+    anon_mac_chars = [
+        _ch('LIXDPD+TTE1DEABE0t00', '&', 45.0, 170.0),
+        _ch('LIXDPD+TTE1DEABE0t00', '?', 45.0, 260.0),
+        _ch('LIXDPD+TTE1DEABE0t00', '#', 65.0, 150.0),
+        _ch('LIXDPD+TTE1DEABE0t00', '\u0153', 100.0, 158.0),
+        _ch('LIXDPD+TTE1DEABE0t00', '\u0153', 120.0, 158.0),
+        _ch('LIXDPD+TTE1DEABE0t00', '\u02d9', 140.0, 158.0),
+    ]
+    s_am, p_am, mf_am = vector._signs(SimpleNamespace(page_obj=None, chars=anon_mac_chars))
+    assert not p_am and 'LIXDPD+TTE1DEABE0t00' in mf_am
+    assert sum(1 for s in s_am if s['kind'] == 'head black') == 2
+    assert sum(1 for s in s_am if s['kind'] == 'head half') == 1
+
+    # 3. Clipped/overlapping duplicate staff resolution & empty ghost-staff dropping in vector._staves().
+    gap = 6.0
+    level = []
+    # Clipped ghost copy 9pt above real staff 0, real staff 0 at y=[144..168], and empty clipped ghost at y=[660..684].
+    for base_y in (135.0, 144.0, 660.0):
+        for k in range(5):
+            level.append({'y': base_y + k * gap, 'x0': 40.0, 'x1': 560.0, 'thick': 0.4})
+    st_signs = [
+        {'kind': 'clef G', 'x': 48.0, 'y': 168.0, 'wide': 12.0, 'size': 24.0, 'text': '&'},
+        {'kind': 'head black', 'x': 120.0, 'y': 156.0, 'wide': 6.0, 'size': 24.0, 'text': 'k'},
+        {'kind': 'head black', 'x': 160.0, 'y': 150.0, 'wide': 6.0, 'size': 24.0, 'text': 'k'},
+    ]
+    staves = vector._staves(level, st_signs)
+    assert len(staves) == 1 and abs(staves[0]['lines'][0] - 144.0) < 0.1, f'expected only real staff at 144, got {staves}'
+
+    # 4. Stacked-beam spacing guard: real 16th double beam (0.7*gap) vs clipped duplicate beam (1.5*gap).
+    real_lvl = [{'y': 144.0 + k * gap, 'x0': 40.0, 'x1': 560.0, 'thick': 0.4} for k in range(5)]
+    real_st = vector._staves(real_lvl, st_signs)
+    up_stems = [
+        {'x': 126.0, 'top': 126.0, 'bottom': 156.0},
+        {'x': 166.0, 'top': 126.0, 'bottom': 150.0},
+    ]
+    def _beam(x0: float, x1: float, y: float, h: float = 3.0) -> dict:
+        return {'points': [(x0, y), (x0, y + h), (x1, y + h), (x1, y)], 'thick': h}
+    # Clipped ghost beam 9pt (=1.5*gap) lower than real beam -> must stay 8th note (0.5), NOT 16th (0.25)!
+    r_ghost = vector._read(real_st, st_signs, real_lvl, up_stems, [_beam(126.0, 166.0, 126.0), _beam(126.0, 166.0, 135.0)], [], 'GhostBeam')
+    assert [n['length'] for n in r_ghost['notes']] == [0.5, 0.5], f'ghost beam turned 8ths into 16ths: {[n["length"] for n in r_ghost["notes"]]}'
+    # Genuine stacked double beam 4.2pt (=0.7*gap) below top beam -> must read as 16th notes (0.25)!
+    r_16th = vector._read(real_st, st_signs, real_lvl, up_stems, [_beam(126.0, 166.0, 126.0), _beam(126.0, 166.0, 130.2)], [], 'True16th')
+    assert [n['length'] for n in r_16th['notes']] == [0.25, 0.25], f'real double beam failed: {[n["length"] for n in r_16th["notes"]]}'
+
+    # 5. Type3 'unknown' font & (cid:...) exclusion in cli.map_pdf_words_to_clean().
+    sp = 20.0
+    grey = np.full((3300, 2550), 255, dtype=np.uint8)
+    ready = {
+        'grey': grey,
+        'staves': [{'left': 250.0, 'right': 2300.0, 'space': sp,
+                    'lines': [[(250.0, 400.0 + k * sp), (2300.0, 400.0 + k * sp)] for k in range(5)]}],
+        'places': [{'top': 200, 'bottom': 440, 'left': 250.0, 'staves': [0],
+                    'lines': [[250.0 + k * sp for k in range(5)]], 'x': [[300, 2350]]}],
+    }
+    raw_t3 = [
+        {'text': 'ªN', 'fontname': 'unknown', 'x0': 100.0, 'x1': 110.0, 'top': 120.0, 'bottom': 130.0},
+        {'text': '(cid:226)', 'fontname': 'Times-Roman', 'x0': 120.0, 'x1': 130.0, 'top': 120.0, 'bottom': 130.0},
+        {'text': 'tiny', 'fontname': 'Times-Roman', 'x0': 140.0, 'x1': 150.0, 'top': 120.0, 'bottom': 120.5},
+    ]
+    b_t3, s_t3 = cli.map_pdf_words_to_clean(raw_t3, (612.0, 792.0), ready, page_idx=0)
+    assert not b_t3 and not s_t3, f'Type3/CID garbage leaked into digital lyrics: {b_t3} {s_t3}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -3551,6 +3661,7 @@ TESTS = [
     test_scanned_byzantine_cnn_geom_and_cli,
     test_multilingual_slavonic_russian_greek_arabic,
     test_oca_aloisen_reciting_lyrics_and_outlined_pdf,
+    test_oca_nwc2_tte_glyf_hash_and_clipped_staves,
 ]
 
 

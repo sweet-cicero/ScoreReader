@@ -226,7 +226,7 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
     from .staves import line_y  # noqa: PLC0415
     from .vector import (  # noqa: PLC0415
         _HYPHENS, _VOICE_MARGIN_LABELS, _is_aloisen, _is_footer_row,
-        _is_smufl, _is_sonata, _is_special_music,
+        _is_nwc, _is_smufl, _is_sonata, _is_special_music,
     )
 
     pg_w, pg_h = float(page_size[0]), float(page_size[1])
@@ -265,10 +265,13 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
     mapped: list[dict] = []
     for w in raw_words:
         fname = w.get('fontname') or ''
-        if (_is_sonata(fname) or _is_smufl(fname) or _is_aloisen(fname) or _is_special_music(fname)
-                or any(bf in fname for bf in byz_skip)):
+        if (fname.lower() in ('', 'unknown') or _is_sonata(fname) or _is_smufl(fname) or _is_aloisen(fname)
+                or _is_nwc(fname) or _is_special_music(fname) or any(bf in fname for bf in byz_skip)):
             continue
-        raw_norm = normalize_lyric(w.get('text', ''), fname)
+        raw_text = w.get('text', '')
+        if '(cid:' in raw_text or (float(w['bottom']) - float(w['top'])) < 2.0:
+            continue
+        raw_norm = normalize_lyric(raw_text, fname)
         if not raw_norm.strip():
             continue
         gx0, gx1 = float(w['x0']) * sx, float(w['x1']) * sx

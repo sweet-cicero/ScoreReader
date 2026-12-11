@@ -148,8 +148,17 @@ def _save_catalog(cat_cache: Path, crawled_cats: dict[str, dict]) -> dict:
 
 
 def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None = None,
-                   stratified: bool = False) -> None:
+                   stratified: bool = False, only_categories: list[str] | None = None) -> None:
     files = list(catalog.get('files', []))
+    if only_categories:
+        wanted = {c.lower() for c in only_categories}
+        # Also match by category title if the caller passed display names
+        title_slugs = {
+            slug.lower() for slug, info in catalog.get('categories', {}).items()
+            if info.get('title', '').lower() in wanted
+        }
+        wanted |= title_slugs
+        files = [f for f in files if any(c.lower() in wanted for c in f.get('categories', []))]
     if stratified and limit is not None and len(files) > limit:
         # Spread evenly across all folders/styles so a sample covers every OCA engraver & layout!
         step = len(files) / limit
@@ -175,11 +184,16 @@ def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None
             dest.write_bytes(blob)
             ok += 1
             if ok <= 10 or ok % 25 == 0 or i == len(files):
-                print(f'  [{i}/{len(files)}] downloaded={ok} skipped={skipped} err={err} last={rec["rel_path"]}')
+                print(f'  [{i}/{len(files)}] downloaded={ok} skipped={skipped} err={err} last={rec["rel_path"]}', flush=True)
+        except urllib.error.HTTPError as exc:
+            err += 1
+            print(f'  [{i}/{len(files)}] HTTP_{exc.code} {rec["rel_path"]}', flush=True)
+            if exc.code in (429, 503):
+                time.sleep(max(10.0, delay * 5))
         except Exception as exc:
             err += 1
-            print(f'  [{i}/{len(files)}] ERR {rec["rel_path"]}: {exc}')
-    print(f'Done: downloaded={ok}, skipped={skipped}, err={err}')
+            print(f'  [{i}/{len(files)}] ERR {rec["rel_path"]}: {exc}', flush=True)
+    print(f'Done: downloaded={ok}, skipped={skipped}, err={err}', flush=True)
 
 
 def main() -> None:
@@ -203,7 +217,8 @@ def main() -> None:
                                 only_categories=args.categories)
     print(f'Catalog summary: {catalog["n_categories"]} categories, {catalog["n_unique_pdfs"]} unique PDFs.')
     if not args.catalog_only:
-        download_files(catalog, out_dir, delay=args.delay, limit=args.limit, stratified=args.stratified)
+        download_files(catalog, out_dir, delay=args.delay, limit=args.limit,
+                       stratified=args.stratified, only_categories=args.categories)
 
 
 if __name__ == '__main__':
