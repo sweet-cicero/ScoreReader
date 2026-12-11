@@ -216,6 +216,204 @@ def word_list(path: str | None, ocr: bool = False):
     return load_words(path)
 
 
+def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float], ready: dict,
+                           page_idx: int = 0) -> tuple[list[dict], list[dict]]:
+    """Maps embedded digital PDF words (in PDF points) onto the clean page's coordinates and groups them into
+    (bands, syllables) ready for `lyrics.set_under()`. Used for outlined-music PDFs whose glyphs were converted
+    to curves while lyrics stayed digital text."""
+    import numpy as np  # noqa: PLC0415
+    from .scripts import normalize_lyric  # noqa: PLC0415
+    from .staves import line_y  # noqa: PLC0415
+    from .vector import (  # noqa: PLC0415
+        _HYPHENS, _VOICE_MARGIN_LABELS, _is_aloisen, _is_footer_row,
+        _is_smufl, _is_sonata, _is_special_music,
+    )
+
+    pg_w, pg_h = float(page_size[0]), float(page_size[1])
+    grey = ready.get('grey')
+    staves = ready.get('staves') or []
+    places = ready.get('places') or []
+    if grey is None or not staves or not places or pg_w <= 0 or pg_h <= 0:
+        return [], []
+
+    sx = grey.shape[1] / pg_w
+    sy = grey.shape[0] / pg_h
+    space = float(np.median([st['space'] for st in staves]))
+    byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
+                'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
+                'EZOxeia', 'EZ-Oxeia', 'Neanes')
+
+    # Precompute each system's bounding interval and horizontal shift on the grey image.
+    sys_info: list[dict] = []
+    for place in places:
+        st_idxs = place['staves']
+        first_st = staves[st_idxs[0]]
+        last_st = staves[st_idxs[-1]]
+        mid_x0 = 0.5 * (first_st['left'] + first_st['right'])
+        mid_x1 = 0.5 * (last_st['left'] + last_st['right'])
+        top_grey = line_y(first_st['lines'][0], mid_x0) - (place['lines'][0][0] - place['top'])
+        bot_grey = line_y(last_st['lines'][4], mid_x1) + (place['bottom'] - place['lines'][-1][4])
+        dx = float(place['x'][0][0] - first_st['left'])
+        sys_x0 = min(pair[0] for pair in place['x'])
+        sys_x1 = max(pair[1] for pair in place['x'])
+        clean_ys = np.array([y for lines in place['lines'] for y in lines], dtype=float)
+        sys_info.append({
+            'place': place, 'st_idxs': st_idxs, 'top_grey': top_grey, 'bot_grey': bot_grey,
+            'dx': dx, 'x0': sys_x0, 'x1': sys_x1, 'clean_ys': clean_ys,
+        })
+
+    mapped: list[dict] = []
+    for w in raw_words:
+        fname = w.get('fontname') or ''
+        if (_is_sonata(fname) or _is_smufl(fname) or _is_aloisen(fname) or _is_special_music(fname)
+                or any(bf in fname for bf in byz_skip)):
+            continue
+        raw_norm = normalize_lyric(w.get('text', ''), fname)
+        if not raw_norm.strip():
+            continue
+        gx0, gx1 = float(w['x0']) * sx, float(w['x1']) * sx
+        gtop, gbot = float(w['top']) * sy, float(w['bottom']) * sy
+        gmid_x = 0.5 * (gx0 + gx1)
+        gmid_y = 0.5 * (gtop + gbot)
+
+        # Match the word to the system strip covering its vertical position on the grey image.
+        owner = None
+        best_dist = float('inf')
+        for si in sys_info:
+            if si['top_grey'] <= gmid_y <= si['bot_grey']:
+                owner = si
+                best_dist = 0.0
+                break
+            d = min(abs(gmid_y - si['top_grey']), abs(gmid_y - si['bot_grey']))
+            if d < best_dist and d <= 0.75 * space:
+                best_dist = d
+                owner = si
+        if owner is None:
+            continue
+
+        orig_ys = []
+        for s_orig in owner['st_idxs']:
+            st = staves[s_orig]
+            cx = float(np.clip(gmid_x, st['left'], st['right']))
+            for pts in st['lines']:
+                orig_ys.append(line_y(pts, cx))
+        orig_arr = np.array(orig_ys, dtype=float)
+        order = np.argsort(orig_arr)
+        orig_arr = orig_arr[order]
+        clean_arr = owner['clean_ys'][order]
+        dy = float(np.interp(gmid_y, orig_arr, clean_arr - orig_arr))
+
+        cx0, cx1 = gx0 + owner['dx'], gx1 + owner['dx']
+        ctop, cbot = gtop + dy, gbot + dy
+        if cx1 < owner['x0'] - 2.0 * space or cx0 > owner['x1'] + 2.0 * space:
+            continue
+        stripped = raw_norm.strip(_HYPHENS)
+        if stripped and cx1 <= owner['x0'] + 0.5 * space and stripped.lower() in _VOICE_MARGIN_LABELS:
+            continue
+        mapped.append({
+            'raw': raw_norm, 'text': stripped,
+            'x0': cx0, 'x1': cx1, 'top': ctop, 'bottom': cbot,
+            'sys_x0': owner['x0'],
+        })
+
+    if not mapped:
+        return [], []
+
+    # Cluster mapped words into horizontal rows by their baseline (`bottom`).
+    mapped.sort(key=lambda item: (item['bottom'], item['x0']))
+    row_groups: list[list[dict]] = []
+    row_bots: list[float] = []
+    for item in mapped:
+        if row_groups and abs(item['bottom'] - row_bots[-1]) <= 0.45 * space:
+            row_groups[-1].append(item)
+            row_bots[-1] = float(np.median([it['bottom'] for it in row_groups[-1]]))
+        else:
+            row_groups.append([item])
+            row_bots.append(item['bottom'])
+
+    bands: list[dict] = []
+    syllables: list[dict] = []
+    for grp in row_groups:
+        grp.sort(key=lambda item: item['x0'])
+        non_empty = [it for it in grp if it['text']]
+        if not non_empty:
+            continue
+        if _is_footer_row(non_empty):
+            continue
+        # Drop isolated page numbers (e.g. '2', '- 3 -').
+        if len(non_empty) == 1 and non_empty[0]['text'].isdigit():
+            continue
+
+        row_syls: list[dict] = []
+        for it in grp:
+            raw = it['raw']
+            txt = it['text']
+            if not txt:
+                if any(ch in _HYPHENS for ch in raw) and row_syls:
+                    row_syls[-1]['join'] = True
+                continue
+            if raw[:1] in _HYPHENS and row_syls:
+                row_syls[-1]['join'] = True
+            row_syls.append({
+                'text': txt,
+                'x0': it['x0'],
+                'x1': it['x1'],
+                'join': raw[-1:] in _HYPHENS,
+                'sure': 99.0,
+            })
+        if not row_syls:
+            continue
+        b_idx = len(bands)
+        bands.append({
+            'top': int(round(min(it['top'] for it in grp))),
+            'bottom': int(round(max(it['bottom'] for it in grp))),
+            'x0': int(round(min(it['x0'] for it in grp))),
+            'x1': int(round(max(it['x1'] for it in grp))),
+        })
+        for syl in row_syls:
+            syl['band'] = (page_idx, b_idx)
+            syllables.append(syl)
+    return bands, syllables
+
+
+def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_idx: int = 0) -> int:
+    """Extracts embedded digital lyrics from an outlined-music PDF page (no OCR needed) and attaches them to
+    `result` via `lyrics.set_under()`. Returns the number of attached lyric entries (0 on pure scanned PDFs)."""
+    if source.suffix.lower() != '.pdf' or not source.is_file() or not ready or not result or not result.get('layers'):
+        return 0
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        with pdfplumber.open(str(source)) as pdf:
+            if not (1 <= page <= len(pdf.pages)):
+                return 0
+            pg = pdf.pages[page - 1]
+            raw_words = pg.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname'])
+            if len(raw_words) < 2:
+                return 0
+            page_size = (float(pg.width), float(pg.height))
+    except Exception:
+        return 0
+
+    bands, syllables = map_pdf_words_to_clean(raw_words, page_size, ready, page_idx=page_idx)
+    if not bands or not syllables:
+        return 0
+    from .lyrics import set_under  # noqa: PLC0415
+    from .music import musicxml  # noqa: PLC0415
+    orig_words = result['layers'].get('words')
+    result['layers']['words'] = bands
+    try:
+        count = set_under(result, syllables, page=page_idx)
+    finally:
+        result['layers']['words'] = orig_words
+    if count > 0:
+        result['pdf_lyrics'] = True
+        result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
+    return count
+
+
 def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', ocr: bool = False) -> int:
     """Reads the words of the pages of a hymn that were read as images, all pages together (one copyist draws a
     letter the same way on each page), and sets each syllable under its note. Returns how many were set.
@@ -226,7 +424,9 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', 
     from .letters import page_glyphs  # noqa: PLC0415
     from .lyrics import load_shapes, read_words, save_shapes, set_under  # noqa: PLC0415
     from .music import musicxml  # noqa: PLC0415
-    images = [(number, result) for number, result in enumerate(read) if result.get('layers')]
+    images = [(number, result) for number, result in enumerate(read) if result.get('layers') and not result.get('pdf_lyrics')]
+    if not images:
+        return 0
     if ocr:
         # Tesseract reads each row of words as a line of text (scorereader.ocr); it needs no list of words, and with
         # one it mends the words that the list does not hold.
@@ -353,7 +553,10 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             result = read_page(clean, places, title=name, key_before=key_before, clefs_before=clefs_before, key_hymn=key_hymn,
                                ties_before=ties_before, layers=ready.get('layers'), meter_before=meter_before)
             cv2.imwrite(str(out / f'{name}.layers.png'), picture(result['layers']))
-            if lex or ocr:
+            pdf_syls = attach_pdf_lyrics(source, page, ready, result) if drawing == 'auto' else 0
+            if pdf_syls:
+                summary['syllables'] = pdf_syls
+            elif lex or ocr:
                 summary['syllables'] = set_words([result], lex, shapes, name, ocr)
             write_page(out, name, result, write_abc=write_abc)
             summary.update(symbols='own', notes=len(result['notes']), key=result['key'], clefs=result['clefs'])
@@ -541,8 +744,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         return 1, {'name': name, 'pages': told}
     if (lex or ocr) and set_words(read, lex, shapes, name, ocr):
         for stem, result in zip(stems, read):
-            if result.get('layers'):
-                write_page(out, stem, result)
+            if result.get('layers') and not result.get('pdf_lyrics'):
+                write_page(out, stem, result, write_abc=write_abc)
     parts, names = join_pages(read)
     (out / f'{name}.musicxml').write_text(musicxml(parts, name, names), encoding='utf-8')
     if write_abc:

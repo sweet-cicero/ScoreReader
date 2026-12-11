@@ -3351,6 +3351,152 @@ def test_multilingual_slavonic_russian_greek_arabic() -> None:
             os.environ['SCOREREADER_OCR_LANGUAGE'] = prev_lang
 
 
+def test_oca_aloisen_reciting_lyrics_and_outlined_pdf() -> None:
+    """Self-contained check for OCA library additions: Aloisen (Overture) music font & flag shifts,
+    reciting-tone chant lyrics + box-containment + footer/catchword exclusion, and outlined-PDF digital lyrics."""
+    from types import SimpleNamespace
+    from scorereader import cli, lyrics, vector
+
+    # 1. Aloisen (Overture) font recognition, glyph decoding, and upward/downward flag anchor shift.
+    assert vector._is_aloisen('ABCDEF+Aloisen') and vector._is_aloisen('Aloisen')
+    assert not vector._is_aloisen('Palatino-Bold')
+
+    def _al_char(ch: str, x0: float, y: float, size: float = 24.0) -> dict:
+        return {
+            'fontname': 'ABCDEF+Aloisen', 'text': ch,
+            'x0': x0, 'x1': x0 + 7.0, 'top': y - size, 'bottom': y,
+            'y0': 0.0, 'matrix': (size, 0, 0, size, x0, 0.0), 'size': size,
+        }
+
+    fake_page = SimpleNamespace(
+        page_obj=None,
+        chars=[
+            _al_char('\uf080', 60.0, 120.0),   # clef G
+            _al_char('\uf081', 60.0, 220.0),   # clef F
+            _al_char('!', 82.0, 105.0),        # sharp
+            _al_char('(', 92.0, 110.0),        # natural
+            _al_char('t', 120.0, 115.0),       # head black
+            _al_char('|', 150.0, 115.0),       # head half
+            _al_char('c', 180.0, 115.0),       # rest 1
+            _al_char('I', 200.0, 120.0, 24.0), # flag up 1 -> shifted right (+0.29*24) & up (-0.75*24)
+            _al_char('Y', 240.0, 120.0, 24.0), # flag down 1 -> shifted down (+0.75*24)
+        ],
+    )
+    signs, plain, mfonts = vector._signs(fake_page)
+    assert not plain and 'ABCDEF+Aloisen' in mfonts
+    by_kind = {s['kind']: s for s in signs}
+    assert set(by_kind) == {'clef G', 'clef F', 'sharp', 'natural', 'head black', 'head half', 'rest 1', 'flag up 1', 'flag down 1'}
+    assert abs(by_kind['flag up 1']['x'] - (200.0 + 0.29 * 24.0)) < 1e-6
+    assert abs(by_kind['flag up 1']['y'] - (120.0 - 0.75 * 24.0)) < 1e-6
+    assert abs(by_kind['flag down 1']['x'] - 240.0) < 1e-6
+    assert abs(by_kind['flag down 1']['y'] - (120.0 + 0.75 * 24.0)) < 1e-6
+
+    # 2. vector._words(): reciting-tone chant phrases, long-word box containment, hyphen syllabic tags,
+    #    voice-margin exclusion, and copyright / pronunciation / bracketed catchword footer filtering.
+    gap = 5.0
+    staves = [{'index': 0, 'x0': 80.0, 'x1': 540.0, 'top': 100.0, 'bottom': 120.0, 'gap': gap}]
+    heads = [
+        {'staff': 0, 'cx': 105.0, 'place': 0, 'stems': ['up'], 'hollow': False},
+        {'staff': 0, 'cx': 140.0, 'place': 0, 'stems': [], 'hollow': True},    # reciting chord (wide gap to 360)
+        {'staff': 0, 'cx': 360.0, 'place': 0, 'stems': ['up'], 'hollow': False},
+        {'staff': 0, 'cx': 410.0, 'place': 0, 'stems': ['up'], 'hollow': False},
+    ]
+
+    def _w(text: str, x0: float, x1: float, bot: float) -> dict:
+        return {'text': text, 'x0': x0, 'x1': x1, 'top': bot - 11.0, 'bottom': bot, 'fontname': 'Palatino-Bold'}
+
+    words = [
+        _w('Alto', 50.0, 72.0, 126.0),                           # left-margin voice label -> skipped
+        _w('the', 96.0, 114.0, 142.0),                           # direct under cx=105
+        _w('wellspring', 120.0, 185.0, 142.0),                   # wide word enclosing cx=140 -> box_d == 0
+        _w('of', 194.0, 206.0, 142.0),                           # recited under cx=140
+        _w('divine', 216.0, 255.0, 142.0),                       # recited under cx=140
+        _w('grace', 265.0, 300.0, 142.0),                        # recited under cx=140
+        _w('Sav', 348.0, 370.0, 142.0),                          # begin
+        _w('-', 382.0, 386.0, 142.0),                            # standalone hyphen
+        _w('ior.', 398.0, 422.0, 142.0),                         # end
+        # Non-lyric footer rows that must all be ignored:
+        _w('©', 95.0, 105.0, 152.0),
+        _w('Orthodox', 110.0, 155.0, 152.0),
+        _w('All', 350.0, 368.0, 152.0),
+        _w('rights', 372.0, 405.0, 152.0),
+        _w('reserved.', 410.0, 455.0, 152.0),
+        _w('Pronounced:', 95.0, 160.0, 158.0),
+        _w('SIZi-kus.', 350.0, 415.0, 158.0),
+        _w('[with', 95.0, 130.0, 164.0),
+        _w('flower', 350.0, 390.0, 164.0),
+        _w('...]', 395.0, 420.0, 164.0),
+    ]
+    vector._words(staves, heads, words)
+    assert [h.get('lyric') for h in heads] == ['the', 'wellspring of divine grace', 'Sav', 'ior.'], \
+        f'unexpected reciting lyrics: {[h.get("lyric") for h in heads]}'
+    assert heads[2]['lyrics_all'][0][2] == 'begin' and heads[3]['lyrics_all'][0][2] == 'end'
+    assert all(len(h.get('lyrics_all', [])) == 1 for h in heads), f'footer leaked as extra verse: {[h.get("lyrics_all") for h in heads]}'
+
+    # 3. Outlined-PDF digital lyric mapping (cli.map_pdf_words_to_clean) -> lyrics.set_under().
+    sp = 20.0
+    grey = np.full((3300, 2550), 255, dtype=np.uint8)
+    # 1 PDF pt = 300/72 px (= 4.1667 px); staff 0 at grey y=[400..480], mapped to clean y=[250..330], dx=+50.
+    st_lines_grey = [[(250.0, 400.0 + k * sp), (2300.0, 400.0 + k * sp)] for k in range(5)]
+    ready = {
+        'grey': grey,
+        'staves': [{'left': 250.0, 'right': 2300.0, 'space': sp, 'lines': st_lines_grey}],
+        'places': [{
+            'top': 200, 'bottom': 440, 'left': 250.0, 'staves': [0],
+            'lines': [[250.0 + k * sp for k in range(5)]],
+            'x': [[300, 2350]],
+        }],
+    }
+    scale = 72.0 / 300.0  # convert grey px back into PDF points (612 x 792)
+
+    def _pw(text: str, gx0: float, gx1: float, gtop: float, gbot: float, font: str = 'PalatinoLinotype,Bold') -> dict:
+        return {'text': text, 'fontname': font, 'x0': gx0 * scale, 'x1': gx1 * scale,
+                'top': gtop * scale, 'bottom': gbot * scale}
+
+    raw_words = [
+        _pw('Soprano', 120, 240, 405, 435),                       # left-margin voice label -> dropped
+        _pw('t', 500, 520, 410, 440, font='Petrucci'),            # music font -> dropped
+        _pw('O', 500, 540, 520, 560),
+        _pw('Mo', 620, 680, 520, 560),
+        _pw('-', 700, 715, 520, 560),
+        _pw('ther', 735, 815, 520, 560),
+        _pw('of', 900, 945, 520, 560),
+        _pw('God,', 1010, 1110, 520, 560),
+        _pw('chosen', 1140, 1290, 520, 560),
+        _pw('from', 1320, 1430, 520, 560),
+        _pw('all', 1460, 1520, 520, 560),
+        _pw('[with', 1700, 1800, 580, 610),                       # bracketed catchword -> dropped
+        _pw('the', 1820, 1880, 580, 610),
+        _pw('...]', 1900, 1960, 580, 610),
+    ]
+    bands, syls = cli.map_pdf_words_to_clean(raw_words, (612.0, 792.0), ready, page_idx=0)
+    assert len(bands) == 1, f'expected 1 clean lyric band, got {bands}'
+    assert [s['text'] for s in syls] == ['O', 'Mo', 'ther', 'of', 'God,', 'chosen', 'from', 'all']
+    assert syls[1]['join'] is True and not syls[2]['join']
+
+    # Attach mapped digital syllables onto notes via lyrics.set_under() (clean x = grey x + 50).
+    clean_notes = [
+        {'staff': 0, 'x': 570.0, 'voice': 1, 'midi': 67},
+        {'staff': 0, 'x': 700.0, 'voice': 1, 'midi': 69},
+        {'staff': 0, 'x': 825.0, 'voice': 1, 'midi': 67},
+        {'staff': 0, 'x': 972.0, 'voice': 1, 'midi': 65},
+        {'staff': 0, 'x': 1110.0, 'voice': 1, 'midi': 67},   # reciting chord gets 'God, chosen from all'
+    ]
+    mock_res = {
+        'layers': {
+            'staves': [{'rows': [250.0 + k * sp for k in range(5)], 'x0': 300, 'x1': 2350, 'number': 0, 'system': 0}],
+            'words': bands,
+            'space': sp,
+        },
+        'notes': clean_notes,
+        'part_notes': [dict(n) for n in clean_notes],
+    }
+    attached = lyrics.set_under(mock_res, syls, page=0)
+    assert attached == 5, f'expected 5 attached syllables, got {attached}'
+    assert [n['lyric'] for n in mock_res['notes']] == ['O', 'Mo', 'ther', 'of', 'God chosen from all']
+    assert mock_res['notes'][1]['syllabic'] == 'begin' and mock_res['notes'][2]['syllabic'] == 'end'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -3404,6 +3550,7 @@ TESTS = [
     test_byzantine_neanes_ez_and_cli,
     test_scanned_byzantine_cnn_geom_and_cli,
     test_multilingual_slavonic_russian_greek_arabic,
+    test_oca_aloisen_reciting_lyrics_and_outlined_pdf,
 ]
 
 

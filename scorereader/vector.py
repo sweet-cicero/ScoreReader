@@ -66,8 +66,18 @@ SONATA_FONTS = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet',
 SONATA_EXCLUDE = ('MaestroTimes', 'OpusText', 'OpusChords', 'OpusSpecial', 'EngraverText')
 SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore')
 SPECIAL_MUSIC_FONTS = ('OpusSpecial',)
-ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS
+ALOISEN_FONTS = ('Aloisen',)
+ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS + ALOISEN_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
+
+# GenieSoft Overture / ScoreWriter `Aloisen` / `AloisenNew` music font glyph table
+ALOISEN = {
+    0x74: 'head black', 0x7C: 'head half', 0x77: 'head whole', 0x57: 'head breve',
+    0x63: 'rest 1', 0x62: 'rest 2', 0x61: 'rest 4', 0x64: 'rest 1/2', 0x65: 'rest 1/4',
+    0xC7: 'dot', 0x49: 'flag up 1', 0x59: 'flag down 1', 0x4A: 'flag up 2', 0x5A: 'flag down 2',
+    0x21: 'sharp', 0x22: 'flat', 0x28: 'natural',
+    0xF080: 'clef G', 0xF081: 'clef F', 0xF082: 'clef C',
+}
 
 # Fixed TrueType GID -> sign maps for Type0 Identity-H fonts whose /ToUnicode CMap was stripped (verified by
 # full-font TrueType `loca` table length: 828 bytes for Maestro.ttf, 864 bytes for Anastasia.ttf).
@@ -145,6 +155,11 @@ def _is_sonata(name: str) -> bool:
 def _is_special_music(name: str) -> bool:
     base = name.split('+')[-1]
     return any(font in base for font in SPECIAL_MUSIC_FONTS)
+
+
+def _is_aloisen(name: str) -> bool:
+    base = name.split('+')[-1]
+    return any(font in base for font in ALOISEN_FONTS)
 
 
 def _ttf_loca_len(fobj: dict) -> int | None:
@@ -267,7 +282,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     other_chars: dict[str, Counter] = {}
     for char in page.chars:
         name = char['fontname']
-        if name in glyph_maps or _is_smufl(name) or _is_special_music(name):
+        if name in glyph_maps or _is_smufl(name) or _is_special_music(name) or _is_aloisen(name):
             continue
         if _is_sonata(name):
             fonts.setdefault(name, Counter())[char['text']] += 1
@@ -303,6 +318,18 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
         elif _is_smufl(name) or name in auto_smufl:
             music_fonts.add(name)
             kind = SMUFL.get(ord(text[0])) if len(text) == 1 else None
+        elif _is_aloisen(name):
+            music_fonts.add(name)
+            kind = ALOISEN.get(ord(text[0])) if len(text) == 1 else None
+            # Aloisen flags ('I' up, 'Y' down) are anchored at the notehead left/baseline rather than the stem tip,
+            # so shift toward the free end of the stem (upward stems sit on the right side of the notehead).
+            if kind and kind.startswith('flag '):
+                shift = 0.75 * sign['size']
+                if 'up' in kind:
+                    sign['x'] += 0.29 * sign['size']
+                    sign['y'] -= shift
+                else:
+                    sign['y'] += shift
         elif _is_special_music(name):
             music_fonts.add(name)
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
@@ -550,7 +577,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) \
             if plain else []
         words = [word for word in words if word['fontname'] not in music_fonts
-                 and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname']) or _is_special_music(word['fontname']))]
+                 and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname'])
+                          or _is_special_music(word['fontname']) or _is_aloisen(word['fontname']))]
     staves = _staves(level, signs)
     if not staves:
         return None
@@ -919,14 +947,33 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     return out
 
 
+_HYPHENS = '-_–—\u2010\u2011\u2212'
+_VOICE_MARGIN_LABELS = frozenset({'soprano', 'alto', 'tenor', 'bass', 'sop.', 'ten.', 's.', 'a.', 't.', 'b.', 's', 'a', 't', 'b'})
+_FOOTER_PHRASES = (
+    '©', 'copyright', 'rights reserved', 'all other rights', 'permission is granted',
+    'duplicate for', 'liturgical use', 'department of liturgical', 'www.', 'http://', 'https://',
+    'oca.org', '.org/', '.com/', 'used by permission', 'pronounced:',
+)
+
+
+def _is_footer_row(row: list[dict]) -> bool:
+    joined = ' '.join(w['text'] for w in row).strip().lower()
+    if any(p in joined for p in _FOOTER_PHRASES):
+        return True
+    # Bracketed page-turn catchwords (e.g. '[with the flower . . . ]' at the foot of OCA pages).
+    if joined.startswith('[') and joined.endswith(']') and ('...' in joined or '. .' in joined or '…' in joined):
+        return True
+    return False
+
+
 def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     """Sets each syllable under its note: head['lyric'] = [the syllables of the rows under the head, from the top].
-    A row of words belongs to the staff over it; a syllable to the head it stands under."""
+    A row of words belongs to the staff over it; a syllable to the head it stands under, including multi-word
+    reciting-tone chant phrases sitting under a single held/reciting chord."""
     rows: dict[tuple, list[dict]] = {}
+    row_hyphs: dict[tuple, list[float]] = {}
     for word in words:
-        text = normalize_lyric(word['text'], word.get('fontname', '')).strip('-_–—')
-        if not text:
-            continue
+        raw_norm = normalize_lyric(word['text'], word.get('fontname', ''))
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']
                 and staff['x0'] - 2 * staff['gap'] <= word['x0'] <= staff['x1']]
         if not over:
@@ -936,38 +983,109 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
         under = [other for other in staves if other['top'] > staff['bottom'] and other['x0'] <= word['x1'] and other['x1'] >= word['x0']]
         if under and word['bottom'] > min(other['top'] for other in under) + 0.5 * staff['gap']:
             continue
-        rows.setdefault((staff['index'], round(word['bottom'] / 2)), []).append(dict(word, text=text))
-    by_staff: dict[int, list[list[dict]]] = {}
-    for (index, _), row in sorted(rows.items()):
-        by_staff.setdefault(index, []).append(row)
+        rkey = (staff['index'], round(word['bottom'] / 2))
+        text = raw_norm.strip(_HYPHENS)
+        if not text:
+            if any(ch in _HYPHENS for ch in raw_norm):
+                row_hyphs.setdefault(rkey, []).append((word['x0'] + word['x1']) / 2)
+            continue
+        # Skip left-margin voice labels ('Alto', 'Bass', 'Soprano', 'Tenor') standing before the staff's notes
+        if word['x1'] <= staff['x0'] + 0.5 * staff['gap'] and text.lower() in _VOICE_MARGIN_LABELS:
+            continue
+        rows.setdefault(rkey, []).append(dict(
+            word, text=text,
+            _lead_h=raw_norm[:1] in _HYPHENS,
+            _trail_h=raw_norm[-1:] in _HYPHENS,
+        ))
+    by_staff: dict[int, list[tuple[tuple, list[dict]]]] = {}
+    for rkey, row in sorted(rows.items()):
+        by_staff.setdefault(rkey[0], []).append((rkey, sorted(row, key=lambda w: w['x0'])))
     for index, staff_rows in by_staff.items():
         gap = staves[index]['gap']
         own = sorted((head for head in heads if head['staff'] == index), key=lambda head: head['cx'])
         if not own:
             continue
+        # Distinct note columns left-to-right for reciting-tone gap detection
+        col_reps: list[dict] = []
+        for h in own:
+            if not col_reps or h['cx'] - col_reps[-1]['cx'] > 0.75 * gap:
+                col_reps.append(h)
         verse = 0
-        for row in staff_rows:
-            placed = []
-            for word in row:
+        for rkey, row in staff_rows:
+            if _is_footer_row(row):
+                continue
+            hyphs = row_hyphs.get(rkey, [])
+            direct_placed: list[tuple[int, dict, dict]] = []   # (word_idx, head, word)
+            unmatched: list[tuple[int, dict]] = []
+            for wi, word in enumerate(row):
                 middle = (word['x0'] + word['x1']) / 2
                 # The nearest head, a head with a stem before an open head without one: that can be an ison mark,
-                # which stands beside the melody's note and has no syllable of its own.
-                near = [(not head['stems'] and head['hollow'], min(abs(head['cx'] - middle), abs(head['cx'] - word['x0'] - 0.5 * gap)), number)
-                        for number, head in enumerate(own)]
-                near = [item for item in near if item[1] <= WORD_NEAR * gap]
+                # which stands beside the melody's note and has no syllable of its own. Also match long words whose
+                # horizontal span directly encloses the notehead (common on Orthodox chant reciting tones).
+                near = []
+                for number, head in enumerate(own):
+                    hx = head['cx']
+                    d = min(abs(hx - middle), abs(hx - word['x0'] - 0.5 * gap))
+                    box_d = 0.0 if word['x0'] <= hx <= word['x1'] else min(abs(hx - word['x0']), abs(hx - word['x1']))
+                    if d <= WORD_NEAR * gap or box_d <= 0.5 * gap:
+                        near.append((not head['stems'] and head['hollow'], box_d > 0.5 * gap, d, number))
                 if near:
-                    placed.append((own[min(near)[2]], word['text']))
-            # A row of words stands under the notes: most of its words find a note. A title or a note for the
-            # singers does not.
-            if len(placed) < max(1, 0.6 * len(row)):
+                    direct_placed.append((wi, own[min(near)[3]], word))
+                else:
+                    unmatched.append((wi, word))
+
+            # Reciting-tone recovery: in Orthodox chant (Obikhod, Kievan, Common), multiple recited words stretch
+            # across a wide gap after one reciting chord (breve/whole/stemless or >= 4.5-gap span to next chord).
+            recited_placed: list[tuple[int, dict, dict]] = []
+            if direct_placed and unmatched:
+                for wi, word in unmatched:
+                    middle = (word['x0'] + word['x1']) / 2
+                    prev_cols = [c for c in col_reps if c['cx'] <= word['x0'] + 0.5 * gap]
+                    if not prev_cols:
+                        continue
+                    prev_h = prev_cols[-1]
+                    next_cols = [c for c in col_reps if c['cx'] > prev_h['cx'] + 0.75 * gap]
+                    next_h = next_cols[0] if next_cols else None
+                    span = (next_h['cx'] - prev_h['cx']) if next_h is not None else (staves[index]['x1'] - prev_h['cx'])
+                    is_reciting_span = span >= 4.5 * gap and (
+                        middle <= (next_h['cx'] - 0.5 * gap if next_h is not None else staves[index]['x1'] + 2.0 * gap)
+                    )
+                    if is_reciting_span:
+                        recited_placed.append((wi, prev_h, word))
+
+            all_placed = sorted(direct_placed + recited_placed, key=lambda t: t[0])
+            # A row of words stands under the notes: most of its words find a note (directly or recited).
+            # Require at least 1 direct hit (and >= 2 direct hits when reciting words are present and >= 2 cols exist)
+            # so page titles, rubrics, and composer lines never falsely attach.
+            min_direct = min(2, len(col_reps)) if recited_placed else 1
+            if len(direct_placed) < min_direct or len(all_placed) < max(1, 0.6 * len(row)):
                 continue
-            for head, text in placed:
+
+            # Determine hyphen links between consecutive words in this row (from trailing/leading or standalone '-')
+            link_after: set[int] = set()
+            for wi in range(len(row) - 1):
+                w0, w1 = row[wi], row[wi + 1]
+                if w0['_trail_h'] or w1['_lead_h'] or any(w0['x1'] - 1.0 <= hx <= w1['x0'] + 1.0 for hx in hyphs):
+                    link_after.add(wi)
+
+            for wi, head, word in all_placed:
                 column = [other for other in own if abs(other['cx'] - head['cx']) <= 0.75 * gap]
                 top = max(column, key=lambda other: other['place'])
-                top.setdefault('lyrics', {}).setdefault(verse, []).append(text)
+                lead = (wi - 1) in link_after or word['_lead_h']
+                trail = wi in link_after or word['_trail_h']
+                top.setdefault('lyrics', {}).setdefault(verse, []).append((word['text'], lead, trail))
             verse += 1
     for head in heads:
         if head.get('lyrics'):
-            ordered = [(v + 1, ''.join(head['lyrics'][v]), None) for v in sorted(head['lyrics'])]
+            ordered = []
+            for v in sorted(head['lyrics']):
+                pieces = head['lyrics'][v]
+                buf = pieces[0][0]
+                for prev_p, cur_p in zip(pieces, pieces[1:]):
+                    sep = '' if (prev_p[2] or cur_p[1]) else ' '
+                    buf += sep + cur_p[0]
+                lead0, trail_last = pieces[0][1], pieces[-1][2]
+                syll = 'middle' if (lead0 and trail_last) else ('begin' if trail_last else ('end' if lead0 else 'single'))
+                ordered.append((v + 1, buf, syll))
             head['lyrics_all'] = ordered
             head['lyric'] = ordered[0][1] if ordered[0][0] == 1 else None
