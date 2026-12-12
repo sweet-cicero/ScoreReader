@@ -838,6 +838,8 @@ def _uprights(upright: list[dict]) -> list[dict]:
         last = out[-1] if out else None
         if last and abs(last['x'] - stroke['x']) <= 0.25 and stroke['top'] - last['bottom'] <= 0.6 and last['top'] - stroke['bottom'] <= 0.6:
             last['top'], last['bottom'] = min(last['top'], stroke['top']), max(last['bottom'], stroke['bottom'])
+            if stroke.get('bar'):
+                last['bar'] = True
         else:
             out.append(dict(stroke))
     return out
@@ -920,21 +922,133 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     return _read(staves, signs, level, _uprights(upright), shapes, words, title)
 
 
+def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
+    """Maps a shorter system's staves (0..count-1) to strictly increasing full-page part slots (0..width-1) by clef."""
+    count = len(sys_clefs)
+    if count == width:
+        return {i: i for i in range(width)}
+    if count == 0:
+        return {}
+    neg_inf = -1e18
+    dp = [[neg_inf] * (width + 1) for _ in range(count + 1)]
+    take = [[False] * (width + 1) for _ in range(count + 1)]
+    for j in range(width + 1):
+        dp[0][j] = 0.0
+    for i in range(1, count + 1):
+        sc = sys_clefs[i - 1]
+        for j in range(i, width + 1):
+            dc = ref_clefs[j - 1]
+            score = 0.01 * (j - 1) if (i - 1 == count - 1 and count >= 2) else -0.01 * (j - 1)
+            if sc and dc:
+                if sc == dc:
+                    score += 20.0
+                elif sc[0] == dc[0]:
+                    score += 10.0
+            skip_val = dp[i][j - 1]
+            use_val = dp[i - 1][j - 1] + score
+            if use_val > skip_val:
+                dp[i][j] = use_val
+                take[i][j] = True
+            else:
+                dp[i][j] = skip_val
+    mapping: dict[int, int] = {}
+    i, j = count, width
+    while i > 0 and j > 0:
+        if take[i][j]:
+            mapping[i - 1] = j - 1
+            i -= 1
+            j -= 1
+        else:
+            j -= 1
+    return mapping
+
+
+def _reconcile_part_ties(part_bars: list[dict]) -> None:
+    """Ensures every intra-page tie_start pairs 1-to-1 with a matching tie_stop in the same (voice, midi) timeline."""
+    voices = sorted({
+        int(n.get('voice', 1))
+        for bar in part_bars
+        for n in bar.get('notes', ())
+        if not n.get('rest')
+    })
+    for voice in voices:
+        per_bar = [
+            sorted(
+                (n for n in bar.get('notes', ()) if not n.get('rest') and int(n.get('voice', 1)) == voice),
+                key=lambda n: (Fraction(n['onset']), Fraction(n['length']), int(n['midi'])),
+            )
+            for bar in part_bars
+        ]
+        matched_starts: set[int] = set()
+        matched_stops: set[int] = set()
+        for b_idx, v_notes in enumerate(per_bar):
+            if not v_notes:
+                continue
+            bar_end = max(Fraction(n['onset']) + Fraction(n['length']) for n in v_notes)
+            for n1 in v_notes:
+                if not n1.get('tie_start'):
+                    continue
+                end1 = Fraction(n1['onset']) + Fraction(n1['length'])
+                cands = [
+                    n2 for n2 in v_notes
+                    if n2 is not n1 and id(n2) not in matched_stops and n2.get('tie_stop')
+                    and n2['midi'] == n1['midi'] and Fraction(n2['onset']) == end1
+                ]
+                if not cands and end1 == bar_end and b_idx + 1 < len(per_bar):
+                    cands = [
+                        n2 for n2 in per_bar[b_idx + 1]
+                        if id(n2) not in matched_stops and n2.get('tie_stop')
+                        and n2['midi'] == n1['midi'] and Fraction(n2['onset']) == 0
+                    ]
+                if cands:
+                    matched_starts.add(id(n1))
+                    matched_stops.add(id(cands[0]))
+        for v_notes in per_bar:
+            for n in v_notes:
+                if n.get('tie_start') and id(n) not in matched_starts:
+                    n['tie_start'] = False
+                if n.get('tie_stop') and id(n) not in matched_stops:
+                    n['tie_stop'] = False
+
+
 def _read(staves, signs, level, upright, shapes, words, title) -> dict:
-    # Stems and bar lines of Encore are signs: a bar line at its origin, a stem as a pile of pieces at the head.
+    # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
+    upright = list(upright)
+    has_bar_signs = False
     for sign in signs:
         if sign['kind'] == 'bar':
             upright.append({'x': sign['x'], 'top': sign['y'] - sign['size'], 'bottom': sign['y'], 'bar': True})
+            has_bar_signs = True
+    if has_bar_signs:
+        upright = _uprights(upright)
     for index, staff in enumerate(staves):
         staff['index'] = index
         staff['top'], staff['bottom'], staff['middle'] = staff['lines'][0], staff['lines'][4], staff['lines'][2]
-    # Systems: an upright stroke at the left that runs from one staff to the next joins them.
+    # Systems: an upright stroke (or narrow left-margin brace/bracket shape) at the left that runs from one staff
+    # to the next joins them.
+    left_braces = []
+    for shape in shapes:
+        pts = shape.get('points') or ()
+        if len(pts) >= 2:
+            sx0 = min(p[0] for p in pts)
+            sx1 = max(p[0] for p in pts)
+            stop = min(p[1] for p in pts)
+            sbot = max(p[1] for p in pts)
+            left_braces.append((sx0, sx1, stop, sbot))
     system = 0
     for index, staff in enumerate(staves):
         if index:
             upper = staves[index - 1]
-            joins = any(stroke['top'] <= upper['bottom'] + 0.5 * upper['gap'] and stroke['bottom'] >= staff['top'] - 0.5 * staff['gap']
-                        and upper['x0'] - 3 * upper['gap'] <= stroke['x'] <= upper['x1'] + upper['gap'] for stroke in upright)
+            ug = upper['gap']
+            joins = any(stroke['top'] <= upper['bottom'] + 0.5 * ug and stroke['bottom'] >= staff['top'] - 0.5 * staff['gap']
+                        and upper['x0'] - 3 * ug <= stroke['x'] <= upper['x1'] + ug for stroke in upright)
+            if not joins and abs(staff['x0'] - upper['x0']) <= 2.0 * ug:
+                joins = any(
+                    sx1 - sx0 <= 3.5 * ug
+                    and upper['x0'] - 4.0 * ug <= sx0 and sx1 <= upper['x0'] + 2.0 * ug
+                    and stop <= upper['top'] + 1.5 * ug and sbot >= staff['bottom'] - 1.5 * staff['gap']
+                    for sx0, sx1, stop, sbot in left_braces
+                )
             if not joins:
                 system += 1
         staff['system'] = system
@@ -1157,47 +1271,140 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
                 if staff['top'] - staff['gap'] <= sign['y'] <= staff['bottom'] + staff['gap'] and staff['x0'] <= sign['x'] <= staff['x1']:
                     rests.setdefault(staff['index'], []).append(sign['x'] + sign['wide'] / 2)
     notes = []
+    note_pairs: list[tuple[dict, dict]] = []
     holding = {}        # the ison mark that holds, from one line of a chant page to the next
-    for staff in staves:
-        index, gap = staff['index'], staff['gap']
-        own = [head for head in heads if head['staff'] == index]
-        clef = clefs[index] if clefs[index] in ('G', 'G8vb', 'F', 'C') else 'G'
-        plan = staff_columns(staff, own, bars[index], gap)
-        marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
-        if width == 1 and LETTERS:
-            # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
-            for word in words:
-                mark = letter_mark(word['text'], (word['x0'] + word['x1']) / 2, clef)
-                if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
-                        or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap or not plan:
-                    continue
-                if any(letter_mark(other['text'], 0, clef) is None and abs(other['top'] + other['bottom'] - word['top'] - word['bottom']) <= gap
-                       and other['x0'] - word['x1'] <= LETTERS[2] * gap and word['x0'] - other['x1'] <= LETTERS[2] * gap for other in words):
-                    continue      # a syllable of the words ("A - men")
-                later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
-                marks[later[0] if later else len(plan) - 1].append(mark)
-        melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
-        if not melody and rests.get(index):
-            for _ in rests[index]:
-                parts[staff['number']].append({
-                    'notes': [],
-                    'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}],
-                    'clef': clef,
-                    'key': keys[index],
-                })
-        ison = held(melody, marks, lambda event: build_staff(staff, [], [], clef, keys[index], gap, [[[dict(event, voice=1)]]])[0][0],
-                     gap, holding) if width == 1 else []
-        for part, built in ((staff['number'], melody), (width, ison)):
-            for number, bar in enumerate(built):
-                parts[part].append({'notes': bar, 'clef': clef, 'key': keys[index]})
+    sys_ids = sorted({staff['system'] for staff in staves})
+    clef_votes = [Counter() for _ in range(width)]
+    for sys_id in sys_ids:
+        sys_st = [s for s in staves if s['system'] == sys_id]
+        if len(sys_st) == width:
+            for slot, s in enumerate(sys_st):
+                c = clefs[s['index']]
+                if c in ('G', 'G8vb', 'F', 'C'):
+                    clef_votes[slot][c] += 1
+    ref_clefs: list[str | None] = [v.most_common(1)[0][0] if v else None for v in clef_votes]
+
+    for sys_id in sys_ids:
+        sys_st = [s for s in staves if s['system'] == sys_id]
+        sys_clefs = [clefs[s['index']] if clefs[s['index']] in ('G', 'G8vb', 'F', 'C') else 'G' for s in sys_st]
+        src_to_dst = _align_system_staves(sys_clefs, width, ref_clefs) if width >= 2 else {0: 0}
+        slot_bars: dict[int, list[dict]] = {}
+        ison_bars: list[dict] = []
+
+        for src_idx, staff in enumerate(sys_st):
+            dst_slot = src_to_dst[src_idx]
+            staff['number'] = dst_slot
+            index, gap = staff['index'], staff['gap']
+            own = [head for head in heads if head['staff'] == index]
+            clef = sys_clefs[src_idx]
+            plan = staff_columns(staff, own, bars[index], gap)
+            marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
+            if width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar) and not any(
+                abs(rx - col[0]['x']) <= 0.8 * gap
+                for rx in rests.get(index, ()) for bar in plan for col in bar
+            ):
+                # On a purely monophonic staff, stems flip up and down by pitch height while whole notes have
+                # no stem: keep the single melodic/bass line in voice 1 so intra-staff ties are never split.
+                for bar in plan:
+                    for col in bar:
+                        col[0]['voice'] = 1
+            if width == 1 and LETTERS:
+                # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
+                for word in words:
+                    mark = letter_mark(word['text'], (word['x0'] + word['x1']) / 2, clef)
+                    if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
+                            or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap or not plan:
+                        continue
+                    if any(letter_mark(other['text'], 0, clef) is None and abs(other['top'] + other['bottom'] - word['top'] - word['bottom']) <= gap
+                           and other['x0'] - word['x1'] <= LETTERS[2] * gap and word['x0'] - other['x1'] <= LETTERS[2] * gap for other in words):
+                        continue      # a syllable of the words ("A - men")
+                    later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
+                    marks[later[0] if later else len(plan) - 1].append(mark)
+            melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
+            built_slot: list[dict] = []
+            if not melody and rests.get(index):
+                for _ in rests[index]:
+                    built_slot.append({
+                        'notes': [],
+                        'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}],
+                        'clef': clef,
+                        'key': keys[index],
+                        'system': sys_id,
+                    })
+            ison = held(melody, marks, lambda event: build_staff(staff, [], [], clef, keys[index], gap, [[[dict(event, voice=1)]]])[0][0],
+                         gap, holding) if width == 1 else []
+            for number, bar in enumerate(melody):
+                built_slot.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
                 for note in bar:
                     head = note.pop('head')
-                    if head.get('lyrics_all') and part != width and note['voice'] == min(other['voice'] for other in bar if other['x'] == note['x']):
+                    if head.get('lyrics_all') and note['voice'] == min(other['voice'] for other in bar if other['x'] == note['x']):
                         note['lyrics'] = head['lyrics_all']
                         if head.get('lyric'):
                             note['lyric'] = head['lyric']
                     notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
-                                      ison=part == width))
+                                      ison=False))
+                    note_pairs.append((note, notes[-1]))
+            slot_bars[dst_slot] = built_slot
+            if width == 1:
+                for number, bar in enumerate(ison):
+                    ison_bars.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
+                    for note in bar:
+                        note.pop('head', None)
+                        notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
+                                          ison=True))
+                        note_pairs.append((note, notes[-1]))
+
+        sys_nbars = max((len(bs) for bs in slot_bars.values()), default=0)
+        if sys_nbars == 0:
+            continue
+        sys_key = Counter(keys[s['index']] for s in sys_st).most_common(1)[0][0]
+        uniform_active = len(slot_bars) >= 2 and len({len(bs) for bs in slot_bars.values()}) == 1
+        for bi in range(sys_nbars):
+            active_durs = []
+            for bs in slot_bars.values():
+                if bi < len(bs):
+                    d = max(
+                        (Fraction(ev['onset']) + Fraction(ev['length'])
+                         for ev in (*bs[bi].get('notes', ()), *bs[bi].get('rests', ()))),
+                        default=Fraction(0),
+                    )
+                    if d > 0:
+                        active_durs.append(d)
+            ref_dur = max(active_durs) if active_durs else Fraction(4)
+            for slot in range(width):
+                if slot in slot_bars and bi < len(slot_bars[slot]):
+                    b_entry = slot_bars[slot][bi]
+                    if uniform_active and ref_dur <= Fraction(24):
+                        d_cur = max(
+                            (Fraction(ev['onset']) + Fraction(ev['length'])
+                             for ev in (*b_entry.get('notes', ()), *b_entry.get('rests', ()))),
+                            default=Fraction(0),
+                        )
+                        if d_cur == 0:
+                            b_entry['pad_length'] = ref_dur
+                        elif d_cur < ref_dur:
+                            b_entry['pad_to'] = ref_dur
+                    parts[slot].append(b_entry)
+                else:
+                    pad_clef = parts[slot][-1]['clef'] if parts[slot] else (ref_clefs[slot] or 'G')
+                    pad_key = parts[slot][-1]['key'] if parts[slot] else sys_key
+                    parts[slot].append({
+                        'notes': [], 'clef': pad_clef, 'key': pad_key, 'system': sys_id, 'pad_length': ref_dur,
+                    })
+            if width == 1:
+                if bi < len(ison_bars):
+                    parts[width].append(ison_bars[bi])
+                else:
+                    pad_clef = parts[width][-1]['clef'] if parts[width] else sys_clefs[0]
+                    parts[width].append({
+                        'notes': [], 'clef': pad_clef, 'key': sys_key, 'system': sys_id, 'pad_length': ref_dur,
+                    })
+
+    for slot in range(width):
+        _reconcile_part_ties(parts[slot])
+    for pn, rn in note_pairs:
+        rn['tie_start'] = pn.get('tie_start', False)
+        rn['tie_stop'] = pn.get('tie_stop', False)
     names = {width: 'Ison'}
     if not any(bar['notes'] for bar in parts[width]):
         parts.pop()

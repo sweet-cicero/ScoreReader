@@ -3818,6 +3818,68 @@ def test_oca_vector_abc_deep_audit_fixes() -> None:
     assert (s0_notes[0]['step'], s0_notes[0]['alter']) == ('B', -1), f'staff 0 missed Bb key sig: {s0_notes}'
     assert [(n['step'], n['alter']) for n in s1_notes] == [('F', 1), ('F', 0)], f'staff 1 ate 1st-note sharp as key sig: {s1_notes}'
 
+    # 8. Stacked 'bar' sign merging across inter-staff gap (Vivo/Anastasia) + curved brace system joining
+    #    + intra-page mixed system width clef alignment/padding.
+    m_lvl = [
+        # Sys 0: solo Bass staff (clef F) at y=100..120
+        *[{'y': 100.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+        # Sys 1: 2-staff G + F at y=200..220 and 260..280 joined by stacked 'bar' glyphs at x=60
+        *[{'y': 200.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+        *[{'y': 260.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+        # Sys 2: 2-staff G + F at y=340..360 and 400..420 joined by a narrow left-margin curve brace
+        *[{'y': 340.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+        *[{'y': 400.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+    ]
+    m_st = vector._staves(m_lvl, [])
+    m_signs = [
+        # Sys 0 solo Bass (F): whole note C3
+        {'kind': 'clef F', 'x': 65.0, 'y': 105.0, 'wide': 13.0, 'size': 20.0, 'text': '?'},
+        {'kind': 'head whole', 'x': 140.0, 'y': 112.5, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        # Sys 1 stacked 'bar' signs from y=200..280 + G & F clefs + whole notes
+        *[{'kind': 'bar', 'x': 60.0, 'y': 220.0 + 20.0 * j, 'wide': 1.0, 'size': 20.0, 'text': 'l'} for j in range(4)],
+        {'kind': 'clef G', 'x': 65.0, 'y': 215.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head whole', 'x': 140.0, 'y': 210.0, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        {'kind': 'clef F', 'x': 65.0, 'y': 265.0, 'wide': 13.0, 'size': 20.0, 'text': '?'},
+        {'kind': 'head whole', 'x': 140.0, 'y': 272.5, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        # Sys 2 G & F clefs + whole notes (joined by left-margin brace shape)
+        {'kind': 'clef G', 'x': 65.0, 'y': 355.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head whole', 'x': 140.0, 'y': 350.0, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        {'kind': 'clef F', 'x': 65.0, 'y': 405.0, 'wide': 13.0, 'size': 20.0, 'text': '?'},
+        {'kind': 'head whole', 'x': 140.0, 'y': 412.5, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+    ]
+    m_shapes = [{'points': [(55.0, 338.0), (62.0, 380.0), (55.0, 422.0)], 'thick': 0, 'bow': True, 'fill': True}]
+    m_res = vector._read(m_st, m_signs, m_lvl, [], m_shapes, [], 'MixedSystemsAndVivoBars')
+    assert m_res['systems'] == 3 and len(m_res['parts']) == 2, f'bad system grouping: sys={m_res["systems"]} parts={len(m_res["parts"])}'
+    assert [len(pt) for pt in m_res['parts']] == [3, 3], f'parts out of bar sync: {[len(pt) for pt in m_res["parts"]]}'
+    assert m_res['parts'][0][0]['clef'] == 'G' and m_res['parts'][0][0]['notes'] == [], f'Sys 0 treble should be padded G: {m_res["parts"][0][0]}'
+    assert m_res['parts'][1][0]['clef'] == 'F' and len(m_res['parts'][1][0]['notes']) == 1, f'Sys 0 solo bass misplaced: {m_res["parts"][1][0]}'
+    m_abc = to_abc(m_res['parts'], 'MixedSystemsAndVivoBars')
+    assert_roundtrip(m_res['parts'], parse_abc(m_abc, strict_meter=True, strict_note_durs=True))
+
+    # 9. Monophonic bass staff whole-note-to-down-stem tie preservation + 1-to-1 unison tie deduplication.
+    t_lvl = [
+        *[{'y': 100.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+        *[{'y': 200.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)],
+    ]
+    t_st = vector._staves(t_lvl, [])
+    t_signs = [
+        {'kind': 'clef G', 'x': 65.0, 'y': 115.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head whole', 'x': 120.0, 'y': 110.0, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        {'kind': 'clef F', 'x': 65.0, 'y': 205.0, 'wide': 13.0, 'size': 20.0, 'text': '?'},
+        # Monophonic bass staff: whole note A3 (y=202.5) tied to down-stem half note A3 (y=202.5)
+        {'kind': 'head whole', 'x': 120.0, 'y': 202.5, 'wide': 8.0, 'size': 20.0, 'text': 'w'},
+        {'kind': 'head half', 'x': 200.0, 'y': 202.5, 'wide': 6.0, 'size': 20.0, 'text': 'h'},
+    ]
+    t_up = [
+        {'x': 60.0, 'top': 100.0, 'bottom': 220.0},   # left system bar joining staves 0 & 1
+        {'x': 200.0, 'top': 202.5, 'bottom': 220.0},  # down-stem on A3 half note
+    ]
+    t_shapes = [{'points': [(124.0, 199.0), (162.0, 196.0), (202.0, 199.0)], 'thick': 0, 'bow': True, 'fill': True}]
+    t_res = vector._read(t_st, t_signs, t_lvl, t_up, t_shapes, [], 'MonophonicTie')
+    b_notes = t_res['parts'][1][0]['notes']
+    assert [n['voice'] for n in b_notes] == [1, 1], f'monophonic bass split voices: {b_notes}'
+    assert b_notes[0]['tie_start'] is True and b_notes[1]['tie_stop'] is True, f'tie lost on monophonic bass: {b_notes}'
+
 
 TESTS = [
     test_tied_accidental_across_barline,
