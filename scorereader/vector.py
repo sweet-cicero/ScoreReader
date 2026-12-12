@@ -18,7 +18,7 @@ from collections import Counter
 from fractions import Fraction
 
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
-from .scripts import normalize_lyric
+from .scripts import has_lyric_letters, normalize_lyric
 
 # The signs of the fonts that follow Adobe's Sonata (Maestro, Petrucci, Anastasia), by their code.
 SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
@@ -62,21 +62,31 @@ GLYPH_NAMES = {
     'eighthrest': 'rest 1/2', 'sixteenthrest': 'rest 1/4',
     'staff': 'staff', 'barline': 'bar',
 }
-SONATA_FONTS = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet', 'OpusStd', 'Opus', 'Tamburo')
-SONATA_EXCLUDE = ('MaestroTimes', 'OpusText', 'OpusChords', 'OpusSpecial', 'EngraverText')
-SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore')
-SPECIAL_MUSIC_FONTS = ('OpusSpecial',)
+SONATA_FONTS = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet', 'OpusStd', 'Opus', 'Tamburo', 'Vivo')
+SONATA_EXCLUDE = ('MaestroTimes', 'OpusText', 'OpusChords', 'OpusSpecial', 'EngraverText', 'EngraverFontExtras', 'FinaleLyrics')
+SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'FinaleLegacy', 'Leland', 'Bravura', 'Petaluma', 'Emmentaler', 'Gonville', 'MScore', 'NotoMusic')
+SPECIAL_MUSIC_FONTS = ('OpusSpecial', 'EngraverFontExtras', 'Bach')
 ALOISEN_FONTS = ('Aloisen',)
 NWC_FONTS = ('NWC2STDA', 'NWC2SwingD')
 ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS + ALOISEN_FONTS + NWC_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
 
+# Reverse lookup for non-identity codepoints of Adobe StandardEncoding (used by PDF Type 1 fonts without /Encoding).
+_STD_ENC_REV = {
+    '’': 39, '‘': 96, 'ƒ': 166, '⁄': 164, '¤': 168, "'": 169, '“': 170, '‹': 172, '›': 173,
+    'ﬁ': 174, 'ﬂ': 175, '–': 177, '†': 178, '‡': 179, '·': 180, '•': 183, '‚': 184, '„': 185,
+    '”': 186, '…': 188, '‰': 189, '`': 193, '´': 194, 'ˆ': 195, '˜': 196, '¯': 197, '˘': 198,
+    '˙': 199, '¨': 200, '˚': 202, '¸': 203, '˝': 205, '˛': 206, 'ˇ': 207, '—': 208, 'Æ': 225,
+    'ª': 227, 'Ł': 232, 'Ø': 233, 'Œ': 234, 'º': 235, 'æ': 241, 'ı': 245, 'ł': 248, 'ø': 249,
+    'œ': 250, 'ß': 251,
+}
+
 # GenieSoft Overture / ScoreWriter `Aloisen` / `AloisenNew` music font glyph table
 ALOISEN = {
-    0x74: 'head black', 0x7C: 'head half', 0x77: 'head whole', 0x57: 'head breve',
+    0x74: 'head black', 0x7C: 'head half', 0x41: 'head whole', 0x77: 'head whole', 0x57: 'head breve',
     0x63: 'rest 1', 0x62: 'rest 2', 0x61: 'rest 4', 0x64: 'rest 1/2', 0x65: 'rest 1/4',
     0xC7: 'dot', 0x49: 'flag up 1', 0x59: 'flag down 1', 0x4A: 'flag up 2', 0x5A: 'flag down 2',
-    0x21: 'sharp', 0x22: 'flat', 0x28: 'natural',
+    0x21: 'sharp', 0x26: 'sharp', 0x22: 'flat', 0x23: 'natural', 0x28: 'natural',
     0xF080: 'clef G', 0xF081: 'clef F', 0xF082: 'clef C',
 }
 
@@ -141,6 +151,7 @@ BEAM_REACH = 2.6      # the beams of a stem lie within this many gaps of its fre
 DOT_AT = (0.1, 2.2, 0.7)  # a dot stands this far right of its head (from, to), and at most this far over or under it
 SIGN_AT = (3.2, 0.3)  # a sharp, flat or natural stands at most this far left of its head, and this far off its height
 KEY_STEP = 1.6        # the signs of a key signature follow the clef, each at most this many gaps after the last
+KEY_FIRST = 3.2       # max gaps from clef right edge to the first key-signature sign when well left of the first note
 TIE_END = 1.9         # a tie begins and ends at most this many gaps from the middle of its heads, sideways
 TIE_LEVEL = 0.25      # the two ends of a tie are at one height: at most this many gaps apart
 TIE_OFF = 1.2         # and passes at most this many gaps over or under them
@@ -155,9 +166,11 @@ WORD_NEAR = 1.6       # a syllable stands under its note: its middle or its star
 
 
 def _codec(texts: Counter) -> str:
-    """How a Sonata font's characters were turned into text: as Mac Roman or as Windows Latin. The codes of the
-    note heads are the same in every such font, and a page of music is full of heads: the reading that finds more
-    heads is the right one."""
+    """How a Sonata font's characters were turned into text: as Mac Roman, Windows Latin, or Adobe StandardEncoding.
+    The codes of the note heads are the same in every such font, and a page of music is full of heads: the reading
+    that finds more heads is the right one."""
+    if texts.get('\u02c7', 0) >= 2:
+        return 'standard'
     best, count = 'mac_roman', -1
     for codec in ('mac_roman', 'cp1252'):
         heads = 0
@@ -410,6 +423,18 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
         enc = fobj.get('Encoding')
         if hasattr(enc, 'resolve'):
             enc = enc.resolve()
+        if sub_name in ('Type1', 'Type1C') and 'ToUnicode' not in fobj and _is_sonata(fname):
+            fd = fobj.get('FontDescriptor')
+            if hasattr(fd, 'resolve'):
+                fd = fd.resolve()
+            enc_str = enc.name if hasattr(enc, 'name') else str(enc or '')
+            if (enc is None and not (isinstance(fd, dict) and 'FontFile' in fd)) \
+                    or (not isinstance(enc, dict) and 'StandardEncoding' in enc_str):
+                son_map = dict(SONATA)
+                if 'Tamburo' in fname:
+                    son_map[0x33] = 'head half'
+                out[fname] = (son_map, 'standard')
+                continue
         fchars = chars_by_font.get(fname, set())
         if sub_name == 'Type0' and fchars and all(len(ch) == 1 and 0xF001 <= ord(ch) <= 0xF04F for ch in fchars):
             gmap = _ttf_glyf_map(fobj, is_type0=True)
@@ -436,7 +461,14 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
             continue
         base_enc = enc.get('BaseEncoding')
         base_str = base_enc.name if hasattr(base_enc, 'name') else str(base_enc or '')
-        codec = 'cp1252' if 'WinAnsi' in base_str else ('mac_roman' if 'MacRoman' in base_str else None)
+        if 'WinAnsi' in base_str:
+            codec = 'cp1252'
+        elif 'MacRoman' in base_str:
+            codec = 'mac_roman'
+        elif 'Standard' in base_str or (not base_str and sub_name in ('Type1', 'Type1C')):
+            codec = 'standard'
+        else:
+            codec = None
         code, cmap = 0, {}
         for item in diffs:
             if isinstance(item, int):
@@ -460,6 +492,8 @@ def _raw_code(text: str, codec: str | None) -> int | None:
         except ValueError:
             return None
     if len(text) == 1:
+        if codec == 'standard':
+            return _STD_ENC_REV.get(text, ord(text) if ord(text) < 256 else None)
         if codec:
             try:
                 return text.encode(codec)[0]
@@ -483,7 +517,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             continue
         if _is_sonata(name):
             fonts.setdefault(name, Counter())[char['text']] += 1
-        else:
+        elif name != 'unknown':
             other_chars.setdefault(name, Counter())[char['text']] += 1
     # Detect anonymized music fonts (e.g. Microsoft Print to PDF 'CIDFont+F1' or Windows PScript 'TTE...t00')
     # by their unambiguous SMuFL, Private-Use-Area Sonata, MacRoman/WinAnsi Sonata, or NWC2STDA code points.
@@ -567,7 +601,13 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             kind = SONATA.get(ord(text) - 0xF000) if len(text) == 1 and 0xF000 <= ord(text) <= 0xF0FF else None
         elif name in codecs:
             kind = None
-            if len(text) == 1:
+            if codecs[name] == 'standard':
+                code = _raw_code(text, 'standard')
+                kind = (ODD_CLEFS.get(text) and 'maybe ' + ODD_CLEFS[text]) if len(text) == 1 else None
+                kind = kind or SONATA.get(code)
+                if kind is None and 'Tamburo' in name and code == 0x33:
+                    kind = 'head half'
+            elif len(text) == 1:
                 if 0xF000 <= ord(text) <= 0xF0FF:
                     code = ord(text) - 0xF000
                 elif text in ODD:
@@ -718,18 +758,20 @@ def _staves(level: list[dict], signs: list[dict]) -> list[dict]:
         like = [row for row in rows if id(row) not in used and abs(row['x0'] - first['x0']) <= edge_tol
                 and abs(row['x1'] - first['x1']) <= edge_tol and 0 <= row['y'] - first['y'] <= 4.2 * GAPS[1]]
         five = None
-        for second in like[1:]:
-            gap = second['y'] - first['y']
-            if not GAPS[0] <= gap <= GAPS[1]:
+        for fifth in like[4:]:
+            gap = (fifth['y'] - first['y']) / 4
+            if gap < GAPS[0]:
                 continue
+            if gap > GAPS[1]:
+                break
             found = [first]
-            for step in range(1, 5):
+            for step in range(1, 4):
                 near = [row for row in like if abs(row['y'] - (first['y'] + step * gap)) <= EVEN * gap]
                 if not near:
                     break
                 found.append(min(near, key=lambda row: abs(row['y'] - (first['y'] + step * gap))))
-            if len(found) == 5:
-                five = found
+            if len(found) == 4:
+                five = found + [fifth]
                 break
         if five:
             used.update(id(row) for row in five)
@@ -856,15 +898,25 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if not (has_heads or has_tacet):
             return None
         level, upright, shapes = _strokes(page)
+        n_curves = len(getattr(page, 'curves', ()) or ())
         words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) \
             if plain else []
-        words = [word for word in words if word['fontname'] not in music_fonts
+        words = [word for word in words if word['fontname'] not in music_fonts and word['fontname'] != 'unknown'
                  and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname'])
                           or _is_special_music(word['fontname']) or _is_aloisen(word['fontname'])
                           or _is_nwc(word['fontname']))]
     staves = _staves(level, signs)
     if not staves:
         return None
+    if not has_tacet and n_curves >= 50:
+        n_heads = sum(1 for sign in signs if sign['kind'] in HEADS)
+        has_clef = any(sign['kind'].replace('maybe ', '').startswith('clef') for sign in signs)
+        if not has_clef and n_curves >= 8 * max(1, n_heads):
+            return None
+        raw_staves = _staves(level, [])
+        if len(raw_staves) >= 4 and len(staves) * 2 <= len(raw_staves) \
+                and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
+            return None
     return _read(staves, signs, level, _uprights(upright), shapes, words, title)
 
 
@@ -956,6 +1008,16 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
                                 and not any(p['kind'] == opp and abs(p['x'] - other['x0']) <= 0.2 * gap and abs(p['y'] - other['cy']) <= 0.3 * gap for p in pieces):
                             high = min(high, other['cy'])
                     stems.append({'x': head['x0'], 'top': high, 'bottom': end})
+    # Encore (Anastasia) and Mosaic (Vivo) emit flag glyphs at the exact notehead origin (head.x0, head.cy)
+    # rather than at the free end of the stem; bind head-origin flags directly so they are never orphaned or stolen.
+    head_flag_anchors: dict[int, dict] = {}
+    for sign in signs:
+        if sign['kind'].startswith('flag '):
+            for head in heads:
+                if not head['whole'] and abs(sign['x'] - head['x0']) <= 0.18 * head['gap'] \
+                        and abs(sign['y'] - head['cy']) <= 0.18 * head['gap']:
+                    head_flag_anchors[id(sign)] = head
+                    break
     # A stem and its heads: the stem stands at an edge of the head and passes it or ends at it.
     for stem in stems:
         own = []
@@ -984,11 +1046,17 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
         direction = 'up' if above >= below else 'down'
         end = stem['top'] if direction == 'up' else stem['bottom']
         gap = own[0]['gap']
-        # Flags at the free end, and beams near it.
+        # Flags at the free end (or anchored at a chord head's origin in Encore/Mosaic), and beams near it.
         tails = 0
+        flag_prefix = 'flag ' + direction
         for sign in signs:
-            if sign['kind'].startswith('flag') and abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap \
-                    and abs(sign['y'] - end) <= FLAG_NEAR[1] * gap:
+            if not sign['kind'].startswith(flag_prefix):
+                continue
+            anchored_head = head_flag_anchors.get(id(sign))
+            if anchored_head is not None:
+                if any(h is anchored_head for h in own):
+                    tails = max(tails, int(sign['kind'][-1]))
+            elif abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap and abs(sign['y'] - end) <= FLAG_NEAR[1] * gap:
                 tails = max(tails, int(sign['kind'][-1]))
         reaches: list[float] = []
         for shape in shapes:
@@ -1035,7 +1103,11 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
         first = min((head['x0'] for head in heads if head['staff'] == staff['index']), default=staff['x1'])
         count = 0
         for sign in sorted((sign for sign in near if sign['kind'] in ('sharp', 'flat', 'natural')), key=lambda sign: sign['x']):
-            if sign['x'] - edge > KEY_STEP * gap or sign['x'] + sign['wide'] > first - 0.5 * gap:
+            step_lim = KEY_STEP * gap
+            if count == 0 and clef is not None and first - sign['x'] > SIGN_AT[0] * gap \
+                    and sign['x'] + sign['wide'] <= first - 2.0 * gap:
+                step_lim = KEY_FIRST * gap
+            if sign['x'] - edge > step_lim or sign['x'] + sign['wide'] > first - 0.5 * gap:
                 break
             sign['in_key'] = True
             edge = sign['x'] + sign['wide']
@@ -1266,7 +1338,7 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     rows: dict[tuple, list[dict]] = {}
     row_hyphs: dict[tuple, list[float]] = {}
     for word in words:
-        if '(cid:' in word.get('text', ''):
+        if word.get('fontname') == 'unknown' or '(cid:' in word.get('text', ''):
             continue
         raw_norm = normalize_lyric(word['text'], word.get('fontname', ''))
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']
@@ -1308,6 +1380,9 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
         verse = 0
         for rkey, row in staff_rows:
             if _is_footer_row(row):
+                continue
+            row = [w for w in row if w['text'].strip('*†‡§')]
+            if not row or not any(has_lyric_letters(w['text']) for w in row):
                 continue
             hyphs = row_hyphs.get(rkey, [])
             direct_placed: list[tuple[int, dict, dict]] = []   # (word_idx, head, word)

@@ -3635,6 +3635,190 @@ def test_oca_nwc2_tte_glyf_hash_and_clipped_staves() -> None:
         vector.GLYF_HASH_MAP.pop(h2, None)
 
 
+def test_oca_vector_abc_deep_audit_fixes() -> None:
+    """Covers OCA deep-audit vector & ABC fixes:
+    1. Long/compound pitched note & chord splitting into tied valid ABC durations in abc_export.
+    2. Standalone footnote '*' & Type3 'unknown' lyric filtering + active w: line roundtrip alignment.
+    3. Quantized 0.48pt 5-line staff detection via 4-gap refinement in vector._staves().
+    4. Head-origin-anchored flags (Anastasia/Vivo), Vivo/FinaleLegacy/Bach/EngraverFontExtras, Aloisen whole/accidentals.
+    5. Type 1 Encoding:None (Adobe StandardEncoding) Sonata decoding + unnamed Type 3 'unknown' font exclusion.
+    6. Partially-outlined multi-staff page rejection (returning None for 300-DPI OMR fallback).
+    7. Wider clef-to-first-accidental system key-signature gap without consuming 1st-note accidentals.
+    """
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import pdfplumber
+    from bench.test_abc_roundtrip import assert_roundtrip, parse_abc
+    from scorereader import vector
+    from scorereader.abc_export import to_abc
+
+    # 1 & 2. Long held Ison / chant notes (length 14, 13, 10, 5/4), cross-bar tied accidental, and literal '*' lyric.
+    parts_long = [
+        [
+            {
+                'clef': 'G', 'key': 0, 'time': None,
+                'notes': [
+                    {'onset': Fraction(0), 'length': Fraction(14), 'voice': 1, 'step': 'C', 'alter': 1,
+                     'octave': 4, 'midi': 61, 'tie_start': True, 'fermata': True,
+                     'lyrics': [(1, 'Lord', 'single'), (2, '*', 'single')]},
+                ],
+            },
+            {
+                'clef': 'G', 'key': 0, 'time': None,
+                'notes': [
+                    {'onset': Fraction(0), 'length': Fraction(10), 'voice': 1, 'step': 'C', 'alter': 1,
+                     'octave': 4, 'midi': 61, 'tie_stop': True, 'slur_start': True},
+                    {'onset': Fraction(10), 'length': Fraction(3), 'voice': 1, 'step': 'D', 'alter': 0,
+                     'octave': 4, 'midi': 62, 'slur_stop': True,
+                     'lyrics': [(1, 'mercy', 'single')]},
+                ],
+            },
+        ],
+        [
+            {
+                'clef': 'G', 'key': 0, 'time': None,
+                'notes': [
+                    {'onset': Fraction(0), 'length': Fraction(14), 'voice': 1, 'step': 'F', 'alter': 0,
+                     'octave': 4, 'midi': 65, 'tie_start': True},
+                ],
+            },
+            {
+                'clef': 'G', 'key': 0, 'time': None,
+                'notes': [
+                    {'onset': Fraction(0), 'length': Fraction(13), 'voice': 1, 'step': 'F', 'alter': 0,
+                     'octave': 4, 'midi': 65, 'tie_stop': True},
+                ],
+            },
+        ],
+    ]
+    abc_long = to_abc(parts_long, title='Long Chant Ison', names={1: 'Ison'})
+    assert '!fermata!^C4- C4- C4- C2-' in abc_long, f'expected split tied ^C14 in:\n{abc_long}'
+    assert 'F4- F4- F4- F2-' in abc_long and 'F4- F4- F4- F ' in abc_long, f'expected split F14/F13 in:\n{abc_long}'
+    parsed_long = parse_abc(abc_long, strict_meter=True, strict_note_durs=True)
+    assert_roundtrip(parts_long, parsed_long, title='Long Chant Ison')
+
+    # 2b. vector._words() ignores standalone '*' and fontname=='unknown' while keeping real words & verse numbers.
+    w_staves = [{'index': 0, 'x0': 80.0, 'x1': 500.0, 'top': 100.0, 'bottom': 120.0, 'gap': 5.0}]
+    w_heads = [
+        {'staff': 0, 'cx': 120.0, 'place': 0, 'stems': [{'direction': 'up'}], 'hollow': False},
+        {'staff': 0, 'cx': 180.0, 'place': 1, 'stems': [{'direction': 'up'}], 'hollow': False},
+    ]
+    w_words = [
+        {'text': '!# "$&', 'x0': 110.0, 'x1': 130.0, 'top': 125.0, 'bottom': 134.0, 'fontname': 'unknown'},
+        {'text': '1.', 'x0': 112.0, 'x1': 118.0, 'top': 136.0, 'bottom': 145.0, 'fontname': 'Palatino'},
+        {'text': 'Rejoice', 'x0': 120.0, 'x1': 146.0, 'top': 136.0, 'bottom': 145.0, 'fontname': 'Palatino'},
+        {'text': 'now', 'x0': 170.0, 'x1': 192.0, 'top': 136.0, 'bottom': 145.0, 'fontname': 'Palatino'},
+        {'text': '*', 'x0': 178.0, 'x1': 183.0, 'top': 148.0, 'bottom': 156.0, 'fontname': 'Times-Roman'},
+    ]
+    vector._words(w_staves, w_heads, w_words)
+    assert w_heads[0].get('lyrics_all') == [(1, '1. Rejoice', 'single')], f'bad head 0 lyrics: {w_heads[0]}'
+    assert w_heads[1].get('lyrics_all') == [(1, 'now', 'single')], f'footnote * or unknown leaked: {w_heads[1]}'
+
+    # 3. Quantized 0.48pt 5-line staff detection (steps [5.76, 5.28, 5.28, 5.28], true gap = 5.40).
+    q_ys = [291.84, 297.60, 302.88, 308.16, 313.44]
+    q_level = [{'y': y, 'x0': 54.0, 'x1': 558.0, 'thick': 0.48} for y in q_ys]
+    q_staves = vector._staves(q_level, [])
+    assert len(q_staves) == 1 and abs(q_staves[0]['gap'] - 5.40) < 1e-6, f'quantized staff missed: {q_staves}'
+
+    # 4. Font classification, Aloisen whole/accidentals, and Encore/Mosaic head-origin-anchored flags.
+    assert vector._is_sonata('BNICGN+Vivo') and not vector._is_sonata('FinaleLyrics')
+    assert vector._is_smufl('ABCDEF+FinaleLegacy') and vector._is_smufl('NotoMusic')
+    assert vector._is_special_music('EngraverFontExtras') and vector._is_special_music('Bach')
+    assert (vector.ALOISEN[0x41], vector.ALOISEN[0x23], vector.ALOISEN[0x26]) == ('head whole', 'natural', 'sharp')
+
+    gap = 5.0
+    f_lvl = [{'y': 100.0 + k * gap, 'x0': 50.0, 'x1': 400.0, 'thick': 0.4} for k in range(5)]
+    f_st = vector._staves(f_lvl, [])
+    # Unison dual-stem head at x=140 (voice 1 eighth via head-origin 'flag up 1', voice 2 quarter)
+    # plus an adjacent head at x=144, y=93 near voice 1's up-stem tip (146, 92) with its own head-origin 'flag up 1'.
+    f_signs = [
+        {'kind': 'clef G', 'x': 56.0, 'y': 115.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head black', 'x': 140.0, 'y': 110.0, 'wide': 6.0, 'size': 20.0, 'text': 'x'},
+        {'kind': 'flag up 1', 'x': 140.0, 'y': 110.0, 'wide': 6.0, 'size': 20.0, 'text': 'j'},
+        {'kind': 'head black', 'x': 180.0, 'y': 95.0, 'wide': 6.0, 'size': 20.0, 'text': 'x'},
+        {'kind': 'flag down 1', 'x': 180.0, 'y': 95.0, 'wide': 6.0, 'size': 20.0, 'text': 'J'},
+    ]
+    f_uprights = [
+        {'x': 146.0, 'top': 92.5, 'bottom': 110.0},   # up-stem on x=140 -> gets flag up 1 -> 0.5
+        {'x': 140.0, 'top': 110.0, 'bottom': 127.5},  # down-stem on x=140 -> no down flag -> 1.0
+        {'x': 180.0, 'top': 95.0, 'bottom': 112.5},   # down-stem on x=180 -> gets flag down 1 -> 0.5
+    ]
+    f_res = vector._read(f_st, f_signs, f_lvl, f_uprights, [], [], 'HeadOriginFlags')
+    by_vx = {(n['voice'], round(n['x'])): n['length'] for n in f_res['notes']}
+    assert by_vx == {(1, 143): 0.5, (2, 143): 1.0, (2, 183): 0.5}, f'head-origin flags misassigned: {by_vx}'
+
+    # 5. Type 1 Encoding:None (Adobe StandardEncoding) Sonata decoding + unnamed Type 3 'unknown' exclusion.
+    def _mk_ch(fn: str, t: str, x0: float, y: float, size: float = 22.0) -> dict:
+        return {'fontname': fn, 'text': t, 'x0': x0, 'x1': x0 + 6.0, 'top': y - size, 'bottom': y,
+                'y0': 0.0, 'matrix': (size, 0, 0, size, x0, 0.0), 'size': size}
+
+    t1_pobj = SimpleNamespace(resources={'Font': {
+        'R10': {'BaseFont': '/XWRBBB+Petrucci', 'Subtype': '/Type1', 'FontDescriptor': {'FontFile3': b'cff'}},
+    }})
+    t1_chars = [
+        _mk_ch('XWRBBB+Petrucci', '&', 60.0, 195.0),
+        _mk_ch('XWRBBB+Petrucci', '\u02c7', 120.0, 195.0),     # 0xCF in StandardEncoding -> head black
+        _mk_ch('XWRBBB+Petrucci', '\u0153', 150.0, 195.0),     # 0xFA in StandardEncoding -> head half (NOT black!)
+        _mk_ch('XWRBBB+Petrucci', '(cid:228)', 180.0, 195.0),  # 0xE4 -> rest 1/2
+        _mk_ch('XWRBBB+Petrucci', '(cid:238)', 210.0, 195.0),  # 0xEE -> rest 2
+    ] + [_mk_ch('unknown', ch, 100.0 + 8 * i, 240.0) for i, ch in enumerate(['a', 'b', '\u201a', '\u2021'] + ['k'] * 10)]
+    t1_signs, _, t1_mfonts = vector._signs(SimpleNamespace(page_obj=t1_pobj, chars=t1_chars))
+    assert 'unknown' not in t1_mfonts and 'XWRBBB+Petrucci' in t1_mfonts
+    assert [s['kind'] for s in sorted(t1_signs, key=lambda s: s['x'])] == [
+        'clef G', 'head black', 'head half', 'rest 1/2', 'rest 2',
+    ], f'StandardEncoding Type1 decode wrong: {t1_signs}'
+
+    # 6. Partially-outlined multi-staff page returns None from read_pdf_page().
+    out_lines = [
+        {'pts': [(50.0, 80.0 + 60.0 * s + 5.0 * k), (550.0, 80.0 + 60.0 * s + 5.0 * k)],
+         'x0': 50.0, 'x1': 550.0, 'top': 80.0 + 60.0 * s + 5.0 * k, 'bottom': 80.0 + 60.0 * s + 5.0 * k, 'linewidth': 0.5}
+        for s in range(8) for k in range(5)
+    ]
+    out_curves = [{'pts': [(100.0 + i, 90.0), (103.0 + i, 94.0)], 'path': [('m',), ('c',)], 'fill': True} for i in range(180)]
+    mock_outlined_pg = SimpleNamespace(
+        page_obj=None, height=792.0, rects=[], lines=out_lines, curves=out_curves,
+        chars=[_mk_ch('Petrucci', '\u0153', 240.0, 90.0), _mk_ch('Petrucci', '\u0153', 270.0, 95.0)],
+        extract_words=lambda **kw: [],
+    )
+    @contextmanager
+    def _fake_open(_p):
+        yield SimpleNamespace(pages=[mock_outlined_pg])
+    with patch.object(pdfplumber, 'open', _fake_open):
+        assert vector.read_pdf_page('outlined_stub.pdf', 1) is None, 'partially-outlined page must return None'
+
+    # 7. Wider clef-to-first-accidental system key-sig gap vs C-major 1st-note accidental.
+    k_lvl = [
+        {'y': 100.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)
+    ] + [
+        {'y': 200.0 + k * gap, 'x0': 60.0, 'x1': 450.0, 'thick': 0.4} for k in range(5)
+    ]
+    k_st = vector._staves(k_lvl, [])
+    k_signs = [
+        # Staff 0: clef ends at 60 + 5.4 + 13.0 = 78.4; flat at 88.8 (2.08*gap after clef); 1st note B4 at 108.8 (4.0*gap after flat) -> key = -1!
+        {'kind': 'clef G', 'x': 65.4, 'y': 115.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'flat', 'x': 88.8, 'y': 110.0, 'wide': 4.3, 'size': 20.0, 'text': 'b'},
+        {'kind': 'head black', 'x': 108.8, 'y': 110.0, 'wide': 5.6, 'size': 20.0, 'text': 'x'},
+        # Staff 1: clef ends at 78.4; sharp at 90.0 (2.32*gap after clef); 1st note F4 at 96.0 (1.20*gap after sharp) -> key = 0, F#4!
+        {'kind': 'clef G', 'x': 65.4, 'y': 215.0, 'wide': 13.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'sharp', 'x': 90.0, 'y': 217.5, 'wide': 4.5, 'size': 20.0, 'text': '#'},
+        {'kind': 'head black', 'x': 96.0, 'y': 217.5, 'wide': 5.6, 'size': 20.0, 'text': 'x'},
+        {'kind': 'head black', 'x': 220.0, 'y': 217.5, 'wide': 5.6, 'size': 20.0, 'text': 'x'},
+    ]
+    k_up = [
+        {'x': 114.4, 'top': 92.0, 'bottom': 110.0},
+        {'x': 101.6, 'top': 200.0, 'bottom': 217.5},
+        {'x': 160.0, 'top': 200.0, 'bottom': 220.0},   # barline on staff 1 canceling bar 1 F#4
+        {'x': 225.6, 'top': 200.0, 'bottom': 217.5},
+    ]
+    k_res = vector._read(k_st, k_signs, k_lvl, k_up, [], [], 'KeyFirstGap')
+    assert k_res['keys'] == [-1, 0], f'expected keys [-1, 0], got {k_res["keys"]}'
+    s0_notes = [n for n in k_res['notes'] if n['staff'] == 0]
+    s1_notes = [n for n in k_res['notes'] if n['staff'] == 1]
+    assert (s0_notes[0]['step'], s0_notes[0]['alter']) == ('B', -1), f'staff 0 missed Bb key sig: {s0_notes}'
+    assert [(n['step'], n['alter']) for n in s1_notes] == [('F', 1), ('F', 0)], f'staff 1 ate 1st-note sharp as key sig: {s1_notes}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -3690,6 +3874,7 @@ TESTS = [
     test_multilingual_slavonic_russian_greek_arabic,
     test_oca_aloisen_reciting_lyrics_and_outlined_pdf,
     test_oca_nwc2_tte_glyf_hash_and_clipped_staves,
+    test_oca_vector_abc_deep_audit_fixes,
 ]
 
 

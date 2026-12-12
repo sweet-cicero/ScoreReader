@@ -218,13 +218,45 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
         attached_graces = []
         while graces and _frac(graces[0].get('onset', 0)) <= onset:
             attached_graces.append(graces.pop(0))
-        events.append({
-            'onset': onset,
-            'length': step_len,
-            'rest': False,
-            'notes': chord_notes,
-            'graces': attached_graces,
-        })
+        if step_len > 0 and not _is_valid_abc_dur(step_len):
+            pieces = _split_rest_durations(step_len)
+        else:
+            pieces = [step_len]
+        if len(pieces) > 1:
+            cur_on = onset
+            for p_idx, piece_len in enumerate(pieces):
+                is_first = p_idx == 0
+                is_last = p_idx == len(pieces) - 1
+                chunk_notes = []
+                for n in chord_notes:
+                    cn = {
+                        k: v for k, v in n.items()
+                        if is_first or k not in ('lyrics', 'lyric', 'syllabic')
+                    }
+                    cn['onset'] = cur_on
+                    cn['length'] = piece_len
+                    cn['tie_stop'] = bool(n.get('tie_stop')) if is_first else True
+                    cn['tie_start'] = bool(n.get('tie_start')) if is_last else True
+                    cn['fermata'] = bool(n.get('fermata')) if is_first else False
+                    cn['slur_start'] = bool(n.get('slur_start')) if is_first else False
+                    cn['slur_stop'] = bool(n.get('slur_stop')) if is_last else False
+                    chunk_notes.append(cn)
+                events.append({
+                    'onset': cur_on,
+                    'length': piece_len,
+                    'rest': False,
+                    'notes': chunk_notes,
+                    'graces': attached_graces if is_first else [],
+                })
+                cur_on += piece_len
+        else:
+            events.append({
+                'onset': onset,
+                'length': step_len,
+                'rest': False,
+                'notes': chord_notes,
+                'graces': attached_graces,
+            })
     return events
 
 
@@ -853,7 +885,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
             lines.append(' '.join(bar_strs))
             last_active_idx = -1
             for idx_v, v in enumerate(vnums):
-                if any(tok not in ('*', '_') for seg in verse_bar_tokens[v] for tok in seg.split()):
+                if any(tok not in ('*', '_', '\\*', '\\_') for seg in verse_bar_tokens[v] for tok in seg.split()):
                     last_active_idx = idx_v
             if last_active_idx >= 0:
                 for v in vnums[:last_active_idx + 1]:
