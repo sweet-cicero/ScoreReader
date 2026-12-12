@@ -189,6 +189,8 @@ def _collect_unmapped_glyphs(pg_chars: list[dict], signs: list[dict], mfonts: se
             if key not in mapped_keys:
                 unmapped[(clean_fn, _code_label(txt), txt)] += 1
         elif WEST_FONT_RE.search(clean_fn) and not BYZ_FONT_RE.search(clean_fn):
+            if 'lyric' in clean_fn.lower() or 'text' in clean_fn.lower():
+                continue
             unmapped[(clean_fn, 'FONT', 'UNRECOGNIZED_FONT')] += 1
     return unmapped
 
@@ -198,7 +200,8 @@ def _init_worker(img_cache: dict[tuple[str, int], dict[str, Any]]) -> None:
     _IMG_CACHE = img_cache
 
 
-def _run_live_image_page(pdf_path: Path, pno: int) -> tuple[str, dict | None]:
+def _run_live_image_page(pdf_path: Path, pno: int, n_chars: int = 0,
+                         has_byz_font: bool = False) -> tuple[str, dict | None]:
     """Runs live 300-DPI prepare() + read_page()/attach_pdf_lyrics() or scanned_byzantine()."""
     from scorereader.cli import attach_pdf_lyrics, prepare, scanned_byzantine
     from scorereader.reader import read_page
@@ -210,6 +213,9 @@ def _run_live_image_page(pdf_path: Path, pno: int) -> tuple[str, dict | None]:
         ires = read_page(ready['clean'], ready['places'], title=pdf_path.stem)
         attach_pdf_lyrics(pdf_path, pno, ready, ires, page_idx=max(0, pno - 1))
         return 'IMG_WEST', ires
+    # Skip expensive scanned-Byzantine CNN + re-open on digital Latin/Cyrillic prose pages.
+    if n_chars >= 150 and not has_byz_font:
+        return 'NO_STAVES', None
     sb = scanned_byzantine(pdf_path, pno, pdf_path.stem, grey=ready['grey'])
     if sb is not None:
         return 'IMG_BYZ', sb
@@ -272,9 +278,14 @@ def _audit_one(args: tuple[str, str, bool, bool]) -> dict[str, Any]:
                 unm = _collect_unmapped_glyphs(pg.chars, signs, mfonts)
                 rec['unmapped'].update(unm)
                 n_cid = sum(1 for c in pg.chars if (c.get('text') or '').startswith('(cid:'))
+                n_pua = sum(
+                    1 for c in pg.chars
+                    if any('\ue000' <= ch <= '\uf8ff' for ch in (c.get('text') or ''))
+                )
+                has_byz_font = any(BYZ_FONT_RE.search(fn) for fn in fc)
                 page_meta.append((
                     pno, dict(fc), n_imgs, has_large_img, n_lines,
-                    len(signs), len(mfonts), n_cid, len(pg.chars),
+                    len(signs), len(mfonts), n_cid, n_pua, has_byz_font, len(pg.chars),
                 ))
     except Exception as exc:
         rec['err'] += 1
@@ -328,14 +339,14 @@ def _audit_one(args: tuple[str, str, bool, bool]) -> dict[str, Any]:
             rec['pua_lyric_leaks'] += q['pua_leaks']
             rec['quality_warnings'].extend(q['leak_samples'])
 
-    for pno, fc, n_imgs, has_large_img, n_lines, n_signs, n_mfonts, n_cid, n_chars in page_meta:
+    for pno, fc, n_imgs, has_large_img, n_lines, n_signs, n_mfonts, n_cid, n_pua, has_byz_font, n_chars in page_meta:
         try:
-            res = read_pdf_page(pdf_path, pno, title=pdf_path.stem)
+            res = read_pdf_page(pdf_path, pno, title=pdf_path.stem) if (n_signs > 0 or n_mfonts > 0) else None
             if res is not None:
                 _record_music_result(pno, res, 'vec')
                 continue
 
-            bres = read_byzantine_page(pdf_path, pno, title=pdf_path.stem)
+            bres = read_byzantine_page(pdf_path, pno, title=pdf_path.stem) if (has_byz_font or n_pua > 0) else None
             if bres is not None:
                 _record_music_result(pno, bres, 'byz')
                 continue
@@ -380,7 +391,9 @@ def _audit_one(args: tuple[str, str, bool, bool]) -> dict[str, Any]:
 
             if candidate_nonvec and (live_image_fallback or use_img_cache):
                 kind_tag = 'SCAN_FAIL' if is_scan else ('OUTLINED_FAIL' if is_outlined else 'VEC_NONE')
-                img_status, ires = _run_live_image_page(pdf_path, pno)
+                img_status, ires = _run_live_image_page(
+                    pdf_path, pno, n_chars=n_chars, has_byz_font=has_byz_font,
+                )
                 if img_status == 'NO_STAVES':
                     rec['no_staves_prose'] += 1
                     rec['new_img_cache'].append({
@@ -753,6 +766,8 @@ def main() -> int:
     if args.limit > 0 and len(pdfs) > args.limit:
         step = len(pdfs) / args.limit
         pdfs = [pdfs[int(i * step)] for i in range(args.limit)]
+    # Schedule largest multi-page booklets first with chunksize=1 so workers never straggle on 1 core.
+    pdfs_scheduled = sorted(pdfs, key=lambda rel: -(root / rel).stat().st_size)
 
     report_payload: dict[str, Any] = {}
 
@@ -761,15 +776,14 @@ def main() -> int:
         use_cache = (not args.no_img_cache) and (not args.image_fallback) and cache_path.is_file()
         img_cache = load_img_cache(cache_path) if use_cache else {}
         print(
-            f'Auditing {len(pdfs)} OCA PDFs (workers={args.workers}, '
+            f'Auditing {len(pdfs_scheduled)} OCA PDFs (workers={args.workers}, '
             f'image_fallback={args.image_fallback}, cached_img={len(img_cache)})...',
             flush=True,
         )
-        jobs = [(str(root), rel, args.image_fallback, use_cache) for rel in pdfs]
-        chunk = max(1, min(16, len(pdfs) // max(1, args.workers * 4)))
+        jobs = [(str(root), rel, args.image_fallback, use_cache) for rel in pdfs_scheduled]
         results: list[dict[str, Any]] = []
         with mp.Pool(args.workers, initializer=_init_worker, initargs=(img_cache,)) as pool:
-            for i, r in enumerate(pool.imap_unordered(_audit_one, jobs, chunksize=chunk), 1):
+            for i, r in enumerate(pool.imap_unordered(_audit_one, jobs, chunksize=1), 1):
                 results.append(r)
                 if i % 500 == 0 or i == len(pdfs):
                     v_ok = sum(x['vec_ok'] for x in results)
@@ -905,11 +919,10 @@ def main() -> int:
             f'(workers={args.workers}, image_fallback={args.image_fallback})...',
             flush=True,
         )
-        h_jobs = [(str(root), rel, args.image_fallback) for rel in pdfs]
-        h_chunk = max(1, min(16, len(pdfs) // max(1, args.workers * 4)))
+        h_jobs = [(str(root), rel, args.image_fallback) for rel in pdfs_scheduled]
         h_results: list[dict[str, Any]] = []
         with mp.Pool(args.workers) as pool:
-            for i, hr in enumerate(pool.imap_unordered(_audit_hymn_one, h_jobs, chunksize=h_chunk), 1):
+            for i, hr in enumerate(pool.imap_unordered(_audit_hymn_one, h_jobs, chunksize=1), 1):
                 if hr is not None:
                     h_results.append(hr)
                 if i % 1000 == 0 or i == len(pdfs):
