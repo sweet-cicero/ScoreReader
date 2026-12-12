@@ -8,6 +8,7 @@ Normalizes /PDF/Music/... URLs directly to /files/PDF/Music/... to deduplicate a
 from __future__ import annotations
 
 import argparse
+import html as html_lib
 import json
 import os
 import re
@@ -20,6 +21,10 @@ from pathlib import Path
 BASE = 'https://www.oca.org'
 INDEX_URL = f'{BASE}/liturgics/music-downloads'
 UA = 'ScoreReader-Research/1.0 (+https://github.com/sweet-cicero/ScoreReader)'
+_DISALLOWED_PREFIXES = (
+    '/files/pdf/sexual-misconduct',
+    '/pdf/sexual-misconduct',
+)
 
 
 def _fetch_bytes(url: str, timeout: float = 30.0) -> bytes:
@@ -28,26 +33,132 @@ def _fetch_bytes(url: str, timeout: float = 30.0) -> bytes:
         return resp.read()
 
 
-def _canonical_pdf_url(href: str) -> str | None:
-    href = href.strip()
-    if not href or '.pdf' not in href.lower():
-        return None
-    full = urllib.parse.urljoin(BASE, href)
-    p = urllib.parse.urlsplit(full)
-    if p.netloc.lower() not in ('www.oca.org', 'oca.org'):
-        return None
-    path = urllib.parse.unquote(p.path)
-    # Strictly respect robots.txt disallow list
-    if path.lower().startswith('/files/pdf/sexual-misconduct') or path.lower().startswith('/pdf/sexual-misconduct'):
-        return None
+def _clean_pdf_basename(basename: str) -> tuple[str, str | None]:
+    """Fixes upstream oca.org filename typos (.pdff / .pdfpdf -> .pdf and glued href tails).
+
+    Returns (primary_pdf_basename, optional_glued_second_pdf_basename).
+    """
+    cleaned = re.sub(r'(?:\.pdf)+(?:f+|[.,;)\]\s]+)?$', '.pdf', basename.strip(), flags=re.I)
+    m = re.match(r'^(.+?\.pdf)([A-Za-z0-9][^/]*)$', cleaned, flags=re.I)
+    if not m:
+        return cleaned, None
+    primary = m.group(1)
+    if primary[-4:] != '.PDF':
+        primary = primary[:-4] + '.pdf'
+    tail = re.sub(r'(?:\.pdf)+(?:f+|[.,;)\]\s]+)?$', '.pdf', m.group(2).strip(), flags=re.I)
+    glued: str | None = None
+    # Recover a second filename accidentally pasted after .pdf (e.g. 09-03-StTheoctistus-...-tt)
+    if len(tail) >= 5 and re.match(r'^[0-9A-Za-z][0-9A-Za-z._ -]*$', tail):
+        if not tail.lower().endswith('.pdf'):
+            tail = tail + '.pdf'
+        elif tail[-4:] != '.PDF':
+            tail = tail[:-4] + '.pdf'
+        glued = tail
+    return primary, glued
+
+
+def _normalize_pdf_paths(raw_path: str) -> list[str]:
+    """Normalizes an unquoted URL path and returns 1 (or 2 if glued) canonical paths."""
+    path = re.sub(r'/+', '/', raw_path.strip())
+    if not path.startswith('/'):
+        path = '/' + path
+    low = path.lower()
+    if any(low.startswith(prefix) for prefix in _DISALLOWED_PREFIXES):
+        return []
     # Normalize /PDF/... -> /files/PDF/... to avoid 301 redirects and duplicates
     if path.startswith('/PDF/'):
         path = '/files' + path
     elif path.startswith('/pdf/'):
         path = '/files/PDF/' + path[5:]
-    # Re-encode path spaces/special chars cleanly
+    parent, _, basename = path.rpartition('/')
+    if not basename or '.pdf' not in basename.lower():
+        return []
+    primary, glued = _clean_pdf_basename(basename)
+    if not primary.lower().endswith('.pdf'):
+        return []
+    out = [f'{parent}/{primary}']
+    if glued and glued.lower().endswith('.pdf'):
+        second = f'{parent}/{glued}'
+        if second not in out:
+            out.append(second)
+    return out
+
+
+def _encode_canonical_url(path: str) -> str:
     encoded = urllib.parse.quote(path, safe="/:@!$&'()*+,;=-._~")
     return f'{BASE}{encoded}'
+
+
+def _expand_pdf_href(href: str) -> list[str]:
+    """Normalizes an HTML href into 0, 1, or 2 (when glued) canonical oca.org PDF URLs."""
+    cleaned = re.sub(r'[\r\n\t]+', '', html_lib.unescape(href or '')).strip()
+    if not cleaned or '.pdf' not in cleaned.lower():
+        return []
+    full = urllib.parse.urljoin(BASE, cleaned)
+    p = urllib.parse.urlsplit(full)
+    if p.scheme.lower() not in ('http', 'https', ''):
+        return []
+    if p.netloc.lower() not in ('www.oca.org', 'oca.org'):
+        return []
+    raw_path = urllib.parse.unquote(p.path)
+    return [_encode_canonical_url(norm) for norm in _normalize_pdf_paths(raw_path)]
+
+
+def normalize_pdf_hrefs(href: str) -> list[str]:
+    """Alias for `_expand_pdf_href`: returns 0, 1, or 2 canonical oca.org PDF URLs for `href`."""
+    return _expand_pdf_href(href)
+
+
+def _canonical_pdf_url(href: str) -> str | None:
+    """Returns the primary canonical oca.org .pdf URL for `href`, or None if invalid/disallowed."""
+    urls = _expand_pdf_href(href)
+    return urls[0] if urls else None
+
+
+_MONTH_DIRS: dict[str, str] = {
+    '01': 'January', '02': 'February', '03': 'March', '04': 'April',
+    '05': 'May', '06': 'June', '07': 'July', '08': 'August',
+    '09': 'September', '10': 'October', '11': 'November', '12': 'December',
+}
+
+
+def _fallback_404_urls(url: str) -> list[str]:
+    """Generates deterministic upstream typo-repair candidate URLs when an oca.org link returns HTTP 404."""
+    rel = _rel_path_from_url(url)
+    if '/' not in rel:
+        return []
+    folder, basename = rel.split('/', 1)
+    cands: list[str] = []
+
+    def _add(cand_rel: str) -> None:
+        cu = _canonical_pdf_url(f'/files/PDF/Music/{cand_rel}')
+        if cu and cu != url and cu not in cands:
+            cands.append(cu)
+
+    # 1. Tone folder mismatch (e.g. Tone5/GNE.T4.serb.pdf or Supplemental/God.is.the.Lord.T3.serb.pdf)
+    tm = re.search(r'(?:^|[._-])T([1-8])(?:[._-]|$)', basename)
+    if tm:
+        tone_dir = f'Tone{tm.group(1)}'
+        if folder != tone_dir and (folder.startswith('Tone') or folder == 'Supplemental'):
+            _add(f'{tone_dir}/{basename}')
+
+    # 2. Month prefix mismatch (e.g. August/07.31 PreProcCross... -> July/07.31 PreProcCross...)
+    mm = re.match(r'^(\d{2})[.-]\d{2}\b', basename)
+    if mm and mm.group(1) in _MONTH_DIRS:
+        mdir = _MONTH_DIRS[mm.group(1)]
+        if folder in _MONTH_DIRS.values() and folder != mdir:
+            _add(f'{mdir}/{basename}')
+
+    # 3. Extra leading zero on 2-digit index (e.g. Lent/004 Sun... -> Lent/04 Sun...)
+    zm = re.match(r'^0(0\d\b.*)$', basename)
+    if zm:
+        _add(f'{folder}/{zm.group(1)}')
+
+    # 4. Omitted .tt / -tt voice-arrangement suffix on .serb.pdf
+    if basename.lower().endswith('.serb.pdf'):
+        _add(f'{folder}/{basename[:-4]}.tt.pdf')
+
+    return cands
 
 
 def _rel_path_from_url(url: str) -> str:
@@ -85,11 +196,11 @@ def parse_pdfs_from_html(html: str) -> list[str]:
     body = m.group(1) if m else html
     urls: list[str] = []
     seen: set[str] = set()
-    for href in re.findall(r'href=["\']([^"\']+\.pdf[^"\']*)["\']', body, re.I):
-        cu = _canonical_pdf_url(href)
-        if cu and cu not in seen:
-            seen.add(cu)
-            urls.append(cu)
+    for href in re.findall(r'href=["\']([^"\']*\.pdf[^"\']*)["\']', body, re.I):
+        for cu in _expand_pdf_href(href):
+            if cu not in seen:
+                seen.add(cu)
+                urls.append(cu)
     return urls
 
 
@@ -156,20 +267,34 @@ def _is_complete_pdf(path: Path) -> bool:
         return False
 
 
+def _normalize_category_urls(urls: list[str]) -> list[str]:
+    norm_urls: list[str] = []
+    seen: set[str] = set()
+    for raw_u in urls:
+        for cu in _expand_pdf_href(raw_u):
+            if cu not in seen:
+                seen.add(cu)
+                norm_urls.append(cu)
+    return norm_urls
+
+
 def _save_catalog(cat_cache: Path, crawled_cats: dict[str, dict]) -> dict:
     unique: dict[str, dict] = {}
+    normalized_cats: dict[str, dict] = {}
     for slug, info in sorted(crawled_cats.items()):
-        for u in info.get('pdfs', []):
+        clean_pdfs = _normalize_category_urls(info.get('pdfs', []))
+        normalized_cats[slug] = dict(info, pdfs=clean_pdfs)
+        for u in clean_pdfs:
             rel = _rel_path_from_url(u)
-            if u not in unique:
-                unique[u] = {'url': u, 'rel_path': rel, 'categories': [slug]}
-            elif slug not in unique[u]['categories']:
-                unique[u]['categories'].append(slug)
+            if rel not in unique:
+                unique[rel] = {'url': u, 'rel_path': rel, 'categories': [slug]}
+            elif slug not in unique[rel]['categories']:
+                unique[rel]['categories'].append(slug)
     data = {
         'source': INDEX_URL,
-        'n_categories': len(crawled_cats),
+        'n_categories': len(normalized_cats),
         'n_unique_pdfs': len(unique),
-        'categories': crawled_cats,
+        'categories': normalized_cats,
         'files': sorted(unique.values(), key=lambda r: r['rel_path']),
     }
     _atomic_write_bytes(cat_cache, json.dumps(data, indent=2).encode('utf-8'))
@@ -220,14 +345,95 @@ def download_files(catalog: dict, out_dir: Path, delay: float, limit: int | None
             if ok <= 10 or ok % 25 == 0 or i == len(files):
                 print(f'  [{i}/{len(files)}] downloaded={ok} skipped={skipped} err={err} last={rec["rel_path"]}', flush=True)
         except urllib.error.HTTPError as exc:
-            err += 1
-            print(f'  [{i}/{len(files)}] HTTP_{exc.code} {rec["rel_path"]}', flush=True)
-            if exc.code in (429, 503):
-                time.sleep(max(10.0, delay * 5))
+            recovered = False
+            if exc.code == 404:
+                for fb_url in _fallback_404_urls(rec['url']):
+                    fb_rel = _rel_path_from_url(fb_url)
+                    fb_dest = out_dir / fb_rel
+                    if _is_complete_pdf(fb_dest):
+                        skipped += 1
+                        recovered = True
+                        break
+                    if delay > 0:
+                        time.sleep(delay)
+                    try:
+                        fb_blob = _fetch_bytes(fb_url, timeout=30.0)
+                        if fb_blob.startswith(b'%PDF') and b'%%EOF' in fb_blob[-2048:]:
+                            fb_dest.parent.mkdir(parents=True, exist_ok=True)
+                            _atomic_write_bytes(fb_dest, fb_blob)
+                            ok += 1
+                            recovered = True
+                            print(f'  [{i}/{len(files)}] RECOVERED_404 {rec["rel_path"]} -> {fb_rel}', flush=True)
+                            break
+                    except Exception:
+                        continue
+            if not recovered:
+                err += 1
+                print(f'  [{i}/{len(files)}] HTTP_{exc.code} {rec["rel_path"]}', flush=True)
+                if exc.code in (429, 503):
+                    time.sleep(max(10.0, delay * 5))
         except Exception as exc:
             err += 1
             print(f'  [{i}/{len(files)}] ERR {rec["rel_path"]}: {exc}', flush=True)
     print(f'Done: downloaded={ok}, skipped={skipped}, err={err}', flush=True)
+
+
+def run_self_tests() -> None:
+    # 1. .pdff / .pdfff / trailing punctuation & duplicate slash normalization
+    assert _canonical_pdf_url('/PDF/Music/July/07.12 IconThreeHands.kont.serb.yy.pdff') == (
+        'https://www.oca.org/files/PDF/Music/July/07.12%20IconThreeHands.kont.serb.yy.pdf'
+    )
+    assert _canonical_pdf_url('http://oca.org/pdf/Music/July/test.pdfff') == (
+        'https://www.oca.org/files/PDF/Music/July/test.pdf'
+    )
+    assert _canonical_pdf_url('/files/PDF/Music/February//0202.kon.meeting.obikhod.pdf') == (
+        'https://www.oca.org/files/PDF/Music/February/0202.kon.meeting.obikhod.pdf'
+    )
+    # 2. Glued href normalization (primary clean .pdf + expanded second .pdf)
+    glued_href = '/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf09-03-StTheoctistus-LIC-doxastichon-CC-tt'
+    assert _canonical_pdf_url(glued_href) == (
+        'https://www.oca.org/files/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf'
+    )
+    assert _expand_pdf_href(glued_href) == [
+        'https://www.oca.org/files/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf',
+        'https://www.oca.org/files/PDF/Music/September/09-03-StTheoctistus-LIC-doxastichon-CC-tt.pdf',
+    ]
+    # 3. HTML parsing with deduplication, .pdff fix, glued split, external domain & robots.txt rejection
+    sample_html = '''
+    <div id="main-col-contents">
+      <a href="/PDF/Music/July/07.12 IconThreeHands.kont.serb.yy.pdff">Kontakion</a>
+      <a href="/files/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf09-03-StTheoctistus-LIC-doxastichon-CC-tt">LIC</a>
+      <a href="https://www.oca.org/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf">Dup</a>
+      <a href="/files/PDF/sexual-misconduct/policy.pdf">Disallowed</a>
+      <a href="https://example.org/other.pdf">External</a>
+    </div>
+    </div><div id="sidebar"></div>
+    '''
+    parsed = parse_pdfs_from_html(sample_html)
+    assert parsed == [
+        'https://www.oca.org/files/PDF/Music/July/07.12%20IconThreeHands.kont.serb.yy.pdf',
+        'https://www.oca.org/files/PDF/Music/September/09.25-StSergius-LIC-HavingPlaced.pdf',
+        'https://www.oca.org/files/PDF/Music/September/09-03-StTheoctistus-LIC-doxastichon-CC-tt.pdf',
+    ], f'Unexpected parsed URLs: {parsed}'
+    assert _rel_path_from_url(parsed[0]) == 'July/07.12 IconThreeHands.kont.serb.yy.pdf'
+    assert _rel_path_from_url(parsed[2]) == 'September/09-03-StTheoctistus-LIC-doxastichon-CC-tt.pdf'
+    assert normalize_pdf_hrefs(glued_href) == _expand_pdf_href(glued_href)
+    # 4. Deterministic 404 typo-repair fallback candidates
+    assert _fallback_404_urls('https://www.oca.org/files/PDF/Music/Tone5/GNE.T4.serb.pdf')[0] == (
+        'https://www.oca.org/files/PDF/Music/Tone4/GNE.T4.serb.pdf'
+    )
+    assert 'https://www.oca.org/files/PDF/Music/Tone3/God.is.the.Lord.T3.serb.pdf' in _fallback_404_urls(
+        'https://www.oca.org/files/PDF/Music/Supplemental/God.is.the.Lord.T3.serb.pdf',
+    )
+    assert 'https://www.oca.org/files/PDF/Music/July/07.31%20PreProcCross.kont.serb.tt.pdf' in _fallback_404_urls(
+        'https://www.oca.org/files/PDF/Music/August/07.31%20PreProcCross.kont.serb.tt.pdf',
+    )
+    assert 'https://www.oca.org/files/PDF/Music/Lent/04%20Sun.prelent.kont.serb.yy.pdf' in _fallback_404_urls(
+        'https://www.oca.org/files/PDF/Music/Lent/004%20Sun.prelent.kont.serb.yy.pdf',
+    )
+    assert 'https://www.oca.org/files/PDF/Music/December/12.18-24%20Ancestors.Kont.serb.tt.pdf' in _fallback_404_urls(
+        'https://www.oca.org/files/PDF/Music/December/12.18-24%20Ancestors.Kont.serb.pdf',
+    )
 
 
 def main() -> None:
@@ -236,16 +442,26 @@ def main() -> None:
     ap.add_argument('--delay', type=float, default=1.0, help='Seconds between HTTP requests (default 1.0; use 10.0 for strict robots.txt Crawl-delay)')
     ap.add_argument('--catalog-only', action='store_true')
     ap.add_argument('--download-only', action='store_true')
+    ap.add_argument('--repair-catalog', action='store_true', help='Normalize cached catalog.json URLs offline without crawling index pages')
+    ap.add_argument('--self-test', action='store_true', help='Run offline URL-normalization unit tests and exit')
     ap.add_argument('--categories', nargs='*', default=None)
     ap.add_argument('--max-categories', type=int, default=None)
     ap.add_argument('--limit', type=int, default=None)
     ap.add_argument('--stratified', action='store_true')
     args = ap.parse_args()
 
+    if args.self_test:
+        run_self_tests()
+        print('download_oca_music self-tests: PASS')
+        return
+
     out_dir = Path(args.out)
     cat_path = out_dir / 'catalog.json'
-    if args.download_only and cat_path.is_file():
-        catalog = json.loads(cat_path.read_text())
+    if args.repair_catalog and cat_path.is_file():
+        existing = json.loads(cat_path.read_text(encoding='utf-8'))
+        catalog = _save_catalog(cat_path, existing.get('categories', {}))
+    elif args.download_only and cat_path.is_file():
+        catalog = json.loads(cat_path.read_text(encoding='utf-8'))
     else:
         catalog = build_catalog(out_dir, delay=args.delay, max_categories=args.max_categories,
                                 only_categories=args.categories)

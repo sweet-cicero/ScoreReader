@@ -155,14 +155,17 @@ def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
     ref_clefs: list[str | None] = [votes.most_common(1)[0][0] if votes else None for votes in clef_votes]
 
     parts: list[list[dict]] = [[] for _ in range(width)]
-    names: dict[int, str] = {}
+    slot_named_counts: list[Counter] = [Counter() for _ in range(width)]
+    slot_unnamed_pages: list[int] = [0] * width
     for page in pages:
         page_parts = page.get('parts') or []
         page_names = page.get('names') or {}
         src_to_dst = _align_page_parts(page_parts, page_names, width, ref_clefs, ref_names)
         for src_idx, dst_slot in src_to_dst.items():
             if src_idx in page_names:
-                names[dst_slot] = page_names[src_idx]
+                slot_named_counts[dst_slot][page_names[src_idx]] += 1
+            else:
+                slot_unnamed_pages[dst_slot] += 1
         mapping = {dst_slot: page_parts[src_idx] for src_idx, dst_slot in src_to_dst.items()}
         bars = max((len(part) for part in page_parts), default=0)
         fallback_key = page.get('key')
@@ -175,32 +178,72 @@ def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
             own = mapping.get(number, [])
             _page_ties(part, own)
             part.extend(own)
+            if own and len(own) < bars:
+                _page_ties(part, [])
             last = part[-1] if part else {'clef': ref_clefs[number] or 'G', 'key': fallback_key}
             for bar_idx in range(len(own), bars):
                 part.append(_pad_bar_meta(page_parts, bar_idx, last['clef'], last['key'], include_dur=(len(own) == 0)))
     for part in parts:
         _page_ties(part, [])
+    names: dict[int, str] = {}
+    for dst_slot in range(width):
+        if slot_named_counts[dst_slot]:
+            top_name, _ = slot_named_counts[dst_slot].most_common(1)[0]
+            if top_name == 'Ison' and slot_unnamed_pages[dst_slot] > 0:
+                continue
+            names[dst_slot] = top_name
     return parts, names
+
+
+def _bar_has_pitched(bar: dict) -> bool:
+    return any(not x.get('rest') for x in (bar.get('notes') or ()))
 
 
 def _page_ties(before: list[dict], after: list[dict]) -> None:
     """Keeps cross-page ties that both pages mark on the same pitch and clears unmatched halves."""
-    last = [n for n in next((bar['notes'] for bar in reversed(before) if any(not x.get('rest') for x in bar['notes'])), [])
-            if not n.get('rest')]
-    first = [n for n in next((bar['notes'] for bar in after if any(not x.get('rest') for x in bar['notes'])), [])
-             if not n.get('rest')]
+    last_bar = next((bar for bar in reversed(before) if _bar_has_pitched(bar)), None)
+    first_bar = next((bar for bar in after if _bar_has_pitched(bar)), None)
+    last = [n for n in (last_bar['notes'] if last_bar else ()) if not n.get('rest')]
+    first = [n for n in (first_bar['notes'] if first_bar else ()) if not n.get('rest')]
+    last_rests = (last_bar.get('rests') or ()) if last_bar else ()
+    first_rests = (first_bar.get('rests') or ()) if first_bar else ()
     going = [note for note in last if note.get('tie_start')
              and not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1)
-                         and other['onset'] > note['onset'] for other in last)]
+                         and other['onset'] > note['onset'] for other in last)
+             and not any(other['midi'] == note['midi'] and other['onset'] > note['onset']
+                         and other.get('tie_stop') for other in last)]
     coming = [note for note in first if note.get('tie_stop')
               and not any(other['midi'] == note['midi'] and other.get('voice', 1) == note.get('voice', 1)
-                          and other['onset'] < note['onset'] for other in first)]
+                          and other['onset'] < note['onset'] for other in first)
+              and not any(other['midi'] == note['midi'] and other['onset'] < note['onset']
+                          and other.get('tie_start') for other in first)]
     if not before:
+        for note in coming:
+            note['tie_stop'] = False
         return
+    # A cross-page tie can only bridge immediately adjacent sounded boundary bars;
+    # any intervening all-rest or empty padding bar breaks the tie.
+    adjacent_sounded = bool(after) and (last_bar is before[-1]) and (first_bar is after[0])
+    if not adjacent_sounded:
+        for note in going:
+            note['tie_start'] = False
+        for note in coming:
+            note['tie_stop'] = False
+        return
+    blocked_going = {
+        id(note) for note in going
+        if any(r.get('voice', 1) == note.get('voice', 1) and r['onset'] >= note['onset'] + note['length'] for r in last_rests)
+    }
+    blocked_coming = {
+        id(note) for note in coming
+        if any(r.get('voice', 1) == note.get('voice', 1) and r['onset'] < note['onset'] for r in first_rests)
+    }
+    active_going = [note for note in going if id(note) not in blocked_going]
+    active_coming = [note for note in coming if id(note) not in blocked_coming]
     last_voices = {n.get('voice', 1) for n in last}
     first_voices = {n.get('voice', 1) for n in first}
-    shared_to_split = (len(last_voices) == 1 and len(going) >= 2 and len(first_voices) == 2)
-    split_to_shared = (len(first_voices) == 1 and len(coming) >= 2 and len(last_voices) == 2)
+    shared_to_split = (len(last_voices) == 1 and len(active_going) >= 2 and len(first_voices) == 2)
+    split_to_shared = (len(first_voices) == 1 and len(active_coming) >= 2 and len(last_voices) == 2)
 
     def _matches(a: dict, pool: list[dict], allow_shared_voice: bool) -> bool:
         if any(other['midi'] == a['midi'] and other.get('voice', 1) == a.get('voice', 1) for other in pool):
@@ -210,8 +253,8 @@ def _page_ties(before: list[dict], after: list[dict]) -> None:
         return False
 
     for note in going:
-        if not _matches(note, coming, shared_to_split or split_to_shared):
+        if id(note) in blocked_going or not _matches(note, active_coming, shared_to_split or split_to_shared):
             note['tie_start'] = False
     for note in coming:
-        if not _matches(note, going, shared_to_split or split_to_shared):
+        if id(note) in blocked_coming or not _matches(note, active_going, shared_to_split or split_to_shared):
             note['tie_stop'] = False

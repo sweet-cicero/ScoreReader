@@ -101,6 +101,47 @@ def load(path: Path, page: int) -> tuple:
     return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE), path.stem
 
 
+def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list[dict]) -> bool:
+    """Rejects false-positive 1-to-2-staff OMR hits inside small cover icons or decorative title-page banners."""
+    if source.suffix.lower() != '.pdf' or not source.is_file() or grey is None or not staves or len(staves) > 2:
+        return False
+    gw, gh = float(grey.shape[1]), float(grey.shape[0])
+    if gw <= 0 or gh <= 0:
+        return False
+    max_span = max(float(st['right'] - st['left']) for st in staves) / gw
+    narrow_only = max_span < 0.35
+    if not narrow_only and not (page == 1 and len(staves) == 1):
+        return False
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+        from .staves import line_y  # noqa: PLC0415
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        with pdfplumber.open(str(source)) as pdf:
+            if not (1 <= page <= len(pdf.pages)):
+                return False
+            pg = pdf.pages[page - 1]
+            if not pg.images:
+                return False
+            pg_area = max(1.0, float(pg.width) * float(pg.height))
+            img_area = sum(max(0.0, float(im.get('width', 0.0))) * max(0.0, float(im.get('height', 0.0))) for im in pg.images)
+            n_strokes = len(pg.lines) + len(pg.rects) + len(pg.curves)
+            if narrow_only and img_area < 0.45 * pg_area and n_strokes < 20:
+                return True
+            if page == 1 and len(pdf.pages) >= 4 and len(staves) == 1 and img_area < 0.40 * pg_area and len(pg.rects) >= 100:
+                sy = gh / max(1.0, float(pg.height))
+                st0 = staves[0]
+                mid_x = 0.5 * (float(st0['left']) + float(st0['right']))
+                st_mid_y = 0.5 * (line_y(st0['lines'][0], mid_x) + line_y(st0['lines'][4], mid_x))
+                pad = float(st0.get('space', 16.0))
+                if any((float(im['top']) * sy - pad) <= st_mid_y <= (float(im['bottom']) * sy + pad) for im in pg.images):
+                    return True
+    except Exception:
+        return False
+    return False
+
+
 def prepare(source: Path, page: int) -> dict | None:
     """The first steps on the image of a page: {'grey', 'stem' (a name for its files), 'staves', 'systems', 'clean',
     'places'}; None when the file cannot be opened. A page with no staff has no 'clean'."""
@@ -109,12 +150,58 @@ def prepare(source: Path, page: int) -> dict | None:
         return None
     grey = flat_paper(grey)
     staves = find_staves(grey)
+    if staves and _is_pdf_cover_illustration_noise(source, page, grey, staves):
+        staves = []
     ready = {'grey': grey, 'stem': stem, 'staves': staves}
     if staves:
         systems = find_systems(grey, staves)
         ready['staves'], ready['systems'] = lost_staves(grey, staves, systems)
         ready['clean'], ready['places'] = clean_page(grey, ready['staves'], ready['systems'])
     return ready
+
+
+def _is_digital_prose_page(source: Path, page: int) -> bool:
+    """Returns True only when a PDF page is provably pure digital prose (zero raster images, <5 vector strokes,
+    and zero music/Byzantine/TTE/CID/PUA glyphs), so `read_hymn` can skip 300-DPI `pdftoppm` rendering on it."""
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        return False
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+        from .vector import (  # noqa: PLC0415
+            _is_aloisen, _is_nwc, _is_smufl, _is_sonata, _is_special_music,
+        )
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
+                    'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
+                    'EZOxeia', 'EZ-Oxeia', 'Neanes', 'Psaltica', 'Byzant')
+        with pdfplumber.open(str(source)) as pdf:
+            if not (1 <= page <= len(pdf.pages)):
+                return False
+            pg = pdf.pages[page - 1]
+            if pg.images or (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 5:
+                return False
+            chars = pg.chars
+            if len(chars) < 20:
+                return False
+            rule_chars = 0
+            for c in chars:
+                fn = c.get('fontname') or ''
+                fn_low = fn.lower()
+                if ('tte' in fn_low or _is_sonata(fn) or _is_smufl(fn) or _is_aloisen(fn)
+                        or _is_nwc(fn) or _is_special_music(fn) or any(bf.lower() in fn_low for bf in byz_skip)):
+                    return False
+                txt = c.get('text') or ''
+                if '(cid:' in txt or any('\ue000' <= ch <= '\uf8ff' for ch in txt):
+                    return False
+                if txt in ('_', '-', '=', '\u2013', '\u2014', '\u2015', '\u2500'):
+                    rule_chars += 1
+                    if rule_chars >= 20:
+                        return False
+            return True
+    except Exception:
+        return False
 
 
 def drawn(source: Path, page: int, name: str | None) -> dict | None:
@@ -476,7 +563,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
              looked: tuple | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
              ties_before: list | None = None, meter_before: tuple | None = None,
              write_abc: bool = False, notation: str = 'auto',
-             byzantine_state: dict | None = None) -> tuple[int, dict, dict | None]:
+             byzantine_state: dict | None = None, page_idx: int = 0) -> tuple[int, dict, dict | None]:
     """Does `command` ('read', 'layers' or 'layout') on one page and writes its files to `out`. Returns the exit
     code, the summary that the command prints, and what the reader gave (None when nothing was read). `looked` is
     what a first look at the page gave already: (the drawing's result or None, what prepare() gave or None). With
@@ -517,7 +604,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                          'key': result['key'], 'clefs': result['clefs'], 'drawing': is_vec}
         summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
                    'symbols': 'byzantine' if result.get('byzantine') else 'drawing',
-                   'notes': len(result['notes']), 'syllables': sum(1 for note in result['notes'] if note.get('lyric')),
+                   'notes': len(result['notes']),
+                   'syllables': sum(1 for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
                    'key': result['key'], 'clefs': result['clefs'], 'seconds': round(time.time() - start, 1)}
         if result.get('byzantine'):
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
@@ -556,13 +644,14 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             result = read_page(clean, places, title=name, key_before=key_before, clefs_before=clefs_before, key_hymn=key_hymn,
                                ties_before=ties_before, layers=ready.get('layers'), meter_before=meter_before)
             cv2.imwrite(str(out / f'{name}.layers.png'), picture(result['layers']))
-            pdf_syls = attach_pdf_lyrics(source, page, ready, result) if drawing == 'auto' else 0
+            pdf_syls = attach_pdf_lyrics(source, page, ready, result, page_idx=page_idx) if drawing == 'auto' else 0
             if pdf_syls:
                 summary['syllables'] = pdf_syls
             elif lex or ocr:
                 summary['syllables'] = set_words([result], lex, shapes, name, ocr)
             write_page(out, name, result, write_abc=write_abc)
-            summary.update(symbols='own', notes=len(result['notes']), key=result['key'], clefs=result['clefs'])
+            summary.update(systems=result['systems'], symbols='own', notes=len(result['notes']),
+                           key=result['key'], clefs=result['clefs'])
     summary['seconds'] = round(time.time() - start, 1)
     return 0, summary, result
 
@@ -672,7 +761,14 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 if byz_res is not None:
                     has_byzantine = True
                     byz_state = byz_res.get('byzantine_state') or byz_state
-            ready = prepare(source, page) if (result is None and byz_res is None) else None
+            is_prose = (
+                result is None and byz_res is None and drawing == 'auto'
+                and _is_digital_prose_page(source, page)
+            )
+            if is_prose:
+                ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
+            else:
+                ready = prepare(source, page) if (result is None and byz_res is None) else None
             if result is None and byz_res is None and ready is None:
                 print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
                 return 2, {}
@@ -682,7 +778,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 layers['words'] = word_bands(layers)
                 ready['layers'] = layers
                 shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
-            elif ready is not None and not ready['staves'] and notation == 'auto':
+            elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
                 byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state, ocr=ocr)
                 if byz_res is not None:
                     has_byzantine = True
@@ -697,12 +793,12 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
                 continue
             _, summary, result = read_one('read', source, page, out, stem, drawing, looked=(byz_res, None),
-                                          notation='byzantine')
+                                          write_abc=write_abc, notation='byzantine')
             told.append(dict(summary, source=str(source), page=page, read=True))
             read.append(result)
         parts, names = join_pages(read)
         out.mkdir(parents=True, exist_ok=True)
-        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names))
+        (out / f'{name}.musicxml').write_text(musicxml(parts, name, names), encoding='utf-8')
         if write_abc:
             from .abc_export import to_abc  # noqa: PLC0415
             (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
@@ -710,9 +806,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'mode': read[0].get('mode'), 'pages': told, 'parts': len(parts),
                    'bars': max(len(part) for part in parts),
                    'notes': sum(len(result['notes']) for result in read),
-                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
+                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
                    'seconds': round(time.time() - start, 1)}
-        (out / f'{name}.hymn.json').write_text(json.dumps(summary))
+        (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         return 0, summary
 
     whole = hymn_key(shown)
@@ -727,11 +823,19 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             told.append({'name': stem, 'source': str(source), 'page': page, 'read': False,
                          'staves': 0, 'skipped': 'byzantine'})
             continue
+        if result is None and ready is not None and ready.get('digital_prose'):
+            out.mkdir(parents=True, exist_ok=True)
+            print(f'ScoreReader: no staff found on {source}, page {page}. Check that the page is upright and holds music.',
+                  file=sys.stderr)
+            ties_before = None
+            told.append({'name': stem, 'staves': 0, 'source': str(source), 'page': page, 'read': False})
+            continue
         first = (result, ready)
         page_width = max((len(s) for s in ready['systems']), default=0) if ready and ready.get('systems') else None
         page_clefs_before = clefs_by_width.get(page_width, clefs_before) if page_width else clefs_before
         code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, whole, first,
-                                         ties_before=ties_before, meter_before=meter_before, notation='western')
+                                         ties_before=ties_before, meter_before=meter_before, write_abc=write_abc,
+                                         notation='western', page_idx=len(read))
         ties_before = result.get('ties_out') if result is not None else None
         told.append(dict(summary, source=str(source), page=page, read=result is not None))
         if result is not None:
@@ -739,10 +843,28 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             stems.append(stem)
             key_before = result['key']
             sc = result.get('system_clefs')
+            if not sc and result.get('parts'):
+                p_names = result.get('names') or {}
+                cand_clefs = [
+                    next((b['clef'] for b in pt if b.get('clef')), None)
+                    for idx, pt in enumerate(result['parts'])
+                    if p_names.get(idx) != 'Ison'
+                ]
+                if cand_clefs and all(c is not None for c in cand_clefs):
+                    sc = cand_clefs
             if sc:
                 clefs_by_width[len(sc)] = sc
                 clefs_before = sc
-            meter_before = result.get('meter') or meter_before
+            page_meter = result.get('meter')
+            if page_meter is None and result.get('parts'):
+                for pt in result['parts']:
+                    for b in reversed(pt):
+                        if b.get('time') is not None:
+                            page_meter = b['time']
+                            break
+                    if page_meter is not None:
+                        break
+            meter_before = page_meter or meter_before
     if not read:
         return 1, {'name': name, 'pages': told}
     if (lex or ocr) and set_words(read, lex, shapes, name, ocr):
@@ -756,7 +878,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
     summary = {'name': name, 'pages': told, 'parts': len(parts), 'bars': max(len(part) for part in parts),
                'notes': sum(len(result['notes']) for result in read),
-               'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
+               'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
                'seconds': round(time.time() - start, 1)}
     if byzantine_skipped:
         summary['byzantine_pages'] = byzantine_skipped
