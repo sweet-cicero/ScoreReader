@@ -3606,6 +3606,34 @@ def test_oca_nwc2_tte_glyf_hash_and_clipped_staves() -> None:
     b_t3, s_t3 = cli.map_pdf_words_to_clean(raw_t3, (612.0, 792.0), ready, page_idx=0)
     assert not b_t3 and not s_t3, f'Type3/CID garbage leaked into digital lyrics: {b_t3} {s_t3}'
 
+    # 6. Type0 stripped-ToUnicode Identity-H _ttf_glyf_map (GID == CID fallback, e.g. 0809-stherman-moleben p9).
+    import hashlib
+    import struct
+    g1, g2 = b'GLYPH_HEAD_BLACK', b'GLYPH_CLEF_G____'
+    h1, h2 = hashlib.sha1(g1).hexdigest()[:12], hashlib.sha1(g2).hexdigest()[:12]
+    head_tb = b'\x00' * 50 + struct.pack('>H', 1) + b'\x00' * 2          # idx_fmt = 1 (long 4-byte loca)
+    maxp_tb = b'\x00\x01\x00\x00' + struct.pack('>H', 3)                 # nglyphs = 3 (GID 0 empty, GID 1, GID 2)
+    glyf_tb = g1 + g2
+    loca_tb = struct.pack('>4I', 0, 0, len(g1), len(g1) + len(g2))
+    t_list = [(b'head', head_tb), (b'maxp', maxp_tb), (b'loca', loca_tb), (b'glyf', glyf_tb)]
+    pos = 12 + 16 * len(t_list)
+    dir_bytes, body_bytes = b'', b''
+    for tag, tb in t_list:
+        dir_bytes += tag + struct.pack('>III', 0, pos, len(tb))
+        body_bytes += tb
+        pos += len(tb)
+    raw_ttf = struct.pack('>IH', 0x00010000, len(t_list)) + b'\x00' * 6 + dir_bytes + body_bytes
+    fake_ff2 = SimpleNamespace(get_data=lambda: raw_ttf)
+    fake_type0 = {'DescendantFonts': [{'FontDescriptor': {'FontFile2': fake_ff2}}]}
+    vector.GLYF_HASH_MAP[h1] = 'head black'
+    vector.GLYF_HASH_MAP[h2] = 'clef G'
+    try:
+        gmap_t0 = vector._ttf_glyf_map(fake_type0, is_type0=True)
+        assert gmap_t0 == {1: 'head black', 2: 'clef G'}, f'unexpected Type0 GID map: {gmap_t0}'
+    finally:
+        vector.GLYF_HASH_MAP.pop(h1, None)
+        vector.GLYF_HASH_MAP.pop(h2, None)
+
 
 TESTS = [
     test_tied_accidental_across_barline,

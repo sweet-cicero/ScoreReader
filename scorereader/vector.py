@@ -101,7 +101,7 @@ GLYF_HASH_MAP = {
     '14dac91b65c5': 'flag down 1', 'd48ade35505e': 'flag down 1',
     '5c92bb64f1cc': 'flag up 1', '8793fd7b5f57': 'flag up 1', 'a997e5079e0a': 'flag up 1',
     '5944128d2263': 'flat', 'a59dac6eb1fa': 'flat',
-    '063af8e79186': 'head black', '7daf401a511f': 'head black', 'b723eac868ef': 'head black',
+    '063af8e79186': 'head black', '7daf401a511f': 'head black', 'b723eac868ef': 'head black', 'f2fabd965551': 'head black',
     '29b97d1eace6': 'head half', '3f7809de2481': 'head half', '93dc9812b146': 'head half',
     '0fd6403c4e47': 'head whole', '78e23bb8a286': 'head whole', 'f67fe921716c': 'head whole', 'f8db3da49f80': 'head whole',
     '59ac912d9fe1': 'natural', '69949e927666': 'natural', 'acbb574fe671': 'natural',
@@ -264,16 +264,20 @@ def _ttf_glyf_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
         tu = fobj.get('ToUnicode')
         if hasattr(tu, 'resolve'):
             tu = tu.resolve()
-        if tu is None or not hasattr(tu, 'get_data'):
+        if tu is None:
+            # Identity-H Type0 with stripped /ToUnicode: (cid:N) maps directly to GID N in DescendantFonts[0].
+            c2g = {gid: gid for gid in range(1, nglyphs)}
+        elif hasattr(tu, 'get_data'):
+            try:
+                tu_txt = tu.get_data().decode('latin1', errors='ignore')
+            except Exception:
+                return {}
+            for m in re.finditer(r'<([0-9A-Fa-f]{2,4})>\s*<([0-9A-Fa-f]{4})>', tu_txt):
+                gid, uni = int(m.group(1), 16), int(m.group(2), 16)
+                if 0xF001 <= uni <= 0xF04F and 0 < gid < nglyphs:
+                    c2g[uni] = gid
+        else:
             return {}
-        try:
-            tu_txt = tu.get_data().decode('latin1', errors='ignore')
-        except Exception:
-            return {}
-        for m in re.finditer(r'<([0-9A-Fa-f]{2,4})>\s*<([0-9A-Fa-f]{4})>', tu_txt):
-            gid, uni = int(m.group(1), 16), int(m.group(2), 16)
-            if 0xF001 <= uni <= 0xF04F and 0 < gid < nglyphs:
-                c2g[uni] = gid
     else:
         if 'cmap' not in tabs:
             return {}
@@ -398,6 +402,10 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
                     continue
                 if 'Anastasia' in base and loca_len == 864:
                     out[fname] = (dict(ANASTASIA_GID), None)
+                    continue
+                gmap = _ttf_glyf_map(fobj, is_type0=True)
+                if gmap:
+                    out[fname] = (gmap, None)
                     continue
         enc = fobj.get('Encoding')
         if hasattr(enc, 'resolve'):
