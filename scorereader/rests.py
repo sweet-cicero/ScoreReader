@@ -535,6 +535,89 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
             if measure:
                 found.update(fill=fill, square=square, wide=bwide / space, high=high / space, rest=rest)
             out.append(found)
+    # Heavy-photocopy thick-line recovery: when staff lines are >= 0.18*sp thick, layers.staff_lines()
+    # strips thick/2 + 2 px around each line, shaving or swallowing hanging/sitting block rests.
+    # Scan a locally line-core-peeled mask (stripping only round(row +/- thick/2)) and require high SymNet block probability.
+    if not measure and layers.get('_early_photocopy', False) and any(float(st['thick']) >= 0.18 * space for st in layers['staves']):
+        sym_w_p = _symnet_weights(weights)
+        if sym_w_p is not None:
+            from . import classify
+            ink_u8 = ink.astype(np.uint8)
+            peeled = ink_u8.copy()
+            for st in layers['staves']:
+                if float(st['thick']) < 0.18 * space:
+                    continue
+                ht = int(np.floor(float(st['thick']) / 2.0 + 0.5))
+                px0 = max(0, int(st['x0'] - space))
+                px1 = min(ink_u8.shape[1], int(st['x1'] + space))
+                for r_y in st['rows']:
+                    ry = int(round(r_y))
+                    peeled[max(0, ry - ht):min(ink_u8.shape[0], ry + ht + 1), px0:px1] = 0
+            p_cnt, _, p_stats, _ = cv2.connectedComponentsWithStats(peeled, connectivity=8)
+            peel_cands: list[dict] = []
+            pad_c = max(2, int(round(0.20 * space)))
+            for k in range(1, p_cnt):
+                x, y, wide, high, _ = (int(v) for v in p_stats[k])
+                if not (0.85 * space <= wide <= 2.30 * space and 0.22 * space <= high <= 0.85 * space):
+                    continue
+                at = y + high / 2.0
+                index = next((i for i, st in enumerate(layers['staves'])
+                              if float(st['thick']) >= 0.18 * space
+                              and st['rows'][0] - 1.5 * space <= at <= st['rows'][4] + 1.5 * space
+                              and st['x0'] <= x and x + wide <= st['x1']), None)
+                if index is None or x <= ends[index] + 0.3 * space:
+                    continue
+                if any(b['staff'] == index and abs(float(b['x']) - (x + wide / 2.0)) <= 0.8 * space
+                       and abs(0.5 * (float(b['top']) + float(b['bottom'])) - at) <= 0.8 * space for b in out):
+                    continue
+                st = layers['staves'][index]
+                ht = int(np.floor(float(st['thick']) / 2.0 + 0.5))
+                box = ink[y:y + high, x:x + wide]
+                if wide > BLOCK[1] * space:
+                    cx0, cx1, fill, square = _block_core(box, space)
+                else:
+                    cx0, cx1 = 0, wide
+                    fill = float(box.mean())
+                    square = float((box.sum(axis=0) >= 0.75 * high).mean())
+                bwide = cx1 - cx0
+                bx0, bx1 = x + cx0, x + cx1
+                if not (0.88 * space <= bwide <= 2.20 * space and fill >= 0.80 and square >= 0.75):
+                    continue
+                hangs = sits = False
+                for r_y in st['rows']:
+                    ry = int(round(r_y))
+                    r0, r1 = max(0, ry - ht), min(ink_u8.shape[0], ry + ht + 1)
+                    if abs(y - r1) <= 1:
+                        if (float(ink_u8[r0:r1, bx0:bx1].mean()) >= 0.75
+                                and float(ink_u8[max(0, r0 - pad_c):r0, bx0:bx1].mean()) <= 0.12
+                                and float(ink_u8[min(ink_u8.shape[0], y + high + 1):min(ink_u8.shape[0], y + high + 1 + pad_c), bx0:bx1].mean()) <= 0.12):
+                            hangs = True
+                            break
+                    if abs((y + high) - r0) <= 1:
+                        if (float(ink_u8[r0:r1, bx0:bx1].mean()) >= 0.75
+                                and float(ink_u8[r1:min(ink_u8.shape[0], r1 + pad_c), bx0:bx1].mean()) <= 0.12
+                                and float(ink_u8[max(0, y - pad_c):y, bx0:bx1].mean()) <= 0.12):
+                            sits = True
+                            break
+                if not (hangs or sits) or _is_tie_arc_belly(box, cx0, cx1, space):
+                    continue
+                middle = (at - st['rows'][2]) / space
+                peel_cands.append({
+                    'staff': index, 'x': (bx0 + bx1) / 2.0, 'x0': bx0, 'x1': bx1,
+                    'top': y, 'bottom': y + high, 'middle': middle, 'kind': 'block',
+                    'length': Fraction(4) if hangs else Fraction(2),
+                    'hangs': hangs, 'sits': sits, 'slim': False,
+                })
+            if peel_cands:
+                p_pts = [(c['staff'], float(c['x']), 0.5 * (float(c['top']) + float(c['bottom']))) for c in peel_cands]
+                p_prs = classify.classify_points(layers, p_pts, sym_w_p)
+                noise_idx = classify.CLASSES.index('noise')
+                for cand, pr in zip(peel_cands, p_prs):
+                    p_blk = float(pr[4] + pr[5])
+                    p_hd = float(pr[0] + pr[1] + pr[2] + pr[3])
+                    p_ns = float(pr[noise_idx])
+                    if p_blk >= 0.75 and p_hd <= 0.10 and p_ns <= 0.15:
+                        out.append(cand)
     if not measure and out:
         sym_w = _symnet_weights(weights)
         if sym_w is not None:

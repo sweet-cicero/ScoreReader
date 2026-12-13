@@ -446,8 +446,13 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
     count, labels, stats, _ = cv2.connectedComponentsWithStats(region, connectivity=8)
     tall = max(high, COMMON_CUT[0]) if COMMON_CUT else high
     tall_scan = max(tall, 5.8) if COMMON_CUT else high
-    pieces = sorted((int(x), int(y), int(bw), int(bh), label) for label, (x, y, bw, bh, _) in enumerate(stats) if label
-                    and low * space <= bh <= tall_scan * space and abs(y0 + y + bh / 2 - rows[2]) <= off * space)
+    _ep_bc = bool(layers.get('_early_photocopy', True))
+    pieces = sorted(
+        (int(x), int(y), int(bw), int(bh), label)
+        for label, (x, y, bw, bh, _) in enumerate(stats)
+        if label and low * space <= bh <= tall_scan * space
+        and abs(y0 + y + bh / 2 - rows[2]) <= (0.28 if (_ep_bc and COMMON_CUT and bh >= 2.6 * space) else off) * space
+    )
     found, used = [], set()
     for index, (x, y, bw, bh, label) in enumerate(pieces):
         if index in used:
@@ -502,12 +507,18 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
         arms = [float(np.nonzero(rows_.any(axis=0))[0].max() + 1) / box.shape[1] if rows_.any() else 0.0
                 for rows_ in (box[:arm_band], box[-arm_band:])]
         if oversized:
-            if bottom - top > high * space and (not cut or (right - left) < 2.20 * space):
-                continue
-            if not cut and (right - left) > 2.40 * space:
-                continue
-            arm_ok = min(arms) >= 0.65
-            waist_ok = waist <= -0.22
+            if not _ep_bc or right - left > wide * space:
+                if bottom - top > high * space and (not cut or (right - left) < 2.20 * space):
+                    continue
+                if not cut and (right - left) > 2.40 * space:
+                    continue
+                arm_ok = min(arms) >= 0.65
+                waist_ok = waist <= -0.22
+            else:
+                if not cut or bottom - top > 4.30 * space or (right - left) < 1.18 * space:
+                    continue
+                arm_ok = min(arms) >= 0.48 and max(arms) >= 0.80
+                waist_ok = waist <= -0.15
         elif cut:
             arm_ok = min(arms) >= 0.48 and max(arms) >= 0.80
             waist_ok = waist <= -0.15 and (right - left) >= 1.18 * space
@@ -862,12 +873,15 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                         all_bxs.append(float(bx))
         # Also detect unbroken barline columns that bar_lines() skipped because a mid-score time signature
         # touched or stood tightly against the barline on >=2 staves of the system.
+        _is_ep_m = bool(layers.get('_early_photocopy', False))
         st_bar_cols: list[np.ndarray] = []
         for si in sys_sts:
             st = staves[si]
             r0, r4 = max(0, int(round(st['rows'][0]))), min(h - 1, int(round(st['rows'][4])))
             if r4 > r0 + 6:
                 sub_i = (ink_full[r0:r4 + 1, :] > 0).astype(np.uint8)
+                if _is_ep_m:
+                    sub_i = cv2.morphologyEx(sub_i, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
                 st_bar_cols.append(cv2.dilate(sub_i, np.ones((1, 3), np.uint8)).mean(axis=0))
             else:
                 st_bar_cols.append(np.zeros(w, dtype=np.float32))
@@ -876,15 +890,22 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
             x_end_sys = min(int(staves[si]['x1'] - 2.2 * staves[si]['space']) for si in sys_sts)
             sp_sys = float(np.median([staves[si]['space'] for si in sys_sts]))
             if x_end_sys > x_start_sys + int(2 * sp_sys):
-                hit_xs = np.flatnonzero(st_bar_cols[0][x_start_sys:x_end_sys] >= 0.94) + x_start_sys
                 rad_s = max(3, int(round(0.65 * sp_sys)))
+                if _is_ep_m:
+                    pooled_hits = np.zeros(x_end_sys - x_start_sys, dtype=bool)
+                    for cov in st_bar_cols:
+                        pooled_hits |= (cov[x_start_sys:x_end_sys] >= 0.92)
+                    hit_xs = np.flatnonzero(pooled_hits) + x_start_sys
+                else:
+                    hit_xs = np.flatnonzero(st_bar_cols[0][x_start_sys:x_end_sys] >= 0.94) + x_start_sys
+                _min_ag_m = 0.90 if _is_ep_m else 0.92
                 for hx in hit_xs:
                     fx = float(hx)
                     if any(abs(fx - ex) <= 1.2 * sp_sys for ex in all_bxs):
                         continue
                     n_agree = sum(
                         1 for cov in st_bar_cols
-                        if cov[max(0, int(hx) - rad_s):min(w, int(hx) + rad_s + 1)].max(initial=0.0) >= 0.92
+                        if cov[max(0, int(hx) - rad_s):min(w, int(hx) + rad_s + 1)].max(initial=0.0) >= _min_ag_m
                     )
                     if n_agree >= 2:
                         all_bxs.append(fx)
@@ -895,7 +916,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
             all_bxs.append(start_anchor)
         if not all_bxs:
             continue
-        cands: dict[int, list[tuple[float, float, float, float, tuple[int, int], float]]] = {si: [] for si in sys_sts}
+        cands: dict[int, list[tuple[float, float, float, float, tuple[int, int], float, float | None]]] = {si: [] for si in sys_sts}
         for si in sys_sts:
             st = staves[si]
             sp = float(st['space'])
@@ -1008,29 +1029,243 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                                     best_m = ((num, den), float(cf))
                     min_req = 0.72 if thick > 0.35 else 0.46
                     if best_m is not None and best_m[1] >= min_req and float(gx1 - 1) <= float(st['x1']) - 1.5 * sp:
-                        cands[si].append((float(gx0), float(gx1 - 1), float(gy0), float(gy1 - 1), best_m[0], best_m[1]))
+                        cands[si].append((float(gx0), float(gx1 - 1), float(gy0), float(gy1 - 1),
+                                          best_m[0], best_m[1], None if (is_start_anc or not _is_ep_m) else float(bx)))
                     break
+
+        # On 3+ staff systems (e.g. 4-staff open score with stenciled/typed meters placed immediately before,
+        # straddling, or after a barline across the system), also test tight pre-barline and barline-straddling
+        # digit boxes when >= 2 staves agree on the exact same meter at the same system barline.
+        if layers.get('_early_photocopy', False) and len(sys_sts) >= 3:
+            num_free = _number_ink(layers)
+            for bx in all_bxs:
+                if abs(bx - start_anchor) <= 1e-3:
+                    continue
+                for si in sys_sts:
+                    st = staves[si]
+                    sp = float(st['space'])
+                    if any(c[6] is not None and abs(c[6] - bx) <= 1.2 * sp for c in cands[si]):
+                        continue
+                    top, mid, bot = float(st['rows'][0]), float(st['rows'][2]), float(st['rows'][4])
+                    y0 = max(0, int(top - 0.20 * sp))
+                    y1 = min(h, int(bot + 0.20 * sp) + 1)
+                    r0_s, r4_s = max(0, int(round(top))), min(h - 1, int(round(bot)))
+                    st_bxs_m = [b for b in bars.get(si, ()) if abs(b - bx) <= 2.4 * sp]
+                    bx_seed = min(st_bxs_m, key=lambda b: abs(b - bx)) if st_bxs_m else bx
+                    bx_lo_r, bx_hi_r = max(0, int(round(bx_seed - 0.65 * sp))), min(w, int(round(bx_seed + 0.65 * sp)) + 1)
+                    bx_use = float(bx_seed)
+                    if bx_hi_r > bx_lo_r and r4_s > r0_s + 4:
+                        b_cov = cv2.morphologyEx((ink_full[r0_s:r4_s + 1, bx_lo_r:bx_hi_r] > 0).astype(np.uint8),
+                                                 cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8)).mean(axis=0)
+                        if float(b_cov.max()) >= 0.82:
+                            bx_use = float(bx_lo_r + int(np.argmax(b_cov)))
+                    close_v = np.ones((int(st['thick'] + 5) | 1, 1), np.uint8)
+                    esize = max(3, int(round(0.68 * sp)))
+                    ekern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (esize, esize))
+                    best_box_si = None
+                    for mode_w in ('pre', 'post', 'straddle'):
+                        if mode_w == 'pre':
+                            x_lo = max(int(ends[si]), int(bx_use - 1.75 * sp))
+                            x_hi = min(w, int(bx_use - 0.04 * sp))
+                        elif mode_w == 'post':
+                            x_lo = max(int(ends[si]), int(bx_use + 0.04 * sp))
+                            x_hi = min(w, int(bx_use + 1.85 * sp))
+                        else:
+                            x_lo = max(int(ends[si]), int(bx_use - 1.05 * sp))
+                            x_hi = min(w, int(bx_use + 1.15 * sp))
+                        if x_hi <= x_lo + int(0.45 * sp):
+                            continue
+                        if any(s['x0'] <= x_hi and s['x1'] >= x_lo for s in kept.get(si, ())):
+                            continue
+                        raw_w = _bridge_staff_rows(num_free, ink_full, st, y0, y1, x_lo, x_hi)
+                        # Strip narrow vertical barline runs near bx_use (preserving vertical strokes inside an
+                        # overlapping straddling digit like '4' when digit ink flanks the barline in that half).
+                        bc_rel = int(round(bx_use)) - x_lo
+                        max_bw = max(3, int(round(0.36 * sp)))
+                        rad_b = max(3, int(round(0.38 * sp)))
+                        c_min = max(0, bc_rel - rad_b)
+                        c_max = min(raw_w.shape[1] - 1, bc_rel + rad_b)
+                        if c_min <= c_max:
+                            full_b = cv2.morphologyEx((ink_full[r0_s:r4_s + 1, x_lo + c_min:x_lo + c_max + 1] > 0).astype(np.uint8),
+                                                      cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8)).mean(axis=0)
+                            bar_cols_rel = [c_min + int(k) for k in np.flatnonzero(full_b >= 0.80)]
+                            y_mid_r = int(round(mid)) - y0
+                            flank_l = max(0, c_min - int(round(0.55 * sp)))
+                            flank_r = min(raw_w.shape[1], c_max + 1 + int(round(0.55 * sp)))
+                            up_flank = (mode_w == 'straddle') and (
+                                raw_w[max(0, int(0.35 * sp)):max(1, y_mid_r - int(0.18 * sp)), flank_l:c_min].sum()
+                                + raw_w[max(0, int(0.35 * sp)):max(1, y_mid_r - int(0.18 * sp)), min(raw_w.shape[1], c_max + 1):flank_r].sum()
+                            ) >= int(0.18 * sp * sp)
+                            dn_flank = (mode_w == 'straddle') and (
+                                raw_w[min(raw_w.shape[0] - 1, y_mid_r + int(0.18 * sp)):max(1, raw_w.shape[0] - int(0.35 * sp)), flank_l:c_min].sum()
+                                + raw_w[min(raw_w.shape[0] - 1, y_mid_r + int(0.18 * sp)):max(1, raw_w.shape[0] - int(0.35 * sp)), min(raw_w.shape[1], c_max + 1):flank_r].sum()
+                            ) >= int(0.18 * sp * sp)
+                            for ry in range(raw_w.shape[0]):
+                                gy_r = y0 + ry
+                                if up_flank and (top + 0.25 * sp <= gy_r <= mid - 0.20 * sp):
+                                    continue
+                                if dn_flank and (mid + 0.20 * sp <= gy_r <= bot - 0.25 * sp):
+                                    continue
+                                row_a = raw_w[ry]
+                                for bc_try in bar_cols_rel:
+                                    if not row_a[bc_try]:
+                                        continue
+                                    lx_b = bc_try
+                                    while lx_b > 0 and row_a[lx_b - 1] and (bc_try - lx_b) <= max_bw:
+                                        lx_b -= 1
+                                    rx_b = bc_try
+                                    while rx_b + 1 < raw_w.shape[1] and row_a[rx_b + 1] and (rx_b - lx_b) <= max_bw:
+                                        rx_b += 1
+                                    if rx_b - lx_b + 1 <= max_bw:
+                                        row_a[lx_b:rx_b + 1] = 0
+                        reg = cv2.morphologyEx(raw_w, cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8))
+                        nc, labs, stats, _ = cv2.connectedComponentsWithStats(reg, connectivity=8)
+                        keep = np.zeros_like(reg)
+                        for k in range(1, nc):
+                            lx, ly, lw, lh, area = (int(v) for v in stats[k])
+                            cy0, cy1 = y0 + ly, y0 + ly + lh - 1
+                            if cy1 < top + 0.20 * sp or cy0 > bot - 0.20 * sp or area < 0.08 * sp * sp:
+                                continue
+                            if lw < 0.30 * sp and lh >= 3.2 * sp:
+                                continue
+                            keep[labs == k] = 1
+                        cols = keep.any(axis=0).astype(np.uint8)
+                        k_h = max(1, int(round(0.16 * sp)))
+                        if k_h > 1:
+                            cols = cv2.morphologyEx(cols.reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, k_h), np.uint8)).ravel()
+                        edges = np.flatnonzero(np.diff(np.concatenate(([0], cols.astype(np.int8), [0]))))
+                        if not len(edges):
+                            continue
+                        spans_try: list[tuple[int, int]] = []
+                        if mode_w == 'pre':
+                            a0, b0 = int(edges[-2]), int(edges[-1])
+                            spans_try.append((a0, b0))
+                            if (b0 - a0) > 1.40 * sp:
+                                spans_try.append((max(a0, b0 - int(round(1.12 * sp))), b0))
+                        elif mode_w == 'post':
+                            a0, b0 = int(edges[0]), int(edges[1])
+                            spans_try.append((a0, b0))
+                            if (b0 - a0) > 1.40 * sp:
+                                spans_try.append((a0, min(b0, a0 + int(round(1.12 * sp)))))
+                        else:
+                            bc_rel = int(round(bx_use)) - x_lo
+                            for a0, b0 in zip(edges[::2], edges[1::2]):
+                                if a0 - int(0.35 * sp) <= bc_rel <= b0 + int(0.35 * sp):
+                                    spans_try.append((int(a0), int(b0)))
+                        for a, b in spans_try:
+                            w_px = b - a
+                            gx0, gx1 = x_lo + a, x_lo + b
+                            if not (0.42 * sp <= w_px <= 1.75 * sp):
+                                continue
+                            if mode_w == 'pre' and bx_use - gx1 > 0.75 * sp:
+                                continue
+                            if mode_w == 'post' and gx0 - bx_use > 0.75 * sp:
+                                continue
+                            sub = keep[:, a:b]
+                            ys = np.nonzero(sub.any(axis=1))[0]
+                            if len(ys) < 8:
+                                continue
+                            gy0, gy1 = y0 + int(ys[0]), y0 + int(ys[-1]) + 1
+                            if not (2.40 <= (gy1 - gy0) / sp <= 4.65) or gy0 > top + 0.88 * sp or gy1 < bot - 0.88 * sp:
+                                continue
+                            if cv2.erode(sub.astype(np.uint8), ekern).sum() / (sp * sp) > 0.14:
+                                continue
+                            y_sp = int(round(mid))
+                            if y_sp <= gy0 + 4 or y_sp >= gy1 - 4:
+                                continue
+                            up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
+                            dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
+                            us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
+                            ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
+                            if not us or not ds or us.get('other', 0.0) > 0.18 or ds.get('other', 0.0) > 0.18:
+                                continue
+                            for num, den in VALID_METERS:
+                                ns, ds_ = str(num), str(den)
+                                if ns in us and ds_ in ds and us[ns] >= 0.45 and ds[ds_] >= 0.40:
+                                    cf = 0.5 * (us[ns] + ds[ds_])
+                                    if cf >= 0.60 and (best_box_si is None or cf > best_box_si[5]):
+                                        best_box_si = (float(gx0), float(gx1 - 1), float(gy0), float(gy1 - 1),
+                                                       (num, den), float(cf), float(bx))
+                    if best_box_si is not None:
+                        cands[si].append(best_box_si)
 
         for si in sys_sts:
             sp = float(staves[si]['space'])
             mates = [j for j in sys_sts if j != si]
-            for gx0, gx1, gy0, gy1, m_pair, cf in cands[si]:
-                mx = 0.5 * (gx0 + gx1)
+            for gx0, gx1, gy0, gy1, m_pair, cf, anc_bx in cands[si]:
+                mx = anc_bx if anc_bx is not None else 0.5 * (gx0 + gx1)
                 paired_ok = False
+                exact_mate = False
                 for j in mates:
-                    for mgx0, mgx1, _, _, mm_pair, mcf in cands[j]:
-                        if abs(0.5 * (mgx0 + mgx1) - mx) <= 1.8 * sp:
-                            if (((mm_pair == m_pair) and max(cf, mcf) >= 0.68)
-                                    or ((mm_pair[0] == m_pair[0]) and max(cf, mcf) >= 0.72)
-                                    or ((mm_pair[1] == m_pair[1]) and min(cf, mcf) >= 0.84)):
+                    for mgx0, mgx1, _, _, mm_pair, mcf, manc_bx in cands[j]:
+                        mmx = manc_bx if manc_bx is not None else 0.5 * (mgx0 + mgx1)
+                        if abs(mmx - mx) <= 2.3 * sp:
+                            if mm_pair == m_pair and max(cf, mcf) >= 0.65:
+                                paired_ok = True
+                                exact_mate = True
+                                break
+                            if anc_bx is None and (
+                                ((mm_pair[0] == m_pair[0]) and max(cf, mcf) >= 0.72)
+                                or ((mm_pair[1] == m_pair[1]) and min(cf, mcf) >= 0.84)
+                            ):
                                 paired_ok = True
                                 break
-                    if paired_ok:
+                    if paired_ok and exact_mate:
                         break
                 if paired_ok:
-                    cand = {'x0': gx0, 'x1': gx1, 'y_top': gy0, 'y_bot': gy1, 'oversized': True}
+                    is_tall = (gy1 - gy0) > 4.45 * sp and anc_bx is None
+                    cand = {'x0': gx0, 'x1': gx1, 'y_top': gy0, 'y_bot': gy1,
+                            **({'oversized': True} if is_tall else {'paired_mid': True})}
+                    if anc_bx is not None and exact_mate:
+                        cand['parsed_meter'] = (m_pair[0], m_pair[1], None)
+                        cand['parsed_conf'] = float(cf)
+                        cand['meter_x'] = float(anc_bx + 0.22 * sp)
                     if _apart(cand, kept[si]):
                         kept[si] = sorted(kept[si] + [cand], key=lambda s: s['x0'])
+
+        # On 3+ staff systems, when >= 2 staves confirm an exact paired mid-score meter change at a system
+        # barline, propagate that mid-score time-signature span to any sibling staff in the system whose digits
+        # fused too heavily into the barline/staff lines (suppressing phantom digit noteheads on that staff).
+        if layers.get('_early_photocopy', False) and len(sys_sts) >= 3:
+            for bx in all_bxs:
+                if abs(bx - start_anchor) <= 1e-3:
+                    continue
+                hit_signs: list[tuple[int, dict, float]] = []
+                for si in sys_sts:
+                    sp_i = float(staves[si]['space'])
+                    st_bxs_i = [b for b in bars.get(si, ()) if abs(b - bx) <= 2.4 * sp_i]
+                    bx_i = float(min(st_bxs_i, key=lambda b: abs(b - bx))) if st_bxs_i else float(bx)
+                    for sg in kept.get(si, ()):
+                        if sg.get('paired_mid') and sg.get('parsed_meter') and abs(float(sg.get('meter_x', -1e9)) - (bx + 0.22 * sp_i)) <= 1.5 * sp_i:
+                            hit_signs.append((si, sg, bx_i))
+                            break
+                if len(hit_signs) >= 2 and len({sg['parsed_meter'][:2] for _, sg, _ in hit_signs}) == 1:
+                    dx0_med = float(np.median([float(sg['x0']) - bx_i for _, sg, bx_i in hit_signs]))
+                    dx1_med = float(np.median([float(sg['x1']) - bx_i for _, sg, bx_i in hit_signs]))
+                    pm_val = hit_signs[0][1]['parsed_meter']
+                    pm_cf = max(float(sg.get('parsed_conf', 0.65)) for _, sg, _ in hit_signs)
+                    hit_sis = {si for si, _, _ in hit_signs}
+                    for si_f in sys_sts:
+                        if si_f in hit_sis:
+                            continue
+                        st_f = staves[si_f]
+                        sp_f = float(st_f['space'])
+                        st_bxs_f = [b for b in bars.get(si_f, ()) if abs(b - bx) <= 2.4 * sp_f]
+                        bx_f = float(min(st_bxs_f, key=lambda b: abs(b - bx))) if st_bxs_f else float(bx)
+                        gx0_f = max(float(ends[si_f]), bx_f + dx0_med)
+                        gx1_f = min(float(w - 1), bx_f + dx1_med)
+                        if gx1_f <= gx0_f + 0.35 * sp_f:
+                            continue
+                        cand_f = {
+                            'x0': gx0_f, 'x1': gx1_f,
+                            'y_top': float(st_f['rows'][0]), 'y_bot': float(st_f['rows'][4]),
+                            'paired_mid': True,
+                            'parsed_meter': pm_val,
+                            'parsed_conf': pm_cf,
+                            'meter_x': float(bx + 0.22 * sp_f),
+                        }
+                        if _apart(cand_f, kept[si_f]):
+                            kept[si_f] = sorted(kept[si_f] + [cand_f], key=lambda s: s['x0'])
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -1281,13 +1516,15 @@ def read_meter(layers: dict, staff: dict, sign: dict) -> tuple[tuple[int, int, s
         return (4, 4, 'common'), 0.90
 
     free = _free(layers)
+    if sign.get('parsed_meter') is not None:
+        return sign['parsed_meter'], float(sign.get('parsed_conf', 0.75))
     ink = layers['ink']
     h, w = free.shape
     x0 = max(0, int(sign['x0']) - 1)
     x1 = min(w, int(sign['x1']) + 2)
     top, mid, bot = rows[0], rows[2], rows[4]
     y_mid = int(round(mid))
-    if sign.get('oversized') and 'y_top' in sign and 'y_bot' in sign:
+    if sign.get('oversized', sign.get('paired_mid')) and 'y_top' in sign and 'y_bot' in sign:
         y_top = max(0, int(sign['y_top']) - 2)
         y_bot = min(h, int(sign['y_bot']) + 3)
     else:
@@ -1295,6 +1532,22 @@ def read_meter(layers: dict, staff: dict, sign: dict) -> tuple[tuple[int, int, s
         y_bot = min(h, int(bot + 0.35 * space) + 1)
     if x1 - x0 < 3 or y_mid <= y_top + 2 or y_bot <= y_mid + 2:
         return None, 0.0
+    # Guard against toner-filled cut-time C| misclassified as stacked digits (e.g. 6/8) by loose time_signs().
+    if layers.get('_early_photocopy', True) and not sign.get('oversized') and not sign.get('paired_mid') and 1.15 * space <= (x1 - x0) <= 2.45 * space:
+        cy0 = max(0, int(top - 0.85 * space))
+        cy1 = min(h, int(bot + 0.85 * space) + 1)
+        num_ink = _number_ink(layers)
+        c_reg = cv2.morphologyEx(np.ascontiguousarray(num_ink[cy0:cy1, x0:x1]), cv2.MORPH_CLOSE,
+                                 np.ones((int(staff['thick'] + 3) | 1, 1), np.uint8))
+        c_ys = np.nonzero(c_reg.any(axis=1))[0]
+        if len(c_ys) >= 8:
+            c_box = c_reg[int(c_ys[0]):int(c_ys[-1]) + 1]
+            c_gh = c_box.shape[0] / space
+            c_mid = (cy0 + 0.5 * (int(c_ys[0]) + int(c_ys[-1])) - mid) / space
+            if 2.45 <= c_gh <= 4.35 and abs(c_mid) <= 0.35 and _cut_stroke(c_box, space) and _waist(c_box) / space <= -0.15:
+                sc_cut = _digit_scores(c_box.astype(np.uint8), ('C', 'cut', 'other'))
+                if sc_cut.get('cut', 0.0) >= 0.88 and sc_cut.get('other', 0.0) <= 0.15:
+                    return (2, 2, 'cut'), float(sc_cut['cut'])
     upper = _bridge_staff_rows(free, ink, staff, y_top, y_mid, x0, x1)
     lower = _bridge_staff_rows(free, ink, staff, y_mid, y_bot, x0, x1)
     u_scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '9', '12'))
@@ -1548,10 +1801,10 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
                 continue
             parsed, conf = read_meter(layers, staff, sign)
             if parsed is not None and conf >= 0.50:
-                raw_changes.setdefault(idx, []).append((float(sign['x0']), parsed, conf))
+                raw_changes.setdefault(idx, []).append((float(sign.get('meter_x', sign['x0'])), parsed, conf))
 
     # Reconcile mid-page meter changes across staves of the same system at matching x-columns,
-    # and propagate high-confidence (>= 0.85) changes to mate staves of the same system.
+    # and propagate high-confidence (>= 0.85) or >=2-mate-confirmed changes to mate staves of the same system.
     changes: dict[int, list[tuple[float, tuple[int, int, str | None]]]] = {}
     for idx, staff in enumerate(staves):
         space = staff['space']
@@ -1569,7 +1822,11 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
             if mate == idx:
                 continue
             for ox, oparsed, oconf in raw_changes.get(mate, ()):
-                if oconf < 0.85:
+                n_mate_agree = sum(
+                    1 for m2 in mates
+                    if any(abs(x2 - ox) <= TIME_PAIR * space and p2 == oparsed for x2, p2, _ in raw_changes.get(m2, ()))
+                )
+                if oconf < 0.85 and not (layers.get('_early_photocopy', False) and len(mates) >= 3 and n_mate_agree >= 2 and oconf >= 0.60):
                     continue
                 if any(abs(ex - ox) <= TIME_PAIR * space for ex, _ in reconciled):
                     continue

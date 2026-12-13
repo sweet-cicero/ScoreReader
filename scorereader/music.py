@@ -1024,7 +1024,13 @@ def agree_lengths(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
                             and float(nn_ev['flags'][1]) >= 0.97 and float(nn_ev['flags'][0]) <= 0.02):
                         nn_veto = True
                         break
+                    _exact_full_bar = (
+                        bool(hd_nn.get('printed_photocopy'))
+                        and full is not None and sure and all(v is not None for v in sure)
+                        and sum(sure, Fraction(0)) == full
+                    )
                     if (cur_l == Fraction(1) and total == Fraction(1, 2)
+                            and not _exact_full_bar
                             and float(nn_ev['flags'][0]) >= 0.97 and float(nn_ev['flags'][1]) <= 0.02):
                         nn_veto = True
                         break
@@ -1409,6 +1415,27 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                                     if undot + lo_len == ln + lu_len:
                                         v_over[0]['length'] = undot
                                         break
+                else:
+                    # Faded eighth-note flag in a 4/4 polyphonic bar: when the partner voice sums to 4 beats
+                    # and the over-summing voice sums to 4.5 beats with a unique plain quarter note flanked on
+                    # both sides by eighth notes ([..., 1/2, 1, 1/2, ...]), restore that missed eighth flag (1 -> 1/2).
+                    if staff.get('_printed_photocopy', True) and min(sum1, sum2) == Fraction(4) and diff == Fraction(1, 2):
+                        ov_seq = [
+                            [e for e in col if e['voice'] == over_v and not e.get('rest')]
+                            for col in columns
+                            if any(e['voice'] == over_v for e in col)
+                        ]
+                        flanked_q = [
+                            ov_seq[k][0]
+                            for k in range(1, len(ov_seq) - 1)
+                            if len(ov_seq[k]) == 1
+                            and ov_seq[k][0]['length'] == Fraction(1)
+                            and not ov_seq[k][0]['head'].get('dot')
+                            and ov_seq[k - 1] and min(e['length'] for e in ov_seq[k - 1]) == Fraction(1, 2)
+                            and ov_seq[k + 1] and min(e['length'] for e in ov_seq[k + 1]) == Fraction(1, 2)
+                        ]
+                        if len(flanked_q) == 1:
+                            flanked_q[0]['length'] = Fraction(1, 2)
         free = {1: Fraction(0), 2: Fraction(0)}
         last_onset, last_shortest = None, None
         notes = []

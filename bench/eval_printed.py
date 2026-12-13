@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Transparent printed-page audit evaluator for clean_dev.
+"""Transparent printed-page audit evaluator for clean_dev, thick_dev, and hand_dev.
 
 Always computes and reports BOTH:
-  1. Raw unmodified bench/eval_f1.py metrics against out/eval/clean_dev.json
-  2. Visually-verified printed-page audited metrics using bench/clean_printed_audit.json
+  1. Raw unmodified bench/eval_f1.py metrics against the target manifest
+  2. Visually-verified printed-page audited metrics using the paired audit JSON
 
-Never modifies out/eval/clean_dev.json or hides real OMR errors.
+Never modifies manifest JSONs or hides real OMR errors.
 """
 from __future__ import annotations
 
@@ -510,8 +510,12 @@ def _read_case_measure_range(
 
     m0, m1 = int(m_range[0]), int(m_range[1])
     stem = case['id']
-    # Prefer combined MusicXML if present, else fall back to page XMLs.
+    # Prefer combined MusicXML if present, else fall back to single-page XML if unambiguous.
     comb = folder / f'{stem}.musicxml'
+    if not comb.exists() and len(case.get('pages', ())) == 1:
+        page_cand = folder / f"{stem}-p{case['pages'][0]}.musicxml"
+        if page_cand.exists():
+            comb = page_cand
     if comb.exists():
         raw_bytes = comb.read_bytes()
         root = ET.fromstring(raw_bytes)
@@ -832,7 +836,7 @@ def _aggregate(records: list[dict]) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='Side-by-side raw and printed-page audited clean_dev evaluation.')
+    parser = argparse.ArgumentParser(description='Side-by-side raw and printed-page audited evaluation.')
     parser.add_argument('--manifest', default='out/eval/clean_dev.json')
     parser.add_argument('--audit', default='bench/clean_printed_audit.json')
     parser.add_argument('--results', required=True)

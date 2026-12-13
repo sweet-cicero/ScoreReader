@@ -2869,7 +2869,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
     if _WAYS_BY_LEN[0] is not ways:
         by_len: dict[int, list[tuple[str, tuple[str, ...]]]] = {}
         for w_key, w_syls in ways.items():
-            if len(w_syls) >= 2 and known.get(w_key, 0) >= 20:
+            if len(w_syls) >= 2 and known.get(w_key, 0) >= 5:
                 by_len.setdefault(len(w_syls), []).append((w_key, w_syls))
         _WAYS_BY_LEN[:] = [ways, by_len]
     by_len = _WAYS_BY_LEN[1]
@@ -3068,21 +3068,50 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
             if known.get(carried_l + whole, 0) > 0:
                 idx += 1
                 continue
-            if len(w_parts) == 1 and (whole not in known or len(whole) == 1):
+            nxt_c = alphas[idx + 1] if idx + 1 < len(words) else ''
+            if len(w_parts) == 1 and (whole not in known or len(whole) == 1 or len(carried_l) >= 2):
+                min_f_c = 80 if (whole in known and len(whole) > 1) else 20
                 c_hits = [
                     w_syls[-1] for w_key, w_syls in ways.items()
-                    if known.get(w_key, 0) >= 20
+                    if known.get(w_key, 0) >= min_f_c
                     and (''.join(w_syls[:-1]) == carried_l
                          or (len(carried_l) >= 3 and ''.join(w_syls[:-1]).endswith(carried_l)))
-                    and _edit_dist(whole, w_syls[-1], 1) == 1
+                    and (not nxt_c or whole not in known or (whole, nxt_c) not in pairs or (w_key, nxt_c) in pairs)
+                    and (
+                        _edit_dist(whole, w_syls[-1], 1) == 1
+                        or (len(whole) == len(w_syls[-1]) >= 3 and sorted(whole) == sorted(w_syls[-1])
+                            and sum(a != b for a, b in zip(whole, w_syls[-1])) == 2)
+                    )
                 ]
                 if not c_hits and len(whole) == 1 and known.get(carried_l + whole + 'd', 0) >= 50:
                     c_hits = [whole + 'd']
-                if len(c_hits) == 1:
+                if len(set(c_hits)) == 1:
                     w_parts[0]['text'] = _apply_case(w_parts[0]['text'], c_hits[0])
-                    alphas[0] = c_hits[0]
-                idx += 1
-                continue
+                    alphas[idx] = c_hits[0]
+                    idx += 1
+                    continue
+                if whole not in known or len(whole) == 1:
+                    idx += 1
+                    continue
+            elif len(w_parts) >= 2 and len(carried_l) >= 2 and not any("'" in p['text'] or '’' in p['text'] for p in w_parts):
+                n_rem = len(w_parts)
+                c_hits_m = [
+                    (w_key, w_syls[-n_rem:]) for w_key, w_syls in ways.items()
+                    if known.get(w_key, 0) >= 50 and len(w_syls) > n_rem
+                    and (''.join(w_syls[:-n_rem]) == carried_l
+                         or (len(carried_l) >= 3 and ''.join(w_syls[:-n_rem]).endswith(carried_l)))
+                    and (not nxt_c or (whole, nxt_c) not in pairs or (w_key, nxt_c) in pairs)
+                    and sum(pa == wa for pa, wa in zip(p_alphas, w_syls[-n_rem:])) >= n_rem - 1
+                    and _edit_dist(whole, ''.join(w_syls[-n_rem:]), 1) == 1
+                ]
+                if len(c_hits_m) == 1:
+                    _, tail_syls = c_hits_m[0]
+                    row_up_c = sum(ch.isupper() for p in w_parts for ch in p['text']) > sum(ch.islower() for p in w_parts for ch in p['text'])
+                    for p_c, wa_c in zip(w_parts, tail_syls):
+                        p_c['text'] = wa_c.upper() if row_up_c else _apply_case(p_c['text'], wa_c)
+                    alphas[idx] = ''.join(tail_syls)
+                    idx += 1
+                    continue
         if len(w_parts) < 2:
             idx += 1
             continue
@@ -3237,9 +3266,18 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                     and _is_subseq(p_alphas[1], w_syls[1]) and _edit_dist(p_alphas[0], w_syls[0], 2) <= 2:
                 ok = True
             elif n_syl >= 3 and bad == 1 and exact == n_syl - 1 and tot_d <= 3:
-                ok = True
+                bad_i = next(k for k, d in enumerate(dists) if d > 0)
+                pa_b, wa_b = p_alphas[bad_i], w_syls[bad_i]
+                if len(pa_b) <= 1 or min_sure < 20.0 or tot_d < max(len(pa_b), len(wa_b)):
+                    ok = True
             elif n_syl >= 3 and exact >= n_syl - 2 and exact_len >= 3 and pair_hit >= 1 and tot_d <= 5 \
                     and (max(dists) <= 2 or (has_bad_stub and max(dists) <= 3)):
+                ok = True
+            elif n_syl >= 3 and known.get(w_key, 0) >= 80 and (
+                _edit_dist(whole, w_key, 1) == 1
+                or (len(whole) == len(w_key) >= 6 and sorted(whole) == sorted(w_key)
+                    and sum(a != b for a, b in zip(whole, w_key)) == 2)
+            ):
                 ok = True
             if ok:
                 scored.append((-pair_hit, tot_d, -exact, -known.get(w_key, 0), w_key, w_syls))
@@ -3270,7 +3308,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
     return [part for w in words for part in w]
 
 
-def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
+def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = None) -> list[dict]:
     """Mends single-syllable OCR errors backed by both neighbor bigrams, 2-token accidental splits, and poetic o'er."""
     pairs = getattr(known, 'pairs', None)
     if not row:
@@ -3284,6 +3322,47 @@ def _mend_trigram(row: list[dict], known: dict[str, int]) -> list[dict]:
     if not pairs or len(words) < 2:
         return [part for w in words for part in w]
     nxt_map, prv_map = _pair_maps(known)
+    bar_xs_tr = (band or {}).get('bar_xs') or ()
+    sp_tr = float((band or {}).get('space') or max(12.0, float((band or {}).get('bottom', 20.0) - (band or {}).get('top', 0.0))))
+
+    # 0-pre. Stem-ascender 'h' -> 'n' repair (e.g. downward stem touching 'now' -> 'how' in 'Both now and ever')
+    # and barline-sliced initial letter restoration (e.g. barline slicing 'y' off 'for ma-ny |ears' -> 'years').
+    for idx_b, w_b in enumerate(words):
+        if len(w_b) != 1 or w_b[0].get('join'):
+            continue
+        cur_b = alphas[idx_b]
+        prv_b = alphas[idx_b - 1] if idx_b > 0 else ''
+        nxt_b = alphas[idx_b + 1] if idx_b + 1 < len(words) else ''
+        if len(cur_b) >= 3 and cur_b.startswith('h'):
+            alt_n = 'n' + cur_b[1:]
+            if known.get(alt_n, 0) >= 300:
+                is_now_dox = (
+                    cur_b == 'how'
+                    and ((nxt_b == 'and' and idx_b + 2 < len(words) and alphas[idx_b + 2] == 'ever')
+                         or (prv_b == 'both' and nxt_b == 'and'))
+                )
+                is_strict_hn = (
+                    bool(prv_b and nxt_b)
+                    and (prv_b, cur_b) not in pairs and (cur_b, nxt_b) not in pairs
+                    and (prv_b, alt_n) in pairs and (alt_n, nxt_b) in pairs
+                )
+                if is_now_dox or is_strict_hn:
+                    w_b[0]['text'] = _apply_case(w_b[0]['text'], alt_n)
+                    alphas[idx_b] = alt_n
+                    cur_b = alt_n
+        if bar_xs_tr and idx_b >= 1 and prv_b and len(cur_b) >= 3 and (prv_b, cur_b) not in pairs:
+            wx0_b = float(w_b[0].get('x0', -1e9))
+            if any(abs(wx0_b - float(bx)) <= 0.65 * sp_tr for bx in bar_xs_tr):
+                hits_bar = [
+                    cand for cand in nxt_map.get(prv_b, set())
+                    if len(cand) == len(cur_b) + 1 and cand[1:] == cur_b
+                    and known.get(cand, 0) >= 150
+                    and known.get(cand, 0) >= 3 * max(1, known.get(cur_b, 0))
+                    and (not nxt_b or (cand, nxt_b) in pairs)
+                ]
+                if len(hits_bar) == 1 and (not nxt_b or (cur_b, nxt_b) not in pairs or (hits_bar[0], nxt_b) in pairs):
+                    w_b[0]['text'] = _apply_case(w_b[0]['text'], hits_bar[0])
+                    alphas[idx_b] = hits_bar[0]
 
     # 0. Row-start 1-char OOV repair (e.g. 'Rnd o thy spi-rit.' -> 'And to thy spi-rit.').
     if len(words) >= 3 and len(words[0]) == 1 and len(alphas[0]) >= 3 and known.get(alphas[0], 0) == 0:
@@ -3921,15 +4000,49 @@ def _chunk_band(src: np.ndarray, top_in_src: float, bot_in_src: float, first: in
     scale = float(tall) / h_b
     edge = tall // 2
     out: list[tuple[str, float, float, float]] = []
-    for ci, (cx0, _, cx1, _) in enumerate(clusters):
+    # Stitch all cleaned clusters horizontally onto a single padded strip with wide white spacers
+    # so Tesseract runs once per band instead of spawning up to 24 separate subprocesses.
+    strips: list[np.ndarray] = []
+    slots: list[tuple[int, int, int]] = []  # (slot_x0, slot_x1, px0)
+    spacer_w = max(tall, int(round(1.6 * tall)))
+    cur_x = edge
+    strip_h = 0
+    raw_Subs: list[tuple[int, np.ndarray]] = []
+    for cx0, _, cx1, _ in clusters:
         px0 = max(0, cx0 - int(0.35 * h_b))
         px1 = min(clean_img.shape[1], cx1 + int(0.35 * h_b))
         sub = clean_img[:, px0:px1]
         if sub.size == 0:
             continue
-        crop = cv2.copyMakeBorder(_resize_scaled(sub, scale), edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-        for text, left, right, sure in _line(crop, folder, f'{name}_c{ci}', files):
-            out.append((text, first + px0 + (left - edge) / scale, first + px0 + (right - edge) / scale, sure))
+        sc_sub = _resize_scaled(sub, scale)
+        if sc_sub.size == 0:
+            continue
+        strip_h = max(strip_h, sc_sub.shape[0])
+        raw_Subs.append((px0, sc_sub))
+    if not raw_Subs or strip_h <= 0:
+        return []
+    spacer = np.full((strip_h, spacer_w), 255, dtype=np.uint8)
+    for idx_s, (px0, sc_sub) in enumerate(raw_Subs):
+        if idx_s > 0:
+            strips.append(spacer)
+            cur_x += spacer_w
+        if sc_sub.shape[0] < strip_h:
+            pad_b = np.full((strip_h - sc_sub.shape[0], sc_sub.shape[1]), 255, dtype=np.uint8)
+            sc_sub = np.vstack([sc_sub, pad_b])
+        sw = sc_sub.shape[1]
+        slots.append((cur_x, cur_x + sw, px0))
+        strips.append(sc_sub)
+        cur_x += sw
+    stitched = cv2.copyMakeBorder(np.hstack(strips), edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
+    for text, left, right, sure in _line(stitched, folder, f'{name}_all', files):
+        mid_x = 0.5 * (left + right)
+        s_x0, s_x1, px0 = min(
+            slots,
+            key=lambda s: 0.0 if s[0] <= mid_x <= s[1] else min(abs(mid_x - s[0]), abs(mid_x - s[1])),
+        )
+        cl_l = max(float(s_x0), float(left))
+        cl_r = min(float(s_x1), max(cl_l + 1.0, float(right)))
+        out.append((text, first + px0 + (cl_l - s_x0) / scale, first + px0 + (cl_r - s_x0) / scale, sure))
     return _dashed(out, dash_xs) if dash_xs else out
 
 
@@ -3987,10 +4100,14 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 elif raw_passed:
                     continue
+            elif not rows and not band.get('few') and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
+                continue
         def _has_tess_junk(eval_r: list[dict]) -> bool:
             for idx_j, s_j in enumerate(eval_r):
                 t_j = s_j.get('text', '')
-                if any(ch in '@#$%^&*=+<>~\\{}/|“”‘[]"' or ord(ch) > 127 for ch in t_j):
+                if any(ch in '@#$%^&*=+<>~\\{}/|“”‘"' or ord(ch) > 127 for ch in t_j):
+                    return True
+                if ('[' in t_j or ']' in t_j) and sum(c.isalpha() for c in t_j) < 2:
                     return True
                 if any(a.islower() and b.isupper() for a, b in zip(t_j, t_j[1:])) \
                         or any(a.isupper() and b.isupper() and c.islower() for a, b, c in zip(t_j, t_j[1:], t_j[2:])):
@@ -4050,6 +4167,27 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                             return True
             return False
 
+        if best is not None and best[1] >= 0 and known and mend and size > -ENH_LYRICNET:
+            h_old_g, t_old_g = _held(best[0], known)
+            oov_old_g = t_old_g - h_old_g
+            s_old_g = _row_sure(best[0])
+            min_s_g = min((float(s.get('sure', 0.0)) for s in best[0]), default=0.0)
+            heads_g = getattr(known, 'heads', None) or {}
+            last_w_g = ''.join(c for p in _read_words(best[0])[-1] for c in p['text'].lower() if c.isalpha()) if best[0] else ''
+            bad_open_g = bool(best[0]) and bool(best[0][-1].get('join')) and bool(last_w_g) and last_w_g not in heads_g
+            if (t_old_g >= 6 and oov_old_g == 0 and not _has_tess_junk(best[0]) and not bad_open_g
+                    and not _has_leading_stray_1let(best[0]) and not _has_bad_hyph(best[0])
+                    and not _unread(read(HIGH), grey, band)):
+                if size < 0 and ((s_old_g >= 86.0 and min_s_g >= 58.0) or (t_old_g >= 8 and s_old_g >= 68.0 and min_s_g >= 45.0)):
+                    continue
+                if number >= 1 and ((s_old_g >= 90.0 and min_s_g >= 65.0) or (t_old_g >= 8 and s_old_g >= 74.0 and min_s_g >= 52.0)):
+                    continue
+            if oov_old_g <= 1 and ((s_old_g >= 84.0) or (t_old_g >= 8 and s_old_g >= 68.0)) and not _has_tess_junk(best[0]):
+                if size in tuple(-sz for sz in (AGAIN or ())) or (-ENH_STRETCH < size <= -ENH_OTSU):
+                    continue
+            if -FEW_SIZE <= size <= -ENH_STRETCH and oov_old_g < 2 and not _unread(read(HIGH), grey, band):
+                continue
+
         if size <= -ENH_LYRICNET:
             # Lazy local pure-NumPy LyricNet CTC reader: skip on genuinely crisp clean-scan rows
             # (zero OOV, clean hyphenation, no stray leading 1-letter artifact, and high Tesseract confidence).
@@ -4088,8 +4226,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                     if junk_n < 1 and _row_sure(best[0]) >= 86.0 and not has_long_unhyph:
                         continue
         elif -ENH_LYRICNET < size <= -ENH_DESKEW:
-            # Lazy cursive/italic deskew fallback: only when previous readings failed, or on an English/mended row
-            # that still has >=3 OOV chars (never override passing non-English/Byzantine solfege rows).
+            # Lazy cursive/italic deskew fallback: only when previous readings failed (and at least one initial pass
+            # saw actual letters), or on an English/mended row that still has >=3 OOV chars.
             if best is not None and best[1] >= 0:
                 if known and mend:
                     h_old, t_old = _held(best[0], known)
@@ -4097,6 +4235,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 else:
                     continue
+            elif not rows and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
+                continue
         elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
             # Lazy notehead/stem/barline-masked crop: only when previous readings failed, or on an English/mended
             # row that still has >=3 OOV chars.
@@ -4107,9 +4247,14 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 else:
                     continue
+            elif not rows and not band.get('few') and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
+                continue
+        elif -FEW_SIZE <= size <= -ENH_STRETCH:
+            if best is None or best[1] < 0:
+                continue
         elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
-            # Lazy word-cluster OCR fallback: only invoke when normal passes failed, on sparse 'few' bands,
-            # or when severe OOV garbage remains (slur/tie-crossed melismatic bands).
+            # Lazy word-cluster OCR fallback: only invoke when normal passes failed (with real ink/letter evidence),
+            # on sparse 'few' bands, or when severe OOV garbage remains (slur/tie-crossed melismatic bands).
             if best is not None and best[1] >= 0:
                 if known:
                     h_old, t_old = _held(best[0], known)
@@ -4117,6 +4262,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         continue
                 elif raw_passed:
                     continue
+            elif not rows and not band.get('few') and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
+                continue
         again = size < 0 or bool(SECOND and size >= SECOND)      # a second look: another picture or another file
         second = again and size > 0
         row, fit, whole = _text_row(read(size), grey, band, known, mend, again and (best is None or best[1] < 0),
@@ -4452,11 +4599,11 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
             row = _other_pair(row, [other for other in rows if other is not row], known)
     if PAIR and known and mend and getattr(known, 'pairs', None):
         row = _between(row, known, [other for other in rows if other is not row])
-        row = _mend_trigram(row, known)
+        row = _mend_trigram(row, known, band=band)
     if known and mend and ways:
         row = _mend_hyphenated(row, known, ways, carried=band.get('carried', ''))
     if PAIR and known and mend and getattr(known, 'pairs', None):
-        row = _mend_trigram(row, known)
+        row = _mend_trigram(row, known, band=band)
     if MEND_WAY and known and mend and ways and getattr(known, 'pairs', None):
         row = _by_way(row, known, ways)
     if SMALL_I and known and mend:

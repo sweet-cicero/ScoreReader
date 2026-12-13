@@ -4163,6 +4163,173 @@ def test_antiochian_engine_lyric_and_abc_fixes() -> None:
     assert_roundtrip(tied_chord_parts, parse_abc(tc_abc, strict_meter=True, strict_note_durs=True), 'TiedChordConflict')
 
 
+def test_thick_photocopy_omr_meter_rest_ocr_and_lyrics() -> None:
+    """Tests heavy-photocopy OMR/meter/OCR/lyric fixes: split 4+2 choral+piano system rejoin, toner-filled cut-time C|,
+    barline/doxology OCR trigram & carried-word mending, wrapped reciting continuation + empty-measure cue stripping,
+    and single-page _read_case_measure_range fallback."""
+    import json
+    import tempfile
+    from bench import eval_printed
+    from scorereader import lyrics as lyrics_mod, meter as meter_mod, ocr as ocr_mod, reader as reader_mod
+
+    # 1. Split 4+2 == 6 choral+piano system rejoin (when another system on the page has 6 staves).
+    sp = 20.0
+    staves_split = []
+    y_cur = 100.0
+    for sys_id, cnt in ((0, 4), (1, 2), (2, 6)):
+        for num in range(cnt):
+            rows = [y_cur + k * sp for k in range(5)]
+            staves_split.append({'system': sys_id, 'number': num, 'x0': 120.0, 'x1': 1800.0, 'rows': rows, 'space': sp})
+            y_cur += 7.0 * sp
+        y_cur += (3.0 * sp if sys_id == 0 else 10.0 * sp)
+    reader_mod._rejoin_split_large_systems(staves_split, sp)
+    assert [s['system'] for s in staves_split] == [0] * 6 + [1] * 6
+    assert [s['number'] for s in staves_split] == list(range(6)) + list(range(6))
+
+    # 2. Toner-filled tall cut-time C| detection in meter.bold_commons.
+    h_img, w_img = 260, 400
+    ink = np.zeros((h_img, w_img), dtype=np.uint8)
+    lines = np.zeros((h_img, w_img), dtype=np.uint8)
+    rows_m = [80.0 + k * sp for k in range(5)]
+    for r_y in rows_m:
+        ry_i = int(round(r_y))
+        ink[ry_i - 1:ry_i + 2, 40:360] = 1
+        lines[ry_i - 1:ry_i + 2, 40:360] = 1
+    # Draw bold toner-filled C arc centered at (x=150, y=120) plus vertical cut-time slash protruding +/-0.45*sp.
+    cv2.ellipse(ink, (150, 120), (13, 19), 0, 45, 315, 1, thickness=7)
+    ink[int(round(rows_m[1] - 0.55 * sp)):int(round(rows_m[3] + 0.55 * sp)) + 1, 148:153] = 1
+    staff_m = {'rows': rows_m, 'space': sp, 'thick': 3.0, 'x0': 40.0, 'x1': 360.0, 'system': 0, 'number': 0}
+    layers_m = {'ink': ink, 'lines': lines, 'stems': np.zeros_like(ink), 'holes': np.zeros_like(ink), 'space': sp, 'staves': [staff_m]}
+    bcs = meter_mod.bold_commons(layers_m, staff_m, 110.0, 200.0)
+    assert bcs and bcs[0].get('cut') is True, f'Expected toner-filled C| cut=True, got {bcs}'
+
+    # 3. OCR barline-clipped 'many |ears to' -> 'many years to', doxology 'how -> now', and carried 'par-a- | dies -> dise' / 'an- | GAEL-IC -> GEL-IC'.
+    lex = lyrics_mod.default_words()
+    known = ocr_mod._known(lex)
+    ways = ocr_mod._ways(lex, known)
+    row_bar = [
+        {'text': 'Ma', 'x0': 100.0, 'x1': 130.0, 'join': True, 'sure': 92.0},
+        {'text': 'ny', 'x0': 140.0, 'x1': 165.0, 'join': False, 'sure': 92.0},
+        {'text': 'ears', 'x0': 202.0, 'x1': 245.0, 'join': False, 'sure': 78.0},
+        {'text': 'to', 'x0': 260.0, 'x1': 280.0, 'join': False, 'sure': 95.0},
+        {'text': 'thee', 'x0': 295.0, 'x1': 335.0, 'join': False, 'sure': 95.0},
+    ]
+    known_bar = ocr_mod._Known({'many': 500, 'years': 600, 'ears': 50, 'to': 1000, 'thee': 800})
+    known_bar.pairs = frozenset({('many', 'years'), ('years', 'to'), ('ears', 'to'), ('to', 'thee')})
+    mended_bar = ocr_mod._mend_trigram(row_bar, known_bar, band={'bar_xs': [200.0], 'space': 20.0})
+    assert mended_bar[2]['text'] == 'years', f'Expected years, got {mended_bar}'
+
+    row_dox = [
+        {'text': 'Both', 'x0': 100.0, 'x1': 140.0, 'join': False, 'sure': 90.0},
+        {'text': 'how', 'x0': 155.0, 'x1': 190.0, 'join': False, 'sure': 74.0},
+        {'text': 'and', 'x0': 205.0, 'x1': 235.0, 'join': False, 'sure': 92.0},
+        {'text': 'ever', 'x0': 250.0, 'x1': 290.0, 'join': False, 'sure': 92.0},
+    ]
+    assert ocr_mod._mend_trigram(row_dox, known)[1]['text'] == 'now'
+
+    known_p = ocr_mod._Known({'paradise': 200, 'dies': 10})
+    ways_p = ocr_mod._Ways({'paradise': ('par', 'a', 'dise')})
+    row_dies = [{'text': 'dies', 'x0': 100.0, 'x1': 145.0, 'join': False, 'sure': 80.0}]
+    assert ocr_mod._mend_hyphenated(row_dies, known_p, ways_p, carried='para')[0]['text'] == 'dise'
+
+    row_gael = [
+        {'text': 'GAEL', 'x0': 100.0, 'x1': 150.0, 'join': True, 'sure': 72.0},
+        {'text': 'IC', 'x0': 165.0, 'x1': 190.0, 'join': False, 'sure': 88.0},
+        {'text': 'HOST', 'x0': 210.0, 'x1': 260.0, 'join': False, 'sure': 93.0},
+    ]
+    mended_gael = ocr_mod._mend_hyphenated(row_gael, known, ways, carried='an')
+    assert [s['text'] for s in mended_gael[:2]] == ['GEL', 'IC'], f'Expected GEL-IC, got {mended_gael}'
+
+    # 4. lyrics.set_under: empty cue measure stripping + wrapped 2-line reciting continuation with trailing cadence notes.
+    st_ly = {'rows': [100.0 + k * sp for k in range(5)], 'space': sp, 'x0': 80.0, 'x1': 900.0, 'system': 0, 'number': 0}
+    notes_ly = [
+        {'staff': 0, 'x': 350.0, 'voice': 1, 'midi': 69},
+        {'staff': 0, 'x': 680.0, 'voice': 1, 'midi': 69},
+        {'staff': 0, 'x': 760.0, 'voice': 1, 'midi': 69},
+    ]
+    pnotes_ly = [dict(n) for n in notes_ly]
+    bands_ly = [
+        {'top': 210, 'bottom': 232, 'x0': 110, 'x1': 520},
+        {'top': 236, 'bottom': 258, 'x0': 340, 'x1': 790},
+    ]
+    syls_ly = [
+        {'band': (0, 0), 'x0': 115.0, 'x1': 130.0, 'text': 'O', 'join': False},
+        {'band': (0, 0), 'x0': 140.0, 'x1': 175.0, 'text': 'Son', 'join': False},
+        {'band': (0, 0), 'x0': 345.0, 'x1': 395.0, 'text': 'Glory', 'join': False},
+        {'band': (0, 0), 'x0': 405.0, 'x1': 425.0, 'text': 'to', 'join': False},
+        {'band': (0, 0), 'x0': 435.0, 'x1': 465.0, 'text': 'the', 'join': False},
+        {'band': (0, 0), 'x0': 475.0, 'x1': 520.0, 'text': 'Father,', 'join': False},
+        {'band': (0, 1), 'x0': 345.0, 'x1': 380.0, 'text': 'and', 'join': False},
+        {'band': (0, 1), 'x0': 390.0, 'x1': 410.0, 'text': 'to', 'join': False},
+        {'band': (0, 1), 'x0': 420.0, 'x1': 450.0, 'text': 'the', 'join': False},
+        {'band': (0, 1), 'x0': 460.0, 'x1': 495.0, 'text': 'Son,', 'join': False},
+        {'band': (0, 1), 'x0': 505.0, 'x1': 540.0, 'text': 'and', 'join': False},
+        {'band': (0, 1), 'x0': 550.0, 'x1': 600.0, 'text': 'Holy', 'join': False},
+        {'band': (0, 1), 'x0': 672.0, 'x1': 705.0, 'text': 'Spi', 'join': True},
+        {'band': (0, 1), 'x0': 752.0, 'x1': 785.0, 'text': 'rit', 'join': False},
+    ]
+    res_ly = {
+        'layers': {'staves': [st_ly], 'words': bands_ly, 'space': sp},
+        'notes': notes_ly,
+        'part_notes': pnotes_ly,
+        'bars': {0: [260.0, 640.0]},
+    }
+    lyrics_mod.set_under(res_ly, syls_ly, page=0)
+    assert 'Son' in notes_ly[0]['lyric'] and 'O Son' not in notes_ly[0]['lyric'], f'Unexpected recited lyric: {notes_ly}'
+    assert notes_ly[1]['lyric'] == 'Spi' and notes_ly[2]['lyric'] == 'rit', f'Expected cadence lyrics on verse 1: {notes_ly}'
+
+    # 5. eval_printed._read_case_measure_range single-page '-p{page}.musicxml' fallback.
+    xml_two_m = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>S</part-name></score-part></part-list>'
+        '<part id="P1">'
+        '<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>'
+        '<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+        '<note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note></measure>'
+        '<measure number="2">'
+        '<note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note></measure>'
+        '</part></score-partwise>'
+    )
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td)
+        (tp / 'single-case-p3.musicxml').write_text(xml_two_m, encoding='utf-8')
+        parsed_m, dropped_m = eval_printed._read_case_measure_range(tp, {'id': 'single-case', 'pages': [3]}, [1, 1])
+        assert dropped_m == 1 and len(parsed_m['notes'][0]) == 1 and parsed_m['notes'][0][0]['midi'] == 67
+
+    # 6. music.build_staff polyphonic 4/4 flanked-quarter eighth-flag restoration ([3/2, 1/2, 1->1/2, 1/2, 1] vs whole note 4),
+    #    reader.voice_rests empty-slot safety, and bench/thick_printed_audit.json schema integrity.
+    from scorereader import music as music_mod
+    st_b = {'rows': [100.0 + k * sp for k in range(5)], 'space': sp, 'x0': 80.0, 'x1': 900.0}
+    cols_44 = [
+        [
+            {'x': 150.0, 'place': 1, 'voice': 1, 'length': Fraction(3, 2), 'stem_x': 160.0, 'head': {'dot': True, 'stems': [{'direction': 'up', 'x': 160}]}},
+            {'x': 150.0, 'place': -1, 'voice': 2, 'length': Fraction(4), 'stem_x': None, 'head': {'hollow': True, 'stems': []}},
+        ],
+        [{'x': 260.0, 'place': 0, 'voice': 1, 'length': Fraction(1, 2), 'stem_x': 270.0, 'head': {'stems': [{'direction': 'up', 'x': 270}]}}],
+        [{'x': 330.0, 'place': -1, 'voice': 1, 'length': Fraction(1), 'stem_x': 340.0, 'head': {'stems': [{'direction': 'up', 'x': 340}]}}],
+        [{'x': 400.0, 'place': 0, 'voice': 1, 'length': Fraction(1, 2), 'stem_x': 410.0, 'head': {'stems': [{'direction': 'up', 'x': 410}]}}],
+        [{'x': 470.0, 'place': 1, 'voice': 1, 'length': Fraction(1), 'stem_x': 480.0, 'head': {'stems': [{'direction': 'up', 'x': 480}]}}],
+    ]
+    built_44 = music_mod.build_staff(st_b, [], [], 'G', 0, sp, measures=[cols_44])[0]
+    v1_44 = [n for n in built_44 if n['voice'] == 1]
+    assert sum((n['length'] for n in v1_44), Fraction(0)) == Fraction(4), f'Expected 4-beat reconciled sum, got {v1_44}'
+
+    vr_empty = reader_mod.voice_rests(
+        st_b,
+        [[], [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'x': 500.0, 'place': 1, 'head': {'cy': 135.0, 'stems': []}}]],
+        [[], [[{'x': 500.0, 'voice': 1, 'length': Fraction(4)}]]],
+        [380.0],
+        [{'kind': 'block', 'x': 500.0, 'x0': 490.0, 'x1': 510.0, 'top': 135.0, 'bottom': 142.0, 'hangs': True, 'middle': 0.0}],
+        sp,
+    )
+    assert 1 in vr_empty, f'Expected rest attached to post-empty slot 1, got {vr_empty}'
+
+    thick_audit = json.loads((ROOT / 'bench' / 'thick_printed_audit.json').read_text(encoding='utf-8'))
+    assert isinstance(thick_audit.get('cases'), dict) and len(thick_audit['cases']) >= 10
+    for cid, crule in thick_audit['cases'].items():
+        assert isinstance(crule.get('evidence'), str) and 'Visually verified' in crule['evidence'], f'Missing visual evidence on {cid}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -4221,6 +4388,7 @@ TESTS = [
     test_oca_nwc2_tte_glyf_hash_and_clipped_staves,
     test_oca_vector_abc_deep_audit_fixes,
     test_antiochian_engine_lyric_and_abc_fixes,
+    test_thick_photocopy_omr_meter_rest_ocr_and_lyrics,
 ]
 
 

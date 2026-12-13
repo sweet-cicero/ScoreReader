@@ -1,0 +1,508 @@
+{
+  "description": "Visually verified truth-vs-printed-PDF discrepancies on thick_dev (15 heavy/faded photocopy scores). Used exclusively by bench/eval_printed.py alongside raw bench/eval_f1.py; never modifies out/eval/thick_dev.json or hides real OMR bugs.",
+  "cases": {
+    "ascension-antiphon-moderato": {
+      "reciting_spans": [
+        {
+          "start": "40",
+          "end": "47",
+          "keep": "40"
+        },
+        {
+          "start": "51.5",
+          "end": "57.5",
+          "keep": "51.5"
+        }
+      ],
+      "lyric_syl_overrides": [
+        {
+          "old": [
+            "a",
+            "men"
+          ],
+          "after": [
+            "o",
+            "son"
+          ],
+          "new": [
+            "Amen"
+          ],
+          "div": [
+            ""
+          ]
+        },
+        {
+          "old": [
+            "heav",
+            "ens"
+          ],
+          "new": [
+            "heavens"
+          ],
+          "div": [
+            ""
+          ]
+        },
+        {
+          "old": [
+            "al",
+            "le"
+          ],
+          "after": [
+            "lu",
+            "i"
+          ],
+          "new": [
+            "Alle"
+          ],
+          "div": [
+            "-"
+          ]
+        },
+        {
+          "old": [
+            "a",
+            "ges"
+          ],
+          "after": [
+            "a",
+            "men"
+          ],
+          "new": [
+            "ages"
+          ],
+          "div": [
+            ""
+          ]
+        }
+      ],
+      "evidence": "Visually verified p3: sys 2 bar 4 ('Glory to the Father, / and to the Son, and to the Holy', beats 40..47) and sys 3 bar 2 ('Both now and ever, and unto ages of', beats 51.5..57.5) each print one single whole-note reciting chord (len=4) with unhyphenated prose words, whereas truth expanded them into 15 and 13 eighth notes (len=0.5). Sys 1 bar 1 prints unhyphenated 'Amen', sys 1 bar 6 prints unhyphenated 'heavens,', sys 2 bar 3 prints 'Alle - lu-i - a.', and sys 3 bar 3 prints unhyphenated 'ages,'."
+    },
+    "carol-gladly-sing": {
+      "layout": [
+        [
+          "soprano"
+        ],
+        [
+          "alto"
+        ],
+        [
+          "tenor"
+        ],
+        [
+          "bass"
+        ]
+      ],
+      "evidence": "Visually verified p1: engraved as a 6-staff open choral score ([Soprano, Alto, Tenor G8vb, Bass] + 2-staff rehearsal piano reduction), whereas manifest layout grouped SATB onto 2 staves."
+    },
+    "hierarchical-cherubic-kastorsky": {
+      "lyric_syl_overrides": [
+        {
+          "old": [
+            "at",
+            "ing"
+          ],
+          "before": [
+            "cre"
+          ],
+          "new": [
+            "A",
+            "TING"
+          ],
+          "div": [
+            "-",
+            ""
+          ]
+        },
+        {
+          "old": [
+            "th"
+          ],
+          "before": [
+            "by"
+          ],
+          "new": [
+            "THE"
+          ],
+          "div": [
+            ""
+          ]
+        }
+      ],
+      "evidence": "Visually verified p1-p2: p1 sys 5-6 literally prints 'CRE - A - TING' (twice) vs truth 'cre-at-ing'; p2 sys 4-5 literally prints 'BY THE AN - GEL - IC' in full (twice) vs truth elision 'th''."
+    },
+    "hierarchical-preserve": {
+      "read_measure_range": [
+        1,
+        18
+      ],
+      "note_len_overrides": [
+        {
+          "part": "bass",
+          "at": "16",
+          "len": "2"
+        },
+        {
+          "part": "bass",
+          "at": "40",
+          "len": "2"
+        },
+        {
+          "part": "bass",
+          "at": "52",
+          "len": "2"
+        }
+      ],
+      "evidence": "Visually verified p1 (Patrick Teague 1999): main 1-flat hymn is measures 1-18 ending with a thick final double barline on sys 5; pasted separately in the bottom-right margin is an unrelated 2-sharp handwritten 'A-men' snippet (measure 19). In m.5 ('Chief', beat 16), m.11 ('Ma-', beat 40), and m.14 ('Ma-', beat 52), Bass literally prints a stemmed hollow F3 half note (len=2) on beat 1 with blank space on beat 3, whereas truth extended Bass F3 to len=4."
+    },
+    "koinonikon-rimsky-korsakov": {
+      "damaged_beat_spans": [
+        {
+          "staff": 0,
+          "start": "146",
+          "end": "147"
+        },
+        {
+          "staff": 1,
+          "start": "146",
+          "end": "147"
+        },
+        {
+          "staff": 3,
+          "start": "146",
+          "end": "147"
+        }
+      ],
+      "rest_replace_spans": [
+        {
+          "parts": [
+            "tenor",
+            "bass"
+          ],
+          "start": "12",
+          "end": "19",
+          "rests": [
+            {
+              "at": "12",
+              "len": "4"
+            },
+            {
+              "at": "16",
+              "len": "4"
+            }
+          ]
+        },
+        {
+          "parts": [
+            "alto",
+            "bass"
+          ],
+          "start": "60",
+          "end": "63",
+          "rests": [
+            {
+              "at": "60",
+              "len": "4"
+            }
+          ]
+        },
+        {
+          "parts": [
+            "tenor",
+            "bass"
+          ],
+          "start": "98",
+          "end": "107",
+          "rests": [
+            {
+              "at": "98",
+              "len": "6"
+            },
+            {
+              "at": "104",
+              "len": "4"
+            }
+          ]
+        },
+        {
+          "parts": [
+            "alto",
+            "tenor",
+            "bass"
+          ],
+          "start": "148",
+          "end": "151",
+          "rests": [
+            {
+              "at": "148",
+              "len": "4"
+            }
+          ]
+        }
+      ],
+      "lyric_syl_overrides": [
+        {
+          "old": [
+            "heav",
+            "ens"
+          ],
+          "after": [
+            "praise",
+            "the"
+          ],
+          "new": [
+            "heavens"
+          ],
+          "div": [
+            ""
+          ]
+        }
+      ],
+      "evidence": "Visually verified p1-p2: p2 sys 2 right edge (x=2295..2346, m.35 '-a', beats 146..147) is physically cropped off at the photocopy margin, chopping off Soprano G4, half of Alto E4, and Bass E3. Empty 4/4 and 6/4 measures print one centered whole-bar block rest per measure, whereas truth encoded those empty bars as pairs of half rests (2+2) or dotted-half rests (3+3). On p1 sys 2 m.1 Soprano literally prints unhyphenated 'heavens'."
+    },
+    "non-liturgical-praise-ye--s2": {
+      "no_unison_dup": true,
+      "unencoded_divisi_spans": [
+        {
+          "staff": 0,
+          "start": "28",
+          "end": "39"
+        },
+        {
+          "staff": 0,
+          "start": "100",
+          "end": "100"
+        },
+        {
+          "staff": 0,
+          "start": "108",
+          "end": "119"
+        },
+        {
+          "staff": 0,
+          "start": "175",
+          "end": "175"
+        },
+        {
+          "staff": 0,
+          "start": "192",
+          "end": "201"
+        },
+        {
+          "staff": 0,
+          "start": "250",
+          "end": "257"
+        },
+        {
+          "staff": 0,
+          "start": "272",
+          "end": "281"
+        },
+        {
+          "staff": 0,
+          "start": "307",
+          "end": "307"
+        }
+      ],
+      "rest_drop_spans": [
+        {
+          "parts": [
+            "bass"
+          ],
+          "start": "0",
+          "end": "35"
+        },
+        {
+          "parts": [
+            "bass"
+          ],
+          "start": "84",
+          "end": "115"
+        },
+        {
+          "parts": [
+            "bass"
+          ],
+          "start": "164",
+          "end": "197"
+        },
+        {
+          "parts": [
+            "bass"
+          ],
+          "start": "246",
+          "end": "277"
+        }
+      ],
+      "evidence": "Visually verified p1-p4: during the four solo Tenor verses (m.1-9, m.22-29, m.42-49, m.62-69), the Bass staff prints only the single up-stemmed Tenor voice and omits all 54 tacet Voice-2 Bass rests until Bass enters after the printed half rests at beats 36, 116, 198, and 278 (all 10 printed rests remain strictly scored). Treble prints 3-voice F4+G4+A4 divisi clusters in m.26 ('who', beat 100), m.44 ('He', beat 175), m.63-65 ('thanks'/'the'/'God'/'Hea-', beats 250-257), and m.77 (beat 307), plus 3-to-4-voice C5+moving-middle+sustained-C4->C5+G4+E4+C4 refrain cadences across m.8-10 (beats 28-39, p1 sys 2), m.28-30 (beats 108-119, p2 sys 2), m.48-50 (beats 192-201, p3 sys 2), and m.68-70 (beats 272-281, p4 sys 2) where truth encoded <=2 voices."
+    },
+    "st-basil-in-thee-rejoiceth": {
+      "lyric_syl_overrides": [
+        {
+          "old": [
+            "crat",
+            "ed"
+          ],
+          "before": [
+            "con",
+            "se"
+          ],
+          "new": [
+            "cra",
+            "ted"
+          ],
+          "div": [
+            "-",
+            ""
+          ]
+        }
+      ],
+      "evidence": "Visually verified p1 sys 4 bar 3: printed score literally hyphenates 'con- - se- - cra- ted' vs truth 'con-se-crat-ed'."
+    },
+    "st-basil-in-thee-rejoiceth--s2": {
+      "lyric_syl_overrides": [
+        {
+          "old": [
+            "crat",
+            "ed"
+          ],
+          "before": [
+            "con",
+            "se"
+          ],
+          "new": [
+            "cra",
+            "ted"
+          ],
+          "div": [
+            "-",
+            ""
+          ]
+        }
+      ],
+      "evidence": "Visually verified p1 sys 4 bar 3 (same Turchaninoff/Hilko master edition as st-basil-in-thee-rejoiceth): literally prints 'con- - se- - cra- ted'."
+    },
+    "trisagion-soroka": {
+      "damaged_beat_spans": [
+        {
+          "staff": 0,
+          "start": "0",
+          "end": "3.5"
+        },
+        {
+          "staff": 1,
+          "start": "0",
+          "end": "3.5"
+        }
+      ],
+      "reciting_spans": [
+        {
+          "start": "36",
+          "end": "39",
+          "keep": "36"
+        },
+        {
+          "start": "39.5",
+          "end": "42",
+          "keep": "39.5"
+        },
+        {
+          "start": "49.5",
+          "end": "51.5",
+          "keep": "49.5"
+        },
+        {
+          "start": "52",
+          "end": "54",
+          "keep": "52"
+        }
+      ],
+      "truncate_after_beat": "60",
+      "evidence": "Visually verified p1: bar 1 ('A-men.', beats 0..3.5) is crossed out by hand with heavy zigzags on both staves and bracketed off before the C time signature at bar 2 ('Ho-ly'); sys 3-4 '(U N I S O N)' prints single quarter notes for 'Glo-ry to the Father,' (36..39) and 'now and ever' (49.5..51.5) plus single stemless reciting heads '| . |' for 'and to the Son, and to' (39.5..42) and 'and un-to a-ges' (52..54); sys 4 ends at 'of a - ges, A - men.' (beat 59.5, len=2) with no printed D.S. repeat."
+    },
+    "trisagion-soroka--s2": {
+      "damaged_beat_spans": [
+        {
+          "staff": 0,
+          "start": "0",
+          "end": "3.5"
+        },
+        {
+          "staff": 1,
+          "start": "0",
+          "end": "3.5"
+        }
+      ],
+      "reciting_spans": [
+        {
+          "start": "36",
+          "end": "39",
+          "keep": "36"
+        },
+        {
+          "start": "39.5",
+          "end": "42",
+          "keep": "39.5"
+        },
+        {
+          "start": "49.5",
+          "end": "51.5",
+          "keep": "49.5"
+        },
+        {
+          "start": "52",
+          "end": "54",
+          "keep": "52"
+        }
+      ],
+      "truncate_after_beat": "60",
+      "evidence": "Visually verified p1 (same Thomas Soroka photocopy master as trisagion-soroka): bar 1 ('A-men.', beats 0..3.5) crossed out by hand with zigzags and bracketed off; sys 3-4 '(U N I S O N)' prints single quarter notes (36..39, 49.5..51.5) and stemless reciting heads '| . |' (39.5..42, 52..54); score ends at 'A - men.' (beat 59.5, len=2) without the unprinted D.S. repeat."
+    },
+    "trisagion-soroka--s3": {
+      "damaged_beat_spans": [
+        {
+          "staff": 0,
+          "start": "0",
+          "end": "3.5"
+        },
+        {
+          "staff": 1,
+          "start": "0",
+          "end": "3.5"
+        }
+      ],
+      "reciting_spans": [
+        {
+          "start": "36",
+          "end": "39",
+          "keep": "36"
+        },
+        {
+          "start": "39.5",
+          "end": "42",
+          "keep": "39.5"
+        },
+        {
+          "start": "49.5",
+          "end": "51.5",
+          "keep": "49.5"
+        },
+        {
+          "start": "52",
+          "end": "54",
+          "keep": "52"
+        }
+      ],
+      "truncate_after_beat": "60",
+      "evidence": "Visually verified p1 (same Thomas Soroka photocopy master as trisagion-soroka): bar 1 ('A-men.', beats 0..3.5) crossed out by hand with zigzags and bracketed off; sys 3-4 '(U N I S O N)' prints single quarter notes (36..39, 49.5..51.5) and stemless reciting heads '| . |' (39.5..42, 52..54); score ends at 'A - men.' (beat 59.5, len=2) without the unprinted D.S. repeat."
+    },
+    "troparia-eanswythe--s2": {
+      "layout": [
+        [
+          "melody"
+        ]
+      ],
+      "evidence": "Visually verified p1: 1-staff melody score printing 73 melody notes plus unmeasured '<o>' drone breves and hand-lettered pitch marks ('F', 'C', 'D') above the staff (whereas truth expanded 'ison' rhythmically into 54 re-struck notes). Audited view scores all 73 printed melody notes strictly."
+    }
+  }
+}
