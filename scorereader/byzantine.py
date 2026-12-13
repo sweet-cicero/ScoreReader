@@ -566,19 +566,31 @@ EZ_GID_MAPS: dict[tuple[str, int], dict[int, int]] = {
     },
 }
 
+# Fixed TrueType GID -> Unicode codepoint maps for stripped-ToUnicode Type0 text/lyric fonts on EZ PDFs.
+EZ_TEXT_GID_MAPS: dict[tuple[str, int], dict[int, int]] = {
+    ('EZOmega', 772): {gid: gid + 30 for gid in range(2, 97)},
+    ('ATHONITE', 408): {
+        3: 0x20,
+        **{gid: gid + 33 for gid in range(32, 58)},
+        **{gid: gid + 36 for gid in range(61, 87)},
+    },
+    ('Tahoma', 7390): {gid: gid + 29 for gid in range(3, 98)},
+}
 
-def _ez_gid_tables(page) -> dict[str, dict[int, int]]:
-    """Returns {raw_fontname: {cid: ez_code}} for stripped-ToUnicode Type0 EZ fonts whose TrueType `loca` matches."""
+
+def _ez_gid_tables(page, include_text: bool = False):
+    """Returns {raw_fontname: {cid: ez_code}} (and optional text GID tables) for stripped-ToUnicode Type0 fonts."""
     import struct
     out: dict[str, dict[int, int]] = {}
+    text_out: dict[str, dict[int, int]] = {}
     res = getattr(getattr(page, 'page_obj', None), 'resources', None)
     if not res:
-        return out
+        return (out, text_out) if include_text else out
     fonts = res.get('Font')
     if hasattr(fonts, 'resolve'):
         fonts = fonts.resolve()
     if not isinstance(fonts, dict):
-        return out
+        return (out, text_out) if include_text else out
     for val in fonts.values():
         fobj = val.resolve() if hasattr(val, 'resolve') else val
         if not isinstance(fobj, dict) or 'ToUnicode' in fobj:
@@ -616,9 +628,12 @@ def _ez_gid_tables(page) -> dict[str, dict[int, int]]:
              for i in range(nt) if 12 + (i + 1) * 16 <= len(raw) and raw[12 + i * 16:12 + i * 16 + 4] == b'loca'),
             None,
         )
-        if loca_len is not None and (nfont, loca_len) in EZ_GID_MAPS:
-            out[fname] = EZ_GID_MAPS[(nfont, loca_len)]
-    return out
+        if loca_len is not None:
+            if (nfont, loca_len) in EZ_GID_MAPS:
+                out[fname] = EZ_GID_MAPS[(nfont, loca_len)]
+            elif include_text and (nfont, loca_len) in EZ_TEXT_GID_MAPS:
+                text_out[fname] = EZ_TEXT_GID_MAPS[(nfont, loca_len)]
+    return (out, text_out) if include_text else out
 
 
 # ---------------------------------------------------------------------------
@@ -1423,6 +1438,31 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
     return events, end_state
 
 
+_CID_TOKEN_RE = re.compile(r'\(cid:\d+\)')
+_BYZ_FOOTER_PHRASES = (
+    '©', 'copyright', 'rights reserved', 'all other rights', 'permission is granted',
+    'duplicate for', 'liturgical use', 'department of liturgical', 'www.', 'http://', 'https://',
+    'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
+    'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
+    'used with permission',
+)
+
+
+def _clean_byz_lyric_word(raw_text: str, fontname: str = '') -> str:
+    cleaned = _CID_TOKEN_RE.sub('', raw_text or '')
+    cleaned = ''.join(ch for ch in cleaned if not ('\ue000' <= ch <= '\uf8ff'))
+    return normalize_lyric(cleaned, fontname)
+
+
+def _is_byz_footer_band(band: list[dict]) -> bool:
+    joined = ' '.join(w['text'] for w in band).strip().lower()
+    if any(p in joined for p in _BYZ_FOOTER_PHRASES):
+        return True
+    if '@' in joined and any(ext in joined for ext in ('.com', '.org', '.net', '.edu')):
+        return True
+    return False
+
+
 def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> None:
     """Pairs English lyric syllables beneath each Byzantine neume row with their host notes."""
     if not events or not rows or not words:
@@ -1443,17 +1483,28 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         max_dy = min(44.0, max(18.0, (next_ry - ry) * 0.72))
         top_lo = min(ry - 4.0, rtop + 0.35 * rsize)
         top_hi = min(ry + max_dy, next_top - 2.0)
-        cands = [dict(w, text=normalize_lyric(w['text'], w.get('fontname', '')))
+        cands = [dict(w, text=_clean_byz_lyric_word(w['text'], w.get('fontname', '')))
                  for w in words if top_lo <= w['top'] <= top_hi and w['bottom'] >= ry - 2.0]
         # Strip pure standalone hyphens / punctuation / URLs / page numbers
         cands = [w for w in cands if has_lyric_letters(w['text'])
                  and 'www.' not in w['text'].lower() and 'http' not in w['text'].lower()]
         if not cands:
             continue
-        # Keep the dominant single lyric y-band (avoiding footnote / secondary rubric lines)
-        wy_med = sorted(w['top'] for w in cands)[len(cands) // 2]
+        # Cluster candidates into horizontal y-bands and drop copyright/footer bands before picking the lyric line.
+        cands_sorted = sorted(cands, key=lambda w: (w['top'], w['x0']))
+        ybands: list[list[dict]] = []
+        for w in cands_sorted:
+            if ybands and abs(w['top'] - ybands[-1][-1]['top']) <= 8.0:
+                ybands[-1].append(w)
+            else:
+                ybands.append([w])
+        ybands = [b for b in ybands if not _is_byz_footer_band(b)]
+        if not ybands:
+            continue
+        best_band = max(ybands, key=lambda b: (len(b), -b[0]['top']))
+        wy_med = sorted(w['top'] for w in best_band)[len(best_band) // 2]
         rwords = sorted([w for w in cands if abs(w['top'] - wy_med) <= 10.0], key=lambda w: w['x0'])
-        if len(rwords) < 1:
+        if len(rwords) < 1 or _is_byz_footer_band(rwords):
             continue
         # Merge illuminated Neanes drop-cap initial (large single letter aligned at baseline to rwords[0])
         if row_idx == 0 and rwords:
@@ -1473,7 +1524,7 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         used_evs: set[int] = set()
         for wd in rwords:
             raw = wd['text'].strip()
-            clean = raw.strip('-–—_')
+            clean = raw.strip('-–—_*†‡§')
             if not clean:
                 continue
             wmid = (wd['x0'] + wd['x1']) / 2
@@ -1648,7 +1699,10 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         if family is None:
             return None
 
-        gid_tables = _ez_gid_tables(page) if family == 'EZ' else {}
+        if family == 'EZ':
+            gid_tables, text_gid_tables = _ez_gid_tables(page, include_text=True)
+        else:
+            gid_tables, text_gid_tables = {}, {}
         byz_items: list[dict] = []
         seen_ez_pos: dict[tuple[str, int], list[tuple[float, float]]] = {}
         for c in page.chars:
@@ -1682,8 +1736,39 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
                     '_ord': len(byz_items),
                 })
 
-        words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'])
-        words = [w for w in words if not _is_byz_font(w.get('fontname', ''), family)]
+        if text_gid_tables:
+            import pdfplumber.utils
+            decoded_text_chars: list[dict] = []
+            seen_txt_pos: dict[tuple[str, str], list[tuple[float, float]]] = {}
+            for c in page.chars:
+                raw_fn = c.get('fontname', '')
+                if _is_byz_font(raw_fn, family):
+                    continue
+                ch = c.get('text') or ''
+                tmap = text_gid_tables.get(raw_fn)
+                if tmap is not None and ch.startswith('(cid:') and ch.endswith(')'):
+                    try:
+                        uni = tmap.get(int(ch[5:-1]))
+                    except ValueError:
+                        uni = None
+                    if uni is None:
+                        continue
+                    ch = chr(uni)
+                    c = dict(c, text=ch)
+                if ch.strip():
+                    x0_t, bot_t = float(c['x0']), float(c['bottom'])
+                    pts_t = seen_txt_pos.setdefault((raw_fn, ch), [])
+                    if any(abs(px - x0_t) < 0.6 and abs(pb - bot_t) < 0.6 for px, pb in pts_t):
+                        continue
+                    pts_t.append((x0_t, bot_t))
+                decoded_text_chars.append(c)
+            words = pdfplumber.utils.extract_words(
+                decoded_text_chars, x_tolerance=1.5, y_tolerance=2,
+                keep_blank_chars=False, extra_attrs=['fontname', 'size'],
+            )
+        else:
+            words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'])
+            words = [w for w in words if not _is_byz_font(w.get('fontname', ''), family)]
         page_text = ' '.join(w['text'] for w in words[:40])
 
     all_rows = _cluster_rows(byz_items)

@@ -3991,6 +3991,152 @@ def test_oca_vector_abc_deep_audit_fixes() -> None:
     assert b_notes[0]['tie_start'] is True and b_notes[1]['tie_stop'] is True, f'tie lost on monophonic bass: {b_notes}'
 
 
+def test_antiochian_engine_lyric_and_abc_fixes() -> None:
+    """Covers Stage 2 Antiochian engine & ABC fixes: Byzantine font exclusion in vector._signs,
+    1-staff chant Ison letter_mark exclusion from upper-staff Verse-2 lyrics (including with measure numbers),
+    PUA & Antiochian/Public-Domain footer filtering, stripped-ToUnicode EZOmega/ATHONITE/Tahoma GID decoding,
+    Byzantine copyright y-band filtering, and escaped hyphenated '*'/'_' w: line handling."""
+    import struct
+    from types import SimpleNamespace
+    from scorereader import byzantine as byz_mod, vector
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import _parts_strict_flags, assert_roundtrip, parse_abc
+
+    def _mk_ch(fn: str, t: str, x0: float, y: float, size: float = 20.0) -> dict:
+        return {'fontname': fn, 'text': t, 'x0': x0, 'x1': x0 + 6.0, 'top': y - size, 'bottom': y,
+                'y0': y, 'matrix': (1.0, 0.0, 0.0, 1.0, x0, y), 'size': size}
+
+    # 1. vector._signs never misclassifies Neanes or EZPsaltica as anonymized SMuFL/PUA-Sonata music fonts,
+    #    while keeping English serif fonts ALBXHRNormal and EZOmega in plain text.
+    byz_page = SimpleNamespace(
+        page_obj=SimpleNamespace(resources={}),
+        chars=[
+            _mk_ch('CAAAAA+Neanes', '\ue050', 80.0, 120.0),
+            _mk_ch('CAAAAA+Neanes', '\ue0a4', 100.0, 120.0),
+            _mk_ch('CAAAAA+Neanes', '\ue0a3', 120.0, 120.0),
+            _mk_ch('IFNMFG+EZPsaltica', '\uf026', 80.0, 200.0),
+            _mk_ch('IFNMFG+EZPsaltica', '\uf077', 100.0, 200.0),
+            _mk_ch('IFNMFG+EZPsaltica', '\uf077', 120.0, 200.0),
+            _mk_ch('JMKWQD+EZFthora', '\uf059', 140.0, 200.0),
+            _mk_ch('BAAAAA+ALBXHRNormal', 'H', 80.0, 145.0, size=11.0),
+            _mk_ch('IFNMDD+EZOmega', 'M', 80.0, 225.0, size=11.0),
+        ],
+    )
+    b_signs, b_plain, b_mfonts = vector._signs(byz_page)
+    assert b_signs == [] and b_mfonts == set(), f'Byzantine fonts leaked into vector music_fonts: {b_signs} / {b_mfonts}'
+    assert {c['text'] for c in b_plain} == {'H', 'M'}, f'expected ALBXHR/EZOmega in plain, got {b_plain}'
+
+    # 2. 1-staff chant page: lower-staff Ison marks ('Un.', 'F' beside measure number '26') never leak as
+    #    Verse-2 lyrics under the upper staff, still build the lower staff's Ison part, and PUA/Antiochian
+    #    footers are stripped cleanly.
+    gap = 5.0
+    lvl = [
+        *[{'y': 100.0 + k * gap, 'x0': 60.0, 'x1': 420.0, 'thick': 0.4} for k in range(5)],
+        *[{'y': 165.0 + k * gap, 'x0': 60.0, 'x1': 420.0, 'thick': 0.4} for k in range(5)],
+    ]
+    sts = vector._staves(lvl, [])
+    c_signs = [
+        {'kind': 'clef G', 'x': 65.0, 'y': 115.0, 'wide': 12.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head black', 'x': 120.0, 'y': 112.5, 'wide': 6.0, 'size': 20.0, 'text': 'q'},
+        {'kind': 'head black', 'x': 200.0, 'y': 110.0, 'wide': 6.0, 'size': 20.0, 'text': 'q'},
+        {'kind': 'clef G', 'x': 65.0, 'y': 180.0, 'wide': 12.0, 'size': 20.0, 'text': '&'},
+        {'kind': 'head black', 'x': 120.0, 'y': 177.5, 'wide': 6.0, 'size': 20.0, 'text': 'q'},
+        {'kind': 'head black', 'x': 200.0, 'y': 175.0, 'wide': 6.0, 'size': 20.0, 'text': 'q'},
+    ]
+    c_up = [
+        {'x': 126.0, 'top': 95.0, 'bottom': 112.5},
+        {'x': 206.0, 'top': 92.5, 'bottom': 110.0},
+        {'x': 126.0, 'top': 160.0, 'bottom': 177.5},
+        {'x': 206.0, 'top': 157.5, 'bottom': 175.0},
+    ]
+    c_words = [
+        # Staff 0 real lyrics (with PUA symbol glued to 'Lord,' + standalone PUA ornament)
+        {'text': 'Lord,\uf059', 'x0': 114.0, 'x1': 134.0, 'top': 126.0, 'bottom': 136.0, 'fontname': 'Times'},
+        {'text': '\uf053', 'x0': 145.0, 'x1': 151.0, 'top': 126.0, 'bottom': 136.0, 'fontname': 'EZFthora'},
+        {'text': 'have', 'x0': 194.0, 'x1': 214.0, 'top': 126.0, 'bottom': 136.0, 'fontname': 'Times'},
+        # Staff 1 measure number '26' + Ison marks 'Un.' and 'F' sitting at bottom=158 (within 9*gap=45 below Staff 0!)
+        {'text': '26', 'x0': 58.0, 'x1': 66.0, 'top': 148.0, 'bottom': 158.0, 'fontname': 'Times'},
+        {'text': 'Un.', 'x0': 116.0, 'x1': 130.0, 'top': 148.0, 'bottom': 158.0, 'fontname': 'Times-Bold'},
+        {'text': 'F', 'x0': 198.0, 'x1': 206.0, 'top': 148.0, 'bottom': 158.0, 'fontname': 'Times-Bold'},
+        # Staff 1 real lyrics ('A' + 'men.' so 'A' is preserved as a real sung syllable!)
+        {'text': 'A-', 'x0': 118.0, 'x1': 128.0, 'top': 191.0, 'bottom': 201.0, 'fontname': 'Times'},
+        {'text': 'men.', 'x0': 194.0, 'x1': 214.0, 'top': 191.0, 'bottom': 201.0, 'fontname': 'Times'},
+        # Antiochian & Public Domain footers below Staff 1 (within 9*gap=45 below Staff 1 bottom=185!)
+        {'text': 'Antiochian', 'x0': 110.0, 'x1': 160.0, 'top': 210.0, 'bottom': 220.0, 'fontname': 'Times'},
+        {'text': 'Orthodox', 'x0': 165.0, 'x1': 215.0, 'top': 210.0, 'bottom': 220.0, 'fontname': 'Times'},
+        {'text': 'Public', 'x0': 115.0, 'x1': 145.0, 'top': 221.0, 'bottom': 229.0, 'fontname': 'Times'},
+        {'text': 'Domain', 'x0': 150.0, 'x1': 195.0, 'top': 221.0, 'bottom': 229.0, 'fontname': 'Times'},
+    ]
+    c_res = vector._read(sts, c_signs, lvl, c_up, [], c_words, 'ChantIsonGuard')
+    assert len(c_res['parts']) == 2 and c_res['names'] == {1: 'Ison'}, f'expected Melody+Ison parts: {c_res["names"]}'
+    st0_lyrs = [n.get('lyrics') for n in c_res['parts'][0][0]['notes']]
+    st1_lyrs = [n.get('lyrics') for n in c_res['parts'][0][1]['notes']]
+    assert st0_lyrs == [[(1, 'Lord,', 'single')], [(1, 'have', 'single')]], f'Staff 0 lyrics polluted: {st0_lyrs}'
+    assert st1_lyrs == [[(1, 'A', 'begin')], [(1, 'men.', 'end')]], f'Staff 1 real A-men lost: {st1_lyrs}'
+    ison_steps = [n['step'] for b in c_res['parts'][1] for n in b['notes']]
+    assert 'F' in ison_steps and len(ison_steps) >= 2, f'Measure number blocked Ison marks: {ison_steps}'
+    c_abc = to_abc(c_res['parts'], 'ChantIsonGuard', c_res['names'])
+    sm, _ = _parts_strict_flags(c_res['parts'])
+    assert_roundtrip(c_res['parts'], parse_abc(c_abc, strict_meter=sm, strict_note_durs=True), 'ChantIsonGuard')
+
+    # 3. Stripped-ToUnicode EZ text GID tables (EZOmega 772, ATHONITE 408, Tahoma 7390) + copyright y-band filtering.
+    def _fake_ttf_with_loca(loca_len: int) -> bytes:
+        hdr = struct.pack('>IH6s', 0x00010000, 1, b'\x00' * 6)
+        entry = b'loca' + struct.pack('>III', 0, 28, loca_len)
+        return hdr + entry + (b'\x00' * loca_len)
+
+    ez_font_res = {
+        'F1': {
+            'BaseFont': '/IFNMDD+EZOmega',
+            'DescendantFonts': [{'FontDescriptor': {'FontFile2': SimpleNamespace(get_data=lambda: _fake_ttf_with_loca(772))}}],
+        },
+        'F2': {
+            'BaseFont': '/IFNMDC+ATHONITE',
+            'DescendantFonts': [{'FontDescriptor': {'FontFile2': SimpleNamespace(get_data=lambda: _fake_ttf_with_loca(408))}}],
+        },
+        'F3': {
+            'BaseFont': '/IFNMGH+Tahoma',
+            'DescendantFonts': [{'FontDescriptor': {'FontFile2': SimpleNamespace(get_data=lambda: _fake_ttf_with_loca(7390))}}],
+        },
+        'F4': {
+            'BaseFont': '/IFNMFG+EZPsaltica',
+            'DescendantFonts': [{'FontDescriptor': {'FontFile2': SimpleNamespace(get_data=lambda: _fake_ttf_with_loca(212))}}],
+        },
+    }
+    mgids, tgids = byz_mod._ez_gid_tables(SimpleNamespace(page_obj=SimpleNamespace(resources={'Font': ez_font_res})), include_text=True)
+    assert 'IFNMFG+EZPsaltica' in mgids and set(tgids) == {'IFNMDD+EZOmega', 'IFNMDC+ATHONITE', 'IFNMGH+Tahoma'}
+    assert ''.join(chr(tgids['IFNMDD+EZOmega'][g]) for g in (47, 81, 84, 71, 2, 74, 81, 80)) == 'More hon'
+    assert ''.join(chr(tgids['IFNMDC+ATHONITE'][g]) for g in (44, 75, 78, 65, 3, 39)) == 'More H'
+    assert chr(tgids['IFNMGH+Tahoma'][3]) == ' '
+
+    evs = [
+        {'row': 0, 'cx': 120.0, 'x0': 115.0, 'melisma_cont': False},
+        {'row': 0, 'cx': 200.0, 'x0': 195.0, 'melisma_cont': False},
+    ]
+    b_rows = [{'y': 685.0, 'top': 665.0, 'size': 20.0}]
+    b_words = [
+        {'text': '(cid:3)(cid:3)', 'x0': 118.0, 'x1': 124.0, 'top': 700.0, 'bottom': 710.0, 'fontname': 'Tahoma'},
+        {'text': 'to\uf059', 'x0': 116.0, 'x1': 126.0, 'top': 702.0, 'bottom': 712.0, 'fontname': 'EZOmega'},
+        {'text': 'Thee.', 'x0': 192.0, 'x1': 215.0, 'top': 702.0, 'bottom': 712.0, 'fontname': 'EZOmega'},
+        *[
+            {'text': w, 'x0': 80.0 + 35.0 * idx, 'x1': 110.0 + 35.0 * idx, 'top': 735.0, 'bottom': 745.0, 'fontname': 'Times'}
+            for idx, w in enumerate(['Translation', 'copyright', '©', 'Holy', 'Transfiguration', 'Monastery,', 'All', 'rights', 'reserved.'])
+        ],
+    ]
+    byz_mod._attach_lyrics(evs, b_rows, b_words)
+    assert [e.get('lyric') for e in evs] == ['to', 'Thee.'], f'Byzantine footer/CID polluted lyrics: {evs}'
+
+    # 4. Escaped hyphenated '*' / '_' lyric tokens suppress all-skip w: lines consistently with assert_roundtrip.
+    star_parts = [[{
+        'clef': 'G', 'key': 0, 'time': (4, 4, None), 'system': 0,
+        'notes': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4,
+                   'midi': 67, 'lyrics': [(1, '*', 'begin')]}],
+    }]]
+    star_abc = to_abc(star_parts, 'StarSkip')
+    assert '\nw:' not in star_abc, f'Expected suppressed w: line for pure \\*- token, got:\n{star_abc}'
+    assert_roundtrip(star_parts, parse_abc(star_abc, strict_meter=True, strict_note_durs=True), 'StarSkip')
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -4048,6 +4194,7 @@ TESTS = [
     test_oca_aloisen_reciting_lyrics_and_outlined_pdf,
     test_oca_nwc2_tte_glyf_hash_and_clipped_staves,
     test_oca_vector_abc_deep_audit_fixes,
+    test_antiochian_engine_lyric_and_abc_fixes,
 ]
 
 

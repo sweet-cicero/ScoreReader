@@ -885,7 +885,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
             lines.append(' '.join(bar_strs))
             last_active_idx = -1
             for idx_v, v in enumerate(vnums):
-                if any(tok not in ('*', '_', '\\*', '\\_') for seg in verse_bar_tokens[v] for tok in seg.split()):
+                if any(tok not in ('*', '_', '\\*', '\\_', '\\*-', '\\_-') for seg in verse_bar_tokens[v] for tok in seg.split()):
                     last_active_idx = idx_v
             if last_active_idx >= 0:
                 for v in vnums[:last_active_idx + 1]:

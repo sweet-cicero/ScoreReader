@@ -68,6 +68,12 @@ SMUFL_FONTS = ('FinaleMaestro', 'FinaleBroadway', 'FinaleJazz', 'FinaleAsh', 'Fi
 SPECIAL_MUSIC_FONTS = ('OpusSpecial', 'EngraverFontExtras', 'Bach')
 ALOISEN_FONTS = ('Aloisen',)
 NWC_FONTS = ('NWC2STDA', 'NWC2SwingD')
+BYZANTINE_FONTS = (
+    'BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
+    'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
+    'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'EZIson', 'EZ-Ison',
+    'Neanes', 'Psaltica', 'Byzant',
+)
 ALL_MUSIC_FONTS = SMUFL_FONTS + SONATA_FONTS + SPECIAL_MUSIC_FONTS + ALOISEN_FONTS + NWC_FONTS
 HEADS = ('head black', 'head half', 'head whole', 'head breve')
 
@@ -211,6 +217,11 @@ def _is_aloisen(name: str) -> bool:
 def _is_nwc(name: str) -> bool:
     base = name.split('+')[-1]
     return any(font in base for font in NWC_FONTS)
+
+
+def _is_byzantine(name: str) -> bool:
+    base = name.split('+')[-1]
+    return any(font in base for font in BYZANTINE_FONTS)
 
 
 def _ttf_glyf_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
@@ -517,7 +528,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             continue
         if _is_sonata(name):
             fonts.setdefault(name, Counter())[char['text']] += 1
-        elif name != 'unknown':
+        elif name != 'unknown' and not _is_byzantine(name):
             other_chars.setdefault(name, Counter())[char['text']] += 1
     # Detect anonymized music fonts (e.g. Microsoft Print to PDF 'CIDFont+F1' or Windows PScript 'TTE...t00')
     # by their unambiguous SMuFL, Private-Use-Area Sonata, MacRoman/WinAnsi Sonata, or NWC2STDA code points.
@@ -621,7 +632,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if kind is None and 'Tamburo' in name and code == 0x33:
                     kind = 'head half'
         else:
-            if text.strip():
+            if text.strip() and not _is_byzantine(name):
                 plain.append(char)
             continue
         if kind:
@@ -906,7 +917,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         words = [word for word in words if word['fontname'] not in music_fonts and word['fontname'] != 'unknown'
                  and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname'])
                           or _is_special_music(word['fontname']) or _is_aloisen(word['fontname'])
-                          or _is_nwc(word['fontname']))]
+                          or _is_nwc(word['fontname']) or _is_byzantine(word['fontname']))]
     staves = _staves(level, signs)
     if not staves:
         return None
@@ -1254,7 +1265,6 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
                 if not between:
                     head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
     _ties(staves, heads, shapes)
-    _words(staves, heads, words)
     # Choir rule, as in the reader of scans: in a system of three or more staves, a treble staff over the bass
     # staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
@@ -1263,6 +1273,27 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
         for staff in staves:
             if staff['number'] == width - 2 and clefs[staff['index']] == 'G' and low.get(staff['system']) == 'F':
                 clefs[staff['index']] = 'G8vb'
+    # On 1-staff chant pages, words that act as Ison drone marks over a lower staff belong to that staff's Ison
+    # rather than as a second verse of lyrics under the staff above.
+    ison_word_ids: set[int] = set()
+    if width == 1 and LETTERS:
+        for staff in staves:
+            gap = staff['gap']
+            clef = clefs[staff['index']] if clefs[staff['index']] in ('G', 'G8vb', 'F', 'C') else 'G'
+            if not any(head['staff'] == staff['index'] for head in heads):
+                continue
+            for word in words:
+                mark = letter_mark(word['text'], (word['x0'] + word['x1']) / 2, clef)
+                if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
+                        or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
+                    continue
+                if any((has_lyric_letters(other['text']) or any(ch in _HYPHENS for ch in other['text']))
+                       and letter_mark(other['text'], 0, clef) is None
+                       and abs(other['top'] + other['bottom'] - word['top'] - word['bottom']) <= gap
+                       and other['x0'] - word['x1'] <= LETTERS[2] * gap and word['x0'] - other['x1'] <= LETTERS[2] * gap for other in words):
+                    continue      # a syllable of the words ("A - men")
+                ison_word_ids.add(id(word))
+    _words(staves, heads, [w for w in words if id(w) not in ison_word_ids] if ison_word_ids else words)
     parts = [[] for _ in range(width + 1)]      # the last part is the ison of a chant page, where there is one
     rests = {}
     for sign in signs:
@@ -1308,16 +1339,15 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
                 for bar in plan:
                     for col in bar:
                         col[0]['voice'] = 1
-            if width == 1 and LETTERS:
+            if width == 1 and LETTERS and plan:
                 # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
                 for word in words:
+                    if id(word) not in ison_word_ids:
+                        continue
                     mark = letter_mark(word['text'], (word['x0'] + word['x1']) / 2, clef)
                     if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
-                            or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap or not plan:
+                            or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                         continue
-                    if any(letter_mark(other['text'], 0, clef) is None and abs(other['top'] + other['bottom'] - word['top'] - word['bottom']) <= gap
-                           and other['x0'] - word['x1'] <= LETTERS[2] * gap and word['x0'] - other['x1'] <= LETTERS[2] * gap for other in words):
-                        continue      # a syllable of the words ("A - men")
                     later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
                     marks[later[0] if later else len(plan) - 1].append(mark)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
@@ -1524,7 +1554,9 @@ _VOICE_MARGIN_LABELS = frozenset({'soprano', 'alto', 'tenor', 'bass', 'sop.', 't
 _FOOTER_PHRASES = (
     '©', 'copyright', 'rights reserved', 'all other rights', 'permission is granted',
     'duplicate for', 'liturgical use', 'department of liturgical', 'www.', 'http://', 'https://',
-    'oca.org', '.org/', '.com/', 'used by permission', 'pronounced:',
+    'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
+    'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
+    'used with permission', 'pronounced:',
 )
 
 
@@ -1547,7 +1579,10 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     for word in words:
         if word.get('fontname') == 'unknown' or '(cid:' in word.get('text', ''):
             continue
-        raw_norm = normalize_lyric(word['text'], word.get('fontname', ''))
+        clean_txt = ''.join(ch for ch in word.get('text', '') if not ('\ue000' <= ch <= '\uf8ff'))
+        if not clean_txt.strip():
+            continue
+        raw_norm = normalize_lyric(clean_txt, word.get('fontname', ''))
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']
                 and staff['x0'] - 2 * staff['gap'] <= word['x0'] <= staff['x1']]
         if not over:
