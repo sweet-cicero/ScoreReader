@@ -214,6 +214,39 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
             chord_notes.append(combined[idx])
             idx += 1
         chord_notes.sort(key=lambda n: (int(n.get('midi', 0)), str(n.get('step', 'C'))))
+        # In ABC 2.1 an incoming tie on (step, octave) applies to every note of that (step, octave) in the chord,
+        # so drop any conflicting different-alter duplicate on a tied-in (step, octave) while keeping untied [D,^D,].
+        tied_pkeys: dict[tuple[str, int], int] = {}
+        for n in chord_notes:
+            if n.get('tie_stop'):
+                tied_pkeys[(str(n.get('step', 'C')).strip().upper(), int(n.get('octave', 4)))] = int(n.get('alter', 0))
+        if tied_pkeys and any(
+            (str(n.get('step', 'C')).strip().upper(), int(n.get('octave', 4))) in tied_pkeys
+            and int(n.get('alter', 0)) != tied_pkeys[(str(n.get('step', 'C')).strip().upper(), int(n.get('octave', 4)))]
+            for n in chord_notes
+        ):
+            deduped: list[dict] = []
+            dropped_by_pkey: list[tuple[tuple[str, int], dict]] = []
+            for n in chord_notes:
+                pkey = (str(n.get('step', 'C')).strip().upper(), int(n.get('octave', 4)))
+                if pkey in tied_pkeys and int(n.get('alter', 0)) != tied_pkeys[pkey]:
+                    dropped_by_pkey.append((pkey, n))
+                else:
+                    deduped.append(dict(n))
+            for pkey, dn in dropped_by_pkey:
+                for sn in deduped:
+                    if (str(sn.get('step', 'C')).strip().upper(), int(sn.get('octave', 4))) == pkey:
+                        if dn.get('lyrics') and not sn.get('lyrics'):
+                            sn['lyrics'] = dn['lyrics']
+                        if dn.get('lyric') and not sn.get('lyric'):
+                            sn['lyric'] = dn['lyric']
+                            if 'syllabic' in dn:
+                                sn['syllabic'] = dn['syllabic']
+                        for flag in ('fermata', 'slur_start', 'slur_stop'):
+                            if dn.get(flag):
+                                sn[flag] = True
+                        break
+            chord_notes = deduped
         step_len = min(_frac(n['length']) for n in chord_notes)
         attached_graces = []
         while graces and _frac(graces[0].get('onset', 0)) <= onset:

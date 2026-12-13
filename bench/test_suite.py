@@ -4136,6 +4136,32 @@ def test_antiochian_engine_lyric_and_abc_fixes() -> None:
     assert '\nw:' not in star_abc, f'Expected suppressed w: line for pure \\*- token, got:\n{star_abc}'
     assert_roundtrip(star_parts, parse_abc(star_abc, strict_meter=True, strict_note_durs=True), 'StarSkip')
 
+    # 5. Conflicting untied same-(step, octave) duplicate on a tied-in chord note (come_let_us_worship p110)
+    #    is deduplicated cleanly without mutating caller dicts or disturbing untied [D,^D,] altered chords.
+    untied_dup = {'onset': Fraction(0), 'length': Fraction(3), 'voice': 1, 'step': 'F', 'alter': 0, 'octave': 3,
+                  'midi': 53, 'tie_stop': False, 'lyrics': [(1, 'men', 'single')]}
+    tied_chord_parts = [[
+        {
+            'clef': 'F', 'key': 0, 'time': (4, 4, None), 'system': 0,
+            'notes': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'F', 'alter': -1, 'octave': 3,
+                       'midi': 52, 'tie_start': True, 'lyrics': [(1, 'A', 'begin')]}],
+        },
+        {
+            'clef': 'F', 'key': 0, 'system': 0,
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(3), 'voice': 1, 'step': 'B', 'alter': 0, 'octave': 2, 'midi': 47},
+                {'onset': Fraction(0), 'length': Fraction(3), 'voice': 1, 'step': 'F', 'alter': -1, 'octave': 3,
+                 'midi': 52, 'tie_stop': True},
+                untied_dup,
+                {'onset': Fraction(3), 'length': Fraction(1), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 3, 'midi': 50},
+                {'onset': Fraction(3), 'length': Fraction(1), 'voice': 1, 'step': 'D', 'alter': 1, 'octave': 3, 'midi': 51},
+            ],
+        },
+    ]]
+    tc_abc = to_abc(tied_chord_parts, 'TiedChordConflict')
+    assert '[D,^D,]' in tc_abc and '[B,,F,]3' in tc_abc, f'Unexpected tied-chord ABC:\n{tc_abc}'
+    assert_roundtrip(tied_chord_parts, parse_abc(tc_abc, strict_meter=True, strict_note_durs=True), 'TiedChordConflict')
+
 
 TESTS = [
     test_tied_accidental_across_barline,
