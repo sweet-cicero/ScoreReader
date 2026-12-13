@@ -233,10 +233,20 @@ def _page_ties(before: list[dict], after: list[dict]) -> None:
     blocked_going = {
         id(note) for note in going
         if any(r.get('voice', 1) == note.get('voice', 1) and r['onset'] >= note['onset'] + note['length'] for r in last_rests)
+        or any(
+            o is not note and 'onset' in o and 'onset' in note and 'length' in note
+            and o.get('voice', 1) == note.get('voice', 1) and o['onset'] >= note['onset'] + note['length']
+            for o in last
+        )
     }
     blocked_coming = {
         id(note) for note in coming
         if any(r.get('voice', 1) == note.get('voice', 1) and r['onset'] < note['onset'] for r in first_rests)
+        or any(
+            o is not note and 'onset' in o and 'length' in o and 'onset' in note
+            and o.get('voice', 1) == note.get('voice', 1) and o['onset'] + o['length'] <= note['onset']
+            for o in first
+        )
     }
     active_going = [note for note in going if id(note) not in blocked_going]
     active_coming = [note for note in coming if id(note) not in blocked_coming]

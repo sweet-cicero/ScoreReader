@@ -160,6 +160,156 @@ def prepare(source: Path, page: int) -> dict | None:
     return ready
 
 
+def _is_digital_prose_pg(pg, chars: list[dict]) -> bool:
+    from .vector import (  # noqa: PLC0415
+        _is_aloisen, _is_nwc, _is_smufl, _is_sonata, _is_special_music,
+    )
+
+    if pg.images or (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 5:
+        return False
+    if len(chars) < 20:
+        return False
+    byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
+                'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
+                'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'Neanes', 'Psaltica', 'Byzant')
+    rule_chars = 0
+    for c in chars:
+        fn = c.get('fontname') or ''
+        fn_low = fn.lower()
+        if ('tte' in fn_low or _is_sonata(fn) or _is_smufl(fn) or _is_aloisen(fn)
+                or _is_nwc(fn) or _is_special_music(fn) or any(bf.lower() in fn_low for bf in byz_skip)):
+            return False
+        txt = c.get('text') or ''
+        if '(cid:' in txt or any('\ue000' <= ch <= '\uf8ff' for ch in txt):
+            return False
+        if txt in ('_', '-', '=', '\u2013', '\u2014', '\u2015', '\u2500'):
+            rule_chars += 1
+            if rule_chars >= 20:
+                return False
+    return True
+
+
+def _is_non_byzantine_pg(pg, chars: list[dict]) -> bool:
+    from .vector import (  # noqa: PLC0415
+        _is_aloisen, _is_nwc, _is_smufl, _is_sonata, _is_special_music,
+    )
+
+    other_byz = (
+        'bzbyzantina', 'bzfthores', 'bzison', 'bzloipa', 'bzxronos', 'bzpalaia',
+        'mkbyz', 'kalophonia', 'pandora', 'melodos', 'neume', 'byzant',
+        'mousik', 'papadike', 'synergia',
+    )
+    safe_pua_fonts = (
+        'neanes', 'ezpsaltica', 'ez-psaltica', 'ezspecial', 'ez-special',
+        'ezfthora', 'ez-fthora', 'ezoxeia', 'ez-oxeia', 'ezomega',
+        'albxhr', 'symbol', 'wingdings', 'webdings',
+    )
+    pg_w = max(1.0, float(pg.width))
+    pg_h = max(1.0, float(pg.height))
+    pg_area = pg_w * pg_h
+    imgs = pg.images
+    if imgs:
+        img_area = sum(max(0.0, float(im.get('width', 0.0))) * max(0.0, float(im.get('height', 0.0))) for im in imgs)
+        if (len(imgs) >= 3 or img_area >= 0.20 * pg_area
+                or any(float(im.get('width', 0.0)) >= 0.50 * pg_w and float(im.get('height', 0.0)) >= 0.05 * pg_h for im in imgs)):
+            return False
+
+    west_music_chars = 0
+    rule_chars = 0
+    for c in chars:
+        fn = c.get('fontname') or ''
+        fn_clean = fn.split('+')[-1].strip().lower()
+        if (not fn_clean or fn_clean in ('unknown', '[none]', 'none')
+                or 'cidfont' in fn_clean or 'tte' in fn_clean
+                or re.fullmatch(r'f\d+|t3.*|font0.*', fn_clean) is not None):
+            return False
+        if any(ob in fn_clean for ob in other_byz):
+            return False
+        if 'psalt' in fn_clean and 'ezpsalt' not in fn_clean and 'ez-psalt' not in fn_clean:
+            return False
+        txt = c.get('text') or ''
+        if '(cid:' in txt:
+            return False
+        is_west_m = (_is_sonata(fn) or _is_smufl(fn) or _is_aloisen(fn) or _is_nwc(fn))
+        if is_west_m and txt and not txt.isspace():
+            west_music_chars += 1
+        if any('\ue000' <= ch <= '\uf8ff' for ch in txt):
+            if not (is_west_m or _is_special_music(fn) or any(sf in fn_clean for sf in safe_pua_fonts)):
+                return False
+        if txt in ('_', '-', '=', '\u2013', '\u2014', '\u2015', '\u2500'):
+            rule_chars += 1
+
+    if rule_chars >= 20 and west_music_chars == 0:
+        return False
+    if west_music_chars >= 8:
+        return True
+    n_strokes = len(pg.lines) + len(pg.rects) + len(pg.curves)
+    return n_strokes < 20
+
+
+def _is_pure_bz_pg(pg, chars: list[dict]) -> bool:
+    from .vector import _is_aloisen, _is_nwc, _is_smufl, _is_sonata  # noqa: PLC0415
+
+    if pg.images or (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 20:
+        return False
+    bz_tags = ('bzbyzantina', 'bzfthores', 'bzison', 'bzloipa', 'bzxronos', 'bzpalaia',
+               'ez psaltica', 'ez special', 'ez fthora', 'ez oxeia')
+    bz_count = 0
+    for c in chars:
+        fn = c.get('fontname') or ''
+        if _is_sonata(fn) or _is_smufl(fn) or _is_aloisen(fn) or _is_nwc(fn):
+            return False
+        fn_low = fn.lower()
+        if any(bt in fn_low for bt in bz_tags):
+            bz_count += 1
+    return bz_count >= 10
+
+
+def _prescan_pdf_pages(source: Path, page_nums: list[int]) -> dict[int, dict]:
+    """Single-open PDF page pre-classifier for `read_hymn` so multi-page booklets extract `page.chars` once."""
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        return {}
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+        from .byzantine import _detect_family  # noqa: PLC0415
+        from .vector import _is_aloisen, _is_nwc, _is_smufl, _is_sonata  # noqa: PLC0415
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        out_meta: dict[int, dict] = {}
+        with pdfplumber.open(str(source)) as pdf:
+            n_total = len(pdf.pages)
+            for pno in page_nums:
+                if not (1 <= pno <= n_total) or pno in out_meta:
+                    continue
+                pg = pdf.pages[pno - 1]
+                chars = pg.chars
+                is_prose = _is_digital_prose_pg(pg, chars)
+                byz_fam = None if is_prose else _detect_family(chars)
+                pure_bz = False if (is_prose or byz_fam is not None) else _is_pure_bz_pg(pg, chars)
+                non_byz = True if is_prose else (False if (byz_fam is not None or pure_bz) else _is_non_byzantine_pg(pg, chars))
+                has_west_char = False if is_prose else any(
+                    _is_sonata(c.get('fontname') or '') or _is_smufl(c.get('fontname') or '')
+                    or _is_aloisen(c.get('fontname') or '') or _is_nwc(c.get('fontname') or '')
+                    or 'tte' in (c.get('fontname') or '').lower() or '(cid:' in (c.get('text') or '')
+                    for c in chars
+                )
+                no_west_staff = (
+                    byz_fam is not None and not has_west_char
+                    and (len(pg.lines) + len(pg.rects)) < 5
+                )
+                out_meta[pno] = {
+                    'digital_prose': is_prose,
+                    'byz_family': byz_fam,
+                    'pure_bz': pure_bz,
+                    'non_byz': non_byz,
+                    'skip_vec_west': is_prose or pure_bz or no_west_staff,
+                }
+        return out_meta
+    except Exception:
+        return {}
+
+
 def _is_digital_prose_page(source: Path, page: int) -> bool:
     """Returns True only when a PDF page is provably pure digital prose (zero raster images, <5 vector strokes,
     and zero music/Byzantine/TTE/CID/PUA glyphs), so `read_hymn` can skip 300-DPI `pdftoppm` rendering on it."""
@@ -168,38 +318,53 @@ def _is_digital_prose_page(source: Path, page: int) -> bool:
     try:
         import logging
         import pdfplumber  # noqa: PLC0415
-        from .vector import (  # noqa: PLC0415
-            _is_aloisen, _is_nwc, _is_smufl, _is_sonata, _is_special_music,
-        )
 
         logging.getLogger('pdfminer').setLevel(logging.ERROR)
-        byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
-                    'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
-                    'EZOxeia', 'EZ-Oxeia', 'Neanes', 'Psaltica', 'Byzant')
         with pdfplumber.open(str(source)) as pdf:
             if not (1 <= page <= len(pdf.pages)):
                 return False
             pg = pdf.pages[page - 1]
-            if pg.images or (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 5:
+            return _is_digital_prose_pg(pg, pg.chars)
+    except Exception:
+        return False
+
+
+def _is_non_byzantine_pdf_page(source: Path, page: int) -> bool:
+    """Returns True when a PDF page (after `drawn_byzantine` already returned None) provably holds no
+    non-vector, scanned, outlined, or BZByzantina Byzantine notation — i.e., pure digital prose, blank divider,
+    small-icon cover/title page, or vector Western staff page — so `--notation byzantine` skips 300-DPI
+    `pdftoppm` rendering and scanned-Byzantine OMR."""
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        return False
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        with pdfplumber.open(str(source)) as pdf:
+            if not (1 <= page <= len(pdf.pages)):
                 return False
-            chars = pg.chars
-            if len(chars) < 20:
+            pg = pdf.pages[page - 1]
+            return _is_non_byzantine_pg(pg, pg.chars)
+    except Exception:
+        return False
+
+
+def _is_pure_bz_font_page(source: Path, page: int) -> bool:
+    """Returns True when a PDF page is a digital legacy-font Byzantine page (e.g. BZByzantina) with zero raster
+    images, <20 vector strokes, and zero Western music fonts, so Western `read_hymn` on a Dual PDF skips it cleanly."""
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        return False
+    try:
+        import logging
+        import pdfplumber  # noqa: PLC0415
+
+        logging.getLogger('pdfminer').setLevel(logging.ERROR)
+        with pdfplumber.open(str(source)) as pdf:
+            if not (1 <= page <= len(pdf.pages)):
                 return False
-            rule_chars = 0
-            for c in chars:
-                fn = c.get('fontname') or ''
-                fn_low = fn.lower()
-                if ('tte' in fn_low or _is_sonata(fn) or _is_smufl(fn) or _is_aloisen(fn)
-                        or _is_nwc(fn) or _is_special_music(fn) or any(bf.lower() in fn_low for bf in byz_skip)):
-                    return False
-                txt = c.get('text') or ''
-                if '(cid:' in txt or any('\ue000' <= ch <= '\uf8ff' for ch in txt):
-                    return False
-                if txt in ('_', '-', '=', '\u2013', '\u2014', '\u2015', '\u2500'):
-                    rule_chars += 1
-                    if rule_chars >= 20:
-                        return False
-            return True
+            pg = pdf.pages[page - 1]
+            return _is_pure_bz_pg(pg, pg.chars)
     except Exception:
         return False
 
@@ -239,8 +404,10 @@ def drawn_byzantine(source: Path, page: int, name: str | None, state_before: dic
 def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                       state_before: dict | None = None, ocr: bool = False) -> dict | None:
     """Reads a scanned, photographed, outlined, or non-vector (e.g. BZByzantina) Byzantine page."""
-    # Never misread a vector Western page on a dual-notation PDF as scanned Byzantine!
+    # Never misread a pure digital prose page or a vector Western page on a dual-notation PDF as scanned Byzantine!
     if grey is None and source.suffix.lower() == '.pdf' and source.is_file():
+        if _is_digital_prose_page(source, page):
+            return None
         if drawn(source, page, None) is not None:
             return None
     if grey is None:
@@ -264,9 +431,9 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     sx = grey.shape[1] / float(pg.width)
                     sy = grey.shape[0] / float(pg.height)
                     raw_words = pg.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname'])
-                    skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
-                                  'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
-                                  'EZOxeia', 'EZ-Oxeia', 'Neanes')
+                    skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
+                                  'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
+                                  'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'Neanes')
                     kept = [w for w in raw_words if not any(sf in (w.get('fontname') or '') for sf in skip_fonts)]
                     page_text = ' '.join(w['text'] for w in kept[:40])
                     if kept:
@@ -326,9 +493,9 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
     sx = grey.shape[1] / pg_w
     sy = grey.shape[0] / pg_h
     space = float(np.median([st['space'] for st in staves]))
-    byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos',
-                'EZPsaltica', 'EZ-Psaltica', 'EZSpecial', 'EZ-Special', 'EZFthora', 'EZ-Fthora',
-                'EZOxeia', 'EZ-Oxeia', 'Neanes')
+    byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
+                'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
+                'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'Neanes')
 
     # Precompute each system's bounding interval and horizontal shift on the grey image.
     sys_info: list[dict] = []
@@ -543,6 +710,30 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', 
     return count
 
 
+def _count_result_notes(result: dict) -> int:
+    """Counts all pitched non-rest notes emitted into MusicXML/ABC across `result['parts']`
+    (including `reader.py` Ison drone parts omitted from `result['notes']`)."""
+    parts = result.get('parts')
+    if parts is not None:
+        return sum(
+            1 for part in parts for bar in part for note in (bar.get('notes') or ())
+            if not note.get('rest') and int(note.get('voice', 1)) in (1, 2)
+        )
+    return len(result.get('notes') or ())
+
+
+def _count_result_syllables(result: dict) -> int:
+    """Counts all pitched non-rest notes carrying a lyric across `result['parts']`."""
+    parts = result.get('parts')
+    if parts is not None:
+        return sum(
+            1 for part in parts for bar in part for note in (bar.get('notes') or ())
+            if not note.get('rest') and int(note.get('voice', 1)) in (1, 2)
+            and (note.get('lyric') or note.get('lyrics'))
+        )
+    return sum(1 for note in (result.get('notes') or ()) if note.get('lyric') or note.get('lyrics'))
+
+
 def write_page(out: Path, name: str, result: dict, write_abc: bool = False) -> None:
     """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
     (out / f'{name}.musicxml').write_text(result['musicxml'], encoding='utf-8')
@@ -579,7 +770,9 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                 return 2, {}, None
             if source.suffix.lower() == '.pdf' and drawing == 'auto':
                 result = drawn_byzantine(source, page, name, state_before=byzantine_state)
-            if result is None:
+                if result is None and not _is_non_byzantine_pdf_page(source, page):
+                    result = scanned_byzantine(source, page, name, state_before=byzantine_state, ocr=ocr)
+            else:
                 result = scanned_byzantine(source, page, name, state_before=byzantine_state, ocr=ocr)
             if result is None:
                 loc = f'{source}, page {page}' if source.suffix.lower() == '.pdf' else str(source)
@@ -604,8 +797,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                          'key': result['key'], 'clefs': result['clefs'], 'drawing': is_vec}
         summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
                    'symbols': 'byzantine' if result.get('byzantine') else 'drawing',
-                   'notes': len(result['notes']),
-                   'syllables': sum(1 for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
+                   'notes': _count_result_notes(result),
+                   'syllables': _count_result_syllables(result),
                    'key': result['key'], 'clefs': result['clefs'], 'seconds': round(time.time() - start, 1)}
         if result.get('byzantine'):
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
@@ -650,7 +843,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             elif lex or ocr:
                 summary['syllables'] = set_words([result], lex, shapes, name, ocr)
             write_page(out, name, result, write_abc=write_abc)
-            summary.update(systems=result['systems'], symbols='own', notes=len(result['notes']),
+            summary.update(systems=result['systems'], symbols='own', notes=_count_result_notes(result),
                            key=result['key'], clefs=result['clefs'])
     summary['seconds'] = round(time.time() - start, 1)
     return 0, summary, result
@@ -712,11 +905,24 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         read, told, byz_state = [], [], None
         page_idx = 0
         for source in sources:
-            for page in page_numbers(source, pages):
+            pnums = page_numbers(source, pages)
+            prescan = _prescan_pdf_pages(source, pnums) if (source.suffix.lower() == '.pdf' and drawing == 'auto') else {}
+            for page in pnums:
                 page_idx += 1
                 stem = f'{name}-p{page_idx}'
-                b_res = drawn_byzantine(source, page, stem, state_before=byz_state) if drawing == 'auto' else None
-                if b_res is None:
+                if source.suffix.lower() == '.pdf' and drawing == 'auto':
+                    meta = prescan.get(page)
+                    if meta is not None:
+                        b_res = drawn_byzantine(source, page, stem, state_before=byz_state) if meta['byz_family'] else None
+                        if b_res is None and meta['byz_family'] is None and not meta['non_byz']:
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                        elif b_res is None and meta['byz_family'] is not None and not _is_non_byzantine_pdf_page(source, page):
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                    else:
+                        b_res = drawn_byzantine(source, page, stem, state_before=byz_state)
+                        if b_res is None and not _is_non_byzantine_pdf_page(source, page):
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                else:
                     b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
                 if b_res is None:
                     told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
@@ -737,53 +943,70 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
         summary = {'name': name, 'notation': 'byzantine', 'family': read[0].get('byzantine_family'),
                    'mode': read[0].get('mode'), 'pages': told, 'parts': len(parts),
-                   'bars': max(len(part) for part in parts),
-                   'notes': sum(len(result['notes']) for result in read),
-                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric')),
+                   'bars': max((len(part) for part in parts), default=0),
+                   'notes': sum(_count_result_notes(result) for result in read),
+                   'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         return 0, summary
 
-    # The first look: check vector Western (and Byzantine when drawing='auto') before rendering 300-DPI images.
-    looked, shown = [], []
-    byz_state = None
+    # The first look: single-open PDF prescan + vector Western pass across all pages first so dual
+    # Western+BZByzantina booklets know `has_western` before running 300-DPI rendering on non-Western pages.
+    vec_west: list[tuple[Path, int, str, dict | None, dict | None]] = []
     has_western = False
-    has_byzantine = False
     for source in sources:
-        for page in page_numbers(source, pages):
-            stem = f'{name}-p{len(looked) + 1}'
-            result = drawn(source, page, stem) if drawing == 'auto' else None
-            byz_res = None
+        pnums = page_numbers(source, pages)
+        prescan = _prescan_pdf_pages(source, pnums) if (source.suffix.lower() == '.pdf' and drawing == 'auto') else {}
+        for page in pnums:
+            stem = f'{name}-p{len(vec_west) + 1}'
+            meta = prescan.get(page)
+            if drawing == 'auto' and (meta is None or not meta['skip_vec_west']):
+                result = drawn(source, page, stem)
+            else:
+                result = None
             if result is not None:
                 has_western = True
-            elif drawing == 'auto':
+            vec_west.append((source, page, stem, result, meta))
+
+    looked, shown = [], []
+    byz_state = None
+    has_byzantine = False
+    for source, page, stem, result, meta in vec_west:
+        byz_res = None
+        ready = None
+        if result is None and drawing == 'auto':
+            if meta is None or meta['byz_family'] is not None:
                 byz_res = drawn_byzantine(source, page, stem, state_before=byz_state)
-                if byz_res is not None:
-                    has_byzantine = True
-                    byz_state = byz_res.get('byzantine_state') or byz_state
-            is_prose = (
-                result is None and byz_res is None and drawing == 'auto'
-                and _is_digital_prose_page(source, page)
-            )
-            if is_prose:
-                ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
-            else:
-                ready = prepare(source, page) if (result is None and byz_res is None) else None
-            if result is None and byz_res is None and ready is None:
-                print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
-                return 2, {}
-            if ready is not None and ready['staves']:
-                has_western = True
-                layers = read_layers(ready['clean'], ready['places'])
-                layers['words'] = word_bands(layers)
-                ready['layers'] = layers
-                shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
-            elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
-                byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state, ocr=ocr)
-                if byz_res is not None:
-                    has_byzantine = True
-                    byz_state = byz_res.get('byzantine_state') or byz_state
-            looked.append((source, page, stem, result, byz_res, ready))
+            if byz_res is not None:
+                has_byzantine = True
+                byz_state = byz_res.get('byzantine_state') or byz_state
+            elif (has_western or notation == 'western') and (
+                meta['pure_bz'] if meta is not None else _is_pure_bz_font_page(source, page)
+            ):
+                byz_res = {'byzantine': True, '_skipped_bz': True}
+        is_prose = (
+            result is None and byz_res is None and drawing == 'auto'
+            and (meta['digital_prose'] if meta is not None else _is_digital_prose_page(source, page))
+        )
+        if is_prose:
+            ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
+        elif result is None and byz_res is None:
+            ready = prepare(source, page)
+        if result is None and byz_res is None and ready is None:
+            print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
+            return 2, {}
+        if ready is not None and ready['staves']:
+            has_western = True
+            layers = read_layers(ready['clean'], ready['places'])
+            layers['words'] = word_bands(layers)
+            ready['layers'] = layers
+            shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
+        elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
+            byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state, ocr=ocr)
+            if byz_res is not None:
+                has_byzantine = True
+                byz_state = byz_res.get('byzantine_state') or byz_state
+        looked.append((source, page, stem, result, byz_res, ready))
 
     # Pure Byzantine selection in auto mode: emit the Byzantine pages cleanly without running Western OMR.
     if notation == 'auto' and has_byzantine and not has_western:
@@ -804,9 +1027,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
         summary = {'name': name, 'notation': 'byzantine', 'family': read[0].get('byzantine_family'),
                    'mode': read[0].get('mode'), 'pages': told, 'parts': len(parts),
-                   'bars': max(len(part) for part in parts),
-                   'notes': sum(len(result['notes']) for result in read),
-                   'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
+                   'bars': max((len(part) for part in parts), default=0),
+                   'notes': sum(_count_result_notes(result) for result in read),
+                   'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         return 0, summary
@@ -876,9 +1099,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     if write_abc:
         from .abc_export import to_abc  # noqa: PLC0415
         (out / f'{name}.abc').write_text(to_abc(parts, name, names), encoding='utf-8')
-    summary = {'name': name, 'pages': told, 'parts': len(parts), 'bars': max(len(part) for part in parts),
-               'notes': sum(len(result['notes']) for result in read),
-               'syllables': sum(1 for result in read for note in result['notes'] if note.get('lyric') or note.get('lyrics')),
+    summary = {'name': name, 'pages': told, 'parts': len(parts), 'bars': max((len(part) for part in parts), default=0),
+               'notes': sum(_count_result_notes(result) for result in read),
+               'syllables': sum(_count_result_syllables(result) for result in read),
                'seconds': round(time.time() - start, 1)}
     if byzantine_skipped:
         summary['byzantine_pages'] = byzantine_skipped
