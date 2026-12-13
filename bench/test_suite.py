@@ -3059,7 +3059,7 @@ def test_byzantine_neanes_ez_and_cli() -> None:
         _mk_item(0x4D, 112, 160, font='EZSpecialII', size=20.0, w=0.0),          # backstrike ison Di (G4)
         _mk_item(0x31, 140, 160, font='EZPsaltica', size=20.0),                  # oligon (+1)
         _mk_item(0x7E, 152, 160, font='EZPsaltica', size=20.0, w=0.0),           # backstrike '~' -> total +2 -> B4 (71)
-        _mk_item(0x29, 152, 160, font='EZFthora', size=20.0, w=0.0),             # ')' Diatonic Zo -> natural B4
+        _mk_item(0x4A, 152, 160, font='EZFthora', size=20.0, w=0.0),             # 'J' Diatonic Di -> natural B4
         _mk_item(0x61, 152, 160, font='EZPsaltica', size=20.0, w=0.0),           # 'a' klasma -> len=2
         _mk_item(0x21, 180, 160, font='EZPsaltica', size=20.0),                  # apostrophos (-1) -> A4 (69)
         _mk_item(0x21, 220, 160, font='EZPsaltica', size=20.0),                  # apostrophos (-1) -> G4 (67)
@@ -3124,7 +3124,8 @@ def test_byzantine_neanes_ez_and_cli() -> None:
     assert byzantine._resolve_ez_fthora(0x40, 32, 'diatonic_di') == 'soft_chromatic'
     assert byzantine._resolve_ez_fthora(0x40, 33, 'diatonic_pa') == 'soft_chromatic_ke'
     assert byzantine._resolve_ez_fthora(0x29, 31, 'diatonic_ni') == 'grave'
-    assert byzantine._resolve_ez_fthora(0x29, 34, 'grave') == 'diatonic_ni'
+    assert byzantine._resolve_ez_fthora(0x29, 34, 'diatonic_di') == 'diatonic_ga'
+    assert byzantine._resolve_ez_fthora(0x29, 28, 'grave') == 'diatonic_ni'
 
     # 4. Cross-page state continuity + join_pages alignment across 2 Byzantine pages.
     p2_evs, _ = byzantine._attach_modifiers_and_emit(
@@ -3147,6 +3148,115 @@ def test_byzantine_neanes_ez_and_cli() -> None:
         png = Path(td) / 'blank.png'
         cv2.imwrite(str(png), np.full((64, 64), 255, np.uint8))
         assert cli.main(['read', str(png), '--notation', 'byzantine', '--out', str(out_dir)]) == 1
+
+
+def test_ez_byzantine_accuracy_fixes() -> None:
+    """Covers St. Anthony EZ pitch, interval, chromatic fthora/accidental, temporal, and multi-page header fixes."""
+    import xml.etree.ElementTree as ET
+    from scorereader import byzantine
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import parse_abc
+
+    def _mk(code: int, x0: float, y: float = 160.0, font: str = 'EZPsaltica', w: float = 18.0, _ord: int = 0) -> dict:
+        return {'x0': x0, 'x1': x0 + w, 'cx': x0 + w / 2, 'top': y - 20.0, 'bottom': y,
+                'size': 20.0, 'font': font, 'code': code, 'text': '', '_ord': _ord}
+
+    # 1. Mode text parsing: word boundaries prevent '© 2005' from turning 'Plagal First Mode' into Plagal 2,
+    #    and 4x fake-bold stamped text ('FFFFoooouuuurrrrtttthhhh MMMMooooddddeeee') collapses cleanly.
+    assert byzantine._parse_mode_text('Plagal First Mode - Text © 2005') == (29, 'diatonic_pa', 'Plagal 1')
+    assert byzantine._parse_mode_text('Orthros FFFFoooouuuurrrrtttthhhh MMMMooooddddeeee') == (32, 'diatonic_di', 'Tone 4')
+    assert byzantine.EZ_GID_MAPS[('EZSpecialII', 170)][9] == 0x45
+    assert byzantine.EZ_GID_MAPS[('EZSpecialII', 170)][14] == 0x75
+
+    # 2. Octave-aware EZ martyriai ('/' low on Di/Ke/Zo, high on Ni..Ga; EZSpecialI dedicated low martyriai)
+    assert byzantine._ez_martyria_dia(0x2E, True, 'EZPsaltica') == 27   # Low Zo (B3)
+    assert byzantine._ez_martyria_dia(0x63, True, 'EZPsaltica') == 35   # High Ni (C5)
+    assert byzantine._ez_martyria_dia(0x6D, False, 'EZSpecialI') == 25  # Low Di (G3)
+    assert not byzantine._has_ez_mode_signature([_mk(0x78, 50.0, font='EZSpecialI'), _mk(0x76, 480.0)])
+    assert byzantine._has_ez_mode_signature([_mk(0x68, 50.0, font='EZSpecialII'), _mk(0x64, 65.0, font='EZSpecialII')])
+
+    # 3. Quantity & temporal decoding:
+    #    - 'Q' (0x51 -> -1) + 0x91 ('half_self', does NOT halve predecessor!)
+    #    - 'P' (0, +1) + S1:'H' ('heteron_2note' -> 0.25, 0.75)
+    #    - 'o' (+1, +1) + 'g' ('argon_gorgon' -> prev becomes 0.5 or stays, Wait: test after 1.0 note -> 0.5, 0.5, 2.0)
+    #    - '!' + ':' + '}' ('antikenoma' consumes hapli +1 and shields from following 'S' gorgon!)
+    #    - 1-note 'D' ('digorgon' -> prev=0.5, curr=0.25, next=0.25)
+    #    - 'T' (0x54 -> -3, +1), '&' (0x26 -> -7), S1:'O' (0x4F -> -1, -1)
+    r_dur = byzantine._cluster_rows([
+        _mk(0x30, 20.0, _ord=0),                                # 0: G4 (1.0)
+        _mk(0x51, 45.0, _ord=1),                                # 1: 'Q' (-1 -> F4), 0x91 -> 0.5 (prev stays 1.0!)
+        _mk(0x91, 63.0, w=0.0, _ord=2),
+        _mk(0x50, 70.0, _ord=3),                                # 2,3: 'P' (0,+1 -> F4, G4) + S1:'H' -> (0.25, 0.75)
+        _mk(0x48, 88.0, font='EZSpecialI', w=0.0, _ord=4),
+        _mk(0x30, 95.0, _ord=5),                                # 4: G4 (1.0 -> halved to 0.5 by argon 'g'!)
+        _mk(0x6F, 120.0, _ord=6),                               # 5,6: 'o' (+1,+1 -> A4, B4) + 'g' -> (0.5, 2.0)
+        _mk(0x67, 138.0, w=0.0, _ord=7),
+        _mk(0x21, 145.0, _ord=8),                               # 7: '!' (-1 -> A4) + ':' + '}' -> 1.0 (_antikenoma=True)
+        _mk(0x3A, 163.0, w=0.0, _ord=9),
+        _mk(0x7D, 163.1, w=0.0, _ord=10),
+        _mk(0x21, 170.0, _ord=11),                              # 8: '!' (-1 -> G4) + 'S' -> 0.5 (prev A4 shielded -> stays 1.0!)
+        _mk(0x53, 188.0, w=0.0, _ord=12),
+        _mk(0x33, 195.0, _ord=13),                              # 9: '3' (+3 -> C5, halved to 0.5 by following 1-note 'D'!)
+        _mk(0x21, 220.0, _ord=14),                              # 10: '!' (-1 -> B4) + 'D' -> 0.25, next becomes 0.25!
+        _mk(0x44, 238.0, w=0.0, _ord=15),
+        _mk(0x60, 245.0, _ord=16),                              # 11: '`' (+1 -> C5, 0.25 from digorgon!)
+        _mk(0x54, 270.0, _ord=17),                              # 12,13: 'T' (-3, +1 -> G4, A4)
+        _mk(0x26, 295.0, _ord=18),                              # 14: '&' (-7 -> A3)
+        _mk(0x37, 320.0, _ord=19),                              # 15: '7' (+7 -> A4)
+        _mk(0x4F, 345.0, font='EZSpecialI', _ord=20),           # 16,17: S1:'O' (-1, -1 -> G4, F4)
+    ])[0]
+    evs_d, _ = byzantine._attach_modifiers_and_emit([r_dur], 'EZ', 32, 'diatonic_di', explicit_pitch=True)
+    assert [e['dia'] for e in evs_d] == [32, 31, 31, 32, 32, 33, 34, 33, 32, 35, 34, 35, 32, 33, 26, 33, 32, 31]
+    assert [e['length'] for e in evs_d[:12]] == [
+        Fraction(1), Fraction(1, 2), Fraction(1, 4), Fraction(3, 4),
+        Fraction(1, 2), Fraction(1, 2), Fraction(2), Fraction(1), Fraction(1, 2),
+        Fraction(1, 2), Fraction(1, 4), Fraction(1, 4),
+    ], f'bad EZ R4 durations: {[e["length"] for e in evs_d[:12]]}'
+
+    # 4. Fthorai, 2-morion diesis '+', compound low diesis '}', Chrysanthine Zo attraction, mid-page martyria & 2-pass reanchor:
+    assert byzantine._resolve_ez_fthora(0x30, 34, 'hard_chromatic_pa') == 'diatonic_ga'
+    assert byzantine._resolve_ez_fthora(0x77, 29, 'hard_chromatic_pa') == 'soft_chromatic'
+    assert byzantine._resolve_ez_fthora(0x59, 31, 'diatonic_ni') == 'soft_chromatic_ga'
+    assert byzantine._resolve_ez_fthora(0x38, 32, 'diatonic_pa') == 'zygos'
+    assert byzantine._resolve_ez_fthora(0x35, 33, 'diatonic_ni') == 'diatonic_pa'
+
+    r_mod = byzantine._cluster_rows([
+        _mk(0x31, 20.0, _ord=0),                                # +1 from D4(29) -> E4(30); '+' ignored on E! -> midi 64
+        _mk(0x2B, 38.0, font='EZFthora', w=0.0, _ord=1),
+        _mk(0x31, 45.0, _ord=2),                                # +1 -> F4(31); '+' sharpens F -> F#4 (midi 66)
+        _mk(0x2B, 63.0, font='EZFthora', w=0.0, _ord=3),
+        _mk(0x29, 70.0, _ord=4),                                # ')' (-1, -1 -> E4, D4) + low diesis '}' -> E4(64), D#4(63)!
+        _mk(0x7D, 88.0, font='EZFthora', w=0.0, _ord=5),
+        _mk(0x74, 95.0, _ord=6),                                # 't' (+5 -> B4=34), followed by C5 -> natural B4(71) attraction!
+        _mk(0x31, 120.0, _ord=7),                               # '1' (+1 -> C5=35, midi 72)
+    ])[0]
+    mid_mart = byzantine._cluster_rows([
+        _mk(0x76, 400.0, y=240.0, _ord=10),                     # Standalone mid-page martyria 'v' (Pa = D4 = 29)
+        _mk(0x56, 415.0, y=240.0, w=0.0, _ord=11),
+    ])[0]
+    assert byzantine._is_mid_martyria_row(mid_mart, 'EZ')
+    mid_mart['_mid_martyria'] = True
+    r_stanza2 = byzantine._cluster_rows([
+        _mk(0x33, 20.0, y=320.0, _ord=20),                      # +3 from reset Pa(29) -> G4(32, midi 67)!
+    ])[0]
+    evs_m, _ = byzantine._attach_modifiers_and_emit(
+        [r_mod, mid_mart, r_stanza2], 'EZ', 29, 'diatonic_pa', explicit_pitch=True, mode_label='Plagal 1',
+    )
+    assert [e['midi'] for e in evs_m] == [64, 66, 64, 63, 71, 72, 67], f'bad EZ modal pitches: {[e["midi"] for e in evs_m]}'
+
+    # Headerless 2-pass re-anchoring shifts notes BEFORE and AFTER the first martyria cleanly:
+    r_hdrless = byzantine._cluster_rows([
+        _mk(0x30, 20.0, _ord=0),                                # guessed Pa(29), true Di(32)
+        _mk(0x21, 45.0, _ord=1),                                # -1 -> Ga(31)
+        _mk(0x31, 70.0, _ord=2),                                # +1 -> Di(32)
+        _mk(0x6D, 90.0, _ord=3),                                # inline martyria 'm' = Di (32, +3 from guessed 29!)
+        _mk(0x31, 120.0, _ord=4),                               # +1 -> Ke(33) AFTER martyria must also be shifted!
+    ])[0]
+    evs_hl, st_hl = byzantine._attach_modifiers_and_emit([r_hdrless], 'EZ', 29, 'diatonic_di', explicit_pitch=False)
+    assert [e['dia'] for e in evs_hl] == [32, 31, 32, 33] and st_hl['dia'] == 33
+    parts_m, names_m, _ = byzantine._build_bars_and_ison(evs_m, -1, {'B': -1})
+    ET.fromstring(musicxml(parts_m, 'EZ Accuracy Fixes', names_m))
+    parse_abc(to_abc(parts_m, 'EZ Accuracy Fixes', names_m), strict_meter=False)
 
 
 def test_scanned_byzantine_cnn_geom_and_cli() -> None:
@@ -3932,6 +4042,7 @@ TESTS = [
     test_h6_notenet_handdet_and_handwritten_omr,
     test_vector_antiochian_fonts_and_ison_guards,
     test_byzantine_neanes_ez_and_cli,
+    test_ez_byzantine_accuracy_fixes,
     test_scanned_byzantine_cnn_geom_and_cli,
     test_multilingual_slavonic_russian_greek_arabic,
     test_oca_aloisen_reciting_lyrics_and_outlined_pdf,
