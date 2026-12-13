@@ -65,16 +65,20 @@ STEP_CLASSES: tuple[str | tuple[int, ...], ...] = (
     (2, 1),          # 20: oligon + kentema + kentemata
     (-1, -1, 1),     # 21: syneches elaphron + kentemata
     (4, 1),          # 22: hypsili + kentemata
+    (3, 1),          # 23: oligon + kentema above + kentemata
 )
 STEP_TO_ID: dict[str | tuple[int, ...], int] = {c: i for i, c in enumerate(STEP_CLASSES)}
 
 TIME_CLASSES: tuple[str, ...] = (
     'none',          # 0: 1 beat
-    'klasma',        # 1: +1 beat
-    'dipli',         # 2: +2 beats
+    'klasma',        # 1: +1 beat (klasma / hapli / argon)
+    'dipli',         # 2: +2 beats (dipli / tripli)
     'gorgon',        # 3: halves prev + curr (or both notes of 2-note compound)
     'gorgon_first',  # 4: halves prev + first note of 2/3-note compound (e.g. syneches elaphron)
-    'gorgon_dot_l',  # 5: dotted gorgon (1.5 + 0.5)
+    'gorgon_dot_l',  # 5: dotted-left gorgon (1.5 + 0.5)
+    'gorgon_dot_r',  # 6: dotted-right gorgon (0.5 + 1.5)
+    'argon_gorgon',  # 7: gorgon on (prev, first) + klasma (+1) on second note of 2-note compound
+    'digorgon',      # 8: 3 notes in 1+0.5 beat (0.5, 0.25, 0.25)
 )
 TIME_TO_ID: dict[str, int] = {c: i for i, c in enumerate(TIME_CLASSES)}
 
@@ -144,10 +148,14 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         if y < 0.02 * h or y + ch > 0.96 * h:
             continue
         asp = cw / max(1.0, ch)
+        # Skip page-wide horizontal divider rules
+        if cw > 0.35 * w and asp > 20.0 and ch <= 14 * scale:
+            continue
         ccs.append((i, x, y, cw, ch, area, asp))
-        if cw >= 28 * scale and ch <= 80 * scale and asp >= 1.35:
+        # Exclude long thin lyric-underline rules (e.g. "mankind.______") from neume-row projection
+        if cw >= 28 * scale and ch <= 80 * scale and asp >= 1.35 and not (cw > 175 * scale and asp > 16.0 and ch <= 11 * scale):
             wide_proj[y:y + ch] += cw
-        elif 7 * scale <= cw <= 42 * scale and 14 * scale <= ch <= 52 * scale and 0.28 <= asp <= 1.25:
+        elif 7 * scale <= cw <= 48 * scale and 12 * scale <= ch <= 72 * scale and 0.22 <= asp <= 1.32:
             text_proj[y:y + ch] += cw
 
     min_wide = max(80, int(110 * scale))
@@ -176,18 +184,31 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
     for ry0, ry1 in merged:
         ws = int(wide_proj[ry0:ry1].sum())
         ts = int(text_proj[ry0:ry1].sum())
-        # Reject pure lyric/title/footer bands where tall letters dominate wide strokes
-        if ts > 2.2 * ws:
+        # Reject pure lyric/title/footer/underlined-text bands where tall letters dominate wide strokes
+        if ts > 1.75 * ws:
             continue
         wccs = [c for c in ccs if c[3] >= 28 * scale and c[4] <= 80 * scale and c[6] >= 1.35
+                and not (c[3] > 175 * scale and c[6] > 16.0 and c[4] <= 11 * scale)
                 and ry0 - 15 * scale <= c[2] + c[4] / 2.0 <= ry1 + 15 * scale]
-        if len(wccs) < 2:
+        if len(wccs) < 2 or (len(wccs) == 2 and ts > 0.75 * ws):
             continue
         x_span = max(c[1] + c[3] for c in wccs) - min(c[1] for c in wccs)
         if x_span < 0.08 * w:
             continue
         yc = float(np.median([c[2] + c[4] / 2.0 for c in wccs]))
         rows.append({'y0': ry0, 'y1': ry1, 'yc': yc, 'n_wide': len(wccs), 'x_span': x_span})
+
+    # Estimate intrinsic page neume scale from canonical single horizontal Oligon/Ison bars (ref ~116px at 300 DPI).
+    # This makes crop size & column splitting font-size invariant (e.g. BZByzantina 78-95px bars vs Neanes 121px bars).
+    bar_ws = [
+        c[3] for c in ccs
+        if 52 * scale <= c[3] <= 142 * scale and 5 * scale <= c[4] <= 32 * scale and c[6] >= 3.2
+        and any(abs((c[2] + c[4] / 2.0) - r['yc']) <= 26 * scale for r in rows)
+    ]
+    if len(bar_ws) >= 4:
+        neume_scale = float(np.clip(float(np.median(bar_ws)) / 116.0, 0.55 * scale, 1.45 * scale))
+    else:
+        neume_scale = scale
 
     # Locate paired lyric band beneath each neume row
     for ri, r in enumerate(rows):
@@ -205,15 +226,58 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                     r['lyr_y1'] = lo + best + win
 
     # Segment isolated vertical neume columns in each row
+    u = neume_scale
     for ri, r in enumerate(rows):
+        r['neume_scale'] = neume_scale
         prev_lyr_bot = rows[ri - 1].get('lyr_y1', int(rows[ri - 1]['yc'] + 65 * scale)) if ri > 0 else 0
         y_top = max(0, max(prev_lyr_bot + int(4 * scale), int(r['yc'] - 100 * scale)))
         y_bot = min(h, min(r['lyr_y0'] - int(4 * scale) if 'lyr_y0' in r else h, int(r['yc'] + 70 * scale)))
         if y_bot <= y_top + 6:
             r.update(y_top=y_top, y_bot=y_bot, cols=[], row_mask=np.zeros((1, w), dtype=np.uint8))
             continue
+
+        # Identify multi-letter upper ison/drone text labels (e.g. ΜΕΛ, ΠΑ, ΒΟΥ, ΓΑ, ΔΙ, ΚΕ, ΖΩ, ΝΗ)
+        # sitting high above the neume baseline so they don't bridge adjacent columns or pollute neume crops.
+        upper_cands = sorted(
+            [c for c in ccs
+             if y_top <= c[2] + c[4] / 2.0 <= y_bot
+             and c[2] + c[4] <= r['yc'] - 24.0 * u
+             and 14.0 * scale <= c[4] <= 38.0 * scale
+             and 5.0 * scale <= c[3] <= 46.0 * scale
+             and 0.20 <= c[6] <= 2.40],
+            key=lambda c: c[1],
+        )
+        upper_ison_cids: set[int] = set()
+        used_u = [False] * len(upper_cands)
+        for idx_u, cu in enumerate(upper_cands):
+            if used_u[idx_u]:
+                continue
+            grp = [idx_u]
+            used_u[idx_u] = True
+            last_x1 = cu[1] + cu[3]
+            for j_u in range(idx_u + 1, len(upper_cands)):
+                if used_u[j_u]:
+                    continue
+                cj = upper_cands[j_u]
+                if cj[1] - last_x1 > 22.0 * scale:
+                    break
+                if (cj[1] - last_x1 >= -3.0 * scale
+                        and abs(cj[2] - cu[2]) <= 5.0 * scale
+                        and abs((cj[2] + cj[4]) - (cu[2] + cu[4])) <= 5.0 * scale):
+                    grp.append(j_u)
+                    used_u[j_u] = True
+                    last_x1 = max(last_x1, cj[1] + cj[3])
+            if len(grp) >= 2:
+                for gi in grp:
+                    upper_ison_cids.add(upper_cands[gi][0])
+
         row_mask = np.zeros((y_bot - y_top, w), dtype=np.uint8)
+        core_ccs: list[tuple[int, int]] = []
+        core_abs_y0 = r['yc'] - 18.0 * u
+        core_abs_y1 = r['yc'] + 22.0 * u
         for cid, x, y, cw, ch, area, asp in ccs:
+            if cid in upper_ison_cids:
+                continue
             cy = y + ch / 2.0
             if not (y_top <= cy <= y_bot):
                 continue
@@ -225,7 +289,14 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
             ry0 = max(y_top, y)
             ry1 = min(y_bot, y + ch)
             row_mask[ry0 - y_top:ry1 - y_top, x:x + cw][labels[ry0:ry1, x:x + cw] == cid] = 1
+            if cw >= 24.0 * u and y < core_abs_y1 and (y + ch) > core_abs_y0:
+                core_ccs.append((x, x + cw))
+
         proj = row_mask.sum(axis=0)
+        c_y0 = max(0, int(round(core_abs_y0)) - y_top)
+        c_y1 = min(y_bot - y_top, max(c_y0 + 1, int(round(core_abs_y1)) - y_top))
+        core_proj = row_mask[c_y0:c_y1, :].sum(axis=0)
+
         raw_cols: list[list[int]] = []
         in_c = False
         x0 = 0
@@ -240,28 +311,60 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         if in_c and w - x0 >= max(3, int(4 * scale)):
             raw_cols.append([x0, w])
 
-        # Recursively split wide touching columns (> 130*scale) at their deepest interior valley
+        # Recursively split merged multi-neume columns:
+        #   (a) Columns >= 74*u where two full neumes (>= 34*u each with substantial core ink) are
+        #       separated in the core baseline band (bridged only by an overhanging klasma/gorgon/fthora
+        #       or a thin <=6px serif touch at width >= 112*u), without splitting across a continuous Oligon bar;
+        #   (b) Very wide touching columns (> 130*u) at their deepest interior valley.
         final_cols: list[tuple[int, int]] = []
         stack = list(reversed(raw_cols))
+        min_left = max(12, int(round(33.0 * u)))
+        min_right = max(16, int(round(max(34.0 * scale, 44.0 * u))))
+        min_core_area = max(20, int(round(38.0 * u * u)))
+        span_pad = max(3, int(round(5.0 * u)))
         while stack:
             a, b = stack.pop()
-            if b - a > int(130 * scale):
-                m0 = a + int(0.22 * (b - a))
-                m1 = b - int(0.22 * (b - a))
+            cw_col = b - a
+            sp_best: int | None = None
+            if cw_col >= max(min_left + min_right + 2, int(round(76.0 * u))):
+                best_key = (999999, 999999, 999999)
+                mid_x = (a + b) // 2
+                for x in range(a + min_left, b - min_right + 1):
+                    cp = int(core_proj[x])
+                    fp = int(proj[x])
+                    ok_bridge = (cp == 0 and fp <= int(14 * scale))
+                    ok_touch = (cw_col >= int(round(112.0 * u)) and fp <= max(2, int(round(6.5 * scale))) and cp <= max(2, int(round(5.0 * scale))))
+                    if not (ok_bridge or ok_touch):
+                        continue
+                    # Do not cut through a single continuous horizontal Oligon/Ison bar unless very wide (>148*u)
+                    if cw_col <= int(round(148.0 * u)):
+                        if any(cx0 < x - span_pad and cx1 > x + span_pad for cx0, cx1 in core_ccs):
+                            continue
+                    if int(core_proj[a:x].sum()) < min_core_area or int(core_proj[x + 1:b].sum()) < min_core_area:
+                        continue
+                    key = (cp, fp, abs(x - mid_x))
+                    if key < best_key:
+                        best_key = key
+                        sp_best = x
+            if sp_best is None and cw_col > int(round(130.0 * max(u, 0.85 * scale))):
+                m0 = a + int(0.22 * cw_col)
+                m1 = b - int(0.22 * cw_col)
                 sub = proj[m0:m1]
                 if len(sub) > 0:
                     sp = m0 + int(np.argmin(sub))
                     if proj[sp] <= 8 * scale:
-                        stack.append([sp + 1, b])
-                        stack.append([a, sp])
-                        continue
+                        sp_best = sp
+            if sp_best is not None:
+                stack.append([sp_best + 1, b])
+                stack.append([a, sp_best])
+                continue
             final_cols.append((a, b))
         r['y_top'] = y_top
         r['y_bot'] = y_bot
         r['cols'] = final_cols
         r['row_mask'] = row_mask
 
-    return {'clean': clean, 'scale': scale, 'rows': rows}
+    return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows}
 
 
 def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
@@ -284,16 +387,17 @@ def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
 
 def extract_col_crop(clean: np.ndarray, row: dict, x0: int, x1: int, scale: float,
                      size: int = CROP_SIZE, zoom: float = 1.0) -> np.ndarray:
-    """Extracts a baseline-locked, neighbor-masked `size x size` float32 ink crop in [0, 1]."""
+    """Extracts a baseline-locked, scale-normalized, neighbor-masked `size x size` float32 ink crop in [0, 1]."""
     y_top, y_bot = row['y_top'], row['y_bot']
     yc = row['yc']
     rmask = row['row_mask']
+    u = float(row.get('neume_scale', scale))
     col_w = max(1, x1 - x0)
-    win_s = max(int(round(156 * scale * zoom)), col_w + int(round(14 * scale)))
+    win_s = max(int(round(156 * u * zoom)), col_w + int(round(14 * u)))
     half = win_s // 2
     cx = (x0 + x1) // 2
     # Center vertically slightly above yc so upper modifiers (klasma/gorgon/kentema/hypsili) fit cleanly
-    cy = int(round(yc - 10 * scale))
+    cy = int(round(yc - 10 * u))
 
     canvas = np.zeros((win_s, win_s), dtype=np.float32)
     src_y0 = max(y_top, cy - half)
@@ -387,9 +491,13 @@ def _predict_cnn(crops: np.ndarray, wts: dict[str, np.ndarray]) -> tuple[np.ndar
         x = _maxpool2(_conv_relu(x, wts['c3_w'], wts['c3_b']))   # 6x6
         x = _conv_relu(x, wts['c4_w'], wts['c4_b'])              # 6x6
         x = _conv_relu(x, wts['c5_w'], wts['c5_b'])              # 6x6
-        # 2x2 spatial quadrant average pooling (preserves top/bottom & left/right modifier positions!)
+        # Spatial pyramid pooling (supports both 3x3 avg+max grid = c*9 and legacy 2x2 avg grid = c*4)
         n, c, _, _ = x.shape
-        feat = x.reshape(n, c, 2, 3, 2, 3).mean(axis=(3, 5)).reshape(n, c * 4)
+        if wts['fc_w'].shape[1] == c * 9:
+            grid = x.reshape(n, c, 3, 2, 3, 2)
+            feat = (0.5 * (grid.mean(axis=(3, 5)) + grid.max(axis=(3, 5)))).reshape(n, c * 9)
+        else:
+            feat = x.reshape(n, c, 2, 3, 2, 3).mean(axis=(3, 5)).reshape(n, c * 4)
         h = np.maximum(feat @ wts['fc_w'].T + wts['fc_b'], 0.0)
         s_all.append(_softmax(h @ wts['step_w'].T + wts['step_b']))
         t_all.append(_softmax(h @ wts['time_w'].T + wts['time_b']))
@@ -516,6 +624,121 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
     return header_text, words
 
 
+_MODE_NUM_MAP: dict[str, int] = {
+    '1': 1, '1st': 1, 'one': 1, 'first': 1,
+    '2': 2, '2nd': 2, 'two': 2, 'second': 2,
+    '3': 3, '3rd': 3, 'three': 3, 'third': 3,
+    '4': 4, '4th': 4, 'four': 4, 'fourth': 4,
+    '5': 5, '5th': 5, 'five': 5, 'fifth': 5,
+    '6': 6, '6th': 6, 'six': 6, 'sixth': 6,
+    '7': 7, '7th': 7, 'seven': 7, 'seventh': 7,
+    '8': 8, '8th': 8, 'eight': 8, 'eighth': 8,
+}
+_BASE_NOTE_MAP: dict[str, int] = {
+    'ni': 28, 'pa': 29, 'vou': 30, 'bou': 30, 'ga': 31, 'di': 32, 'thi': 32, 'ke': 33, 'zo': 34,
+}
+
+
+def _parse_scan_mode_text(text: str) -> tuple[int | None, str | None, str, bool]:
+    """Word-bounded mode & base-pitch parser for scanned/PDF headers (immune to copyright years like '©2020'
+    and supporting 'Mode 1..8', 'Mode One Plagal', spaced 'P lagal', and explicit equations like 'Ke = A', 'Thi = G').
+    Returns (base_dia, scale_name, mode_label, explicit_base).
+    """
+    if not text:
+        return None, None, '', False
+    t = text.lower()
+    t = re.sub(r'\bp\s+l\s*a\s*g\s*a\s*l\b', 'plagal', t)
+    t = re.sub(r'\bm\s+o\s+d\s+e\b', 'mode', t)
+    t = re.sub(r'\bt\s+o\s+n\s+e\b', 'tone', t)
+    t_clean = re.sub(r'(?:©|ã|\(c\))\s*\d{4}(?:\s*[/–-]\s*\d{2,4})?', ' ', t)
+    t_clean = re.sub(r'\b(?:19|20)\d{2}(?:\s*[/–-]\s*(?:19|20)?\d{2})?\b', ' ', t_clean)
+    t_clean = re.sub(r'\b\d{1,2}/\d{1,2}/\d{2,4}\b', ' ', t_clean)
+    t_clean = re.sub(r'\b(?:psalm|ode|heirmos|eothinon|verse|troparion)\s+\d+(?:[:.]\d+)?\b', ' ', t_clean)
+
+    explicit_dia: int | None = None
+    m_eq = re.search(r'\b(ni|pa|vou|bou|ga|di|thi|ke|zo)\s*=\s*[a-g]\b', t_clean)
+    if m_eq:
+        explicit_dia = _BASE_NOTE_MAP[m_eq.group(1)]
+
+    num_tok = r'(1st|2nd|3rd|4th|5th|6th|7th|8th|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|[1-8])'
+    is_plagal = False
+    mode_num: int | None = None
+
+    m_pl1 = re.search(rf'\bplagal\s+(?:of\s+)?(?:the\s+)?(?:(?:mode|tone)\s+)?{num_tok}\b', t_clean)
+    m_pl2 = re.search(rf'\b(?:(?:mode|tone)\s+)?{num_tok}\s+(?:(?:mode|tone)\s+)?plagal\b', t_clean)
+    if m_pl1:
+        is_plagal = True
+        mode_num = _MODE_NUM_MAP[m_pl1.group(1)]
+    elif m_pl2:
+        is_plagal = True
+        mode_num = _MODE_NUM_MAP[m_pl2.group(1)]
+    elif re.search(r'\b(?:grave|varys)\b', t_clean):
+        mode_num = 7
+    else:
+        m_m1 = re.search(rf'\b(?:mode|tone)\s+{num_tok}\b', t_clean)
+        m_m2 = re.search(rf'\b{num_tok}\s+(?:mode|tone)\b', t_clean)
+        if m_m1:
+            mode_num = _MODE_NUM_MAP[m_m1.group(1)]
+        elif m_m2:
+            mode_num = _MODE_NUM_MAP[m_m2.group(1)]
+
+    dia: int | None = None
+    scale: str | None = None
+    label = ''
+    if is_plagal and mode_num is not None:
+        p_num = mode_num - 4 if mode_num > 4 else mode_num
+        if p_num == 1:
+            dia, scale, label = 29, 'diatonic_pa', 'Plagal 1'
+        elif p_num == 2:
+            if 'soft chromatic' in t_clean:
+                dia, scale, label = 32, 'soft_chromatic', 'Plagal 2'
+            else:
+                dia, scale, label = 29, 'hard_chromatic_pa', 'Plagal 2'
+        elif p_num == 3:
+            dia, scale, label = 31, 'grave', 'Grave (Tone 7)'
+        elif p_num == 4:
+            dia, scale, label = 28, 'diatonic_ni', 'Plagal 4'
+    elif mode_num is not None:
+        if mode_num == 1:
+            dia, scale, label = 29, 'diatonic_pa', 'Tone 1'
+        elif mode_num == 2:
+            dia, scale, label = 32, 'soft_chromatic', 'Tone 2'
+        elif mode_num == 3:
+            dia, scale, label = 31, 'diatonic_ga', 'Tone 3'
+        elif mode_num == 4:
+            dia, scale, label = (30, 'diatonic_ni', 'Tone 4') if 'legetos' in t_clean else (32, 'diatonic_di', 'Tone 4')
+        elif mode_num == 5:
+            dia, scale, label = 29, 'diatonic_pa', 'Tone 5'
+        elif mode_num == 6:
+            dia, scale, label = (32, 'soft_chromatic', 'Tone 6') if 'soft chromatic' in t_clean else (29, 'hard_chromatic_pa', 'Tone 6')
+        elif mode_num == 7:
+            dia, scale, label = 31, 'grave', 'Grave (Tone 7)'
+        elif mode_num == 8:
+            dia, scale, label = 28, 'diatonic_ni', 'Tone 8'
+
+    if dia is None and explicit_dia is None:
+        d_fb, s_fb, l_fb = _parse_mode_text(t_clean)
+        return d_fb, s_fb, l_fb, False
+
+    if explicit_dia is not None:
+        dia = explicit_dia
+        if 'soft chromatic' in t_clean:
+            scale = 'soft_chromatic_ke' if dia == 33 else 'soft_chromatic'
+        elif 'hard chromatic' in t_clean:
+            scale = 'hard_chromatic_di' if dia == 32 else 'hard_chromatic_pa'
+        elif 'diatonic' in t_clean and scale is None:
+            scale = 'diatonic_ni' if dia in (28, 32) else ('diatonic_ga' if dia == 31 else 'diatonic_pa')
+        scale = scale or 'diatonic_ni'
+        label = label or f'Byzantine ({STEP_TO_BYZ[dia % 7]})'
+        return dia, scale, label, True
+
+    if 'soft chromatic' in t_clean:
+        scale = 'soft_chromatic_ke' if dia == 33 else 'soft_chromatic'
+    elif 'hard chromatic' in t_clean:
+        scale = 'hard_chromatic_pa'
+    return dia, scale, label, False
+
+
 def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
                     max_penalty: float = 4.8) -> list[int] | None:
     """Finds the max log-prob sequence of STEP_CLASSES (using top-4 CNN candidates per column)
@@ -606,6 +829,16 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     for idx, (ri, _, _) in enumerate(col_meta):
         row_col_indices[ri].append(idx)
 
+    w_img = clean.shape[1]
+    u_page = float(seg.get('neume_scale', scale))
+    has_body_lyrics = len(rows) >= 2 and any('lyr_y0' in rw and rw['x_span'] > 0.48 * w_img for rw in rows[1:4])
+    raw_dys = [rows[i + 1]['yc'] - rows[i]['yc'] for i in range(len(rows) - 1) if (rows[i + 1]['yc'] - rows[i]['yc']) >= 92.0 * scale]
+    if raw_dys:
+        cadence_dy = float(np.percentile(raw_dys, 65))
+        min_row_dy = float(np.clip(0.68 * cadence_dy, 95.0 * scale, 142.0 * scale))
+    else:
+        min_row_dy = min(115.0 * scale, 120.0 * u_page)
+
     keep_rows: list[int] = []
     row_scores: dict[int, float] = {}
     for ri, r in enumerate(rows):
@@ -621,12 +854,20 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             continue
         if r['yc'] > 0.91 * h and n_notes < 6:
             continue
-        if ri == 0 and n_notes <= 2 and r['x_span'] < 0.30 * clean.shape[1]:
+        if ri == 0 and n_notes <= 2 and r['x_span'] < 0.30 * w_img:
+            continue
+        # Reject blurred centered title/mode header line above row 1 on degraded scans (no lyric band underneath)
+        if (ri == 0 and used_cnn and has_body_lyrics and 'lyr_y0' not in r
+                and r['n_wide'] <= 7
+                and (frac_notes < 0.62 or r['x_span'] < 0.48 * w_img or r['cols'][0][0] > 0.19 * w_img)):
             continue
         score = n_notes - 1.2 * n_non + 0.1 * r['n_wide']
         row_scores[ri] = score
-        # If this row is within 140*scale of the previous kept row, one is a blurred lyric row -> keep higher score!
-        if keep_rows and (r['yc'] - rows[keep_rows[-1]]['yc']) < 140.0 * scale:
+        # Deduplicate only when a fake blurred lyric band sits right under a melody row (< ~98*scale or inside its lyric band)
+        prev_r = rows[keep_rows[-1]] if keep_rows else None
+        in_prev_lyr = (prev_r is not None and 'lyr_y0' in prev_r
+                       and (prev_r['lyr_y0'] - 8.0 * scale) <= r['yc'] <= (prev_r['lyr_y1'] + 12.0 * scale))
+        if prev_r is not None and ((r['yc'] - prev_r['yc']) < min_row_dy or in_prev_lyr):
             if score > row_scores[keep_rows[-1]]:
                 keep_rows[-1] = ri
         else:
@@ -644,15 +885,26 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     time_p = time_p[kept_idx]
     mart_p = mart_p[kept_idx]
 
-    # Read optional title/mode text + OCR lyrics if requested
+    # Read optional title/mode text + OCR lyrics if requested.
+    # When pdf_words are available, reconstruct top-of-page header in spatial reading order (excluding bottom footers!).
     ocr_hdr, ocr_words = _ocr_header_and_lyrics(clean, rows, scale, use_tesseract=ocr)
-    full_hdr_text = ' '.join(t for t in (page_text, ocr_hdr) if t)
-    t_dia, t_scale, t_label = _parse_mode_text(full_hdr_text)
+    top_pdf_hdr = ''
+    if pdf_words:
+        hdr_lim = rows[0]['y_top'] + 15.0 * scale
+        hdr_ws = sorted(
+            [w for w in pdf_words if float(w.get('top', 1e9)) < hdr_lim],
+            key=lambda w: (round(float(w.get('top', 0.0)) / max(1.0, 8.0 * scale)), float(w.get('x0', 0.0))),
+        )
+        top_pdf_hdr = ' '.join(w['text'] for w in hdr_ws)
 
-    if state_before is not None and t_dia is None:
-        init_dia = state_before['dia']
-        init_scale = state_before['scale']
-        mode_label = state_before.get('mode', '')
+    t_dia, t_scale, t_label, explicit_hdr_base = _parse_scan_mode_text(top_pdf_hdr)
+    if t_dia is None:
+        t_dia, t_scale, t_label, explicit_hdr_base = _parse_scan_mode_text(' '.join(t for t in (ocr_hdr, page_text) if t))
+
+    if state_before is not None and state_before.get('dia') is not None:
+        init_dia = int(state_before['dia'])
+        init_scale = state_before.get('scale') or t_scale or 'diatonic_ni'
+        mode_label = state_before.get('mode') or t_label or f'Byzantine ({STEP_TO_BYZ[init_dia % 7]})'
         locked_from_prev = True
     else:
         locked_from_prev = False
@@ -668,43 +920,48 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             m_probs = mart_p[idx]
             best_m = int(np.argmax(m_probs[1:])) + 1
             conf = float(m_probs[best_m]) * float(step_p[idx, sid])
-            if conf >= 0.40:
+            if conf >= 0.55:
                 mart_cols.append((idx, best_m - 1, conf))
 
-    # Starting-degree voting across all confident inline martyriai (even when English mode text gave a generic
-    # mode like "Tone 4", since Tone 4 can start on Vou=E4 or Di=G4, Plagal 4 on Ni=C4 or Ga=F4!)
-    if not locked_from_prev and mart_cols:
-        # Compute raw cumulative diatonic pitch at each martyria under argmax
+    # Starting-degree voting across high-confidence inline martyriai (when header did not give an explicit equation
+    # like "Ke = A", since e.g. Tone 4 can start on Vou=E4 or Di=G4, Plagal 2 on Pa=D4, Di=G4, or Ke=A4!).
+    # Map the winning pitch class into the canonical Byzantine vocal starting range [28..34] (or Zo3=27 in Grave)
+    # rather than applying a negative shift like 29 - 3 = 26 (Low Ke = A3, one octave too low!).
+    if not locked_from_prev and not explicit_hdr_base and mart_cols:
         cum = 0
         mart_cum: list[tuple[int, int]] = []
-        m_map = {ci: pc for ci, pc, _ in mart_cols}
+        m_map = {ci: pc for ci, pc, conf in mart_cols if conf >= 0.68}
         for idx, sid in enumerate(chosen_sids):
             cls = STEP_CLASSES[sid]
             if isinstance(cls, tuple):
                 cum += sum(cls)
             elif idx in m_map:
-                mart_cum.append((init_dia + cum, m_map[idx]))
+                mart_cum.append((cum, m_map[idx]))
         if mart_cum:
-            # Score each starting shift sh in -3..+3 (slight tie-break bonus +0.6 for sh==0 if English mode matched)
-            best_sh = 0
+            cur_pc = init_dia % 7
+            best_pc = cur_pc
             best_sc = -1.0
-            for sh in (0, -1, 1, -2, 2, -3, 3):
-                hits = sum(1 for d, pc in mart_cum if (d + sh) % 7 == pc)
-                sc = hits + (0.6 if (sh == 0 and t_dia is not None) else 0.0)
+            for cand_pc in range(7):
+                hits = sum(1 for c_delta, m_pc in mart_cum if (cand_pc + c_delta) % 7 == m_pc)
+                sc = hits + (0.65 if (cand_pc == cur_pc and t_dia is not None) else 0.0)
                 if sc > best_sc:
                     best_sc = sc
-                    best_sh = sh
-            min_needed = 2 if t_dia is not None else 1
-            hits_best = sum(1 for d, pc in mart_cum if (d + best_sh) % 7 == pc)
-            if best_sh != 0 and hits_best >= min_needed:
-                init_dia += best_sh
+                    best_pc = cand_pc
+            min_needed = 3 if t_dia is not None else 1
+            hits_best = sum(1 for c_delta, m_pc in mart_cum if (best_pc + c_delta) % 7 == m_pc)
+            hits_cur = sum(1 for c_delta, m_pc in mart_cum if (cur_pc + c_delta) % 7 == m_pc)
+            if best_pc != cur_pc and hits_best >= min_needed and hits_best >= hits_cur + (2 if t_dia is not None else 1):
+                lo_dia = 27 if 'Grave' in mode_label else 28
+                cands_d = [7 * oct_ + best_pc for oct_ in (3, 4, 5) if lo_dia <= 7 * oct_ + best_pc <= 36]
+                if cands_d:
+                    init_dia = min(cands_d, key=lambda d: (abs(d - init_dia), -d))
 
     # Second pass: martyria-constrained Viterbi DP on every phrase between confident inline martyriai!
     if used_cnn and mart_cols:
         phrase_start = 0
         phrase_pc = init_dia % 7
         for m_col, target_pc, m_conf in mart_cols:
-            if m_col > phrase_start and m_conf >= 0.50:
+            if m_col > phrase_start and m_conf >= 0.62:
                 # Check if unconstrained argmax already hits target_pc
                 raw_sum = sum(
                     sum(STEP_CLASSES[chosen_sids[k]])
@@ -718,10 +975,11 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             phrase_start = m_col + 1
             phrase_pc = target_pc
 
-    # Third pass: emit Byzantine events cleanly with full ±3 martyria snapping (prevents any residual drift!)
+    # Third pass: emit Byzantine events cleanly with tessitura-regularized martyria snapping & octave-drift guard
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
     alter_map = dict(alter_map_init)
     cur_dia = init_dia
+    tess_center = float(np.clip(init_dia, 29, 33))
     pending_bar = False
     events: list[dict] = []
     mart_conf_map = {ci: (pc, conf) for ci, pc, conf in mart_cols}
@@ -736,12 +994,24 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             continue
         if s_cls == 'martyria':
             if idx in mart_conf_map and events:
-                target_pc, _ = mart_conf_map[idx]
-                snapped = _snap_to_pitch_class(cur_dia, target_pc)
-                if snapped != cur_dia and abs(snapped - cur_dia) <= 3:
-                    cur_dia = snapped
-                    step_l, alt, oct_, midi = _dia_to_pitch(cur_dia, alter_map)
-                    events[-1].update(dia=cur_dia, step=step_l, alter=alt, octave=oct_, midi=midi)
+                target_pc, m_conf = mart_conf_map[idx]
+                if m_conf >= 0.62:
+                    # Legal Chrysanthine cadential martyria gamut: [26..35] (Low Ke=A3 to High Ni'=C5; allow Low Di=25 only when already low)
+                    lo_m = 25 if (target_pc == 4 and cur_dia <= 26 and init_dia <= 29) else 26
+                    hi_m = 35
+                    cands_m = [7 * oct_ + target_pc for oct_ in (3, 4, 5) if lo_m <= 7 * oct_ + target_pc <= hi_m]
+                    if cands_m:
+                        anchor_dia = int(np.clip(cur_dia, 25, 36))
+                        best_snap = min(
+                            cands_m,
+                            key=lambda cand: abs(cand - anchor_dia) + 0.45 * max(0.0, abs(cand - tess_center) - 2.0),
+                        )
+                        if best_snap != cur_dia:
+                            prev_diff = abs(best_snap - cur_dia)
+                            cur_dia = best_snap
+                            if prev_diff <= 4:
+                                step_l, alt, oct_, midi = _dia_to_pitch(cur_dia, alter_map)
+                                events[-1].update(dia=cur_dia, step=step_l, alter=alt, octave=oct_, midi=midi)
             pending_bar = True
             continue
 
@@ -776,6 +1046,10 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             emitted.append(len(events) - 1)
 
         first_i, last_i = emitted[0], emitted[-1]
+        if t_kind == 'gorgon_first' and len(emitted) == 1:
+            # gorgon_first is a multi-note compound timing; on a 1-note column only treat as gorgon if confident
+            g_prob = float(time_p[idx, t_id]) + float(time_p[idx, TIME_TO_ID['gorgon']])
+            t_kind = 'gorgon' if g_prob >= 0.65 else 'none'
         if t_kind == 'klasma':
             events[last_i]['length'] += Fraction(1)
         elif t_kind == 'dipli':
@@ -784,6 +1058,32 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             if first_i > 0:
                 events[first_i - 1]['length'] = Fraction(3, 2)
             events[first_i]['length'] = Fraction(1, 2)
+        elif t_kind == 'gorgon_dot_r':
+            if first_i > 0:
+                events[first_i - 1]['length'] = Fraction(1, 2)
+            events[first_i]['length'] = Fraction(3, 2)
+        elif t_kind == 'argon_gorgon':
+            if len(emitted) >= 2 and first_i > 0:
+                prev_ev = events[first_i - 1]
+                prev_ev['length'] = Fraction(3, 2) if prev_ev['length'] >= Fraction(2) else Fraction(1, 2)
+                events[first_i]['length'] = Fraction(1, 2)
+                events[last_i]['length'] += Fraction(1)
+            elif first_i > 0:
+                events[first_i - 1]['length'] = Fraction(1, 2)
+                events[first_i]['length'] = Fraction(3, 2)
+        elif t_kind == 'digorgon':
+            if len(emitted) >= 3:
+                events[emitted[0]]['length'] = Fraction(1, 2)
+                events[emitted[1]]['length'] = Fraction(1, 4)
+                events[emitted[2]]['length'] = Fraction(1, 4)
+            elif len(emitted) == 2 and first_i > 0:
+                events[first_i - 1]['length'] = Fraction(1, 2)
+                events[first_i]['length'] = Fraction(1, 4)
+                events[last_i]['length'] = Fraction(1, 4)
+            elif first_i >= 2:
+                events[first_i - 2]['length'] = Fraction(1, 2)
+                events[first_i - 1]['length'] = Fraction(1, 4)
+                events[first_i]['length'] = Fraction(1, 4)
         elif t_kind == 'gorgon_first':
             if first_i > 0:
                 prev_ev = events[first_i - 1]
