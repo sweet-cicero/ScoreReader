@@ -5025,6 +5025,238 @@ def test_item3a_thick_rests_and_handwritten_near_exact_omr() -> None:
     assert all(not b['rest'] for b in slur_hits), f'Bottom-line slur belly wrongly accepted: {slur_hits}'
 
 
+def _review_payload(html_text: str) -> tuple[dict, list, dict]:
+    """The data, page pictures and download files embedded in a <name>.review.html."""
+    import json
+    import re
+    m_data = re.search(r'window\.REVIEW_DATA = (.*?);\n</script>', html_text, flags=re.S)
+    m_imgs = re.search(r'window\.REVIEW_PAGES = (.*?);\nwindow\.REVIEW_FILES = (.*?);\n</script>', html_text, flags=re.S)
+    assert m_data and m_imgs, 'review page lacks its embedded data'
+    return json.loads(m_data.group(1)), json.loads(m_imgs.group(1)), json.loads(m_imgs.group(2))
+
+
+def _assert_offline_review(path: Path) -> tuple[dict, list, dict]:
+    """A review page is one self-contained offline file: no URL of any kind, valid JS in every <script>, valid
+    embedded JSON and PNG pictures."""
+    import base64
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+    text = path.read_text(encoding='utf-8')
+    assert text.startswith('<!doctype html>'), f'{path.name}: not an HTML page'
+    for banned in ('http:', 'https:', '//', '<link', ' src=', 'url(', '@import'):
+        assert banned not in text, f'{path.name}: holds {banned!r} (the page must not reach the network)'
+    data, imgs, files = _review_payload(text)
+    assert len(imgs) == len(data['pages'])
+    for page, img in zip(data['pages'], imgs):
+        if img is None:
+            continue
+        raw = base64.urlsafe_b64decode(img + '=' * (-len(img) % 4))
+        assert raw[:8] == b'\x89PNG\r\n\x1a\n', f'{path.name}: embedded page picture is not a PNG'
+        w, h = int.from_bytes(raw[16:20], 'big'), int.from_bytes(raw[20:24], 'big')
+        assert (w, h) == (page['w'], page['h']), f'{path.name}: picture {w}x{h} != overlay {page["w"]}x{page["h"]}'
+        for note in page['notes']:
+            assert -page['r'] <= note['x'] <= w + page['r'] and -page['r'] <= note['y'] <= h + page['r'], \
+                f'{path.name}: note outside its page picture: {note}'
+    if files.get('musicxml'):
+        xml = base64.urlsafe_b64decode(files['musicxml'] + '=' * (-len(files['musicxml']) % 4)).decode('utf-8')
+        assert '<score-partwise' in xml
+    bars = data['bars']
+    assert all(bars[i]['t'] < bars[i + 1]['t'] for i in range(len(bars) - 1)), 'bar start times must increase'
+    for track in data['tracks']:
+        assert track['label'] and all(len(ev) == 3 and ev[1] > 0 for ev in track['events'])
+    for flag in data['flags']:
+        assert flag['sev'] in ('warn', 'info') and flag['kind'] in ('measure', 'note', 'lyric') and flag['title']
+        assert 0 <= flag['bar'] < len(bars)
+    if shutil.which('node'):
+        blocks = re.findall(r'<script[^>]*>(.*?)</script>', text, flags=re.S)
+        assert len(blocks) == 3
+        with tempfile.TemporaryDirectory() as td:
+            for idx, block in enumerate(blocks):
+                js = Path(td) / f'b{idx}.js'
+                js.write_text(block, encoding='utf-8')
+                proc = subprocess.run(['node', '--check', str(js)], capture_output=True, text=True, check=False)
+                assert proc.returncode == 0, f'{path.name}: script {idx} has a syntax error:\n{proc.stderr}'
+    return data, imgs, files
+
+
+def test_item4_offline_review_report() -> None:
+    """Item 4: the --review proofreading page (scorereader.review): beat-count flags that allow a pickup and its
+    final bar, tie merging in the player, low-confidence note/syllable callouts placed on the page, a self-contained
+    offline page (no URL, valid JS/JSON/PNG), and `read`/`hymn` --review with zero drift in the other outputs, on a
+    scan, a two-page hymn with --split-voices --abc, a vector PDF and a Byzantine PDF."""
+    import json
+    import shutil
+    import tempfile
+    from fractions import Fraction as F
+    from scorereader import cli, review
+    from bench.drawn_check import draw as draw_check
+
+    def nt(onset, length, midi=67, voice=1, **kw) -> dict:
+        step = {60: 'C', 62: 'D', 64: 'E', 65: 'F', 67: 'G', 69: 'A', 71: 'B', 72: 'C'}.get(midi, 'G')
+        return dict({'onset': F(onset), 'length': F(length), 'voice': voice, 'midi': midi, 'step': step, 'alter': 0,
+                     'octave': midi // 12 - 1}, **kw)
+
+    # 1. Beat counts in 4/4: a pickup (bar 1) and the final bar that completes it are fine; a short and an overfull
+    #    bar are flagged, in the voice that is wrong.
+    soprano = [
+        {'notes': [nt(0, 1, lyric='O', lyrics=[(1, 'O', 'single')])], 'clef': 'G', 'key': 0, 'time': (4, 4, None)},
+        {'notes': [nt(0, 2, 69, lyric='come', lyrics=[(1, 'come', 'single')]), nt(2, 2, 71, lyric='all', lyrics=[(1, 'all', 'single')])], 'clef': 'G', 'key': 0},
+        {'notes': [nt(0, 1, 72, lyric='ye', lyrics=[(1, 'ye', 'single')]), nt(1, 2, 71, lyric='faith', lyrics=[(1, 'faith', 'begin')])], 'clef': 'G', 'key': 0},   # short: 3 beats
+        {'notes': [nt(0, 3, 69, lyric='ful', lyrics=[(1, 'ful', 'end')]), nt(3, 2, 67, tie_start=True, lyric='joy', lyrics=[(1, 'joy', 'single')])], 'clef': 'G', 'key': 0},   # overfull: 5
+        {'notes': [nt(0, 1, 67, tie_stop=True), nt(1, 2, 65, lyric='ful', lyrics=[(1, 'ful', 'single')]), nt(3, 1, 64, lyric='and', lyrics=[(1, 'and', 'single')])], 'clef': 'G', 'key': 0},
+        {'notes': [nt(0, 3, 60, lyric='tri', lyrics=[(1, 'tri', 'single')])], 'clef': 'G', 'key': 0},   # completes the pickup
+    ]
+    bass = [
+        {'notes': [nt(0, 1, 48)], 'clef': 'F', 'key': 0, 'time': (4, 4, None)},
+        {'notes': [nt(0, 4, 53)], 'clef': 'F', 'key': 0},
+        {'notes': [nt(0, 4, 55)], 'clef': 'F', 'key': 0},
+        {'notes': [nt(0, 4, 53)], 'clef': 'F', 'key': 0},
+        {'notes': [nt(0, 4, 48)], 'clef': 'F', 'key': 0},
+        {'notes': [nt(0, 3, 48)], 'clef': 'F', 'key': 0},
+    ]
+    parts = [soprano, bass]
+    bars = review.timeline(parts)
+    assert [b['t'] for b in bars] == [0, 1, 5, 9, 14, 18], [b['t'] for b in bars]
+    found = review.measure_flags(parts, bars)
+    assert [(f['bar'], f['part'], f['got'], f['want']) for f in found] == [(2, 0, F(3), F(4)), (3, 0, F(5), F(4))], found
+    assert review.measure_flags(parts, bars, byzantine=True) == [], 'chant has no beat-count flags'
+    tracks = review.build_tracks(parts, {}, bars)
+    assert [t['label'] for t in tracks] == ['Staff 1', 'Staff 2']
+    tied = [ev for ev in tracks[0]['events'] if ev[2] == 67 and ev[0] == 12.0]
+    assert tied == [[12.0, 3.0, 67]], f'the tie over bar 4-5 must be one sound: {tracks[0]["events"]}'
+    assert review.track_labels([[{'notes': [nt(0, 1, 72, 1), nt(0, 1, 64, 2)], 'clef': 'G'}],
+                                [{'notes': [nt(0, 1, 55, 1), nt(0, 1, 48, 2)], 'clef': 'F'}]], {}) == [
+        (0, 1, 'Soprano'), (0, 2, 'Alto'), (1, 1, 'Tenor'), (1, 2, 'Bass')]
+
+    # 2. A scanned page: callouts land on the page picture, on the right bar, note and syllable.
+    space = 20.0
+    staves = [{'rows': [100.0 + k * space for k in range(5)], 'x0': 40.0, 'x1': 1560.0, 'space': space, 'system': 0},
+              {'rows': [300.0 + k * space for k in range(5)], 'x0': 40.0, 'x1': 1560.0, 'space': space, 'system': 0}]
+    page_notes, part_notes = [], []
+    for staff_no, part in enumerate(parts):
+        for bar_no, bar in enumerate(part):
+            for note in bar['notes']:
+                x = 80.0 + 250.0 * bar_no + 50.0 * float(note['onset'])
+                conf = 0.31 if (staff_no == 1 and bar_no == 4) else 0.99
+                page_notes.append(dict(note, staff=staff_no, bar=bar_no, x=x, place=0, confidence=conf,
+                                       mark={'y': staves[staff_no]['rows'][2], 'sign': None, 'dot': False}))
+                part_notes.append(note)
+    result = {'parts': parts, 'names': {}, 'notes': page_notes, 'part_notes': part_notes,
+              'layers': {'staves': staves, 'space': space, 'words': [{'top': 200, 'bottom': 230, 'x0': 60, 'x1': 1500}]},
+              'bars': {0: [60.0 + 250.0 * k for k in range(7)], 1: [60.0 + 250.0 * k for k in range(7)]}}
+    sx_ye = 80.0 + 250.0 * 2
+    syllables = [{'text': 'ye', 'x0': sx_ye - 10, 'x1': sx_ye + 12, 'band': (0, 0), 'sure': 38.0, 'join': False},
+                 {'text': 'come', 'x0': 320, 'x1': 380, 'band': (0, 0), 'sure': 96.0, 'join': False}]
+    ok, png_buf = cv2.imencode('.png', np.full((480, 1600), 255, np.uint8))
+    assert ok
+    page = {'result': result, 'kind': 'scan', 'png': bytes(png_buf), 'label': 'Page 1', 'syllables': syllables}
+    rep = review.build_report([page], parts, {}, title='Adeste')
+    by_kind = {}
+    for flag in rep['flags']:
+        by_kind.setdefault(flag['kind'], []).append(flag)
+    assert [f['bar'] for f in by_kind['measure']] == [2, 3], by_kind.get('measure')
+    assert all(f['sev'] == 'warn' and f['page'] == 0 and f['box'] for f in by_kind['measure'])
+    box2 = by_kind['measure'][0]['box']
+    assert box2[0] <= 80 + 500 <= box2[2] and box2[0] >= 300 and box2[2] <= 820, f'bar 3 box off its bar lines: {box2}'
+    unsure = [f for f in by_kind['note'] if 'Uncertain' in f['title']]
+    assert len(unsure) == 1 and unsure[0]['bar'] == 4 and unsure[0]['sev'] == 'warn' and unsure[0]['box'], unsure
+    assert '31%' in unsure[0]['detail']
+    lyric = [f for f in by_kind['lyric'] if 'ye' in f['title']]
+    assert len(lyric) == 1 and lyric[0]['sev'] == 'warn' and lyric[0]['bar'] == 2 and lyric[0]['box'][1] == 196, lyric
+    assert not any('come' in f['title'] for f in by_kind['lyric']), 'a sure syllable is not flagged'
+    assert rep['summary']['measures'] == 6 and rep['summary']['notes'] == 17 and rep['summary']['flagged'] == len(rep['flags'])
+    assert rep['summary']['high'] == round(100.0 * 16 / 17, 1)
+    assert rep['pages'][0]['w'] == 1600 and len(rep['pages'][0]['notes']) == 17 and rep['pages'][0]['boxes']
+    assert [v['n'] for v in rep['lyrics']] == [1] and rep['lyrics'][0]['lines'][0]['tok'][0][1] == 'O'
+    assert all(not np.isnan(f['t']) for f in rep['flags'])
+    for key in ('musicxml', 'abc'):
+        assert key not in rep
+    assert result['notes'][0].get('lyric') == 'O' and 'review' not in result, 'the report must not change the result'
+
+    env_keys = dict(os.environ)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        html_path = review.write_review(tmp_dir, 'adeste', [page], parts, {}, title='Adeste / O Come',
+                                        musicxml_text=musicxml(parts, 'Adeste', {}))
+        data, _, files = _assert_offline_review(html_path)
+        assert files['abc'], 'an ABC download is made even without --abc'
+        assert [f['bar'] for f in data['flags'] if f['kind'] == 'measure'] == [2, 3]
+
+        # 3. `read --review` on a scan: the other outputs are byte-identical to a run without --review.
+        png_path = tmp_dir / 'drawn.png'
+        cv2.imwrite(str(png_path), draw_check(space=20))
+        for flag_set, sub in (([], 'plain'), (['--review'], 'review')):
+            assert cli.main(['read', str(png_path), '--out', str(tmp_dir / sub), '--abc', *flag_set]) == 0
+        for suffix in ('.musicxml', '.abc', '.notes.json', '.layout.json'):
+            assert (tmp_dir / 'plain' / f'drawn{suffix}').read_bytes() == (tmp_dir / 'review' / f'drawn{suffix}').read_bytes(), \
+                f'--review changed drawn{suffix}'
+        assert not (tmp_dir / 'plain' / 'drawn.review.html').exists()
+        data, imgs, files = _assert_offline_review(tmp_dir / 'review' / 'drawn.review.html')
+        clean = cv2.imread(str(tmp_dir / 'review' / 'drawn.clean.png'), cv2.IMREAD_GRAYSCALE)
+        assert data['pages'][0]['kind'] == 'scan' and (data['pages'][0]['h'], data['pages'][0]['w']) == clean.shape
+        assert len(data['pages'][0]['notes']) == 16 and len(data['bars']) == 3 and len(data['tracks']) == 2
+        abc_b64 = files['abc']
+        import base64
+        assert base64.urlsafe_b64decode(abc_b64 + '=' * (-len(abc_b64) % 4)).decode('utf-8') == \
+            (tmp_dir / 'review' / 'drawn.abc').read_text(encoding='utf-8')
+
+        # 4. `hymn --split-voices --abc --review` over two pages: one report, two page pictures, the bars of both.
+        png2 = tmp_dir / 'drawn2.png'
+        shutil.copy(png_path, png2)
+        runs = {}
+        for flag_set, sub in (([], 'hplain'), (['--review'], 'hreview')):
+            assert cli.main(['hymn', str(png_path), str(png2), '--out', str(tmp_dir / sub), '--name', 'Two Pages',
+                             '--split-voices', '--abc', *flag_set]) == 0
+            hj = json.loads((tmp_dir / sub / 'Two Pages.hymn.json').read_text(encoding='utf-8'))
+            hj.pop('seconds', None)
+            for pg in hj.get('pages', []):
+                pg.pop('seconds', None)
+            runs[sub] = hj
+        assert runs['hplain'] == runs['hreview'], '--review changed the hymn summary'
+        for fname in ('Two Pages.musicxml', 'Two Pages.abc', 'Two Pages-p1.musicxml', 'Two Pages-p2.notes.json'):
+            assert (tmp_dir / 'hplain' / fname).read_bytes() == (tmp_dir / 'hreview' / fname).read_bytes(), \
+                f'--review changed {fname}'
+        data, imgs, _ = _assert_offline_review(tmp_dir / 'hreview' / 'Two Pages.review.html')
+        assert len(data['pages']) == 2 and all(imgs) and len(data['bars']) == 6
+        assert {b['page'] for b in data['bars']} == {0, 1}
+        assert data['pages'][1]['notes'] and min(n['t'] for n in data['pages'][1]['notes']) >= data['bars'][3]['t']
+        assert len(data['tracks']) >= 2
+
+        # 5. A vector PDF (read from its drawing, with a pdftoppm picture) and a Byzantine PDF, when the corpus is here.
+        corpus = [ROOT / 'out', Path('/home/sweet_cicero/Projects/ScoreReader/out')]
+        vec = next((c / 'oca-music/Akathists/Sitka/Sitka-GodistheLord.pdf' for c in corpus
+                    if (c / 'oca-music/Akathists/Sitka/Sitka-GodistheLord.pdf').is_file()), None)
+        byz = next((c / 'antiochian-music/Theotokia-Stavrotheotokia/Theotokion-Joy_of_all_that_sorrow-D-WNBN.pdf'
+                    for c in corpus if (c / 'antiochian-music/Theotokia-Stavrotheotokia/'
+                                        'Theotokion-Joy_of_all_that_sorrow-D-WNBN.pdf').is_file()), None)
+        if vec is not None and shutil.which('pdftoppm'):
+            for flag_set, sub in (([], 'vplain'), (['--review'], 'vreview')):
+                assert cli.main(['read', str(vec), '--out', str(tmp_dir / sub), '--name', 'vec', '--split-voices',
+                                 '--abc', *flag_set]) == 0
+            for suffix in ('.musicxml', '.abc', '.notes.json'):
+                assert (tmp_dir / 'vplain' / f'vec{suffix}').read_bytes() == (tmp_dir / 'vreview' / f'vec{suffix}').read_bytes()
+            data, imgs, _ = _assert_offline_review(tmp_dir / 'vreview' / 'vec.review.html')
+            assert data['pages'][0]['kind'] == 'vector' and imgs[0] and len(data['pages'][0]['notes']) >= 40
+            labels = [t['label'] for t in data['tracks']]
+            assert [lb for lb in labels if '\u00b7' not in lb or lb.endswith('Voice 1')] and \
+                {lb.split(' \u00b7 ')[0] for lb in labels} == {'Soprano', 'Alto', 'Tenor', 'Bass'}, labels
+            assert data['lyrics'] and data['lyrics'][0]['lines'][0]['tok'][0][1].startswith('God')
+        if byz is not None and shutil.which('pdftoppm'):
+            assert cli.main(['hymn', str(byz), '--notation', 'byzantine', '--out', str(tmp_dir / 'byz'),
+                             '--name', 'byz', '--review']) == 0
+            data, imgs, _ = _assert_offline_review(tmp_dir / 'byz' / 'byz.review.html')
+            assert data['notation'] == 'byzantine' and data['pages'][0]['kind'] == 'byzantine' and imgs[0]
+            assert 'Ison' in [t['label'] for t in data['tracks']] and 'Melody' in [t['label'] for t in data['tracks']]
+            assert not any(f['kind'] == 'measure' for f in data['flags']) and data['lyrics']
+    for key in ('SCOREREADER_HEADNET', 'SCOREREADER_OCR_LANGUAGE'):
+        if key in env_keys:
+            os.environ[key] = env_keys[key]
+        else:
+            os.environ.pop(key, None)
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -5088,6 +5320,7 @@ TESTS = [
     test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr,
     test_byzantine_viterbi_deskew_mode_and_weights,
     test_item3a_thick_rests_and_handwritten_near_exact_omr,
+    test_item4_offline_review_report,
 ]
 
 

@@ -1,8 +1,8 @@
 """The command: a page of a score in, its notes out. Everything runs on this computer.
 
-usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader folder <input_folder> --out <folder> [--notation auto|western|byzantine] [--split-voices] [--abc] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader folder <input_folder> --out <folder> [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
        python -m scorereader layers <page.png | score.pdf> --out <folder> [--page N]
        python -m scorereader layout <page.png | score.pdf> --out <folder> [--page N]
 
@@ -51,6 +51,10 @@ NumPy and OpenCV. --headnet names other weights, and --headnet off reads the not
 
 A PDF page is made into an image at 300 dpi with pdftoppm. A page that is a photo kept with no size of its own (a
 phone picture at 72 dpi makes a page of 42 by 56 inches) is made as long as an A4 page at 300 dpi.
+
+--review also writes <name>.review.html (scorereader.review): one page that opens offline in any browser, with the
+pictures of the pages, callouts on the measures, notes and syllables that deserve a second look, and a player with a
+solo and mute switch for each part. It is written after the other files, and changes none of them.
 """
 from __future__ import annotations
 
@@ -803,13 +807,16 @@ def attach_ocr_lyrics_to_vector(source: Path, page: int, result: dict, lex=None,
 
 
 def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
-              ocr: bool = False, language: str | None = None) -> int:
+              ocr: bool = False, language: str | None = None, keep: dict | None = None) -> int:
     """Reads the words of the pages of a hymn that were read as images, all pages together (one copyist draws a
     letter the same way on each page), and sets each syllable under its note. Returns how many were set.
 
     `shapes` names a file of letter shapes (--shapes): the shapes that earlier hymns named help to name the letters
     of this hymn, and the shapes that this hymn names are added to the file under `name` (in place of the ones it
-    held under that name)."""
+    held under that name).
+
+    `keep` (for --review): a dict that receives, for id() of each page's result, the syllables that were read on it
+    (with Tesseract's confidence), so the review page can show the uncertain ones. It changes nothing that is set."""
     from .letters import page_glyphs  # noqa: PLC0415
     from .lyrics import load_shapes, read_words, save_shapes, set_under  # noqa: PLC0415
     from .music import musicxml  # noqa: PLC0415
@@ -823,7 +830,10 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
         count = 0
         opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
         for number, result in images:
-            count += set_under(result, read_rows(result['layers'], number, lex, opened, language_spec=language), number)
+            rows = read_rows(result['layers'], number, lex, opened, language_spec=language)
+            if keep is not None:
+                keep[id(result)] = list(rows)
+            count += set_under(result, rows, number)
             result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
         return count
     glyphs = [glyph for number, result in images for glyph in page_glyphs(result['layers'], number)]
@@ -837,6 +847,8 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
         syllables = read_words(glyphs, lex)
     count = 0
     for number, result in images:
+        if keep is not None:
+            keep[id(result)] = [s for s in syllables if (s.get('band') or (None,))[0] == number]
         count += set_under(result, syllables, number)
         result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
     return count
@@ -887,6 +899,32 @@ def _write_score_exports(out: Path, name: str, result: dict,
     return None
 
 
+def _page_label(source: Path, page: int, number: int | None = None) -> str:
+    where = f'{source.name}, page {page}' if source.suffix.lower() == '.pdf' else source.name
+    return where if number is None else f'Page {number} \u00b7 {where}'
+
+
+def _write_review(out: Path, name: str, entries: list[tuple], parts: list, names: dict | None, *,
+                  write_abc: bool = False, split_voices: bool = False, byzantine: bool = False,
+                  play: tuple | None = None, keep: dict | None = None):
+    """Writes <name>.review.html (--review) after every other output was written; it reads what was read and
+    changes none of it. `entries`: (result, stem, source, page, label) for each page that was read."""
+    from .review import page_entry, try_write_review  # noqa: PLC0415
+    pages = [page_entry(result, out, stem, source, page, label, syllables=(keep or {}).get(id(result)))
+             for result, stem, source, page, label in entries]
+    xml_path, abc_path = out / f'{name}.musicxml', out / f'{name}.abc'
+    musicxml_text = xml_path.read_text(encoding='utf-8') if xml_path.is_file() else None
+    abc_text = abc_path.read_text(encoding='utf-8') if (write_abc and abc_path.is_file()) else None
+    play_parts = play_names = None
+    if play is not None:
+        play_parts, play_names = play
+    elif split_voices and not byzantine and parts:
+        from .music import explode_voices  # noqa: PLC0415
+        play_parts, play_names = explode_voices(parts, names)
+    return try_write_review(out, name, pages, parts, names, title=name, musicxml_text=musicxml_text,
+                            abc_text=abc_text, play_parts=play_parts, play_names=play_names, byzantine=byzantine)
+
+
 def write_page(out: Path, name: str, result: dict, write_abc: bool = False,
                split_voices: bool = False) -> None:
     """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
@@ -903,7 +941,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
              ties_before: list | None = None, meter_before: tuple | None = None,
              write_abc: bool = False, notation: str = 'auto',
              byzantine_state: dict | None = None, page_idx: int = 0,
-             language: str | None = None, split_voices: bool = False) -> tuple[int, dict, dict | None]:
+             language: str | None = None, split_voices: bool = False,
+             write_review: bool = False) -> tuple[int, dict, dict | None]:
     """Does `command` ('read', 'layers' or 'layout') on one page and writes its files to `out`. Returns the exit
     code, the summary that the command prints, and what the reader gave (None when nothing was read). `looked` is
     what a first look at the page gave already: (the drawing's result or None, what prepare() gave or None). With
@@ -953,6 +992,10 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
             summary.update(notation='byzantine', family=result.get('byzantine_family'), mode=result.get('mode'))
         (out / f'{name}.notes.json').write_text(json.dumps(notes_payload, ensure_ascii=False), encoding='utf-8')
+        if write_review and command == 'read':
+            _write_review(out, name, [(result, name, source, page, _page_label(source, page))],
+                          result.get('parts') or [], result.get('names'), write_abc=write_abc,
+                          split_voices=split_voices, byzantine=bool(result.get('byzantine')))
         return 0, summary, result
     ready = ready or prepare(source, page)
     if ready is None:
@@ -967,7 +1010,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             if byz_img is not None:
                 return read_one(command, source, page, out, name, drawing, looked=(byz_img, None),
                                 write_abc=write_abc, notation='byzantine',
-                                byzantine_state=byzantine_state, language=language)
+                                byzantine_state=byzantine_state, language=language,
+                                write_review=write_review)
         print(f'ScoreReader: no staff found on {source}' + (f', page {page}' if source.suffix.lower() == '.pdf' else '')
               + '. Check that the page is upright and holds music.', file=sys.stderr)
         return 1, {'name': name, 'staves': 0}, None
@@ -989,10 +1033,11 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                                ties_before=ties_before, layers=ready.get('layers'), meter_before=meter_before)
             cv2.imwrite(str(out / f'{name}.layers.png'), picture(result['layers']))
             pdf_syls = attach_pdf_lyrics(source, page, ready, result, page_idx=page_idx) if drawing == 'auto' else 0
+            review_syls: dict | None = {} if (write_review and command == 'read') else None
             if pdf_syls:
                 summary['syllables'] = pdf_syls
             elif lex or ocr:
-                summary['syllables'] = set_words([result], lex, shapes, name, ocr, language=language)
+                summary['syllables'] = set_words([result], lex, shapes, name, ocr, language=language, keep=review_syls)
             write_page(out, name, result, write_abc=write_abc, split_voices=split_voices)
             summary.update(systems=result['systems'], symbols='own', notes=_count_result_notes(result),
                            key=result['key'], clefs=result['clefs'])
@@ -1000,6 +1045,10 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                 from .music import explode_voices  # noqa: PLC0415
                 summary['parts'] = len(explode_voices(result['parts'], result.get('names'))[0])
     summary['seconds'] = round(time.time() - start, 1)
+    if write_review and command == 'read' and result is not None:
+        _write_review(out, name, [(result, name, source, page, _page_label(source, page))],
+                      result.get('parts') or [], result.get('names'), write_abc=write_abc,
+                      split_voices=split_voices, keep=review_syls)
     return 0, summary, result
 
 
@@ -1032,7 +1081,8 @@ def page_numbers(source: Path, wanted: str | None) -> list[int]:
 def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: str | None = None, drawing: str = 'auto',
               key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
               write_abc: bool = False, notation: str = 'auto',
-              language: str | None = None, split_voices: bool = False) -> tuple[int, dict]:
+              language: str | None = None, split_voices: bool = False,
+              write_review: bool = False) -> tuple[int, dict]:
     """Reads the pages of a hymn in order and joins them: <name>.musicxml holds the whole hymn. Each page is also
     written as `read` writes it. The key signature holds for the whole hymn: a first look at every page lets the
     staves of all pages vote for it together. A page without a key signature has the key of the page before, and
@@ -1050,6 +1100,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     from .words import word_bands  # noqa: PLC0415
     start = time.time()
     name = name or sources[0].stem
+    review_pages: list[tuple] = []
+    review_syls: dict | None = {} if write_review else None
     for source in sources:
         if not source.is_file():
             print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
@@ -1091,6 +1143,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                                               write_abc=write_abc, notation='byzantine')
                 told.append(dict(summary, source=str(source), page=page, read=True))
                 read.append(result)
+                if result is not None:
+                    review_pages.append((result, stem, source, page, _page_label(source, page, len(read))))
         if not read:
             print(f'ScoreReader: no Byzantine notation found in {sources[0]}.', file=sys.stderr)
             return 1, {'name': name, 'pages': told}
@@ -1107,6 +1161,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
+        if write_review:
+            _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
         return 0, summary
 
     # The first look: single-open PDF prescan + vector Western pass across all pages first so dual
@@ -1179,6 +1235,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                                           write_abc=write_abc, notation='byzantine')
             told.append(dict(summary, source=str(source), page=page, read=True))
             read.append(result)
+            if result is not None:
+                review_pages.append((result, stem, source, page, _page_label(source, page, len(read))))
         parts, names = join_pages(read)
         out.mkdir(parents=True, exist_ok=True)
         (out / f'{name}.musicxml').write_text(musicxml(parts, name, names), encoding='utf-8')
@@ -1192,6 +1250,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
+        if write_review:
+            _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
         return 0, summary
 
     whole = hymn_key(shown)
@@ -1267,11 +1327,12 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                         json.dumps(notes_payload, ensure_ascii=False), encoding='utf-8',
                     )
                     told[told_i]['syllables'] = _count_result_syllables(result)
-    if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language):
+    if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language, keep=review_syls):
         for stem, result in zip(stems, read):
             if result.get('layers') and not result.get('pdf_lyrics'):
                 write_page(out, stem, result, write_abc=write_abc, split_voices=split_voices)
     parts, names = join_pages(read)
+    joined_parts, joined_names = parts, names
     if split_voices:
         from .music import explode_voices  # noqa: PLC0415
         parts, names = explode_voices(parts, names)
@@ -1288,13 +1349,19 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     if whole is not None:
         summary['key'] = whole
     (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
+    if write_review:
+        entries = [(result, stem, src_p, pno_p, _page_label(src_p, pno_p, idx + 1))
+                   for idx, (stem, result, (src_p, pno_p, _)) in enumerate(zip(stems, read, read_meta))]
+        _write_review(out, name, entries, joined_parts, joined_names, write_abc=write_abc,
+                      play=(parts, names) if split_voices else None, keep=review_syls)
     return 0, summary
 
 
 def read_folder(folder: Path, out: Path, drawing: str = 'auto', key_before: int | None = None,
                 lex=None, shapes: str | None = None, ocr: bool = False,
                 write_abc: bool = False, notation: str = 'auto',
-                language: str | None = None, split_voices: bool = False) -> tuple[int, dict]:
+                language: str | None = None, split_voices: bool = False,
+                write_review: bool = False) -> tuple[int, dict]:
     """Reads every PDF or PNG score inside `folder` (recursively) into matching subdirectories under `out`."""
     start = time.time()
     if not folder.is_dir():
@@ -1315,6 +1382,7 @@ def read_folder(folder: Path, out: Path, drawing: str = 'auto', key_before: int 
         code_i, sum_i = read_hymn(
             [src], sub_out, src.stem, None, drawing, key_before, lex, shapes, ocr,
             write_abc=write_abc, notation=notation, language=language, split_voices=split_voices,
+            write_review=write_review,
         )
         if code_i == 0:
             ok_count += 1
@@ -1364,6 +1432,9 @@ def main(argv=None) -> int:
                         help='Write standalone ABC 2.1 notation to <name>.abc for read, hymn, and folder commands.')
     parser.add_argument('--split-voices', action='store_true',
                         help='Explode closed-score vocal staves and divisi chords into independent vocal parts (Soprano, Alto, Tenor, Bass).')
+    parser.add_argument('--review', action='store_true',
+                        help='Also write <name>.review.html: one offline page with the scan, callouts on what deserves a '
+                             'second look, and a player with a solo/mute switch for each part (read, hymn, folder).')
     args = parser.parse_args(argv)
     shapes = args.shapes or setting('SHAPES')
     ocr = args.tesseract or setting('OCR') == 'tesseract'
@@ -1393,7 +1464,7 @@ def main(argv=None) -> int:
             Path(args.source[0]), Path(args.out), args.drawing, args.key_before,
             word_list(args.words, ocr=ocr, language=args.language), shapes, ocr,
             write_abc=args.abc, notation=args.notation, language=args.language,
-            split_voices=args.split_voices,
+            split_voices=args.split_voices, write_review=args.review,
         )
     elif args.command == 'hymn':
         if args.pages is not None:
@@ -1404,7 +1475,7 @@ def main(argv=None) -> int:
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
                                   args.drawing, args.key_before, word_list(args.words, ocr=ocr, language=args.language),
                                   shapes, ocr, write_abc=args.abc, notation=args.notation, language=args.language,
-                                  split_voices=args.split_voices)
+                                  split_voices=args.split_voices, write_review=args.review)
     else:
         if len(args.source) > 1:
             parser.error(f'{args.command} takes one page; `hymn` reads several')
@@ -1417,6 +1488,7 @@ def main(argv=None) -> int:
             shapes=shapes, ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read',
             notation=args.notation, language=args.language,
             split_voices=args.split_voices and args.command == 'read',
+            write_review=args.review and args.command == 'read',
         )
     if summary:
         print(json.dumps(summary))
