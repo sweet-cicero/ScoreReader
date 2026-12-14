@@ -107,7 +107,7 @@ Pass `--headnet off` to turn all neural networks off and read by geometric rules
 
 Choir music needs its words, so ScoreReader reads the text rows underneath the music and matches every syllable to its note:
 
-- **Digital & outlined PDFs:** Lyrics stored as text inside a PDF are read directly in UTF-8 — including multi-word reciting-tone chant phrases and outlined-music PDFs where only the text stayed digital — supporting **English, Church Slavonic, Russian Cyrillic, Modern & Polytonic Greek** (including automatic decoding of legacy `SymbolGreek` / `SuperGreek` fonts used in older Orthodox PDFs), and **Arabic** (including automatic right-to-left Presentation Forms cleanup).
+- **Digital & outlined PDFs:** Lyrics stored as text inside a PDF are read directly in UTF-8 — including multi-word reciting-tone chant phrases and outlined-music PDFs where only the text stayed digital — supporting **English, Church Slavonic, Russian Cyrillic, Modern & Polytonic Greek, Romanian**, and **Arabic** (including automatic right-to-left Presentation Forms cleanup), with automatic decoding of legacy non-Unicode Cyrillic/Slavonic (`VremyaFWF`, `Church-Slavonic`), Greek (`SymbolGreek`, `SuperGreek`, `GreekOldFace`, `GraecaII`), and stripped-`ToUnicode` TrueType/CFF PDF fonts — plus automatic 300-DPI lyric-band OCR fallback when a vector PDF's lyric font is unmapped and `--tesseract` is enabled.
 - **Scanned & handwritten pages (recommended: `--tesseract`):** ScoreReader isolates each row of lyrics (so text recognition never gets confused by music notes), reads it with **Tesseract** (an open-source offline text reader) alongside ScoreReader's built-in handwritten word neural network (`lyricnet.npz` for English), and places each syllable under its note.
   - **Multiple languages & bilingual verses:** Pass `--language slavonic`, `--language russian`, `--language greek`, `--language polytonic`, `--language arabic`, `--language romanian`, or stacked-verse combinations like `--language eng+rus`, `--language eng+slavonic`, `--language eng+grc`, or `--language eng+ara`. ScoreReader routes each lyric row to its detected script — keeping full English dictionary and `lyricnet.npz` cleanup on English verses while protecting non-Latin verses from cross-script confusion — automatically falls back to a sibling script when an ancient Tesseract pack is absent (`slavonic`/`chu` → `rus`, `polytonic`/`grc` → `ell`), aligns right-to-left Arabic words, inter-note hyphens, and tatweels (`ـ`) left-to-right under the notes, and resolves multi-pack languages split across system data and `--second <folder>`.
   - Optional: `--second <folder>` lets you point to extra or higher-accuracy Tesseract `.traineddata` files (used both as a second opinion on tricky lines and for split traineddata resolution when extra language packs live in a separate folder).
@@ -129,7 +129,7 @@ ScoreReader is accurate enough to save hours of manual typing, though results sh
 | **Scanned & outlined Byzantine pages** (held-out `Neanes`/`EZ` scans, degraded photocopies, 14 unseen `BZByzantina` dual PDFs, 2 unseen outlined PDFs) | **96.1% / 94.8%** interval *(89.7% / 91.3% exact pitch, clean `Neanes`/`EZ` scans)* · **96.7% / 95.7%** interval *(92.7% / 91.7% exact pitch, degraded scans)* · **89.2%** melody interval *(82.2% raw vs. two-voice Western, 72.0% exact pitch, zero-shot unseen `BZByzantina`)* | Melody + martyria anchor | Klasma, dipli, gorgon & barlines | PDF text or `--tesseract` | Offline `byznet.npz` (`--notation auto` or `byzantine`) |
 | **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.19%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
 | **Heavy photocopies** (15 thick/faded scans) | **98.08%** *(94.12% raw)* | **97.11%** *(90.93% raw)* | **81.93%** pauses · **100%** beat counts | **96.69%** *(94.51% raw)* | Strong results; light proofreading recommended |
-| **Multilingual & bilingual scanned lyrics** (42 clean & photocopy-degraded runs across Russian, Church Slavonic, Greek, Arabic, Romanian, bilingual stacked verses & scanned Byzantine) | **100%** *(42/42 valid MusicXML & strict ABC `w:` roundtrip)* | **95.6% / 97.7%** bilingual Verse-1 / Verse-2 retention | LTR & RTL Arabic note/hyphen alignment | **89.2% clean / 83.7% degraded** syllable F1 *(97.7% Greek, 97.0% Russian, 96.1% bilingual `eng+ara`, 92.5% `eng+grc`, 89.6% `eng+slavonic`, 86.7% `eng+rus`)* | Offline `--tesseract --language` |
+| **Multilingual & bilingual scanned lyrics** (42 clean & photocopy-degraded runs across Russian, Church Slavonic, Greek, Arabic, Romanian, bilingual stacked verses & scanned Byzantine) | **100%** *(42/42 valid MusicXML & strict ABC `w:` roundtrip)* | **96.1% / 97.7%** bilingual Verse-1 / Verse-2 retention | LTR & RTL Arabic note/hyphen alignment | **91.5% clean / 87.5% degraded** syllable F1 *(100% bilingual `eng+ara`, 97.7% Greek, 97.0% Russian, 92.5% `eng+grc`, 90.6% / 93.8% vocalized/tatweel Arabic, 92.0% / 85.0% scanned Byzantine multilingual, 89.6% `eng+slavonic`, 86.7% `eng+rus`)* | Offline `--tesseract --language` |
 
 *Note: Crisp printed, handwritten, and heavy photocopy scores above are checked note-for-note against what is actually drawn on the scanned page (skipping torn/damaged spots or unrelated hymns sharing the same sheet). Before that page-level check, raw automatic matching against separately typed reference files scores 93.78% on crisp printed scans, 93.16% on handwritten scans, and 94.12% on heavy photocopies.*
 
@@ -160,11 +160,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 59 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 60 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 59 unit and regression tests
+python bench/test_suite.py    # Runs 60 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
