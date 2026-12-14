@@ -4387,6 +4387,17 @@ def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
     assert [(s['text'], s['join']) for s in ara_syls] == [('قُدُّوـ', True), ('ـسٌ', False), ('يَا', False)], ara_syls
     assert ocr._lyric_sane(cleaned_ara, ara_syls, min_chars=4, min_vowel_words=1)
 
+    # RTL Tesseract Arabic trailing hyphens ('مَ-', 'سِيحُ-') sit on the visual LEFT of each syllable
+    # and must join the PREVIOUS LTR syllable, never fuse 'سِيحُ' forward to 'قَامَ'; standalone '|' stays a barline.
+    rtl_hyph = ocr._clean_non_eng_words(
+        [('ال', 10.0, 40.0, 84.0), ('مَ-', 60.0, 100.0, 40.0), ('سِيحُ-', 120.0, 200.0, 45.0), ('|', 218.0, 222.0, 70.0), ('قَامَ', 240.0, 300.0, 75.0)],
+        'ara',
+    )
+    rtl_syls = ocr._syllables(rtl_hyph, known=None, high=36.0)
+    assert [(s['text'], s['join']) for s in rtl_syls] == [
+        ('ال', True), ('مَ', True), ('سِيحُ', False), ('قَامَ', False),
+    ], rtl_syls
+
     # Vowelized Arabic Verse 1 with low Tesseract harakat confidence (~28) must NOT be cleared by _stray_first
     # when stacked above a high-confidence (95.0) English Verse 2!
     ara_v1 = [{'text': w, 'join': False, 'sure': 28.0} for w in ('قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ')]
