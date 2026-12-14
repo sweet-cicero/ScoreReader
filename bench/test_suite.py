@@ -4598,6 +4598,227 @@ def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
                 os.environ['SCOREREADER_OCR_SECOND'] = prev_sec_env
 
 
+def test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr() -> None:
+    """Verifies virtual RTL tatweel-split Arabic word rejoining, phonological grapheme re-partitioning,
+    cross-system `lead_join` syllabic tagging, harakat/rasm mending, Greek compound splitting, melisma
+    underline scrubbing, and degraded scanned Byzantine multilingual segmentation & OCR."""
+    import tempfile
+    from PIL import Image, ImageDraw, ImageFont
+    from scorereader import byz_scan, cli, lyrics, ocr, scripts
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import assert_roundtrip, musicxml_to_parts, parse_abc
+
+    # 1. Phonological Arabic grapheme re-partitioning across LTR note cluster widths
+    assert ocr._partition_arabic_word('المَسِيحُ', [30, 42, 78]) == ['ال', 'مَ', 'سِيحُ']
+    assert ocr._partition_arabic_word('بَيْنِ', [38, 34]) == ['بَيْ', 'نِ']
+    assert ocr._partition_arabic_word('الأَمْوَاتِ', [54, 62]) == ['الأَمْ', 'وَاتِ']
+    assert ocr._partition_arabic_word('الحَيَاةَ', [50, 52]) == ['الحَ', 'يَاةَ']
+
+    # 2. Conservative Arabic harakat/rasm typo mending (preserving harakat & high-conf OOV words)
+    assert ocr._mend_arabic_word('المَؤْتَ', 45.0) == ('المَوْتَ', True)
+    assert ocr._mend_arabic_word('المَؤت', 85.0) == ('المَوت', True)
+    m_qud, ok_qud = ocr._mend_arabic_word('قُنُوسٌ', 42.0)
+    assert ok_qud and ocr._ara_skeleton(m_qud) == 'قدوس' and '\u064f' in m_qud, (m_qud, ok_qud)
+    # High-confidence OOV proper noun must never be altered
+    assert ocr._mend_arabic_word('برثولوماوس', 86.0) == ('برثولوماوس', False)
+
+    # 3. Greek touching-word compound & interior breathing splitter + intra-page inflection disambiguation
+    split_grc = ocr._split_merged_non_eng_tokens(
+        [
+            ('Ἁγίων', 10.0, 70.0, 92.0),
+            ('ἀνάπαυσον', 80.0, 175.0, 93.0),
+            ('Χριστέ', 185.0, 250.0, 91.0),
+            ('Ἁγίωάνάπαυσον', 260.0, 400.0, 48.0),
+            ('ἀνάπαυσδριστέ', 410.0, 550.0, 46.0),
+            ('Ἁγίωάνάπαυσονχριστέ.', 560.0, 760.0, 44.0),
+        ],
+        'grc',
+    )
+    grc_skels = [ocr._non_eng_skeleton(t, 'grc') for t, _, _, _ in split_grc]
+    assert grc_skels == [
+        'αγιων', 'αναπαυσον', 'χριστε',
+        'αγιων', 'αναπαυσον',
+        'αναπαυσον', 'χριστε',
+        'αγιων', 'αναπαυσον', 'χριστε',
+    ], split_grc
+    assert split_grc[-1][0].endswith('.'), split_grc
+
+    # 4. Melisma extender underline scrubber erases baseline `_______` rules without erasing upper letter ink
+    strip_u = np.full((56, 260), 255, dtype=np.uint8)
+    cv2.rectangle(strip_u, (24, 16), (76, 36), 0, -1)   # simulated word body
+    cv2.line(strip_u, (76, 40), (235, 40), 0, 3)        # connected baseline melisma extender rule
+    scrubbed_u = ocr._scrub_melisma_underlines(strip_u, 10.0, 44.0, is_ara=False)
+    assert int((scrubbed_u[18:34, 28:72] < 128).sum()) > 500, 'letter body erased by underline scrubber'
+    assert int((scrubbed_u[38:43, 100:230] < 128).sum()) == 0, 'melisma extender underline survived scrubbing'
+
+    # 5. Cross-system `lead_join` (`-ـمَوْتِ` at start of System 2 after `بِالـ-` at end of System 1)
+    sys2_raw = ocr._syllables([('-', 20.0, 30.0, 92.0), ('مَوْتِ', 42.0, 96.0, 84.0), ('آمِين', 140.0, 200.0, 88.0)], known=None, high=36.0)
+    assert len(sys2_raw) == 2 and sys2_raw[0].get('lead_join') is True and not sys2_raw[0]['join'], sys2_raw
+    st_sys = [
+        {'rows': [100.0 + k * 20.0 for k in range(5)], 'x0': 100.0, 'x1': 500.0, 'number': 0, 'system': 0},
+        {'rows': [360.0 + k * 20.0 for k in range(5)], 'x0': 100.0, 'x1': 500.0, 'number': 0, 'system': 1},
+    ]
+    n_s1 = {'staff': 0, 'voice': 1, 'onset': Fraction(0), 'length': Fraction(1), 'step': 'G', 'alter': 0,
+            'octave': 4, 'midi': 67, 'x': 200.0, 'x0': 190.0, 'x1': 210.0}
+    n_s2_a = {'staff': 1, 'voice': 1, 'onset': Fraction(0), 'length': Fraction(1), 'step': 'A', 'alter': 0,
+              'octave': 4, 'midi': 69, 'x': 180.0, 'x0': 170.0, 'x1': 190.0}
+    n_s2_b = {'staff': 1, 'voice': 1, 'onset': Fraction(1), 'length': Fraction(1), 'step': 'G', 'alter': 0,
+              'octave': 4, 'midi': 67, 'x': 320.0, 'x0': 310.0, 'x1': 330.0}
+    bands_cs = [
+        {'top': 215.0, 'bottom': 242.0, 'x0': 160.0, 'x1': 260.0},
+        {'top': 475.0, 'bottom': 502.0, 'x0': 140.0, 'x1': 360.0},
+    ]
+    res_cs = {
+        'layers': {'staves': st_sys, 'words': bands_cs, 'space': 20.0},
+        'notes': [n_s1, n_s2_a, n_s2_b],
+        'part_notes': [n_s1, n_s2_a, n_s2_b],
+    }
+    syls_cs = [
+        {'band': (0, 0), 'text': 'بِال', 'x0': 182.0, 'x1': 220.0, 'join': True, 'sure': 86.0},
+        {'band': (0, 1), 'text': 'مَوْتِ', 'x0': 165.0, 'x1': 205.0, 'join': False, 'lead_join': True, 'sure': 85.0},
+        {'band': (0, 1), 'text': 'آمِين', 'x0': 300.0, 'x1': 345.0, 'join': False, 'sure': 90.0},
+    ]
+    lyrics.set_under(res_cs, syls_cs, page=0)
+    assert n_s1.get('lyrics') == [(1, 'بِال', 'begin')], n_s1.get('lyrics')
+    assert n_s2_a.get('lyrics') == [(1, 'مَوْتِ', 'end')], n_s2_a.get('lyrics')
+    assert n_s2_b.get('lyrics') == [(1, 'آمِين', 'single')], n_s2_b.get('lyrics')
+
+    # 6. Live 300-DPI E2E OCR tests for tatweel-split vocalized Arabic & degraded Byzantine multilingual scans
+    cand_tess_dirs = [
+        d for d in (
+            os.environ.get('SCOREREADER_OCR_SECOND', ''),
+            os.environ.get('TESSDATA_PREFIX', ''),
+            str(ROOT / 'out' / 'tools' / 'tessdata'),
+            '/home/sweet_cicero/Projects/ScoreReader/out/tools/tessdata',
+        )
+        if d and os.path.isdir(d)
+    ]
+    tess_dir = next(
+        (d for d in cand_tess_dirs if {'grc', 'ara'}.issubset(scripts.installed_tesseract_langs('tesseract', d))),
+        None,
+    )
+    has_sys_ga = {'grc', 'ara'}.issubset(scripts.installed_tesseract_langs())
+    noto_serif = Path('/usr/share/fonts/noto/NotoSerif-Regular.ttf')
+    noto_ara = Path('/usr/share/fonts/noto/NotoNaskhArabic-Regular.ttf')
+    if ocr.available() and (tess_dir or has_sys_ga) and noto_serif.is_file() and noto_ara.is_file():
+        f_lat = ImageFont.truetype(str(noto_serif), 30)
+        f_drop = ImageFont.truetype(str(noto_serif), 145)
+        f_ara = ImageFont.truetype(str(noto_ara), 36)
+
+        prev_sec_env = os.environ.get('SCOREREADER_OCR_SECOND')
+        try:
+            with tempfile.TemporaryDirectory() as td_tat:
+                t_root = Path(td_tat)
+                sec_args = ['--second', tess_dir] if tess_dir else []
+                if tess_dir:
+                    os.environ['SCOREREADER_OCR_SECOND'] = tess_dir
+
+                # 6a. Degraded tatweel-split vocalized Arabic Western score ('الـ - ـمَـ - ـسِيحُ قَامَ بَيْـ - ـنِ')
+                W, H = 1540, 440
+                tat_im = np.full((H, W), 255, dtype=np.uint8)
+                sp_px, y_st, xl, xr = 20, 115, 110, 1430
+                for k_l in range(5):
+                    cv2.line(tat_im, (xl, y_st + k_l * sp_px), (xr, y_st + k_l * sp_px), 0, 2)
+                for bx in (xl, (xl + xr) // 2, xr):
+                    cv2.line(tat_im, (bx, y_st), (bx, y_st + 4 * sp_px), 0, 3)
+                cv2.circle(tat_im, (xl + 30, y_st + 3 * sp_px), 13, 0, 3)
+                cv2.line(tat_im, (xl + 36, y_st - 15), (xl + 32, y_st + 4 * sp_px + 16), 0, 3)
+                nxs = [255 + i_n * 200 for i_n in range(6)]
+                nys = [y_st + 60, y_st + 50, y_st + 40, y_st + 50, y_st + 60, y_st + 70]
+                for nx, ny in zip(nxs, nys):
+                    cv2.ellipse(tat_im, (nx, ny), (12, 9), -20, 0, 360, 0, -1)
+                    cv2.line(tat_im, (nx + 11, ny), (nx + 11, ny - 64), 0, 3)
+                pil_t = Image.fromarray(tat_im)
+                dr_t = ImageDraw.Draw(pil_t)
+                vy = y_st + 4 * sp_px + 70
+                tat_syls = ['الـ-', 'ـمَـ-', 'ـسِيحُ', 'قَامَ', 'بَيْـ-', 'ـنِ']
+                for i_s, syl_t in enumerate(tat_syls):
+                    hyph = syl_t.endswith('-')
+                    core_s = syl_t[:-1] if hyph else syl_t
+                    dr_t.text((nxs[i_s], vy), core_s, font=f_ara, fill=0, anchor='ms')
+                    if hyph and i_s + 1 < len(nxs):
+                        dr_t.text(((nxs[i_s] + nxs[i_s + 1]) // 2, vy), '-', font=f_lat, fill=0, anchor='ms')
+                tat_arr = np.array(pil_t)
+                rng = np.random.default_rng(19)
+                tat_arr = cv2.GaussianBlur(tat_arr, (3, 3), 0.65)
+                tat_arr = np.clip(tat_arr.astype(np.float32) + rng.normal(0.0, 6.5, size=tat_arr.shape), 0, 255).astype(np.uint8)
+
+                tat_png = t_root / 'ara_tatweel.png'
+                cv2.imwrite(str(tat_png), tat_arr)
+                tat_out = t_root / 'out_tat'
+                rc_t = cli.main(['read', str(tat_png), '--out', str(tat_out), '--name', 'ara_tat',
+                                 '--tesseract', '--language', 'ara', '--abc', *sec_args])
+                assert rc_t == 0, f'ara_tat failed with exit {rc_t}'
+                xp_t = tat_out / 'ara_tat.musicxml'
+                ap_t = tat_out / 'ara_tat.abc'
+                parsed_t = parse_abc(ap_t.read_text(encoding='utf-8'), strict_meter=False, strict_note_durs=True)
+                parts_t, _, _ = musicxml_to_parts(xp_t, None)
+                assert_roundtrip(parts_t, parsed_t, title='ara_tat')
+                toks_t = [(t, s) for b in parts_t[0] for n in b['notes'] for vn, t, s in (n.get('lyrics') or ()) if vn == 1]
+                assert len(toks_t) == 6, f'Expected 6 Arabic syllables, got {toks_t}'
+                assert [s for _, s in toks_t] == ['begin', 'middle', 'end', 'single', 'begin', 'end'], toks_t
+                rejoined_words = [
+                    ocr._ara_skeleton(toks_t[0][0] + toks_t[1][0] + toks_t[2][0]),
+                    ocr._ara_skeleton(toks_t[3][0]),
+                    ocr._ara_skeleton(toks_t[4][0] + toks_t[5][0]),
+                ]
+                assert rejoined_words == ['المسيح', 'قام', 'بين'], (rejoined_words, toks_t)
+
+                # 6b. Degraded 2-row Byzantine scan with Row-0 wide 'W' illuminated drop-cap descending into
+                #     Row 0's lyric strip, tight 36px neume-to-lyric gap, and baseline melisma extender lines
+                for byz_lg, row_words_in, exp_skels in (
+                    ('grc', [('ἀνάπαυσον', 'Χριστέ', 'ψυχὴν', 'δούλου'), ('Μετὰ', 'τῶν', 'Ἁγίων', 'σου')],
+                     ['αναπαυσον', 'χριστε', 'ψυχην', 'δουλου', 'μετα', 'των', 'αγιων', 'σου']),
+                    ('ara', [('أرح', 'أيها', 'المسيح', 'نفس'), ('مع', 'القديسين', 'عبدك', 'آمين')],
+                     ['ارح', 'ايها', 'المسيح', 'نفس', 'مع', 'القديسين', 'عبدك', 'امين']),
+                ):
+                    byz_canvas = np.full((720, 2200), 255, dtype=np.uint8)
+                    row_ys = (170, 450)
+                    for r_idx, ry in enumerate(row_ys):
+                        x_start = 420 if r_idx == 0 else 260
+                        for i_n in range(4):
+                            nx0 = x_start + i_n * 360
+                            cv2.rectangle(byz_canvas, (nx0, ry), (nx0 + 96, ry + 14), 0, -1)
+                    pil_bz = Image.fromarray(byz_canvas)
+                    dr_bz = ImageDraw.Draw(pil_bz)
+                    # Wide illuminated Row-0 drop-cap 'W' extending from y=135 down into Row 0's lyric strip (y~270)
+                    dr_bz.text((150, 128), 'W', font=f_drop, fill=0)
+                    f_byz = f_ara if byz_lg == 'ara' else f_lat
+                    for r_idx, ry in enumerate(row_ys):
+                        x_start = 420 if r_idx == 0 else 260
+                        ly_y = ry + 14 + 36  # 36px below neume row (< 42px old merge threshold!)
+                        for i_n, wd_t in enumerate(row_words_in[r_idx]):
+                            wx = x_start + 48 + i_n * 360
+                            dr_bz.text((wx, ly_y + 16), wd_t, font=f_byz, fill=0, anchor='mm')
+                            if i_n == 1:
+                                # Melisma extender underline rule trailing from word 1
+                                cv2.line(byz_canvas, (0, 0), (0, 0), 255, 1)
+                    bz_arr = np.array(pil_bz)
+                    for r_idx, ry in enumerate(row_ys):
+                        x_start = 420 if r_idx == 0 else 260
+                        ly_base = ry + 14 + 36 + 28
+                        cv2.line(bz_arr, (x_start + 48 + 360 + 58, ly_base), (x_start + 48 + 360 + 210, ly_base), 0, 3)
+                    rng_b = np.random.default_rng(31)
+                    bz_arr = cv2.GaussianBlur(bz_arr, (3, 3), 0.7)
+                    bz_arr = np.clip(bz_arr.astype(np.float32) + rng_b.normal(0.0, 7.0, size=bz_arr.shape), 0, 255).astype(np.uint8)
+
+                    seg_bz = byz_scan.segment_byzantine_image(bz_arr, deskew=False)
+                    assert len(seg_bz['rows']) == 2 and all('lyr_y0' in rw for rw in seg_bz['rows']), (
+                        f"Degraded Byzantine {byz_lg} swallowed lyric row: {[(r['y0'], r['y1'], r.get('lyr_y0')) for r in seg_bz['rows']]}"
+                    )
+                    _, bz_words = byz_scan._ocr_header_and_lyrics(
+                        seg_bz['clean'], seg_bz['rows'], seg_bz['scale'], use_tesseract=True, language_spec=byz_lg,
+                    )
+                    lkey_bz = 'ara' if byz_lg == 'ara' else 'grc'
+                    got_skels = [ocr._non_eng_skeleton(w['text'], lkey_bz) for w in bz_words]
+                    assert got_skels == exp_skels, f'Degraded Byzantine {byz_lg} mismatch: got={got_skels}, raw={bz_words}'
+        finally:
+            if prev_sec_env is None:
+                os.environ.pop('SCOREREADER_OCR_SECOND', None)
+            else:
+                os.environ['SCOREREADER_OCR_SECOND'] = prev_sec_env
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -4658,6 +4879,7 @@ TESTS = [
     test_antiochian_engine_lyric_and_abc_fixes,
     test_thick_photocopy_omr_meter_rest_ocr_and_lyrics,
     test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip,
+    test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr,
 ]
 
 

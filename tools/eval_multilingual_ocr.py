@@ -48,12 +48,14 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import cv2
-import numpy as np
-
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
 os.environ.setdefault('MKL_NUM_THREADS', '1')
+
+import cv2
+import numpy as np
+
+cv2.setNumThreads(1)
 warnings.filterwarnings('ignore', message='.*urllib3.*chardet.*')
 
 ROOT = Path(__file__).resolve().parent.parent

@@ -184,8 +184,28 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
 
     merged: list[list[int]] = []
     for b in raw:
-        if merged and b[0] - merged[-1][1] <= int(42 * scale):
-            merged[-1][1] = b[1]
+        gap = (b[0] - merged[-1][1]) if merged else 999999
+        if merged and gap <= int(42 * scale):
+            sep_lyric = False
+            if gap >= int(14 * scale):
+                ws_b = int(wide_proj[b[0]:b[1]].sum())
+                ts_b = int(text_proj[b[0]:b[1]].sum())
+                flat_b = sum(
+                    1 for c in ccs
+                    if c[3] >= 52 * scale and c[4] <= 22 * scale and c[6] >= 3.5
+                    and b[0] - 8 * scale <= c[2] + c[4] / 2.0 <= b[1] + 8 * scale
+                )
+                dots_b = sum(1 for dy_d in dot_ys if b[0] - 18 * scale <= dy_d <= b[1] + 18 * scale)
+                if (
+                    (b[1] - merged[-1][0]) > int(92 * scale)
+                    or ts_b >= 0.40 * max(1, ws_b)
+                    or (flat_b <= 1 and dots_b >= 4)
+                ):
+                    sep_lyric = True
+            if not sep_lyric:
+                merged[-1][1] = b[1]
+            else:
+                merged.append(b)
         else:
             merged.append(b)
 
@@ -213,7 +233,10 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                 if c[3] >= 52 * scale and c[4] <= 22 * scale and c[6] >= 3.5
             )
             n_dots = sum(1 for dy_d in dot_ys if ry0 - 22 * scale <= dy_d <= ry1 + 22 * scale)
-            if flat_bars <= 1 and n_dots >= max(4, len(wccs)):
+            if flat_bars <= 1 and (
+                n_dots >= max(4, len(wccs))
+                or ((ry0 - rows[-1]['y1']) <= 75 * scale and ts >= 0.45 * max(1, ws))
+            ):
                 continue
         yc = float(np.median([c[2] + c[4] / 2.0 for c in wccs]))
         rows.append({'y0': ry0, 'y1': ry1, 'yc': yc, 'n_wide': len(wccs), 'x_span': x_span})
@@ -306,7 +329,7 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
             if 'lyr_y0' in r and y >= r['lyr_y0'] - int(3 * scale):
                 continue
             # Exclude large illuminated drop-cap on the left of row 0
-            if ri == 0 and ch > 90 * scale and cw < 1.35 * ch and x < 0.25 * w:
+            if ri == 0 and ch > 85 * scale and cw < 1.85 * ch and x < 0.26 * w:
                 continue
             ry0 = max(y_top, y)
             ry1 = min(y_bot, y + ch)
@@ -613,8 +636,10 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
                 pass
 
         # 2. Read each row's lyric strip via diacritic-preserving spaced-cluster + full-strip Tesseract TSV,
-        #    routing monolingually per strip when bilingual (`eng+...`) is active and sorting strictly LTR.
+        #    masking Row-0 illuminated drop-caps / overhanging neume tails, scrubbing melisma extender underlines,
+        #    accumulating high-confidence intra-page vocabulary, and sorting strictly LTR.
         hyphs = _ocr.JOINS + '\u0640'
+        prepared_rows: list[tuple[int, dict, np.ndarray, int, int, float, float]] = []
         for ri, r in enumerate(rows):
             if 'lyr_y0' not in r:
                 continue
@@ -625,26 +650,99 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
             ly1 = min(max_y, by1 + int(16 * scale))
             if ly1 <= ly0 + 8:
                 continue
-            strip = clean[ly0:ly1, :]
+            strip = clean[ly0:ly1, :].copy()
+            # Mask overhanging neume pixels from row_mask inside the upper margin above by0
+            rmask = r.get('row_mask')
+            ry_top = int(r.get('y_top', 0))
+            ry_bot = int(r.get('y_bot', 0))
+            ov_y0 = max(ly0, ry_top)
+            ov_y1 = min(ly1, ry_bot, max(ly0, by0 - int(2 * scale)))
+            if rmask is not None and ov_y1 > ov_y0 and rmask.shape[1] == w:
+                nm_sub = rmask[ov_y0 - ry_top:ov_y1 - ry_top, :]
+                if np.any(nm_sub):
+                    nm_dil = cv2.dilate(nm_sub, np.ones((3, 3), np.uint8), iterations=1)
+                    strip[ov_y0 - ly0:ov_y1 - ly0, :][nm_dil > 0] = 255
+            # Mask any large illuminated drop-cap descending from Row 0's neume zone into Row 0's lyric strip
+            if ri == 0:
+                y_dc0 = max(0, int(r['y0'] - 24 * scale))
+                x_dc1 = min(w, int(0.28 * w))
+                if ly1 > y_dc0 + 16 and x_dc1 > 16:
+                    dc_sub = clean[y_dc0:ly1, :x_dc1]
+                    dc_ink = cv2.morphologyEx(
+                        (dc_sub < 208).astype(np.uint8),
+                        cv2.MORPH_CLOSE,
+                        np.ones((3, 3), np.uint8),
+                    )
+                    n_dc, dc_lbl, dc_st, _ = cv2.connectedComponentsWithStats(dc_ink, connectivity=8)
+                    dc_mask = np.zeros_like(dc_ink)
+                    for k_dc in range(1, n_dc):
+                        dx, dy, dcw, dch, _ = (int(v) for v in dc_st[k_dc])
+                        abs_dy0 = y_dc0 + dy
+                        abs_dy1 = abs_dy0 + dch
+                        if (
+                            dch > 82 * scale
+                            and dcw < 1.90 * dch
+                            and dx < 0.26 * w
+                            and abs_dy0 < r['yc'] + 10 * scale
+                            and abs_dy1 > ly0
+                        ):
+                            dc_mask[dc_lbl == k_dc] = 1
+                    if np.any(dc_mask):
+                        dc_dil = cv2.dilate(dc_mask, np.ones((3, 3), np.uint8), iterations=2)
+                        strip[:, :x_dc1][dc_dil[ly0 - y_dc0:ly1 - y_dc0, :] > 0] = 255
             top_in = float(max(0, by0 - ly0))
             bot_in = float(min(strip.shape[0], max(top_in + 8.0, by1 - ly0)))
+            prepared_rows.append((ri, r, strip, by0, by1, top_in, bot_in))
+
+        page_vocab: dict[str, dict[str, str]] = {lg: {} for lg in eff_langs if lg != 'eng'}
+        fl_cache: dict[tuple[int, str], list[tuple[str, float, float, float]]] = {}
+        for ri, _r, strip, _by0, _by1, top_in, bot_in in prepared_rows:
+            for lg in eff_langs:
+                t_dir = primary_by_code.get(lg)
+                st_fl = _ocr._scrub_melisma_underlines(strip, top_in, bot_in, is_ara=(lg == 'ara')) if lg != 'eng' else strip
+                fl_raw = [
+                    (t, float(l), float(rx), su)
+                    for t, l, rx, su in _ocr._line(st_fl, td, f'byz_fl_{ri}_{lg}', t_dir, lang=lg)
+                ]
+                if lg != 'eng':
+                    fl_raw = _ocr._clean_non_eng_words(fl_raw, lg)
+                    lkey = 'ara' if lg == 'ara' else ('grc' if lg in ('grc', 'ell') else ('rus' if lg in ('rus', 'chu', 'ukr', 'bul', 'srp') else ''))
+                    if lkey:
+                        for t_fl, _l, _rx, su_fl in fl_raw:
+                            if su_fl >= 88.0:
+                                t_norm = _scripts.normalize_lyric(t_fl.strip(_ocr.STOPS + _ocr.JOINS + ' '))
+                                sk_fl = _ocr._non_eng_skeleton(t_norm, lkey)
+                                if len(sk_fl) >= 4 and sk_fl not in page_vocab[lg]:
+                                    page_vocab[lg][sk_fl] = t_norm
+                fl_cache[(ri, lg)] = fl_raw
+
+        for ri, _r, strip, by0, by1, top_in, bot_in in prepared_rows:
             best_toks: list[tuple[str, float, float, float]] = []
             best_sc = -1e9
             for lg in eff_langs:
                 t_dir = primary_by_code.get(lg)
+                ex_voc = page_vocab.get(lg) if lg != 'eng' else None
                 sp_toks = _ocr.read_spaced_strip(
-                    strip, top_in, bot_in, 0.0, 44, td, f'byz_sp_{ri}_{lg}', t_dir, lang=lg,
+                    strip, top_in, bot_in, 0.0, 44, td, f'byz_sp_{ri}_{lg}', t_dir,
+                    lang=lg, extra_vocab=ex_voc,
                 )
-                fl_raw = [
-                    (t, float(l), float(rx), su)
-                    for t, l, rx, su in _ocr._line(strip, td, f'byz_fl_{ri}_{lg}', t_dir, lang=lg)
-                ]
+                if lg != 'eng' and ex_voc is not None:
+                    lkey = 'ara' if lg == 'ara' else ('grc' if lg in ('grc', 'ell') else ('rus' if lg in ('rus', 'chu', 'ukr', 'bul', 'srp') else ''))
+                    if lkey:
+                        for t_sp, _l, _rx, su_sp in sp_toks:
+                            if su_sp >= 88.0:
+                                t_norm = _scripts.normalize_lyric(t_sp.strip(_ocr.STOPS + _ocr.JOINS + ' '))
+                                sk_sp = _ocr._non_eng_skeleton(t_norm, lkey)
+                                if len(sk_sp) >= 4 and sk_sp not in ex_voc:
+                                    ex_voc[sk_sp] = t_norm
+                fl_raw = fl_cache[(ri, lg)]
                 if lg != 'eng':
-                    fl_raw = _ocr._clean_non_eng_words(fl_raw, lg)
+                    fl_raw = _ocr._split_merged_non_eng_tokens(fl_raw, lg, extra_vocab=ex_voc)
                 sc_sp = _ocr._score_lang_probe(sp_toks, lg)
                 sc_fl = _ocr._score_lang_probe(fl_raw, lg)
-                # Prefer spaced-cluster reading whenever it captures at least as much clean native script
-                cand_toks, cand_sc = (sp_toks, sc_sp) if sc_sp >= sc_fl * 0.96 else (fl_raw, sc_fl)
+                # Prefer spaced-cluster reading whenever it captures clean native script (and strongly for RTL Arabic)
+                sp_ratio = 0.72 if lg == 'ara' else 0.96
+                cand_toks, cand_sc = (sp_toks, sc_sp) if (sp_toks and sc_sp >= sc_fl * sp_ratio) else (fl_raw, sc_fl)
                 if cand_sc > best_sc:
                     best_sc = cand_sc
                     best_toks = cand_toks
@@ -967,7 +1065,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             if hi_p - lo_p >= win_post:
                 cs_p = np.convolve(lyr_proj_post[lo_p:hi_p], np.ones(win_post, dtype=np.int32), mode='valid')
                 best_p = int(np.argmax(cs_p))
-                if cs_p[best_p] >= win_post * 100 * scale:
+                if cs_p[best_p] >= win_post * 70 * scale:
                     r_p['lyr_y0'] = lo_p + best_p
                     r_p['lyr_y1'] = lo_p + best_p + win_post
     kept_idx = [i for i, (ri, _, _) in enumerate(col_meta) if ri in old_to_new]

@@ -504,6 +504,1019 @@ def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None,
     return found
 
 
+# ---------------------------------------------------------------------------
+# General Orthodox Liturgical Multilingual Vocabulary & Arabic Rasm / Tatweel Helpers
+# ---------------------------------------------------------------------------
+
+# Alphabetically sorted general liturgical single-word vocabularies (never score-specific phrases),
+# used strictly for conservative OCR candidate voting, touching-word splitting, and 1-edit typo mending.
+_LITURGICAL_VOCAB_RAW: dict[str, tuple[str, ...]] = {
+    'ara': (
+        'آب', 'آمين', 'أبانا', 'أبد', 'أبدا', 'أبواب', 'أثيم', 'أجبني', 'أجل', 'أحدا',
+        'أحب', 'أحببت', 'أحشاء', 'أحيانا', 'أخزى', 'أخطأنا', 'أرح', 'أرض', 'أرسل', 'أشرق',
+        'أشرقت', 'أعداء', 'أعظم', 'أعمال', 'أعيننا', 'أفواهنا', 'أقام', 'أقداس', 'أكليل', 'ألست',
+        'أمام', 'أمامك', 'أمس', 'أمم', 'أمنا', 'أمه', 'أمين', 'أن', 'أنا', 'أنت',
+        'أنتم', 'أنعم', 'أنفسنا', 'أنقذنا', 'أنوار', 'أورشليم', 'أول', 'أيام', 'أيضا', 'أيها',
+        'إبراهيم', 'إكليل', 'إلا', 'إله', 'إلها', 'إلهنا', 'إلهي', 'إلى', 'إلياس', 'إليك',
+        'إليكم', 'إلينا', 'إن', 'إنجيل', 'إنك', 'إنه', 'إني', 'إياك', 'إيانا', 'إيمان',
+        'ابتهاج', 'ابتهجوا', 'ابن', 'ابنه', 'اتكلت', 'اثنين', 'اجعل', 'اجعلنا', 'احفظ', 'احفظنا',
+        'ارحم', 'ارحمني', 'ارحمنا', 'ارفعوا', 'اسجدوا', 'اسم', 'اسمك', 'اسمه', 'اسمع', 'اشف',
+        'اصطفى', 'اعضد', 'اعط', 'اعطنا', 'اغفر', 'افتقد', 'افتح', 'افرحوا', 'افرحي', 'اقبل',
+        'الأبرار', 'الأبد', 'الأبدي', 'الأرض', 'الأزلي', 'الأشرار', 'الأطهار', 'الأعالي', 'الأعداء', 'الأعظم',
+        'الأقداس', 'الأمم', 'الأموات', 'الأول', 'الأيام', 'الآب', 'الآن', 'الابن', 'الابتهال', 'الاتضاع',
+        'الانبعاث', 'البشر', 'البهائم', 'البيعة', 'التسبيح', 'التسبحة', 'التقدمة', 'التوبة', 'الثالوث', 'الثلاثة',
+        'الجالس', 'الجحيم', 'الجسد', 'الجميع', 'الجنة', 'الحاضرين', 'الحافظ', 'الحزن', 'الحق', 'الحقيقي',
+        'الحكمة', 'الحمل', 'الحنان', 'الحي', 'الحياة', 'الخاطئ', 'الخالق', 'الخلاص', 'الخطأة', 'الخطيئة',
+        'الخليقة', 'الخيرات', 'الدائم', 'الدائمة', 'الدم', 'الدهر', 'الدهور', 'الذبيحة', 'الذي', 'الذين',
+        'الرئيس', 'الرؤوف', 'الراحة', 'الراقد', 'الراقدين', 'الرب', 'الرجاء', 'الرحمة', 'الرحيم', 'الرسل', 'الروح', 'الزمان', 'الساجدين',
+        'الساكن', 'السبح', 'السجود', 'السر', 'السلام', 'السلطان', 'السماء', 'السماوات', 'السماوي', 'السيد',
+        'السيدة', 'الشاروبيم', 'الشاهد', 'الشعب', 'الشعوب', 'الشفاعة', 'الشكر', 'الشمس', 'الشهداء', 'الصالح',
+        'الصبر', 'الصديق', 'الصديقين', 'الصلاة', 'الصليب', 'الصوم', 'الضابط', 'الضعفاء', 'الضلال', 'الطاهر',
+        'الطاهرة', 'الطوباوي', 'الطوبى', 'الظلام', 'الظفر', 'العالم', 'العالمين', 'العباد', 'العبد', 'العذراء',
+        'العرش', 'العظيم', 'العظيمة', 'العلي', 'العمر', 'العود', 'العين', 'الغلبة', 'الغفران', 'الفادي',
+        'الفرح', 'الفردوس', 'الفصح', 'الفضائل', 'القائم', 'القبر', 'القبور', 'القدس', 'القدوس', 'القدير',
+        'القديس', 'القديسة', 'القديسين', 'القربان', 'القلب', 'القلوب', 'القوة', 'القوي', 'القيامة', 'الكاهن',
+        'الكريم', 'الكل', 'الكلمة', 'الكنيسة', 'الكهنة', 'الكون', 'اللائق', 'الليل', 'الله', 'اللهم',
+        'المؤمنين', 'الماء', 'المائتين', 'المبارك', 'المباركة', 'المتأنس', 'المتعالي', 'المجد', 'المحب', 'المخلص',
+        'المدبر', 'المرسلين', 'المسبح', 'المستحق', 'المسكونة', 'المسيح', 'المشرف', 'المصلي', 'المصلوب', 'المعزي',
+        'المعظم', 'المغفرة', 'المقدس', 'المقدسة', 'المكان', 'الملائكة', 'الملك', 'الملكوت', 'الممتلئة', 'المنير',
+        'الموت', 'الموتى', 'المولود', 'المياه', 'الميلاد', 'الناس', 'الناطق', 'النبأ', 'النبي', 'النعمة',
+        'النفس', 'النفوس', 'النهار', 'النور', 'الهادي', 'الهيكل', 'الواحد', 'الواهب', 'الوالدة', 'الوحيد',
+        'الوديع', 'الوصايا', 'اليوم', 'امتلأت', 'امح', 'امش', 'انتصر', 'انظر', 'اهدنا', 'باسم',
+        'باسمه', 'بالحق', 'بالروح', 'بالصليب', 'بالفرح', 'بالقديسين', 'بالقوة', 'بالقيامة', 'بالمجد', 'بالموت',
+        'بالنعمة', 'بارك', 'باركي', 'باركنا', 'باركوا', 'باكرا', 'بتول', 'بحر', 'بخور', 'بدء',
+        'بدون', 'برحمتك', 'بركة', 'بسلام', 'بشفاعة', 'بصلوات', 'بطرس', 'بعضنا', 'بفرح', 'بك',
+        'بكل', 'بل', 'بلا', 'بما', 'بنعمتك', 'بني', 'بهاء', 'بهذا', 'بولس', 'بيت',
+        'بين', 'تبارك', 'تباركت', 'تحت', 'تسبح', 'تسبحة', 'تسبحك', 'تشفع', 'تشفعي', 'تعال',
+        'تعالوا', 'تعظم', 'تغفر', 'تقبل', 'تقدس', 'تقديس', 'تكون', 'تلاميذ', 'تمجد', 'تمجيد',
+        'تنهد', 'تهلل', 'تهللوا', 'تواضع', 'توبة', 'ثابت', 'ثالوث', 'ثبات', 'ثلاثة', 'ثمر',
+        'جالس', 'جبل', 'جدد', 'جسد', 'جسدك', 'جعل', 'جلال', 'جلالك', 'جمع', 'جميع',
+        'جميعا', 'جنود', 'جنس', 'جهاد', 'حاضر', 'حافظ', 'حب', 'حتى', 'حزن', 'حسنا',
+        'حفظ', 'حق', 'حقا', 'حكمة', 'حكمتك', 'حمل', 'حنان', 'حول', 'حي', 'حياة',
+        'حياتنا', 'حيث', 'حين', 'خاطئ', 'خالق', 'خبز', 'خلاص', 'خلاصك', 'خلاصنا', 'خلق',
+        'خلقت', 'خليقة', 'خطايانا', 'خوف', 'خير', 'خيرات', 'دائم', 'دائما', 'داود', 'دخل',
+        'دعا', 'دم', 'دمك', 'دمه', 'دهر', 'دهور', 'دون', 'ذاتك', 'ذبيحة', 'ذكر',
+        'ذكرى', 'ذلك', 'ذهب', 'رئيس', 'رؤوف', 'راحة', 'رب', 'ربنا', 'ربي', 'رجاء', 'رجائنا',
+        'رحمة', 'رحمتك', 'رحيم', 'رسول', 'رضى', 'رفع', 'روح', 'روحك', 'روحه', 'روحي',
+        'زمان', 'سائر', 'سابح', 'ساجد', 'ساكن', 'سبح', 'سبحا', 'سبحوا', 'سبحي', 'سجود',
+        'سر', 'سريعا', 'سلام', 'سلاما', 'سلامك', 'سلطان', 'سلطانك', 'سماء', 'سمع', 'سنين',
+        'سيد', 'سيدنا', 'سيدي', 'سيرة', 'شاهد', 'شعب', 'شعبك', 'شعوب', 'شفاعة', 'شفاء',
+        'شكر', 'شمس', 'شهيد', 'شهداء', 'شيء', 'صالح', 'صانع', 'صباح', 'صبر', 'صديق',
+        'صرخ', 'صعد', 'صلاة', 'صلاتنا', 'صلوات', 'صليب', 'صليبك', 'صوت', 'صوتك', 'صوم',
+        'ضابط', 'ضلال', 'ضياء', 'طاهر', 'طاهرة', 'طهر', 'طهرنا', 'طوبى', 'طويل', 'ظفر',
+        'ظلام', 'ظهر', 'عالم', 'عالما', 'عبر', 'عبد', 'عبدك', 'عبيد', 'عبيدك', 'عجيب',
+        'عدو', 'عذراء', 'عرش', 'عريس', 'عز', 'عظيم', 'عظيمة', 'عظم', 'عظموا', 'عفو',
+        'على', 'عليك', 'علينا', 'عليهم', 'عمر', 'عمل', 'عن', 'عنا', 'عند', 'عهد',
+        'عود', 'عون', 'عين', 'غالب', 'غريب', 'غفران', 'غلب', 'غير', 'فادينا', 'فرح',
+        'فرحا', 'فردوس', 'فصح', 'فقط', 'فم', 'فوق', 'في', 'فيك', 'فينا', 'فيها',
+        'فيه', 'قائم', 'قال', 'قام', 'قبر', 'قبل', 'قد', 'قدس', 'قدسا', 'قدسك',
+        'قدوس', 'قدير', 'قديس', 'قديسين', 'قربان', 'قريب', 'قلب', 'قلبي', 'قلوبنا', 'قوة',
+        'قوتك', 'قول', 'قوي', 'قيامة', 'قيامتك', 'كائن', 'كامل', 'كان', 'كاهن', 'كبير',
+        'كثير', 'كثيرة', 'كرحمتك', 'كريم', 'كل', 'كلمة', 'كنيسة', 'كهنوت', 'كون', 'كي',
+        'كيريه', 'كيف', 'لا', 'لأجل', 'لأن', 'لأنك', 'لأنه', 'لإلهنا', 'لئلا', 'لبس',
+        'لحم', 'لك', 'لكم', 'لكي', 'للأبد', 'للآب', 'للاب', 'للبشر', 'للذين', 'للرب',
+        'للعالم', 'للقديسين', 'للكل', 'لله', 'للمسيح', 'للملك', 'لم', 'لمن', 'لن', 'لنا',
+        'له', 'لهم', 'لو', 'لي', 'ليس', 'ليكن', 'ليل', 'مؤمن', 'ماء', 'مبارك',
+        'مباركة', 'متى', 'مثل', 'مجد', 'مجدا', 'مجدك', 'مجده', 'محب', 'محبة', 'مخلص',
+        'مخلصنا', 'مدبر', 'مدينة', 'مرسل', 'مريم', 'مسبح', 'مستحق', 'مسكن', 'مسكونة', 'مسيح',
+        'مشرق', 'مصلوب', 'مضى', 'مع', 'معزي', 'معظم', 'معكم', 'معنا', 'مغفرة', 'مقدس',
+        'مقدسة', 'مكان', 'ملائكة', 'ملك', 'ملكا', 'ملكك', 'ملكنا', 'ملكوت', 'ملكوتك', 'ممتلئة',
+        'من', 'منذ', 'منك', 'منها', 'منه', 'منير', 'موت', 'موسى', 'مولود', 'ميلاد',
+        'نؤمن', 'نار', 'ناس', 'ناطق', 'نبارك', 'نباركك', 'نبي', 'نحن', 'نحو', 'ندعو',
+        'نرتل', 'نسبح', 'نسبحك', 'نسجد', 'نسألك', 'نشكر', 'نشكرك', 'نصرخ', 'نصيب', 'نطلب',
+        'نعبد', 'نعترف', 'نعظم', 'نعظمك', 'نعمة', 'نعمتك', 'نفس', 'نفسي', 'نفوس', 'نفوسنا',
+        'نقي', 'نهار', 'نور', 'نورك', 'نوره', 'نياحا', 'نيح', 'ها', 'هذا', 'هذه', 'هكذا', 'هللويا',
+        'هم', 'هنا', 'هو', 'هي', 'هيكل', 'واحد', 'واحدا', 'وارحم', 'وارحمنا', 'واهب',
+        'والأبد', 'والأرض', 'والآن', 'والابن', 'والحق', 'والحياة', 'والخلاص', 'والدهور', 'والروح', 'والسلام',
+        'والعذراء', 'والغلبة', 'والقوة', 'والقيامة', 'والمجد', 'والملك', 'والنور', 'والدة', 'واستجب', 'وجد',
+        'وجع', 'وجه', 'وجهك', 'وحده', 'وحيد', 'وديع', 'وسط', 'وصايا', 'وطئ', 'وعلى',
+        'وقام', 'وقت', 'وقدوس', 'وقوة', 'وكل', 'ولا', 'ولد', 'ولكن', 'وللدائمين', 'ولله',
+        'وما', 'ومع', 'وملكوت', 'ومن', 'وهب', 'وهو', 'ووطئ', 'ووهب', 'ويبارك', 'يا',
+        'يأتي', 'يبارك', 'يبقى', 'يتراءف', 'سبيل', 'يجلس', 'يحب', 'يحفظ', 'يحيي', 'يخلص',
+        'يد', 'يدك', 'يديه', 'يديك', 'يرحم', 'يرحمنا', 'يرسل', 'يسجد', 'يسوع', 'يشفع',
+        'يصلي', 'يضيء', 'يعطي', 'يعظم', 'يغفر', 'يفرح', 'يقبل', 'يقدس', 'يقول', 'يقوم',
+        'يكون', 'يمجد', 'يمين', 'يموت', 'ينبوع', 'ينجينا', 'ينير', 'يوم',
+    ),
+    'grc': (
+        'ἀγάπη', 'ἄγγελοι', 'ἀγγέλων', 'ἁγία', 'ἅγιε', 'ἅγιοι', 'ἅγιον', 'ἅγιος', 'ἁγίου', 'ἁγίων',
+        'ἀθάνατε', 'ἀθάνατος', 'αἷμα', 'αἰνεῖτε', 'αἴνεσις', 'αἰών', 'αἰῶνα', 'αἰῶνας', 'αἰώνιος', 'αἰώνων',
+        'ἀληθείᾳ', 'ἀληθινός', 'ἀληθῶς', 'ἀλλά', 'ἀλληλούϊα', 'ἁμαρτία', 'ἁμαρτίας', 'ἁμαρτωλῶν', 'ἀμήν', 'ἀνάβασις',
+        'ἀνάπαυσιν', 'ἀνάπαυσον', 'ἀνάστασιν', 'ἀνάστασις', 'ἀνέστη', 'ἀνέστης', 'ἄνθρωπον', 'ἄνθρωπος', 'ἀνθρώπων', 'ἄξιον',
+        'ἀξίως', 'ἅπαντα', 'ἀπό', 'ἀπόστολοι', 'ἄρτον', 'ἀρχή', 'αὐτοῦ', 'αὐτῷ', 'ἄφεσιν', 'βασιλεία',
+        'βασιλείαν', 'βασιλεῦ', 'βασιλεύς', 'βασιλέως', 'βίος', 'βοήθησον', 'βουλή', 'γάρ', 'γενηθήτω', 'γένος',
+        'γῆ', 'γῆν', 'γῆς', 'γλῶσσα', 'δάκρυα', 'δαυΐδ', 'δέ', 'δεῦτε', 'δέησιν', 'δέξαι',
+        'δέσποτα', 'δεσπότης', 'διά', 'δίκαιοι', 'δικαιοσύνη', 'διό', 'δόξα', 'δόξαν', 'δόξῃ', 'δοξάζομεν',
+        'δοῦλε', 'δοῦλοι', 'δοῦλον', 'δοῦλος', 'δούλου', 'δούλους', 'δούλων', 'δύναμις', 'δυνάμει', 'δῶρον',
+        'ἐάν', 'ἐγένετο', 'ἐγώ', 'ἔθνη', 'εἰ', 'εἴη', 'εἰμί', 'εἶπεν', 'εἰρήνη', 'εἰρήνην',
+        'εἰρήνῃ', 'εἰς', 'εἷς', 'εἰσάκουσον', 'ἐκ', 'ἐκκλησία', 'ἐλέησον', 'ἔλεος', 'ἐλέους', 'ἐλθέ',
+        'ἐλπίς', 'ἐμοί', 'ἐν', 'ἕνεκεν', 'ἐνώπιον', 'ἐξ', 'ἐξουσία', 'ἐπάκουσον', 'ἐπί', 'ἔργα',
+        'ἔρχεται', 'ἐσμέν', 'ἐστίν', 'ἔτι', 'εὐλογεῖτε', 'εὐλογημένη', 'εὐλογητός', 'εὐλόγησον', 'εὐχαριστοῦμεν', 'ἔχομεν',
+        'ἕως', 'ζωή', 'ζωήν', 'ζωῆς', 'ζῶν', 'ἡ', 'ἡμέρα', 'ἡμέρας', 'ἡμᾶς', 'ἡμῖν',
+        'ἡμῶν', 'θάλασσα', 'θάνατον', 'θάνατος', 'θανάτου', 'θανάτῳ', 'θέλημα', 'θεέ', 'θεόν', 'θεός',
+        'θεοτόκε', 'θεοτόκον', 'θεοτόκος', 'θεοῦ', 'θεῷ', 'θρόνος', 'θυσία', 'ἰδού', 'ἱερεύς', 'ἰησοῦ',
+        'ἰησοῦς', 'ἵνα', 'ἰσχυρός', 'καθαρά', 'καί', 'καιρός', 'καρδία', 'καρδίας', 'κατά', 'κεφαλή',
+        'κόσμον', 'κόσμος', 'κόσμου', 'κράτος', 'κρίσις', 'κτίσις', 'κύριε', 'κύριον', 'κύριος', 'κυρίου',
+        'κυρίῳ', 'λαόν', 'λαός', 'λαοῦ', 'λόγον', 'λόγος', 'λόγου', 'λύτρωσιν', 'μακάριοι', 'μακαρία',
+        'μαρία', 'μάρτυρες', 'μέγα', 'μέγας', 'μεγάλη', 'μεγαλύνομεν', 'μετά', 'μή', 'μήτηρ', 'μητέρα',
+        'μνήμασι', 'μνήμη', 'μόνος', 'μονογενής', 'μυστήριον', 'ναός', 'νεκροί', 'νεκρῶν', 'νίκη', 'νόμος',
+        'νύξ', 'νῦν', 'ὁ', 'ὁδός', 'οἱ', 'οἶκος', 'οἰκουμένη', 'ὄμμα', 'ὄνομα', 'ὀνόματι',
+        'ὅτι', 'οὐ', 'οὐκ', 'οὐρανέ', 'οὐρανοί', 'οὐρανοῖς', 'οὐρανόν', 'οὐρανός', 'οὐρανοῦ', 'οὐρανῶν',
+        'οὗτος', 'ὀφθαλμοί', 'πάθη', 'πάλιν', 'πάντα', 'πάντας', 'πάντες', 'πάντοτε', 'πάντων', 'παρά',
+        'παράκλητε', 'παρθένε', 'παρθένον', 'παρθένος', 'πᾶσα', 'πᾶσαν', 'πᾶσι', 'πατέρα', 'πατήρ', 'πατήσας',
+        'πατρί', 'πατρός', 'πίστις', 'πνεῦμα', 'πνεύματι', 'πνεύματος', 'ποίμνη', 'πόλις', 'πολύέλεος', 'πρεσβείαις',
+        'πρό', 'πρός', 'προσκυνήσωμεν', 'προσκυνοῦμεν', 'προφήτης', 'πρῶτος', 'πύλαι', 'πῦρ', 'σάρκα', 'σάρξ',
+        'σέ', 'σήμερον', 'σιών', 'σκότος', 'σοί', 'σοῦ', 'σου', 'σοφία', 'σπλάγχνα', 'σταυρόν',
+        'σταυρός', 'σταυροῦ', 'σταυρῷ', 'στόμα', 'σύ', 'σύν', 'σῶμα', 'σῶσον', 'σωτήρ', 'σωτῆρα',
+        'σωτηρία', 'σωτηρίαν', 'τά', 'τάφος', 'τάφῳ', 'τέκνα', 'τήν', 'τῆς', 'τίμιον', 'τίς',
+        'τό', 'τοῖς', 'τόν', 'τόπος', 'τοῦ', 'τούς', 'τριάς', 'τρισάγιον', 'τῷ', 'τῶν',
+        'ὕδωρ', 'υἱέ', 'υἱόν', 'υἱός', 'υἱοῦ', 'υἱῷ', 'ὑμᾶς', 'ὑμῖν', 'ὕμνος', 'ὑμνοῦμεν',
+        'ὑπέρ', 'ὕψιστος', 'φιλάνθρωπε', 'φιλάνθρωπος', 'φόβος', 'φωνή', 'φῶς', 'φωτός', 'χαῖρε', 'χαρά',
+        'χαρισάμενος', 'χάρις', 'χάριν', 'χείρ', 'χερουβίμ', 'χριστέ', 'χριστόν', 'χριστός', 'χριστοῦ', 'χριστῷ',
+        'χρόνος', 'ψάλλομεν', 'ψαλμός', 'ψυχή', 'ψυχήν', 'ψυχῆς', 'ψυχῶν', 'ὦ', 'ὥρα', 'ὡς', 'ὡσαννά',
+    ),
+    'rus': (
+        'аллилуиа', 'аллилуйя', 'аминь', 'ангел', 'ангели', 'апостоли', 'без', 'безсмертный', 'бессмертный', 'благ',
+        'благая', 'благий', 'благо', 'благодать', 'благословен', 'благослови', 'благословите', 'блажени', 'бог', 'бога',
+        'богородице', 'богородицу', 'богу', 'боже', 'божий', 'божия', 'болезнь', 'буди', 'будет', 'бысть',
+        'век', 'века', 'веки', 'веков', 'велия', 'вера', 'вечная', 'вечный', 'вечную', 'виждь',
+        'вкусите', 'владыко', 'владычице', 'во', 'вода', 'воистину', 'воля', 'вонми', 'воскрес', 'воскресе',
+        'воскресение', 'воскресшаго', 'воспоем', 'воспойте', 'все', 'всегда', 'всей', 'всем', 'всех', 'вся',
+        'всякое', 'вышних', 'глас', 'гласом', 'господа', 'господеви', 'господи', 'господь', 'господу', 'грех',
+        'грехи', 'грехов', 'гроб', 'гробе', 'гробех', 'грядет', 'да', 'даждь', 'днесь', 'даровав',
+        'даруй', 'дева', 'дево', 'день', 'десница', 'дивен', 'дне', 'дни', 'до', 'дом',
+        'достойно', 'дух', 'духа', 'духом', 'духу', 'душа', 'души', 'душу', 'единый', 'еже',
+        'еси', 'есть', 'же', 'жертва', 'жив', 'живот', 'живота', 'жизнь', 'за', 'закон',
+        'зане', 'заступи', 'земле', 'земли', 'земля', 'и', 'ибо', 'иже', 'из', 'избави',
+        'иисус', 'иисуса', 'иисусе', 'им', 'имамы', 'имя', 'истина', 'истинный', 'к', 'ко',
+        'крест', 'креста', 'крестом', 'кресту', 'крепкий', 'кровь', 'кто', 'лице', 'любовь', 'люди',
+        'людий', 'мария', 'мати', 'матерь', 'мертвых', 'милость', 'милостив', 'мир', 'мира', 'мире',
+        'миром', 'многая', 'мой', 'молитва', 'молитвами', 'молим', 'молимся', 'молитвы', 'мученицы', 'мы',
+        'на', 'над', 'нам', 'нами', 'нас', 'наш', 'наша', 'нашего', 'нашей', 'нашем',
+        'наши', 'наших', 'не', 'небеса', 'небесех', 'небесный', 'небо', 'невеста', 'неже', 'но',
+        'новый', 'нощь', 'ны', 'ныне', 'о', 'обитель', 'око', 'он', 'осанна', 'от',
+        'отец', 'отца', 'отцу', 'отче', 'паки', 'память', 'паче', 'песнь', 'петр', 'плоть',
+        'по', 'победа', 'подобает', 'поем', 'пойте', 'покой', 'поклонимся', 'поклоняемся', 'покрой', 'помилуй',
+        'помяни', 'поправ', 'посреди', 'правда', 'праведнии', 'пресвятая', 'престол', 'пречистая', 'прииди', 'приидите',
+        'приими', 'присно', 'пророк', 'прости', 'путь', 'раб', 'раба', 'рабов', 'рабы', 'ради',
+        'радость', 'радуйся', 'радуйтеся', 'рай', 'руце', 'с', 'сам', 'свет', 'свете', 'святая',
+        'святаго', 'святей', 'святии', 'святый', 'святым', 'святых', 'свят', 'се', 'сердце', 'сила',
+        'силы', 'слава', 'славим', 'славою', 'славу', 'слово', 'смерти', 'смертию', 'смерть', 'смирение',
+        'со', 'собор', 'согрешихом', 'содела', 'сотвори', 'спасе', 'спасение', 'спаси', 'спаситель', 'спасл',
+        'среди', 'страх', 'суд', 'суть', 'сущим', 'сын', 'сына', 'сыне', 'сыну', 'ся',
+        'тайна', 'твой', 'твоя', 'твое', 'твоего', 'твоей', 'твоем', 'твои', 'твоих', 'творец',
+        'тебе', 'тело', 'тем', 'ти', 'тобою', 'той', 'трисвятое', 'троица', 'троице', 'ты',
+        'тя', 'убо', 'ум', 'упокой', 'услыши', 'уста', 'утешитель', 'хвала', 'хвалите', 'херувими',
+        'хлеб', 'христа', 'христе', 'христос', 'христу', 'царствие', 'царство', 'царю', 'царь', 'церковь',
+        'чаша', 'человек', 'человеколюбче', 'человеческий', 'честный', 'чистая', 'что', 'чудо', 'яко',
+    ),
+}
+
+_ARA_SKEL_MAP = str.maketrans({
+    'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ٱ': 'ا',
+    'ى': 'ي',
+})
+
+_ARA_CONFUSABLE_GROUPS: tuple[str, ...] = (
+    'بتثنيىئ',
+    'حخج',
+    'دذرزن',
+    'سشصض',
+    'طظ',
+    'عغ',
+    'فقموؤكه',
+    'هةت',
+    'اأإآٱل',
+    'وؤذ',
+)
+
+_CYR_SKEL_MAP = str.maketrans({
+    'і': 'и', 'ї': 'и', 'ѵ': 'и',
+    'ѣ': 'е', 'є': 'е', 'ё': 'е',
+    'ѡ': 'о', 'ѿ': 'от',
+    'ѧ': 'я', 'ѩ': 'я',
+    'ѫ': 'у', 'ѭ': 'ю', 'ꙋ': 'у',
+    'ѳ': 'ф', 'ѕ': 'з', 'ґ': 'г',
+})
+
+_LIT_INDEX_CACHE: dict[str, tuple[dict[str, str], dict[int, list[str]]]] = {}
+
+
+def _arabic_graphemes(text: str) -> list[str]:
+    """Splits an Arabic word into `(base_letter + attached_combining_marks)` grapheme clusters (ignoring tatweel)."""
+    out: list[str] = []
+    for ch in text:
+        if ch == '\u0640':
+            continue
+        cat = unicodedata.category(ch)
+        if cat.startswith('M') and out:
+            out[-1] += ch
+        elif scripts._is_arabic_char(ch) or cat.startswith('L'):
+            out.append(ch)
+    return out
+
+
+def _ara_skeleton(text: str) -> str:
+    """Normalized unvocalized Arabic consonant/mater-lectionis skeleton for lexicon lookup."""
+    norm = scripts.normalize_arabic_text(text).replace('\u0640', '')
+    lets = [ch for ch in unicodedata.normalize('NFD', norm) if unicodedata.category(ch).startswith('L') and scripts._is_arabic_char(ch)]
+    return ''.join(lets).translate(_ARA_SKEL_MAP)
+
+
+def _ara_char_compat(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    return any((a in grp and b in grp) for grp in _ARA_CONFUSABLE_GROUPS)
+
+
+def _non_eng_skeleton(text: str, lang_key: str) -> str:
+    if lang_key == 'ara':
+        return _ara_skeleton(text)
+    s = unicodedata.normalize('NFC', text).lower().replace('ѹ', 'у').replace('й', '\ue001')
+    decomp = unicodedata.normalize('NFD', s)
+    lets: list[str] = []
+    for ch in decomp:
+        if ch == '\ue001':
+            lets.append('й')
+        elif unicodedata.category(ch).startswith('L'):
+            lets.append(ch)
+    out = ''.join(lets)
+    if lang_key == 'grc':
+        return out.replace('ς', 'σ')
+    if lang_key == 'rus':
+        out = out.translate(_CYR_SKEL_MAP)
+        if len(out) >= 2 and out.endswith('ъ'):
+            out = out[:-1]
+    return out
+
+
+def _liturgical_index(lang_code: str) -> tuple[dict[str, str], dict[int, list[str]]]:
+    code = scripts.LANGUAGE_ALIASES.get(lang_code.lower(), lang_code.lower())
+    lkey = 'ara' if code == 'ara' else ('grc' if code in ('grc', 'ell') else ('rus' if code in ('rus', 'chu', 'ukr', 'bul', 'srp') else ''))
+    if not lkey:
+        return {}, {}
+    cached = _LIT_INDEX_CACHE.get(lkey)
+    if cached is not None:
+        return cached
+    skel_map: dict[str, str] = {}
+    by_len: dict[int, list[str]] = {}
+    for w in _LITURGICAL_VOCAB_RAW[lkey]:
+        sk = _non_eng_skeleton(w, lkey)
+        if sk and sk not in skel_map:
+            skel_map[sk] = w
+            by_len.setdefault(len(sk), []).append(sk)
+    _LIT_INDEX_CACHE[lkey] = (skel_map, by_len)
+    return skel_map, by_len
+
+
+def _transfer_arabic_harakat(orig_core: str, canon_word: str) -> str:
+    """Applies `canon_word` base letters (including canonical hamza/madda) while preserving compatible
+    combining harakat marks from `orig_core` when grapheme counts match 1-to-1."""
+    orig_gs = _arabic_graphemes(orig_core)
+    canon_gs = _arabic_graphemes(canon_word)
+    if len(orig_gs) != len(canon_gs):
+        return canon_word
+    rebuilt: list[str] = []
+    for og, cg in zip(orig_gs, canon_gs):
+        c_base = cg[0]
+        c_marks = cg[1:]
+        o_marks = ''.join(
+            m for m in og[1:]
+            if unicodedata.category(m).startswith('M') and ord(m) not in (0x0653, 0x0654, 0x0655)
+        )
+        if c_base == 'آ':
+            rebuilt.append(c_base)
+        else:
+            rebuilt.append(c_base + (c_marks if c_marks else o_marks))
+    return unicodedata.normalize('NFC', ''.join(rebuilt))
+
+
+def _mend_arabic_word(tok: str, sure: float, extra_vocab: dict[str, str] | None = None) -> tuple[str, bool]:
+    """Conservative Arabic single-word harakat/rasm typo mender.
+
+    Returns `(mended_token, is_known_liturgical)`. Never modifies words already present in the vocabulary
+    or high-confidence (>=78) OOV words (except orthographically impossible `ؤْ -> وْ`).
+    """
+    if not tok or not scripts.is_abjad_text(tok):
+        return tok, False
+    if 'ؤ\u0652' in tok:
+        tok = tok.replace('ؤ\u0652', 'و\u0652')
+    punct_chars = STOPS + '\'"‘’“”()[]'
+    i0 = 0
+    while i0 < len(tok) and tok[i0] in punct_chars:
+        i0 += 1
+    i1 = len(tok)
+    while i1 > i0 and tok[i1 - 1] in punct_chars:
+        i1 -= 1
+    lead, core, trail = tok[:i0], tok[i0:i1], tok[i1:]
+    skel = _ara_skeleton(core)
+    if not skel:
+        return tok, False
+    ara_map, by_len = _liturgical_index('ara')
+    if skel in ara_map or (extra_vocab and skel in extra_vocab):
+        canon_k = ara_map.get(skel) or (extra_vocab or {}).get(skel, '')
+        if canon_k and 'ؤ' in core and 'ؤ' not in canon_k:
+            core = _transfer_arabic_harakat(core, canon_k)
+        return lead + core + trail, True
+
+    if 'ؤ' in skel:
+        sk_w = skel.replace('ؤ', 'و')
+        if sk_w in ara_map:
+            return lead + _transfer_arabic_harakat(core, ara_map[sk_w]) + trail, True
+
+    if skel.startswith('لل') and len(skel) >= 4:
+        sk_al = 'ال' + skel[2:]
+        if sk_al in ara_map:
+            return lead + _transfer_arabic_harakat(core, ara_map[sk_al]) + trail, True
+
+    if sure >= 78.0 or len(skel) < 3:
+        return lead + core + trail, False
+
+    n = len(skel)
+    lens_check = (n,) if n == 3 else (n, n - 1, n + 1)
+    d1_compat: list[str] = []
+    d1_any: list[str] = []
+    pool_extra = list(extra_vocab.keys()) if extra_vocab else []
+    for ln in lens_check:
+        if ln < 3:
+            continue
+        for cand_sk in itertools.chain(by_len.get(ln, ()), (k for k in pool_extra if len(k) == ln and k not in ara_map)):
+            if _edit_dist(skel, cand_sk, 1) == 1:
+                d1_any.append(cand_sk)
+                if ln == n:
+                    diffs = [(a, b) for a, b in zip(skel, cand_sk) if a != b]
+                    if len(diffs) == 1 and _ara_char_compat(diffs[0][0], diffs[0][1]):
+                        d1_compat.append(cand_sk)
+                else:
+                    d1_compat.append(cand_sk)
+
+    chosen_sk: str | None = None
+    if len(d1_compat) == 1:
+        chosen_sk = d1_compat[0]
+    elif len(d1_compat) > 1:
+        same_len_c = [c for c in d1_compat if len(c) == n]
+        if len(same_len_c) == 1:
+            chosen_sk = same_len_c[0]
+    elif len(d1_any) == 1 and sure < 55.0 and n >= 4:
+        chosen_sk = d1_any[0]
+
+    if chosen_sk is None and sure < 66.0 and n >= 4:
+        d2_rasm: list[str] = []
+        for cand_sk in by_len.get(n, ()):
+            diffs = [(a, b) for a, b in zip(skel, cand_sk) if a != b]
+            if len(diffs) == 2 and all(_ara_char_compat(a, b) for a, b in diffs):
+                d2_rasm.append(cand_sk)
+        if len(d2_rasm) == 1:
+            chosen_sk = d2_rasm[0]
+
+    if chosen_sk is not None:
+        canon = ara_map.get(chosen_sk) or (extra_vocab or {}).get(chosen_sk, chosen_sk)
+        return lead + _transfer_arabic_harakat(core, canon) + trail, True
+    return lead + core + trail, False
+
+
+def _mend_non_eng_word(tok: str, sure: float, lang_code: str, extra_vocab: dict[str, str] | None = None) -> str:
+    """Conservative edit-distance=1 single-word OCR typo mender for Greek and Cyrillic/Slavonic."""
+    code = scripts.LANGUAGE_ALIASES.get(lang_code.lower(), lang_code.lower())
+    if code == 'ara':
+        return _mend_arabic_word(tok, sure, extra_vocab=extra_vocab)[0]
+    if code not in ('grc', 'ell', 'rus', 'chu', 'ukr', 'bul', 'srp'):
+        return tok
+    lkey = 'grc' if code in ('grc', 'ell') else 'rus'
+    vmap, by_len = _liturgical_index(code)
+    if not vmap and not extra_vocab:
+        return tok
+    punct_chars = STOPS + '\'"‘’“”()[]'
+    i0 = 0
+    while i0 < len(tok) and tok[i0] in punct_chars:
+        i0 += 1
+    i1 = len(tok)
+    while i1 > i0 and tok[i1 - 1] in punct_chars:
+        i1 -= 1
+    lead, core, trail = tok[:i0], tok[i0:i1], tok[i1:]
+    sk = _non_eng_skeleton(core, lkey)
+    if len(sk) < 4 or sk in vmap or (extra_vocab and sk in extra_vocab) or sure >= 72.0:
+        return tok
+    hits: list[str] = []
+    n = len(sk)
+    pool_ex = [k for k in (extra_vocab or ()) if abs(len(k) - n) <= 1 and k not in vmap]
+    for ln in (n, n + 1, n - 1):
+        if ln < 4:
+            continue
+        for cand_sk in itertools.chain(by_len.get(ln, ()), (k for k in pool_ex if len(k) == ln)):
+            if _edit_dist(sk, cand_sk, 1) == 1:
+                hits.append(cand_sk)
+    if len(hits) != 1:
+        same_l = [h for h in hits if len(h) == n]
+        if len(same_l) == 1:
+            hits = same_l
+        else:
+            return tok
+    canon = (extra_vocab or {}).get(hits[0]) or vmap.get(hits[0], '')
+    if not canon:
+        return tok
+    if core[:1].isupper():
+        canon = canon[:1].upper() + canon[1:]
+    return lead + canon + trail
+
+
+def _split_merged_non_eng_tokens(
+    words: list[tuple[str, float, float, float]],
+    lang_code: str,
+    extra_vocab: dict[str, str] | None = None,
+) -> list[tuple[str, float, float, float]]:
+    """Splits touching two-word Greek/Cyrillic OCR tokens (e.g. 'Ἁγίωάνάπαυσον', 'ἀνάπαυσδριστέ')
+    using universal Greek interior breathing-mark boundaries (`U+0313`/`U+0314` on non-initial vowels)
+    and exact+1-edit compound matching against the liturgical + intra-page vocabulary."""
+    code = scripts.LANGUAGE_ALIASES.get(lang_code.lower(), lang_code.lower())
+    if code not in ('grc', 'ell', 'rus', 'chu') or not words:
+        return words
+    lkey = 'grc' if code in ('grc', 'ell') else 'rus'
+    vmap, _ = _liturgical_index(code)
+    combined_vocab = dict(vmap)
+    page_only_vocab: dict[str, str] = dict(extra_vocab) if extra_vocab else {}
+    if extra_vocab:
+        combined_vocab.update(extra_vocab)
+    for t_w, _, _, su_w in words:
+        sk_w = _non_eng_skeleton(t_w, lkey)
+        if 3 <= len(sk_w) <= 12 and su_w >= 72.0:
+            clean_tw = t_w.strip(STOPS + '\'"‘’“”()[]')
+            if sk_w not in page_only_vocab:
+                page_only_vocab[sk_w] = clean_tw
+            if sk_w not in combined_vocab:
+                combined_vocab[sk_w] = clean_tw
+
+    def _pick_unique_hit(sk_part: str, hits: list[str], is_left: bool) -> str | None:
+        if not hits:
+            return None
+        cands = [h for h in hits if h in page_only_vocab] or list(hits)
+        if len(cands) > 1:
+            if is_left:
+                pref = [h for h in cands if h.startswith(sk_part)]
+                if pref:
+                    cands = pref
+            elif len(sk_part) >= 4:
+                suf = [h for h in cands if h.endswith(sk_part[1:])]
+                if suf:
+                    cands = suf
+        scored = sorted((_edit_dist(sk_part, h, 2), h) for h in cands)
+        if len(scored) == 1 or scored[0][0] < scored[1][0]:
+            return scored[0][1]
+        return None
+
+    out: list[tuple[str, float, float, float]] = []
+    for tok, left, right, sure in words:
+        sk_full = _non_eng_skeleton(tok, lkey)
+        if len(sk_full) < 6 or sk_full in combined_vocab or any(c in JOINS for c in tok):
+            out.append((_mend_non_eng_word(tok, sure, code, combined_vocab), left, right, sure))
+            continue
+
+        chars: list[str] = []
+        for ch in unicodedata.normalize('NFC', tok):
+            if unicodedata.category(ch).startswith('M') and chars:
+                chars[-1] += ch
+            else:
+                chars.append(ch)
+
+        split_pair: tuple[str, str] | None = None
+        if len(chars) >= 8 and combined_vocab:
+            best_sp: tuple[int, str, str] | None = None
+            for ci in range(3, len(chars) - 2):
+                l_raw = ''.join(chars[:ci])
+                r_raw = ''.join(chars[ci:])
+                l_sk = _non_eng_skeleton(l_raw, lkey)
+                r_sk = _non_eng_skeleton(r_raw, lkey)
+                if len(l_sk) < 3 or len(r_sk) < 3:
+                    continue
+                if l_sk in combined_vocab and r_sk in combined_vocab:
+                    best_sp = (0, l_raw, r_raw)
+                    break
+                # Three-word peel: exact known right word (>=5 letters) attached to a >=8-letter compound left prefix
+                if r_sk in combined_vocab and len(r_sk) >= 5 and len(l_sk) >= 8:
+                    cand = (1, l_raw, r_raw)
+                    if best_sp is None or cand[0] < best_sp[0]:
+                        best_sp = cand
+                if len(l_sk) >= 5 or len(r_sk) >= 5:
+                    l_pool = [
+                        k for k in combined_vocab
+                        if len(k) >= 4 and abs(len(k) - len(l_sk)) <= 2
+                        and _edit_dist(l_sk, k, 2) <= (1 if len(l_sk) < 6 else 2)
+                        and k[:3] == l_sk[:3]
+                    ]
+                    r_pool = [
+                        k for k in combined_vocab
+                        if len(k) >= 4 and abs(len(k) - len(r_sk)) <= 2
+                        and _edit_dist(r_sk, k, 2) <= (1 if len(r_sk) < 6 else 2)
+                        and k[-3:] == r_sk[-3:]
+                    ]
+                    l_win = _pick_unique_hit(l_sk, l_pool, is_left=True)
+                    r_win = _pick_unique_hit(r_sk, r_pool, is_left=False)
+                    if l_sk in combined_vocab and r_win is not None:
+                        d_r = _edit_dist(r_sk, r_win, 2)
+                        cand = (d_r, l_raw, combined_vocab[r_win])
+                        if best_sp is None or cand[0] < best_sp[0]:
+                            best_sp = cand
+                    elif r_sk in combined_vocab and l_win is not None:
+                        d_l = _edit_dist(l_sk, l_win, 2)
+                        cand = (d_l, combined_vocab[l_win], r_raw)
+                        if best_sp is None or cand[0] < best_sp[0]:
+                            best_sp = cand
+                    elif l_win is not None and r_win is not None:
+                        tot_d = _edit_dist(l_sk, l_win, 2) + _edit_dist(r_sk, r_win, 2)
+                        if tot_d <= 3:
+                            cand = (tot_d, combined_vocab[l_win], combined_vocab[r_win])
+                            if best_sp is None or cand[0] < best_sp[0]:
+                                best_sp = cand
+            if best_sp is not None:
+                trail_p = ''
+                k_tr = len(tok)
+                while k_tr > 0 and tok[k_tr - 1] in STOPS:
+                    trail_p = tok[k_tr - 1] + trail_p
+                    k_tr -= 1
+                p1_s, p2_s = best_sp[1], best_sp[2]
+                if trail_p and not p2_s.endswith(trail_p):
+                    p2_s = p2_s.rstrip(STOPS) + trail_p
+                split_pair = (p1_s, p2_s)
+
+        if split_pair is None and lkey == 'grc' and len(chars) >= 6:
+            for ci in range(3, len(chars) - 2):
+                nfd_c = unicodedata.normalize('NFD', chars[ci])
+                base_c = nfd_c[0].lower()
+                if base_c != 'ρ' and ('\u0313' in nfd_c or '\u0314' in nfd_c):
+                    p1_raw = ''.join(chars[:ci])
+                    p2_raw = ''.join(chars[ci:])
+                    p1_m = _mend_non_eng_word(p1_raw, min(sure, 55.0), code, combined_vocab)
+                    p2_m = _mend_non_eng_word(p2_raw, min(sure, 55.0), code, combined_vocab)
+                    if len(_non_eng_skeleton(p1_m, lkey)) >= 3 and len(_non_eng_skeleton(p2_m, lkey)) >= 3:
+                        split_pair = (p1_m, p2_m)
+                        break
+
+        if split_pair is not None:
+            p1, p2 = split_pair
+            tot_l = max(1, len(p1) + len(p2))
+            mid_x = float(left) + (float(right) - float(left)) * (len(p1) / tot_l)
+            sub_res = _split_merged_non_eng_tokens([(p1, float(left), mid_x - 0.5, sure), (p2, mid_x + 0.5, float(right), sure)], code, combined_vocab)
+            out.extend(sub_res)
+        else:
+            out.append((_mend_non_eng_word(tok, sure, code, combined_vocab), left, right, sure))
+    return out
+
+
+def _grapheme_visual_weight_ara(g: str) -> float:
+    base = g[0]
+    if base in 'الآأإٱ':
+        return 0.62
+    if base in 'سشصضطظك':
+        return 1.35
+    if base in 'حخجعغفقبتثيمونهىة':
+        return 1.05
+    return 0.90
+
+
+def _partition_arabic_word(word: str, core_ws: list[int]) -> list[str]:
+    """Re-partitions a virtually rejoined Arabic word across `k = len(core_ws)` LTR syllable clusters
+    using cumulative grapheme visual widths + universal Arabic phonological syllable-onset constraints
+    (no syllable starts with sukun `ْ`, bare long-vowel `ا`, `ة`, or inside the `ال` definite article)."""
+    k = len(core_ws)
+    if k <= 1:
+        return [word]
+    trail_punct = ''
+    core_w = word
+    while core_w and core_w[-1] in STOPS:
+        trail_punct = core_w[-1] + trail_punct
+        core_w = core_w[:-1]
+    gs = _arabic_graphemes(core_w)
+    m = len(gs)
+    if m <= k:
+        parts = list(gs) + [''] * (k - m)
+        if trail_punct and parts:
+            last_ne = max((i for i in range(k) if parts[i]), default=k - 1)
+            parts[last_ne] += trail_punct
+        return parts[:k]
+
+    g_weights = [_grapheme_visual_weight_ara(g) for g in gs]
+    tot_gw = sum(g_weights)
+    tot_cw = max(1.0, float(sum(core_ws)))
+    target_cum = [float(v) / tot_cw * tot_gw for v in np.cumsum(core_ws)[:-1]]
+    g_cum = [0.0]
+    for gw in g_weights:
+        g_cum.append(g_cum[-1] + gw)
+
+    bases = ''.join(_ara_skeleton(g[0]) or g[0] for g in gs)
+    has_any_vowel = any(any(ord(ch) in (0x064E, 0x064F, 0x0650) for ch in g[1:]) for g in gs)
+
+    def cut_penalty(cut_idx: int) -> float:
+        if cut_idx == 1 and len(bases) >= 3 and bases[:2] == 'ال':
+            return 50.0
+        if cut_idx in (1, 2) and len(bases) >= 4 and bases[0] in 'بوفك' and bases[1:3] == 'ال':
+            return 50.0
+        nxt_g = gs[cut_idx]
+        nxt_b = nxt_g[0]
+        nxt_marks = nxt_g[1:]
+        if '\u0652' in nxt_marks:
+            return 45.0
+        if nxt_b in ('ا', 'ى', 'ة'):
+            return 40.0
+        if has_any_vowel and nxt_b in ('و', 'ي') and not any(ord(ch) in (0x064E, 0x064F, 0x0650, 0x0651) for ch in nxt_marks):
+            return 12.0
+        return 0.0
+
+    best_cost = 1e18
+    best_cuts: tuple[int, ...] = tuple(range(1, k))
+
+    def search(step: int, prev_cut: int, cur_cuts: list[int], cur_cost: float) -> None:
+        nonlocal best_cost, best_cuts
+        if cur_cost >= best_cost:
+            return
+        if step == k - 1:
+            best_cost = cur_cost
+            best_cuts = tuple(cur_cuts)
+            return
+        rem_slots = (k - 1) - step
+        for cut in range(prev_cut + 1, m - rem_slots + 1):
+            err = (g_cum[cut] - target_cum[step]) ** 2
+            if step == 0 and bases[:cut] in ('ال', 'بال', 'وال', 'فال', 'كال', 'لل'):
+                err *= 0.45
+            cost = cur_cost + err + cut_penalty(cut)
+            search(step + 1, cut, cur_cuts + [cut], cost)
+
+    search(0, 0, [], 0.0)
+    cuts = (0,) + best_cuts + (m,)
+    syls = [''.join(gs[cuts[i]:cuts[i + 1]]) for i in range(k)]
+    if trail_punct and syls:
+        syls[-1] += trail_punct
+    return syls
+
+
+def _soften_arabic_harakat(crop: np.ndarray, y_base: int, h_b: float) -> np.ndarray:
+    """Softens detached micro-harakat (fatha, kasra, sukun, damma, shadda, tanwin) sitting outside the
+    consonant spine while preserving compact i'jam consonant dots so Tesseract can verify base consonants."""
+    if crop.size == 0:
+        return crop
+    thr_otsu, _ = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = int(min(198, max(145, float(thr_otsu) + 10.0)))
+    inv = (crop < thr).astype(np.uint8)
+    cnt, lab, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
+    out = crop.copy()
+    max_mark_area = max(72, int(round(0.044 * h_b * h_b)))
+    for k in range(1, cnt):
+        x, y, w, h, area = (int(v) for v in stats[k])
+        if area > max_mark_area or h > 0.34 * h_b:
+            continue
+        asp = w / max(1.0, float(h))
+        is_diag = (asp >= 1.42 and h <= 0.22 * h_b and (y + h <= y_base - 0.12 * h_b or y >= y_base + 0.14 * h_b))
+        is_high = (y + h <= y_base - 0.42 * h_b and w <= 0.36 * h_b and h <= 0.28 * h_b)
+        is_low = (y >= y_base + 0.30 * h_b and asp >= 1.35 and h <= 0.22 * h_b)
+        if is_diag or is_high or is_low:
+            out[lab == k] = 255
+    return out
+
+
+def _scrub_melisma_underlines(src: np.ndarray, b0: float, b1: float, is_ara: bool = False, y_base: int | None = None) -> np.ndarray:
+    """Severs and erases long flat baseline melisma extender lines (`_______`), even when touching letters."""
+    if src.size == 0:
+        return src
+    h_b = max(1.0, b1 - b0)
+    out = _no_held(src, b0, b1) if HELD else src.copy()
+    H, W = out.shape[:2]
+    thr_otsu, _ = cv2.threshold(out, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = int(min(200, max(140, float(thr_otsu) + 12.0)))
+    ink = (out < thr).astype(np.uint8)
+    min_run = max(18, int(round((1.55 if is_ara else 1.10) * h_b)))
+    horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, min_run), np.uint8))
+    cnt, _, stats, _ = cv2.connectedComponentsWithStats(horiz, connectivity=8)
+    if cnt <= 1:
+        return out
+    if out is src:
+        out = src.copy()
+    for k in range(1, cnt):
+        lx, ly, lw, lh, _ = (int(v) for v in stats[k])
+        if lh > max(5, int(round(0.20 * h_b))):
+            continue
+        ym = ly + 0.5 * lh
+        if is_ara and y_base is not None and abs(ym - y_base) <= max(4.0, 0.12 * h_b) and lw < 2.2 * h_b:
+            continue
+        if ym < b0 + 0.48 * h_b:
+            continue
+        over = ink[max(0, ly - int(round(0.45 * h_b))):max(0, ly - 1), lx:lx + lw]
+        if over.size == 0 or float(over.any(axis=0).mean()) <= 0.22:
+            out[max(0, ly - 2):min(H, ly + lh + 3), lx:lx + lw] = 255
+    return out
+
+
+def _read_spaced_strip_arabic(
+    clean_src: np.ndarray,
+    letter_mask: np.ndarray,
+    clusters: list[tuple[int, int]],
+    dash_boxes: list[tuple[int, int]],
+    b0: float,
+    b1: float,
+    first: float,
+    tall: int,
+    folder: str,
+    name: str,
+    files: str | None,
+    extra_vocab: dict[str, str] | None = None,
+) -> list[tuple[str, float, float, float]]:
+    """Virtually rejoins tatweel-split / hyphen-bridged LTR Arabic syllable clusters into natural RTL cursive
+    words, runs multi-pass (`1.0x`, `1.6x` bicubic, and lazy `1.5x` harakat-softened) per-slot voting + rasm
+    lexicon verification, and re-partitions each recognized Arabic word across its exact note x-clusters."""
+    H, W = clean_src.shape[:2]
+    h_b = max(1.0, b1 - b0)
+    row_proj = letter_mask.sum(axis=1).astype(np.float32)
+    b0_i, b1_i = max(0, int(b0)), min(H, int(b1) + 1)
+    y_base = b0_i + int(np.argmax(row_proj[b0_i:b1_i])) if b1_i > b0_i else H // 2
+    clean_src = _scrub_melisma_underlines(clean_src, b0, b1, is_ara=True, y_base=y_base)
+
+    t_lo, t_hi = max(0, y_base - 5), min(H, y_base + 6)
+    max_tat_th = max(7, int(round(0.19 * h_b)))
+
+    def trim_tatweel(cx0: int, cx1: int, trim_left: bool, trim_right: bool) -> tuple[int, int, bool, bool, int]:
+        sub_m = letter_mask[:, cx0:cx1]
+        cw = cx1 - cx0
+
+        def is_tat_col(c: int) -> bool:
+            col = sub_m[:, c]
+            tot = int(col.sum())
+            return 0 < tot <= max_tat_th and int(col[t_lo:t_hi].sum()) == tot
+
+        l_tat = 0
+        while l_tat < cw - 4 and is_tat_col(l_tat):
+            l_tat += 1
+        r_tat = 0
+        while r_tat < cw - 4 - l_tat and is_tat_col(cw - 1 - r_tat):
+            r_tat += 1
+        tx0 = cx0 + (max(0, l_tat - 2) if (trim_left and l_tat >= 3) else 0)
+        tx1 = cx1 - (max(0, r_tat - 2) if (trim_right and r_tat >= 3) else 0)
+        core_w = max(4, (cx1 - r_tat) - (cx0 + l_tat))
+        return tx0, tx1, l_tat >= 3, r_tat >= 3, core_w
+
+    groups: list[list[int]] = []
+    for idx in range(len(clusters)):
+        if not groups:
+            groups.append([idx])
+            continue
+        px0, px1 = clusters[idx - 1]
+        cx0, cx1 = clusters[idx]
+        has_dash = any(px1 - 4 <= 0.5 * (d0 + d1) <= cx0 + 4 for d0, d1 in dash_boxes)
+        _, _, prev_l_tat, _, _ = trim_tatweel(px0, px1, False, False)
+        _, _, _, cur_r_tat, _ = trim_tatweel(cx0, cx1, False, False)
+        if has_dash or (prev_l_tat and cur_r_tat and (cx0 - px1) <= 4.2 * h_b):
+            groups[-1].append(idx)
+        else:
+            groups.append([idx])
+
+    lead_d = next(((d0, d1) for d0, d1 in dash_boxes if d1 <= clusters[0][0] + 4), None)
+    trail_d = next(((d0, d1) for d0, d1 in reversed(dash_boxes) if d0 >= clusters[-1][1] - 4), None)
+
+    def build_group_img(src_img: np.ndarray, grp_idx: int, grp: list[int]) -> tuple[np.ndarray, list[int]]:
+        is_first_g = (grp_idx == 0)
+        is_last_g = (grp_idx == len(groups) - 1)
+        if len(grp) == 1:
+            c0, c1 = clusters[grp[0]]
+            tx0, tx1, _, _, cw = trim_tatweel(
+                c0, c1,
+                trim_left=(is_last_g and trail_d is not None),
+                trim_right=(is_first_g and lead_d is not None),
+            )
+            p0 = max(0, tx0 - (1 if (is_last_g and trail_d is not None) else 4))
+            p1 = min(W, tx1 + (1 if (is_first_g and lead_d is not None) else 4))
+            return src_img[:, p0:p1], [cw]
+
+        pieces: list[tuple[np.ndarray, bool, bool]] = []
+        core_ws: list[int] = []
+        k_len = len(grp)
+        for pos, ci in enumerate(grp):
+            c0, c1 = clusters[ci]
+            trim_l = (pos < k_len - 1) or (pos == k_len - 1 and is_last_g and trail_d is not None)
+            trim_r = (pos > 0) or (pos == 0 and is_first_g and lead_d is not None)
+            tx0, tx1, has_l, has_r, cw = trim_tatweel(c0, c1, trim_left=trim_l, trim_right=trim_r)
+            core_ws.append(cw)
+            if pos == 0 and not (is_first_g and lead_d is not None):
+                tx1 = min(W, c1 + 3)
+            if pos == k_len - 1 and not (is_last_g and trail_d is not None):
+                tx0 = max(0, c0 - 3)
+            pieces.append((src_img[:, tx0:max(tx0 + 1, tx1)], has_l, has_r))
+
+        rtl_pieces = list(reversed(pieces))
+        canvas = rtl_pieces[0][0].copy()
+        for idx_r in range(1, len(rtl_pieces)):
+            nxt_img, nxt_has_l, _ = rtl_pieces[idx_r]
+            _, _, prv_has_r = rtl_pieces[idx_r - 1]
+            if prv_has_r and nxt_has_l and canvas.shape[1] >= 2 and nxt_img.shape[1] >= 2:
+                mid_col = np.minimum(canvas[:, -1:], nxt_img[:, :1])
+                canvas = np.hstack([canvas[:, :-1], mid_col, nxt_img[:, 1:]])
+            else:
+                gap = np.full((H, 2), 255, dtype=np.uint8)
+                canvas = np.hstack([canvas, gap, nxt_img])
+        return canvas, core_ws
+
+    base_scale = max(1.0, 32.0 / h_b) if h_b < 28.0 else 1.0
+    group_core_ws: list[list[int]] = []
+    for gi, grp in enumerate(groups):
+        _, cws = build_group_img(clean_src, gi, grp)
+        group_core_ws.append(cws)
+
+    def run_strip_pass(src_img: np.ndarray, scale_f: float, tag_suf: str) -> list[tuple[str, float]]:
+        H_sc = max(1, int(round(H * scale_f)))
+        spacer_w = max(52, int(round(74.0 * scale_f)))
+        spacer = np.full((H_sc, spacer_w), 255, dtype=np.uint8)
+        edge_x = max(24, int(round(36.0 * scale_f)))
+        edge_y = max(20, int(round(28.0 * scale_f)))
+        strips_p: list[np.ndarray] = []
+        slots_p: list[tuple[int, int]] = []
+        cur_x = edge_x
+        for gi, grp in enumerate(groups):
+            if gi > 0:
+                strips_p.append(spacer)
+                cur_x += spacer_w
+            g_crop, _ = build_group_img(src_img, gi, grp)
+            sc_g = g_crop if scale_f == 1.0 else _resize_scaled(g_crop, scale_f)
+            if sc_g.shape[0] < H_sc:
+                sc_g = np.vstack([sc_g, np.full((H_sc - sc_g.shape[0], sc_g.shape[1]), 255, dtype=np.uint8)])
+            elif sc_g.shape[0] > H_sc:
+                sc_g = sc_g[:H_sc, :]
+            sw = sc_g.shape[1]
+            slots_p.append((cur_x, cur_x + sw))
+            strips_p.append(sc_g)
+            cur_x += sw
+        if not strips_p:
+            return [('', 0.0)] * len(groups)
+        stitched_p = cv2.copyMakeBorder(np.hstack(strips_p), edge_y, edge_y, edge_x, edge_x, cv2.BORDER_CONSTANT, value=255)
+        raw_toks = _line(stitched_p, folder, f'{name}_{tag_suf}', files, lang='ara')
+        per_slot: list[list[tuple[str, int, float]]] = [[] for _ in groups]
+        for txt, lx, rx, su in raw_toks:
+            cleaned_t = txt.strip('[]|"\'“”‘’ ')
+            if any(c.isdigit() and c.isascii() for c in cleaned_t):
+                cleaned_t = ''.join(c for c in cleaned_t if not (c.isdigit() and c.isascii()))
+            if not scripts.is_abjad_text(cleaned_t):
+                continue
+            mid = 0.5 * (lx + rx)
+            best_gi = min(
+                range(len(slots_p)),
+                key=lambda i: 0.0 if slots_p[i][0] <= mid <= slots_p[i][1] else min(abs(mid - slots_p[i][0]), abs(mid - slots_p[i][1])),
+            )
+            per_slot[best_gi].append((cleaned_t, lx, float(su)))
+        slot_out: list[tuple[str, float]] = []
+        for items in per_slot:
+            if not items:
+                slot_out.append(('', 0.0))
+            elif len(items) == 1:
+                slot_out.append((items[0][0], items[0][2]))
+            else:
+                items_rtl = sorted(items, key=lambda it: -it[1])
+                joined_t = ''.join(it[0] for it in items_rtl)
+                avg_su = sum(it[2] for it in items_rtl) / len(items_rtl)
+                slot_out.append((joined_t, avg_su))
+        return slot_out
+
+    ara_map, _ = _liturgical_index('ara')
+    p1 = run_strip_pass(clean_src, base_scale, 'a1')
+    p2 = run_strip_pass(clean_src, round(base_scale * 1.6, 2), 'a2')
+    need_soft = any(
+        not t1 or su1 < 68.0 or (_ara_skeleton(t1) not in ara_map and _ara_skeleton(t2) not in ara_map)
+        for (t1, su1), (t2, _) in zip(p1, p2)
+    )
+    passes: list[tuple[list[tuple[str, float]], bool]] = [(p1, False), (p2, False)]
+    if need_soft:
+        soft_src = _soften_arabic_harakat(clean_src, y_base, h_b)
+        p3 = run_strip_pass(soft_src, round(base_scale * 1.5, 2), 'a3')
+        if any(not p1[i][0] and not p2[i][0] and not p3[i][0] for i in range(len(groups))):
+            clahe_src = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8)).apply(clean_src)
+            p4 = run_strip_pass(clahe_src, round(base_scale * 1.6, 2), 'a4')
+            passes.append((p4, False))
+        passes.append((p3, True))
+
+    out_tokens: list[tuple[str, float, float, float]] = []
+    if lead_d is not None:
+        out_tokens.append(('-', float(first + lead_d[0]), float(first + lead_d[1]), 92.0))
+
+    for gi, grp in enumerate(groups):
+        cands: list[tuple[float, str, float, str]] = []
+        skel_votes: dict[str, int] = {}
+        vocalized_by_skel: dict[str, tuple[str, float]] = {}
+        raw_cands: list[tuple[str, float, bool]] = []
+        for p_list, is_soft in passes:
+            raw_t, su = p_list[gi]
+            if not raw_t:
+                continue
+            mended_t, is_known = _mend_arabic_word(raw_t, su, extra_vocab=extra_vocab)
+            sk = _ara_skeleton(mended_t)
+            if not sk:
+                continue
+            skel_votes[sk] = skel_votes.get(sk, 0) + 1
+            has_har = any(unicodedata.category(c).startswith('M') for c in mended_t)
+            if has_har and not is_soft:
+                if su >= vocalized_by_skel.get(sk, ('', -1.0))[1]:
+                    vocalized_by_skel[sk] = (mended_t, su)
+            raw_cands.append((mended_t, su, is_soft))
+
+        if not raw_cands:
+            continue
+
+        for mended_t, su, is_soft in raw_cands:
+            sk = _ara_skeleton(mended_t)
+            in_voc = (sk in ara_map) or bool(extra_vocab and sk in extra_vocab)
+            has_har = any(unicodedata.category(c).startswith('M') for c in mended_t)
+            sc = (
+                (130.0 if in_voc else 0.0)
+                + 28.0 * skel_votes.get(sk, 0)
+                + (10.0 if (has_har and not is_soft) else 0.0)
+                - (6.0 if is_soft else 0.0)
+                + su
+            )
+            emit_t = vocalized_by_skel[sk][0] if (is_soft and sk in vocalized_by_skel) else mended_t
+            cands.append((sc, emit_t, su, sk))
+
+        cands.sort(key=lambda item: item[0], reverse=True)
+        _, win_word, win_su, win_sk = cands[0]
+        if not any(unicodedata.category(c).startswith('M') for c in win_word):
+            for m_other, _, is_s_o in raw_cands:
+                if not is_s_o and any(unicodedata.category(c).startswith('M') for c in m_other):
+                    if len(_arabic_graphemes(m_other)) == len(_arabic_graphemes(win_word)):
+                        win_word = _transfer_arabic_harakat(m_other, win_word)
+                        break
+
+        in_voc_win = (win_sk in ara_map) or bool(extra_vocab and win_sk in extra_vocab)
+        eff_su = max(win_su, 62.0) if (in_voc_win and win_su >= 42.0) else win_su
+
+        if len(grp) == 1:
+            c0, c1 = clusters[grp[0]]
+            # Split two closely-spaced LTR Arabic words bridged by MORPH_CLOSE into one cluster (read RTL as W_right + W_left)
+            did_rtl_split = False
+            if not in_voc_win and len(win_sk) >= 7 and (c1 - c0) >= 2.6 * h_b:
+                comb_ara = dict(ara_map)
+                if extra_vocab:
+                    comb_ara.update(extra_vocab)
+                sub_cols = letter_mask[:, c0:c1].any(axis=0)
+                cw_span = c1 - c0
+                valleys: list[tuple[int, int]] = []
+                in_v, v0 = False, 0
+                for vx in range(int(0.20 * cw_span), int(0.80 * cw_span) + 1):
+                    if vx < cw_span and not sub_cols[vx] and not in_v:
+                        in_v, v0 = True, vx
+                    elif (vx >= cw_span or sub_cols[vx]) and in_v:
+                        in_v = False
+                        if vx - v0 >= 2:
+                            valleys.append((c0 + v0, c0 + vx))
+                if in_v and int(0.80 * cw_span) - v0 >= 2:
+                    valleys.append((c0 + v0, c0 + int(0.80 * cw_span)))
+                if valleys:
+                    best_ara_sp: tuple[int, str, str] | None = None
+                    for cut_s in range(3, len(win_sk) - 2):
+                        sk_r = win_sk[:cut_s]   # right word on LTR staff (read 1st in RTL)
+                        sk_l = win_sk[cut_s:]   # left word on LTR staff (read 2nd in RTL)
+                        if sk_r in comb_ara and sk_l in comb_ara:
+                            best_ara_sp = (0, comb_ara[sk_l], comb_ara[sk_r])
+                            break
+                        if sk_r in comb_ara and len(sk_l) >= 4:
+                            lh = [k for k in comb_ara if len(k) >= 3 and abs(len(k) - len(sk_l)) <= 1 and _edit_dist(sk_l, k, 1) == 1]
+                            if len(lh) == 1:
+                                best_ara_sp = (1, comb_ara[lh[0]], comb_ara[sk_r])
+                        elif sk_l in comb_ara and len(sk_r) >= 4:
+                            rh = [k for k in comb_ara if len(k) >= 3 and abs(len(k) - len(sk_r)) <= 1 and _edit_dist(sk_r, k, 1) == 1]
+                            if len(rh) == 1:
+                                best_ara_sp = (1, comb_ara[sk_l], comb_ara[rh[0]])
+                    if best_ara_sp is not None:
+                        _, w_left, w_right = best_ara_sp
+                        target_x = c0 + cw_span * (len(w_left) / max(1, len(w_left) + len(w_right)))
+                        gx0, gx1 = min(valleys, key=lambda v: abs(0.5 * (v[0] + v[1]) - target_x))
+                        out_tokens.append((w_left, float(first + c0), float(first + gx0), eff_su))
+                        out_tokens.append((w_right, float(first + gx1), float(first + c1), eff_su))
+                        did_rtl_split = True
+            if not did_rtl_split:
+                out_tokens.append((win_word, float(first + c0), float(first + c1), eff_su))
+        else:
+            syls = _partition_arabic_word(win_word, group_core_ws[gi])
+            for pos, (ci, syl_txt) in enumerate(zip(grp, syls)):
+                c0, c1 = clusters[ci]
+                if syl_txt:
+                    out_tokens.append((syl_txt, float(first + c0), float(first + c1), eff_su))
+                if pos + 1 < len(grp):
+                    nc0, _ = clusters[grp[pos + 1]]
+                    hm = 0.5 * (c1 + nc0)
+                    out_tokens.append(('-', float(first + hm - 2.0), float(first + hm + 2.0), 92.0))
+
+    if trail_d is not None and out_tokens and out_tokens[-1][0] != '-':
+        out_tokens.append(('-', float(first + trail_d[0]), float(first + trail_d[1]), 92.0))
+    return _clean_non_eng_words(out_tokens, 'ara')
+
+
+def _ara_row_quality(row: list[dict]) -> tuple[int, int, int]:
+    """Scores an Arabic syllable row by `(liturgical_vocab_letters, word_count, total_arabic_letters)`."""
+    if not row:
+        return (0, 0, 0)
+    ara_map, _ = _liturgical_index('ara')
+    voc_lets = 0
+    tot_lets = 0
+    w_list = _read_words(row)
+    for w_parts in w_list:
+        sk = _ara_skeleton(''.join(p.get('text', '') for p in w_parts))
+        tot_lets += len(sk)
+        if sk in ara_map:
+            voc_lets += len(sk)
+    return (voc_lets, len(row), tot_lets)
+
+
 def _clean_non_eng_words(
     words: list[tuple[str, float, float, float]],
     band_lang: str,
@@ -589,12 +1602,15 @@ def read_spaced_strip(
     name: str,
     files: str | None = None,
     lang: str | None = None,
+    extra_vocab: dict[str, str] | None = None,
 ) -> list[tuple[str, float, float, float]]:
     """Diacritic-preserving horizontal column-cluster stitcher for spaced multilingual lyric strips.
 
     Preserves full-height upper/lower breathings, accents, Slavonic titlos/superscripts, Cyrillic `Й`/`Ё`,
     and Arabic dots & harakat while collapsing wide musical inter-note gaps so `tesseract --psm 7` never
     drops spaced Arabic/Greek/Cyrillic words, then maps every token back to exact staff `(x0, x1)` px.
+    On Arabic (`ara`), virtually rejoins tatweel-split / hyphen-bridged syllable fragments into natural
+    RTL cursive words and re-partitions them back across their exact note clusters.
     """
     h_b = max(1.0, float(bot_in_src - top_in_src))
     if src.size == 0:
@@ -602,19 +1618,25 @@ def read_spaced_strip(
     H, W = src.shape[:2]
     if H < 4 or W < 4:
         return []
-    thr_otsu, _ = cv2.threshold(src, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    thr = int(min(195, max(145, float(thr_otsu) + 10.0)))
-    inv = (src < thr).astype(np.uint8)
+    use_lang = scripts.LANGUAGE_ALIASES.get((lang or language()).lower(), (lang or language()).lower())
+    work_src = src if use_lang == 'ara' else _scrub_melisma_underlines(src, float(top_in_src), float(bot_in_src), is_ara=False)
+    thr_otsu, _ = cv2.threshold(work_src, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = int(min(198, max(145, float(thr_otsu) + 10.0)))
+    inv = (work_src < thr).astype(np.uint8)
     cnt, lab, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
-    mask = np.zeros_like(inv)
     b0 = max(0.0, float(top_in_src))
     b1 = min(float(H), float(bot_in_src))
-    clean_src = src.copy()
+    clean_src = work_src.copy()
+    keep_ccs: list[tuple[int, int, int, int, int, int]] = []
     for k in range(1, cnt):
         x, y, w, h, area = (int(v) for v in stats[k])
         if area < 2:
+            clean_src[lab == k] = 255
             continue
-        if h >= max(1.45 * h_b, 0.82 * H) and w <= max(4, int(round(0.20 * h_b))):
+        if h >= max(1.45 * h_b, 0.80 * H) and w <= max(5, int(round(0.22 * h_b))):
+            clean_src[lab == k] = 255
+            continue
+        if (y == 0 and y + h <= b0 + 0.25 * h_b) or (y + h >= H - 1 and y >= b1 - 0.20 * h_b):
             clean_src[lab == k] = 255
             continue
         if w > 5.5 * h_b and w > 5.0 * max(1, h) and h <= max(5, int(round(0.22 * h_b))):
@@ -622,16 +1644,45 @@ def read_spaced_strip(
                 clean_src[lab == k] = 255
                 continue
         if y + h < b0 - 0.65 * h_b or y > b1 + 0.65 * h_b:
+            clean_src[lab == k] = 255
             continue
+        keep_ccs.append((k, x, y, w, h, area))
+
+    if not keep_ccs:
+        return []
+
+    mask = np.zeros_like(inv)
+    dash_boxes: list[tuple[int, int]] = []
+    for k, x, y, w, h, _ in keep_ccs:
+        ym = y + 0.5 * h
+        is_dash_cc = (
+            max(4, int(round(0.14 * h_b))) <= w <= int(round(0.78 * h_b))
+            and h <= max(6, int(round(0.20 * h_b)))
+            and w >= 1.9 * max(1, h)
+            and b0 + 0.15 * h_b <= ym <= b1 - 0.08 * h_b
+        )
+        if is_dash_cc:
+            has_vert_nb = any(
+                ok != k and min(x + w + 2, ox + ow) > max(x - 2, ox)
+                for ok, ox, _, ow, _, _ in keep_ccs
+            )
+            if not has_vert_nb:
+                dash_boxes.append((x, x + w))
+                clean_src[lab == k] = 255
+                continue
         mask[lab == k] = 1
+
+    dash_boxes.sort()
     col_ink = mask.any(axis=0).astype(np.uint8)
     if not col_ink.any():
         return []
-    close_w = max(3, int(round(0.45 * h_b)))
+    ys_all = np.flatnonzero(mask.any(axis=1))
+    eff_hb = max(h_b, min(0.85 * H, float(ys_all[-1] - ys_all[0] + 1))) if (use_lang == 'ara' and ys_all.size) else h_b
+    close_w = max(5 if use_lang == 'ara' else 3, int(round((0.24 if use_lang == 'ara' else 0.22) * eff_hb)))
     closed = cv2.morphologyEx(col_ink[None, :], cv2.MORPH_CLOSE, np.ones((1, close_w), np.uint8))[0]
     edges = np.flatnonzero(np.diff(np.concatenate(([0], closed, [0]))))
     clusters: list[tuple[int, int]] = []
-    dash_xs: list[tuple[float, float]] = []
+    dash_xs: list[tuple[float, float]] = [(float(first + d0), float(first + d1)) for d0, d1 in dash_boxes]
     for x0, x1 in zip(edges[::2], edges[1::2]):
         x0, x1 = int(x0), int(x1)
         sub_m = mask[:, x0:x1]
@@ -640,72 +1691,104 @@ def read_spaced_strip(
             continue
         y0, y1 = int(ys[0]), int(ys[-1]) + 1
         w_c, h_c = x1 - x0, y1 - y0
-        ym = 0.5 * (y0 + y1)
         if w_c < max(2, int(0.08 * h_b)) and h_c < max(3, int(0.10 * h_b)):
             continue
-        if (h_c <= max(5, int(round(0.30 * h_b)))
-                and max(4, int(round(0.09 * h_b))) <= w_c <= int(round(1.45 * h_b))
-                and w_c >= 1.7 * max(1, h_c)
-                and b0 + 0.15 * h_b <= ym <= b1 - 0.08 * h_b):
-            dash_xs.append((float(first + x0), float(first + x1)))
-        else:
-            clusters.append((x0, x1))
+        clusters.append((x0, x1))
     if not clusters:
         return []
-    use_lang = lang or language()
-    # Preserve native sharp pixels when Arabic harakat/dots are already near target height
-    raw_scale = float(tall) / h_b
-    scale = 1.0 if (use_lang == 'ara' and 0.75 <= raw_scale <= 1.25) else raw_scale
-    eff_tall = max(24, int(round(h_b * scale)))
-    edge = max(12, eff_tall // 2)
-    spacer_w = max(18, int(round((0.68 if use_lang == 'ara' else 0.88) * eff_tall)))
-    pad_x = max(3, int(round(0.16 * h_b)))
-    raw_subs: list[tuple[int, np.ndarray]] = []
-    strip_h = 0
-    for cx0, cx1 in clusters:
-        px0 = max(0, cx0 - pad_x)
-        px1 = min(W, cx1 + pad_x)
-        sub = clean_src[:, px0:px1]
-        sc_sub = sub if scale == 1.0 else _resize_scaled(sub, scale)
-        if sc_sub.size == 0:
-            continue
-        strip_h = max(strip_h, sc_sub.shape[0])
-        raw_subs.append((px0, sc_sub))
-    if not raw_subs or strip_h <= 0:
-        return []
-    spacer = np.full((strip_h, spacer_w), 255, dtype=np.uint8)
-    strips: list[np.ndarray] = []
-    slots: list[tuple[int, int, int]] = []
-    cur_x = edge
-    for idx_s, (px0, sc_sub) in enumerate(raw_subs):
-        if idx_s > 0:
-            strips.append(spacer)
-            cur_x += spacer_w
-        if sc_sub.shape[0] < strip_h:
-            pad_b = np.full((strip_h - sc_sub.shape[0], sc_sub.shape[1]), 255, dtype=np.uint8)
-            sc_sub = np.vstack([sc_sub, pad_b])
-        sw = sc_sub.shape[1]
-        slots.append((cur_x, cur_x + sw, px0))
-        strips.append(sc_sub)
-        cur_x += sw
-    stitched = cv2.copyMakeBorder(np.hstack(strips), edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-    out: list[tuple[str, float, float, float]] = []
-    for text, left, right, sure in (
-        _line(stitched, folder, f'{name}_sp', files)
-        if use_lang == language()
-        else _line(stitched, folder, f'{name}_sp', files, lang=use_lang)
-    ):
-        mid_x = 0.5 * (left + right)
-        s_x0, s_x1, px0 = min(
-            slots,
-            key=lambda s: 0.0 if s[0] <= mid_x <= s[1] else min(abs(mid_x - s[0]), abs(mid_x - s[1])),
+
+    if use_lang == 'ara':
+        # Re-attach any narrow detached RTL initial alif/hamza/waw stroke sitting just to the right of its word body
+        if len(clusters) >= 2:
+            max_init_w = max(8, int(round(0.30 * h_b)))
+            max_init_gap = max(10, int(round(0.36 * h_b)))
+            merged_ara_cl: list[tuple[int, int]] = [clusters[0]]
+            for cx0, cx1 in clusters[1:]:
+                px0, px1 = merged_ara_cl[-1]
+                has_mid_dash = any(px1 - 2 <= d0 and d1 <= cx0 + 2 for d0, d1 in dash_boxes)
+                if not has_mid_dash and (cx1 - cx0) <= max_init_w and (cx0 - px1) <= max_init_gap:
+                    merged_ara_cl[-1] = (px0, cx1)
+                else:
+                    merged_ara_cl.append((cx0, cx1))
+            clusters = merged_ara_cl
+        return _read_spaced_strip_arabic(
+            clean_src, mask, clusters, dash_boxes, b0, b1,
+            first, tall, folder, name, files, extra_vocab=extra_vocab,
         )
-        cl_l = max(float(s_x0), float(left))
-        cl_r = min(float(s_x1), max(cl_l + 1.0, float(right)))
-        out.append((text, first + px0 + (cl_l - s_x0) / scale, first + px0 + (cl_r - s_x0) / scale, sure))
-    out.sort(key=lambda item: (item[1], item[2]))
-    res = _dashed(out, dash_xs) if dash_xs else out
-    return _clean_non_eng_words(res, use_lang)
+
+    raw_scale = float(tall) / h_b
+    scale = raw_scale
+    pad_x = max(3, int(round(0.16 * h_b)))
+
+    def _run_non_ara_pass(src_img: np.ndarray, sc_use: float, suf: str) -> list[tuple[str, float, float, float]]:
+        e_tall = max(24, int(round(h_b * sc_use)))
+        e_pad = max(12, e_tall // 2)
+        sp_w = max(22, int(round(0.95 * e_tall)))
+        r_subs: list[tuple[int, np.ndarray]] = []
+        st_h = 0
+        for cx0, cx1 in clusters:
+            px0 = max(0, cx0 - pad_x)
+            px1 = min(W, cx1 + pad_x)
+            sub = src_img[:, px0:px1]
+            sc_sub = sub if sc_use == 1.0 else _resize_scaled(sub, sc_use)
+            if sc_sub.size == 0:
+                continue
+            st_h = max(st_h, sc_sub.shape[0])
+            r_subs.append((px0, sc_sub))
+        if not r_subs or st_h <= 0:
+            return []
+        sp_arr = np.full((st_h, sp_w), 255, dtype=np.uint8)
+        strips_l: list[np.ndarray] = []
+        slots_l: list[tuple[int, int, int]] = []
+        cx_cur = e_pad
+        for idx_s, (px0, sc_sub) in enumerate(r_subs):
+            if idx_s > 0:
+                strips_l.append(sp_arr)
+                cx_cur += sp_w
+            if sc_sub.shape[0] < st_h:
+                sc_sub = np.vstack([sc_sub, np.full((st_h - sc_sub.shape[0], sc_sub.shape[1]), 255, dtype=np.uint8)])
+            sw = sc_sub.shape[1]
+            slots_l.append((cx_cur, cx_cur + sw, px0))
+            strips_l.append(sc_sub)
+            cx_cur += sw
+        stitched_l = cv2.copyMakeBorder(np.hstack(strips_l), e_pad, e_pad, e_pad, e_pad, cv2.BORDER_CONSTANT, value=255)
+        toks_l: list[tuple[str, float, float, float]] = []
+        for text, left, right, sure in (
+            _line(stitched_l, folder, f'{name}_{suf}', files)
+            if use_lang == language()
+            else _line(stitched_l, folder, f'{name}_{suf}', files, lang=use_lang)
+        ):
+            mid_x = 0.5 * (left + right)
+            s_x0, s_x1, px0 = min(
+                slots_l,
+                key=lambda s: 0.0 if s[0] <= mid_x <= s[1] else min(abs(mid_x - s[0]), abs(mid_x - s[1])),
+            )
+            cl_l = max(float(s_x0), float(left))
+            cl_r = min(float(s_x1), max(cl_l + 1.0, float(right)))
+            toks_l.append((text, first + px0 + (cl_l - s_x0) / sc_use, first + px0 + (cl_r - s_x0) / sc_use, sure))
+        toks_l.sort(key=lambda item: (item[1], item[2]))
+        return toks_l
+
+    out = _run_non_ara_pass(clean_src, scale, 'sp')
+    if use_lang in ('grc', 'ell', 'rus', 'chu'):
+        mean_su = (sum(it[3] for it in out) / len(out)) if out else 0.0
+        if len(out) < 0.85 * len(clusters) or mean_su < 72.0:
+            clahe_img = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8)).apply(clean_src)
+            out_enh = _run_non_ara_pass(clahe_img, round(scale * 1.40, 2), 'sp_clahe')
+            if _score_lang_probe(out_enh, use_lang) > _score_lang_probe(out, use_lang) * 1.03:
+                out = out_enh
+        out = _split_merged_non_eng_tokens(out, use_lang, extra_vocab=extra_vocab)
+
+    if dash_xs:
+        dash_xs.sort()
+        lead_d_ne = next(((d0, d1) for d0, d1 in dash_xs if out and d1 <= out[0][1] + 2.0), None)
+        trail_d_ne = next(((d0, d1) for d0, d1 in reversed(dash_xs) if out and d0 >= out[-1][2] - 2.0), None)
+        out = _dashed(out, dash_xs)
+        if lead_d_ne is not None:
+            out.insert(0, ('-', lead_d_ne[0], lead_d_ne[1], 90.0))
+        if trail_d_ne is not None and out[-1][0] != '-':
+            out.append(('-', trail_d_ne[0], trail_d_ne[1], 90.0))
+    return _clean_non_eng_words(out, use_lang)
 
 
 def _no_digits(text: str, first: bool = False) -> str:
@@ -827,6 +1910,7 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
     row holds this short word (see SURE_ALIKE)."""
     found: list[dict] = []
     trailing_junk = False
+    pending_lead_join = False
     for number, (text, left, right, sure) in enumerate(words):
         raw_tok = text
         text = text.replace('|', '').strip(LINES)
@@ -918,6 +2002,8 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
         if all(sign in JOINS + LINES + '.,\u0640' for sign in text):
             if found and any(sign in JOINS + '\u0640' for sign in text) and found[-1]['text'][-1] not in STOPS:
                 found[-1]['join'] = True
+            elif not found and not known and any(sign in JOINS + '\u0640' for sign in text):
+                pending_lead_join = True
             continue
         # Strip Unicode symbol artifacts that Tesseract occasionally hallucinates on slurs/ties/hyphens
         # (e.g. '™' which NFKD-normalizes to 'tm', corrupting 'ES™-' -> 'estm' or 'A™-' -> 'atm'),
@@ -1004,6 +2090,9 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                         found[-1]['join'] = True
                     found.append({'text': part, 'x0': left + wide * start, 'x1': left + wide * (start + len(part)),
                                   'join': bool(part.endswith('\u0640') and scripts.is_abjad_text(part)), 'sure': sure})
+                    if pending_lead_join and len(found) == 1:
+                        found[0]['lead_join'] = True
+                        pending_lead_join = False
                     if spared:
                         found[-1]['spared'] = True
                     start += len(part)
@@ -4605,11 +5694,12 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                 elif raw_passed:
                     if not band.get('non_eng'):
                         continue
-                    b_sp = float(band['x1'] - band['x0'])
-                    sp_px = max(1.0, float(band.get('space', 20.0)))
-                    r_sp = (float(best[0][-1]['x1']) - float(best[0][0]['x0'])) if best[0] else 0.0
-                    if not (b_sp > 6.0 * sp_px and r_sp < 0.42 * b_sp):
-                        continue
+                    if band.get('band_lang') != 'ara':
+                        b_sp = float(band['x1'] - band['x0'])
+                        sp_px = max(1.0, float(band.get('space', 20.0)))
+                        r_sp = (float(best[0][-1]['x1']) - float(best[0][0]['x0'])) if best[0] else 0.0
+                        if not (b_sp > 6.0 * sp_px and r_sp < 0.42 * b_sp):
+                            continue
             elif not band.get('non_eng') and not rows and not band.get('few') \
                     and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
                 continue
@@ -4915,14 +6005,19 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                 and _alpha_len(row) >= _alpha_len(best[0]) + 3
                 and _row_sure(row) >= 18.0
             )
+            rescues_ara = (
+                is_non_eng_chunk and band.get('band_lang') == 'ara' and bool(row)
+                and (_ara_row_quality(row) >= _ara_row_quality(best[0]))
+            )
             allow_no_lex = (
                 not known and ROW is not None and (
                     (_alpha_len(row) >= 0.80 * _alpha_len(best[0])
                      and (best[1] < ROW <= fit or (is_nocross and fit >= best[1] + 4.0)))
                     or rescues_span
+                    or rescues_ara
                 )
             )
-            if rescues_span and fit <= best[1]:
+            if (rescues_span or rescues_ara) and fit <= best[1]:
                 fit = best[1] + 0.01
             best_sure = _row_sure(best[0])
             best_noisy = best_sure < 65.0 or any('|' in s.get('text', '') for s in best[0])
@@ -4944,7 +6039,11 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
             whole = False        # a zero-confidence slur-merged token on a sparse row is not whole
         if whole and not again and known and mend and _unread(read(size), grey, band):
             whole = False        # a letter of the row stands in no word of this reading: the other sizes are read
-        if whole:
+        if whole and not (
+            band.get('band_lang') == 'ara'
+            and size > -ENH_CHUNK
+            and any(-ENH_NOMUSIC < s <= -ENH_CHUNK for s in more)
+        ):
             if known and mend and any(s <= -ENH_LYRICNET for s in more) and (
                 (_row_sure(row) < 80.0 or any(s.get('sure', 0.0) < 50.0 for s in row))
                 or (not crisp_page and (_row_sure(row) < 90.0 or any(s.get('sure', 0.0) < 65.0 for s in row)
@@ -4962,6 +6061,12 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
             for idx_s, s_tok in enumerate(row):
                 s_su = float(s_tok.get('sure', 0.0))
                 if s_su >= 52.0:
+                    continue
+                if b_lg == 'ara' and (
+                    bool(s_tok.get('join'))
+                    or (idx_s > 0 and bool(row[idx_s - 1].get('join')))
+                    or _ara_skeleton(s_tok.get('text', '')) in _liturgical_index('ara')[0]
+                ):
                     continue
                 sx0, sx1 = float(s_tok['x0']), float(s_tok['x1'])
                 sw = max(1.0, sx1 - sx0)
@@ -5456,7 +6561,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                         sc_hi = _score_lang_probe(p_hi, lg, known if lg == 'eng' else None)
                         p_best, sc_best = p_hi, sc_hi
                         nat_hi = sum(scripts.count_lang_script_letters(lg, t)[0] for t, _, _, _ in p_hi)
-                        if lg == 'ara' or nat_hi < 3:
+                        if nat_hi < 3 and best_sc < 18.0:
                             p_ch = lmap[lg](-(ENH_CHUNK + HIGH))
                             sc_ch = _score_lang_probe(p_ch, lg, known if lg == 'eng' else None)
                             if sc_ch > sc_best:

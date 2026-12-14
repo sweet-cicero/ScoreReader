@@ -1395,7 +1395,10 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                     struck = [at for at in column if not result['notes'][at].get('tie_stop')]
                     if struck:
                         top = min(struck, key=lambda at: (result['notes'][at]['voice'], -result['notes'][at]['midi']))
-            inside = first[col_j] > 0 and bool(work[first[col_j] - 1].get('join'))
+            inside = (
+                (first[col_j] > 0 and bool(work[first[col_j] - 1].get('join')))
+                or (first[col_j] == 0 and bool(work[0].get('lead_join')))
+            )
             goes_on = bool(work[final[col_j]].get('join'))
             syllabic = {(False, False): 'single', (False, True): 'begin', (True, True): 'middle', (True, False): 'end'}[(inside, goes_on)]
             verse = verse_fn(col_j, top)
