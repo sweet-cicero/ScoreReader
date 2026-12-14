@@ -431,7 +431,8 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     pg = pdf.pages[page - 1]
                     sx = grey.shape[1] / float(pg.width)
                     sy = grey.shape[0] / float(pg.height)
-                    raw_words = pg.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname'])
+                    from .vector import extract_decoded_pdf_words  # noqa: PLC0415
+                    raw_words, _ = extract_decoded_pdf_words(pg)
                     skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
                                   'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
                                   'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'Neanes')
@@ -655,7 +656,8 @@ def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_i
             if not (1 <= page <= len(pdf.pages)):
                 return 0
             pg = pdf.pages[page - 1]
-            raw_words = pg.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname'])
+            from .vector import extract_decoded_pdf_words  # noqa: PLC0415
+            raw_words, _ = extract_decoded_pdf_words(pg)
             if len(raw_words) < 2:
                 return 0
             page_size = (float(pg.width), float(pg.height))
@@ -675,6 +677,126 @@ def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_i
         result['layers']['words'] = orig_words
     if count > 0:
         result['pdf_lyrics'] = True
+        result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
+    return count
+
+
+def attach_ocr_lyrics_to_vector(source: Path, page: int, result: dict, lex=None,
+                                opened: dict | None = None, page_idx: int = 0,
+                                language: str | None = None) -> int:
+    """Automatic 300-DPI lyric-band OCR fallback for digital vector PDF pages whose lyric font lacks a deterministic
+    glyph map (`needs_lyric_ocr=True`) when `--tesseract` (`ocr=True`) is enabled. Attaches OCR'd lyric rows onto
+    the exact vector notes of `ocr_target_staves` while preserving deterministic digital lyrics on other staves."""
+    if (source.suffix.lower() != '.pdf' or not source.is_file() or not result
+            or not result.get('vector') or not result.get('needs_lyric_ocr')):
+        return 0
+    vec_staves = result.get('vec_staves') or []
+    pg_size = result.get('page_size')
+    target_staves = set(result.get('ocr_target_staves') or ())
+    if not vec_staves or not pg_size or pg_size[0] <= 0 or pg_size[1] <= 0 or not target_staves:
+        return 0
+    part_notes = result.get('part_notes') or []
+    orig_notes = result.get('notes') or []
+    if len(part_notes) != len(orig_notes):
+        return 0
+    mel_indices = [
+        i for i, rn in enumerate(orig_notes)
+        if not rn.get('ison') and int(rn.get('staff', -1)) in target_staves
+    ]
+    if not mel_indices:
+        return 0
+
+    grey, _ = load(source, page)
+    if grey is None:
+        return 0
+    grey = flat_paper(grey)
+    gh, gw = grey.shape[:2]
+    if gw <= 0 or gh <= 0:
+        return 0
+    sx = gw / float(pg_size[0])
+    sy = gh / float(pg_size[1])
+
+    places: list[dict] = []
+    for sys_id in sorted({int(st['system']) for st in vec_staves}):
+        sys_sts = [st for st in vec_staves if int(st['system']) == sys_id]
+        lines_px = [[float(y) * sy for y in st['lines']] for st in sys_sts]
+        xs_px = [(int(round(float(st['x0']) * sx)), int(round(float(st['x1']) * sx))) for st in sys_sts]
+        gap_px = max(2.0, float(sys_sts[0]['gap']) * sy)
+        top_px = max(0, int(round(lines_px[0][0] - 4.0 * gap_px)))
+        bot_px = min(gh, int(round(lines_px[-1][4] + 10.5 * gap_px)))
+        places.append({
+            'lines': lines_px,
+            'x': xs_px,
+            'top': top_px,
+            'bottom': bot_px,
+            'staves': [int(st['index']) for st in sys_sts],
+        })
+
+    from .layers import read_layers  # noqa: PLC0415
+    from .lyrics import set_under  # noqa: PLC0415
+    from .music import musicxml  # noqa: PLC0415
+    from .ocr import read_rows  # noqa: PLC0415
+    from .words import word_bands  # noqa: PLC0415
+
+    try:
+        layers = read_layers(grey, places)
+    except ValueError:
+        return 0
+    layers['grey'] = grey
+    all_bands = word_bands(layers)
+    if not all_bands:
+        return 0
+
+    l_staves = layers.get('staves') or []
+    kept_raw: list[tuple[int, dict]] = []
+    old_to_new: dict[int, int] = {}
+    for old_idx, band in enumerate(all_bands):
+        over = [i for i, st in enumerate(l_staves) if st['rows'][4] < band['top']]
+        if not over:
+            continue
+        up_i = max(over, key=lambda i: l_staves[i]['rows'][4])
+        if up_i in target_staves:
+            old_to_new[old_idx] = len(kept_raw)
+            kept_raw.append((old_idx, band))
+    if not kept_raw:
+        return 0
+
+    kept_bands: list[dict] = []
+    for _, band in kept_raw:
+        b_copy = dict(band)
+        for ref_k in ('with', 'twin'):
+            if ref_k in b_copy:
+                if b_copy[ref_k] in old_to_new:
+                    b_copy[ref_k] = old_to_new[b_copy[ref_k]]
+                else:
+                    b_copy.pop(ref_k, None)
+        kept_bands.append(b_copy)
+    layers['words'] = kept_bands
+
+    proxy_notes = [dict(orig_notes[i], x=float(orig_notes[i]['x']) * sx) for i in mel_indices]
+    proxy_part_notes = [part_notes[i] for i in mel_indices]
+    proxy_bars = {
+        int(s_idx): [float(bx) * sx for bx in bxs]
+        for s_idx, bxs in (result.get('bars') or {}).items()
+    }
+    proxy_res = {
+        'layers': layers,
+        'notes': proxy_notes,
+        'part_notes': proxy_part_notes,
+        'bars': proxy_bars,
+    }
+    open_state = opened if opened is not None else {}
+    syls = read_rows(layers, page_idx, lex, open_state, language_spec=language)
+    if not syls:
+        return 0
+    count = set_under(proxy_res, syls, page=page_idx)
+    if count > 0:
+        for p_note, orig_i in zip(proxy_notes, mel_indices):
+            rn = orig_notes[orig_i]
+            for key_l in ('lyric', 'syllabic', 'lyrics'):
+                if key_l in p_note:
+                    rn[key_l] = p_note[key_l]
+        result['ocr_lyrics'] = True
         result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
     return count
 
@@ -797,6 +919,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                 result = drawn_byzantine(source, page, name, state_before=byzantine_state)
     if result is not None:
         name = name or (f'{source.stem}-p{page}' if source.suffix.lower() == '.pdf' else source.stem)
+        if command == 'read' and ocr and result.get('vector') and result.get('needs_lyric_ocr'):
+            attach_ocr_lyrics_to_vector(source, page, result, lex=lex, page_idx=page_idx, language=language)
         (out / f'{name}.musicxml').write_text(result['musicxml'], encoding='utf-8')
         if write_abc and result.get('parts') is not None:
             from .abc_export import to_abc  # noqa: PLC0415
@@ -1056,6 +1180,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
 
     whole = hymn_key(shown)
     read, told, stems = [], [], []
+    read_meta: list[tuple[Path, int, int]] = []
     byzantine_skipped: list[int] = []
     clefs_by_width: dict[int, list[str]] = {}
     clefs_before = ties_before = meter_before = None
@@ -1084,6 +1209,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         if result is not None:
             read.append(result)
             stems.append(stem)
+            read_meta.append((source, page, len(told) - 1))
             key_before = result['key']
             sc = result.get('system_clefs')
             if not sc and result.get('parts'):
@@ -1110,6 +1236,27 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             meter_before = page_meter or meter_before
     if not read:
         return 1, {'name': name, 'pages': told}
+    if ocr:
+        vec_opened: dict = {}
+        for idx_p, (stem, result, (src_p, pno_p, told_i)) in enumerate(zip(stems, read, read_meta)):
+            if result.get('vector') and result.get('needs_lyric_ocr'):
+                if attach_ocr_lyrics_to_vector(src_p, pno_p, result, lex=lex, opened=vec_opened,
+                                               page_idx=idx_p, language=language):
+                    (out / f'{stem}.musicxml').write_text(result['musicxml'], encoding='utf-8')
+                    if write_abc and result.get('parts') is not None:
+                        from .abc_export import to_abc  # noqa: PLC0415
+                        (out / f'{stem}.abc').write_text(
+                            to_abc(result['parts'], result.get('title') or stem, result.get('names')),
+                            encoding='utf-8',
+                        )
+                    notes_payload = {
+                        'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
+                        'key': result['key'], 'clefs': result['clefs'], 'drawing': True,
+                    }
+                    (out / f'{stem}.notes.json').write_text(
+                        json.dumps(notes_payload, ensure_ascii=False), encoding='utf-8',
+                    )
+                    told[told_i]['syllables'] = _count_result_syllables(result)
     if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language):
         for stem, result in zip(stems, read):
             if result.get('layers') and not result.get('pdf_lyrics'):

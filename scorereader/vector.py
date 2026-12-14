@@ -18,7 +18,17 @@ from collections import Counter
 from fractions import Fraction
 
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
-from .scripts import has_lyric_letters, normalize_lyric
+from .scripts import (
+    _unfold_pua_and_std_cid,
+    decode_legacy_romanian,
+    decode_legacy_slavonic,
+    decode_ps_glyph_name,
+    has_lyric_letters,
+    is_legacy_greek_font,
+    is_legacy_romanian_font,
+    is_legacy_slavonic_font,
+    normalize_lyric,
+)
 
 # The signs of the fonts that follow Adobe's Sonata (Maestro, Petrucci, Anastasia), by their code.
 SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
@@ -515,6 +525,805 @@ def _raw_code(text: str, codec: str | None) -> int | None:
     return None
 
 
+# Adobe CFF Standard Strings (SIDs 0..390, Adobe Technical Note #5176 Appendix A)
+_CFF_STD_STRINGS = (
+    '.notdef', 'space', 'exclam', 'quotedbl', 'numbersign', 'dollar', 'percent', 'ampersand',
+    'quoteright', 'parenleft', 'parenright', 'asterisk', 'plus', 'comma', 'hyphen', 'period',
+    'slash', 'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+    'colon', 'semicolon', 'less', 'equal', 'greater', 'question', 'at', 'A', 'B', 'C', 'D',
+    'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
+    'W', 'X', 'Y', 'Z', 'bracketleft', 'backslash', 'bracketright', 'asciicircum', 'underscore',
+    'quoteleft', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p',
+    'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'braceleft', 'bar', 'braceright',
+    'asciitilde', 'exclamdown', 'cent', 'sterling', 'fraction', 'yen', 'florin', 'section',
+    'currency', 'quotesingle', 'quotedblleft', 'guillemotleft', 'guilsinglleft', 'guilsinglright',
+    'fi', 'fl', 'endash', 'dagger', 'daggerdbl', 'periodcentered', 'paragraph', 'bullet',
+    'quotesinglbase', 'quotedblbase', 'quotedblright', 'guillemotright', 'ellipsis', 'perthousand',
+    'questiondown', 'grave', 'acute', 'circumflex', 'tilde', 'macron', 'breve', 'dotaccent',
+    'dieresis', 'ring', 'cedilla', 'hungarumlaut', 'ogonek', 'caron', 'emdash', 'AE',
+    'ordfeminine', 'Lslash', 'Oslash', 'OE', 'ordmasculine', 'ae', 'dotlessi', 'lslash', 'oslash',
+    'oe', 'germandbls', 'onesuperior', 'logicalnot', 'mu', 'trademark', 'Eth', 'onehalf',
+    'plusminus', 'Thorn', 'onequarter', 'divide', 'brokenbar', 'degree', 'thorn', 'threequarters',
+    'twosuperior', 'registered', 'minus', 'eth', 'multiply', 'threesuperior', 'copyright',
+    'Aacute', 'Acircumflex', 'Adieresis', 'Agrave', 'Aring', 'Atilde', 'Ccedilla', 'Eacute',
+    'Ecircumflex', 'Edieresis', 'Egrave', 'Iacute', 'Icircumflex', 'Idieresis', 'Igrave',
+    'Ntilde', 'Oacute', 'Ocircumflex', 'Odieresis', 'Ograve', 'Otilde', 'Scaron', 'Uacute',
+    'Ucircumflex', 'Udieresis', 'Ugrave', 'Yacute', 'Ydieresis', 'Zcaron', 'aacute', 'acircumflex',
+    'adieresis', 'agrave', 'aring', 'atilde', 'ccedilla', 'eacute', 'ecircumflex', 'edieresis',
+    'egrave', 'iacute', 'icircumflex', 'idieresis', 'igrave', 'ntilde', 'oacute', 'ocircumflex',
+    'odieresis', 'ograve', 'otilde', 'scaron', 'uacute', 'ucircumflex', 'udieresis', 'ugrave',
+    'yacute', 'ydieresis', 'zcaron', 'exclamsmall', 'Hungarumlautsmall', 'dollaroldstyle',
+    'dollarsuperior', 'ampersandsmall', 'Acutesmall', 'parenleftsuperior', 'parenrightsuperior',
+    'twodotenleader', 'onedotenleader', 'zerooldstyle', 'oneoldstyle', 'twooldstyle',
+    'threeoldstyle', 'fouroldstyle', 'fiveoldstyle', 'sixoldstyle', 'sevenoldstyle',
+    'eightoldstyle', 'nineoldstyle', 'commasuperior', 'threequartersemdash', 'periodsuperior',
+    'questionsmall', 'asuperior', 'bsuperior', 'centsuperior', 'dsuperior', 'esuperior',
+    'isuperior', 'lsuperior', 'msuperior', 'nsuperior', 'osuperior', 'rsuperior', 'ssuperior',
+    'tsuperior', 'ff', 'ffi', 'ffl', 'parenleftinferior', 'parenrightinferior', 'Circumflexsmall',
+    'hyphensuperior', 'Gravesmall', 'Asmall', 'Bsmall', 'Csmall', 'Dsmall', 'Esmall', 'Fsmall',
+    'Gsmall', 'Hsmall', 'Ismall', 'Jsmall', 'Ksmall', 'Lsmall', 'Msmall', 'Nsmall', 'Osmall',
+    'Psmall', 'Qsmall', 'Rsmall', 'Ssmall', 'Tsmall', 'Usmall', 'Vsmall', 'Wsmall', 'Xsmall',
+    'Ysmall', 'Zsmall', 'colonmonetary', 'onefitted', 'rupiah', 'Tildesmall', 'exclamdownsmall',
+    'centoldstyle', 'Lslashsmall', 'Scaronsmall', 'Zcaronsmall', 'Dieresissmall', 'Brevesmall',
+    'Caronsmall', 'Dotaccentsmall', 'Macronsmall', 'figuredash', 'hypheninferior', 'Ogoneksmall',
+    'Ringsmall', 'Cedillasmall', 'questiondownsmall', 'oneeighth', 'threeeighths', 'fiveeighths',
+    'seveneighths', 'onethird', 'twothirds', 'zerosuperior', 'foursuperior', 'fivesuperior',
+    'sixsuperior', 'sevensuperior', 'eightsuperior', 'ninesuperior', 'zeroinferior', 'oneinferior',
+    'twoinferior', 'threeinferior', 'fourinferior', 'fiveinferior', 'sixinferior', 'seveninferior',
+    'eightinferior', 'nineinferior', 'centinferior', 'dollarinferior', 'periodinferior',
+    'commainferior', 'Agravesmall', 'Aacutesmall', 'Acircumflexsmall', 'Atildesmall',
+    'Adieresissmall', 'Aringsmall', 'AEsmall', 'Ccedillasmall', 'Egravesmall', 'Eacutesmall',
+    'Ecircumflexsmall', 'Edieresissmall', 'Igravesmall', 'Iacutesmall', 'Icircumflexsmall',
+    'Idieresissmall', 'Ethsmall', 'Ntildesmall', 'Ogravesmall', 'Oacutesmall', 'Ocircumflexsmall',
+    'Otildesmall', 'Odieresissmall', 'OEsmall', 'Oslashsmall', 'Ugravesmall', 'Uacutesmall',
+    'Ucircumflexsmall', 'Udieresissmall', 'Yacutesmall', 'Thornsmall', 'Ydieresissmall',
+    '001.000', '001.001', '001.002', '001.003', 'Black', 'Bold', 'Book', 'Light', 'Medium',
+    'Regular', 'Roman', 'Semibold',
+)
+
+# Standard Macintosh TrueType `post` format 2.0 glyph order (indices 0..257)
+_MAC_POST_NAMES = (
+    '.notdef', '.null', 'nonmarkingreturn', 'space', 'exclam', 'quotedbl', 'numbersign', 'dollar',
+    'percent', 'ampersand', 'quotesingle', 'parenleft', 'parenright', 'asterisk', 'plus', 'comma',
+    'hyphen', 'period', 'slash', 'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+    'eight', 'nine', 'colon', 'semicolon', 'less', 'equal', 'greater', 'question', 'at', 'A', 'B',
+    'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U',
+    'V', 'W', 'X', 'Y', 'Z', 'bracketleft', 'backslash', 'bracketright', 'asciicircum',
+    'underscore', 'grave', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n',
+    'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'braceleft', 'bar', 'braceright',
+    'asciitilde', 'Adieresis', 'Aring', 'Ccedilla', 'Eacute', 'Ntilde', 'Odieresis', 'Udieresis',
+    'aacute', 'agrave', 'acircumflex', 'adieresis', 'atilde', 'aring', 'ccedilla', 'eacute',
+    'egrave', 'ecircumflex', 'edieresis', 'iacute', 'igrave', 'icircumflex', 'idieresis', 'ntilde',
+    'oacute', 'ograve', 'ocircumflex', 'odieresis', 'otilde', 'uacute', 'ugrave', 'ucircumflex',
+    'udieresis', 'dagger', 'degree', 'cent', 'sterling', 'section', 'bullet', 'paragraph',
+    'germandbls', 'registered', 'copyright', 'trademark', 'acute', 'dieresis', 'notequal', 'AE',
+    'Oslash', 'infinity', 'plusminus', 'lessequal', 'greaterequal', 'yen', 'mu', 'partialdiff',
+    'summation', 'product', 'pi', 'integral', 'ordfeminine', 'ordmasculine', 'Omega', 'ae',
+    'oslash', 'questiondown', 'exclamdown', 'logicalnot', 'radical', 'florin', 'approxequal',
+    'Delta', 'guillemotleft', 'guillemotright', 'ellipsis', 'nonbreakingspace', 'Agrave', 'Atilde',
+    'Otilde', 'OE', 'oe', 'endash', 'emdash', 'quotedblleft', 'quotedblright', 'quoteleft',
+    'quoteright', 'divide', 'lozenge', 'ydieresis', 'Ydieresis', 'fraction', 'currency',
+    'guilsinglleft', 'guilsinglright', 'fi', 'fl', 'daggerdbl', 'periodcentered', 'quotesinglbase',
+    'quotedblbase', 'perthousand', 'Acircumflex', 'Ecircumflex', 'Aacute', 'Edieresis', 'Egrave',
+    'Iacute', 'Icircumflex', 'Idieresis', 'Igrave', 'Oacute', 'Ocircumflex', 'apple', 'Ograve',
+    'Uacute', 'Ucircumflex', 'Ugrave', 'dotlessi', 'circumflex', 'tilde', 'macron', 'breve',
+    'dotaccent', 'ring', 'cedilla', 'hungarumlaut', 'ogonek', 'caron', 'Lslash', 'lslash',
+    'Scaron', 'scaron', 'Zcaron', 'zcaron', 'brokenbar', 'Eth', 'eth', 'Yacute', 'yacute',
+    'Thorn', 'thorn', 'minus', 'multiply', 'onesuperior', 'twosuperior', 'threesuperior',
+    'onehalf', 'onequarter', 'threequarters', 'franc', 'Gbreve', 'gbreve', 'Idotaccent',
+    'Scedilla', 'scedilla', 'Cacute', 'cacute', 'Ccaron', 'ccaron', 'dcroat',
+)
+
+# PalatinoLinotype (`nglyphs == 1328`) un-renumbered TrueType GID -> Unicode table
+_PALATINO_PUNCT_GIDS: dict[int, str] = {
+    495: '.', 496: ',', 497: ':', 498: ';', 501: '?', 503: '!',
+    507: '(', 508: ')', 509: '[', 510: ']',
+    519: "'", 520: '"', 521: '‘', 522: '’', 523: '“', 524: '”',
+    536: '*', 538: '©', 550: '/', 556: '-', 557: '–', 558: '—', 561: ' ',
+}
+_STD_TTF_EXTRA_GIDS: dict[int, str] = {
+    179: '“', 180: '”', 181: '‘', 182: '’', 192: 'fi', 193: 'fl',
+}
+_SYMBOLIC_ORNAMENT_FONTS = (
+    'wingdings', 'webdings', 'zapfdingbats', 'dingbats', 'ornament',
+    'woodtypeornaments', 'marlett', 'bookshelfsymbol', 'mtextra',
+)
+
+
+def _is_symbolic_ornament_font(fontname: str) -> bool:
+    fn = (fontname or '').split('+')[-1].lower()
+    return any(tag in fn for tag in _SYMBOLIC_ORNAMENT_FONTS)
+
+
+def _cff_text_glyph_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
+    """Pure-Python CFF (`FontFile3` / `OTTO` OpenType) `Charset` & `Encoding` glyph-name decoder."""
+    import struct
+    src = fobj
+    if is_type0:
+        desc = fobj.get('DescendantFonts')
+        if hasattr(desc, 'resolve'):
+            desc = desc.resolve()
+        if not isinstance(desc, (list, tuple)) or not desc:
+            return {}
+        src = desc[0].resolve() if hasattr(desc[0], 'resolve') else desc[0]
+        if not isinstance(src, dict):
+            return {}
+    fd = src.get('FontDescriptor')
+    if hasattr(fd, 'resolve'):
+        fd = fd.resolve()
+    if not isinstance(fd, dict):
+        return {}
+    ff3 = fd.get('FontFile3')
+    if hasattr(ff3, 'resolve'):
+        ff3 = ff3.resolve()
+    if ff3 is None or not hasattr(ff3, 'get_data'):
+        return {}
+    try:
+        raw = ff3.get_data()
+    except Exception:
+        return {}
+    if not raw or len(raw) < 16:
+        return {}
+    if raw[:4] == b'OTTO':
+        nt = struct.unpack('>H', raw[4:6])[0]
+        cff_slice = None
+        for i in range(nt):
+            off = 12 + i * 16
+            if off + 16 <= len(raw) and raw[off:off + 4] == b'CFF ':
+                t_off, t_len = struct.unpack('>II', raw[off + 8:off + 16])
+                if t_off + t_len <= len(raw):
+                    cff_slice = raw[t_off:t_off + t_len]
+                break
+        if not cff_slice:
+            return {}
+        raw = cff_slice
+    if len(raw) < 8 or raw[0] != 1:
+        return {}
+    hdr_size = raw[2]
+
+    def _read_idx(pos: int) -> tuple[list[bytes], int] | None:
+        if pos + 2 > len(raw):
+            return None
+        cnt = struct.unpack('>H', raw[pos:pos + 2])[0]
+        if cnt == 0:
+            return [], pos + 2
+        if pos + 3 > len(raw):
+            return None
+        osz = raw[pos + 2]
+        if not 1 <= osz <= 4:
+            return None
+        off_start = pos + 3
+        off_end = off_start + (cnt + 1) * osz
+        if off_end > len(raw):
+            return None
+        offs = [int.from_bytes(raw[off_start + k * osz:off_start + (k + 1) * osz], 'big') for k in range(cnt + 1)]
+        base = off_end - 1
+        if base + offs[-1] > len(raw) or offs[0] < 1:
+            return None
+        items = [raw[base + o0:base + o1] for o0, o1 in zip(offs, offs[1:]) if o1 >= o0]
+        if len(items) != cnt:
+            return None
+        return items, base + offs[-1]
+
+    r_name = _read_idx(hdr_size)
+    if r_name is None:
+        return {}
+    r_top = _read_idx(r_name[1])
+    if r_top is None or not r_top[0]:
+        return {}
+    r_str = _read_idx(r_top[1])
+    if r_str is None:
+        return {}
+    str_items = r_str[0]
+
+    def _sid_str(sid: int) -> str:
+        if 0 <= sid < len(_CFF_STD_STRINGS):
+            return _CFF_STD_STRINGS[sid]
+        idx = sid - len(_CFF_STD_STRINGS)
+        if 0 <= idx < len(str_items):
+            return str_items[idx].decode('latin1', errors='ignore')
+        return ''
+
+    top_b = r_top[0][0]
+    stack: list[int | float] = []
+    charset_off = 0
+    encoding_off = 0
+    charstrings_off = -1
+    ros_tuple: tuple[str, str] | None = None
+    p = 0
+    while p < len(top_b):
+        b0 = top_b[p]
+        if b0 == 12:
+            if p + 1 >= len(top_b):
+                break
+            b1 = top_b[p + 1]
+            if b1 == 30 and len(stack) >= 2:
+                ros_tuple = (_sid_str(int(stack[0])), _sid_str(int(stack[1])))
+            stack.clear()
+            p += 2
+        elif b0 <= 21:
+            if b0 == 15 and stack:
+                charset_off = int(stack[-1])
+            elif b0 == 16 and stack:
+                encoding_off = int(stack[-1])
+            elif b0 == 17 and stack:
+                charstrings_off = int(stack[-1])
+            stack.clear()
+            p += 1
+        elif b0 == 28:
+            if p + 3 > len(top_b):
+                break
+            stack.append(struct.unpack('>h', top_b[p + 1:p + 3])[0])
+            p += 3
+        elif b0 == 29:
+            if p + 5 > len(top_b):
+                break
+            stack.append(struct.unpack('>i', top_b[p + 1:p + 5])[0])
+            p += 5
+        elif b0 == 30:
+            p += 1
+            while p < len(top_b):
+                nb = top_b[p]
+                p += 1
+                if (nb & 0xF0) == 0xF0 or (nb & 0x0F) == 0x0F:
+                    break
+            stack.append(0.0)
+        elif 32 <= b0 <= 246:
+            stack.append(b0 - 139)
+            p += 1
+        elif 247 <= b0 <= 250:
+            if p + 2 > len(top_b):
+                break
+            stack.append((b0 - 247) * 256 + top_b[p + 1] + 108)
+            p += 2
+        elif 251 <= b0 <= 254:
+            if p + 2 > len(top_b):
+                break
+            stack.append(-(b0 - 251) * 256 - top_b[p + 1] - 108)
+            p += 2
+        else:
+            p += 1
+
+    if charstrings_off <= 0 or charstrings_off >= len(raw):
+        return {}
+    r_cs = _read_idx(charstrings_off)
+    if r_cs is None or not r_cs[0]:
+        return {}
+    cs_items = r_cs[0]
+    nglyphs = len(cs_items)
+
+    # Parse Charset (gid -> SID or CID)
+    gid_ids = [0]
+    if charset_off == 0:
+        gid_ids.extend(range(1, min(nglyphs, 229)))
+    elif charset_off > 2 and charset_off < len(raw):
+        cfmt = raw[charset_off]
+        cp = charset_off + 1
+        if cfmt == 0:
+            need = min(nglyphs - 1, (len(raw) - cp) // 2)
+            gid_ids.extend(struct.unpack(f'>{need}H', raw[cp:cp + 2 * need]))
+        elif cfmt in (1, 2):
+            step_sz = 3 if cfmt == 1 else 4
+            while len(gid_ids) < nglyphs and cp + step_sz <= len(raw):
+                first = struct.unpack('>H', raw[cp:cp + 2])[0]
+                nleft = raw[cp + 2] if cfmt == 1 else struct.unpack('>H', raw[cp + 2:cp + 4])[0]
+                cp += step_sz
+                rem = min(nleft + 1, nglyphs - len(gid_ids))
+                gid_ids.extend(range(first, first + rem))
+
+    if ros_tuple is not None:
+        # CID-keyed CFF (`Adobe-Identity-0`): Standard Latin OpenType CIDs map 1..95 -> ASCII 32..126 when CID 1 is space
+        if ros_tuple[1] == 'Identity':
+            cid_set = set(gid_ids[1:])
+            space_ok = True
+            if 1 in cid_set:
+                g1 = gid_ids.index(1)
+                space_ok = g1 < len(cs_items) and len(cs_items[g1]) <= 5
+            if space_ok and cid_set and all(1 <= cid <= 380 for cid in cid_set):
+                return {cid: chr(cid + 31) for cid in cid_set if 1 <= cid <= 95}
+        return {}
+
+    gid_names = {gid: _sid_str(sid) for gid, sid in enumerate(gid_ids) if gid > 0}
+    out: dict[int, str] = {}
+    if is_type0:
+        for gid, gname in gid_names.items():
+            dec = decode_ps_glyph_name(gname)
+            if dec is not None:
+                out[gid] = dec
+        return out
+
+    # Type1C encoding table (code -> gid, plus optional supplement code -> sid)
+    if encoding_off > 1 and encoding_off < len(raw):
+        efmt = raw[encoding_off]
+        has_supp = bool(efmt & 0x80)
+        low_fmt = efmt & 0x7F
+        ep = encoding_off + 1
+        if low_fmt == 0 and ep < len(raw):
+            ncodes = raw[ep]
+            ep += 1
+            for k in range(min(ncodes, len(raw) - ep)):
+                code = raw[ep + k]
+                dec = decode_ps_glyph_name(gid_names.get(k + 1, ''))
+                if dec is not None:
+                    out[code] = dec
+            ep += ncodes
+        elif low_fmt == 1 and ep < len(raw):
+            nranges = raw[ep]
+            ep += 1
+            gid = 1
+            for _ in range(nranges):
+                if ep + 2 > len(raw):
+                    break
+                first, nleft = raw[ep], raw[ep + 1]
+                ep += 2
+                for k in range(nleft + 1):
+                    dec = decode_ps_glyph_name(gid_names.get(gid, ''))
+                    if dec is not None and (first + k) <= 255:
+                        out[first + k] = dec
+                    gid += 1
+        if has_supp and ep < len(raw):
+            nsupp = raw[ep]
+            ep += 1
+            for _ in range(nsupp):
+                if ep + 3 > len(raw):
+                    break
+                code = raw[ep]
+                sid = struct.unpack('>H', raw[ep + 1:ep + 3])[0]
+                ep += 3
+                dec = decode_ps_glyph_name(_sid_str(sid))
+                if dec is not None:
+                    out[code] = dec
+    return out
+
+
+def _ttf_text_glyph_map(fobj: dict, is_type0: bool = False, fname: str = '') -> dict[int, str]:
+    """Pure-Python TrueType (`FontFile2`) text glyph decoder for subset / stripped-`ToUnicode` fonts."""
+    import re
+    import struct
+    if _is_symbolic_ornament_font(fname):
+        return {}
+    src = fobj
+    cid_to_gid_obj = None
+    if is_type0:
+        desc = fobj.get('DescendantFonts')
+        if hasattr(desc, 'resolve'):
+            desc = desc.resolve()
+        if not isinstance(desc, (list, tuple)) or not desc:
+            return {}
+        src = desc[0].resolve() if hasattr(desc[0], 'resolve') else desc[0]
+        if not isinstance(src, dict):
+            return {}
+        cid_to_gid_obj = src.get('CIDToGIDMap')
+        if hasattr(cid_to_gid_obj, 'resolve'):
+            cid_to_gid_obj = cid_to_gid_obj.resolve()
+    fd = src.get('FontDescriptor')
+    if hasattr(fd, 'resolve'):
+        fd = fd.resolve()
+    if not isinstance(fd, dict):
+        return {}
+    ff2 = fd.get('FontFile2')
+    if hasattr(ff2, 'resolve'):
+        ff2 = ff2.resolve()
+    if ff2 is None or not hasattr(ff2, 'get_data'):
+        return {}
+    try:
+        raw = ff2.get_data()
+    except Exception:
+        return {}
+    if not raw or len(raw) < 12:
+        return {}
+    _, nt = struct.unpack('>IH', raw[:6])
+    tabs: dict[str, tuple[int, int]] = {}
+    for i in range(nt):
+        off = 12 + i * 16
+        if off + 16 <= len(raw):
+            tag = raw[off:off + 4].decode('latin1', errors='ignore')
+            tabs[tag] = struct.unpack('>II', raw[off + 8:off + 16])
+    if 'maxp' not in tabs or tabs['maxp'][0] + 6 > len(raw):
+        return {}
+    nglyphs = struct.unpack('>H', raw[tabs['maxp'][0] + 4:tabs['maxp'][0] + 6])[0]
+    if nglyphs <= 0:
+        return {}
+
+    offs: list[int] | None = None
+    if 'head' in tabs and 'loca' in tabs and 'glyf' in tabs and tabs['head'][0] + 52 <= len(raw):
+        idx_fmt = struct.unpack('>H', raw[tabs['head'][0] + 50:tabs['head'][0] + 52])[0]
+        loca_off = tabs['loca'][0]
+        if idx_fmt == 0 and loca_off + 2 * (nglyphs + 1) <= len(raw):
+            offs = [2 * x for x in struct.unpack(f'>{nglyphs + 1}H', raw[loca_off:loca_off + 2 * (nglyphs + 1)])]
+        elif idx_fmt != 0 and loca_off + 4 * (nglyphs + 1) <= len(raw):
+            offs = list(struct.unpack(f'>{nglyphs + 1}I', raw[loca_off:loca_off + 4 * (nglyphs + 1)]))
+
+    def _has_contour(gid: int) -> bool:
+        return offs is None or (0 <= gid < nglyphs and offs[gid + 1] > offs[gid])
+
+    def _is_empty_contour(gid: int) -> bool:
+        return offs is None or (0 <= gid < nglyphs and offs[gid + 1] == offs[gid])
+
+    # Parse FontFile2 `cmap` subtables (both Unicode gid<-cp maps and sequential code->gid subset maps)
+    gid_to_uni: dict[int, str] = {}
+    seq_c2g: dict[int, int] = {}
+    if 'cmap' in tabs and tabs['cmap'][0] + 4 <= len(raw):
+        cmap_off = tabs['cmap'][0]
+        _, nsub = struct.unpack('>HH', raw[cmap_off:cmap_off + 4])
+        for j in range(nsub):
+            sh = cmap_off + 4 + j * 8
+            if sh + 8 > len(raw):
+                break
+            pid, eid, so = struct.unpack('>HHI', raw[sh:sh + 8])
+            st = cmap_off + so
+            if st + 6 > len(raw):
+                continue
+            fmt = struct.unpack('>H', raw[st:st + 2])[0]
+            entries: list[tuple[int, int]] = []
+            if fmt == 0 and st + 262 <= len(raw):
+                entries = [(k, g) for k, g in enumerate(raw[st + 6:st + 262]) if g]
+            elif fmt == 6 and st + 10 <= len(raw):
+                fc, ec = struct.unpack('>HH', raw[st + 6:st + 10])
+                if st + 10 + 2 * ec <= len(raw):
+                    entries = [(fc + k, g) for k, g in enumerate(struct.unpack(f'>{ec}H', raw[st + 10:st + 10 + 2 * ec])) if g]
+            elif fmt == 4 and st + 14 <= len(raw):
+                seg_cnt = struct.unpack('>H', raw[st + 6:st + 8])[0] // 2
+                arr_base = st + 14
+                if seg_cnt > 0 and arr_base + 8 * seg_cnt + 2 <= len(raw):
+                    ends = struct.unpack(f'>{seg_cnt}H', raw[arr_base:arr_base + 2 * seg_cnt])
+                    starts = struct.unpack(f'>{seg_cnt}H', raw[arr_base + 2 * seg_cnt + 2:arr_base + 4 * seg_cnt + 2])
+                    deltas = struct.unpack(f'>{seg_cnt}h', raw[arr_base + 4 * seg_cnt + 2:arr_base + 6 * seg_cnt + 2])
+                    ro_pos = arr_base + 6 * seg_cnt + 2
+                    ros = struct.unpack(f'>{seg_cnt}H', raw[ro_pos:ro_pos + 2 * seg_cnt])
+                    for s_i in range(seg_cnt):
+                        sc_c, ec_c = starts[s_i], ends[s_i]
+                        if sc_c == 0xFFFF or ec_c - sc_c > 4096:
+                            continue
+                        for cp in range(sc_c, ec_c + 1):
+                            if ros[s_i] == 0:
+                                g = (cp + deltas[s_i]) & 0xFFFF
+                            else:
+                                g_off = ro_pos + 2 * s_i + ros[s_i] + 2 * (cp - sc_c)
+                                if g_off + 2 > len(raw):
+                                    continue
+                                g = struct.unpack('>H', raw[g_off:g_off + 2])[0]
+                                if g:
+                                    g = (g + deltas[s_i]) & 0xFFFF
+                            if 0 < g < nglyphs:
+                                entries.append((cp, g))
+            elif fmt == 12 and st + 16 <= len(raw):
+                ngrp = struct.unpack('>I', raw[st + 12:st + 16])[0]
+                if ngrp <= 2048 and st + 16 + 12 * ngrp <= len(raw):
+                    for g_i in range(ngrp):
+                        go = st + 16 + 12 * g_i
+                        sc_c, ec_c, sg = struct.unpack('>III', raw[go:go + 12])
+                        if ec_c - sc_c <= 4096:
+                            for cp in range(sc_c, ec_c + 1):
+                                g = sg + (cp - sc_c)
+                                if 0 < g < nglyphs:
+                                    entries.append((cp, g))
+            is_uni_plat = (pid == 0) or (pid == 3 and eid in (1, 10))
+            if is_uni_plat:
+                # Check if genuine Unicode (no codes < 0x20) vs sequential subset encoding starting at 0x01..0x1F
+                has_low_seq = any(1 <= cp < 0x20 for cp, _ in entries)
+                if not has_low_seq:
+                    for cp, g in entries:
+                        if 0x20 <= cp < 0xE000 or 0xF900 <= cp <= 0x10FFFF:
+                            gid_to_uni.setdefault(g, ' ' if cp == 0x00A0 else chr(cp))
+            for cp, g in entries:
+                if 0 <= cp <= 0xFF:
+                    seq_c2g.setdefault(cp, g)
+                elif 0xF000 <= cp <= 0xF0FF:
+                    seq_c2g.setdefault(cp, g)
+                    seq_c2g.setdefault(cp - 0xF000, g)
+
+    # Parse `post` format 2.0 glyph names when present
+    if 'post' in tabs and tabs['post'][0] + 34 <= len(raw):
+        po = tabs['post'][0]
+        p_end = min(len(raw), po + tabs['post'][1])
+        pfmt = struct.unpack('>I', raw[po:po + 4])[0]
+        if pfmt == 0x00020000:
+            num_g = struct.unpack('>H', raw[po + 32:po + 34])[0]
+            if po + 34 + 2 * num_g <= p_end:
+                g_idx = struct.unpack(f'>{num_g}H', raw[po + 34:po + 34 + 2 * num_g])
+                sp = po + 34 + 2 * num_g
+                extra_names: list[str] = []
+                while sp < p_end:
+                    slen = raw[sp]
+                    sp += 1
+                    if sp + slen > p_end:
+                        break
+                    extra_names.append(raw[sp:sp + slen].decode('latin1', errors='ignore'))
+                    sp += slen
+                for gid, ni in enumerate(g_idx[:nglyphs]):
+                    if gid == 0 or gid in gid_to_uni:
+                        continue
+                    gname = _MAC_POST_NAMES[ni] if ni < 258 else (extra_names[ni - 258] if ni - 258 < len(extra_names) else '')
+                    dec = decode_ps_glyph_name(gname)
+                    if dec is not None:
+                        gid_to_uni[gid] = dec
+
+    # Parse existing partial `ToUnicode` CMap (if present) to infer constant ASCII GID offset when glyphs were omitted
+    known_tu: dict[int, int] = {}
+    has_tu = 'ToUnicode' in fobj
+    if has_tu:
+        tu = fobj.get('ToUnicode')
+        if hasattr(tu, 'resolve'):
+            tu = tu.resolve()
+        if hasattr(tu, 'get_data'):
+            try:
+                tu_txt = tu.get_data().decode('latin1', errors='ignore')
+            except Exception:
+                tu_txt = ''
+            for m in re.finditer(r'beginbfchar(.*?)endbfchar', tu_txt, re.DOTALL):
+                for pm in re.finditer(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', m.group(1)):
+                    known_tu[int(pm.group(1), 16)] = int(pm.group(2), 16)
+            for m in re.finditer(r'beginbfrange(.*?)endbfrange', tu_txt, re.DOTALL):
+                for rm in re.finditer(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', m.group(1)):
+                    c0, c1, u0 = int(rm.group(1), 16), int(rm.group(2), 16), int(rm.group(3), 16)
+                    if 0 <= c1 - c0 <= 512:
+                        for k in range(c1 - c0 + 1):
+                            known_tu[c0 + k] = u0 + k
+
+    # Fallback GID -> Unicode tables for un-renumbered full/subset TrueType fonts
+    if not gid_to_uni:
+        if (nglyphs == 1328 and _is_empty_contour(561)
+                and ('palatinolinotype' in fname.lower() or _has_contour(556)
+                     or any(_has_contour(g) for g in range(3, 29))
+                     or any(_has_contour(g) for g in range(138, 164)))):
+            # PalatinoLinotype un-renumbered TrueType GID layout
+            for g in range(3, 29):
+                gid_to_uni[g] = chr(ord('A') + g - 3)
+            for g in range(138, 164):
+                gid_to_uni[g] = chr(ord('a') + g - 138)
+            for g in range(342, 352):
+                gid_to_uni[g] = chr(ord('0') + g - 342)
+            gid_to_uni.update(_PALATINO_PUNCT_GIDS)
+        elif known_tu:
+            letter_deltas = {
+                uni - cid for cid, uni in known_tu.items()
+                if (0x41 <= uni <= 0x5A or 0x61 <= uni <= 0x7A) and cid > 0
+            }
+            if len(letter_deltas) == 1:
+                delta = next(iter(letter_deltas))
+                sp_gid = 32 - delta
+                if 1 <= sp_gid <= 32 and _is_empty_contour(sp_gid):
+                    for g in range(sp_gid, min(nglyphs, 126 - delta + 1)):
+                        if g == sp_gid or _has_contour(g):
+                            gid_to_uni[g] = chr(g + delta)
+        elif not has_tu and nglyphs >= 200 and _is_empty_contour(3):
+            # Standard TrueType ASCII GID layout (GID 3 == ' ', GID 4..97 == '!'..'~')
+            for g in range(3, min(nglyphs, 98)):
+                if g == 3 or _has_contour(g):
+                    gid_to_uni[g] = chr(g + 29)
+            for g, ch in _STD_TTF_EXTRA_GIDS.items():
+                if g < nglyphs and _has_contour(g):
+                    gid_to_uni[g] = ch
+
+    if not gid_to_uni:
+        return {}
+
+    if is_type0:
+        if hasattr(cid_to_gid_obj, 'get_data'):
+            try:
+                cg_raw = cid_to_gid_obj.get_data()
+                n_cids = len(cg_raw) // 2
+                c2g = {cid: g for cid, g in enumerate(struct.unpack(f'>{n_cids}H', cg_raw[:2 * n_cids])) if g}
+            except Exception:
+                c2g = {}
+        else:
+            c2g = {g: g for g in gid_to_uni}
+    else:
+        c2g = seq_c2g
+
+    return {code: gid_to_uni[gid] for code, gid in c2g.items() if gid in gid_to_uni}
+
+
+def _text_font_char_maps(page, music_fonts: set[str]) -> dict[str, tuple[dict[int, str], str | None, bool]]:
+    """Builds `{fontname: ({raw_code: unicode_str}, base_codec, has_tounicode)}` for non-music text fonts from
+    `/Encoding /Differences`, embedded CFF `FontFile3`, and embedded TrueType `FontFile2` tables."""
+    out: dict[str, tuple[dict[int, str], str | None, bool]] = {}
+    res = getattr(getattr(page, 'page_obj', None), 'resources', None)
+    if not res:
+        return out
+    fonts = res.get('Font')
+    if hasattr(fonts, 'resolve'):
+        fonts = fonts.resolve()
+    if not isinstance(fonts, dict):
+        return out
+
+    for val in fonts.values():
+        fobj = val.resolve() if hasattr(val, 'resolve') else val
+        if not isinstance(fobj, dict):
+            continue
+        bf = fobj.get('BaseFont')
+        if bf is None:
+            continue
+        fname = bf.name if hasattr(bf, 'name') else str(bf).lstrip('/')
+        if (fname in music_fonts or _is_smufl(fname) or _is_sonata(fname) or _is_special_music(fname)
+                or _is_aloisen(fname) or _is_nwc(fname) or _is_byzantine(fname)
+                or _is_symbolic_ornament_font(fname)):
+            continue
+        sub = fobj.get('Subtype')
+        sub_name = sub.name if hasattr(sub, 'name') else str(sub or '').lstrip('/')
+        is_type0 = sub_name == 'Type0'
+        has_tu = 'ToUnicode' in fobj
+
+        enc = fobj.get('Encoding')
+        if hasattr(enc, 'resolve'):
+            enc = enc.resolve()
+        codec: str | None = None
+        diff_map: dict[int, str] = {}
+        if isinstance(enc, dict):
+            base_enc = enc.get('BaseEncoding')
+            base_str = base_enc.name if hasattr(base_enc, 'name') else str(base_enc or '')
+            if 'WinAnsi' in base_str:
+                codec = 'cp1252'
+            elif 'MacRoman' in base_str:
+                codec = 'mac_roman'
+            elif 'Standard' in base_str or (not base_str and sub_name in ('Type1', 'Type1C')):
+                codec = 'standard'
+            diffs = enc.get('Differences')
+            if hasattr(diffs, 'resolve'):
+                diffs = diffs.resolve()
+            if isinstance(diffs, (list, tuple)):
+                code = 0
+                for item in diffs:
+                    if isinstance(item, int):
+                        code = item
+                    else:
+                        gname = item.name if hasattr(item, 'name') else str(item).lstrip('/')
+                        dec = decode_ps_glyph_name(gname)
+                        if dec is not None:
+                            diff_map[code] = dec
+                        code += 1
+        elif not is_type0:
+            enc_str = enc.name if hasattr(enc, 'name') else str(enc or '')
+            if 'WinAnsi' in enc_str:
+                codec = 'cp1252'
+            elif 'MacRoman' in enc_str:
+                codec = 'mac_roman'
+            elif sub_name in ('Type1', 'Type1C'):
+                codec = 'standard'
+
+        cmap: dict[int, str] = {}
+        if not (is_legacy_slavonic_font(fname) or is_legacy_romanian_font(fname) or is_legacy_greek_font(fname)):
+            cmap.update(_cff_text_glyph_map(fobj, is_type0=is_type0))
+            if not cmap:
+                cmap.update(_ttf_text_glyph_map(fobj, is_type0=is_type0, fname=fname))
+        elif is_type0 and not has_tu and is_legacy_greek_font(fname):
+            # Type0 SymbolGreek without ToUnicode: unfold GIDs 3..97 -> ASCII 32..126 before word-level SymbolGreek decode
+            cmap.update(_ttf_text_glyph_map(fobj, is_type0=True, fname=fname))
+        cmap.update(diff_map)
+        if cmap or codec is not None:
+            out[fname] = (cmap, codec, has_tu)
+    return out
+
+
+def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """Extracts deterministic UTF-8 text words from `page.chars`, decoding `/Differences` glyph names, embedded
+    CFF/TrueType tables, legacy Slavonic/Romanian/Greek fonts, deduplicating faux-bold glyph stacks, and rejoining
+    mid-word inline font switches (e.g. `VremyaFWF` + `CyrillicLasCC` yat `ѣ` -> `бѣхъ`).
+
+    Returns `(words, unmapped_chars)` where `unmapped_chars` holds any residual non-ornament `unknown` / `(cid:...)`
+    characters so vector pages with undecodable Type3/CID lyric fonts can trigger 300-DPI OCR when requested.
+    """
+    from pdfplumber.utils import extract_words as _extract_words
+
+    mfonts = set(music_fonts or ())
+    tmaps = _text_font_char_maps(page, mfonts)
+    decoded_chars: list[dict] = []
+    unmapped_chars: list[dict] = []
+
+    for char in getattr(page, 'chars', ()):
+        fname = char.get('fontname') or ''
+        if (fname in mfonts or _is_smufl(fname) or _is_sonata(fname) or _is_special_music(fname)
+                or _is_aloisen(fname) or _is_nwc(fname) or _is_byzantine(fname)):
+            continue
+        txt = char.get('text') or ''
+        if not txt:
+            continue
+        if not fname or fname == 'unknown':
+            if txt.strip():
+                unmapped_chars.append(char)
+            continue
+        if _is_symbolic_ornament_font(fname):
+            continue
+
+        f_codec = None
+        if fname in tmaps:
+            cmap, f_codec, has_tu = tmaps[fname]
+            if cmap:
+                needs_map = (
+                    not has_tu
+                    or '(cid:' in txt
+                    or any('\ue000' <= c <= '\uf8ff' or ord(c) < 0x20 for c in txt)
+                )
+                if needs_map:
+                    rc = _raw_code(txt, f_codec)
+                    if rc is not None:
+                        mapped = cmap.get(rc)
+                        if mapped is None and 0xF000 <= rc <= 0xF0FF:
+                            mapped = cmap.get(rc - 0xF000)
+                        if mapped is not None:
+                            txt = mapped
+
+        if is_legacy_slavonic_font(fname):
+            pref_std = True if f_codec == 'standard' else (False if f_codec == 'cp1252' else None)
+            txt = decode_legacy_slavonic(txt, fname, prefer_std_enc=pref_std)
+        elif is_legacy_romanian_font(fname):
+            txt = decode_legacy_romanian(txt)
+        elif is_legacy_greek_font(fname):
+            txt = _unfold_pua_and_std_cid(txt, std_ascii_gid=True)
+
+        if '(cid:' in txt or (txt.strip() and all('\ue000' <= c <= '\uf8ff' for c in txt)):
+            unmapped_chars.append(char)
+            continue
+        if not txt:
+            continue
+        c_new = dict(char, text=txt) if txt != char.get('text') else char
+        decoded_chars.append(c_new)
+
+    if not decoded_chars:
+        return [], unmapped_chars
+
+    # Deduplicate faux-bold stacked duplicate glyphs (e.g. 4x 0.48pt-offset overlays in `pascha.tro.rom.and.eng.pdf`)
+    deduped_chars: list[dict] = []
+    buckets: dict[tuple[str, int], list[tuple[float, float]]] = {}
+    for ch in decoded_chars:
+        txt = ch['text']
+        if not txt.strip():
+            deduped_chars.append(ch)
+            continue
+        x0 = float(ch['x0'])
+        top = float(ch['top'])
+        sz = max(4.0, float(ch.get('size') or (float(ch['bottom']) - top) or 10.0))
+        tol = max(0.75, 0.07 * sz)
+        y_bin = int(round(top / 2.0))
+        is_dup = False
+        for yb in (y_bin - 1, y_bin, y_bin + 1):
+            for px0, ptop in buckets.get((txt, yb), ()):
+                if abs(x0 - px0) <= tol and abs(top - ptop) <= tol:
+                    is_dup = True
+                    break
+            if is_dup:
+                break
+        if not is_dup:
+            buckets.setdefault((txt, y_bin), []).append((x0, top))
+            deduped_chars.append(ch)
+
+    raw_words = _extract_words(
+        deduped_chars, x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'],
+    )
+    norm_words: list[dict] = []
+    for w in raw_words:
+        fn = w.get('fontname') or ''
+        nt = normalize_lyric(w.get('text', ''), fn)
+        if not nt.strip():
+            continue
+        norm_words.append(dict(w, text=nt))
+
+    # Merge touching same-baseline word fragments split solely by an inline mid-word font/size switch
+    # (e.g. `VremyaFWF` 'б' + `CyrillicLasCC` 'ѣ' + `VremyaFWF` 'хъ' -> 'бѣхъ').
+    merged_words: list[dict] = []
+    for w in norm_words:
+        if merged_words:
+            prev = merged_words[-1]
+            attr_switch = (prev.get('fontname') != w.get('fontname')) or (prev.get('size') != w.get('size'))
+            if attr_switch and abs(float(w['bottom']) - float(prev['bottom'])) <= 1.5:
+                min_sz = max(4.0, min(float(prev.get('size') or 10.0), float(w.get('size') or 10.0)))
+                dx = float(w['x0']) - float(prev['x1'])
+                if (-0.6 <= dx <= max(1.0, 0.10 * min_sz)
+                        and has_lyric_letters(prev['text']) and has_lyric_letters(w['text'])
+                        and prev['text'][-1:] not in _HYPHENS and w['text'][:1] not in _HYPHENS):
+                    prev['text'] = prev['text'] + w['text']
+                    prev['x1'] = max(float(prev['x1']), float(w['x1']))
+                    prev['top'] = min(float(prev['top']), float(w['top']))
+                    prev['bottom'] = max(float(prev['bottom']), float(w['bottom']))
+                    prev['fontname'] = w.get('fontname')
+                    prev['size'] = w.get('size')
+                    continue
+        merged_words.append(w)
+
+    return merged_words, unmapped_chars
+
+
 def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     """(the signs of the music fonts, the other characters, detected music font names). Each sign: 'kind', 'x'
     (its origin), 'y' (its baseline, from the top of the page), 'wide' (its advance), 'size'."""
@@ -912,12 +1721,10 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
             return None
         level, upright, shapes = _strokes(page)
         n_curves = len(getattr(page, 'curves', ()) or ())
-        words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size']) \
-            if plain else []
-        words = [word for word in words if word['fontname'] not in music_fonts and word['fontname'] != 'unknown'
-                 and not (_is_smufl(word['fontname']) or _is_sonata(word['fontname'])
-                          or _is_special_music(word['fontname']) or _is_aloisen(word['fontname'])
-                          or _is_nwc(word['fontname']) or _is_byzantine(word['fontname']))]
+        words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
+        pw = float(getattr(page, 'width', 0) or 0)
+        ph = float(getattr(page, 'height', 0) or 0)
+        page_size = (pw, ph) if (pw > 0 and ph > 0) else None
     staves = _staves(level, signs)
     if not staves:
         return None
@@ -930,7 +1737,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if len(raw_staves) >= 4 and len(staves) * 2 <= len(raw_staves) \
                 and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
             return None
-    return _read(staves, signs, level, _uprights(upright), shapes, words, title)
+    return _read(staves, signs, level, _uprights(upright), shapes, words, title,
+                 unmapped_chars=unmapped_chars, page_size=page_size)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -1022,7 +1830,70 @@ def _reconcile_part_ties(part_bars: list[dict]) -> None:
                     n['tie_stop'] = False
 
 
-def _read(staves, signs, level, upright, shapes, words, title) -> dict:
+def _detect_unmapped_lyric_rows(
+    staves: list[dict],
+    heads: list[dict],
+    unmapped_chars: list[dict],
+) -> dict[int, list[tuple[float, float]]]:
+    """Identifies below-staff lyric rows consisting of undecodable Type3 (`unknown`) or stripped-`ToUnicode` `(cid:...)`
+    glyphs, returning `{staff_index: [(top_pt, bottom_pt), ...]}` for automatic 300-DPI lyric-band OCR fallback."""
+    if not unmapped_chars or not staves or not heads:
+        return {}
+    active_staves = {h['staff'] for h in heads}
+    by_staff: dict[int, list[dict]] = {}
+    for ch in unmapped_chars:
+        if _is_symbolic_ornament_font(ch.get('fontname', '')):
+            continue
+        c_top = float(ch.get('top', 0.0))
+        c_bot = float(ch.get('bottom', 0.0))
+        c_x0 = float(ch.get('x0', 0.0))
+        c_x1 = float(ch.get('x1', c_x0))
+        if ch.get('fontname') != 'unknown' and (c_bot - c_top) < 1.5 and float(ch.get('size') or 0.0) < 4.0:
+            continue
+        over = [
+            st for st in staves
+            if st['index'] in active_staves
+            and st['bottom'] < c_bot <= st['bottom'] + WORDS_UNDER * st['gap']
+            and st['x0'] - 2.0 * st['gap'] <= c_x0 <= st['x1']
+        ]
+        if not over:
+            continue
+        staff = max(over, key=lambda st: st['bottom'])
+        under = [
+            other for other in staves
+            if other['top'] > staff['bottom'] and other['x0'] <= c_x1 and other['x1'] >= c_x0
+        ]
+        if under and c_bot > min(other['top'] for other in under) + 0.5 * staff['gap']:
+            continue
+        by_staff.setdefault(staff['index'], []).append(ch)
+
+    out: dict[int, list[tuple[float, float]]] = {}
+    for s_idx, chars_s in by_staff.items():
+        gap = float(staves[s_idx]['gap'])
+        chars_s.sort(key=lambda c: (float(c['bottom']), float(c['x0'])))
+        clusters: list[list[dict]] = []
+        bots: list[float] = []
+        for c in chars_s:
+            cb = float(c['bottom'])
+            if clusters and abs(cb - bots[-1]) <= 0.65 * gap:
+                clusters[-1].append(c)
+                bots[-1] = sorted(float(it['bottom']) for it in clusters[-1])[len(clusters[-1]) // 2]
+            else:
+                clusters.append([c])
+                bots.append(cb)
+        spans: list[tuple[float, float]] = []
+        for cl in clusters:
+            span_w = max(float(it['x1']) for it in cl) - min(float(it['x0']) for it in cl)
+            if len(cl) >= 3 and span_w >= 2.0 * gap:
+                spans.append((min(float(it['top']) for it in cl), max(float(it['bottom']) for it in cl)))
+        if spans:
+            out[s_idx] = spans
+    return out
+
+
+def _read(staves, signs, level, upright, shapes, words, title,
+          unmapped_chars: list[dict] | None = None,
+          page_size: tuple[float, float] | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -1440,9 +2311,46 @@ def _read(staves, signs, level, upright, shapes, words, title) -> dict:
         parts.pop()
         names = {}
     key = Counter(keys).most_common(1)[0][0] if keys else 0
-    return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'staves': len(staves),
-            'systems': len({staff['system'] for staff in staves}), 'key': key, 'clefs': clefs, 'keys': keys,
-            'heads': heads, 'bars': bars, 'vector': True}
+    unmapped_rows = _detect_unmapped_lyric_rows(staves, heads, unmapped_chars or [])
+    ocr_target_staves: list[int] = []
+    for s_idx in sorted(unmapped_rows):
+        own_h = sorted((h for h in heads if h['staff'] == s_idx), key=lambda h: h['cx'])
+        if not own_h:
+            continue
+        gap_s = float(staves[s_idx]['gap'])
+        cols_s: list[list[dict]] = []
+        for h in own_h:
+            if cols_s and h['cx'] - cols_s[-1][0]['cx'] <= 0.75 * gap_s:
+                cols_s[-1].append(h)
+            else:
+                cols_s.append([h])
+        lyric_cols = sum(1 for col in cols_s if any(h.get('lyrics_all') or h.get('lyric') for h in col))
+        if lyric_cols < 0.35 * len(cols_s):
+            ocr_target_staves.append(s_idx)
+    res_out = {
+        'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names,
+        'notes': notes, 'part_notes': [pn for pn, _ in note_pairs],
+        'staves': len(staves), 'systems': len({staff['system'] for staff in staves}),
+        'key': key, 'clefs': clefs, 'keys': keys, 'heads': heads, 'bars': bars, 'vector': True,
+        'vec_staves': [
+            {
+                'index': int(st['index']),
+                'lines': [float(y) for y in st['lines']],
+                'x0': float(st['x0']),
+                'x1': float(st['x1']),
+                'gap': float(st['gap']),
+                'system': int(st['system']),
+                'number': int(st['number']),
+            }
+            for st in staves
+        ],
+        'needs_lyric_ocr': bool(ocr_target_staves),
+        'ocr_target_staves': ocr_target_staves,
+        'ocr_unmapped_rows': unmapped_rows,
+    }
+    if page_size is not None:
+        res_out['page_size'] = page_size
+    return res_out
 
 
 def _ties(staves: list[dict], heads: list[dict], shapes: list[dict]) -> None:
@@ -1556,7 +2464,7 @@ _FOOTER_PHRASES = (
     'duplicate for', 'liturgical use', 'department of liturgical', 'www.', 'http://', 'https://',
     'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
     'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
-    'used with permission', 'pronounced:',
+    'used with permission', 'pronounced:', 'pronunciation guide', 'excerpted from', 'a publication of',
 )
 
 
@@ -1577,13 +2485,16 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
     rows: dict[tuple, list[dict]] = {}
     row_hyphs: dict[tuple, list[float]] = {}
     for word in words:
-        if word.get('fontname') == 'unknown' or '(cid:' in word.get('text', ''):
+        fname = word.get('fontname') or ''
+        raw_txt = word.get('text', '')
+        if fname == 'unknown':
             continue
-        clean_txt = ''.join(ch for ch in word.get('text', '') if not ('\ue000' <= ch <= '\uf8ff'))
-        if not clean_txt.strip():
+        if '(cid:' in raw_txt and not (is_legacy_greek_font(fname) or is_legacy_slavonic_font(fname)):
             continue
-        raw_norm = normalize_lyric(clean_txt, word.get('fontname', ''))
-        over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + WORDS_UNDER * staff['gap']
+        raw_norm = normalize_lyric(raw_txt, fname)
+        if not raw_norm.strip():
+            continue
+        over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + (WORDS_UNDER + 1.5) * staff['gap']
                 and staff['x0'] - 2 * staff['gap'] <= word['x0'] <= staff['x1']]
         if not over:
             continue
@@ -1620,9 +2531,14 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
             if not col_reps or h['cx'] - col_reps[-1]['cx'] > 0.75 * gap:
                 col_reps.append(h)
         verse = 0
+        last_row_bot = None
         for rkey, row in staff_rows:
             if _is_footer_row(row):
                 continue
+            row_bot = sum(float(w['bottom']) for w in row) / max(1, len(row))
+            if row_bot > staves[index]['bottom'] + WORDS_UNDER * gap:
+                if verse == 0 or last_row_bot is None or (row_bot - last_row_bot) > 4.5 * gap:
+                    continue
             row = [w for w in row if w['text'].strip('*†‡§')]
             if not row or not any(has_lyric_letters(w['text']) for w in row):
                 continue
@@ -1686,6 +2602,7 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
                 lead = (wi - 1) in link_after or word['_lead_h']
                 trail = wi in link_after or word['_trail_h']
                 top.setdefault('lyrics', {}).setdefault(verse, []).append((word['text'], lead, trail))
+            last_row_bot = row_bot
             verse += 1
     for head in heads:
         if head.get('lyrics'):
