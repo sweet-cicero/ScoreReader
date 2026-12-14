@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from collections import Counter
 import re
 from fractions import Fraction
 from xml.sax.saxutils import escape
@@ -1581,6 +1582,8 @@ def _note_xml(note: dict, chord: bool) -> str:
         notations.append('<slur type="stop" number="1"/>')
     if note.get('slur_start'):
         notations.append('<slur type="start" number="1"/>')
+    if note.get('fermata') and not chord:
+        notations.append('<fermata/>')
     if notations:
         parts.append('<notations>' + ''.join(notations) + '</notations>')
     if note.get('lyrics'):
@@ -1659,26 +1662,31 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     b_parts.append('<repeat direction="forward"/>')
                 b_parts.append('</barline>')
                 out.append(''.join(b_parts))
-            written = Fraction(0)
             any_written = False
             cur_pos = Fraction(0)
             max_written = Fraction(0)
-            for voice in (1, 2):
-                notes = sorted((note for note in bar['notes'] if note['voice'] == voice),
+            bar_voices = sorted(
+                {1, 2}
+                | {int(note.get('voice', 1)) for note in bar['notes']}
+                | {int(rest.get('voice', 1)) for rest in bar.get('rests', [])}
+            )
+            for voice in bar_voices:
+                notes = sorted((note for note in bar['notes'] if int(note.get('voice', 1)) == voice),
                                key=lambda note: (note['onset'], 0 if note.get('rest') else -note['midi']))
                 # A printed rest of the voice, where none of its notes sounds (scorereader.reader.REST_VOICE).
-                quiet = [rest for rest in bar.get('rests', []) if rest['voice'] == voice and rest['length'] > 0
+                quiet = [rest for rest in bar.get('rests', []) if int(rest.get('voice', 1)) == voice and rest['length'] > 0
                          and not any(note['onset'] < rest['onset'] + rest['length'] and rest['onset'] < note['onset'] + note['length']
                                      for note in notes)]
                 if not notes and not quiet:
                     continue
+                if any_written and cur_pos > 0:
+                    out.append(f'<backup><duration>{int(cur_pos * DIVISIONS)}</duration></backup>')
                 any_written = True
                 position = Fraction(0)
-                if voice == 2 and written:
-                    out.append(f'<backup><duration>{int(written * DIVISIONS)}</duration></backup>')
                 last_onset = None
-                graces = sorted((grace for grace in bar.get('graces', []) if grace['voice'] == voice),
-                                key=lambda grace: (grace['onset'], grace['x']))
+                graces = sorted((grace for grace in bar.get('graces', []) if int(grace.get('voice', 1)) == voice),
+                                key=lambda grace: (grace['onset'], grace.get('x', 0.0)))
+                fermata_onsets = {note['onset'] for note in notes if not note.get('rest') and note.get('fermata')}
                 for note in sorted(notes + [dict(rest, rest=True) for rest in quiet],
                                    key=lambda note: (note['onset'], 0 if note.get('rest') else -note['midi'])):
                     chord = note['onset'] == last_onset and not note.get('rest')
@@ -1690,23 +1698,24 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                             out.append(f'<backup><duration>{int((position - note["onset"]) * DIVISIONS)}</duration></backup>')
                         position = note['onset'] + note['length']
                     if note.get('rest'):
-                        out.append(f'<note><rest/><duration>{int(note["length"] * DIVISIONS)}</duration><voice>{voice}</voice></note>')
+                        rest_notations = '<notations><fermata/></notations>' if note.get('fermata') else ''
+                        out.append(f'<note><rest/><duration>{int(note["length"] * DIVISIONS)}</duration>'
+                                   f'<voice>{voice}</voice>{rest_notations}</note>')
                         last_onset = None
                         continue
                     if not chord:
                         while graces and graces[0]['onset'] <= note['onset']:
                             out.append(_grace_xml(graces.pop(0)))
-                    out.append(_note_xml(note, chord))
+                    emit_note = dict(note, fermata=True) if (not chord and not note.get('fermata') and note['onset'] in fermata_onsets) else note
+                    out.append(_note_xml(emit_note, chord))
                     last_onset = note['onset']
-                if voice == 1:
-                    # Voice 2 is written from the end of voice 1's last note or rest: see the backup above.
-                    ends = [note['onset'] + note['length'] for note in notes + quiet]
-                    if position < max(ends):
-                        out.append(f'<forward><duration>{int((max(ends) - position) * DIVISIONS)}</duration></forward>')
-                        position = max(ends)
-                    written = position
+                ends = [note['onset'] + note['length'] for note in notes + quiet]
+                if voice == 1 and position < max(ends):
+                    # Ensure voice 1 advances to the furthest chord end before backing up for subsequent voices.
+                    out.append(f'<forward><duration>{int((max(ends) - position) * DIVISIONS)}</duration></forward>')
+                    position = max(ends)
                 cur_pos = position
-                max_written = max(max_written, position)
+                max_written = max(max_written, position, max(ends))
             if not any_written and bar.get('pad_length') and Fraction(bar['pad_length']) > 0:
                 out.append(f'<forward><duration>{int(Fraction(bar["pad_length"]) * DIVISIONS)}</duration></forward>')
             elif any_written and bar.get('pad_to') and Fraction(bar['pad_to']) > max_written:
@@ -1728,3 +1737,812 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
         out.append('</part>')
     out.append('</score-partwise>')
     return '\n'.join(out) + '\n'
+
+
+_EXPLODE_REST_DURS: tuple[Fraction, ...] = (
+    Fraction(4), Fraction(3), Fraction(2), Fraction(3, 2), Fraction(1),
+    Fraction(3, 4), Fraction(1, 2), Fraction(3, 8), Fraction(1, 4),
+    Fraction(1, 8), Fraction(1, 16),
+)
+
+
+def _exp_frac(val) -> Fraction:
+    return val if isinstance(val, Fraction) else Fraction(val).limit_denominator(192)
+
+
+def _exp_meter_beats(time_val: tuple | None) -> Fraction:
+    if time_val is None:
+        return Fraction(4)
+    beats, beat_type, _ = time_val
+    return Fraction(int(beats) * 4, max(1, int(beat_type)))
+
+
+def _exp_is_triplet_len(length: Fraction) -> bool:
+    val = _exp_frac(length)
+    if val <= 0 or val.denominator % 3 != 0:
+        return False
+    drawn = val * Fraction(3, 2)
+    den = drawn.denominator
+    return (den & (den - 1)) == 0 and drawn <= Fraction(4) and drawn.numerator in (1, 2, 3, 4, 6, 7, 8)
+
+
+def _exp_split_rest_span(length: Fraction, prev_is_triplet: bool = False) -> list[Fraction]:
+    """Decomposes a positive silent span into valid standard and/or triplet rest durations."""
+    rem = _exp_frac(length)
+    if rem <= 0:
+        return []
+    if _exp_is_triplet_len(rem) or rem in _EXPLODE_REST_DURS:
+        return [rem]
+    out: list[Fraction] = []
+    if rem > Fraction(4):
+        while rem > Fraction(4):
+            out.append(Fraction(4))
+            rem -= Fraction(4)
+        out.extend(_exp_split_rest_span(rem, prev_is_triplet=False))
+        return out
+    if rem.denominator % 3 == 0:
+        d3 = rem.denominator // 3
+        if (d3 & (d3 - 1)) == 0:
+            q, r = divmod(rem.numerator, 3)
+            main_part = Fraction(q, d3)
+            trip_part = Fraction(r, rem.denominator)
+            if prev_is_triplet:
+                if trip_part > 0:
+                    out.extend(_exp_split_rest_span(trip_part))
+                if main_part > 0:
+                    out.extend(_exp_split_rest_span(main_part))
+            else:
+                if main_part > 0:
+                    out.extend(_exp_split_rest_span(main_part))
+                if trip_part > 0:
+                    out.extend(_exp_split_rest_span(trip_part))
+            return out
+    for unit in _EXPLODE_REST_DURS:
+        while rem >= unit:
+            out.append(unit)
+            rem -= unit
+    if rem > 0:
+        out.append(rem)
+    return out
+
+
+def _copy_note_dict(note: dict) -> dict:
+    out = {
+        k: (list(v) if k == 'lyrics' and isinstance(v, list) else v)
+        for k, v in note.items()
+        if k != 'head'
+    }
+    out['onset'] = _exp_frac(note.get('onset', 0))
+    out['length'] = _exp_frac(note['length'])
+    out['voice'] = int(note.get('voice', 1))
+    out['midi'] = int(note['midi'])
+    out['octave'] = int(note['octave'])
+    out['alter'] = int(note.get('alter', 0))
+    out['step'] = str(note['step']).strip().upper()
+    return out
+
+
+def _note_lyrics_payload(note: dict) -> list[tuple[int, str, str]]:
+    if note.get('lyrics'):
+        res = []
+        for vnum, txt, syll in note['lyrics']:
+            clean_t = _clean_xml_text(txt).strip()
+            if clean_t:
+                res.append((int(vnum), clean_t, str(syll or 'single')))
+        if res:
+            return res
+    if note.get('lyric'):
+        clean_t = _clean_xml_text(note['lyric']).strip()
+        if clean_t:
+            return [(1, clean_t, str(note.get('syllabic') or 'single'))]
+    return []
+
+
+def _set_note_lyrics_payload(note: dict, payload: list[tuple[int, str, str]]) -> None:
+    note.pop('lyric', None)
+    note.pop('syllabic', None)
+    note.pop('lyrics', None)
+    if not payload:
+        return
+    note['lyrics'] = list(payload)
+    if len(payload) == 1 and payload[0][0] == 1:
+        note['lyric'] = payload[0][1]
+        note['syllabic'] = payload[0][2]
+
+
+def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | None = None) -> None:
+    """Populates gap-free non-overlapping rests in `bar['rests']` for voice 1 and any active divisi voices."""
+    notes = bar.get('notes') or []
+    active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
+    ferm_rests = [
+        (_exp_frac(r.get('onset', 0)), _exp_frac(r.get('length', 0)))
+        for r in (src_rests or ())
+        if r.get('fermata') and _exp_frac(r.get('length', 0)) > 0
+    ]
+    new_rests: list[dict] = []
+    for v in active_voices:
+        v_notes = sorted(
+            (n for n in notes if not n.get('rest') and int(n.get('voice', 1)) == v),
+            key=lambda n: _exp_frac(n['onset']),
+        )
+        pos = Fraction(0)
+        prev_trip = False
+        for n in v_notes:
+            n_on = _exp_frac(n['onset'])
+            n_len = _exp_frac(n['length'])
+            if n_on > pos:
+                pieces = _exp_split_rest_span(n_on - pos, prev_is_triplet=prev_trip)
+                cur = pos
+                for pc in pieces:
+                    r_item: dict = {'onset': cur, 'length': pc, 'voice': v}
+                    if v == 1 and any(cur <= fo < cur + pc for fo, _ in ferm_rests):
+                        r_item['fermata'] = True
+                    new_rests.append(r_item)
+                    cur += pc
+                pos = n_on
+            pos = max(pos, n_on + n_len)
+            prev_trip = _exp_is_triplet_len(n_len)
+        if pos < target_dur:
+            pieces = _exp_split_rest_span(target_dur - pos, prev_is_triplet=prev_trip)
+            cur = pos
+            for pc in pieces:
+                r_item = {'onset': cur, 'length': pc, 'voice': v}
+                if v == 1 and any(cur <= fo < cur + pc for fo, _ in ferm_rests):
+                    r_item['fermata'] = True
+                new_rests.append(r_item)
+                cur += pc
+    bar['rests'] = new_rests
+    bar.pop('pad_length', None)
+    bar.pop('pad_to', None)
+
+
+def _reconcile_exploded_part(part_bars: list[dict], bar_durs: list[Fraction],
+                             clear_unmatched_slurs: bool = True) -> None:
+    """Pairs intra-bar and cross-bar ties 1-to-1 per monophonic sub-voice and cleans orphaned slurs."""
+    voices = sorted({
+        int(n.get('voice', 1))
+        for bar in part_bars
+        for n in bar.get('notes', ())
+        if not n.get('rest')
+    })
+    for voice in voices:
+        per_bar_notes = [
+            sorted(
+                (n for n in bar.get('notes', ()) if not n.get('rest') and int(n.get('voice', 1)) == voice),
+                key=lambda n: (_exp_frac(n['onset']), -int(n['midi'])),
+            )
+            for bar in part_bars
+        ]
+        per_bar_rests = [
+            [r for r in bar.get('rests', ()) if int(r.get('voice', 1)) == voice and _exp_frac(r.get('length', 0)) > 0]
+            for bar in part_bars
+        ]
+        matched_starts: set[int] = set()
+        matched_stops: set[int] = set()
+        for b_idx, v_notes in enumerate(per_bar_notes):
+            if not v_notes:
+                continue
+            b_dur = bar_durs[b_idx]
+            v_rests = per_bar_rests[b_idx]
+            for n1 in v_notes:
+                end1 = _exp_frac(n1['onset']) + _exp_frac(n1['length'])
+                if not (n1.get('tie_start') or False):
+                    continue
+                # Intra-bar tie match at exact end1 with no intervening rest.
+                cands = [
+                    n2 for n2 in v_notes
+                    if n2 is not n1 and id(n2) not in matched_stops
+                    and int(n2['midi']) == int(n1['midi'])
+                    and _exp_frac(n2['onset']) == end1
+                ]
+                if not cands and end1 == b_dur and b_idx + 1 < len(per_bar_notes) and not any(
+                    _exp_frac(r['onset']) >= end1 for r in v_rests
+                ):
+                    cands = [
+                        n2 for n2 in per_bar_notes[b_idx + 1]
+                        if id(n2) not in matched_stops
+                        and int(n2['midi']) == int(n1['midi'])
+                        and _exp_frac(n2['onset']) == 0
+                    ]
+                if cands:
+                    target = next((c for c in cands if c.get('tie_stop')), cands[0])
+                    target['tie_stop'] = True
+                    matched_starts.add(id(n1))
+                    matched_stops.add(id(target))
+        for v_notes in per_bar_notes:
+            for n in v_notes:
+                if n.get('tie_start') and id(n) not in matched_starts:
+                    n['tie_start'] = False
+                if n.get('tie_stop') and id(n) not in matched_stops:
+                    n['tie_stop'] = False
+
+        if clear_unmatched_slurs:
+            open_stack: list[dict] = []
+            for v_notes in per_bar_notes:
+                for n in v_notes:
+                    had_open = len(open_stack) > 0
+                    if n.get('slur_stop'):
+                        if had_open:
+                            open_stack.pop()
+                        else:
+                            n['slur_stop'] = False
+                    if n.get('slur_start'):
+                        open_stack.append(n)
+            for orphan in open_stack:
+                orphan['slur_start'] = False
+
+
+def _split_staff_bars(
+    src_bars: list[dict],
+    num_parts: int,
+    bar_durs: list[Fraction],
+    bar_meters: list[tuple | None],
+    bar_has_time: list[bool],
+    sync_repeats: list[dict],
+) -> list[list[dict]]:
+    """Splits one staff's bars into `num_parts` vocal parts, each with gap-free monophonic sub-voices."""
+    total_bars = len(src_bars)
+    out_parts: list[list[dict]] = [[] for _ in range(num_parts)]
+
+    # Staff-wide mean MIDI per voice ID helps rank explicit 3- and 4-voice encodings consistently.
+    staff_voice_pitches: dict[int, list[int]] = {}
+    for sb in src_bars:
+        for n in sb.get('notes', ()):
+            if not n.get('rest') and _exp_frac(n.get('length', 0)) > 0:
+                staff_voice_pitches.setdefault(int(n.get('voice', 1)), []).append(int(n['midi']))
+    staff_voice_Order = sorted(
+        staff_voice_pitches,
+        key=lambda v: (-sum(staff_voice_pitches[v]) / max(1, len(staff_voice_pitches[v])), v),
+    )
+    staff_v_rank = {v: idx for idx, v in enumerate(staff_voice_Order)}
+
+    # Active cross-bar ties: midi -> [(part_slot, sub_voice), ...]
+    cross_bar_ties: dict[int, list[tuple[int, int]]] = {}
+
+    for b_idx, src_bar in enumerate(src_bars):
+        target_dur = bar_durs[b_idx]
+        clef = str(src_bar.get('clef', 'G'))
+        key = int(src_bar.get('key', 0))
+        raw_notes = [
+            _copy_note_dict(n)
+            for n in src_bar.get('notes', ())
+            if not n.get('rest') and _exp_frac(n.get('length', 0)) > 0
+        ]
+        raw_rests = src_bar.get('rests') or []
+        raw_graces = [dict(g, onset=_exp_frac(g.get('onset', 0))) for g in (src_bar.get('graces') or ())]
+
+        part_bar_notes: list[list[dict]] = [[] for _ in range(num_parts)]
+        part_bar_graces: list[list[dict]] = [[] for _ in range(num_parts)]
+        free_until: dict[tuple[int, int], Fraction] = {}
+        last_pitch: dict[tuple[int, int], int] = {}
+        intra_ties: dict[tuple[Fraction, int], list[tuple[int, int]]] = {
+            (Fraction(0), midi_k): list(targets)
+            for midi_k, targets in cross_bar_ties.items()
+        }
+        grace_routes: dict[tuple[int, Fraction], tuple[int, int]] = {}
+
+        bar_v_pitches: dict[int, list[int]] = {}
+        for n in raw_notes:
+            bar_v_pitches.setdefault(n['voice'], []).append(n['midi'])
+        bar_voices_ordered = sorted(
+            bar_v_pitches,
+            key=lambda v: (
+                -sum(bar_v_pitches[v]) / max(1, len(bar_v_pitches[v])),
+                staff_v_rank.get(v, v),
+            ),
+        )
+        bar_v_rank = {v: idx for idx, v in enumerate(bar_voices_ordered)}
+
+        for onset in sorted({n['onset'] for n in raw_notes}):
+            col = sorted(
+                (n for n in raw_notes if n['onset'] == onset),
+                key=lambda n: (-n['midi'], n['voice']),
+            )
+            min_col_len = min(n['length'] for n in col)
+
+            # 1. Lock incoming tied notes to their originating (part_slot, sub_voice) whenever free.
+            locked: dict[int, tuple[int, int]] = {}
+            claimed_streams: set[tuple[int, int]] = set()
+            for n in col:
+                if not n.get('tie_stop'):
+                    continue
+                t_list = intra_ties.get((onset, n['midi']))
+                if not t_list:
+                    continue
+                chosen_idx = next(
+                    (idx for idx, st in enumerate(t_list)
+                     if st not in claimed_streams and free_until.get(st, Fraction(0)) <= onset),
+                    None,
+                )
+                if chosen_idx is not None:
+                    st = t_list.pop(chosen_idx)
+                    locked[id(n)] = st
+                    claimed_streams.add(st)
+
+            unlocked = [n for n in col if id(n) not in locked]
+            assigned_part: dict[int, int] = {nid: st[0] for nid, st in locked.items()}
+
+            if unlocked:
+                if num_parts == 1:
+                    for n in unlocked:
+                        assigned_part[id(n)] = 0
+                elif num_parts == 2:
+                    p0_sust = [
+                        last_pitch[(0, sv)]
+                        for (ps, sv), f_end in free_until.items()
+                        if ps == 0 and f_end > onset and (0, sv) in last_pitch
+                    ]
+                    p1_sust = [
+                        last_pitch[(1, sv)]
+                        for (ps, sv), f_end in free_until.items()
+                        if ps == 1 and f_end > onset and (1, sv) in last_pitch
+                    ]
+                    p0_has_lock = any(ps == 0 for ps, _ in locked.values())
+                    p1_has_lock = any(ps == 1 for ps, _ in locked.values())
+
+                    if len(bar_voices_ordered) >= 3:
+                        if len(bar_voices_ordered) >= 4:
+                            p0_vs = set(bar_voices_ordered[:2])
+                        else:
+                            v_hi, v_mid, v_lo = bar_voices_ordered
+                            m_hi = sum(bar_v_pitches[v_hi]) / len(bar_v_pitches[v_hi])
+                            m_mid = sum(bar_v_pitches[v_mid]) / len(bar_v_pitches[v_mid])
+                            m_lo = sum(bar_v_pitches[v_lo]) / len(bar_v_pitches[v_lo])
+                            if clef == 'F':
+                                mid_to_p1 = abs((m_mid - m_lo) - 12.0) <= 1.5 or (m_hi - m_mid) >= (m_mid - m_lo)
+                            else:
+                                mid_to_p1 = (m_hi - m_mid) > (m_mid - m_lo) + 1.0
+                            p0_vs = {v_hi} if mid_to_p1 else {v_hi, v_mid}
+                        for n in unlocked:
+                            assigned_part[id(n)] = 0 if n['voice'] in p0_vs else 1
+                    else:
+                        v1_col = [n for n in col if n['voice'] == 1]
+                        v2_col = [n for n in col if n['voice'] != 1]
+                        if v1_col and v2_col:
+                            # Fix 3-whole-note bass octave chords split 2+1 by stemless column heuristics.
+                            if (clef == 'F' and len(col) == 3 and len(v1_col) == 2 and len(v2_col) == 1
+                                    and not locked and all(n['length'] >= Fraction(4) for n in col)):
+                                hi, mid, lo = col
+                                if (mid['midi'] - lo['midi'] == 12) or (hi['midi'] - mid['midi'] > mid['midi'] - lo['midi'] + 3):
+                                    assigned_part[id(hi)] = 0
+                                    assigned_part[id(mid)] = 1
+                                    assigned_part[id(lo)] = 1
+                                else:
+                                    for n in unlocked:
+                                        assigned_part[id(n)] = 0 if n['voice'] == 1 else 1
+                            else:
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 0 if n['voice'] == 1 else 1
+                        elif v2_col:
+                            if p1_sust and not p0_sust and not p0_has_lock and min(n['midi'] for n in unlocked) > max(p1_sust):
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 0
+                            else:
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 1
+                        else:
+                            # Only voice 1 notes exist at this onset.
+                            v2_rest_overlaps = any(
+                                int(r.get('voice', 1)) == 2
+                                and _exp_frac(r.get('length', 0)) > 0
+                                and _exp_frac(r.get('onset', 0)) < onset + min_col_len
+                                and onset < _exp_frac(r.get('onset', 0)) + _exp_frac(r['length'])
+                                for r in raw_rests
+                            )
+                            v2_note_overlaps = any(
+                                n['voice'] != 1
+                                and n['onset'] < onset + min_col_len
+                                and onset < n['onset'] + n['length']
+                                for n in raw_notes
+                            )
+                            v2_busy = bool(p1_sust) or p1_has_lock or v2_rest_overlaps or v2_note_overlaps
+                            if p0_sust and not v2_busy and max(n['midi'] for n in unlocked) <= min(p0_sust):
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 1
+                            elif v2_busy or len(col) == 1:
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 0
+                            else:
+                                # Shared-stem homorhythmic chord across Upper and Lower parts.
+                                shared_slur_start = any(n.get('slur_start') for n in col)
+                                shared_slur_stop = any(n.get('slur_stop') for n in col)
+                                shared_fermata = any(n.get('fermata') for n in col)
+                                if len(col) == 2:
+                                    want_p0 = {id(col[0])}
+                                elif len(col) == 3:
+                                    hi, mid, lo = col
+                                    if clef == 'F':
+                                        if (mid['midi'] - lo['midi'] == 12) or (hi['midi'] - mid['midi'] >= mid['midi'] - lo['midi']):
+                                            want_p0 = {id(hi)}
+                                        else:
+                                            want_p0 = {id(hi), id(mid)}
+                                    else:
+                                        if (hi['midi'] - mid['midi'] == 12) or (mid['midi'] - lo['midi'] >= hi['midi'] - mid['midi']):
+                                            want_p0 = {id(hi), id(mid)}
+                                        else:
+                                            want_p0 = {id(hi)}
+                                else:
+                                    cut = (len(col) + 1) // 2
+                                    want_p0 = {id(n) for n in col[:cut]}
+                                for n in unlocked:
+                                    assigned_part[id(n)] = 0 if id(n) in want_p0 else 1
+                                for target_ps in (0, 1):
+                                    ps_top = next((n for n in col if assigned_part.get(id(n)) == target_ps), None)
+                                    if ps_top is not None:
+                                        if shared_slur_start:
+                                            ps_top['slur_start'] = True
+                                        if shared_slur_stop:
+                                            ps_top['slur_stop'] = True
+                                        if shared_fermata:
+                                            ps_top['fermata'] = True
+                else:
+                    # 1-staff 3- or 4-voice explosion into `num_parts` independent parts.
+                    used_ps_here = {ps for ps, _ in locked.values()}
+                    same_voice_chord = len({n['voice'] for n in col}) == 1 and len(col) > 1
+                    for n in unlocked:
+                        pref = min(num_parts - 1, bar_v_rank.get(n['voice'], 0))
+                        if not same_voice_chord and pref not in used_ps_here and free_until.get((pref, 1), Fraction(0)) <= onset:
+                            chosen_ps = pref
+                        else:
+                            free_cands = [
+                                ps for ps in range(num_parts)
+                                if ps not in used_ps_here and free_until.get((ps, 1), Fraction(0)) <= onset
+                            ]
+                            if free_cands:
+                                chosen_ps = free_cands[0] if same_voice_chord else min(free_cands, key=lambda ps: abs(ps - pref))
+                            else:
+                                chosen_ps = pref
+                        assigned_part[id(n)] = chosen_ps
+                        used_ps_here.add(chosen_ps)
+
+            # 2. Within each target part_slot, assign strictly non-overlapping monophonic sub-voices (1, 2, ...).
+            for ps in range(num_parts):
+                ps_notes = [n for n in col if assigned_part.get(id(n)) == ps]
+                if not ps_notes:
+                    continue
+                reserved_svs = {locked[id(n)][1] for n in ps_notes if id(n) in locked}
+                top_lyr: list[tuple[int, str, str]] = []
+                for n in ps_notes:
+                    pl = _note_lyrics_payload(n)
+                    if pl and not top_lyr:
+                        top_lyr = pl
+                for n in ps_notes:
+                    orig_v = n['voice']
+                    if id(n) in locked:
+                        sv = locked[id(n)][1]
+                    else:
+                        if num_parts == 1 and len(bar_voices_ordered) >= 2 and len(ps_notes) == 1:
+                            pref_sv = bar_v_rank.get(orig_v, 0) + 1
+                            if pref_sv not in reserved_svs and free_until.get((ps, pref_sv), Fraction(0)) <= onset:
+                                sv = pref_sv
+                            else:
+                                sv = 1
+                                while sv in reserved_svs or free_until.get((ps, sv), Fraction(0)) > onset:
+                                    sv += 1
+                        else:
+                            sv = 1
+                            while sv in reserved_svs or free_until.get((ps, sv), Fraction(0)) > onset:
+                                sv += 1
+                        reserved_svs.add(sv)
+                    n['voice'] = sv
+                    free_until[(ps, sv)] = onset + n['length']
+                    last_pitch[(ps, sv)] = n['midi']
+                    if (orig_v, onset) not in grace_routes:
+                        grace_routes[(orig_v, onset)] = (ps, sv)
+                    if n.get('tie_start'):
+                        intra_ties.setdefault((onset + n['length'], n['midi']), []).append((ps, sv))
+                    part_bar_notes[ps].append(n)
+
+                # Keep lyrics on sub-voice 1 of the part when a chord splits into voice 1 + voice 2.
+                v1_at_on = next((n for n in ps_notes if n['voice'] == 1), None)
+                if top_lyr and v1_at_on is not None and not _note_lyrics_payload(v1_at_on):
+                    _set_note_lyrics_payload(v1_at_on, top_lyr)
+                for n in ps_notes:
+                    if n['voice'] >= 2:
+                        _set_note_lyrics_payload(n, [])
+
+        # Normalize bars where a part only ended up using sub-voice >= 2 with no incoming/outgoing voice-2 ties
+        # and voice 1 completely silent in this bar.
+        for ps in range(num_parts):
+            p_notes = part_bar_notes[ps]
+            if p_notes and all(n['voice'] >= 2 for n in p_notes):
+                has_v2_tie = any(n.get('tie_stop') or n.get('tie_start') for n in p_notes)
+                if not has_v2_tie and len({n['voice'] for n in p_notes}) == 1:
+                    old_sv = p_notes[0]['voice']
+                    for n in p_notes:
+                        n['voice'] = 1
+                    for k_gr, val_gr in list(grace_routes.items()):
+                        if val_gr == (ps, old_sv):
+                            grace_routes[k_gr] = (ps, 1)
+
+        # Route grace notes to their matched (part_slot, sub_voice).
+        for g in raw_graces:
+            gv = int(g.get('voice', 1))
+            gon = g['onset']
+            dest = grace_routes.get((gv, gon))
+            if dest is None:
+                dest = next(
+                    (val for (rv, ron), val in sorted(grace_routes.items(), key=lambda it: it[0][1])
+                     if rv == gv and ron >= gon),
+                    (0, 1),
+                )
+            g_copy = dict(g, voice=dest[1])
+            part_bar_graces[dest[0]].append(g_copy)
+
+        # Record outgoing cross-bar ties from notes reaching `target_dur` (or end of their sub-voice without trailing gap).
+        next_cross_ties: dict[int, list[tuple[int, int]]] = {}
+        for ps in range(num_parts):
+            for n in part_bar_notes[ps]:
+                if n.get('tie_start') and n['onset'] + n['length'] == target_dur:
+                    next_cross_ties.setdefault(n['midi'], []).append((ps, n['voice']))
+        cross_bar_ties = next_cross_ties
+
+        rep_info = sync_repeats[b_idx]
+        for ps in range(num_parts):
+            new_bar: dict = {
+                'notes': sorted(part_bar_notes[ps], key=lambda n: (n['onset'], n['voice'], -n['midi'])),
+                'clef': clef,
+                'key': key,
+            }
+            if bar_has_time[b_idx] and bar_meters[b_idx] is not None:
+                new_bar['time'] = bar_meters[b_idx]
+            elif src_bar.get('time') is not None:
+                new_bar['time'] = src_bar['time']
+            if 'system' in src_bar:
+                new_bar['system'] = src_bar['system']
+            if 'page' in src_bar:
+                new_bar['page'] = src_bar['page']
+            if part_bar_graces[ps]:
+                new_bar['graces'] = part_bar_graces[ps]
+            for rk, rv in rep_info.items():
+                if rv:
+                    new_bar[rk] = rv
+            _fill_bar_rests(new_bar, target_dur, src_rests=raw_rests if ps == 0 else None)
+            out_parts[ps].append(new_bar)
+
+    return out_parts
+
+
+def explode_voices(
+    parts: list[list[dict]],
+    names: dict[int, str] | None = None,
+) -> tuple[list[list[dict]], dict[int, str]]:
+    """Explodes closed-score vocal staves and divisi chords into independent playable vocal parts.
+
+    - 2-staff closed vocal systems (`G` + `F` or `G` + `G8vb`, plus optional `Ison`) split into
+      `Soprano`, `Alto`, `Tenor`, `Bass` (`+ Ison`), keeping temporary 3- and 4-note divisi chords
+      as clean gap-free monophonic secondary voices (`voice=2`) on their respective vocal part.
+    - 2-staff `G8vb` + `F` (TTBB) splits into `Tenor I`, `Tenor II`, `Bass I`, `Bass II`;
+      2-staff `G` + `G` (SSAA) splits into `Soprano I`, `Soprano II`, `Alto I`, `Alto II`.
+    - 3-staff `G` + `G8vb`/`C` + `F` splits the closed treble staff into `Soprano` & `Alto` while
+      preserving `Tenor` & `Bass` (with single-staff divisi cleanly separated into `voice=1, 2`).
+    - 1-staff multi-voice scores split into `Melody` / `Harmony` or `Voice 1 .. Voice K`.
+    - Already-open 4-staff SATB scores stay 4 parts (`Soprano`, `Alto`, `Tenor`, `Bass`) while
+      splitting any single-staff divisi chords cleanly into monophonic `voice=1, 2`.
+    - Propagates onset-aligned shared lyrics to every singing vocal part (excluding `Ison`) and
+      pads every active bar timeline with exact gap-free rests.
+    """
+    if not parts:
+        return [], {}
+
+    raw_names = dict(names or {})
+    non_empty = [bars if bars else [{'notes': [], 'clef': 'G', 'key': 0}] for bars in parts]
+    total_bars = max(len(bars) for bars in non_empty)
+    padded: list[list[dict]] = []
+    for bars in non_empty:
+        last = bars[-1] if bars else {'clef': 'G', 'key': 0}
+        padded.append(list(bars) + [
+            {'notes': [], 'clef': last.get('clef', 'G'), 'key': last.get('key', 0)}
+            for _ in range(total_bars - len(bars))
+        ])
+
+    # Synchronize per-bar reference durations, time signatures, and repeat markers across all staves.
+    init_time = None
+    for b_idx in range(total_bars):
+        cands0 = [part[b_idx]['time'] for part in padded if part[b_idx].get('time') is not None]
+        if cands0:
+            ends0 = [
+                _exp_frac(item.get('onset', 0)) + _exp_frac(item.get('length', 0))
+                for part in padded
+                for item in list(part[b_idx].get('notes', [])) + list(part[b_idx].get('rests', []))
+                if _exp_frac(item.get('length', 0)) > 0
+            ]
+            if ends0:
+                ref0 = max(ends0)
+                init_time = next((t for t in cands0 if _exp_meter_beats(t) == ref0), cands0[0])
+            else:
+                init_time = cands0[0]
+            break
+
+    bar_durs: list[Fraction] = []
+    bar_meters: list[tuple | None] = []
+    bar_has_time: list[bool] = []
+    sync_repeats: list[dict] = []
+    cur_meter = init_time
+    for b_idx in range(total_bars):
+        ends = [
+            _exp_frac(item.get('onset', 0)) + _exp_frac(item.get('length', 0))
+            for part in padded
+            for item in list(part[b_idx].get('notes', [])) + list(part[b_idx].get('rests', []))
+            if _exp_frac(item.get('length', 0)) > 0
+        ]
+        for part in padded:
+            for pk in ('pad_length', 'pad_to'):
+                if part[b_idx].get(pk) and _exp_frac(part[b_idx][pk]) > 0:
+                    ends.append(_exp_frac(part[b_idx][pk]))
+        cands = [part[b_idx]['time'] for part in padded if part[b_idx].get('time') is not None]
+        bar_has_time.append(bool(cands))
+        if cands:
+            if ends:
+                ref_dur = max(ends)
+                cur_meter = next((t for t in cands if _exp_meter_beats(t) == ref_dur), cands[0])
+            else:
+                cur_meter = cands[0]
+        bar_meters.append(cur_meter)
+        bar_durs.append(max(ends) if ends else _exp_meter_beats(cur_meter))
+        rep_d: dict = {}
+        if any(part[b_idx].get('repeat_forward') for part in padded):
+            rep_d['repeat_forward'] = True
+        if any(part[b_idx].get('repeat_backward') for part in padded):
+            rep_d['repeat_backward'] = True
+        for ek in ('ending_start', 'ending_stop', 'ending_num'):
+            eval_v = next((part[b_idx][ek] for part in padded if part[b_idx].get(ek)), None)
+            if eval_v is not None:
+                rep_d[ek] = eval_v
+        sync_repeats.append(rep_d)
+
+    def _staff_clef(p_idx: int) -> str:
+        clefs_p = [str(b.get('clef', 'G')) for b in padded[p_idx] if b.get('clef')]
+        return Counter(clefs_p).most_common(1)[0][0] if clefs_p else 'G'
+
+    def _custom_name(p_idx: int, fallback: str) -> str:
+        nm = raw_names.get(p_idx, '').strip()
+        if nm and not re.fullmatch(r'Staff\s+\d+', nm):
+            return nm
+        return fallback
+
+    non_ison = [i for i in range(len(padded)) if raw_names.get(i) != 'Ison']
+    has_ison = len(non_ison) < len(padded)
+    w_count = len(non_ison)
+
+    plan_by_src: dict[int, list[str]] = {}
+    if w_count == 1:
+        s0 = non_ison[0]
+        bars0 = padded[s0]
+        used_vs = {
+            int(it.get('voice', 1))
+            for b in bars0
+            for it in (*b.get('notes', ()), *b.get('rests', ()))
+            if _exp_frac(it.get('length', 0)) > 0
+        }
+        max_sim = 1
+        for b in bars0:
+            p_ns = [n for n in b.get('notes', ()) if not n.get('rest') and _exp_frac(n.get('length', 0)) > 0]
+            for n in p_ns:
+                on = _exp_frac(n['onset'])
+                sim = sum(
+                    1 for m in p_ns
+                    if _exp_frac(m['onset']) <= on < _exp_frac(m['onset']) + _exp_frac(m['length'])
+                )
+                if sim > max_sim:
+                    max_sim = sim
+        k_streams = max(len(used_vs), min(4, max_sim), 1)
+        if k_streams == 1:
+            plan_by_src[s0] = [_custom_name(s0, 'Melody')]
+        elif k_streams == 2:
+            if has_ison or raw_names.get(s0) == 'Melody':
+                plan_by_src[s0] = ['Melody', 'Harmony']
+            else:
+                plan_by_src[s0] = ['Voice 1', 'Voice 2']
+        else:
+            plan_by_src[s0] = [f'Voice {idx + 1}' for idx in range(k_streams)]
+    elif w_count == 2:
+        s0, s1 = non_ison
+        c0, c1 = _staff_clef(s0), _staff_clef(s1)
+        if c0 == 'G8vb' and c1 == 'F':
+            plan_by_src[s0] = ['Tenor I', 'Tenor II']
+            plan_by_src[s1] = ['Bass I', 'Bass II']
+        elif c0 == 'G' and c1 == 'G':
+            plan_by_src[s0] = ['Soprano I', 'Soprano II']
+            plan_by_src[s1] = ['Alto I', 'Alto II']
+        elif c0 == 'F' and c1 == 'F':
+            plan_by_src[s0] = ['Tenor', 'Baritone']
+            plan_by_src[s1] = ['Bass I', 'Bass II']
+        else:
+            plan_by_src[s0] = ['Soprano', 'Alto']
+            plan_by_src[s1] = ['Tenor', 'Bass']
+    elif w_count == 3:
+        s0, s1, s2 = non_ison
+        c0, c1, c2 = _staff_clef(s0), _staff_clef(s1), _staff_clef(s2)
+        if c0 == 'G' and c1 in ('G8vb', 'C', 'F') and c2 == 'F':
+            plan_by_src[s0] = ['Soprano', 'Alto']
+            plan_by_src[s1] = [_custom_name(s1, 'Tenor')]
+            plan_by_src[s2] = [_custom_name(s2, 'Bass')]
+        elif c0 == 'G' and c1 == 'G' and c2 in ('F', 'G8vb'):
+            plan_by_src[s0] = [_custom_name(s0, 'Soprano')]
+            plan_by_src[s1] = [_custom_name(s1, 'Alto')]
+            plan_by_src[s2] = ['Tenor', 'Bass']
+        else:
+            defaults3 = ['Soprano I', 'Soprano II', 'Alto'] if (c0 == c1 == c2 == 'G') else ['Voice 1', 'Voice 2', 'Voice 3']
+            for idx_s, s_i in enumerate(non_ison):
+                plan_by_src[s_i] = [_custom_name(s_i, defaults3[idx_s])]
+    else:
+        satb_defaults = ['Soprano', 'Alto', 'Tenor', 'Bass']
+        for idx_s, s_i in enumerate(non_ison):
+            fb = satb_defaults[idx_s] if w_count == 4 else f'Voice {idx_s + 1}'
+            plan_by_src[s_i] = [_custom_name(s_i, fb)]
+
+    out_parts: list[list[dict]] = []
+    out_names: dict[int, str] = {}
+    src_groups: list[list[int]] = []
+    vocal_indices: list[int] = []
+
+    for src_i in range(len(padded)):
+        if raw_names.get(src_i) == 'Ison':
+            ison_bars = _split_staff_bars(
+                padded[src_i], 1, bar_durs, bar_meters, bar_has_time, sync_repeats,
+            )[0]
+            _reconcile_exploded_part(ison_bars, bar_durs, clear_unmatched_slurs=False)
+            p_out_idx = len(out_parts)
+            out_parts.append(ison_bars)
+            out_names[p_out_idx] = 'Ison'
+            continue
+        target_labels = plan_by_src[src_i]
+        split_list = _split_staff_bars(
+            padded[src_i], len(target_labels), bar_durs, bar_meters, bar_has_time, sync_repeats,
+        )
+        grp_indices: list[int] = []
+        for lbl, p_bars in zip(target_labels, split_list):
+            _reconcile_exploded_part(p_bars, bar_durs, clear_unmatched_slurs=(len(target_labels) > 1))
+            p_out_idx = len(out_parts)
+            out_parts.append(p_bars)
+            out_names[p_out_idx] = lbl
+            grp_indices.append(p_out_idx)
+            vocal_indices.append(p_out_idx)
+        src_groups.append(grp_indices)
+
+    # Propagate shared onset-aligned vocal lyrics:
+    # 1) Between sibling parts exploded from the same closed staff when a sibling lacks lyrics in that bar.
+    for grp in src_groups:
+        if len(grp) < 2:
+            continue
+        for b_idx in range(total_bars):
+            grp_lyr_by_on: dict[Fraction, list[tuple[int, str, str]]] = {}
+            for p_i in grp:
+                for n in out_parts[p_i][b_idx]['notes']:
+                    if n['voice'] == 1:
+                        pl = _note_lyrics_payload(n)
+                        if pl and n['onset'] not in grp_lyr_by_on:
+                            grp_lyr_by_on[n['onset']] = pl
+            if not grp_lyr_by_on:
+                continue
+            for p_i in grp:
+                b_notes_v1 = [n for n in out_parts[p_i][b_idx]['notes'] if n['voice'] == 1]
+                if any(_note_lyrics_payload(n) for n in b_notes_v1):
+                    continue
+                for n in b_notes_v1:
+                    if not n.get('tie_stop') and n['onset'] in grp_lyr_by_on:
+                        _set_note_lyrics_payload(n, grp_lyr_by_on[n['onset']])
+
+    # 2) Across vocal staves in bars where only one staff carries shared closed-score lyrics.
+    if len(vocal_indices) >= 2:
+        for b_idx in range(total_bars):
+            global_lyr_by_on: dict[Fraction, list[tuple[int, str, str]]] = {}
+            for p_i in vocal_indices:
+                for n in out_parts[p_i][b_idx]['notes']:
+                    if n['voice'] == 1:
+                        pl = _note_lyrics_payload(n)
+                        if pl and n['onset'] not in global_lyr_by_on:
+                            global_lyr_by_on[n['onset']] = pl
+            if not global_lyr_by_on:
+                continue
+            for p_i in vocal_indices:
+                b_notes_v1 = [n for n in out_parts[p_i][b_idx]['notes'] if n['voice'] == 1]
+                if any(_note_lyrics_payload(n) for n in b_notes_v1):
+                    continue
+                for n in b_notes_v1:
+                    if not n.get('tie_stop') and n['onset'] in global_lyr_by_on:
+                        _set_note_lyrics_payload(n, global_lyr_by_on[n['onset']])
+
+    return out_parts, out_names
+

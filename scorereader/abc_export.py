@@ -373,7 +373,7 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
     tie_stop = bool(note.get('tie_stop'))
     acc = ''
     if alter != cur:
-        if not (tie_stop and tied_in.get(pkey) == alter):
+        if not (tie_stop and tied_in.get(pkey) == alter and pkey not in bar_alters):
             acc = ALTER_PREFIX.get(max(-2, min(2, alter)), '')
             bar_alters[pkey] = alter
     dur = _abc_duration(dur_override if dur_override is not None else _frac(note['length']))
