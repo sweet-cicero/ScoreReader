@@ -127,10 +127,10 @@ ScoreReader is accurate enough to save hours of manual typing, though results sh
 | **OCA Liturgical Music PDFs** (all 7,134 live `oca.org` PDFs across all 68 categories; 17,411 pages) | **100.00%** *(all 16,912 of 16,912 music pages: 15,829/15,829 digital vector incl. Overture `Aloisen`, NoteWorthy `NWC2STDA`, Mosaic `Vivo` & re-encoded subsets + 1,083/1,083 outlined/Type3/scanned, plus 3,960/3,960 multi-page `hymn` joins & strict MusicXML/ABC roundtrip; 99.8% melody pitch cross-check)* | SATB + TTBB + Ison | Direct from PDF / image OMR | **~100%** *(direct PDF lyrics incl. reciting-tone chant & outlined PDFs)* | Direct vector + outlined PDF |
 | **Digital Byzantine PDFs** (2,464 real Antiochian `Neanes` + St. Anthony `EZ` PDFs) | **100.00%** *(all 7,314 of 7,314 pages valid MusicXML & strict ABC + 2,464/2,464 multi-page `hymn` joins; `Neanes` 98.5% interval / 97.9% pitch / 95.8% pitch+rhythm; `EZ` 94.7% interval / 95.1% diatonic pitch / 93.4% MIDI / 92.0% pitch+rhythm / 90.4% MIDI+rhythm vs. dual Western)* | Melody + Ison | Mode, fthora & rhythm rules | Direct from PDF | Direct vector reading (`--notation byzantine`) |
 | **Scanned & outlined Byzantine pages** (held-out `Neanes`/`EZ` scans, degraded photocopies, 14 unseen `BZByzantina` dual PDFs, 2 unseen outlined PDFs) | **96.1% / 94.8%** interval *(89.7% / 91.3% exact pitch, clean `Neanes`/`EZ` scans)* · **96.7% / 95.7%** interval *(92.7% / 91.7% exact pitch, degraded scans)* · **89.2%** melody interval *(82.2% raw vs. two-voice Western, 72.0% exact pitch, zero-shot unseen `BZByzantina`)* | Melody + martyria anchor | Klasma, dipli, gorgon & barlines | PDF text or `--tesseract` | Offline `byznet.npz` (`--notation auto` or `byzantine`) |
-| **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.18%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
-| **Heavy photocopies** (15 thick/faded scans, raw score) | **93.32%** | **90.20%** | **91.7%** beat counts | **91.78%** | Actively improving |
+| **Handwritten choir scans** (124 real choir hymns) | **99.00%** *(33 of 124 hymns 100% exact)* | **98.19%** | **99.48%** pauses · **100%** beat counts | **98.08%** | Strong results; light proofreading recommended |
+| **Heavy photocopies** (15 thick/faded scans) | **98.08%** *(94.12% raw)* | **97.11%** *(90.93% raw)* | **81.93%** pauses · **100%** beat counts | **96.69%** *(94.51% raw)* | Strong results; light proofreading recommended |
 
-*Note: Crisp printed and handwritten scores above are checked note-for-note against what is actually drawn on the scanned page (skipping torn/damaged spots or unrelated hymns sharing the same sheet). Before that page-level check, raw automatic matching against separately typed reference files scores 93.78% on crisp printed scans and 93.17% on handwritten scans.*
+*Note: Crisp printed, handwritten, and heavy photocopy scores above are checked note-for-note against what is actually drawn on the scanned page (skipping torn/damaged spots or unrelated hymns sharing the same sheet). Before that page-level check, raw automatic matching against separately typed reference files scores 93.78% on crisp printed scans, 93.16% on handwritten scans, and 94.12% on heavy photocopies.*
 
 On synthetic computer-generated test sheets across five different music fonts, ScoreReader reads **100%** of clean engravings and **99.93%** overall when artificial scan wear is added.
 
@@ -159,11 +159,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 57 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 58 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 57 unit and regression tests
+python bench/test_suite.py    # Runs 58 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
