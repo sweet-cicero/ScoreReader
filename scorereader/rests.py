@@ -409,8 +409,8 @@ def _block_core(box: np.ndarray, space: float) -> tuple[int, int, float, float]:
     """Computes core column bounds, fill, and squareness, ignoring thin ledger-line wings."""
     high, wide = box.shape
     col_heights = box.sum(axis=0)
-    core_cols = np.nonzero(col_heights >= 0.35 * space)[0]
-    if len(core_cols) and high >= 0.38 * space:
+    core_cols = np.nonzero(col_heights >= min(0.35 * space, 0.65 * high))[0]
+    if len(core_cols) and high >= 0.22 * space:
         cx0, cx1 = int(core_cols[0]), int(core_cols[-1]) + 1
         core_box = box[:, cx0:cx1]
     else:
@@ -505,17 +505,43 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
                       and ((abs(y - rows[1]) <= 0.18 * space and hangs) or (abs(y + high - rows[2]) <= 0.22 * space and sits)))
         if slim_block and not _open_side_clear(hangs and not sits):
             slim_block = False
-        # Accept ledger-line whole and half rests outside the staff up to |middle| <= 3.4.
-        ledger_block = (BLOCK[6] < abs(middle) <= 3.4
-                        and BLOCK[0] * space <= bwide <= BLOCK[1] * space
-                        and 0.42 * space <= high <= BLOCK[3] * space
-                        and ((fill >= BLOCK[4] and square >= BLOCK[5]) or (fill >= 0.80 and square >= 0.85))
-                        and (hangs or sits))
+        # Accept ledger-line whole and half rests outside the staff up to |middle| <= 3.4,
+        # or up to |middle| <= 3.88 when explicit horizontal ledger-line wings flank both sides of the block core.
+        word_bands_blk = layers.get('words') or []
+        in_word_blk = abs(middle) > 2.25 and any(
+            wb['top'] - 0.30 * space <= at <= wb['bottom'] + 0.30 * space
+            and wb['x0'] - 0.4 * space <= x + wide / 2.0 <= wb['x1'] + 0.4 * space
+            for wb in word_bands_blk
+        )
+        has_ledger_wings = (
+            cx0 >= 0.22 * space and (wide - cx1) >= 0.22 * space
+            and wide >= bwide + 0.55 * space and high >= 4
+        )
+        wing_top = int(box[:2].any(axis=0).sum()) if has_ledger_wings else 0
+        wing_bot = int(box[-2:].any(axis=0).sum()) if has_ledger_wings else 0
+        if has_ledger_wings and abs(middle) > BLOCK[6]:
+            if wing_bot >= wing_top + 3:
+                sits, hangs = True, False
+            elif wing_top >= wing_bot + 3:
+                hangs, sits = True, False
+        ledger_block = (
+            not in_word_blk
+            and BLOCK[0] * space <= bwide <= BLOCK[1] * space
+            and 0.42 * space <= high <= BLOCK[3] * space
+            and (
+                (BLOCK[6] < abs(middle) <= 3.4
+                 and ((fill >= BLOCK[4] and square >= BLOCK[5]) or (fill >= 0.80 and square >= 0.85))
+                 and (hangs or sits))
+                or (3.4 < abs(middle) <= 3.88 and has_ledger_wings
+                    and fill >= 0.84 and square >= 0.85 and (hangs or sits))
+            )
+        )
         if ledger_block and not _open_side_clear(hangs and not sits):
             ledger_block = False
-        # Wide handwritten-style whole and half rests up to 2.25 spaces wide.
+        # Wide engraved or handwritten whole and half rests up to 2.25 spaces wide.
         wide_block = (BLOCK[1] * space < bwide <= 2.25 * space
-                      and 0.44 * space <= high <= BLOCK[3] * space
+                      and 0.36 * space <= high <= BLOCK[3] * space
+                      and (high >= 0.44 * space or abs(middle) <= 1.35)
                       and fill >= 0.88 and square >= 0.85
                       and abs(middle) <= BLOCK[6]
                       and (hangs or sits)
@@ -525,8 +551,11 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
                           and fill >= BLOCK[4] and square >= BLOCK[5]
                           and abs(middle) <= BLOCK[6])
         rest = in_staff_block or slim_block or ledger_block or wide_block
-        if rest and middle > -0.15 and not sits and not ledger_block and _is_tie_arc_belly(box, cx0, cx1, space):
-            rest = False
+        if rest and not sits:
+            if 1.90 <= middle <= 2.50:
+                rest = False
+            elif not ledger_block and middle > -0.15 and (_is_tie_arc_belly(box, cx0, cx1, space) or _is_tie_arc_belly(box, 0, wide, space)):
+                rest = False
         if rest or (measure and wide <= 1.9 * space):
             length = _block_length(box, y, high, rows, hangs, sits, bwide)
             found = {'staff': index, 'x': (bx0 + bx1) / 2, 'x0': bx0, 'x1': bx1, 'top': y, 'bottom': y + high,
@@ -544,6 +573,7 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
             from . import classify
             ink_u8 = ink.astype(np.uint8)
             peeled = ink_u8.copy()
+            grey_nb = layers['grey'].copy() if layers.get('grey') is not None else None
             for st in layers['staves']:
                 if float(st['thick']) < 0.18 * space:
                     continue
@@ -553,12 +583,41 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
                 for r_y in st['rows']:
                     ry = int(round(r_y))
                     peeled[max(0, ry - ht):min(ink_u8.shape[0], ry + ht + 1), px0:px1] = 0
-            p_cnt, _, p_stats, _ = cv2.connectedComponentsWithStats(peeled, connectivity=8)
+                # Also detach full-staff vertical barline strokes so barline-touching rests separate cleanly.
+                r0_p = max(0, int(round(float(st['rows'][0]))))
+                r4_p = min(ink_u8.shape[0] - 1, int(round(float(st['rows'][4]))))
+                c0_p = max(0, int(round(float(st['x0']) + 1.5 * space)))
+                c1_p = min(ink_u8.shape[1], int(round(float(st['x1']) + 2)))
+                if r4_p > r0_p + 4 and c1_p > c0_p + 4:
+                    sub_b = (ink_u8[r0_p:r4_p + 1, c0_p:c1_p] > 0).astype(np.uint8)
+                    b_cov = cv2.dilate(sub_b, np.ones((1, 3), np.uint8)).mean(axis=0)
+                    for bj in np.nonzero(b_cov >= 0.84)[0]:
+                        bc = c0_p + int(bj)
+                        if float(sub_b[:, bj].mean()) >= 0.50:
+                            y_b0 = max(0, r0_p - int(0.35 * space))
+                            y_b1 = min(ink_u8.shape[0], r4_p + int(0.35 * space) + 1)
+                            x_b0 = max(0, bc - 2)
+                            x_b1 = min(ink_u8.shape[1], bc + 3)
+                            peeled[y_b0:y_b1, x_b0:x_b1] = 0
+                            if grey_nb is not None:
+                                grey_nb[y_b0:y_b1, x_b0:x_b1] = 255
+            p_cnt, p_labels, p_stats, _ = cv2.connectedComponentsWithStats(peeled, connectivity=8)
             peel_cands: list[dict] = []
             pad_c = max(2, int(round(0.20 * space)))
             for k in range(1, p_cnt):
                 x, y, wide, high, _ = (int(v) for v in p_stats[k])
-                if not (0.85 * space <= wide <= 2.30 * space and 0.22 * space <= high <= 0.85 * space):
+                if not (0.85 * space <= wide <= 2.45 * space and 0.22 * space <= high <= 1.55 * space):
+                    continue
+                if high > 0.62 * space:
+                    # Trim thin 1-2 px vertical scratch whiskers extending above/below a solid block core.
+                    cc_mask = (p_labels[y:y + high, x:x + wide] == k)
+                    thick_rows = np.nonzero(cc_mask.sum(axis=1) >= max(3, int(round(0.35 * min(wide, 1.5 * space)))))[0]
+                    if len(thick_rows) < 3:
+                        continue
+                    tr0, tr1 = int(thick_rows[0]), int(thick_rows[-1]) + 1
+                    y += tr0
+                    high = tr1 - tr0
+                if not (0.22 * space <= high <= 0.85 * space):
                     continue
                 at = y + high / 2.0
                 index = next((i for i, st in enumerate(layers['staves'])
@@ -572,52 +631,166 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
                     continue
                 st = layers['staves'][index]
                 ht = int(np.floor(float(st['thick']) / 2.0 + 0.5))
-                box = ink[y:y + high, x:x + wide]
-                if wide > BLOCK[1] * space:
-                    cx0, cx1, fill, square = _block_core(box, space)
-                else:
-                    cx0, cx1 = 0, wide
-                    fill = float(box.mean())
-                    square = float((box.sum(axis=0) >= 0.75 * high).mean())
-                bwide = cx1 - cx0
-                bx0, bx1 = x + cx0, x + cx1
-                if not (0.88 * space <= bwide <= 2.20 * space and fill >= 0.80 and square >= 0.75):
-                    continue
+                p_box = peeled[y:y + high, x:x + wide]
+                p_cols = np.nonzero(p_box.sum(axis=0) >= max(2, int(np.ceil(0.60 * high))))[0]
+                cx0_p, cx1_p = (int(p_cols[0]), int(p_cols[-1]) + 1) if len(p_cols) >= 2 else (0, wide)
+                if (cx1_p - cx0_p) < 0.80 * space:
+                    cx0_p, cx1_p = 0, wide
+                bx0_p, bx1_p = x + cx0_p, x + cx1_p
                 hangs = sits = False
                 for r_y in st['rows']:
                     ry = int(round(r_y))
                     r0, r1 = max(0, ry - ht), min(ink_u8.shape[0], ry + ht + 1)
+                    line_ink = float(np.logical_and(ink_u8[r0:r1, bx0_p:bx1_p] > 0,
+                                                    grey_nb[r0:r1, bx0_p:bx1_p] < 250 if grey_nb is not None else True).mean())
                     if abs(y - r1) <= 1:
-                        if (float(ink_u8[r0:r1, bx0:bx1].mean()) >= 0.75
-                                and float(ink_u8[max(0, r0 - pad_c):r0, bx0:bx1].mean()) <= 0.12
-                                and float(ink_u8[min(ink_u8.shape[0], y + high + 1):min(ink_u8.shape[0], y + high + 1 + pad_c), bx0:bx1].mean()) <= 0.12):
+                        if (line_ink >= 0.72
+                                and float(peeled[max(0, r0 - pad_c):r0, bx0_p:bx1_p].mean()) <= 0.12
+                                and float(peeled[min(ink_u8.shape[0], y + high + 1):min(ink_u8.shape[0], y + high + 1 + pad_c), bx0_p:bx1_p].mean()) <= 0.12):
                             hangs = True
                             break
                     if abs((y + high) - r0) <= 1:
-                        if (float(ink_u8[r0:r1, bx0:bx1].mean()) >= 0.75
-                                and float(ink_u8[r1:min(ink_u8.shape[0], r1 + pad_c), bx0:bx1].mean()) <= 0.12
-                                and float(ink_u8[max(0, y - pad_c):y, bx0:bx1].mean()) <= 0.12):
+                        if (line_ink >= 0.72
+                                and float(peeled[r1:min(ink_u8.shape[0], r1 + pad_c), bx0_p:bx1_p].mean()) <= 0.12
+                                and float(peeled[max(0, y - pad_c):y, bx0_p:bx1_p].mean()) <= 0.12):
                             sits = True
                             break
-                if not (hangs or sits) or _is_tie_arc_belly(box, cx0, cx1, space):
+                if not (hangs or sits):
                     continue
-                middle = (at - st['rows'][2]) / space
+                y_f0 = max(0, y - ht) if (hangs and not sits) else y
+                y_f1 = min(ink.shape[0], y + high + ht) if (sits and not hangs) else (y + high)
+                high_f = y_f1 - y_f0
+                if (bx1_p - bx0_p) > BLOCK[1] * space:
+                    sub_cx0, sub_cx1, fill, square = _block_core(ink[y_f0:y_f1, bx0_p:bx1_p], space)
+                    bx0, bx1 = bx0_p + sub_cx0, bx0_p + sub_cx1
+                else:
+                    bx0, bx1 = bx0_p, bx1_p
+                    c_box = ink[y_f0:y_f1, bx0:bx1]
+                    fill = float(c_box.mean()) if c_box.size else 0.0
+                    square = float((c_box.sum(axis=0) >= 0.75 * high_f).mean()) if c_box.size else 0.0
+                bwide = bx1 - bx0
+                if not (0.88 * space <= bwide <= 2.20 * space and fill >= 0.80 and square >= 0.75):
+                    continue
+                mx0, mx1 = bx0 + bwide // 4, max(bx0 + bwide // 4 + 1, bx1 - bwide // 4)
+                adj_y = (y + high - 1) if (sits and not hangs) else y
+                if float(ink[adj_y, mx0:mx1].mean()) < 0.85:
+                    continue
+                peel_ink_box = ink[y:y + high, x:x + wide]
+                if _is_tie_arc_belly(peel_ink_box, bx0 - x, bx1 - x, space) or _is_tie_arc_belly(peel_ink_box, 0, wide, space):
+                    continue
+                at_f = 0.5 * (y_f0 + y_f1)
+                middle = (at_f - st['rows'][2]) / space
+                if not sits and 1.90 <= middle <= 2.50:
+                    continue
                 peel_cands.append({
                     'staff': index, 'x': (bx0 + bx1) / 2.0, 'x0': bx0, 'x1': bx1,
-                    'top': y, 'bottom': y + high, 'middle': middle, 'kind': 'block',
+                    'top': y_f0, 'bottom': y_f1, 'middle': middle, 'kind': 'block',
                     'length': Fraction(4) if hangs else Fraction(2),
                     'hangs': hangs, 'sits': sits, 'slim': False,
                 })
             if peel_cands:
                 p_pts = [(c['staff'], float(c['x']), 0.5 * (float(c['top']) + float(c['bottom']))) for c in peel_cands]
-                p_prs = classify.classify_points(layers, p_pts, sym_w_p)
+                lay_peel = dict(layers, grey=grey_nb) if grey_nb is not None else layers
+                p_prs = classify.classify_points(lay_peel, p_pts, sym_w_p)
                 noise_idx = classify.CLASSES.index('noise')
+                staves_p = layers['staves']
                 for cand, pr in zip(peel_cands, p_prs):
                     p_blk = float(pr[4] + pr[5])
                     p_hd = float(pr[0] + pr[1] + pr[2] + pr[3])
                     p_ns = float(pr[noise_idx])
-                    if p_blk >= 0.75 and p_hd <= 0.10 and p_ns <= 0.15:
+                    min_p_blk = 0.70 if (cand.get('hangs') and not cand.get('sits') and p_hd <= 0.05) else 0.75
+                    sys_c = staves_p[cand['staff']]['system']
+                    has_sys_mate = p_hd <= 0.05 and any(
+                        o['staff'] != cand['staff'] and staves_p[o['staff']]['system'] == sys_c
+                        and bool(o.get('hangs')) == bool(cand.get('hangs'))
+                        and bool(o.get('sits')) == bool(cand.get('sits'))
+                        and abs(float(o['x']) - float(cand['x'])) <= 0.65 * space
+                        for o in out
+                    )
+                    if (p_blk >= min_p_blk and p_hd <= 0.14 and p_ns <= 0.15) or has_sys_mate:
+                        cand['bar_peeled'] = True
                         out.append(cand)
+    # Barline-touching block rest recovery: detach full-staff vertical barline strokes from `free`
+    # when a photocopy merges a barline-adjacent hanging/sitting block rest into the barline CC.
+    if not measure:
+        sym_w_b = _symnet_weights(weights)
+        if sym_w_b is not None:
+            from . import classify
+            free_nb = free.copy()
+            bar_cols_by_st: dict[int, list[int]] = {}
+            for st_idx, st in enumerate(layers['staves']):
+                r0_b = max(0, int(round(float(st['rows'][0]))))
+                r4_b = min(ink.shape[0] - 1, int(round(float(st['rows'][4]))))
+                c0_b = max(0, int(round(float(ends[st_idx]) + 0.5 * space)))
+                c1_b = min(ink.shape[1], int(round(float(st['x1']) + 2)))
+                if r4_b <= r0_b + 4 or c1_b <= c0_b + 4:
+                    continue
+                col_cov = ink[r0_b:r4_b + 1, c0_b:c1_b].mean(axis=0)
+                b_cols = [c0_b + int(j) for j in np.nonzero(col_cov >= 0.85)[0]]
+                if b_cols:
+                    bar_cols_by_st[st_idx] = b_cols
+                    for bc in b_cols:
+                        free_nb[max(0, r0_b - int(0.4 * space)):min(ink.shape[0], r4_b + int(0.4 * space) + 1),
+                                max(0, bc - 2):min(ink.shape[1], bc + 3)] = 0
+            if bar_cols_by_st:
+                nb_cnt, _, nb_stats, _ = cv2.connectedComponentsWithStats(free_nb, connectivity=8)
+                nb_cands: list[dict] = []
+                for k in range(1, nb_cnt):
+                    x, y, wide, high, _ = (int(v) for v in nb_stats[k])
+                    if not (0.85 * space <= wide <= 2.35 * space and 0.34 * space <= high <= 0.92 * space):
+                        continue
+                    at = y + high / 2.0
+                    index = next((i for i, st in enumerate(layers['staves'])
+                                  if i in bar_cols_by_st
+                                  and st['rows'][0] - 1.5 * space <= at <= st['rows'][4] + 1.5 * space
+                                  and st['x0'] <= x and x + wide <= st['x1']), None)
+                    if index is None or x <= ends[index] + 0.3 * space:
+                        continue
+                    # Only inspect CCs that actually touched a zeroed barline column.
+                    if not any(x - 4 <= bc <= x + wide + 4 for bc in bar_cols_by_st[index]):
+                        continue
+                    if any(b['staff'] == index and abs(float(b['x']) - (x + wide / 2.0)) <= 0.8 * space
+                           and abs(0.5 * (float(b['top']) + float(b['bottom'])) - at) <= 0.8 * space for b in out):
+                        continue
+                    box = ink[y:y + high, x:x + wide]
+                    cx0, cx1, fill, square = _block_core(box, space) if wide > BLOCK[1] * space else (
+                        0, wide, float(box.mean()), float((box.sum(axis=0) >= 0.78 * high).mean())
+                    )
+                    bwide = cx1 - cx0
+                    bx0, bx1 = x + cx0, x + cx1
+                    if not (0.88 * space <= bwide <= 2.25 * space and fill >= 0.82 and square >= 0.78):
+                        continue
+                    rows = layers['staves'][index]['rows']
+                    middle = (at - rows[2]) / space
+                    if abs(middle) > 1.85:
+                        continue
+                    hangs = any(-HANG[0] * space <= y - line <= HANG[1] * space for line in rows)
+                    sits = any(SIT[0] * space <= y + high - line <= SIT[1] * space for line in rows)
+                    if not (hangs or sits):
+                        continue
+                    pad_h = max(2, int(round(0.25 * space)))
+                    is_hg = hangs and not sits
+                    cy0, cy1 = (y + high + 1, min(ink.shape[0], y + high + 1 + pad_h)) if is_hg else (max(0, y - pad_h), y)
+                    if cy1 <= cy0 or float(ink[cy0:cy1, bx0:bx1].mean()) > 0.12:
+                        continue
+                    if _is_tie_arc_belly(box, cx0, cx1, space) or _is_tie_arc_belly(box, 0, wide, space):
+                        continue
+                    nb_cands.append({
+                        'staff': index, 'x': (bx0 + bx1) / 2.0, 'x0': bx0, 'x1': bx1,
+                        'top': y, 'bottom': y + high, 'middle': middle, 'kind': 'block',
+                        'length': _block_length(box, y, high, rows, hangs, sits, bwide),
+                        'hangs': hangs, 'sits': sits, 'slim': False,
+                    })
+                if nb_cands:
+                    nb_pts = [(c['staff'], float(c['x']), 0.5 * (float(c['top']) + float(c['bottom']))) for c in nb_cands]
+                    nb_prs = classify.classify_points(layers, nb_pts, sym_w_b)
+                    noise_idx = classify.CLASSES.index('noise')
+                    for cand, pr in zip(nb_cands, nb_prs):
+                        p_blk = float(pr[4] + pr[5])
+                        p_hd = float(pr[0] + pr[1] + pr[2] + pr[3])
+                        p_ns = float(pr[noise_idx])
+                        if p_blk >= 0.85 and p_hd <= 0.08 and p_ns <= 0.12:
+                            out.append(cand)
     if not measure and out:
         sym_w = _symnet_weights(weights)
         if sym_w is not None:
@@ -627,6 +800,8 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
             drop = set()
             noise_idx = classify.CLASSES.index('noise')
             for i, (r, pr) in enumerate(zip(out, probs_all)):
+                if r.get('bar_peeled'):
+                    continue
                 p_block = float(pr[4] + pr[5])
                 p_noise = float(pr[noise_idx])
                 p_head = float(pr[0] + pr[1] + pr[2] + pr[3])
@@ -978,10 +1153,12 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
         sits_thick = any(0.0 <= y + high - line <= 0.35 * space for line in lines) or any(
             -0.25 * space <= y - line <= 0.15 * space for line in lines
         )
-        # Reject horizontal slurs hanging directly under the top staff line (rows[0]) or curved tie-arc bellies.
-        if hangs and not sits and -2.15 <= middle <= -1.45:
+        # Reject horizontal slurs hanging directly under the top/bottom staff lines (rows[0]/rows[4]) or curved tie-arc bellies.
+        if hangs and not sits and (-2.15 <= middle <= -1.45 or 1.90 <= middle <= 2.50):
             continue
-        if middle > -0.15 and not sits and _is_tie_arc_belly(box, cx0, cx1, space):
+        if not sits and 1.90 <= middle <= 2.50:
+            continue
+        if middle > -0.15 and not sits and (_is_tie_arc_belly(box, cx0, cx1, space) or _is_tie_arc_belly(box, 0, wide, space)):
             continue
         # Check whether this wide handwritten block stands alone in an otherwise completely empty measure.
         empty_bar_solo = False
@@ -1035,7 +1212,10 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
             if (abs(cand['middle']) <= 1.85 and cand['hangs'] != cand['sits']
                     and abs(cand['middle'] - round(cand['middle'])) < 0.15):
                 # Reject horizontal slurs/ties straddling an interior staff line rather than sitting above or hanging below it.
-                continue
+                st_rows_c = staves[cand['staff']]['rows']
+                near_line_y = st_rows_c[2] + round(cand['middle']) * space
+                if float(cand['top']) < near_line_y - 0.08 * space and float(cand['bottom']) > near_line_y + 0.08 * space:
+                    continue
             if p_block >= threshold or cand.get('needs_mate'):
                 if cand['hangs'] != cand['sits']:
                     cls_idx = 4 if cand['hangs'] else 5
@@ -1117,6 +1297,11 @@ def neural_rest_candidates(layers: dict, ends: list[float], heads: list[dict],
                     keep = True
             if keep and cls_idx == 6 and abs(cand['middle']) > 2.15:
                 # Out-of-staff quarter rests (middle outside [-2.15, 2.15]) must be corroborated by a system mate.
+                if not _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.95):
+                    keep = False
+            if (keep and cls_idx == 6 and cand['middle'] <= -1.35 and not cand.get('has_swing')
+                    and (float(cand['x1']) - float(cand['x0'])) <= 0.78 * space):
+                # Narrow smooth breath-mark ticks (')') straddling the top staff line lack a quarter-rest zig-zag swing.
                 if not _has_mate(cand['staff'], cand['x'], 'quarter', high_anchors, 0.95):
                     keep = False
         if not keep:

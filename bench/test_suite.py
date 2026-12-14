@@ -4941,6 +4941,90 @@ def test_byzantine_viterbi_deskew_mode_and_weights() -> None:
     assert sids[35] == byz_scan.STEP_TO_ID[(0,)] and 63 not in resets, f'Long-phrase Viterbi repair failed: {sids[35]} / {resets}'
 
 
+def test_item3a_thick_rests_and_handwritten_near_exact_omr() -> None:
+    """Item 3A regression tests for heavy-photocopy rests and handwritten near-exact OMR refinements:
+    - Barline-straddling mid-staff meter change bar assignment (`_meter_change_bar` & `solve_system_durations`)
+    - Dotted whole-rest duration preservation (`_rest_length` keeps `Fraction(6)` in `6/4`)
+    - Short-note eighth-pair beam fragment rejection in `_between_stems` without rejecting quarter neighbors
+    - `voice_rests` companion full-bar whole-rest assignment when `built` already holds an inline rest
+    - Outer ledger-wing sitting half-rest recovery (`3.4 < |middle| <= 3.88`) and bottom-line slur-belly rejection
+    """
+    from scorereader import grammar, reader, rests
+
+    sp = 20.0
+    # 1. Barline-straddling mid-staff meter change maps to the governed post-barline measure
+    assert reader._meter_change_bar(396.0, [200.0, 400.0, 620.0], [140.0, 260.0, 330.0, 450.0], sp) == 2
+    # If a note still sits between cx and next_bx, keep the pre-barline measure index
+    assert reader._meter_change_bar(290.0, [200.0, 400.0, 620.0], [140.0, 260.0, 340.0, 450.0], sp) == 1
+
+    plans_mc = {
+        0: [
+            [[{'x': 140.0, 'voice': 1, 'length': Fraction(2), 'place': 0, 'head': {'hollow': True, 'stems': [{'direction': 'up', 'x': 150}]}}],
+             [{'x': 240.0, 'voice': 1, 'length': Fraction(2), 'place': 0, 'head': {'hollow': True, 'stems': [{'direction': 'up', 'x': 250}]}}]],
+            [[{'x': 350.0, 'voice': 1, 'length': Fraction(2), 'place': 0, 'head': {'hollow': True, 'stems': [{'direction': 'up', 'x': 360}]}}],
+             [{'x': 430.0, 'voice': 1, 'length': Fraction(1), 'place': 0, 'head': {'hollow': False, 'stems': [{'direction': 'up', 'x': 440}]}}]],
+        ],
+    }
+    grammar.solve_system_durations(
+        plans_mc, {0: [300.0, 500.0]}, sp, meter=(4, 4, None),
+        meter_changes={0: [(292.0, (3, 4, None))]}, is_first_system=False,
+    )
+    assert [ev['length'] for col in plans_mc[0][0] for ev in col] == [Fraction(2), Fraction(2)]
+    assert [ev['length'] for col in plans_mc[0][1] for ev in col] == [Fraction(2), Fraction(1)]
+
+    # 2. Dotted hanging block rest preserves Fraction(6) even when notes exist in a 6/4 bar
+    dotted_whole = {'kind': 'block', 'hangs': True, 'sits': False, 'dot': True, 'length': Fraction(6)}
+    assert reader._rest_length(dotted_whole, empty_bar=False, bar_beats=Fraction(6)) == Fraction(6)
+    undotted_whole = {'kind': 'block', 'hangs': True, 'sits': False, 'dot': False, 'length': Fraction(4)}
+    assert reader._rest_length(undotted_whole, empty_bar=False, bar_beats=Fraction(6)) == Fraction(4)
+    assert reader._rest_length(undotted_whole, empty_bar=True, bar_beats=Fraction(6)) == Fraction(6)
+
+    # 3. _between_stems rejects narrow beam fragments between short eighth notes but keeps blocks near quarters
+    frag_blk = {'x': 200.0, 'x0': 190.0, 'x1': 210.0, 'top': 154.0, 'bottom': 162.0, 'middle': 0.1, 'kind': 'block'}
+    eighth_pair = [
+        {'x': 165.0, 'length': Fraction(1, 2), 'head': {'cx': 165.0, 'cy': 135.0, 'stems': [{'direction': 'down', 'x': 157.0, 'end': 155.0}]}},
+        {'x': 235.0, 'length': Fraction(1, 2), 'head': {'cx': 235.0, 'cy': 135.0, 'stems': [{'direction': 'down', 'x': 227.0, 'end': 155.0}]}},
+    ]
+    quarter_pair = [dict(n, length=Fraction(1)) for n in eighth_pair]
+    assert reader._between_stems(frag_blk, eighth_pair, sp) is True
+    assert reader._between_stems(frag_blk, quarter_pair, sp) is False
+
+    # 4. voice_rests handles alone bars containing an inline rest + singing note without KeyError('place')
+    st_vr = {'rows': [120.0 + k * sp for k in range(5)], 'space': sp, 'x0': 80.0, 'x1': 700.0}
+    built_vr = [[
+        {'rest': True, 'voice': 1, 'onset': Fraction(0), 'length': Fraction(2), 'x': 160.0},
+        {'onset': Fraction(2), 'length': Fraction(2), 'voice': 1, 'x': 310.0, 'place': 2.0,
+         'head': {'cx': 310.0, 'cy': 140.0, 'stems': [{'direction': 'up', 'x': 318.0, 'end': 95.0}]}},
+    ]]
+    plan_vr = [[[built_vr[0][0]], [built_vr[0][1]]]]
+    whole_blk = {'kind': 'block', 'x': 310.0, 'x0': 298.0, 'x1': 322.0, 'top': 180.0, 'bottom': 190.0,
+                 'hangs': True, 'sits': False, 'middle': 1.25, 'length': Fraction(4)}
+    vr_out = reader.voice_rests(st_vr, built_vr, plan_vr, [520.0], [whole_blk], sp, means={1: 2.0, 2: -2.0})
+    assert vr_out.get(0) == [{'voice': 2, 'onset': Fraction(0), 'length': Fraction(4)}], f'Unexpected voice_rests: {vr_out}'
+
+    # 5. block_rests accepts outer ledger-wing sitting half rests (|middle| ~ 3.6) and rejects bottom-line slur bellies
+    ink_b = np.zeros((300, 520), dtype=np.uint8)
+    free_b = np.zeros((300, 520), dtype=np.uint8)
+    st_blk = {'rows': [120.0 + k * sp for k in range(5)], 'space': sp, 'thick': 2.0, 'x0': 60.0, 'x1': 500.0, 'system': 0}
+    for r_y in st_blk['rows']:
+        ry = int(round(r_y))
+        ink_b[ry - 1:ry + 1, 60:500] = 255
+    # Outer ledger-wing half rest above staff: core x=[210,234], y=[83,93] (at=88 -> middle=-3.6), bottom wings x=[202,242], y=[91,93]
+    ink_b[83:93, 210:234] = 255
+    ink_b[91:93, 202:242] = 255
+    free_b[83:93, 210:234] = 255
+    free_b[91:93, 202:242] = 255
+    # Bottom-line hanging slur-belly box: x=[350,374], y=[200,211] (at=205.5 -> middle=2.275 in [1.90, 2.50])
+    ink_b[200:211, 350:374] = 255
+    free_b[200:211, 350:374] = 255
+    lay_blk = {'space': sp, 'ink': ink_b, 'free': free_b, 'bare': free_b, 'grey': 255 - ink_b, 'staves': [st_blk], 'words': []}
+    measured = rests.block_rests(lay_blk, [90.0], measure=True)
+    ledg_hits = [b for b in measured if abs(b['x'] - 222.0) <= 5.0]
+    slur_hits = [b for b in measured if abs(b['x'] - 362.0) <= 5.0]
+    assert len(ledg_hits) == 1 and ledg_hits[0]['rest'] is True and ledg_hits[0]['sits'] is True and ledg_hits[0]['length'] == Fraction(2), ledg_hits
+    assert all(not b['rest'] for b in slur_hits), f'Bottom-line slur belly wrongly accepted: {slur_hits}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -5003,6 +5087,7 @@ TESTS = [
     test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip,
     test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr,
     test_byzantine_viterbi_deskew_mode_and_weights,
+    test_item3a_thick_rests_and_handwritten_near_exact_omr,
 ]
 
 

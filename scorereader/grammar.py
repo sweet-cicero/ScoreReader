@@ -404,11 +404,22 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
     bar_items, edges = _bar_clusters(plans, bars, space, rests)
     change_by_bar: dict[int, tuple[int, int, str | None]] = {}
     if meter_changes:
+        sys_note_xs = [
+            float(ev['x'])
+            for s_p in plans.values() for bar_p in s_p for col_p in bar_p for ev in col_p
+            if not ev.get('rest')
+        ]
         for s_idx, changes in meter_changes.items():
             if s_idx not in plans:
                 continue
             for cx, new_m in changes:
                 bm = sum(1 for edge in edges if edge < cx)
+                if bm < len(edges):
+                    next_bx = edges[bm]
+                    prev_bx = edges[bm - 1] if bm > 0 else -1e9
+                    if (next_bx - cx <= 1.25 * space and cx - prev_bx >= 3.0 * space
+                            and not any(cx < nx < next_bx for nx in sys_note_xs)):
+                        bm += 1
                 change_by_bar[bm] = new_m
 
     cur_meter = meter
