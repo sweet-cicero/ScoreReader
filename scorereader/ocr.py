@@ -412,41 +412,82 @@ def language() -> str:
     return scripts.resolve_language(setting('OCR_LANGUAGE', LANGUAGE), default=LANGUAGE)
 
 
-def missing_languages() -> list[str]:
-    """Returns any requested Tesseract traineddata codes missing from both default and --second folders."""
+def resolve_ocr_languages(
+    lang_spec: str | None = None,
+) -> tuple[str, dict[str, str], list[str], dict[str, str | None], dict[str, list[str]]]:
+    """Resolves active OCR language(s) across default tessdata and SCOREREADER_OCR_SECOND folders,
+    applying sibling-script fallbacks (e.g. `chu -> rus`, `grc -> ell`) when needed.
+
+    Returns `(effective_lang, fallbacks_used, missing_codes, primary_dir_by_code, extra_dirs_by_code)`.
+    """
+    raw_spec = scripts.resolve_language(
+        lang_spec if lang_spec is not None else setting('OCR_LANGUAGE', LANGUAGE),
+        default=LANGUAGE,
+    )
     prog = program()
     if not prog:
-        return []
-    lang = language()
-    miss = scripts.missing_tesseract_langs(lang, prog)
-    if not miss:
-        return []
-    for folder in (setting('OCR_SECOND') or '').split(os.pathsep):
-        if folder and all(os.path.exists(os.path.join(folder, code + '.traineddata')) for code in lang.split('+')):
-            return []
-    return miss
+        return raw_spec, {}, [], {}, {}
+    def_have = scripts.installed_tesseract_langs(prog)
+    sec_folders = [
+        folder for folder in (setting('OCR_SECOND') or '').split(os.pathsep)
+        if folder and os.path.isdir(folder)
+    ]
+    sec_have = [(folder, scripts.installed_tesseract_langs(prog, folder)) for folder in sec_folders]
+    all_have = set(def_have)
+    for _, sh in sec_have:
+        all_have |= sh
+    eff_lang, fallbacks, missing = scripts.resolve_installed_languages(raw_spec, all_have)
+    primary_by_code: dict[str, str | None] = {}
+    extra_by_code: dict[str, list[str]] = {}
+    for code in eff_lang.split('+'):
+        if code in def_have:
+            primary_by_code[code] = None
+            extra_by_code[code] = [f for f, sh in sec_have if code in sh] if SECOND else []
+        else:
+            holders = [f for f, sh in sec_have if code in sh]
+            primary_by_code[code] = holders[0] if holders else None
+            extra_by_code[code] = holders[1:] if (SECOND and len(holders) > 1) else []
+    return eff_lang, fallbacks, missing, primary_by_code, extra_by_code
 
 
-def second_files() -> list[str]:
+def language_fallbacks(lang_spec: str | None = None) -> dict[str, str]:
+    """Returns `{requested_code: fallback_code}` for any active sibling-script Tesseract fallback."""
+    _, fallbacks, _, _, _ = resolve_ocr_languages(lang_spec)
+    return fallbacks
+
+
+def missing_languages(lang_spec: str | None = None) -> list[str]:
+    """Returns any requested Tesseract traineddata codes missing from both default and --second folders."""
+    _, _, missing, _, _ = resolve_ocr_languages(lang_spec)
+    return missing
+
+
+def second_files(lang_spec: str | None = None) -> list[str]:
     """The folders of further language files of Tesseract (SCOREREADER_OCR_SECOND: one folder, or several with the
     path separator between them), each when it holds the file of the language that is read. Tesseract comes with a
     small file; its standard and its 'best' file hold a larger network that reads other words wrongly than the
     small one, and than each other. See SECOND."""
-    lang = language()
-    folders = [folder for folder in (setting('OCR_SECOND') or '').split(os.pathsep) if folder] if SECOND else []
-    return [folder for folder in folders
-            if all(os.path.exists(os.path.join(folder, name + '.traineddata')) for name in lang.split('+'))]
+    if not SECOND:
+        return []
+    eff_lang, _, _, _, extra_by_code = resolve_ocr_languages(lang_spec)
+    codes = eff_lang.split('+')
+    if not codes or not extra_by_code:
+        return []
+    first_extras = extra_by_code.get(codes[0], [])
+    return [folder for folder in first_extras if all(folder in extra_by_code.get(c, []) for c in codes[1:])]
 
 
-def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None) -> list[tuple[str, int, int, float]]:
+def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None,
+          lang: str | None = None, psm: str = '7') -> list[tuple[str, int, int, float]]:
     """The words of one line of text: (text, left, right, how sure) each, in the crop's px. `files`: the folder of
     another language file than the one that Tesseract comes with."""
     path = os.path.join(folder, name + '.png')
     cv2.imwrite(path, crop)
+    use_lang = lang or language()
     # One thread: on a line of text Tesseract's threads only wait for each other, most of all on a busy computer.
     # The table of the words is asked for by its setting, not by the config file 'tsv': a folder with only a
     # language file has no config files.
-    done = subprocess.run([program(), path, '-', '--psm', '7', '-l', language()]
+    done = subprocess.run([program(), path, '-', '--psm', psm, '-l', use_lang]
                           + (['--tessdata-dir', files] if files else []) + ['-c', 'tessedit_create_tsv=1'],
                           capture_output=True, text=True, check=False,
                           env=dict(os.environ, OMP_THREAD_LIMIT='1'))
@@ -458,7 +499,192 @@ def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None) ->
         tok = scripts.normalize_lyric(cells[11].strip())
         if tok:
             found.append((tok, int(cells[6]), int(cells[6]) + int(cells[8]), float(cells[10])))
+    if len(found) >= 2 and any(found[i][1] > found[i + 1][1] for i in range(len(found) - 1)):
+        found.sort(key=lambda item: (item[1], item[2]))
     return found
+
+
+def _clean_non_eng_words(
+    words: list[tuple[str, float, float, float]],
+    band_lang: str,
+) -> list[tuple[str, float, float, float]]:
+    """Repairs systematic non-English Tesseract token quirks without touching English tokens:
+    - Cyrillic/Slavonic (`rus`/`chu`): pre-reform decimal `і` (U+0456) read as `!` inside Cyrillic words
+      or immediately preceding a syllable-joining hyphen (`Хр! -` -> `Хрі -`, `т! -` -> `ті -`).
+    - Arabic (`ara`): bracket/pipe/tatweel hyphen tokens (`[]`, `[|]`, `[])`, `ـ`) -> `-`, stray `[`/`]`
+      clinging to Arabic words stripped, and low-confidence isolated single-digit gap noise dropped.
+    """
+    if not words or band_lang == 'eng':
+        return words
+    is_cyr = band_lang in ('rus', 'chu', 'ukr', 'bul', 'srp')
+    is_ara = band_lang == 'ara'
+    if not (is_cyr or is_ara):
+        return words
+    out: list[tuple[str, float, float, float]] = []
+    n_w = len(words)
+    for idx, (tok, left, right, sure) in enumerate(words):
+        if is_cyr and '!' in tok and any(scripts._is_cyrillic_char(c) for c in tok):
+            nxt_is_join = (
+                idx + 1 < n_w
+                and bool(words[idx + 1][0])
+                and all(c in JOINS + LINES for c in words[idx + 1][0])
+                and any(c in JOINS for c in words[idx + 1][0])
+            )
+            cyr_lets = [c for c in tok if scripts._is_cyrillic_char(c)]
+            all_up = len(cyr_lets) >= 2 and all(c.isupper() for c in cyr_lets if c.isalpha())
+            rep_i = 'І' if all_up else 'і'
+            chars = list(tok)
+            for ci, ch in enumerate(chars):
+                if ch != '!':
+                    continue
+                prev_cyr = ci > 0 and scripts._is_cyrillic_char(chars[ci - 1])
+                next_cyr = ci + 1 < len(chars) and scripts._is_cyrillic_char(chars[ci + 1])
+                next_in_tok_join = ci + 1 < len(chars) and chars[ci + 1] in JOINS
+                at_end_join = (ci == len(chars) - 1) and nxt_is_join
+                if prev_cyr and (next_cyr or next_in_tok_join or at_end_join):
+                    chars[ci] = rep_i
+            tok = ''.join(chars)
+        elif is_ara:
+            if not scripts.has_lyric_letters(tok):
+                if set(tok) <= set('[](){}|/\\-–—_\u0640.,<>') and any(c in '[]()|-\u0640–—_' for c in tok):
+                    out.append(('-', left, right, max(sure, 80.0)))
+                    continue
+                bare_d = tok.strip('.,;:!?' + LINES)
+                if len(bare_d) == 1 and bare_d.isdigit() and sure < 45.0 and (idx > 0 or n_w > 1):
+                    continue
+            elif scripts.is_abjad_text(tok):
+                tok = tok.strip('[]|')
+        out.append((tok, left, right, sure))
+    return out
+
+
+def read_spaced_strip(
+    src: np.ndarray,
+    top_in_src: float,
+    bot_in_src: float,
+    first: float,
+    tall: int,
+    folder: str,
+    name: str,
+    files: str | None = None,
+    lang: str | None = None,
+) -> list[tuple[str, float, float, float]]:
+    """Diacritic-preserving horizontal column-cluster stitcher for spaced multilingual lyric strips.
+
+    Preserves full-height upper/lower breathings, accents, Slavonic titlos/superscripts, Cyrillic `Й`/`Ё`,
+    and Arabic dots & harakat while collapsing wide musical inter-note gaps so `tesseract --psm 7` never
+    drops spaced Arabic/Greek/Cyrillic words, then maps every token back to exact staff `(x0, x1)` px.
+    """
+    h_b = max(1.0, float(bot_in_src - top_in_src))
+    if src.size == 0:
+        return []
+    H, W = src.shape[:2]
+    if H < 4 or W < 4:
+        return []
+    thr_otsu, _ = cv2.threshold(src, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = int(min(195, max(145, float(thr_otsu) + 10.0)))
+    inv = (src < thr).astype(np.uint8)
+    cnt, lab, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
+    mask = np.zeros_like(inv)
+    b0 = max(0.0, float(top_in_src))
+    b1 = min(float(H), float(bot_in_src))
+    clean_src = src.copy()
+    for k in range(1, cnt):
+        x, y, w, h, area = (int(v) for v in stats[k])
+        if area < 2:
+            continue
+        if h >= max(1.45 * h_b, 0.82 * H) and w <= max(4, int(round(0.20 * h_b))):
+            clean_src[lab == k] = 255
+            continue
+        if w > 5.5 * h_b and w > 5.0 * max(1, h) and h <= max(5, int(round(0.22 * h_b))):
+            if y + h <= b0 + 0.15 * h_b or y >= b1 - 0.15 * h_b:
+                clean_src[lab == k] = 255
+                continue
+        if y + h < b0 - 0.65 * h_b or y > b1 + 0.65 * h_b:
+            continue
+        mask[lab == k] = 1
+    col_ink = mask.any(axis=0).astype(np.uint8)
+    if not col_ink.any():
+        return []
+    close_w = max(3, int(round(0.45 * h_b)))
+    closed = cv2.morphologyEx(col_ink[None, :], cv2.MORPH_CLOSE, np.ones((1, close_w), np.uint8))[0]
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], closed, [0]))))
+    clusters: list[tuple[int, int]] = []
+    dash_xs: list[tuple[float, float]] = []
+    for x0, x1 in zip(edges[::2], edges[1::2]):
+        x0, x1 = int(x0), int(x1)
+        sub_m = mask[:, x0:x1]
+        ys = np.flatnonzero(sub_m.any(axis=1))
+        if ys.size == 0:
+            continue
+        y0, y1 = int(ys[0]), int(ys[-1]) + 1
+        w_c, h_c = x1 - x0, y1 - y0
+        ym = 0.5 * (y0 + y1)
+        if w_c < max(2, int(0.08 * h_b)) and h_c < max(3, int(0.10 * h_b)):
+            continue
+        if (h_c <= max(5, int(round(0.30 * h_b)))
+                and max(4, int(round(0.09 * h_b))) <= w_c <= int(round(1.45 * h_b))
+                and w_c >= 1.7 * max(1, h_c)
+                and b0 + 0.15 * h_b <= ym <= b1 - 0.08 * h_b):
+            dash_xs.append((float(first + x0), float(first + x1)))
+        else:
+            clusters.append((x0, x1))
+    if not clusters:
+        return []
+    use_lang = lang or language()
+    # Preserve native sharp pixels when Arabic harakat/dots are already near target height
+    raw_scale = float(tall) / h_b
+    scale = 1.0 if (use_lang == 'ara' and 0.75 <= raw_scale <= 1.25) else raw_scale
+    eff_tall = max(24, int(round(h_b * scale)))
+    edge = max(12, eff_tall // 2)
+    spacer_w = max(18, int(round((0.68 if use_lang == 'ara' else 0.88) * eff_tall)))
+    pad_x = max(3, int(round(0.16 * h_b)))
+    raw_subs: list[tuple[int, np.ndarray]] = []
+    strip_h = 0
+    for cx0, cx1 in clusters:
+        px0 = max(0, cx0 - pad_x)
+        px1 = min(W, cx1 + pad_x)
+        sub = clean_src[:, px0:px1]
+        sc_sub = sub if scale == 1.0 else _resize_scaled(sub, scale)
+        if sc_sub.size == 0:
+            continue
+        strip_h = max(strip_h, sc_sub.shape[0])
+        raw_subs.append((px0, sc_sub))
+    if not raw_subs or strip_h <= 0:
+        return []
+    spacer = np.full((strip_h, spacer_w), 255, dtype=np.uint8)
+    strips: list[np.ndarray] = []
+    slots: list[tuple[int, int, int]] = []
+    cur_x = edge
+    for idx_s, (px0, sc_sub) in enumerate(raw_subs):
+        if idx_s > 0:
+            strips.append(spacer)
+            cur_x += spacer_w
+        if sc_sub.shape[0] < strip_h:
+            pad_b = np.full((strip_h - sc_sub.shape[0], sc_sub.shape[1]), 255, dtype=np.uint8)
+            sc_sub = np.vstack([sc_sub, pad_b])
+        sw = sc_sub.shape[1]
+        slots.append((cur_x, cur_x + sw, px0))
+        strips.append(sc_sub)
+        cur_x += sw
+    stitched = cv2.copyMakeBorder(np.hstack(strips), edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
+    out: list[tuple[str, float, float, float]] = []
+    for text, left, right, sure in (
+        _line(stitched, folder, f'{name}_sp', files)
+        if use_lang == language()
+        else _line(stitched, folder, f'{name}_sp', files, lang=use_lang)
+    ):
+        mid_x = 0.5 * (left + right)
+        s_x0, s_x1, px0 = min(
+            slots,
+            key=lambda s: 0.0 if s[0] <= mid_x <= s[1] else min(abs(mid_x - s[0]), abs(mid_x - s[1])),
+        )
+        cl_l = max(float(s_x0), float(left))
+        cl_r = min(float(s_x1), max(cl_l + 1.0, float(right)))
+        out.append((text, first + px0 + (cl_l - s_x0) / scale, first + px0 + (cl_r - s_x0) / scale, sure))
+    out.sort(key=lambda item: (item[1], item[2]))
+    res = _dashed(out, dash_xs) if dash_xs else out
+    return _clean_non_eng_words(res, use_lang)
 
 
 def _no_digits(text: str, first: bool = False) -> str:
@@ -668,8 +894,8 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
             elif hand and core[-1:] and core[-1] in hand and not any(sign.isdigit() for sign in core[:-1]) \
                     and core[:-1].isalpha() and core[:-1].lower() + 's' in known:
                 text = core[:-1] + 's' + text[len(core):]
-        if all(sign in JOINS + LINES + '.,' for sign in text):
-            if found and any(sign in JOINS for sign in text) and found[-1]['text'][-1] not in STOPS:
+        if all(sign in JOINS + LINES + '.,\u0640' for sign in text):
+            if found and any(sign in JOINS + '\u0640' for sign in text) and found[-1]['text'][-1] not in STOPS:
                 found[-1]['join'] = True
             continue
         # Strip Unicode symbol artifacts that Tesseract occasionally hallucinates on slurs/ties/hyphens
@@ -680,10 +906,10 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
         if '\\' in text:
             text = re.sub(r"\\['’`]?[A-Za-z]$", '', text)
             text = re.sub(r'^[\[\]\\]+', '', text)
-        letters = sum(sign.isalpha() for sign in text)
+        letters = sum(scripts.is_lyric_letter(sign) for sign in text)
         # Drop impossibly narrow 1-2 letter non-i/l specks (e.g. a 4-5 px punctuation dot misread as 'A,' or 'Ao,').
         if high and 1 <= letters <= 2 and (right - left) < 0.22 * high:
-            a1_n = ''.join(c.lower() for c in text if c.isalpha())
+            a1_n = ''.join(c.lower() for c in text if scripts.is_lyric_letter(c))
             if a1_n and not all(c in ('i', 'l') for c in a1_n):
                 continue
         if letters == 0:
@@ -698,7 +924,8 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
             continue
         trailing_junk = False
         spared = False
-        if sure < SURE[0] and letters < 3 and not (
+        is_abjad_short = (not known) and scripts.is_abjad_text(text) and (not high or (right - left) >= 0.22 * high)
+        if not is_abjad_short and sure < SURE[0] and letters < 3 and not (
                 SURE[1] and known and ''.join(sign for sign in text.lower() if sign.isalpha()) in known) \
                 and not (SURE_JOIN and known and _in_word(found, words, number, text, known)):
             # Keep a single-letter consonant between an open hyphen and an OOV next syllable (e.g. 'glo- R(8) fy' -> 'glo-ri-fy').
@@ -730,7 +957,7 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
             if piece and piece[0] in JOINS:
                 if found and found[-1]['text'][-1] not in STOPS:
                     found[-1]['join'] = True
-            elif piece and piece[0] not in LINES and any(sign.isalpha() for sign in piece):
+            elif piece and piece[0] not in LINES and any(scripts.is_lyric_letter(sign) for sign in piece):
                 start = at
                 for part in _at_stops(piece) if STOP_INSIDE else [piece]:
                     # Strip stray dust-speck interior apostrophes in non-contraction tokens (e.g. "t'o" -> "to",
@@ -752,8 +979,10 @@ def _syllables(words: list[tuple[str, float, float, float]], known: dict[str, in
                                 prev_a = ''.join(ch for ch in found[-1]['text'].lower() if ch.isalpha()) if prev_joined else ''
                                 if known.get(alpha_p, 0) >= 2 or (prev_joined and prev_a and known.get(prev_a + alpha_p, 0) >= 1):
                                     part = norm_p.replace("'", '')
+                    if part.startswith('\u0640') and found and found[-1]['text'][-1] not in STOPS:
+                        found[-1]['join'] = True
                     found.append({'text': part, 'x0': left + wide * start, 'x1': left + wide * (start + len(part)),
-                                  'join': False, 'sure': sure})
+                                  'join': bool(part.endswith('\u0640') and scripts.is_abjad_text(part)), 'sure': sure})
                     if spared:
                         found[-1]['spared'] = True
                     start += len(part)
@@ -2160,7 +2389,7 @@ def _lyric_sane(words: list[tuple[str, float, float, float]], row: list[dict],
     """Rejects musical expression/tempo/dynamic markings and consonant/punctuation garbage."""
     if not row or _is_dynamic_only(row):
         return False
-    toks = [''.join(c for c in s['text'].lower() if c.isalpha()) for s in row]
+    toks = [''.join(c for c in s['text'].lower() if scripts.is_lyric_letter(c)) for s in row]
     toks = [t for t in toks if t]
     if not toks:
         return False
@@ -2168,14 +2397,17 @@ def _lyric_sane(words: list[tuple[str, float, float, float]], row: list[dict],
     if total_alpha < min_chars:
         return False
     word_toks = [
-        ''.join(c for p in w for c in p['text'].lower() if c.isalpha())
+        ''.join(c for p in w for c in p['text'].lower() if scripts.is_lyric_letter(c))
         for w in _read_words(row)
     ]
     syl_vowel_toks = [t for t in toks if len(t) >= 2 and scripts.has_vowel_or_abjad(t)]
     word_vowel_toks = [t for t in word_toks if len(t) >= 2 and scripts.has_vowel_or_abjad(t)]
     if max(len(word_vowel_toks), len(syl_vowel_toks)) < min_vowel_words:
         return False
-    raw_non_bar = sum(len(w[0].strip('|')) for w in words if w[0].strip('|'))
+    raw_non_bar = sum(
+        sum(1 for c in w[0].strip('|') if not unicodedata.category(c).startswith('M') and c != '\u0640')
+        for w in words if w[0].strip('|')
+    )
     if raw_non_bar > 0 and total_alpha < 0.45 * raw_non_bar:
         return False
     return True
@@ -2236,15 +2468,21 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
     if SOLID and not is_lyricnet:
         words = _no_solid(words, grey, band)
     unsure = alone or not _words_row(words)       # alone: no reading of the picture as it is gave a row of words
-    letters = [(sum(sign.isalpha() for sign in text), sure) for text, _, _, sure in words]
+    letters = [(sum(scripts.is_lyric_letter(sign) for sign in text), sure) for text, _, _, sure in words]
     count = sum(number for number, _ in letters)
     sure = sum(number * sure for number, sure in letters) / count if count else 0.0
+    abjad_words = (
+        sum(1 for t, _, _, _ in words if scripts.is_abjad_text(t) and sum(scripts.is_lyric_letter(c) for c in t) >= 2)
+        if (not known or not mend) else 0
+    )
     if unsure or band.get('few'):
         if known and mend:
             if not ROW_HELD:
                 return [], -1.0, False
         else:
-            if sure < 30.0 or (band.get('few') and sure < 35.0):
+            min_s = 12.0 if abjad_words >= 2 else 30.0
+            min_few_s = 16.0 if abjad_words >= 2 else 35.0
+            if sure < min_s or (band.get('few') and sure < min_few_s):
                 return [], -1.0, False
     stray = False
     if CLEF and band.get('clef') is not None:
@@ -2313,15 +2551,32 @@ def _text_row(words: list[tuple[str, float, float, float]], grey: np.ndarray, ba
                         return [], -1.0, False, spared
                     if not _lyric_sane(words, row, min_chars=3, min_vowel_words=1):
                         return [], -1.0, False, spared
-                elif ROW is None or sure >= ROW:
+                elif ROW is None or sure >= ROW or abjad_words >= 2:
                     need_v = 2 if (alone and len(words) > 2) else 1
                     if not _lyric_sane(words, row, min_chars=4, min_vowel_words=need_v):
                         return [], -1.0, False, spared
                 else:
-                    toks3 = [''.join(c for c in s['text'].lower() if c.isalpha()) for s in row]
+                    toks3 = [''.join(c for c in s['text'].lower() if scripts.is_lyric_letter(c)) for s in row]
                     if not _lyric_sane(words, row, min_chars=6, min_vowel_words=2) \
                             or sum(len(t) >= 3 and scripts.has_vowel_or_abjad(t) for t in toks3) < 2:
                         return [], -1.0, False, spared
+            if band.get('non_eng'):
+                b_lg = str(band.get('band_lang') or '')
+                clean_nat = 0
+                junk_t = 0
+                for s_it in row:
+                    stx = s_it.get('text', '')
+                    nat_c, for_c = scripts.count_lang_script_letters(b_lg, stx) if b_lg else (
+                        sum(scripts.is_lyric_letter(c) for c in stx), 0
+                    )
+                    has_bad_sym = any(c in '@#$%^&*=+<>~\\{}/[]' for c in stx)
+                    has_mix_dig = any(c.isdigit() for c in stx) and (nat_c + for_c) > 0
+                    if has_bad_sym or has_mix_dig or for_c > nat_c:
+                        junk_t += 1
+                    else:
+                        clean_nat += nat_c
+                join_cnt = sum(1 for s_it in row if s_it.get('join'))
+                return row, sure + 1.8 * clean_nat + 1.2 * join_cnt - 6.0 * junk_t, False, spared
             return row, sure, False, spared
         if _is_dynamic_only(row):
             return [], -1.0, False, spared
@@ -2557,6 +2812,10 @@ def _stray_first(rows: list[tuple[list[dict], float]], known: dict[str, int] | N
     if not letters(first):
         return True
     if clean_one_letter_lyric(first, sure):
+        return False
+    # Never drop a genuine multi-word non-Latin Verse 1 lyric line (e.g. vowelized Arabic or degraded
+    # Slavonic/Greek Verse 1 sitting directly above a higher-confidence English Verse 2).
+    if not scripts.is_latin_only(' '.join(s.get('text', '') for s in first)) and _vowel_words(first) >= 3:
         return False
     # Never drop a genuine multi-word Verse 1 lyric line just because Tesseract gave lower confidence on
     # handwritten ink than LyricNet gave on Verse 2 (e.g. lamentations-stasis-1 Sys 2 & Sys 4).
@@ -3587,8 +3846,81 @@ def _fold_alpha(text: str) -> str:
     return ''.join(ch.lower() for ch in decomposed if not unicodedata.combining(ch) and ch.isalpha())
 
 
+def _mend_page_repeat_unicode(found: list[list[dict]]) -> None:
+    """Unicode-preserving self-consistency repair on non-Latin pages (preserving Cyrillic `й`/`ё`,
+    Church Slavonic titlos, Greek polytonic breathings/accents, and Arabic harakat)."""
+    counts: dict[str, int] = {}
+    best_form: dict[str, tuple[str, float]] = {}
+    all_voweled: dict[str, tuple[str, float]] = {}
+    for row in found:
+        for syl in row:
+            raw_t = syl.get('text', '')
+            if scripts.is_latin_only(raw_t):
+                continue
+            core = raw_t.strip(STOPS + '\'"‘’“”()')
+            key = unicodedata.normalize('NFC', core).lower()
+            n_lets = sum(scripts.is_lyric_letter(c) for c in key)
+            su = float(syl.get('sure', 0.0))
+            if n_lets >= 4 and su >= 62.0:
+                counts[key] = counts.get(key, 0) + 1
+                if su > best_form.get(key, ('', -1.0))[1]:
+                    best_form[key] = (core, su)
+            if n_lets >= 3 and su >= 65.0 and scripts.has_vowel_or_abjad(key):
+                if su > all_voweled.get(key, ('', -1.0))[1]:
+                    all_voweled[key] = (core, su)
+    repeated = {k for k, c in counts.items() if c >= 2}
+    if not repeated and not all_voweled:
+        return
+    for row in found:
+        for syl in row:
+            raw_t = syl.get('text', '')
+            if scripts.is_latin_only(raw_t):
+                continue
+            su = float(syl.get('sure', 0.0))
+            if su >= 84.0:
+                continue
+            lead = ''
+            i0 = 0
+            while i0 < len(raw_t) and raw_t[i0] in (STOPS + '\'"‘’“”()'):
+                lead += raw_t[i0]
+                i0 += 1
+            trail = ''
+            i1 = len(raw_t)
+            while i1 > i0 and raw_t[i1 - 1] in (STOPS + '\'"‘’“”()'):
+                trail = raw_t[i1 - 1] + trail
+                i1 -= 1
+            core = raw_t[i0:i1]
+            key = unicodedata.normalize('NFC', core).lower()
+            n_lets = sum(scripts.is_lyric_letter(c) for c in key)
+            if n_lets >= 4 and key not in repeated and repeated:
+                hits = [r for r in repeated if len(r) == len(key) and sum(x != y for x, y in zip(key, r)) == 1]
+                if len(hits) == 1:
+                    rep_core = best_form[hits[0]][0]
+                    if core[:1].isupper() and rep_core[:1].islower():
+                        rep_core = rep_core[:1].upper() + rep_core[1:]
+                    elif core[:1].islower() and rep_core[:1].isupper() and not rep_core[1:].isupper():
+                        rep_core = rep_core[:1].lower() + rep_core[1:]
+                    syl['text'] = lead + rep_core + trail
+                    continue
+            if n_lets >= 4 and not scripts.has_vowel_or_abjad(key) and all_voweled:
+                vhits = [
+                    orig for k, (orig, _) in all_voweled.items()
+                    if len(k) == len(key) and sum(x != y for x, y in zip(key, k)) == 1
+                ]
+                if len(vhits) == 1:
+                    syl['text'] = lead + vhits[0] + trail
+
+
 def _mend_page_repeat(found: list[list[dict]]) -> None:
     """Self-consistency repair on non-English pages using high-confidence syllables/words/labels repeated on the page."""
+    if any(not scripts.is_latin_only(s.get('text', '')) for r in found for s in r):
+        latin_rows = [r for r in found if all(scripts.is_latin_only(s.get('text', '')) for s in r)]
+        non_latin_rows = [r for r in found if any(not scripts.is_latin_only(s.get('text', '')) for s in r)]
+        if non_latin_rows:
+            _mend_page_repeat_unicode(non_latin_rows)
+        if not latin_rows:
+            return
+        found = latin_rows
     counts: dict[str, int] = {}
     short_counts: dict[str, int] = {}
     short_max_sure: dict[str, float] = {}
@@ -4014,7 +4346,7 @@ def _chunk_band(src: np.ndarray, top_in_src: float, bot_in_src: float, first: in
         sub = clean_img[:, px0:px1]
         if sub.size == 0:
             continue
-        sc_sub = _resize_scaled(sub, scale)
+        sc_sub = sub if scale == 1.0 else _resize_scaled(sub, scale)
         if sc_sub.size == 0:
             continue
         strip_h = max(strip_h, sc_sub.shape[0])
@@ -4091,6 +4423,11 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
             raw_passed = (best is not None and best[1] >= ROW) if ROW is not None else (best is not None and best[1] >= 0)
         if not known and raw_passed and -FEW_SIZE < size <= -ENH_CLAHE:
             continue
+        if not known and -ENH_LYRICNET < size <= -ENH_NOMUSIC:
+            continue
+        if not known and -ENH_CLAHE < size < 0 and best is not None and best[1] >= 0:
+            if _row_sure(best[0]) >= 82.0 and not any('|' in s.get('text', '') for s in best[0]):
+                continue
         if -ENH_CHUNK < size <= -ENH_SPLIT:
             # Lazy upper-baseline split for vertically stacked polyphonic lyric bands (only when failed or >=4 OOV chars).
             if best is not None and best[1] >= 0:
@@ -4260,9 +4597,10 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                     h_old, t_old = _held(best[0], known)
                     if not band.get('few') and (t_old - h_old) < 5:
                         continue
-                elif raw_passed:
+                elif raw_passed and not band.get('non_eng'):
                     continue
-            elif not rows and not band.get('few') and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
+            elif not band.get('non_eng') and not rows and not band.get('few') \
+                    and sum(sum(c.isalpha() for c in t) for t, _, _, _ in read(HIGH)) == 0:
                 continue
         again = size < 0 or bool(SECOND and size >= SECOND)      # a second look: another picture or another file
         second = again and size > 0
@@ -4555,8 +4893,20 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         if (again and CROSS_LIST and not mend and best is not None and best[1] >= 0
                 and not (known and _held(row, known)[0] > _held(best[0], known)[0])):
             is_nocross = -ENH_CLAHE < size < 0
-            allow_no_lex = (not known and ROW is not None and _alpha_len(row) >= 0.80 * _alpha_len(best[0])
-                            and (best[1] < ROW <= fit or (is_nocross and fit >= best[1] + 4.0)))
+            is_non_eng_chunk = bool(band.get('non_eng')) and (-ENH_NOMUSIC < size <= -ENH_CHUNK)
+            more_joins = sum(1 for s in row if s.get('join')) > sum(1 for s in best[0] if s.get('join'))
+            allow_no_lex = (
+                not known and ROW is not None and (
+                    (_alpha_len(row) >= 0.80 * _alpha_len(best[0])
+                     and (best[1] < ROW <= fit or (is_nocross and fit >= best[1] + 4.0)))
+                    or (is_non_eng_chunk and fit >= best[1] + 4.0
+                        and _alpha_len(row) >= _alpha_len(best[0]) + 2
+                        and _row_sure(row) >= max(18.0, _row_sure(best[0]) - 14.0))
+                    or (is_non_eng_chunk and more_joins and fit > best[1]
+                        and _alpha_len(row) >= _alpha_len(best[0])
+                        and _row_sure(row) >= max(18.0, _row_sure(best[0]) - 6.0))
+                )
+            )
             best_sure = _row_sure(best[0])
             best_noisy = best_sure < 65.0 or any('|' in s.get('text', '') for s in best[0])
             allow_non_eng = (bool(known) and is_nocross and best_noisy
@@ -4704,7 +5054,100 @@ def _deskew_crop(part: np.ndarray, shear: float = -0.20) -> np.ndarray:
                           borderMode=cv2.BORDER_CONSTANT, borderValue=255)
 
 
-def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None) -> list[dict]:
+def _score_lang_probe(
+    words_raw: list[tuple[str, float, float, float]],
+    lg: str,
+    eng_known: dict[str, int] | None = None,
+) -> float:
+    """Scores a monolingual Tesseract reading of one lyric band for per-band script routing."""
+    if not words_raw:
+        return 0.0
+    nat_total = 0
+    score = 0.0
+    vow_words = 0
+    for tok, _, _, su in words_raw:
+        core = tok.replace('|', '').strip(LINES)
+        if not core or all(c in JOINS + LINES + '.,\u0640' for c in core):
+            continue
+        nat, foreign = scripts.count_lang_script_letters(lg, core)
+        if nat + foreign == 0:
+            if any(c.isdigit() for c in core):
+                score -= 15.0
+            continue
+        has_bad_sym = any(c in '@#$%^&*=+<>~\\{}/[]' for c in core)
+        has_mix_dig = any(c.isdigit() for c in core)
+        lets_only = [c for c in core if scripts.is_lyric_letter(c)]
+        n_up = sum(c.isupper() for c in lets_only)
+        weird_case = (
+            any(a.islower() and b.isupper() for a, b in zip(lets_only, lets_only[1:]))
+            or (len(lets_only) >= 4 and 2 <= n_up < len(lets_only))
+        )
+        eff_su = max(48.0, float(su)) if (lg == 'ara' and nat >= 2 and not has_bad_sym and not has_mix_dig) else float(su)
+        if foreign > 0 or has_bad_sym or has_mix_dig or weird_case:
+            score += 0.25 * nat * eff_su - 22.0 - 15.0 * foreign
+        else:
+            score += nat * eff_su
+            nat_total += nat
+            alpha_tok = ''.join(c.lower() for c in lets_only)
+            if len(alpha_tok) >= 2 and scripts.has_vowel_or_abjad(alpha_tok):
+                vow_words += 1
+    if vow_words == 0 and nat_total < 3:
+        score *= 0.35
+    if lg == 'eng' and eng_known:
+        syls_e = _syllables(words_raw, eng_known)
+        held_e, tot_e = _held(syls_e, eng_known)
+        has_k3 = any(
+            len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 3
+            and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in eng_known
+            for w in _read_words(syls_e)
+        )
+        if tot_e >= 4 and held_e >= 0.42 * tot_e and has_k3:
+            score += 18.0 * held_e
+    return score
+
+
+def _non_eng_band_vertical_bounds(
+    band: dict,
+    band_idx: int,
+    all_bands: list[dict],
+    staves: list[dict],
+    space: float,
+    height: int,
+) -> tuple[int, int]:
+    """Computes diacritic-safe `(top, bottom)` crop bounds for non-English bands (preserving Slavonic
+    titlos/superscripts, Polytonic Greek breathings/accents, Cyrillic `Й`/`Ё`, and Arabic harakat/dots)
+    clamped safely away from adjacent staves and vertically neighboring lyric bands."""
+    base_top = float(band['top']) - ROOM[0] * space
+    base_bot = float(band['bottom']) + ROOM[0] * space
+    want_top = float(band['top']) - 1.05 * space
+    want_bot = float(band['bottom']) + 0.95 * space
+    bx0, bx1 = float(band['x0']), float(band['x1'])
+    for st in staves:
+        if float(st['x1']) < bx0 - space or float(st['x0']) > bx1 + space:
+            continue
+        if st['rows'][4] < band['top']:
+            want_top = max(want_top, float(st['rows'][4]) + 0.30 * space)
+        elif st['rows'][0] > band['bottom']:
+            want_bot = min(want_bot, float(st['rows'][0]) - 0.30 * space)
+    for j, ob in enumerate(all_bands):
+        if j == band_idx:
+            continue
+        ov_x = min(bx1, float(ob['x1'])) - max(bx0, float(ob['x0']))
+        if ov_x <= 0.5 * space:
+            continue
+        if ob['bottom'] <= band['top'] + 0.10 * space:
+            mid_up = 0.5 * (float(ob['bottom']) + float(band['top'])) - 0.10 * space
+            want_top = max(want_top, mid_up)
+        elif ob['top'] >= band['bottom'] - 0.10 * space:
+            mid_dn = 0.5 * (float(band['bottom']) + float(ob['top'])) + 0.10 * space
+            want_bot = min(want_bot, mid_dn)
+    eff_top = min(base_top, want_top)
+    eff_bot = max(base_bot, want_bot)
+    return max(0, int(eff_top)), min(height, int(eff_bot) + 1)
+
+
+def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
+              language_spec: str | None = None) -> list[dict]:
     """The syllables of the rows of words of a page, read with Tesseract: {'band': (page, the number of the row),
     'text', 'x0', 'x1', 'join'} each, as scorereader.lyrics.read_words() gives them. With a list of words (`lex`:
     {word: how often}) the words that the list does not hold are mended with it, the list sets where a word ends,
@@ -4720,21 +5163,34 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
     height, width = grey.shape
     known = _known(lex)
     ways = _ways(lex, known)
-    others = second_files()
+    eff_lang, _, _, primary_by_code, extra_by_code = resolve_ocr_languages(language_spec)
+    eff_langs = [c for c in eff_lang.split('+') if c]
+    eng_only = scripts.is_english_only(eff_lang)
     from . import lyricnet as _lyricnet
-    # LyricNet is English/Latin-only; automatically disable it when reading Russian, Slavonic, Greek, or Arabic!
-    ln_w = _lyricnet.load_weights() if scripts.is_english_only(language()) else None
+    # LyricNet is English/Latin-only; load it whenever English is among active languages (for English bands only).
+    eng_ln_w = _lyricnet.load_weights() if scripts.has_english(eff_lang) else None
+    ln_w = eng_ln_w if eng_only else None
+    others = second_files(language_spec) if eng_only else []
     ln_use_lex = [bool(known)]
+    staves_init = layers.get('staves') or []
     found = []
     with tempfile.TemporaryDirectory() as folder:
         readers = []
         seen_dicts: list[dict] = []
+        band_lang_boxes: list[str] = [eff_langs[0] if eff_langs else LANGUAGE for _ in bands]
+        band_ln_boxes: list[object] = [ln_w for _ in bands]
+        lang_readers_per_band: list[dict[str, object]] = []
         for number, band in enumerate(bands):
-            top, bottom = max(0, int(band['top'] - ROOM[0] * space)), min(height, int(band['bottom'] + ROOM[0] * space) + 1)
+            if eng_only:
+                top, bottom = max(0, int(band['top'] - ROOM[0] * space)), min(height, int(band['bottom'] + ROOM[0] * space) + 1)
+            else:
+                top, bottom = _non_eng_band_vertical_bounds(band, number, bands, staves_init, space, height)
             first, last = max(0, int(band['x0'] - ROOM[1] * space)), min(width, int(band['x1'] + ROOM[1] * space) + 1)
             part = grey[top:bottom, first:last]
             if band['bottom'] <= band['top'] or band['x1'] <= band['x0'] or part.size == 0:
                 readers.append((lambda size: [], ()))
+                seen_dicts.append({})
+                lang_readers_per_band.append({})
                 continue
             if HELD:
                 part = _no_held(part, band['top'] - top, band['bottom'] - top)
@@ -4753,22 +5209,37 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             _ocr_mask_heads = list(layers.get('ocr_heads') or ()) + list(layers.get('ocr_breves') or ())
             nomusic = _mask_music(part if bare is None else bare, band, top, first,
                                   _ocr_mask_heads, layers.get('ocr_bars') or {}, space)
-            seen: dict[int, list] = {}
-            seen_dicts.append(seen)
+            seen_by_lang: dict[str, dict[int, list]] = {lg: {} for lg in eff_langs}
+            seen_dicts.append(seen_by_lang[band_lang_boxes[number]])
 
-            def read(size: int, part=part, bare=bare, first=first, top=top, band=band, number=number, seen=seen,
-                     clear=clear, dashes=dashes, nomusic=nomusic, ln_w=ln_w) -> list[tuple[str, float, float, float]]:
-                if size not in seen:                   # a size under 0: the picture without the ink that crosses the row
-                    files = None
+            def _read_for_lang(
+                lg: str,
+                size: int,
+                part=part,
+                bare=bare,
+                first=first,
+                top=top,
+                band=band,
+                number=number,
+                seen_by_lang=seen_by_lang,
+                clear=clear,
+                dashes=dashes,
+                nomusic=nomusic,
+            ) -> list[tuple[str, float, float, float]]:
+                seen_l = seen_by_lang.setdefault(lg, {})
+                if size not in seen_l:                 # a size under 0: the picture without the ink that crosses the row
+                    files = primary_by_code.get(lg)
+                    extra_l = others if eng_only else extra_by_code.get(lg, [])
                     scale_x = 1.0
                     if size <= -ENH_LYRICNET:
-                        if ln_w is None:
-                            seen[size] = []
-                            return seen[size]
+                        cur_ln_w = band_ln_boxes[number] if lg == 'eng' else None
+                        if cur_ln_w is None:
+                            seen_l[size] = []
+                            return seen_l[size]
                         src_ln = nomusic if nomusic is not None else (bare if bare is not None else part)
                         ln_known = known if ln_use_lex[0] else None
-                        seen[size] = _lyricnet.read_line(src_ln, float(first), known=ln_known, weights=ln_w)
-                        return seen[size]
+                        seen_l[size] = _lyricnet.read_line(src_ln, float(first), known=ln_known, weights=cur_ln_w)
+                        return seen_l[size]
                     if -ENH_LYRICNET < size <= -ENH_DESKEW:
                         tall = -size - ENH_DESKEW
                         src_d = _deskew_crop(nomusic if nomusic is not None else (bare if bare is not None else part))
@@ -4778,30 +5249,39 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
                         tall = -size - ENH_NOMUSIC
                         if nomusic is None:
-                            seen[size] = []
-                            return seen[size]
+                            seen_l[size] = []
+                            return seen_l[size]
                         scale = tall / max(1.0, band['bottom'] - band['top'])
                         scale_x = scale
                         crop = _resize_scaled(nomusic, scale)
                     elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
                         tall = -size - ENH_CHUNK
-                        seen[size] = _chunk_band(nomusic if nomusic is not None else (part if bare is None else bare),
-                                                 band['top'] - top, band['bottom'] - top, first, tall, folder,
-                                                 f'{page}_{number}_{size}', files)
-                        return seen[size]
+                        src_ch = nomusic if nomusic is not None else (part if bare is None else bare)
+                        if eng_only or lg == 'eng':
+                            seen_l[size] = _chunk_band(src_ch, band['top'] - top, band['bottom'] - top,
+                                                       first, tall, folder, f'{page}_{number}_{lg}_{size}', files)
+                        else:
+                            seen_l[size] = read_spaced_strip(src_ch, band['top'] - top, band['bottom'] - top,
+                                                             first, tall, folder, f'{page}_{number}_{lg}_{size}',
+                                                             files, lang=lg)
+                        return seen_l[size]
                     elif -ENH_CHUNK < size <= -ENH_SPLIT:
                         tall = -size - ENH_SPLIT
                         split = _split_upper_crop(part if bare is None else bare, band['top'] - top,
                                                   band['bottom'] - top, space)
                         if split is None:
-                            seen[size] = []
-                            return seen[size]
+                            seen_l[size] = []
+                            return seen_l[size]
                         upper_img, upper_h = split
                         scale = tall / upper_h
                         scale_x = scale
                         crop = _resize_scaled(upper_img, scale)
                     elif SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
-                        picture, tall, files = part, size % SECOND, others[size // SECOND - 1]
+                        idx_f = size // SECOND - 1
+                        if idx_f >= len(extra_l):
+                            seen_l[size] = []
+                            return seen_l[size]
+                        picture, tall, files = part, size % SECOND, extra_l[idx_f]
                         scale = tall / max(1.0, band['bottom'] - band['top'])
                         scale_x = scale
                         crop = _resize_scaled(picture, scale)
@@ -4838,28 +5318,45 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                         scale_x = scale
                         crop = _resize_scaled(picture, scale)
                     if crop.size == 0:
-                        seen[size] = []
-                        return seen[size]
+                        seen_l[size] = []
+                        return seen_l[size]
                     edge = tall // 2
                     crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-                    seen[size] = [(text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
-                                  for text, left, right, sure in _line(crop, folder, f'{page}_{number}_{size}', files)]
+                    tag = f'{page}_{number}_{size}' if eng_only else f'{page}_{number}_{lg}_{size}'
+                    raw_line = [
+                        (text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
+                        for text, left, right, sure in (
+                            _line(crop, folder, tag, files)
+                            if (eng_only or lg == language())
+                            else _line(crop, folder, tag, files, lang=lg)
+                        )
+                    ]
+                    if not eng_only and lg != 'eng':
+                        raw_line = _clean_non_eng_words(raw_line, lg)
+                    seen_l[size] = raw_line
                     if -ENH_SPLIT < size < -FEW_SIZE:
-                        seen[size] = _dashed(seen[size], dashes)
-                return seen[size]
+                        seen_l[size] = _dashed(seen_l[size], dashes)
+                return seen_l[size]
 
+            def read(size: int, number=number, _read_for_lang=_read_for_lang) -> list[tuple[str, float, float, float]]:
+                return _read_for_lang(band_lang_boxes[number], size)
+
+            lang_readers_per_band.append({lg: (lambda s, lg=lg, fn=_read_for_lang: fn(lg, s)) for lg in eff_langs})
             split_more = (-(ENH_SPLIT + HIGH),) if (band['bottom'] - band['top'] >= 1.80 * space and not band.get('few')) else ()
             nomusic_more = (-(ENH_NOMUSIC + HIGH),) if nomusic is not None else ()
             ln_more = (-(ENH_LYRICNET + HIGH),) if ln_w is not None else ()
-            readers.append((read, (() if bare is None else tuple(-size for size in (HIGH,) + tuple(AGAIN or ())))
-                            + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH), -(ENH_STRETCH + 56))
-                            + (tuple(SECOND * (file + 1) + size for file in range(len(others))
-                                     for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
-                            + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))
-                            + split_more
-                            + nomusic_more
-                            + (-(ENH_CHUNK + HIGH), -(ENH_DESKEW + HIGH))
-                            + ln_more))
+            base_more = (
+                (() if bare is None else tuple(-size for size in (HIGH,) + tuple(AGAIN or ())))
+                + (-(ENH_CLAHE + HIGH), -(ENH_OTSU + HIGH), -(ENH_STRETCH + 56))
+                + (tuple(SECOND * (file + 1) + size for file in range(len(others))
+                         for size in (HIGH,) + tuple(AGAIN or ())) if known else ())
+                + (() if clear is None else tuple(-FEW_SIZE - size for size in (HIGH,) + tuple(AGAIN or ())))
+                + split_more
+                + nomusic_more
+                + (-(ENH_CHUNK + HIGH), -(ENH_DESKEW + HIGH))
+                + ln_more
+            )
+            readers.append((read, base_more))
         staves = layers.get('staves') or []
         if staves:
             bar_cache: dict[tuple[int, int], list[float]] = {}
@@ -4888,21 +5385,124 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     extra['bar_xs'] = bxs
                 marked.append(dict(band, **extra))
             bands = marked
-        tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
-        mend = bool(known) and _fits(tess_first, grey, known)
-        if not mend and known and ln_w is not None:
-            # Probe language with unconstrained CTC (known=None) so non-English Greek/Spanish/Arabic pages
-            # never hallucinate English lexicon words (e.g. 'ganesh', 'belay') or falsely trigger English mending.
-            tess_sures = [s for words, _ in tess_first for _, _, _, s in words]
-            tess_mean = (sum(tess_sures) / len(tess_sures)) if tess_sures else 0.0
-            if tess_mean < 68.0 or len(tess_sures) < max(3, len(bands) * 2):
-                ln_use_lex[0] = False
-                mend = _fits([(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)], grey, known)
-                if mend:
-                    ln_use_lex[0] = True
-                    for seen_d in seen_dicts:
-                        seen_d.pop(-(ENH_LYRICNET + HIGH), None)
-        ln_use_lex[0] = bool(mend)
+
+        band_knowns: list[dict[str, int] | None] = [known for _ in bands]
+        band_mends: list[bool] = [False for _ in bands]
+        band_ways_list: list[dict[str, tuple[str, ...]] | None] = [ways for _ in bands]
+        if eng_only:
+            tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
+            mend = bool(known) and _fits(tess_first, grey, known)
+            if not mend and known and ln_w is not None:
+                # Probe language with unconstrained CTC (known=None) so non-English Greek/Spanish/Arabic pages
+                # never hallucinate English lexicon words (e.g. 'ganesh', 'belay') or falsely trigger English mending.
+                tess_sures = [s for words, _ in tess_first for _, _, _, s in words]
+                tess_mean = (sum(tess_sures) / len(tess_sures)) if tess_sures else 0.0
+                if tess_mean < 68.0 or len(tess_sures) < max(3, len(bands) * 2):
+                    ln_use_lex[0] = False
+                    mend = _fits([(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)], grey, known)
+                    if mend:
+                        ln_use_lex[0] = True
+                        for seen_d in seen_dicts:
+                            seen_d.pop(-(ENH_LYRICNET + HIGH), None)
+            ln_use_lex[0] = bool(mend)
+            for idx_b in range(len(bands)):
+                band_mends[idx_b] = bool(mend)
+        else:
+            # Multilingual / non-English mode: route each band to its best monolingual script (preventing
+            # cross-script lookalike hallucinations on bilingual `eng+...` stacked verses) and isolate English
+            # lexicon mending + LyricNet strictly to genuine English bands (never non-Latin or transliteration!).
+            ln_use_lex[0] = True
+            updated_bands = []
+            updated_readers = []
+            for idx_b, ((read_fn, more_t), b_cur) in enumerate(zip(readers, bands)):
+                lmap = lang_readers_per_band[idx_b]
+                if not lmap:
+                    band_knowns[idx_b] = None
+                    band_mends[idx_b] = False
+                    band_ways_list[idx_b] = None
+                    updated_bands.append(b_cur)
+                    updated_readers.append((read_fn, more_t))
+                    continue
+                if len(eff_langs) == 1:
+                    win_lg = eff_langs[0]
+                    best_probe = lmap[win_lg](HIGH)
+                else:
+                    best_sc = -1e9
+                    win_lg = eff_langs[0]
+                    best_probe = []
+                    for lg in eff_langs:
+                        p_hi = lmap[lg](HIGH)
+                        sc_hi = _score_lang_probe(p_hi, lg, known if lg == 'eng' else None)
+                        p_best, sc_best = p_hi, sc_hi
+                        nat_hi = sum(scripts.count_lang_script_letters(lg, t)[0] for t, _, _, _ in p_hi)
+                        if lg == 'ara' or nat_hi < 3:
+                            p_ch = lmap[lg](-(ENH_CHUNK + HIGH))
+                            sc_ch = _score_lang_probe(p_ch, lg, known if lg == 'eng' else None)
+                            if sc_ch > sc_best:
+                                p_best, sc_best = p_ch, sc_ch
+                        if sc_best > best_sc:
+                            best_sc = sc_best
+                            win_lg = lg
+                            best_probe = p_best
+                band_lang_boxes[idx_b] = win_lg
+                b_new = dict(b_cur, band_lang=win_lg)
+                extra_l = extra_by_code.get(win_lg, [])
+                sec_more = tuple(
+                    SECOND * (file_i + 1) + size
+                    for file_i in range(len(extra_l))
+                    for size in (HIGH,) + tuple(AGAIN or ())
+                )
+                if win_lg == 'eng':
+                    use_eng_lex = False
+                    if known:
+                        probe_row = _text_row(best_probe, grey, b_new, known, False)[0]
+                        h_p, t_p = _held(probe_row, known)
+                        has_k3 = any(
+                            len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 3
+                            and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in known
+                            for w in _read_words(probe_row)
+                        )
+                        use_eng_lex = bool(MEND) and (
+                            (t_p >= 4 and h_p >= 0.35 * t_p and has_k3)
+                            or (1 <= t_p <= 3 and h_p == t_p)
+                        )
+                        if not use_eng_lex and eng_ln_w is not None:
+                            p_sures = [s for _, _, _, s in best_probe]
+                            p_mean = (sum(p_sures) / len(p_sures)) if p_sures else 0.0
+                            if p_mean < 68.0:
+                                band_ln_boxes[idx_b] = eng_ln_w
+                                ln_use_lex[0] = False
+                                ln_probe = lmap['eng'](-(ENH_LYRICNET + HIGH))
+                                ln_use_lex[0] = True
+                                ln_row = _text_row(ln_probe, grey, b_new, known, False)[0]
+                                hl_p, tl_p = _held(ln_row, known)
+                                if tl_p >= 4 and hl_p >= 0.45 * tl_p:
+                                    use_eng_lex = True
+                    if use_eng_lex:
+                        band_knowns[idx_b] = known
+                        band_mends[idx_b] = True
+                        band_ways_list[idx_b] = ways
+                        band_ln_boxes[idx_b] = eng_ln_w
+                        new_more = more_t + sec_more + ((-(ENH_LYRICNET + HIGH),) if eng_ln_w is not None else ())
+                    else:
+                        band_knowns[idx_b] = None
+                        band_mends[idx_b] = False
+                        band_ways_list[idx_b] = None
+                        band_ln_boxes[idx_b] = None
+                        new_more = more_t + sec_more
+                else:
+                    b_new['non_eng'] = True
+                    band_knowns[idx_b] = None
+                    band_mends[idx_b] = False
+                    band_ways_list[idx_b] = None
+                    band_ln_boxes[idx_b] = None
+                    new_more = more_t + sec_more
+                updated_bands.append(b_new)
+                updated_readers.append((read_fn, new_more))
+            bands = updated_bands
+            readers = updated_readers
+            mend = any(band_mends)
+
         under: dict[int, list[tuple[list[dict], float]]] = {}
         under_meta: dict[int, list[tuple[int, dict, object, tuple, object]]] = {}
         under_bands: dict[int, dict] = {}
@@ -4920,17 +5520,21 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
             rows = under.get(above_idx)
             if not rows:
                 return
-            if _stray_first(rows, known=known if mend else None):
+            meta = under_meta.get(above_idx, [])
+            num0 = meta[0][0] if meta else 0
+            k0 = band_knowns[num0] if (num0 < len(band_knowns) and band_mends[num0]) else None
+            if _stray_first(rows, known=k0):
                 rows[0][0].clear()
                 voice = staves[above_idx].get('number')
-                meta = under_meta.get(above_idx, [])
                 surviving_idx = [i for i, (r, _) in enumerate(rows) if i > 0 and r]
-                if MEND_BEFORE and known and mend and surviving_idx:
+                if MEND_BEFORE and surviving_idx:
                     for v_idx, i in enumerate(surviving_idx, 1):
+                        num_i, band_i, read_i, more_i, twin_i = meta[i]
+                        if not (band_knowns[num_i] and band_mends[num_i]):
+                            continue
                         old_vk = (voice, i + 1)
                         new_vk = voice if v_idx == 1 else (voice, v_idx)
                         if (pre_opened.get(old_vk) or '') != (pre_opened.get(new_vk) or ''):
-                            num_i, band_i, read_i, more_i, twin_i = meta[i]
                             band_re = dict(band_i)
                             if pre_opened.get(new_vk):
                                 band_re['carried'] = pre_opened[new_vk]
@@ -4938,17 +5542,21 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                                 band_re.pop('carried', None)
                             repicked = [
                                 dict(syllable, band=(page, num_i))
-                                for syllable in _pick(read_i, grey, band_re, known, mend, ways, more_i)
+                                for syllable in _pick(
+                                    read_i, grey, band_re,
+                                    band_knowns[num_i], band_mends[num_i], band_ways_list[num_i], more_i,
+                                )
                             ]
                             if twin_i is not None:
                                 twin_row, twin_band = twin_i
                                 repicked = _twin_row(repicked, twin_row, band_re, twin_band, grey, space, (page, num_i))
                             found[num_i][:] = repicked
-                surviving = [r for r, _ in rows[1:] if r]
-                for v_idx, s_row in enumerate(surviving, 1):
+                surviving_pairs = [(i, r) for i, (r, _) in enumerate(rows) if i > 0 and r]
+                for v_idx, (orig_i, s_row) in enumerate(surviving_pairs, 1):
                     vk = voice if v_idx == 1 else (voice, v_idx)
-                    opened[vk] = _open(s_row, known)
-                for k in range(len(surviving) + 1, len(rows) + 1):
+                    num_s = meta[orig_i][0] if orig_i < len(meta) else 0
+                    opened[vk] = _open(s_row, band_knowns[num_s])
+                for k in range(len(surviving_pairs) + 1, len(rows) + 1):
                     opened.pop(voice if k == 1 else (voice, k), None)
 
         # Group bands in top-to-bottom staff order (preserving band index within each staff) so that
@@ -4965,18 +5573,30 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                     flush_staff(prev_above, pre_opened)
                 prev_above = above
                 pre_opened = dict(opened)
+            b_known = band_knowns[number]
+            b_mend = band_mends[number]
+            b_ways = band_ways_list[number]
             twin = band.get('twin') if TWIN else None
             tracks = above is not None and band.get('with') is None and twin is None
             if tracks and above in under_bands:
                 prev_band = under_bands[above]
                 prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
                 gap_prev = float(band['top'] - prev_band['bottom'])
-                if gap_prev < -0.25 * prev_h or gap_prev > 2.6 * prev_h:
-                    tracks = False
-                else:
-                    below = [st for st in staves if st['rows'][0] > band['bottom']]
-                    if below and gap_prev > 1.5 * space and min(st['rows'][0] for st in below) - band['bottom'] < gap_prev:
+                wide_seam_ok = False
+                if not eng_only and 0.0 <= gap_prev <= 6.8 * prev_h and not band.get('few'):
+                    pw_b = float(prev_band['x1'] - prev_band['x0'])
+                    cw_b = float(band['x1'] - band['x0'])
+                    ov_b = min(float(prev_band['x1']), float(band['x1'])) - max(float(prev_band['x0']), float(band['x0']))
+                    st_w = max(1.0, float(staves[above]['x1'] - staves[above]['x0']))
+                    if pw_b >= 0.40 * st_w and cw_b >= 0.40 * st_w and ov_b >= 0.55 * min(pw_b, cw_b):
+                        wide_seam_ok = True
+                if not wide_seam_ok:
+                    if gap_prev < -0.25 * prev_h or gap_prev > 2.6 * prev_h:
                         tracks = False
+                    else:
+                        below = [st for st in staves if st['rows'][0] > band['bottom']]
+                        if below and gap_prev > 1.5 * space and min(st['rows'][0] for st in below) - band['bottom'] < gap_prev:
+                            tracks = False
             verse_num = len(under.get(above, [])) + 1 if tracks else 0
             voice = staves[above].get('number') if tracks else None
             vkey = voice if verse_num == 1 else ((voice, verse_num) if tracks else None)
@@ -4988,24 +5608,24 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                 open_vals = {v for v in opened.values() if v}
                 if len(open_vals) == 1:
                     band = dict(band, carried=next(iter(open_vals)))
-            row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, known, mend, ways, more)]
+            row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, b_known, b_mend, b_ways, more)]
             if tracks and row:
-                opened[vkey] = _open(row, known)
+                opened[vkey] = _open(row, b_known)
                 leaders[number] = vkey
             if twin is not None and twin < len(found):
                 # The other half of the row over it (see TWIN): the two readings are one row.
                 twin_raw = list(row)
                 found[twin][:] = _twin_row(found[twin], row, bands[twin], band, grey, space, (page, twin))
                 if twin in leaders:
-                    opened[leaders[twin]] = _open(found[twin], known)
+                    opened[leaders[twin]] = _open(found[twin], band_knowns[twin])
                     for meta_list in under_meta.values():
                         for idx_m, item_m in enumerate(meta_list):
                             if item_m[0] == twin:
                                 meta_list[idx_m] = (*item_m[:4], (twin_raw, band))
                 row = []
             if row and above is not None and band.get('with') is None and tracks:
-                row_letters = sum(sum(c.isalpha() for c in s['text']) for s in row)
-                win_sure = (sum(sum(c.isalpha() for c in s['text']) * s.get('sure', 0.0) for s in row) / row_letters
+                row_letters = sum(sum(scripts.is_lyric_letter(c) for c in s['text']) for s in row)
+                win_sure = (sum(sum(scripts.is_lyric_letter(c) for c in s['text']) * s.get('sure', 0.0) for s in row) / row_letters
                             if row_letters else _sure(read(HIGH)))
                 under.setdefault(above, []).append((row, win_sure))
                 under_meta.setdefault(above, []).append((number, band, read, more, None))
@@ -5017,11 +5637,12 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
         # homophonic lyric line (e.g. Treble inter-staff lyrics sliced by vertical system barlines while the
         # Bass row below reads cleanly), repair the degraded/truncated row from its clean sibling when
         # spatially-aligned anchor words confirm both staves carry the exact same text.
-        if mend and known and len(staves) >= 2:
+        if any(band_mends) and known and len(staves) >= 2:
             from difflib import SequenceMatcher as _SM
             sys_primary: dict[int, list[tuple[int, int]]] = {}
             for above_g, num_g, _, _, b_g in grouped:
-                if above_g is None or not found[num_g] or b_g.get('with') is not None or b_g.get('twin') is not None:
+                if above_g is None or not found[num_g] or not band_mends[num_g] \
+                        or b_g.get('with') is not None or b_g.get('twin') is not None:
                     continue
                 if num_g not in leaders:
                     continue
@@ -5103,13 +5724,14 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None)
                                 best_rep = (score_rep, r_g)
                     if best_rep is not None:
                         found[num_b][:] = [dict(s, band=(page, num_b)) for s in best_rep[1]]
-        if mend and known:
+        if any(band_mends) and known:
             by_voice: dict[object, list[list[dict]]] = {}
             for _, num_g, _, _, _ in grouped:
-                if num_g in leaders and found[num_g]:
+                if num_g in leaders and found[num_g] and band_mends[num_g]:
                     by_voice.setdefault(leaders[num_g], []).append(found[num_g])
             for v_rows in by_voice.values():
                 _mend_cross_row(v_rows, known, ways)
-        if not mend:
-            _mend_page_repeat(found)
+        unmended_rows = [r for idx_r, r in enumerate(found) if r and not band_mends[idx_r]]
+        if unmended_rows:
+            _mend_page_repeat(unmended_rows)
     return [syllable for row in found for syllable in row]

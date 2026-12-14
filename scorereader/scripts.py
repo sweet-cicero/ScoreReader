@@ -13,7 +13,9 @@ Pure Python standard library only (zero third-party or network dependencies).
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import unicodedata
 
@@ -40,6 +42,16 @@ TESSERACT_HINTS: dict[str, str] = {
     'grc': 'Polytonic / Ancient Greek (e.g. tesseract-data-grc / tesseract-ocr-grc)',
     'ara': 'Arabic (e.g. tesseract-data-ara / tesseract-ocr-ara)',
 }
+
+# Ordered sibling-script traineddata fallbacks when an exact liturgical dialect pack is not installed
+LANGUAGE_FALLBACKS: dict[str, tuple[str, ...]] = {
+    'chu': ('rus', 'ukr', 'bul', 'srp'),
+    'rus': ('ukr', 'bul', 'chu', 'srp'),
+    'grc': ('ell',),
+    'ell': ('grc',),
+}
+
+_DEFAULT_TESS_CACHE: dict[tuple[str, str], tuple[set[str], str | None]] = {}
 
 # Base vowels (after NFD stripping of combining diacritics) across Latin, Cyrillic/Slavonic, and Greek.
 # Arabic is an abjad (short vowels are optional combining marks) and handled via is_abjad_text().
@@ -121,31 +133,109 @@ def has_english(lang_spec: str | None) -> bool:
     return 'eng' in resolve_language(lang_spec).split('+')
 
 
-def installed_tesseract_langs(tesseract_bin: str = 'tesseract', tessdata_dir: str | None = None) -> set[str]:
-    """Queries `tesseract --list-langs` and returns the set of installed language codes."""
-    cmd = [tesseract_bin, '--list-langs']
-    if tessdata_dir:
-        cmd.extend(['--tessdata-dir', tessdata_dir])
+def _query_default_tesseract(tesseract_bin: str = 'tesseract') -> tuple[set[str], str | None]:
+    key = (tesseract_bin, os.environ.get('TESSDATA_PREFIX', ''))
+    cached = _DEFAULT_TESS_CACHE.get(key)
+    if cached is not None:
+        return set(cached[0]), cached[1]
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=10)
+        done = subprocess.run([tesseract_bin, '--list-langs'], capture_output=True, text=True, check=False, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return set()
+        return set(), None
     langs: set[str] = set()
+    detected_dir: str | None = None
     for line in (done.stdout + '\n' + done.stderr).splitlines():
         s = line.strip()
-        if not s or ' ' in s or s.startswith('List') or ':' in s:
+        if not s:
+            continue
+        if s.startswith('List') or ':' in s or ' ' in s:
+            m = re.search(r'"([^"]+)"', s)
+            if m and os.path.isdir(m.group(1)):
+                detected_dir = os.path.normpath(m.group(1))
             continue
         langs.add(s)
+    if detected_dir is None:
+        env_p = os.environ.get('TESSDATA_PREFIX', '').strip()
+        for cand in (
+            env_p,
+            os.path.join(env_p, 'tessdata') if env_p else '',
+            '/usr/share/tessdata',
+            '/usr/share/tesseract-ocr/5/tessdata',
+            '/usr/share/tesseract-ocr/4.00/tessdata',
+            '/usr/local/share/tessdata',
+        ):
+            if cand and os.path.isdir(cand) and any(fn.endswith('.traineddata') for fn in os.listdir(cand)):
+                detected_dir = os.path.normpath(cand)
+                break
+    _DEFAULT_TESS_CACHE[key] = (set(langs), detected_dir)
+    return langs, detected_dir
+
+
+def default_tessdata_dir(tesseract_bin: str = 'tesseract') -> str | None:
+    """Returns the default system tessdata directory used by `tesseract_bin`, if detectable."""
+    _, detected = _query_default_tesseract(tesseract_bin)
+    return detected
+
+
+def installed_tesseract_langs(tesseract_bin: str = 'tesseract', tessdata_dir: str | None = None) -> set[str]:
+    """Queries installed Tesseract language codes (optionally in a specific `tessdata_dir`)."""
+    if tessdata_dir:
+        if not (shutil.which(tesseract_bin) or os.path.isfile(tesseract_bin)):
+            return set()
+        if os.path.isdir(tessdata_dir):
+            try:
+                return {
+                    fn[:-12]
+                    for fn in os.listdir(tessdata_dir)
+                    if fn.endswith('.traineddata') and len(fn) > 12
+                }
+            except OSError:
+                return set()
+        return set()
+    langs, _ = _query_default_tesseract(tesseract_bin)
     return langs
 
 
+def resolve_installed_languages(
+    lang_spec: str | None,
+    installed: set[str] | frozenset[str],
+) -> tuple[str, dict[str, str], list[str]]:
+    """Resolves `lang_spec` against `installed` Tesseract language packs, applying sibling-script
+    fallbacks (e.g. `chu -> rus`, `grc -> ell`) when an exact liturgical dialect pack is absent.
+
+    Returns `(resolved_spec, fallbacks_used, missing_codes)`.
+    """
+    wanted = resolve_language(lang_spec).split('+')
+    if not installed:
+        return '+'.join(wanted), {}, []
+    resolved: list[str] = []
+    fallbacks: dict[str, str] = {}
+    missing: list[str] = []
+    for code in wanted:
+        chosen = code
+        if code not in installed:
+            fb_hit = next((fb for fb in LANGUAGE_FALLBACKS.get(code, ()) if fb in installed), None)
+            if fb_hit is not None:
+                chosen = fb_hit
+                fallbacks[code] = fb_hit
+            else:
+                missing.append(code)
+        if chosen not in resolved:
+            resolved.append(chosen)
+    return '+'.join(resolved), fallbacks, missing
+
+
 def missing_tesseract_langs(lang_spec: str | None, tesseract_bin: str = 'tesseract',
-                            tessdata_dir: str | None = None) -> list[str]:
+                            tessdata_dir: str | None = None,
+                            allow_fallbacks: bool = False) -> list[str]:
     """Returns any requested Tesseract language codes that are not installed locally."""
     wanted = resolve_language(lang_spec).split('+')
     have = installed_tesseract_langs(tesseract_bin, tessdata_dir)
     if not have:
         return []
+    if allow_fallbacks:
+        _, _, missing = resolve_installed_languages(lang_spec, have)
+        return missing
     return [c for c in wanted if c not in have]
 
 
@@ -166,7 +256,8 @@ def _is_arabic_char(ch: str) -> bool:
 
 def _is_cyrillic_char(ch: str) -> bool:
     o = ord(ch)
-    return (0x0400 <= o <= 0x052F) or (0x2DE0 <= o <= 0x2DFF) or (0xA640 <= o <= 0xA69F)
+    return (0x0400 <= o <= 0x052F) or (0x1C80 <= o <= 0x1C8F) or (0x2DE0 <= o <= 0x2DFF) \
+        or (0xA640 <= o <= 0xA69F) or (0xFE20 <= o <= 0xFE2F)
 
 
 def _is_greek_char(ch: str) -> bool:
@@ -175,21 +266,44 @@ def _is_greek_char(ch: str) -> bool:
 
 
 def is_lyric_letter(ch: str) -> bool:
-    """True for any Unicode letter (Latin, Cyrillic/Slavonic, Greek, Arabic, etc.)."""
-    return bool(ch) and unicodedata.category(ch).startswith('L')
+    """True for any Unicode letter (Latin, Cyrillic/Slavonic, Greek, Arabic, etc.), excluding standalone tatweel."""
+    return bool(ch) and ch != '\u0640' and unicodedata.category(ch).startswith('L')
 
 
 def has_lyric_letters(text: str) -> bool:
-    """True when `text` contains at least one Unicode letter (preserving combining marks)."""
-    return any(unicodedata.category(ch).startswith('L') for ch in text)
+    """True when `text` contains at least one Unicode letter (preserving combining marks, excluding lone tatweel)."""
+    return any(is_lyric_letter(ch) for ch in text)
 
 
 def is_latin_only(text: str) -> bool:
-    """True when every letter in `text` is ASCII/Latin (safe for English-only shape heuristics)."""
-    letters = [ch for ch in text if unicodedata.category(ch).startswith('L')]
+    """True when every letter in `text` is ASCII/Latin (safe for English/transliteration checks)."""
+    letters = [ch for ch in text if is_lyric_letter(ch)]
     if not letters:
         return True
-    return all(ord(ch) < 0x0250 for ch in letters)
+    return all(ord(ch) < 0x0250 or (0x1E00 <= ord(ch) <= 0x1EFF) for ch in letters)
+
+
+def count_lang_script_letters(lang_code: str, text: str) -> tuple[int, int]:
+    """Counts `(native_letters, foreign_script_letters)` in `text` for a monolingual Tesseract code."""
+    code = LANGUAGE_ALIASES.get(lang_code.lower(), lang_code.lower())
+    native = 0
+    foreign = 0
+    for ch in text:
+        if not is_lyric_letter(ch):
+            continue
+        if code == 'ara':
+            ok = _is_arabic_char(ch)
+        elif code in ('rus', 'chu', 'ukr', 'bul', 'srp'):
+            ok = _is_cyrillic_char(ch)
+        elif code in ('ell', 'grc'):
+            ok = _is_greek_char(ch)
+        else:
+            ok = ord(ch) < 0x0250 or (0x1E00 <= ord(ch) <= 0x1EFF)
+        if ok:
+            native += 1
+        else:
+            foreign += 1
+    return native, foreign
 
 
 def is_abjad_text(text: str) -> bool:
@@ -351,6 +465,8 @@ def normalize_lyric(text: str, fontname: str = '') -> str:
     if not text:
         return ''
     s = _BIDI_CTRL_RE.sub('', text)
+    if '\u00b5' in s:
+        s = s.replace('\u00b5', '\u03bc')
     if fontname and is_legacy_greek_font(fontname):
         s = decode_symbol_greek(s)
     elif is_abjad_text(s):

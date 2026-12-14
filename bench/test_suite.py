@@ -4330,6 +4330,263 @@ def test_thick_photocopy_omr_meter_rest_ocr_and_lyrics() -> None:
         assert isinstance(crule.get('evidence'), str) and 'Visually verified' in crule['evidence'], f'Missing visual evidence on {cid}'
 
 
+def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
+    """Comprehensive unit + 300-DPI E2E verification for multilingual scanned lyrics:
+    - Smart sibling-script Tesseract fallbacks (`chu -> rus`, `grc -> ell`) & split `--second` tessdata
+    - Bilingual `eng+<script>` per-band routing & English lexicon/LyricNet isolation (including transliteration)
+    - Spaced LTR Arabic x-alignment, harakat combining marks, tatweels (`ـ`), and bracket-hyphen repair
+    - Cyrillic/Slavonic pre-reform `і` (`!` -> `і`), Greek micro-sign (`µ` -> `μ`), Unicode `_mend_page_repeat`
+    - Stacked verses across `clean_page` seams, footer filtering, scanned Byzantine Arabic, `folder` CLI, and ABC roundtrip.
+    """
+    import tempfile
+    import xml.etree.ElementTree as ET
+    from PIL import Image, ImageDraw, ImageFont
+    from scorereader import byz_scan, cli, lyrics, ocr, scripts
+    from scorereader.abc_export import to_abc
+    from bench.test_abc_roundtrip import assert_roundtrip, musicxml_to_parts, parse_abc
+
+    # 1. Smart sibling-script fallback & split-folder --second tessdata resolution
+    assert scripts.resolve_installed_languages('slavonic', {'eng', 'rus'}) == ('rus', {'chu': 'rus'}, [])
+    assert scripts.resolve_installed_languages('eng+polytonic', {'eng', 'ell'}) == ('eng+ell', {'grc': 'ell'}, [])
+    assert scripts.resolve_installed_languages('arabic', {'eng', 'rus'}) == ('ara', {}, ['ara'])
+    assert scripts.normalize_lyric('µεγάλα') == 'μεγάλα'
+    assert not scripts.is_lyric_letter('\u0640') and not scripts.has_lyric_letters('\u0640\u0640')
+    assert scripts.has_lyric_letters('قُدُّوـ') and scripts.has_lyric_letters('ـسٌ')
+
+    prev_sec = os.environ.get('SCOREREADER_OCR_SECOND')
+    try:
+        with tempfile.TemporaryDirectory() as tmp_td:
+            # Create a dummy custom --second folder holding ONLY rus.traineddata (no eng.traineddata)
+            (Path(tmp_td) / 'rus.traineddata').write_bytes(b'dummy')
+            os.environ['SCOREREADER_OCR_SECOND'] = tmp_td
+            if ocr.available():
+                eff_lg, fbs, miss, prim_map, _ = ocr.resolve_ocr_languages('eng+slavonic')
+                assert eff_lg == 'eng+rus' and fbs == {'chu': 'rus'} and miss == [], (eff_lg, fbs, miss)
+                assert prim_map.get('eng') is None and prim_map.get('rus') == tmp_td, prim_map
+                assert ocr.missing_languages('eng+slavonic') == []
+                assert ocr.language_fallbacks('eng+slavonic') == {'chu': 'rus'}
+    finally:
+        if prev_sec is None:
+            os.environ.pop('SCOREREADER_OCR_SECOND', None)
+        else:
+            os.environ['SCOREREADER_OCR_SECOND'] = prev_sec
+
+    # 2. Pre-reform Cyrillic decimal `і` repair & Arabic bracket-hyphen / tatweel / harakat handling
+    cleaned_cyr = ocr._clean_non_eng_words(
+        [('Хр!', 10.0, 42.0, 74.0), ('-', 48.0, 56.0, 92.0), ('стосъ', 64.0, 120.0, 94.0), ('м!ръ', 140.0, 185.0, 81.0)],
+        'rus',
+    )
+    assert [w[0] for w in cleaned_cyr] == ['Хрі', '-', 'стосъ', 'міръ'], cleaned_cyr
+
+    cleaned_ara = ocr._clean_non_eng_words(
+        [('[قُدُّوـ]', 10.0, 60.0, 32.0), ('[|]', 72.0, 84.0, 35.0), ('ـسٌ', 98.0, 130.0, 44.0), ('١', 145.0, 150.0, 18.0), ('يَا', 165.0, 190.0, 14.0)],
+        'ara',
+    )
+    assert [w[0] for w in cleaned_ara] == ['قُدُّوـ', '-', 'ـسٌ', 'يَا'], cleaned_ara
+    ara_syls = ocr._syllables(cleaned_ara, known=None, high=36.0)
+    assert [(s['text'], s['join']) for s in ara_syls] == [('قُدُّوـ', True), ('ـسٌ', False), ('يَا', False)], ara_syls
+    assert ocr._lyric_sane(cleaned_ara, ara_syls, min_chars=4, min_vowel_words=1)
+
+    # Vowelized Arabic Verse 1 with low Tesseract harakat confidence (~28) must NOT be cleared by _stray_first
+    # when stacked above a high-confidence (95.0) English Verse 2!
+    ara_v1 = [{'text': w, 'join': False, 'sure': 28.0} for w in ('قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ')]
+    eng_v2 = [{'text': w, 'join': False, 'sure': 95.0} for w in ('Holy', 'God,', 'Holy', 'Mighty')]
+    assert ocr._stray_first([(ara_v1, 28.0), (eng_v2, 95.0)], known=None) is False
+
+    # Unicode-preserving _mend_page_repeat must NOT fold Cyrillic `й` -> `и` ('Святый' != 'святии')
+    rep_rows = [
+        [{'text': 'Святый', 'join': False, 'sure': 92.0}, {'text': 'Божий', 'join': False, 'sure': 91.0}],
+        [{'text': 'Святый', 'join': False, 'sure': 90.0}, {'text': 'Божий', 'join': False, 'sure': 89.0}],
+        [{'text': 'Святыи', 'join': False, 'sure': 54.0}, {'text': 'Божии', 'join': False, 'sure': 58.0}],
+    ]
+    ocr._mend_page_repeat(rep_rows)
+    assert rep_rows[0][0]['text'] == 'Святый' and rep_rows[2][0]['text'] == 'Святый', rep_rows
+    assert rep_rows[2][1]['text'] == 'Божий', rep_rows
+
+    # 3. Per-band script routing probe scorer
+    eng_lex = lyrics.default_words()
+    eng_known = ocr._known(eng_lex)
+    sc_rus_on_cyr = ocr._score_lang_probe([('Хрістосъ', 10, 90, 91.0), ('воскресе', 110, 195, 94.0)], 'rus')
+    sc_eng_on_cyr = ocr._score_lang_probe([('Xplcrocb', 10, 90, 48.0), ('Bockpece', 110, 195, 52.0)], 'eng', eng_known)
+    assert sc_rus_on_cyr > sc_eng_on_cyr + 500.0, (sc_rus_on_cyr, sc_eng_on_cyr)
+
+    # 4. Stacked verse across clean_page inter-system seam & liturgical footer filtering
+    staves_2 = [
+        {'rows': [100.0 + k * 20.0 for k in range(5)], 'x0': 100.0, 'x1': 1100.0, 'number': 0},
+        {'rows': [430.0 + k * 20.0 for k in range(5)], 'x0': 100.0, 'x1': 1100.0, 'number': 0},
+    ]
+    b_v1 = {'top': 210.0, 'bottom': 234.0, 'x0': 140.0, 'x1': 980.0}
+    b_v2_seam = {'top': 345.0, 'bottom': 368.0, 'x0': 140.0, 'x1': 980.0}  # gap_prev=111 > 2.6*24, gap_next=62 < gap_prev
+    r_v1_grk = [{'text': t, 'x0': 150.0 + 140 * i, 'x1': 195.0 + 140 * i, 'join': i in (0, 2, 3)}
+                for i, t in enumerate(('Χρι', 'στὸς', 'ἀ', 'νέ', 'στη', 'ἐκ'))]
+    r_v2_lat = [{'text': t, 'x0': 152.0 + 140 * i, 'x1': 198.0 + 140 * i, 'join': i in (0, 2, 3)}
+                for i, t in enumerate(('Chri', 'stos', 'a', 'ne', 'sti', 'ek'))]
+    assert lyrics._is_stacked_verse(b_v2_seam, b_v1, staves_2, 20.0, r_v2_lat, prev_row=r_v1_grk) is True
+    footer_row = [{'text': t, 'x0': 120.0 + 60 * i, 'x1': 170.0 + 60 * i, 'join': False}
+                  for i, t in enumerate(('Copyright', '©', '2024', 'All', 'rights', 'reserved.'))]
+    assert lyrics._is_cue_band(b_v2_seam, footer_row, None, None, staves_2[0], 20.0) is True
+
+    # 5. Strict MusicXML + ABC 2.1 multi-verse UTF-8 roundtrip (Slavonic titlos, Polytonic Greek, Arabic tatweels + BiDi)
+    mv_notes = []
+    v1_samples = [('Гдⷭ҇и', 'single'), ('Χρι', 'begin'), ('στὸς', 'end'), ('\u200fقُدُّوـ', 'begin'), ('ـسٌ', 'end'), ('Ст҃ы́й', 'single')]
+    v2_samples = [('Lord,', 'single'), ('Christ', 'single'), ('is', 'single'), ('Ho', 'begin'), ('ly', 'end'), ('One!', 'single')]
+    for idx_n, ((t1, s1), (t2, s2)) in enumerate(zip(v1_samples, v2_samples)):
+        mv_notes.append({
+            'voice': 1, 'onset': Fraction(idx_n), 'length': Fraction(1),
+            'step': ['G', 'A', 'B', 'C', 'B', 'A'][idx_n], 'alter': 0, 'octave': 5 if idx_n == 3 else 4,
+            'midi': [67, 69, 71, 72, 71, 69][idx_n],
+            'lyric': t1, 'syllabic': s1,
+            'lyrics': [(1, t1, s1), (2, t2, s2)],
+        })
+    mv_parts = [[
+        {'clef': 'G', 'key': 0, 'time': (3, 4, None), 'notes': mv_notes[:3], 'rests': [], 'graces': []},
+        {'clef': 'G', 'key': 0, 'time': (3, 4, None), 'notes': [dict(n, onset=n['onset'] - Fraction(3)) for n in mv_notes[3:]], 'rests': [], 'graces': []},
+    ]]
+    mv_xml = musicxml(mv_parts, '\u200fMultilingual Pascha Hymn')
+    ET.fromstring(mv_xml)
+    mv_abc = to_abc(mv_parts, '\u200fMultilingual Pascha Hymn')
+    mv_parsed = parse_abc(mv_abc, strict_meter=True, strict_note_durs=True)
+    with tempfile.TemporaryDirectory() as td_xml:
+        xp = Path(td_xml) / 'mv.musicxml'
+        xp.write_text(mv_xml, encoding='utf-8')
+        rt_parts, _, _ = musicxml_to_parts(xp, None)
+        assert_roundtrip(rt_parts, mv_parsed, title='Multilingual Pascha Hymn')
+
+    # 6. Live 300-DPI scanned OCR end-to-end tests when multilingual traineddata is available locally
+    cand_tess_dirs = [
+        d for d in (
+            os.environ.get('SCOREREADER_OCR_SECOND', ''),
+            os.environ.get('TESSDATA_PREFIX', ''),
+            str(ROOT / 'out' / 'tools' / 'tessdata'),
+            '/home/sweet_cicero/Projects/ScoreReader/out/tools/tessdata',
+        )
+        if d and os.path.isdir(d)
+    ]
+    tess_dir = next(
+        (d for d in cand_tess_dirs if {'rus', 'grc', 'ara'}.issubset(scripts.installed_tesseract_langs('tesseract', d))),
+        None,
+    )
+    has_sys_multi = {'rus', 'grc', 'ara'}.issubset(scripts.installed_tesseract_langs())
+    noto_serif = Path('/usr/share/fonts/noto/NotoSerif-Regular.ttf')
+    noto_ara = Path('/usr/share/fonts/noto/NotoNaskhArabic-Regular.ttf')
+    if ocr.available() and (tess_dir or has_sys_multi) and noto_serif.is_file() and noto_ara.is_file():
+        f_lat = ImageFont.truetype(str(noto_serif), 30)
+        f_ara = ImageFont.truetype(str(noto_ara), 32)
+
+        def _render_bilingual_page(verses: list[list[str]], degrade: bool = False) -> np.ndarray:
+            W, H = 1520, 480
+            canvas = np.full((H, W), 255, dtype=np.uint8)
+            sp_px, y_st, xl, xr = 20, 120, 110, 1410
+            for k_l in range(5):
+                cv2.line(canvas, (xl, y_st + k_l * sp_px), (xr, y_st + k_l * sp_px), 0, 2)
+            for bx in (xl, (xl + xr) // 2, xr):
+                cv2.line(canvas, (bx, y_st), (bx, y_st + 4 * sp_px), 0, 3)
+            cv2.circle(canvas, (xl + 30, y_st + 3 * sp_px), 13, 0, 3)
+            cv2.line(canvas, (xl + 36, y_st - 15), (xl + 32, y_st + 4 * sp_px + 16), 0, 3)
+            nxs = [260 + i_n * 195 for i_n in range(6)]
+            nys = [y_st + 3 * sp_px, y_st + 50, y_st + 40, y_st + 50, y_st + 60, y_st + 70]
+            for nx, ny in zip(nxs, nys):
+                cv2.ellipse(canvas, (nx, ny), (12, 9), -20, 0, 360, 0, -1)
+                cv2.line(canvas, (nx + 11, ny), (nx + 11, ny - 64), 0, 3)
+            pil_im = Image.fromarray(canvas)
+            draw_im = ImageDraw.Draw(pil_im)
+            for v_i, v_syls in enumerate(verses):
+                vy = y_st + 4 * sp_px + 56 + v_i * 64
+                for i_s, syl_t in enumerate(v_syls):
+                    nx = nxs[i_s]
+                    hyph = syl_t.endswith('-')
+                    core_s = syl_t[:-1] if hyph else syl_t
+                    font_s = f_ara if scripts.is_abjad_text(core_s) else f_lat
+                    draw_im.text((nx, vy), core_s, font=font_s, fill=0, anchor='mm')
+                    if hyph and i_s + 1 < len(nxs):
+                        draw_im.text(((nx + nxs[i_s + 1]) // 2, vy), '-', font=f_lat, fill=0, anchor='mm')
+            arr_im = np.array(pil_im)
+            if degrade:
+                rng = np.random.default_rng(7)
+                arr_im = cv2.GaussianBlur(arr_im, (3, 3), 0.7)
+                arr_im = np.clip(arr_im.astype(np.float32) + rng.normal(0.0, 8.0, size=arr_im.shape), 0, 255).astype(np.uint8)
+            return arr_im
+
+        prev_lang_env = os.environ.get('SCOREREADER_OCR_LANGUAGE')
+        prev_sec_env = os.environ.get('SCOREREADER_OCR_SECOND')
+        try:
+            with tempfile.TemporaryDirectory() as td_e2e:
+                t_root = Path(td_e2e)
+                in_folder = t_root / 'scores'
+                in_folder.mkdir()
+                sec_args = ['--second', tess_dir] if tess_dir else []
+                for case_name, lang_arg, v_in, exp_script, deg_flag in (
+                    ('slav_eng', 'eng+slavonic', [
+                        ['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь'],
+                        ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
+                    ], 'cyrillic', True),
+                    ('grc_eng', 'eng+polytonic', [
+                        ['Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν'],
+                        ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
+                    ], 'greek', True),
+                    ('ara_eng', 'eng+arabic', [
+                        ['قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ'],
+                        ['Ho-', 'ly', 'God,', 'Might-', 'y', 'One'],
+                    ], 'arabic', False),
+                ):
+                    p_img = in_folder / f'{case_name}.png'
+                    cv2.imwrite(str(p_img), _render_bilingual_page(v_in, degrade=deg_flag))
+                    out_c = t_root / f'out_{case_name}'
+                    rc = cli.main(['read', str(p_img), '--out', str(out_c), '--name', case_name,
+                                   '--tesseract', '--language', lang_arg, '--abc', *sec_args])
+                    assert rc == 0, f'{case_name} failed with exit {rc}'
+                    xp = out_c / f'{case_name}.musicxml'
+                    ap = out_c / f'{case_name}.abc'
+                    parsed_c = parse_abc(ap.read_text(encoding='utf-8'), strict_meter=False, strict_note_durs=True)
+                    parts_c, _, _ = musicxml_to_parts(xp, None)
+                    assert_roundtrip(parts_c, parsed_c, title=case_name)
+                    v1_out = [t for b in parts_c[0] for n in b['notes'] for vn, t, _ in (n.get('lyrics') or ()) if vn == 1]
+                    v2_out = [t for b in parts_c[0] for n in b['notes'] for vn, t, _ in (n.get('lyrics') or ()) if vn == 2]
+                    assert len(v1_out) == 6 and len(v2_out) == 6, f'{case_name}: v1={v1_out}, v2={v2_out}'
+                    assert scripts.detect_script(' '.join(v1_out)) in (exp_script, 'slavonic'), f'{case_name} bad v1 script: {v1_out}'
+                    assert scripts.detect_script(' '.join(v2_out)) == 'latin', f'{case_name} bad v2 script: {v2_out}'
+                    if case_name == 'ara_eng':
+                        # Verify LTR temporal note order preserved (1st word 'قدوس', 5th word 'لا', 6th word 'يموت')
+                        assert 'ق' in v1_out[0] and 'ل' in v1_out[4] and ('ت' in v1_out[-1] or 'و' in v1_out[-1]), (
+                            f'Arabic LTR note order reversed: {v1_out}'
+                        )
+
+                # Verify `folder` CLI command propagates --language & --second across a folder of scores
+                folder_out = t_root / 'out_folder'
+                rc_f = cli.main(['folder', str(in_folder), '--out', str(folder_out),
+                                 '--tesseract', '--language', 'eng+slavonic', '--abc', *sec_args])
+                assert rc_f == 0 and (folder_out / 'folder.json').is_file()
+
+                # Verify scanned Byzantine connected cursive Arabic lyric band detection & OCR
+                byz_im = np.full((340, 1400), 255, dtype=np.uint8)
+                for i_b in range(6):
+                    bx0 = 150 + i_b * 190
+                    cv2.rectangle(byz_im, (bx0, 95), (bx0 + 82, 107), 0, -1)
+                pil_b = Image.fromarray(byz_im)
+                dr_b = ImageDraw.Draw(pil_b)
+                for i_b, aw in enumerate(('قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ')):
+                    dr_b.text((190 + i_b * 190, 175), aw, font=f_ara, fill=0, anchor='mm')
+                byz_arr = np.array(pil_b)
+                if tess_dir:
+                    os.environ['SCOREREADER_OCR_SECOND'] = tess_dir
+                seg_b = byz_scan.segment_byzantine_image(byz_arr, deskew=False)
+                assert seg_b['rows'] and 'lyr_y0' in seg_b['rows'][0], f"Byzantine Arabic lyr_y0 missed: {seg_b['rows']}"
+                _, b_words = byz_scan._ocr_header_and_lyrics(
+                    seg_b['clean'], seg_b['rows'], seg_b['scale'], use_tesseract=True, language_spec='ara',
+                )
+                assert len(b_words) == 6 and all(scripts.is_abjad_text(w['text']) for w in b_words), b_words
+                assert [w['x0'] for w in b_words] == sorted(w['x0'] for w in b_words), b_words
+        finally:
+            if prev_lang_env is None:
+                os.environ.pop('SCOREREADER_OCR_LANGUAGE', None)
+            else:
+                os.environ['SCOREREADER_OCR_LANGUAGE'] = prev_lang_env
+            if prev_sec_env is None:
+                os.environ.pop('SCOREREADER_OCR_SECOND', None)
+            else:
+                os.environ['SCOREREADER_OCR_SECOND'] = prev_sec_env
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -4389,6 +4646,7 @@ TESTS = [
     test_oca_vector_abc_deep_audit_fixes,
     test_antiochian_engine_lyric_and_abc_fixes,
     test_thick_photocopy_omr_meter_rest_ocr_and_lyrics,
+    test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip,
 ]
 
 

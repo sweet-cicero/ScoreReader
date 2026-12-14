@@ -154,9 +154,16 @@ def _abc_pitch(step: str, octave: int) -> str:
     return letter + (',' * (4 - octave))
 
 
+_ABC_STRIP_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]')
+
+
+def _clean_abc_lyric(val: object) -> str:
+    return _ABC_STRIP_RE.sub('', str(val or '')).strip()
+
+
 def _escape_lyric(text: str) -> str:
     """Escapes one syllable or reciting phrase for an ABC w: line."""
-    clean = re.sub(r'\s+', ' ', text.strip())
+    clean = re.sub(r'\s+', ' ', _clean_abc_lyric(text))
     clean = clean.replace('\\', '\\\\')
     clean = clean.replace('~', '\\~')
     clean = clean.replace('_', '\\_')
@@ -301,10 +308,13 @@ def _event_lyrics(event: dict) -> dict[int, tuple[str, str]]:
         if note.get('lyrics'):
             for verse, text, syll in note['lyrics']:
                 vnum = int(verse)
-                if vnum not in out and str(text).strip():
-                    out[vnum] = (str(text), str(syll or 'single'))
-        elif note.get('lyric') and 1 not in out and str(note['lyric']).strip():
-            out[1] = (str(note['lyric']), str(note.get('syllabic') or 'single'))
+                clean_t = _clean_abc_lyric(text)
+                if vnum not in out and clean_t:
+                    out[vnum] = (clean_t, str(syll or 'single'))
+        elif note.get('lyric') and 1 not in out:
+            clean_t = _clean_abc_lyric(note['lyric'])
+            if clean_t:
+                out[1] = (clean_t, str(note.get('syllabic') or 'single'))
     return out
 
 

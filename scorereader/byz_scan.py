@@ -140,12 +140,16 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
 
     wide_proj = np.zeros(h, dtype=np.int32)
     text_proj = np.zeros(h, dtype=np.int32)
+    lyr_proj = np.zeros(h, dtype=np.int32)
     ccs: list[tuple[int, int, int, int, int, int, float]] = []
+    dot_ys: list[float] = []
     for i in range(1, n_cc):
         x, y, cw, ch, area = int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3]), int(stats[i, 4])
-        if area < max(6, int(8 * scale * scale)) or cw > 0.45 * w or ch > 0.18 * h:
-            continue
         if y < 0.02 * h or y + ch > 0.96 * h:
+            continue
+        if 2 <= area and cw <= max(6, int(round(26 * scale))) and ch <= max(6, int(round(20 * scale))):
+            dot_ys.append(y + ch / 2.0)
+        if area < max(6, int(8 * scale * scale)) or cw > 0.45 * w or ch > 0.18 * h:
             continue
         asp = cw / max(1.0, ch)
         # Skip page-wide horizontal divider rules
@@ -155,8 +159,13 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         # Exclude long thin lyric-underline rules (e.g. "mankind.______") from neume-row projection
         if cw >= 28 * scale and ch <= 80 * scale and asp >= 1.35 and not (cw > 175 * scale and asp > 16.0 and ch <= 11 * scale):
             wide_proj[y:y + ch] += cw
+            # Wide connected cursive lyric words (e.g. Arabic words cw=50..260px, asp=1.35..6.8) also contribute
+            # to below-row lyric band discovery (`lyr_proj`) without affecting `text_proj` neume-row filtering.
+            if cw <= 260 * scale and 12 * scale <= ch <= 72 * scale and asp <= 6.8:
+                lyr_proj[y:y + ch] += cw
         elif 7 * scale <= cw <= 48 * scale and 12 * scale <= ch <= 72 * scale and 0.22 <= asp <= 1.32:
             text_proj[y:y + ch] += cw
+            lyr_proj[y:y + ch] += cw
 
     min_wide = max(80, int(110 * scale))
     raw: list[list[int]] = []
@@ -195,6 +204,17 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         x_span = max(c[1] + c[3] for c in wccs) - min(c[1] for c in wccs)
         if x_span < 0.08 * w:
             continue
+        # Connected cursive Arabic lyric band sitting tightly below a detected neume row:
+        # Arabic words have wide aspect ratios (1.4..5.0) accompanied by dense detached i'jam dots / harakat
+        # and lack canonical flat horizontal Oligon/Ison neume bars.
+        if rows and 6 * scale <= (ry0 - rows[-1]['y1']) <= 155 * scale:
+            flat_bars = sum(
+                1 for c in wccs
+                if c[3] >= 52 * scale and c[4] <= 22 * scale and c[6] >= 3.5
+            )
+            n_dots = sum(1 for dy_d in dot_ys if ry0 - 22 * scale <= dy_d <= ry1 + 22 * scale)
+            if flat_bars <= 1 and n_dots >= max(4, len(wccs)):
+                continue
         yc = float(np.median([c[2] + c[4] / 2.0 for c in wccs]))
         rows.append({'y0': ry0, 'y1': ry1, 'yc': yc, 'n_wide': len(wccs), 'x_span': x_span})
 
@@ -210,20 +230,22 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
     else:
         neume_scale = scale
 
-    # Locate paired lyric band beneath each neume row
+    # Locate paired lyric band beneath each neume row (including connected cursive Arabic words via lyr_proj)
     for ri, r in enumerate(rows):
         lo = int(r['y1'] + 4 * scale)
         hi = min(int(rows[ri + 1]['y0'] - 25 * scale) if ri + 1 < len(rows) else h,
                  int(r['y1'] + 160 * scale))
         if hi > lo + 10:
-            seg = text_proj[lo:hi]
             win = max(10, int(28 * scale))
-            if len(seg) >= win:
-                cs = np.convolve(seg, np.ones(win, dtype=np.int32), mode='valid')
-                best = int(np.argmax(cs))
-                if cs[best] >= win * 100 * scale:
-                    r['lyr_y0'] = lo + best
-                    r['lyr_y1'] = lo + best + win
+            for proj_arr in (text_proj, lyr_proj):
+                seg = proj_arr[lo:hi]
+                if len(seg) >= win:
+                    cs = np.convolve(seg, np.ones(win, dtype=np.int32), mode='valid')
+                    best = int(np.argmax(cs))
+                    if cs[best] >= win * 100 * scale:
+                        r['lyr_y0'] = lo + best
+                        r['lyr_y1'] = lo + best + win
+                        break
 
     # Segment isolated vertical neume columns in each row
     u = neume_scale
@@ -364,7 +386,7 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         r['cols'] = final_cols
         r['row_mask'] = row_mask
 
-    return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows}
+    return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows, 'lyr_proj': lyr_proj}
 
 
 def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
@@ -553,17 +575,20 @@ def _predict_geometric(crops: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
 # Stage 4: Decode classified columns -> Byzantine events -> MusicXML
 # ---------------------------------------------------------------------------
 def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
-                           use_tesseract: bool = False) -> tuple[str, list[dict]]:
+                           use_tesseract: bool = False,
+                           language_spec: str | None = None) -> tuple[str, list[dict]]:
     """Optionally reads title/mode text (above row 0) and lyric bands (below rows) using Tesseract."""
     if not use_tesseract or not rows:
         return '', []
     import subprocess
     import tempfile
-    from .ocr import available, language  # noqa: PLC0415
+    from . import ocr as _ocr, scripts as _scripts  # noqa: PLC0415
 
-    if not available():
+    prog = _ocr.program()
+    if not prog:
         return '', []
-    lang = language()
+    eff_lang, _, _, primary_by_code, _ = _ocr.resolve_ocr_languages(language_spec)
+    eff_langs = [c for c in eff_lang.split('+') if c] or ['eng']
     h, w = clean.shape
     header_text = ''
     words: list[dict] = []
@@ -574,53 +599,100 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
         if hdr_bot >= int(80 * scale):
             hp = Path(td) / 'hdr.png'
             cv2.imwrite(str(hp), clean[:hdr_bot, :])
+            hdr_lg = 'eng' if 'eng' in eff_langs else eff_langs[0]
+            hdr_dir = primary_by_code.get(hdr_lg)
             try:
                 res = subprocess.run(
-                    ['tesseract', str(hp), 'stdout', '-l', lang, '--psm', '6'],
+                    [prog, str(hp), 'stdout', '-l', hdr_lg, '--psm', '6']
+                    + (['--tessdata-dir', hdr_dir] if hdr_dir else []),
                     capture_output=True, text=True, timeout=15,
+                    env=dict(os.environ, OMP_THREAD_LIMIT='1'),
                 )
                 header_text = res.stdout or ''
             except (OSError, subprocess.SubprocessError):
                 pass
 
-        # 2. Read each row's lyric strip via Tesseract TSV to get exact word bounding boxes!
+        # 2. Read each row's lyric strip via diacritic-preserving spaced-cluster + full-strip Tesseract TSV,
+        #    routing monolingually per strip when bilingual (`eng+...`) is active and sorting strictly LTR.
+        hyphs = _ocr.JOINS + '\u0640'
         for ri, r in enumerate(rows):
             if 'lyr_y0' not in r:
                 continue
-            ly0 = max(0, r['lyr_y0'] - int(10 * scale))
-            ly1 = min(h, r['lyr_y1'] + int(12 * scale))
+            by0, by1 = int(r['lyr_y0']), int(r['lyr_y1'])
+            min_y = max(0, int(r['y1'] + 2 * scale))
+            max_y = min(h, int(rows[ri + 1]['y_top'] - 2 * scale) if ri + 1 < len(rows) else h)
+            ly0 = max(min_y, by0 - int(18 * scale))
+            ly1 = min(max_y, by1 + int(16 * scale))
             if ly1 <= ly0 + 8:
                 continue
-            lp = Path(td) / f'lyr_{ri}.png'
-            cv2.imwrite(str(lp), clean[ly0:ly1, :])
-            try:
-                res = subprocess.run(
-                    ['tesseract', str(lp), 'stdout', '-l', lang, '--psm', '7', 'tsv'],
-                    capture_output=True, text=True, timeout=15,
+            strip = clean[ly0:ly1, :]
+            top_in = float(max(0, by0 - ly0))
+            bot_in = float(min(strip.shape[0], max(top_in + 8.0, by1 - ly0)))
+            best_toks: list[tuple[str, float, float, float]] = []
+            best_sc = -1e9
+            for lg in eff_langs:
+                t_dir = primary_by_code.get(lg)
+                sp_toks = _ocr.read_spaced_strip(
+                    strip, top_in, bot_in, 0.0, 44, td, f'byz_sp_{ri}_{lg}', t_dir, lang=lg,
                 )
-                for line in (res.stdout or '').splitlines()[1:]:
-                    parts = line.split('\t')
-                    if len(parts) < 12:
-                        continue
-                    txt = parts[11].strip()
-                    if not txt:
-                        continue
-                    try:
-                        conf = float(parts[10])
-                        lx, ly, lw, lh = int(parts[6]), int(parts[7]), int(parts[8]), int(parts[9])
-                    except ValueError:
-                        continue
-                    if conf < 20 or lw <= 0 or lh <= 0:
-                        continue
-                    words.append({
-                        'text': txt,
-                        'x0': float(lx),
-                        'x1': float(lx + lw),
-                        'top': float(ly0 + ly),
-                        'bottom': float(ly0 + ly + lh),
-                    })
-            except (OSError, subprocess.SubprocessError):
-                pass
+                fl_raw = [
+                    (t, float(l), float(rx), su)
+                    for t, l, rx, su in _ocr._line(strip, td, f'byz_fl_{ri}_{lg}', t_dir, lang=lg)
+                ]
+                if lg != 'eng':
+                    fl_raw = _ocr._clean_non_eng_words(fl_raw, lg)
+                sc_sp = _ocr._score_lang_probe(sp_toks, lg)
+                sc_fl = _ocr._score_lang_probe(fl_raw, lg)
+                # Prefer spaced-cluster reading whenever it captures at least as much clean native script
+                cand_toks, cand_sc = (sp_toks, sc_sp) if sc_sp >= sc_fl * 0.96 else (fl_raw, sc_fl)
+                if cand_sc > best_sc:
+                    best_sc = cand_sc
+                    best_toks = cand_toks
+            best_toks.sort(key=lambda item: (item[1], item[2]))
+            row_words: list[dict] = []
+            carry_lead = False
+            for tok, lx0, lx1, conf in best_toks:
+                tok = _scripts.normalize_lyric(tok.replace('|', '').strip())
+                if not tok:
+                    continue
+                if all(c in hyphs + '.,' for c in tok):
+                    if any(c in hyphs for c in tok):
+                        if row_words and not row_words[-1]['text'].endswith('-'):
+                            row_words[-1]['text'] += '-'
+                        carry_lead = True
+                    continue
+                is_abj = _scripts.is_abjad_text(tok)
+                min_c = 0.0 if is_abj else 18.0
+                if conf < min_c or lx1 <= lx0:
+                    continue
+                # Split tokens with interior hyphens (e.g. 'Κύ-ρι-ε') proportionally across x0..x1
+                parts_h = [p for p in re.split('([' + re.escape(_ocr.JOINS) + ']+)', tok) if p]
+                span_w = float(lx1 - lx0) / max(1, len(tok))
+                pos_c = 0
+                idx_p = 0
+                while idx_p < len(parts_h):
+                    piece = parts_h[idx_p]
+                    plen = len(piece)
+                    if all(c in _ocr.JOINS for c in piece):
+                        if row_words and not row_words[-1]['text'].endswith('-'):
+                            row_words[-1]['text'] += '-'
+                        carry_lead = True
+                    elif _scripts.has_lyric_letters(piece):
+                        px0 = float(lx0) + pos_c * span_w
+                        px1 = float(lx0) + (pos_c + plen) * span_w
+                        has_next_h = (idx_p + 1 < len(parts_h) and all(c in _ocr.JOINS for c in parts_h[idx_p + 1]))
+                        txt_emit = ('-' if carry_lead else '') + piece + ('-' if has_next_h else '')
+                        carry_lead = False
+                        row_words.append({
+                            'text': txt_emit,
+                            'x0': px0,
+                            'x1': max(px0 + 1.0, px1),
+                            'top': float(by0),
+                            'bottom': float(by1),
+                        })
+                    pos_c += plen
+                    idx_p += 1
+            words.extend(row_words)
     return header_text, words
 
 
@@ -795,7 +867,7 @@ def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
 
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
-                         ocr: bool = False) -> dict | None:
+                         ocr: bool = False, language: str | None = None) -> dict | None:
     """Reads a scanned, photographed, or outlined Byzantine notation image into MusicXML.
 
     Returns the exact same score dict schema as `scorereader.byzantine.read_byzantine_page()`,
@@ -879,6 +951,25 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     # Remap rows and active columns to kept rows only
     old_to_new = {old_i: new_i for new_i, old_i in enumerate(keep_rows)}
     rows = [rows[old_i] for old_i in keep_rows]
+    # Re-discover below-row lyric bands on any kept neume row whose lyric band was previously masked
+    # by a rejected cursive-text/Arabic candidate row.
+    lyr_proj_post = seg.get('lyr_proj')
+    if lyr_proj_post is not None:
+        win_post = max(10, int(28 * scale))
+        for ri_p, r_p in enumerate(rows):
+            if 'lyr_y0' in r_p:
+                continue
+            lo_p = int(r_p['y1'] + 4 * scale)
+            hi_p = min(
+                int(rows[ri_p + 1]['y0'] - 20 * scale) if ri_p + 1 < len(rows) else h,
+                int(r_p['y1'] + 160 * scale),
+            )
+            if hi_p - lo_p >= win_post:
+                cs_p = np.convolve(lyr_proj_post[lo_p:hi_p], np.ones(win_post, dtype=np.int32), mode='valid')
+                best_p = int(np.argmax(cs_p))
+                if cs_p[best_p] >= win_post * 100 * scale:
+                    r_p['lyr_y0'] = lo_p + best_p
+                    r_p['lyr_y1'] = lo_p + best_p + win_post
     kept_idx = [i for i, (ri, _, _) in enumerate(col_meta) if ri in old_to_new]
     col_meta = [(old_to_new[col_meta[i][0]], col_meta[i][1], col_meta[i][2]) for i in kept_idx]
     step_p = step_p[kept_idx]
@@ -887,7 +978,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
 
     # Read optional title/mode text + OCR lyrics if requested.
     # When pdf_words are available, reconstruct top-of-page header in spatial reading order (excluding bottom footers!).
-    ocr_hdr, ocr_words = _ocr_header_and_lyrics(clean, rows, scale, use_tesseract=ocr)
+    ocr_hdr, ocr_words = _ocr_header_and_lyrics(clean, rows, scale, use_tesseract=ocr, language_spec=language)
     top_pdf_hdr = ''
     if pdf_words:
         hdr_lim = rows[0]['y_top'] + 15.0 * scale
@@ -1110,7 +1201,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         # Build row dicts in pixel coordinates compatible with byzantine._attach_lyrics (scale tolerantly!)
         s_inv = 1.0 / (4.1667 * scale)  # normalize 300-DPI px (~4.167 px/pt) -> pt-like scale for _attach_lyrics
         pt_rows = [{'y': r['y1'] * s_inv, 'top': r['y0'] * s_inv, 'size': (r['y1'] - r['y0']) * s_inv} for r in rows]
-        pt_words = [{'text': w['text'], 'x0': w['x0'] * s_inv, 'x1': w['x1'] * s_inv,
+        pt_words = [{'text': w['text'], 'fontname': w.get('fontname', ''),
+                     'x0': w['x0'] * s_inv, 'x1': w['x1'] * s_inv,
                      'top': w['top'] * s_inv, 'bottom': w['bottom'] * s_inv} for w in words]
         for ev in events:
             ev['_px_x0'], ev['_px_x1'], ev['_px_cx'] = ev['x0'], ev['x1'], ev['cx']

@@ -888,11 +888,20 @@ _SHORT_LYRIC_WORDS = frozenset({
     'a', 'i', 'o', 'to', 'of', 'in', 'on', 'is', 'be', 'we', 'he', 'me', 'us',
     'by', 'as', 'at', 'or', 'my', 'no', 'so', 'up', 'ye', 'do', 'go', 'if', 'it', 'an', 'am',
 })
+_NON_LYRIC_PHRASES = (
+    '©', 'copyright', 'rights reserved', 'all other rights', 'permission is granted',
+    'duplicate for', 'department of liturgical', 'www.', 'http://', 'https://',
+    'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
+    'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
+    'used with permission', 'pronounced:', 'pronunciation guide', 'excerpted from',
+    'adapted and arranged by', 'transcribed and arranged by',
+)
 
 
 def _alpha_lower(text: str) -> str:
     """Extracts Unicode letters in lowercase (supports Latin, Cyrillic/Slavonic, Greek, and Arabic)."""
-    return ''.join(ch for ch in text.lower() if ch.isalpha())
+    from .scripts import is_lyric_letter  # noqa: PLC0415
+    return ''.join(ch for ch in text.lower() if is_lyric_letter(ch))
 
 
 def _strip_edge_dynamics(row: list[dict], above: bool = False) -> list[dict]:
@@ -924,6 +933,19 @@ def _strip_edge_dynamics(row: list[dict], above: bool = False) -> list[dict]:
 def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: list[dict] | None,
                  staff: dict, space: float) -> bool:
     """Returns True when a band is a non-sung performance/editorial cue (e.g. 'Alternate-Tenor', 'end alt. tenor')."""
+    from .scripts import is_latin_only  # noqa: PLC0415
+
+    joined_raw = ''
+    for idx_s, s_it in enumerate(row):
+        if idx_s > 0:
+            joined_raw += '' if row[idx_s - 1].get('join') else ' '
+        joined_raw += s_it.get('text', '')
+    joined_low = joined_raw.strip().lower()
+    if any(p in joined_low for p in _NON_LYRIC_PHRASES):
+        return True
+    if joined_low.startswith('[') and joined_low.endswith(']') \
+            and ('...' in joined_low or '. .' in joined_low or '…' in joined_low):
+        return True
     toks = [_alpha_lower(s.get('text', '')) for s in row]
     toks = [t for t in toks if t]
     if not toks:
@@ -957,7 +979,7 @@ def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: 
     if any(w in _CUE_KEYWORDS for w in whole_words) and len(whole_words) <= 4 and not any(s.get('join') for s in row):
         return True
     # Garbled partial-width cue snippet sitting directly above a full-width lyric band (e.g. "end alt. tenor" -> "end it tremor").
-    if next_band is not None and next_row:
+    if next_band is not None and next_row and is_latin_only(joined_raw):
         gap = float(next_band['top'] - band['bottom'])
         staff_w = max(space, float(staff['x1'] - staff['x0']))
         real_toks = [t for t in toks if len(t) >= 2]
@@ -975,19 +997,41 @@ def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: 
     return False
 
 
-def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: float, row: list[dict]) -> bool:
+def _is_stacked_verse(band: dict, prev_band: dict, staves: list[dict], space: float, row: list[dict],
+                      prev_row: list[dict] | None = None) -> bool:
     """Returns True when a subsequent word row under a staff belongs to a stacked verse rather than a heading."""
+    from .scripts import is_latin_only  # noqa: PLC0415
+
     prev_h = max(space, float(prev_band['bottom'] - prev_band['top']))
     gap_prev = float(band['top'] - prev_band['bottom'])
     if gap_prev < -0.25 * prev_h:
         return False
-    if gap_prev > VERSE_GAP * prev_h:
-        return False
-    below = [st for st in staves if st['rows'][0] > band['bottom']]
-    if below:
-        gap_next = float(min(st['rows'][0] for st in below) - band['bottom'])
-        if gap_prev > 1.5 * space and gap_next < gap_prev:
+    seam_verse = False
+    if prev_row is not None and len(prev_row) >= 4 and len(row) >= 4 and 0.0 <= gap_prev <= 6.8 * prev_h:
+        sp_p = float(prev_row[-1]['x1'] - prev_row[0]['x0'])
+        sp_c = float(row[-1]['x1'] - row[0]['x0'])
+        ov_x = min(float(prev_row[-1]['x1']), float(row[-1]['x1'])) - max(float(prev_row[0]['x0']), float(row[0]['x0']))
+        if sp_c >= 0.55 * max(1.0, sp_p) and ov_x >= 0.65 * min(max(1.0, sp_p), max(1.0, sp_c)):
+            prev_mids = [0.5 * (float(s['x0']) + float(s['x1'])) for s in prev_row]
+            aligned = sum(
+                1 for s in row
+                if any(abs(0.5 * (float(s['x0']) + float(s['x1'])) - pm) <= 1.65 * space for pm in prev_mids)
+            )
+            non_lat_pair = (
+                not is_latin_only(' '.join(s.get('text', '') for s in prev_row))
+                or not is_latin_only(' '.join(s.get('text', '') for s in row))
+            )
+            both_hyph = any(s.get('join') for s in prev_row) and any(s.get('join') for s in row)
+            if aligned >= max(4, int(0.60 * len(row))) and (non_lat_pair or both_hyph):
+                seam_verse = True
+    if not seam_verse:
+        if gap_prev > VERSE_GAP * prev_h:
             return False
+        below = [st for st in staves if st['rows'][0] > band['bottom']]
+        if below:
+            gap_next = float(min(st['rows'][0] for st in below) - band['bottom'])
+            if gap_prev > 1.5 * space and gap_next < gap_prev:
+                return False
     if row and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
         return False
     toks = [_alpha_lower(s.get('text', '')) for s in row]
@@ -1368,6 +1412,7 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
 
     verse_of: dict[int, int] = {}
     last_band_of: dict[int, dict] = {}
+    last_row_of: dict[int, list[dict]] = {}
     last_recited_of: dict[int, tuple[dict[int, str], list[dict]]] = {}
     above_spans_of: dict[int, list[tuple[float, float]]] = {}
     above_cols_of: dict[int, set[int]] = {}
@@ -1443,7 +1488,7 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                 if k_pre > 0 and float(row[k_pre]['x0']) >= cut_bx - 0.50 * space:
                     row = row[k_pre:]
             if index in last_band_of:
-                if not _is_stacked_verse(band, last_band_of[index], staves, space, row):
+                if not _is_stacked_verse(band, last_band_of[index], staves, space, row, prev_row=last_row_of.get(index)):
                     continue
             elif row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
                 continue
@@ -1496,10 +1541,12 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                         merged_pt.update(tail_texts)
                         last_recited_of[index] = (merged_pt, row)
                         last_band_of[index] = band
+                        last_row_of[index] = row
                         continue
             verse = verse_of.get(index, 0) + 1
             verse_of[index] = verse
             last_band_of[index] = band
+            last_row_of[index] = row
             if verse == 1:
                 last_recited_of[index] = (texts, row)
             paren_set = _paren_indices(work)

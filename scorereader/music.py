@@ -1542,6 +1542,13 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
     return out
 
 
+_XML_STRIP_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]')
+
+
+def _clean_xml_text(val: object) -> str:
+    return _XML_STRIP_RE.sub('', str(val or ''))
+
+
 def _note_xml(note: dict, chord: bool) -> str:
     length = note['length']
     # A note of a triplet is drawn as a note one and a half times as long.
@@ -1578,11 +1585,16 @@ def _note_xml(note: dict, chord: bool) -> str:
         parts.append('<notations>' + ''.join(notations) + '</notations>')
     if note.get('lyrics'):
         for verse, text, syll in note['lyrics']:
+            clean_t = _clean_xml_text(text).strip()
+            if not clean_t:
+                continue
             syllabic = f'<syllabic>{syll}</syllabic>' if syll else ''
-            parts.append(f'<lyric number="{verse}">{syllabic}<text>{escape(text)}</text></lyric>')
+            parts.append(f'<lyric number="{verse}">{syllabic}<text>{escape(clean_t)}</text></lyric>')
     elif note.get('lyric'):
-        syllabic = f'<syllabic>{note["syllabic"]}</syllabic>' if note.get('syllabic') else ''
-        parts.append(f'<lyric number="1">{syllabic}<text>{escape(note["lyric"])}</text></lyric>')
+        clean_t = _clean_xml_text(note['lyric']).strip()
+        if clean_t:
+            syllabic = f'<syllabic>{note["syllabic"]}</syllabic>' if note.get('syllabic') else ''
+            parts.append(f'<lyric number="1">{syllabic}<text>{escape(clean_t)}</text></lyric>')
     parts.append('</note>')
     return ''.join(parts)
 
@@ -1604,7 +1616,9 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
            '"http://www.musicxml.org/dtds/partwise.dtd">',
            '<score-partwise version="4.0">']
     if title:
-        out.append(f'<work><work-title>{escape(title)}</work-title></work>')
+        clean_title = _clean_xml_text(title)
+        if clean_title:
+            out.append(f'<work><work-title>{escape(clean_title)}</work-title></work>')
     out.append('<identification><encoding><software>ScoreReader</software></encoding></identification>')
     out.append('<part-list>')
     for number in range(len(parts)):

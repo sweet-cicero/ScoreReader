@@ -402,10 +402,11 @@ def drawn_byzantine(source: Path, page: int, name: str | None, state_before: dic
 
 
 def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
-                      state_before: dict | None = None, ocr: bool = False) -> dict | None:
+                      state_before: dict | None = None, ocr: bool = False,
+                      drawing: str = 'auto', language: str | None = None) -> dict | None:
     """Reads a scanned, photographed, outlined, or non-vector (e.g. BZByzantina) Byzantine page."""
     # Never misread a pure digital prose page or a vector Western page on a dual-notation PDF as scanned Byzantine!
-    if grey is None and source.suffix.lower() == '.pdf' and source.is_file():
+    if grey is None and source.suffix.lower() == '.pdf' and source.is_file() and drawing == 'auto':
         if _is_digital_prose_page(source, page):
             return None
         if drawn(source, page, None) is not None:
@@ -419,7 +420,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
         return None
     page_text = ''
     pdf_words: list[dict] | None = None
-    if source.suffix.lower() == '.pdf' and source.is_file():
+    if drawing == 'auto' and source.suffix.lower() == '.pdf' and source.is_file():
         try:
             import logging
             import pdfplumber  # noqa: PLC0415
@@ -434,7 +435,12 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
                                   'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
                                   'EZFthora', 'EZ-Fthora', 'EZ Fthora', 'EZOxeia', 'EZ-Oxeia', 'EZ Oxeia', 'Neanes')
-                    kept = [w for w in raw_words if not any(sf in (w.get('fontname') or '') for sf in skip_fonts)]
+                    kept = [
+                        w for w in raw_words
+                        if (w.get('fontname') or '').lower() not in ('', 'unknown')
+                        and '(cid:' not in (w.get('text') or '')
+                        and not any(sf in (w.get('fontname') or '') for sf in skip_fonts)
+                    ]
                     page_text = ' '.join(w['text'] for w in kept[:40])
                     if kept:
                         pdf_words = [{
@@ -449,10 +455,11 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
             pass
     from .byz_scan import read_byzantine_image  # noqa: PLC0415
     return read_byzantine_image(grey, title=name or '', state_before=state_before,
-                                page_text=page_text, pdf_words=pdf_words, ocr=ocr)
+                                page_text=page_text, pdf_words=pdf_words, ocr=ocr,
+                                language=language)
 
 
-def word_list(path: str | None, ocr: bool = False):
+def word_list(path: str | None, ocr: bool = False, language: str | None = None):
     """The list of words for the words of a scan: from --words / SCOREREADER_WORDS, or the bundled offline English
     lexicon when `ocr` is enabled with English active and no path is given. Passing 'off' disables the lexicon."""
     path = path or setting('WORDS')
@@ -462,7 +469,8 @@ def word_list(path: str | None, ocr: bool = False):
         if not ocr:
             return None
         from . import ocr as _ocr, scripts as _scripts  # noqa: PLC0415
-        if not _scripts.has_english(_ocr.language()):
+        active_lang = _scripts.resolve_language(language) if language else _ocr.language()
+        if not _scripts.has_english(active_lang):
             return None
         from .lyrics import default_words  # noqa: PLC0415
         return default_words()
@@ -671,7 +679,8 @@ def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_i
     return count
 
 
-def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', ocr: bool = False) -> int:
+def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
+              ocr: bool = False, language: str | None = None) -> int:
     """Reads the words of the pages of a hymn that were read as images, all pages together (one copyist draws a
     letter the same way on each page), and sets each syllable under its note. Returns how many were set.
 
@@ -691,7 +700,7 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '', 
         count = 0
         opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
         for number, result in images:
-            count += set_under(result, read_rows(result['layers'], number, lex, opened), number)
+            count += set_under(result, read_rows(result['layers'], number, lex, opened, language_spec=language), number)
             result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
         return count
     glyphs = [glyph for number, result in images for glyph in page_glyphs(result['layers'], number)]
@@ -754,7 +763,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
              looked: tuple | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
              ties_before: list | None = None, meter_before: tuple | None = None,
              write_abc: bool = False, notation: str = 'auto',
-             byzantine_state: dict | None = None, page_idx: int = 0) -> tuple[int, dict, dict | None]:
+             byzantine_state: dict | None = None, page_idx: int = 0,
+             language: str | None = None) -> tuple[int, dict, dict | None]:
     """Does `command` ('read', 'layers' or 'layout') on one page and writes its files to `out`. Returns the exit
     code, the summary that the command prints, and what the reader gave (None when nothing was read). `looked` is
     what a first look at the page gave already: (the drawing's result or None, what prepare() gave or None). With
@@ -771,9 +781,11 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             if source.suffix.lower() == '.pdf' and drawing == 'auto':
                 result = drawn_byzantine(source, page, name, state_before=byzantine_state)
                 if result is None and not _is_non_byzantine_pdf_page(source, page):
-                    result = scanned_byzantine(source, page, name, state_before=byzantine_state, ocr=ocr)
+                    result = scanned_byzantine(source, page, name, state_before=byzantine_state,
+                                               ocr=ocr, drawing=drawing, language=language)
             else:
-                result = scanned_byzantine(source, page, name, state_before=byzantine_state, ocr=ocr)
+                result = scanned_byzantine(source, page, name, state_before=byzantine_state,
+                                           ocr=ocr, drawing=drawing, language=language)
             if result is None:
                 loc = f'{source}, page {page}' if source.suffix.lower() == '.pdf' else str(source)
                 print(f'ScoreReader: no Byzantine notation found on {loc}.', file=sys.stderr)
@@ -813,10 +825,12 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
     name = name or ready['stem']
     if not staves:
         if command == 'read' and notation == 'auto':
-            byz_img = scanned_byzantine(source, page, name, grey=grey, state_before=byzantine_state, ocr=ocr)
+            byz_img = scanned_byzantine(source, page, name, grey=grey, state_before=byzantine_state,
+                                        ocr=ocr, drawing=drawing, language=language)
             if byz_img is not None:
                 return read_one(command, source, page, out, name, drawing, looked=(byz_img, None),
-                                write_abc=write_abc, notation='byzantine', byzantine_state=byzantine_state)
+                                write_abc=write_abc, notation='byzantine',
+                                byzantine_state=byzantine_state, language=language)
         print(f'ScoreReader: no staff found on {source}' + (f', page {page}' if source.suffix.lower() == '.pdf' else '')
               + '. Check that the page is upright and holds music.', file=sys.stderr)
         return 1, {'name': name, 'staves': 0}, None
@@ -841,7 +855,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             if pdf_syls:
                 summary['syllables'] = pdf_syls
             elif lex or ocr:
-                summary['syllables'] = set_words([result], lex, shapes, name, ocr)
+                summary['syllables'] = set_words([result], lex, shapes, name, ocr, language=language)
             write_page(out, name, result, write_abc=write_abc)
             summary.update(systems=result['systems'], symbols='own', notes=_count_result_notes(result),
                            key=result['key'], clefs=result['clefs'])
@@ -877,7 +891,8 @@ def page_numbers(source: Path, wanted: str | None) -> list[int]:
 
 def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: str | None = None, drawing: str = 'auto',
               key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
-              write_abc: bool = False, notation: str = 'auto') -> tuple[int, dict]:
+              write_abc: bool = False, notation: str = 'auto',
+              language: str | None = None) -> tuple[int, dict]:
     """Reads the pages of a hymn in order and joins them: <name>.musicxml holds the whole hymn. Each page is also
     written as `read` writes it. The key signature holds for the whole hymn: a first look at every page lets the
     staves of all pages vote for it together. A page without a key signature has the key of the page before, and
@@ -915,15 +930,19 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                     if meta is not None:
                         b_res = drawn_byzantine(source, page, stem, state_before=byz_state) if meta['byz_family'] else None
                         if b_res is None and meta['byz_family'] is None and not meta['non_byz']:
-                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state,
+                                                      ocr=ocr, drawing=drawing, language=language)
                         elif b_res is None and meta['byz_family'] is not None and not _is_non_byzantine_pdf_page(source, page):
-                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state,
+                                                      ocr=ocr, drawing=drawing, language=language)
                     else:
                         b_res = drawn_byzantine(source, page, stem, state_before=byz_state)
                         if b_res is None and not _is_non_byzantine_pdf_page(source, page):
-                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                            b_res = scanned_byzantine(source, page, stem, state_before=byz_state,
+                                                      ocr=ocr, drawing=drawing, language=language)
                 else:
-                    b_res = scanned_byzantine(source, page, stem, state_before=byz_state, ocr=ocr)
+                    b_res = scanned_byzantine(source, page, stem, state_before=byz_state,
+                                              ocr=ocr, drawing=drawing, language=language)
                 if b_res is None:
                     told.append({'name': stem, 'source': str(source), 'page': page, 'read': False, 'staves': 0})
                     continue
@@ -1002,7 +1021,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             ready['layers'] = layers
             shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
         elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
-            byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state, ocr=ocr)
+            byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state,
+                                        ocr=ocr, drawing=drawing, language=language)
             if byz_res is not None:
                 has_byzantine = True
                 byz_state = byz_res.get('byzantine_state') or byz_state
@@ -1090,7 +1110,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             meter_before = page_meter or meter_before
     if not read:
         return 1, {'name': name, 'pages': told}
-    if (lex or ocr) and set_words(read, lex, shapes, name, ocr):
+    if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language):
         for stem, result in zip(stems, read):
             if result.get('layers') and not result.get('pdf_lyrics'):
                 write_page(out, stem, result, write_abc=write_abc)
@@ -1111,9 +1131,50 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     return 0, summary
 
 
+def read_folder(folder: Path, out: Path, drawing: str = 'auto', key_before: int | None = None,
+                lex=None, shapes: str | None = None, ocr: bool = False,
+                write_abc: bool = False, notation: str = 'auto',
+                language: str | None = None) -> tuple[int, dict]:
+    """Reads every PDF or PNG score inside `folder` (recursively) into matching subdirectories under `out`."""
+    start = time.time()
+    if not folder.is_dir():
+        print(f'ScoreReader: cannot open {folder}. Give a folder of PNG images or PDF files.', file=sys.stderr)
+        return 2, {}
+    skip_suffixes = ('.clean.png', '.staves.png', '.layers.png')
+    files = sorted(
+        p for p in folder.rglob('*')
+        if p.is_file() and p.suffix.lower() in ('.pdf', '.png')
+        and not p.name.lower().endswith(skip_suffixes)
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    items: list[dict] = []
+    ok_count = 0
+    for src in files:
+        rel = src.relative_to(folder)
+        sub_out = out / rel.parent / src.stem
+        code_i, sum_i = read_hymn(
+            [src], sub_out, src.stem, None, drawing, key_before, lex, shapes, ocr,
+            write_abc=write_abc, notation=notation, language=language,
+        )
+        if code_i == 0:
+            ok_count += 1
+        items.append({'source': str(rel), 'code': code_i, **sum_i})
+    summary = {
+        'folder': str(folder),
+        'files': len(files),
+        'read': ok_count,
+        'notes': sum(int(it.get('notes', 0)) for it in items),
+        'syllables': sum(int(it.get('syllables', 0)) for it in items),
+        'items': items,
+        'seconds': round(time.time() - start, 1),
+    }
+    (out / 'folder.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
+    return (0 if (ok_count > 0 or not files) else 1), summary
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='scorereader', description='Reads the pages of a score on this computer.')
-    parser.add_argument('command', choices=['read', 'hymn', 'layers', 'layout'])
+    parser.add_argument('command', choices=['read', 'hymn', 'folder', 'layers', 'layout'])
     parser.add_argument('source', nargs='+')
     parser.add_argument('--out', required=True)
     parser.add_argument('--page', type=int, default=1)
@@ -1152,31 +1213,46 @@ def main(argv=None) -> int:
     if args.headnet:
         os.environ['SCOREREADER_HEADNET'] = args.headnet
     if ocr:
-        from .ocr import available, missing_languages  # noqa: PLC0415
+        from .ocr import available, language_fallbacks, missing_languages  # noqa: PLC0415
         from .scripts import format_missing_langs_message  # noqa: PLC0415
         if not available():
             parser.error('Tesseract is not installed on this computer; without --tesseract the reader needs no model')
-        miss = missing_languages()
+        miss = missing_languages(args.language)
         if miss:
             parser.error(format_missing_langs_message(miss))
-    if args.command == 'hymn':
+        fbs = language_fallbacks(args.language)
+        if fbs:
+            fb_str = ', '.join(f"'{k}' -> '{v}'" for k, v in fbs.items())
+            print(f'ScoreReader: Tesseract traineddata fallback active ({fb_str}).', file=sys.stderr)
+    if args.command == 'folder':
+        if len(args.source) > 1:
+            parser.error('folder takes one directory path')
+        code, summary = read_folder(
+            Path(args.source[0]), Path(args.out), args.drawing, args.key_before,
+            word_list(args.words, ocr=ocr, language=args.language), shapes, ocr,
+            write_abc=args.abc, notation=args.notation, language=args.language,
+        )
+    elif args.command == 'hymn':
         if args.pages is not None:
             try:
                 _parse_pages(args.pages)
             except ValueError as exc:
                 parser.error(str(exc))
         code, summary = read_hymn([Path(source) for source in args.source], Path(args.out), args.name, args.pages,
-                                  args.drawing, args.key_before, word_list(args.words, ocr=ocr), shapes, ocr,
-                                  write_abc=args.abc, notation=args.notation)
+                                  args.drawing, args.key_before, word_list(args.words, ocr=ocr, language=args.language),
+                                  shapes, ocr, write_abc=args.abc, notation=args.notation, language=args.language)
     else:
         if len(args.source) > 1:
             parser.error(f'{args.command} takes one page; `hymn` reads several')
         if args.page < 1:
             parser.error('--page must be >= 1')
-        code, summary, _ = read_one(args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
-                                    args.key_before, lex=word_list(args.words, ocr=ocr) if args.command == 'read' else None, shapes=shapes,
-                                    ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read',
-                                    notation=args.notation)
+        code, summary, _ = read_one(
+            args.command, Path(args.source[0]), args.page, Path(args.out), args.name, args.drawing,
+            args.key_before,
+            lex=word_list(args.words, ocr=ocr, language=args.language) if args.command == 'read' else None,
+            shapes=shapes, ocr=ocr and args.command == 'read', write_abc=args.abc and args.command == 'read',
+            notation=args.notation, language=args.language,
+        )
     if summary:
         print(json.dumps(summary))
     return code
