@@ -37,6 +37,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
 ROOT = Path(__file__).resolve().parent.parent
+SHARED_REPO = Path('/home/sweet_cicero/Projects/ScoreReader')
 sys.path.insert(0, str(ROOT))
 
 from scorereader.byz_scan import (
@@ -55,6 +56,7 @@ from scorereader.byzantine import (
     EZ_MARTYRIA,
     EZ_PRECOMP_DUR,
     EZ_SPEC1_STEPS,
+    EZ_SPEC1_TIME,
     EZ_STEPS,
     EZ_TIME,
     NEANES_BARLINES,
@@ -74,10 +76,23 @@ from scorereader.byzantine import (
 logging.getLogger('pdfminer').setLevel(logging.ERROR)
 
 
+def _find_corpus_dir(cli_arg: str | None = None) -> Path:
+    if cli_arg:
+        p = Path(cli_arg)
+        if (p / 'library_inventory.json').is_file():
+            return p
+    for base in (ROOT, SHARED_REPO):
+        cand = base / 'out' / 'antiochian-music'
+        if (cand / 'library_inventory.json').is_file():
+            return cand
+    raise FileNotFoundError('Could not locate out/antiochian-music/library_inventory.json')
+
+
 def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
     """Extracts ground-truth melody rows with bound modifiers and step/time/mart labels."""
     gid_tables = _ez_gid_tables(page) if family == 'EZ' else {}
     byz_items: list[dict] = []
+    seen_ez_pos: dict[tuple[str, int], list[tuple[float, float]]] = {}
     for c in page.chars:
         ch = c.get('text') or ''
         if not ch or ch in (' ', '\uF020'):
@@ -87,11 +102,19 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
             code = ord(ch) if (family == 'Neanes' and len(ch) == 1) else _ez_code(ch, gid_tables.get(raw_fn))
             if code < 0:
                 continue
+            x0_f = float(c['x0'])
+            bot_f = float(c['bottom'])
+            nfn = _norm_font(raw_fn)
+            if family == 'EZ':
+                prev_pts = seen_ez_pos.setdefault((nfn, code), [])
+                if any(abs(px - x0_f) < 0.6 and abs(pb - bot_f) < 0.6 for px, pb in prev_pts):
+                    continue
+                prev_pts.append((x0_f, bot_f))
             byz_items.append({
-                'x0': float(c['x0']), 'x1': float(c['x1']),
-                'cx': (float(c['x0']) + float(c['x1'])) / 2.0,
-                'top': float(c['top']), 'bottom': float(c['bottom']),
-                'size': float(c['size']), 'font': _norm_font(raw_fn),
+                'x0': x0_f, 'x1': float(c['x1']),
+                'cx': (x0_f + float(c['x1'])) / 2.0,
+                'top': float(c['top']), 'bottom': bot_f,
+                'size': float(c['size']), 'font': nfn,
                 'code': code, '_ord': len(byz_items),
             })
     all_rows = _cluster_rows(byz_items)
@@ -111,8 +134,12 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
             if idx in bound_mods:
                 continue
             fn, cd = it['font'], it['code']
-            is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (family == 'EZ' and fn == 'EZPsaltica' and cd in EZ_BARLINES)
-            is_mart = (family == 'Neanes' and cd in NEANES_MARTYRIA) or (family == 'EZ' and fn == 'EZPsaltica' and cd in EZ_MARTYRIA)
+            is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (
+                family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_BARLINES
+            )
+            is_mart = (family == 'Neanes' and cd in NEANES_MARTYRIA) or (
+                family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_MARTYRIA
+            )
             if is_bar:
                 bars_marts.append({'kind': 'barline', 'cx': it['cx'], 'x0': it['x0'], 'x1': it['x1']})
                 continue
@@ -150,24 +177,38 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
                     if mcd in EZ_ADD_STEP:
                         add_step += EZ_ADD_STEP[mcd]
                     elif mcd in EZ_TIME:
-                        times.append(EZ_TIME[mcd])
+                        tk = EZ_TIME[mcd]
+                        if tk == 'digorgon_1note':
+                            tk = 'digorgon' if len(steps) == 1 else 'gorgon'
+                        times.append(tk)
+                elif family == 'EZ' and mfn == 'EZSpecialI' and mcd in EZ_SPEC1_TIME:
+                    tk = EZ_SPEC1_TIME[mcd]
+                    if tk == 'heteron_2note':
+                        tk = 'gorgon'
+                    times.append(tk)
             if add_step and steps:
                 steps = (steps[0] + add_step,) + steps[1:]
             if family == 'Neanes' and cd in (0xE025, 0xE08B):
                 times.append('gorgon_first')
-            if family == 'EZ' and fn == 'EZSpecialI' and cd == 0x79:
+            if family == 'EZ' and fn == 'EZSpecialI' and cd in (0x79, 0x74):
                 times.append('gorgon_first')
 
             # Match scorereader.byzantine's exact temporal semantics
-            if family == 'EZ' and 'gorgon' in times and 'parestigmene' in times:
-                times = [t for t in times if t not in ('gorgon', 'parestigmene')] + ['gorgon_dot_r']
+            has_antikenoma = 'antikenoma' in times
+            if family == 'EZ' and 'gorgon' in times and ('parestigmene' in times or 'hapli' in times) and not has_antikenoma:
+                times = [t for t in times if t not in ('gorgon', 'parestigmene', 'hapli')] + ['gorgon_dot_r']
 
             is_first_half_2n = len(steps) == 2 and (
                 (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025))
-                or (family == 'EZ' and fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F))
+                or (family == 'EZ' and (
+                    (fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F))
+                    or (fn == 'EZSpecialI' and cd in (0x47, 0x4F))
+                ))
             )
-            has_plus1 = ('klasma' in times) or ('argon' in times) or (
-                'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times
+            has_plus1 = (not has_antikenoma) and (
+                ('klasma' in times)
+                or ('argon' in times)
+                or ('hapli' in times and 'gorgon' not in times and 'parestigmene' not in times)
             )
 
             t_label = 'none'
@@ -189,6 +230,11 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
                 t_label = 'klasma'
 
             if steps not in STEP_TO_ID or t_label not in TIME_TO_ID:
+                # Mark out-of-vocab rare intervals as 'skip' so overlapping crops are never mislabeled 'non_note'!
+                gt_tokens.append({
+                    'kind': 'skip',
+                    'cx': it['cx'], 'x0': it['x0'], 'x1': it['x1'],
+                })
                 continue
             gt_tokens.append({
                 'kind': 'note',
@@ -302,8 +348,8 @@ def _extract_pdf_worker(args: tuple[str, int, str, bool]) -> list[tuple[np.ndarr
                 continue
             for x0, x1 in irw['cols']:
                 hits_n = [t for t in prw['notes'] if x0 - 6 <= t['cx'] * sx <= x1 + 6]
-                if len(hits_n) > 1:
-                    continue  # skip rare merged 2-note columns during training
+                if len(hits_n) > 1 or any(t.get('kind') == 'skip' for t in hits_n):
+                    continue  # skip rare merged 2-note or out-of-vocab columns during training
                 if len(hits_n) == 1:
                     tok = hits_n[0]
                     step_id, time_id, mart_id = tok['step_id'], tok['time_id'], 0
@@ -341,30 +387,37 @@ class ByzDataset(Dataset):
 
     def __getitem__(self, idx: int):
         img = self.xs[idx].astype(np.float32) / 255.0
+        s_lbl = int(self.ys_step[idx])
         if self.augment:
             # 1. Cross-font stroke morphology (isotropic + anisotropic horizontal/vertical serif & bar flattening)
-            r = random.random()
-            if r < 0.18:
-                k = random.choice([2, 3])
-                img = cv2.dilate(img, np.ones((k, k), np.uint8), iterations=1)
-            elif r < 0.30:
-                # Flatten/widen horizontal bars (bridges curved Neanes/EZ -> flat rectangular BZByzantina Oligons)
-                img = cv2.dilate(img, np.ones((1, 3), np.uint8), iterations=1)
-                if random.random() < 0.45:
-                    img = cv2.erode(img, np.ones((2, 1), np.uint8), iterations=1)
-            elif r < 0.46:
-                img = cv2.erode(img, np.ones((2, 2), np.uint8), iterations=1)
-            elif r < 0.54:
-                img = cv2.dilate(img, np.ones((2, 1), np.uint8), iterations=1)
+            if s_lbl == STEP_TO_ID['barline'] and random.random() < 0.45:
+                # Widen thin vector barlines to bridge thicker serifed monochrome barlines
+                img = cv2.dilate(img, np.ones((1, random.choice([2, 3])), np.uint8), iterations=1)
+            else:
+                r = random.random()
+                if r < 0.18:
+                    k = random.choice([2, 3])
+                    img = cv2.dilate(img, np.ones((k, k), np.uint8), iterations=1)
+                elif r < 0.32:
+                    # Flatten/widen horizontal bars (bridges curved Neanes/EZ -> flat rectangular monochrome Oligons)
+                    img = cv2.dilate(img, np.ones((1, 3), np.uint8), iterations=1)
+                    if random.random() < 0.45:
+                        img = cv2.erode(img, np.ones((2, 1), np.uint8), iterations=1)
+                elif r < 0.46:
+                    img = cv2.erode(img, np.ones((2, 2), np.uint8), iterations=1)
+                elif r < 0.56:
+                    img = cv2.dilate(img, np.ones((random.choice([2, 3]), 1), np.uint8), iterations=1)
+                elif r < 0.62:
+                    img = cv2.morphologyEx(img, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
 
-            # 2. Cross-font scale, aspect-ratio stretch, calligraphic shear/slant, rotation & baseline jitter
+            # 2. Cross-font scale, wide-kerning aspect stretch, calligraphic shear/slant, rotation & baseline jitter
             if random.random() < 0.88:
                 ang = random.uniform(-4.5, 4.5)
-                sx = random.uniform(0.72, 1.25)
-                sy = random.uniform(0.72, 1.25)
-                shx = random.uniform(-0.14, 0.14) if random.random() < 0.55 else 0.0
-                tx = random.uniform(-3.0, 3.0)
-                ty = random.uniform(-2.6, 2.6)
+                sx = random.uniform(0.68, 1.30)
+                sy = random.uniform(0.70, 1.26)
+                shx = random.uniform(-0.17, 0.17) if random.random() < 0.58 else 0.0
+                tx = random.uniform(-3.3, 3.3)
+                ty = random.uniform(-3.0, 3.0)
                 rad = np.deg2rad(ang)
                 ca, sa = float(np.cos(rad)), float(np.sin(rad))
                 a00 = sx * ca
@@ -378,26 +431,40 @@ class ByzDataset(Dataset):
                 ], dtype=np.float32)
                 img = cv2.warpAffine(img, m, (CROP_SIZE, CROP_SIZE), flags=cv2.INTER_LINEAR, borderValue=0.0)
 
-            # 3. Occasional clipped edge speck (simulates residual adjacent-row fthora / lyric / drone edge pixel)
+            # 3. Occasional clipped edge speck (adjacent-row fthora/lyric top/bottom or tight-kerned neighbor left/right)
             if random.random() < 0.09:
                 ex = random.randint(6, CROP_SIZE - 12)
                 ew = random.randint(3, 9)
                 eh = random.randint(1, 3)
                 ey = 0 if random.random() < 0.5 else (CROP_SIZE - eh)
-                img[ey:ey + eh, ex:ex + ew] = np.maximum(img[ey:ey + eh, ex:ex + ew], random.uniform(0.25, 0.75))
+                img[ey:ey + eh, ex:ex + ew] = np.maximum(img[ey:ey + eh, ex:ex + ew], random.uniform(0.25, 0.85))
+            if random.random() < 0.07:
+                ey = random.randint(8, CROP_SIZE - 16)
+                eh = random.randint(3, 9)
+                ew = random.randint(1, 2)
+                ex = 0 if random.random() < 0.5 else (CROP_SIZE - ew)
+                img[ey:ey + eh, ex:ex + ew] = np.maximum(img[ey:ey + eh, ex:ex + ew], random.uniform(0.25, 0.85))
 
-            # 4. Blur, red/grey ink contrast & gamma, and photocopy grain noise
-            if random.random() < 0.38:
-                img = cv2.GaussianBlur(img, (3, 3), random.uniform(0.4, 1.1))
+            # 4. Monochrome ink-shade decoupling (saturates mid-gray red martyriai/fthorai/gorgons to pure 1.0 black
+            #    so monochrome scans have zero ink-intensity shortcut) vs natural grayscale contrast & blur
             if random.random() < 0.45:
-                gamma = random.uniform(0.78, 1.32)
-                gain = random.uniform(0.45, 1.28)
-                img = np.clip((np.clip(img, 0.0, 1.0) ** gamma) * gain, 0.0, 1.0)
+                thr = random.uniform(0.16, 0.36)
+                soft_w = random.uniform(0.03, 0.14)
+                img = np.clip((img - thr) / soft_w, 0.0, 1.0)
+                if random.random() < 0.50:
+                    img = cv2.GaussianBlur(img, (3, 3), random.uniform(0.35, 0.85))
+            else:
+                if random.random() < 0.38:
+                    img = cv2.GaussianBlur(img, (3, 3), random.uniform(0.4, 1.1))
+                if random.random() < 0.55:
+                    gamma = random.uniform(0.76, 1.35)
+                    gain = random.uniform(0.42, 1.30)
+                    img = np.clip((np.clip(img, 0.0, 1.0) ** gamma) * gain, 0.0, 1.0)
             if random.random() < 0.32:
                 img = np.clip(img + np.random.normal(0.0, random.uniform(0.01, 0.048), img.shape).astype(np.float32), 0.0, 1.0)
         return (
             torch.from_numpy(img[None, :, :]),
-            int(self.ys_step[idx]),
+            s_lbl,
             int(self.ys_time[idx]),
             int(self.ys_mart[idx]),
         )
@@ -417,11 +484,11 @@ class ByzNet(nn.Module):
         self.c5 = nn.Conv2d(160, 160, 3, padding=1)
         self.b5 = nn.BatchNorm2d(160)
         # 3x3 avg+max spatial pyramid pool on 6x6 feature map -> 160 * 9 = 1440
-        self.fc = nn.Linear(160 * 9, 192)
+        self.fc = nn.Linear(160 * 9, 224)
         self.drop = nn.Dropout(0.16)
-        self.step_head = nn.Linear(192, len(STEP_CLASSES))
-        self.time_head = nn.Linear(192, len(TIME_CLASSES))
-        self.mart_head = nn.Linear(192, 8)
+        self.step_head = nn.Linear(224, len(STEP_CLASSES))
+        self.time_head = nn.Linear(224, len(TIME_CLASSES))
+        self.mart_head = nn.Linear(224, 8)
 
     def forward(self, x: torch.Tensor):
         x = F.max_pool2d(F.relu(self.b1(self.c1(x))), 2)
@@ -480,7 +547,11 @@ def export_npz(model: ByzNet, out_path: Path, sample_crops: np.ndarray) -> None:
     wts_f16 = {k: v.astype(np.float16) for k, v in wts_f32.items()}
     np.savez_compressed(str(out_path), **wts_f16)
     size_kb = out_path.stat().st_size / 1024.0
-    loaded = {k: v.astype(np.float32) for k, v in np.load(str(out_path)).items()}
+    raw_npz = np.load(str(out_path), allow_pickle=False)
+    for k in raw_npz.files:
+        arr = raw_npz[k]
+        assert arr.dtype == np.float16 and np.isfinite(arr).all(), f'Non-finite or non-fp16 weight in {k}'
+    loaded = {k: raw_npz[k].astype(np.float32) for k in raw_npz.files}
     ps_n, pt_n, pm_n = _predict_cnn(sample_crops[:32].astype(np.float32) / 255.0, loaded)
     diff = max(float(np.abs(ps_t - ps_n).max()), float(np.abs(pt_t - pt_n).max()), float(np.abs(pm_t - pm_n).max()))
     print(f'Exported {out_path} ({size_kb:.1f} KB), PyTorch-vs-NumPy max prob diff = {diff:.6f}')
@@ -490,9 +561,11 @@ def export_npz(model: ByzNet, out_path: Path, sample_crops: np.ndarray) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--pages-per-family', type=int, default=420)
-    ap.add_argument('--epochs', type=int, default=26)
-    ap.add_argument('--workers', type=int, default=12)
+    ap.add_argument('--corpus-dir', default=None, help='Path to out/antiochian-music')
+    ap.add_argument('--pages-per-family', type=int, default=560)
+    ap.add_argument('--val-pages-per-family', type=int, default=54)
+    ap.add_argument('--epochs', type=int, default=30)
+    ap.add_argument('--workers', type=int, default=16)
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--out', default=str(ROOT / 'scorereader/byznet.npz'))
     args = ap.parse_args()
@@ -502,7 +575,7 @@ def main() -> None:
     torch.manual_seed(args.seed)
 
     t0 = time.time()
-    lib = ROOT / 'out/antiochian-music'
+    lib = _find_corpus_dir(args.corpus_dir)
     inv = json.load(open(lib / 'library_inventory.json'))
     import pdfplumber
 
@@ -510,7 +583,7 @@ def main() -> None:
     val_jobs: list[tuple[str, int, str, bool]] = []
     for fam in ('Neanes', 'EZ'):
         cands = [r for r in inv['files'] if r['category'] in ('vector_dual', 'vector_byzantine') and r['pages'] <= 12
-                 and not any('BZ' in f for f in r.get('fonts', []))
+                 and not any('bz' in f.lower() for f in r.get('fonts', []))
                  and (
                      (fam == 'Neanes' and any('Neanes' in f for f in r.get('fonts', []))) or
                      (fam == 'EZ' and any('EZPsaltica' in f or 'EZ-Psaltica' in f for f in r.get('fonts', []))
@@ -521,14 +594,17 @@ def main() -> None:
         n_tr = 0
         n_va = 0
         for r in cands:
-            if n_tr >= args.pages_per_family and n_va >= 36:
+            if n_tr >= args.pages_per_family and n_va >= args.val_pages_per_family:
                 break
             bucket = int(hashlib.md5(r['rel_path'].encode()).hexdigest()[:8], 16) % 10
             # STRICT ZERO-LEAKAGE: bucket 0 is held-out evaluation test set — NEVER load for train OR val!
             if bucket == 0:
                 continue
+            assert bucket != 0
+            assert r['category'] in ('vector_dual', 'vector_byzantine')
+            assert not any('bz' in f.lower() for f in r.get('fonts', []))
             is_val = (bucket == 1)
-            if is_val and n_va >= 36:
+            if is_val and n_va >= args.val_pages_per_family:
                 continue
             if not is_val and n_tr >= args.pages_per_family:
                 continue
@@ -536,11 +612,13 @@ def main() -> None:
             try:
                 with pdfplumber.open(str(p)) as pdf:
                     for pi, pg in enumerate(pdf.pages, 1):
+                        if any('bz' in (c.get('fontname') or '').lower() for c in pg.chars):
+                            continue
                         if _detect_family(pg.chars) == fam:
                             if is_val:
                                 val_jobs.append((str(p), pi, fam, False))
                                 n_va += 1
-                                if n_va >= 36:
+                                if n_va >= args.val_pages_per_family:
                                     break
                             else:
                                 train_jobs.append((str(p), pi, fam, True))
@@ -614,7 +692,7 @@ def main() -> None:
             loss_m_pos = crit_m(om_[mart_mask], bm[mart_mask]) if mart_mask.any() else 0.0
             non_mart_mask = ~mart_mask
             loss_m_neg = crit_m(om_[non_mart_mask], bm[non_mart_mask]) if non_mart_mask.any() else 0.0
-            loss = loss_s + 0.65 * loss_t + 0.50 * loss_m_pos + 0.08 * loss_m_neg
+            loss = loss_s + 0.65 * loss_t + 0.75 * loss_m_pos + 0.12 * loss_m_neg
             loss.backward()
             opt.step()
             tot_loss += float(loss.item())
@@ -623,6 +701,7 @@ def main() -> None:
 
         model.eval()
         s_ok = s_tot = t_ok = t_tot = m_ok = m_tot = 0
+        ms_ok = mm_ok = 0
         with torch.no_grad():
             for bx, bs, bt, bm in va_ld:
                 os_, ot_, om_ = model(bx)
@@ -636,16 +715,29 @@ def main() -> None:
                 if mm.any():
                     m_ok += int((om_[mm, 1:].argmax(1) + 1 == bm[mm]).sum())
                     m_tot += int(mm.sum())
+                # Also validate monochrome-binarized crops (simulating pure-black monochrome typography on MD5%10==1 val)
+                bx_mono = torch.clamp((bx - 0.25) / 0.08, 0.0, 1.0)
+                mos_, _, mom_ = model(bx_mono)
+                ms_ok += int((mos_.argmax(1) == bs).sum())
+                if mm.any():
+                    mm_ok += int((mom_[mm, 1:].argmax(1) + 1 == bm[mm]).sum())
         sa = 100.0 * s_ok / max(1, s_tot)
         ta = 100.0 * t_ok / max(1, t_tot)
         ma = 100.0 * m_ok / max(1, m_tot)
-        score = 0.65 * sa + 0.25 * ta + 0.10 * ma
+        msa = 100.0 * ms_ok / max(1, s_tot)
+        mma = 100.0 * mm_ok / max(1, m_tot)
+        score = 0.42 * sa + 0.20 * msa + 0.20 * ta + 0.10 * ma + 0.08 * mma
         is_best = score > best_score
         if is_best:
             best_score = score
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
-        if ep in (1, 5, 10, 15, 20, args.epochs) or is_best:
-            print(f'  ep {ep:2d}/{args.epochs} loss={tot_loss/max(1,n_b):.4f} | val step={sa:5.2f}% time={ta:5.2f}% mart={ma:5.2f}% (best={best_score:5.2f}%) [{time.time()-t0:.0f}s]', flush=True)
+        if ep in (1, 5, 10, 15, 20, 25, args.epochs) or is_best:
+            print(
+                f'  ep {ep:2d}/{args.epochs} loss={tot_loss/max(1,n_b):.4f} | '
+                f'val step={sa:5.2f}% (mono={msa:5.2f}%) time={ta:5.2f}% mart={ma:5.2f}% (mono={mma:5.2f}%) '
+                f'(best={best_score:5.2f}%) [{time.time()-t0:.0f}s]',
+                flush=True,
+            )
 
     if best_state is not None:
         model.load_state_dict(best_state)

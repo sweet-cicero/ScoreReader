@@ -4819,6 +4819,128 @@ def test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr() -> None:
                 os.environ['SCOREREADER_OCR_SECOND'] = prev_sec_env
 
 
+def test_byzantine_viterbi_deskew_mode_and_weights() -> None:
+    """Item 2 regression tests: bias-free row-wise calligraphic _deskew_byz, lyric-less upper mode-header y_top guard,
+    kerning/branch/accidental _parse_scan_mode_text, page-wide bidirectional _viterbi_decode_page (backward start_dia
+    inference, n>50 long-phrase step repair, octave-gamut guard, stanza-opening reset martyria, wide false-martyria
+    rejection), and fp16 allow_pickle=False byznet.npz offline contract."""
+    from scorereader import byz_scan
+
+    # 1. Offline fp16 byznet.npz contract
+    assert byz_scan.DEFAULT_WEIGHTS.is_file(), f'Missing {byz_scan.DEFAULT_WEIGHTS}'
+    size_kb = byz_scan.DEFAULT_WEIGHTS.stat().st_size / 1024.0
+    assert size_kb <= 2560.0, f'byznet.npz exceeds 2.5 MB budget: {size_kb:.1f} KB'
+    raw_npz = np.load(str(byz_scan.DEFAULT_WEIGHTS), allow_pickle=False)
+    for k in raw_npz.files:
+        arr = raw_npz[k]
+        assert arr.dtype == np.float16 and np.isfinite(arr).all(), f'Invalid fp16 weight {k}'
+    assert (7,) in byz_scan.STEP_TO_ID and (-3, 1) in byz_scan.STEP_TO_ID and len(byz_scan.STEP_CLASSES) == 26
+
+    # 2. _deskew_byz zero-bias on calligraphic slanted strokes (0.00 deg stays level; +1.45 deg straightens)
+    clean_pg = np.full((920, 2100), 255, dtype=np.uint8)
+    for ry in (220, 470, 720):
+        for i in range(10):
+            x0 = 180 + i * 170
+            cv2.line(clean_pg, (x0, ry + 5), (x0 + 58, ry - 4), 0, 7)
+            cv2.rectangle(clean_pg, (x0 + 12, ry + 56), (x0 + 36, ry + 78), 0, -1)
+    d_clean = byz_scan._deskew_byz(clean_pg)
+    yl_0 = np.where(d_clean[185:255, 175:280] < 128)[0]
+    yr_0 = np.where(d_clean[185:255, 1680:1820] < 128)[0]
+    assert abs(float(yl_0.mean()) - float(yr_0.mean())) < 2.0, f'0-deg calligraphic row tilted: {yl_0.mean()} vs {yr_0.mean()}'
+
+    rot_m = cv2.getRotationMatrix2D((1050.0, 460.0), 1.45, 1.0)
+    tilted_pg = cv2.warpAffine(clean_pg, rot_m, (2100, 920), flags=cv2.INTER_LINEAR, borderValue=255)
+    d_tilt = byz_scan._deskew_byz(tilted_pg)
+    seg_tilt = byz_scan.segment_byzantine_image(d_tilt, deskew=False)
+    assert len(seg_tilt['rows']) == 3, f'Expected 3 straightened rows, got {len(seg_tilt["rows"])}'
+    row0_cols = seg_tilt['rows'][0]['cols']
+    assert len(row0_cols) >= 9, f'Right-margin neumes clipped after deskew: {row0_cols}'
+
+    # 3. Lyric-less centered mode-signature strip above Row 0 must NOT slice Row 0 via a phantom +65px lyric band
+    hdr_pg = clean_pg.copy()
+    cv2.line(hdr_pg, (920, 140), (980, 140), 0, 7)
+    cv2.line(hdr_pg, (1020, 140), (1085, 140), 0, 7)
+    seg_hdr = byz_scan.segment_byzantine_image(hdr_pg, deskew=False)
+    mel_row0 = [r for r in seg_hdr['rows'] if abs(r['yc'] - 220.0) < 25.0]
+    assert mel_row0 and mel_row0[0]['y_top'] <= 185, f'Row 0 y_top clipped by upper header: {mel_row0}'
+
+    # 4. _parse_scan_mode_text modal branches, spaced kerning, fake-bold 4x text, accidentals & copyright immunity
+    assert byz_scan._parse_scan_mode_text('Mode 4 P lagal ( Triphonos ) Ga = F#') == (31, 'diatonic_ni', 'Plagal 4', True)
+    assert byz_scan._parse_scan_mode_text('Plagal of the First Tone Pentaphonos Ke = A') == (33, 'diatonic_ni', 'Plagal 1', True)
+    assert byz_scan._parse_scan_mode_text('F o u r t h  M o d e  Legetos') == (30, 'diatonic_ni', 'Tone 4', True)
+    assert byz_scan._parse_scan_mode_text('PPPPllllaaaaggggaaaallll  IIIIIIII  from  Pa') == (29, 'hard_chromatic_pa', 'Plagal 2', True)
+    assert byz_scan._parse_scan_mode_text('Grave Mode Zo = Bb') == (27, 'diatonic_ga', 'Grave (Tone 7)', True)
+    assert byz_scan._parse_scan_mode_text('Mode II Thi = G Copyright 2024') == (32, 'soft_chromatic', 'Tone 2', True)
+
+    # 5. Page-wide bidirectional _viterbi_decode_page:
+    #    - Backward opening start_dia inference (Plagal 4 unprinted Triphonos Ga=31)
+    #    - Wide false-martyria rejection (col_w_px=105 > 86*u_row)
+    #    - Stanza-opening reset martyria across large dy gap preserving preceding phrase cadence
+    #    - Long-phrase (n=57 > 50) step uncertainty repair + (+7,) octave-gamut guard
+    n_cls = len(byz_scan.STEP_CLASSES)
+    n_cols = 64
+    sp = np.full((n_cols, n_cls), 1e-5, dtype=np.float32)
+    mp_arr = np.full((n_cols, 8), 1e-5, dtype=np.float32)
+    mp_arr[:, 0] = 0.99
+    meta: list[tuple[int, int, int]] = []
+    fake_rows = [
+        {'yc': 200.0, 'neume_scale': 1.0},
+        {'yc': 550.0, 'neume_scale': 1.0},  # dy=350 >= 1.55*200 stanza gap
+        {'yc': 750.0, 'neume_scale': 1.0},
+        {'yc': 950.0, 'neume_scale': 1.0},
+    ]
+
+    # Cols 0..2: notes (+1, -1, 0 -> net 0)
+    for ci, st in enumerate(((1,), (-1,), (0,))):
+        sp[ci, byz_scan.STEP_TO_ID[st]] = 0.96
+        meta.append((0, 100 + ci * 80, 155 + ci * 80))
+    # Col 3: wide header/neume ligature (w=105px > 86px) falsely scored as martyria M:Ni (0.72) vs (0,) ison (0.25)
+    sp[3, byz_scan.STEP_TO_ID['martyria']] = 0.72
+    sp[3, byz_scan.STEP_TO_ID[(0,)]] = 0.25
+    mp_arr[3, :] = 1e-5
+    mp_arr[3, 0 + 1] = 0.85
+    meta.append((0, 350, 455))
+    # Col 4: genuine cadential martyria M:Ga (pc=3 -> 31, w=44px)
+    sp[4, byz_scan.STEP_TO_ID['martyria']] = 0.93
+    mp_arr[4, :] = 1e-5
+    mp_arr[4, 3 + 1] = 0.95
+    meta.append((0, 480, 524))
+    # Col 5: stanza-opening reset martyria M:Ke (pc=5 -> 33) on Row 1 after stanza gap (yc=550, dy=350 >= 1.55*200)
+    sp[5, byz_scan.STEP_TO_ID['martyria']] = 0.94
+    mp_arr[5, :] = 1e-5
+    mp_arr[5, 5 + 1] = 0.96
+    meta.append((1, 100, 144))
+    # Cols 6..62 (57 notes > 50): all (0,) except Col 12 has (+7,) (0.53) vs (0,) (0.43) octave-gamut trap,
+    # and Col 35 has (+1,) (0.51) vs (0,) (0.44) 1-step uncertainty; Col 63 = cadential M:Ke (pc=5 -> 33).
+    for ci in range(6, 63):
+        if ci == 12:
+            sp[ci, byz_scan.STEP_TO_ID[(7,)]] = 0.53
+            sp[ci, byz_scan.STEP_TO_ID[(0,)]] = 0.43
+        elif ci == 35:
+            sp[ci, byz_scan.STEP_TO_ID[(1,)]] = 0.51
+            sp[ci, byz_scan.STEP_TO_ID[(0,)]] = 0.44
+        else:
+            sp[ci, byz_scan.STEP_TO_ID[(0,)]] = 0.97
+        r_idx = 1 + (ci - 6) // 25
+        meta.append((r_idx, 160 + ((ci - 6) % 25) * 65, 210 + ((ci - 6) % 25) * 65))
+    sp[63, byz_scan.STEP_TO_ID['martyria']] = 0.95
+    mp_arr[63, :] = 1e-5
+    mp_arr[63, 5 + 1] = 0.96
+    meta.append((3, 950, 994))
+
+    init_d, sids, resets = byz_scan._viterbi_decode_page(
+        sp, mp_arr, meta, fake_rows,
+        init_dia=28, t_dia=28, mode_label='Plagal 4',
+        explicit_hdr_base=False, locked_from_prev=False, cadence_dy=200.0,
+    )
+    assert init_d == 31, f'Expected Triphonos start_dia=31 (Ga), got {init_d}'
+    assert sids[3] == byz_scan.STEP_TO_ID[(0,)], f'Wide false martyria was not rejected: {sids[3]}'
+    assert sids[4] == byz_scan.STEP_TO_ID['martyria'] and 4 not in resets
+    assert resets.get(5) == ('stanza', 33), f'Stanza-opening M:Ke reset did not anchor at 33: {resets}'
+    assert sids[12] == byz_scan.STEP_TO_ID[(0,)], f'Octave-gamut (+7,) trap not prevented: {sids[12]}'
+    assert sids[35] == byz_scan.STEP_TO_ID[(0,)] and 63 not in resets, f'Long-phrase Viterbi repair failed: {sids[35]} / {resets}'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -4880,6 +5002,7 @@ TESTS = [
     test_thick_photocopy_omr_meter_rest_ocr_and_lyrics,
     test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip,
     test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr,
+    test_byzantine_viterbi_deskew_mode_and_weights,
 ]
 
 
