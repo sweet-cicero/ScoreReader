@@ -1,8 +1,9 @@
 """The command: a page of a score in, its notes out. Everything runs on this computer.
 
-usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--key-before K] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
-       python -m scorereader folder <input_folder> --out <folder> [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng] [--second FOLDER]] [--headnet FILE|off]
+usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page N] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--key-before K] [--words FILE | --tesseract [--language eng|auto|...] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader hymn <score.pdf | page1.png page2.png ...> --out <folder> [--pages 2-4] [--name NAME] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng|auto|...] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader batch <input_folder> --out <folder> [--jobs N] [--resume] [--glob PATTERN] [--limit N] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng|auto|...] [--second FOLDER]] [--headnet FILE|off]
+       python -m scorereader folder <input_folder> --out <folder> [--jobs N] [--resume] [--glob PATTERN] [--limit N] [--notation auto|western|byzantine] [--split-voices] [--abc] [--review] [--words FILE | --tesseract [--language eng|auto|...] [--second FOLDER]] [--headnet FILE|off]
        python -m scorereader layers <page.png | score.pdf> --out <folder> [--page N]
        python -m scorereader layout <page.png | score.pdf> --out <folder> [--page N]
 
@@ -59,8 +60,10 @@ solo and mute switch for each part. It is written after the other files, and cha
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+import fnmatch
 import json
+import multiprocessing
 import os
 import re
 import subprocess
@@ -524,7 +527,7 @@ def word_list(path: str | None, ocr: bool = False, language: str | None = None):
             return None
         from . import ocr as _ocr, scripts as _scripts  # noqa: PLC0415
         active_lang = _scripts.resolve_language(language) if language else _ocr.language()
-        if not _scripts.has_english(active_lang):
+        if not (_scripts.has_english(active_lang) or _scripts.is_auto_language(active_lang)):
             return None
         from .lyrics import default_words  # noqa: PLC0415
         return default_words()
@@ -840,6 +843,8 @@ def attach_ocr_lyrics_to_vector(source: Path, page: int, result: dict, lex=None,
     }
     open_state = opened if opened is not None else {}
     syls = read_rows(layers, page_idx, lex, open_state, language_spec=language)
+    if layers.get('detected_language'):
+        result['detected_language'] = layers['detected_language']
     if not syls:
         return 0
     count = set_under(proxy_res, syls, page=page_idx)
@@ -879,6 +884,8 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
         opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
         for number, result in images:
             rows = read_rows(result['layers'], number, lex, opened, language_spec=language)
+            if result['layers'].get('detected_language'):
+                result['detected_language'] = result['layers']['detected_language']
             if keep is not None:
                 keep[id(result)] = list(rows)
             count += set_under(result, rows, number)
@@ -900,6 +907,22 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
         count += set_under(result, syllables, number)
         result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
     return count
+
+
+def _merge_detected_languages(results: list[dict]) -> str | None:
+    """Combines per-page `detected_language` codes into one canonical Tesseract spec (`eng` first if present)."""
+    codes: list[str] = []
+    for res in results:
+        dl = res.get('detected_language')
+        if dl:
+            for code in str(dl).split('+'):
+                if code and code not in codes:
+                    codes.append(code)
+    if not codes:
+        return None
+    if 'eng' in codes:
+        codes = ['eng'] + [c for c in codes if c != 'eng']
+    return '+'.join(codes)
 
 
 def _count_result_notes(result: dict) -> int:
@@ -1036,6 +1059,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                    'key': result['key'], 'clefs': result['clefs'], 'seconds': round(time.time() - start, 1)}
         if exp_count is not None:
             summary['parts'] = exp_count
+        if result.get('detected_language'):
+            summary['detected_language'] = result['detected_language']
         if result.get('byzantine'):
             notes_payload.update(byzantine=True, family=result.get('byzantine_family'), mode=result.get('mode'))
             summary.update(notation='byzantine', family=result.get('byzantine_family'), mode=result.get('mode'))
@@ -1086,6 +1111,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                 summary['syllables'] = pdf_syls
             elif lex or ocr:
                 summary['syllables'] = set_words([result], lex, shapes, name, ocr, language=language, keep=review_syls)
+                if result.get('detected_language'):
+                    summary['detected_language'] = result['detected_language']
             write_page(out, name, result, write_abc=write_abc, split_voices=split_voices)
             summary.update(systems=result['systems'], symbols='own', notes=_count_result_notes(result),
                            key=result['key'], clefs=result['clefs'])
@@ -1208,6 +1235,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'notes': sum(_count_result_notes(result) for result in read),
                    'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
+        det_lang = _merge_detected_languages(read)
+        if det_lang:
+            summary['detected_language'] = det_lang
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         if write_review:
             _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
@@ -1341,6 +1371,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                    'notes': sum(_count_result_notes(result) for result in read),
                    'syllables': sum(_count_result_syllables(result) for result in read),
                    'seconds': round(time.time() - start, 1)}
+        det_lang = _merge_detected_languages(read)
+        if det_lang:
+            summary['detected_language'] = det_lang
         (out / f'{name}.hymn.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
         if write_review:
             _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
@@ -1419,10 +1452,15 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                         json.dumps(notes_payload, ensure_ascii=False), encoding='utf-8',
                     )
                     told[told_i]['syllables'] = _count_result_syllables(result)
+                    if result.get('detected_language'):
+                        told[told_i]['detected_language'] = result['detected_language']
     if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language, keep=review_syls):
         for stem, result in zip(stems, read):
             if result.get('layers') and not result.get('pdf_lyrics'):
                 write_page(out, stem, result, write_abc=write_abc, split_voices=split_voices)
+    for result, (_, _, told_i) in zip(read, read_meta):
+        if result.get('detected_language'):
+            told[told_i]['detected_language'] = result['detected_language']
     parts, names = join_pages(read)
     joined_parts, joined_names = parts, names
     if split_voices:
@@ -1436,6 +1474,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                'notes': sum(_count_result_notes(result) for result in read),
                'syllables': sum(_count_result_syllables(result) for result in read),
                'seconds': round(time.time() - start, 1)}
+    det_lang = _merge_detected_languages(read)
+    if det_lang:
+        summary['detected_language'] = det_lang
     if byzantine_skipped:
         summary['byzantine_pages'] = byzantine_skipped
     if whole is not None:
@@ -1449,52 +1490,427 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     return 0, summary
 
 
-def read_folder(folder: Path, out: Path, drawing: str = 'auto', key_before: int | None = None,
-                lex=None, shapes: str | None = None, ocr: bool = False,
-                write_abc: bool = False, notation: str = 'auto',
-                language: str | None = None, split_voices: bool = False,
-                write_review: bool = False) -> tuple[int, dict]:
-    """Reads every PDF or PNG score inside `folder` (recursively) into matching subdirectories under `out`."""
-    start = time.time()
-    if not folder.is_dir():
-        print(f'ScoreReader: cannot open {folder}. Give a folder of PNG images or PDF files.', file=sys.stderr)
-        return 2, {}
-    skip_suffixes = ('.clean.png', '.staves.png', '.layers.png')
-    files = sorted(
-        p for p in folder.rglob('*')
-        if p.is_file() and p.suffix.lower() in ('.pdf', '.png')
-        and not p.name.lower().endswith(skip_suffixes)
-    )
-    out.mkdir(parents=True, exist_ok=True)
-    items: list[dict] = []
-    ok_count = 0
-    for src in files:
-        rel = src.relative_to(folder)
-        sub_out = out / rel.parent / src.stem
+_BATCH_SCORE_EXTS = ('.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff')
+_BATCH_SKIP_SUFFIXES = ('.clean.png', '.staves.png', '.layers.png')
+_BATCH_WORKER_CFG: dict = {}
+
+
+def _batch_worker_threads(jobs: int) -> int:
+    """Computes bounded per-worker SCOREREADER_THREADS = max(1, cpu_count // jobs) for parallel batch runs."""
+    eff_jobs = max(1, int(jobs))
+    cpu_n = os.cpu_count() or 4
+    raw = setting('THREADS')
+    if raw is not None and str(raw).strip():
+        try:
+            user_t = max(1, int(str(raw).strip()))
+            return max(1, min(user_t, cpu_n // eff_jobs)) if eff_jobs > 1 else user_t
+        except ValueError:
+            pass
+    return max(1, cpu_n // eff_jobs) if eff_jobs > 1 else min(cpu_n, 8)
+
+
+def _count_summary_pages(summary: dict | None) -> int:
+    """Counts read pages recorded in a `read_hymn` summary dict."""
+    if not isinstance(summary, dict):
+        return 0
+    pages_val = summary.get('pages')
+    if isinstance(pages_val, list):
+        return sum(1 for p in pages_val if isinstance(p, dict) and p.get('read', True))
+    if isinstance(pages_val, int):
+        return pages_val
+    return 0
+
+
+def _is_valid_batch_output(sub_out: Path, stem: str, write_abc: bool = False,
+                           write_review: bool = False) -> dict | None:
+    """Checks whether all expected outputs for score `stem` already exist and are valid non-empty files.
+
+    Returns the parsed `<stem>.hymn.json` summary dict when valid (safe to skip on `--resume`), else `None`.
+    """
+    hymn_path = sub_out / f'{stem}.hymn.json'
+    xml_path = sub_out / f'{stem}.musicxml'
+    if not (hymn_path.is_file() and xml_path.is_file()):
+        return None
+    try:
+        if hymn_path.stat().st_size == 0 or xml_path.stat().st_size == 0:
+            return None
+        meta = json.loads(hymn_path.read_text(encoding='utf-8'))
+        if not isinstance(meta, dict) or not meta.get('name'):
+            return None
+        if isinstance(meta.get('pages'), list) and not any(
+            isinstance(p, dict) and p.get('read') for p in meta['pages']
+        ):
+            return None
+        xml_txt = xml_path.read_text(encoding='utf-8')
+        if '<score-partwise' not in xml_txt or '</score-partwise>' not in xml_txt:
+            return None
+        if write_abc:
+            abc_path = sub_out / f'{stem}.abc'
+            if not abc_path.is_file() or abc_path.stat().st_size == 0:
+                return None
+            abc_txt = abc_path.read_text(encoding='utf-8')
+            if 'X:' not in abc_txt or 'K:' not in abc_txt:
+                return None
+        if write_review:
+            rev_path = sub_out / f'{stem}.review.html'
+            if not rev_path.is_file() or rev_path.stat().st_size == 0:
+                return None
+            rev_txt = rev_path.read_text(encoding='utf-8')
+            if '</html>' not in rev_txt.lower():
+                return None
+        return meta
+    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+        return None
+
+
+def _run_single_batch_item(
+    idx: int,
+    src: Path,
+    rel: str,
+    sub_out: Path,
+    drawing: str,
+    key_before: int | None,
+    lex,
+    shapes: str | None,
+    ocr: bool,
+    write_abc: bool,
+    notation: str,
+    language: str | None,
+    split_voices: bool,
+    write_review: bool,
+) -> dict:
+    """Converts one score inside a batch/folder run, catching exceptions cleanly without aborting the batch."""
+    t0 = time.time()
+    try:
         code_i, sum_i = read_hymn(
             [src], sub_out, src.stem, None, drawing, key_before, lex, shapes, ocr,
             write_abc=write_abc, notation=notation, language=language, split_voices=split_voices,
             write_review=write_review,
         )
-        if code_i == 0:
-            ok_count += 1
-        items.append({'source': str(rel), 'code': code_i, **sum_i})
+        elapsed_i = round(time.time() - t0, 2)
+        entry: dict = {
+            'idx': idx,
+            'source': rel,
+            'name': src.stem,
+            'out': str(sub_out),
+            'status': 'ok' if code_i == 0 else 'failed',
+            'code': code_i,
+            'pages': _count_summary_pages(sum_i),
+            'notes': int(sum_i.get('notes', 0)) if isinstance(sum_i, dict) else 0,
+            'syllables': int(sum_i.get('syllables', 0)) if isinstance(sum_i, dict) else 0,
+            'seconds': elapsed_i,
+        }
+        if isinstance(sum_i, dict):
+            for extra_k in ('detected_language', 'notation', 'mode', 'parts', 'bars', 'key'):
+                if extra_k in sum_i:
+                    entry[extra_k] = sum_i[extra_k]
+        return entry
+    except Exception as exc:
+        return {
+            'idx': idx,
+            'source': rel,
+            'name': src.stem,
+            'out': str(sub_out),
+            'status': 'failed',
+            'code': 2,
+            'pages': 0,
+            'notes': 0,
+            'syllables': 0,
+            'seconds': round(time.time() - t0, 2),
+            'error': f'{type(exc).__name__}: {exc}',
+        }
+
+
+def _batch_worker_init(cfg: dict) -> None:
+    """Initializes a spawned batch worker process with bounded thread env and cached word list."""
+    global _BATCH_WORKER_CFG
+    _BATCH_WORKER_CFG = dict(cfg)
+    for k, v in (cfg.get('env') or {}).items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = str(v)
+    cv2.setNumThreads(1)
+    _BATCH_WORKER_CFG['lex'] = word_list(
+        cfg.get('words_path'),
+        ocr=bool(cfg.get('ocr')),
+        language=cfg.get('language'),
+    )
+
+
+def _batch_worker_run(task: tuple[int, str, str, str]) -> dict:
+    """Top-level worker entry point for `ProcessPoolExecutor` batch conversion."""
+    idx, src_str, rel_str, sub_out_str = task
+    cfg = _BATCH_WORKER_CFG
+    return _run_single_batch_item(
+        idx=idx,
+        src=Path(src_str),
+        rel=rel_str,
+        sub_out=Path(sub_out_str),
+        drawing=cfg['drawing'],
+        key_before=cfg['key_before'],
+        lex=cfg['lex'],
+        shapes=cfg['shapes'],
+        ocr=cfg['ocr'],
+        write_abc=cfg['write_abc'],
+        notation=cfg['notation'],
+        language=cfg['language'],
+        split_voices=cfg['split_voices'],
+        write_review=cfg['write_review'],
+    )
+
+
+def _log_batch_progress(done_n: int, total_n: int, item: dict) -> None:
+    """Prints concise live batch conversion progress to stderr (keeping stdout clean JSON)."""
+    st = item.get('status', 'ok')
+    src = item.get('source', '')
+    if st == 'skipped':
+        print(
+            f'[{done_n}/{total_n}] skip {src} ({item.get("pages", 0)}p, {item.get("notes", 0)} notes, cached)',
+            file=sys.stderr, flush=True,
+        )
+    elif st == 'ok':
+        det = f", lang={item['detected_language']}" if item.get('detected_language') else ''
+        print(
+            f'[{done_n}/{total_n}] ok   {src} ({item.get("pages", 0)}p, {item.get("notes", 0)} notes, '
+            f'{item.get("syllables", 0)} syls{det}, {item.get("seconds", 0.0):.1f}s)',
+            file=sys.stderr, flush=True,
+        )
+    else:
+        err = f': {item["error"]}' if item.get('error') else ''
+        print(
+            f'[{done_n}/{total_n}] fail {src} (code={item.get("code", 1)}{err})',
+            file=sys.stderr, flush=True,
+        )
+
+
+def read_batch(folder: Path, out: Path, drawing: str = 'auto', key_before: int | None = None,
+               lex=None, shapes: str | None = None, ocr: bool = False,
+               write_abc: bool = False, notation: str = 'auto',
+               language: str | None = None, split_voices: bool = False,
+               write_review: bool = False, *, jobs: int = 1, resume: bool = False,
+               glob_pattern: str | None = None, limit: int | None = None,
+               words_path: str | None = None, auto_load_words: bool = False,
+               summary_filename: str = 'batch_summary.json') -> tuple[int, dict]:
+    """Converts every score in `folder` (recursively) into mirrored subdirectories under `out` with optional
+    bounded multi-process parallelism (`--jobs N`) and idempotent resumability (`--resume`)."""
+    start = time.time()
+    if not folder.is_dir():
+        print(f'ScoreReader: cannot open {folder}. Give a folder of score images or PDF files.', file=sys.stderr)
+        return 2, {}
+
+    out.mkdir(parents=True, exist_ok=True)
+    folder_res = folder.resolve()
+    out_res = out.resolve()
+    out_inside_folder = out_res != folder_res and out_res.is_relative_to(folder_res)
+
+    files: list[Path] = []
+    for p in sorted(folder.rglob('*')):
+        if not p.is_file():
+            continue
+        if out_inside_folder:
+            try:
+                if p.resolve().is_relative_to(out_res):
+                    continue
+            except OSError:
+                pass
+        if p.suffix.lower() not in _BATCH_SCORE_EXTS or p.name.lower().endswith(_BATCH_SKIP_SUFFIXES):
+            continue
+        if glob_pattern:
+            rel_posix = p.relative_to(folder).as_posix()
+            if not (fnmatch.fnmatch(p.name, glob_pattern) or fnmatch.fnmatch(rel_posix, glob_pattern)):
+                continue
+        files.append(p)
+    if limit is not None:
+        files = files[:max(0, int(limit))]
+
+    eff_jobs = max(1, int(jobs or 1))
+    if shapes:
+        eff_jobs = 1
+    per_worker_threads = _batch_worker_threads(eff_jobs)
+
+    total_n = len(files)
+    results_by_idx: dict[int, dict] = {}
+    to_run: list[tuple[int, Path, str, Path]] = []
+    done_n = 0
+
+    for idx, src in enumerate(files):
+        rel = str(src.relative_to(folder))
+        sub_out = out / src.relative_to(folder).parent / src.stem
+        if resume:
+            cached = _is_valid_batch_output(sub_out, src.stem, write_abc=write_abc, write_review=write_review)
+            if cached is not None:
+                entry: dict = {
+                    'idx': idx,
+                    'source': rel,
+                    'name': src.stem,
+                    'out': str(sub_out),
+                    'status': 'skipped',
+                    'code': 0,
+                    'pages': _count_summary_pages(cached),
+                    'notes': int(cached.get('notes', 0)),
+                    'syllables': int(cached.get('syllables', 0)),
+                    'seconds': 0.0,
+                }
+                for extra_k in ('detected_language', 'notation', 'mode', 'parts', 'bars', 'key'):
+                    if extra_k in cached:
+                        entry[extra_k] = cached[extra_k]
+                results_by_idx[idx] = entry
+                done_n += 1
+                _log_batch_progress(done_n, total_n, entry)
+                continue
+        to_run.append((idx, src, rel, sub_out))
+
+    if to_run:
+        use_proc_pool = eff_jobs > 1 and len(to_run) >= 2 and (lex is None or auto_load_words)
+        use_thread_pool = eff_jobs > 1 and len(to_run) >= 2 and not use_proc_pool
+        if use_proc_pool:
+            env_keys = (
+                'SCOREREADER_OCR_LANGUAGE', 'SCOREREADER_OCR_SECOND', 'SCOREREADER_HEADNET',
+                'SCOREREADER_WORDS', 'SCOREREADER_OCR', 'SCOREREADER_TESSERACT',
+                'SCOREREADER_NOTENET', 'SCOREREADER_HANDDET', 'TESSDATA_PREFIX',
+            )
+            worker_env = {k: os.environ.get(k) for k in env_keys}
+            worker_env.update({
+                'SCOREREADER_THREADS': str(per_worker_threads),
+                'OPENBLAS_NUM_THREADS': '1',
+                'OMP_NUM_THREADS': '1',
+                'MKL_NUM_THREADS': '1',
+            })
+            worker_cfg = {
+                'env': worker_env,
+                'words_path': words_path,
+                'drawing': drawing,
+                'key_before': key_before,
+                'shapes': shapes,
+                'ocr': ocr,
+                'write_abc': write_abc,
+                'notation': notation,
+                'language': language,
+                'split_voices': split_voices,
+                'write_review': write_review,
+            }
+            pkg_parent = str(Path(__file__).resolve().parent.parent)
+            prev_pypath = os.environ.get('PYTHONPATH')
+            pypath_parts = prev_pypath.split(os.pathsep) if prev_pypath else []
+            if pkg_parent not in pypath_parts:
+                os.environ['PYTHONPATH'] = (
+                    pkg_parent + os.pathsep + prev_pypath if prev_pypath else pkg_parent
+                )
+            try:
+                mp_ctx = multiprocessing.get_context('spawn')
+                max_w = min(eff_jobs, len(to_run))
+                with ProcessPoolExecutor(
+                    max_workers=max_w,
+                    mp_context=mp_ctx,
+                    initializer=_batch_worker_init,
+                    initargs=(worker_cfg,),
+                ) as pool:
+                    futs = [
+                        pool.submit(_batch_worker_run, (idx, str(src), rel, str(sub_out)))
+                        for idx, src, rel, sub_out in to_run
+                    ]
+                    for fut in as_completed(futs):
+                        item = fut.result()
+                        results_by_idx[item['idx']] = item
+                        done_n += 1
+                        _log_batch_progress(done_n, total_n, item)
+            finally:
+                if prev_pypath is None:
+                    os.environ.pop('PYTHONPATH', None)
+                else:
+                    os.environ['PYTHONPATH'] = prev_pypath
+        elif use_thread_pool:
+            active_lex = lex if lex is not None else (
+                word_list(words_path, ocr=ocr, language=language) if auto_load_words else None
+            )
+            prev_threads = os.environ.get('SCOREREADER_THREADS')
+            os.environ['SCOREREADER_THREADS'] = str(per_worker_threads)
+            try:
+                with ThreadPoolExecutor(max_workers=min(eff_jobs, len(to_run))) as pool:
+                    futs = [
+                        pool.submit(
+                            _run_single_batch_item,
+                            idx, src, rel, sub_out, drawing, key_before, active_lex, shapes, ocr,
+                            write_abc, notation, language, split_voices, write_review,
+                        )
+                        for idx, src, rel, sub_out in to_run
+                    ]
+                    for fut in as_completed(futs):
+                        item = fut.result()
+                        results_by_idx[item['idx']] = item
+                        done_n += 1
+                        _log_batch_progress(done_n, total_n, item)
+            finally:
+                if prev_threads is None:
+                    os.environ.pop('SCOREREADER_THREADS', None)
+                else:
+                    os.environ['SCOREREADER_THREADS'] = prev_threads
+        else:
+            active_lex = lex if lex is not None else (
+                word_list(words_path, ocr=ocr, language=language) if auto_load_words else None
+            )
+            for idx, src, rel, sub_out in to_run:
+                item = _run_single_batch_item(
+                    idx, src, rel, sub_out, drawing, key_before, active_lex, shapes, ocr,
+                    write_abc, notation, language, split_voices, write_review,
+                )
+                results_by_idx[idx] = item
+                done_n += 1
+                _log_batch_progress(done_n, total_n, item)
+
+    items = [
+        {k: v for k, v in results_by_idx[i].items() if k != 'idx'}
+        for i in range(total_n)
+        if i in results_by_idx
+    ]
+    ok_count = sum(1 for it in items if it.get('status') == 'ok')
+    skipped_count = sum(1 for it in items if it.get('status') == 'skipped')
+    failed_count = sum(1 for it in items if it.get('status') == 'failed')
+    elapsed = round(time.time() - start, 2)
     summary = {
         'folder': str(folder),
-        'files': len(files),
-        'read': ok_count,
+        'out': str(out),
+        'total': total_n,
+        'ok': ok_count,
+        'skipped': skipped_count,
+        'failed': failed_count,
+        'pages': sum(int(it.get('pages', 0)) for it in items),
         'notes': sum(int(it.get('notes', 0)) for it in items),
         'syllables': sum(int(it.get('syllables', 0)) for it in items),
+        'elapsed_seconds': elapsed,
+        'seconds': elapsed,
+        'jobs': eff_jobs,
+        'worker_threads': per_worker_threads,
+        'resume': bool(resume),
+        'files': total_n,
+        'read': ok_count + skipped_count,
         'items': items,
-        'seconds': round(time.time() - start, 1),
     }
-    (out / 'folder.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
-    return (0 if (ok_count > 0 or not files) else 1), summary
+    (out / summary_filename).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+    return (0 if (ok_count + skipped_count > 0 or total_n == 0) else 1), summary
+
+
+def read_folder(folder: Path, out: Path, drawing: str = 'auto', key_before: int | None = None,
+                lex=None, shapes: str | None = None, ocr: bool = False,
+                write_abc: bool = False, notation: str = 'auto',
+                language: str | None = None, split_voices: bool = False,
+                write_review: bool = False, *, jobs: int = 1, resume: bool = False,
+                glob_pattern: str | None = None, limit: int | None = None,
+                words_path: str | None = None, auto_load_words: bool = False) -> tuple[int, dict]:
+    """Reads every score inside `folder` (recursively) into matching subdirectories under `out`."""
+    return read_batch(
+        folder, out, drawing=drawing, key_before=key_before, lex=lex, shapes=shapes, ocr=ocr,
+        write_abc=write_abc, notation=notation, language=language, split_voices=split_voices,
+        write_review=write_review, jobs=jobs, resume=resume, glob_pattern=glob_pattern,
+        limit=limit, words_path=words_path, auto_load_words=auto_load_words,
+        summary_filename='folder.json',
+    )
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='scorereader', description='Reads the pages of a score on this computer.')
-    parser.add_argument('command', choices=['read', 'hymn', 'folder', 'layers', 'layout'])
+    parser.add_argument('command', choices=['read', 'hymn', 'folder', 'batch', 'layers', 'layout'])
     parser.add_argument('source', nargs='+')
     parser.add_argument('--out', required=True)
     parser.add_argument('--page', type=int, default=1)
@@ -1510,8 +1926,9 @@ def main(argv=None) -> int:
     parser.add_argument('--tesseract', action='store_true',
                         help='read the words of a scan with Tesseract (or SCOREREADER_OCR=tesseract); it must be installed')
     parser.add_argument('--language', default=None,
-                        help="lyric language for Tesseract (or SCOREREADER_OCR_LANGUAGE): 'eng' (default), 'rus'/'russian', "
-                             "'chu'/'slavonic', 'ell'/'greek', 'grc'/'polytonic', 'ara'/'arabic', or combos like 'eng+ell', 'eng+ara'")
+                        help="lyric language for Tesseract (or SCOREREADER_OCR_LANGUAGE): 'eng' (default), 'auto' (detect script), "
+                             "'rus'/'russian', 'chu'/'slavonic', 'ell'/'greek', 'grc'/'polytonic', 'ara'/'arabic', 'ron'/'romanian', "
+                             "or combos like 'eng+ell', 'eng+ara'")
     parser.add_argument('--second', default=None,
                         help="the folder of a second language file of Tesseract (or SCOREREADER_OCR_SECOND), as its standard "
                              "'eng.traineddata': a second opinion on the rows that the first file does not read whole")
@@ -1521,15 +1938,27 @@ def main(argv=None) -> int:
     parser.add_argument('--key-before', type=int, default=None,
                         help='the key of the page before in the same hymn (sharps +, flats -), for a page that shows no key signature')
     parser.add_argument('--abc', action='store_true',
-                        help='Write standalone ABC 2.1 notation to <name>.abc for read, hymn, and folder commands.')
+                        help='Write standalone ABC 2.1 notation to <name>.abc for read, hymn, batch, and folder commands.')
     parser.add_argument('--split-voices', action='store_true',
                         help='Explode closed-score vocal staves and divisi chords into independent vocal parts (Soprano, Alto, Tenor, Bass).')
     parser.add_argument('--review', action='store_true',
                         help='Also write <name>.review.html: one offline page with the scan, callouts on what deserves a '
-                             'second look, and a player with a solo/mute switch for each part (read, hymn, folder).')
+                             'second look, and a player with a solo/mute switch for each part (read, hymn, batch, folder).')
+    parser.add_argument('--jobs', '-j', type=int, default=1,
+                        help='Number of parallel score workers for batch/folder conversion (default: 1).')
+    parser.add_argument('--resume', '--skip-existing', action='store_true', dest='resume',
+                        help='For batch/folder: skip scores whose expected outputs already exist and are valid.')
+    parser.add_argument('--glob', dest='glob_pattern', default=None,
+                        help="For batch/folder: only convert scores matching this filename or relative path glob (e.g. '*.pdf').")
+    parser.add_argument('--limit', type=int, default=None,
+                        help='For batch/folder: convert at most this many matching scores.')
     args = parser.parse_args(argv)
     shapes = args.shapes or setting('SHAPES')
     ocr = args.tesseract or setting('OCR') == 'tesseract'
+    if args.jobs < 1:
+        parser.error('--jobs must be >= 1')
+    if args.limit is not None and args.limit < 0:
+        parser.error('--limit must be >= 0')
     if args.language:
         from .scripts import resolve_language  # noqa: PLC0415
         os.environ['SCOREREADER_OCR_LANGUAGE'] = resolve_language(args.language)
@@ -1549,14 +1978,17 @@ def main(argv=None) -> int:
         if fbs:
             fb_str = ', '.join(f"'{k}' -> '{v}'" for k, v in fbs.items())
             print(f'ScoreReader: Tesseract traineddata fallback active ({fb_str}).', file=sys.stderr)
-    if args.command == 'folder':
+    if args.command in ('folder', 'batch'):
         if len(args.source) > 1:
-            parser.error('folder takes one directory path')
-        code, summary = read_folder(
+            parser.error(f'{args.command} takes one directory path')
+        fn_batch = read_batch if args.command == 'batch' else read_folder
+        code, summary = fn_batch(
             Path(args.source[0]), Path(args.out), args.drawing, args.key_before,
-            word_list(args.words, ocr=ocr, language=args.language), shapes, ocr,
+            None, shapes, ocr,
             write_abc=args.abc, notation=args.notation, language=args.language,
             split_voices=args.split_voices, write_review=args.review,
+            jobs=args.jobs, resume=args.resume, glob_pattern=args.glob_pattern,
+            limit=args.limit, words_path=args.words, auto_load_words=True,
         )
     elif args.command == 'hymn':
         if args.pages is not None:

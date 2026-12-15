@@ -1648,6 +1648,48 @@ def run_fallback_and_second_probes(tessdata_dir: Path | None) -> dict[str, Any]:
                 n4 = len(extract_xml_verse_lyrics(eval_f1.read_musicxml(tp / 'o4/p4.musicxml'), 1)[0]) \
                     if (c4 == 0 and (tp / 'o4/p4.musicxml').is_file()) else 0
                 probes['fallback_grc_to_ell'] = {'ok': c4 == 0 and n4 >= 4, 'code': c4, 'syls': n4, 'err': e4.strip()[:120]}
+
+            # Probe 5 & 6: --language auto automatic script detection (bilingual eng+rus and monolingual Greek)
+            os.environ['TESSDATA_PREFIX'] = str(tessdata_dir)
+            c5, out5, e5 = _invoke_cli_safe([
+                'read', str(p_re), '--out', str(tp / 'o5'), '--name', 'p5',
+                '--tesseract', '--language', 'auto',
+            ])
+            det5 = ''
+            for ln5 in reversed(out5.splitlines()):
+                if ln5.strip().startswith('{'):
+                    try:
+                        det5 = str(json.loads(ln5).get('detected_language', ''))
+                        break
+                    except ValueError:
+                        pass
+            n5 = (
+                len(extract_xml_verse_lyrics(eval_f1.read_musicxml(tp / 'o5/p5.musicxml'), 1)[0])
+                + len(extract_xml_verse_lyrics(eval_f1.read_musicxml(tp / 'o5/p5.musicxml'), 2)[0])
+            ) if (c5 == 0 and (tp / 'o5/p5.musicxml').is_file()) else 0
+            probes['auto_biling_eng_rus'] = {
+                'ok': c5 == 0 and det5 == 'eng+rus' and n5 >= 10,
+                'code': c5, 'syls': n5, 'detected': det5, 'err': e5.strip()[:120],
+            }
+
+            c6, out6, e6 = _invoke_cli_safe([
+                'read', str(p_gr), '--out', str(tp / 'o6'), '--name', 'p6',
+                '--tesseract', '--language', 'auto',
+            ])
+            det6 = ''
+            for ln6 in reversed(out6.splitlines()):
+                if ln6.strip().startswith('{'):
+                    try:
+                        det6 = str(json.loads(ln6).get('detected_language', ''))
+                        break
+                    except ValueError:
+                        pass
+            n6 = len(extract_xml_verse_lyrics(eval_f1.read_musicxml(tp / 'o6/p6.musicxml'), 1)[0]) \
+                if (c6 == 0 and (tp / 'o6/p6.musicxml').is_file()) else 0
+            probes['auto_mono_grc'] = {
+                'ok': c6 == 0 and det6 in ('grc', 'ell') and n6 >= 5,
+                'code': c6, 'syls': n6, 'detected': det6, 'err': e6.strip()[:120],
+            }
     finally:
         if prev_tp is None:
             os.environ.pop('TESSDATA_PREFIX', None)

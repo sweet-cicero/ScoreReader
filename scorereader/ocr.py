@@ -427,11 +427,44 @@ def language() -> str:
     return scripts.resolve_language(setting('OCR_LANGUAGE', LANGUAGE), default=LANGUAGE)
 
 
+def _discover_ocr_packs() -> tuple[set[str], dict[str, str | None], dict[str, list[str]]]:
+    """Discovers all installed Tesseract packs across default tessdata and SCOREREADER_OCR_SECOND folders.
+
+    Returns `(all_have, primary_dir_by_code, extra_dirs_by_code)`.
+    """
+    prog = program()
+    if not prog:
+        return set(), {}, {}
+    def_have = scripts.installed_tesseract_langs(prog)
+    sec_folders = [
+        folder for folder in (setting('OCR_SECOND') or '').split(os.pathsep)
+        if folder and os.path.isdir(folder)
+    ]
+    sec_have = [(folder, scripts.installed_tesseract_langs(prog, folder)) for folder in sec_folders]
+    all_have = set(def_have)
+    for _, sh in sec_have:
+        all_have |= sh
+    primary_by_code: dict[str, str | None] = {}
+    extra_by_code: dict[str, list[str]] = {}
+    for code in all_have:
+        if code in def_have:
+            primary_by_code[code] = None
+            extra_by_code[code] = [f for f, sh in sec_have if code in sh] if SECOND else []
+        else:
+            holders = [f for f, sh in sec_have if code in sh]
+            primary_by_code[code] = holders[0] if holders else None
+            extra_by_code[code] = holders[1:] if (SECOND and len(holders) > 1) else []
+    return all_have, primary_by_code, extra_by_code
+
+
 def resolve_ocr_languages(
     lang_spec: str | None = None,
 ) -> tuple[str, dict[str, str], list[str], dict[str, str | None], dict[str, list[str]]]:
     """Resolves active OCR language(s) across default tessdata and SCOREREADER_OCR_SECOND folders,
     applying sibling-script fallbacks (e.g. `chu -> rus`, `grc -> ell`) when needed.
+
+    For `'auto'`, fast-paths immediately to `'eng'` (or the sole installed supported pack) when only one
+    liturgical script pack is installed; otherwise returns `'auto'` with candidate pack folder mappings.
 
     Returns `(effective_lang, fallbacks_used, missing_codes, primary_dir_by_code, extra_dirs_by_code)`.
     """
@@ -442,26 +475,23 @@ def resolve_ocr_languages(
     prog = program()
     if not prog:
         return raw_spec, {}, [], {}, {}
-    def_have = scripts.installed_tesseract_langs(prog)
-    sec_folders = [
-        folder for folder in (setting('OCR_SECOND') or '').split(os.pathsep)
-        if folder and os.path.isdir(folder)
-    ]
-    sec_have = [(folder, scripts.installed_tesseract_langs(prog, folder)) for folder in sec_folders]
-    all_have = set(def_have)
-    for _, sh in sec_have:
-        all_have |= sh
+    all_have, all_primary, all_extra = _discover_ocr_packs()
+    if scripts.is_auto_language(raw_spec):
+        primary_cands, has_ron = scripts.auto_language_candidates(all_have)
+        if len(primary_cands) == 1 and not has_ron:
+            sole = primary_cands[0]
+            return sole, {}, [], {sole: all_primary.get(sole)}, {sole: all_extra.get(sole, [])}
+        cand_codes = list(primary_cands) + (['ron'] if has_ron else [])
+        return (
+            'auto',
+            {},
+            [],
+            {c: all_primary.get(c) for c in cand_codes},
+            {c: all_extra.get(c, []) for c in cand_codes},
+        )
     eff_lang, fallbacks, missing = scripts.resolve_installed_languages(raw_spec, all_have)
-    primary_by_code: dict[str, str | None] = {}
-    extra_by_code: dict[str, list[str]] = {}
-    for code in eff_lang.split('+'):
-        if code in def_have:
-            primary_by_code[code] = None
-            extra_by_code[code] = [f for f, sh in sec_have if code in sh] if SECOND else []
-        else:
-            holders = [f for f, sh in sec_have if code in sh]
-            primary_by_code[code] = holders[0] if holders else None
-            extra_by_code[code] = holders[1:] if (SECOND and len(holders) > 1) else []
+    primary_by_code = {code: all_primary.get(code) for code in eff_lang.split('+')}
+    extra_by_code = {code: all_extra.get(code, []) for code in eff_lang.split('+')}
     return eff_lang, fallbacks, missing, primary_by_code, extra_by_code
 
 
@@ -485,6 +515,8 @@ def second_files(lang_spec: str | None = None) -> list[str]:
     if not SECOND:
         return []
     eff_lang, _, _, _, extra_by_code = resolve_ocr_languages(lang_spec)
+    if eff_lang == 'auto':
+        return []
     codes = eff_lang.split('+')
     if not codes or not extra_by_code:
         return []
@@ -515,6 +547,8 @@ def _line(crop: np.ndarray, folder: str = '', name: str = '', files: str | None 
     if not payload:
         return []
     use_lang = lang or language()
+    if use_lang == 'auto':
+        use_lang = LANGUAGE
     # One thread: on a line of text Tesseract's threads only wait for each other, most of all on a busy computer.
     # The table of the words is asked for by its setting, not by the config file 'tsv': a folder with only a
     # language file has no config files.
@@ -6341,6 +6375,387 @@ def _score_lang_probe(
     return score
 
 
+def _score_auto_probe(
+    words_raw: list[tuple[str, float, float, float]],
+    lg: str,
+    eng_known: dict[str, int] | None = None,
+) -> dict:
+    """Scores a candidate monolingual Tesseract reading for `--language auto` script detection."""
+    if not words_raw:
+        return {
+            'score': 0.0, 'nat': 0, 'foreign': 0, 'mean_conf': 0.0,
+            'lit_hits': 0, 'eng_held': 0, 'eng_tot': 0, 'ron_diac': 0,
+        }
+    code = scripts.LANGUAGE_ALIASES.get(lg.lower(), lg.lower())
+    lkey = (
+        'ara' if code == 'ara'
+        else ('grc' if code in ('grc', 'ell')
+              else ('rus' if code in ('rus', 'chu', 'ukr', 'bul', 'srp') else ''))
+    )
+    vmap = _liturgical_index(code)[0] if lkey else {}
+    nat_total = 0
+    foreign_total = 0
+    conf_sum = 0.0
+    score = 0.0
+    vow_words = 0
+    lit_hits = 0
+    ron_diac = 0
+    short_ara_frags = 0
+    ara_tok_count = 0
+    hyphen_tokens = 0
+    # Reassemble hyphen-joined syllables into whole words for liturgical vocabulary matching
+    # (e.g. 'Κύ' + '-' + 'ρι' + '-' + 'ε' -> 'Κύριε', 'Хрі' + '-' + 'стосъ' -> 'Хрістосъ').
+    joined_words: list[str] = []
+    cur_join = ''
+    expect_join = False
+    for tok, _, _, su in words_raw:
+        core = tok.replace('|', '').strip(LINES)
+        if not core:
+            continue
+        if all(c in JOINS + LINES + '.,\u0640' for c in core):
+            if any(c in JOINS for c in core):
+                hyphen_tokens += 1
+                expect_join = True
+            continue
+        nat, foreign = scripts.count_lang_script_letters(lg, core)
+        foreign_total += foreign
+        if nat + foreign == 0:
+            if any(c.isdigit() for c in core):
+                score -= 15.0
+            continue
+        has_bad_sym = any(c in '@#$%^&*=+<>~\\{}/[]' for c in core)
+        has_mix_dig = any(c.isdigit() for c in core)
+        lets_only = [c for c in core if scripts.is_lyric_letter(c)]
+        n_up = sum(c.isupper() for c in lets_only)
+        weird_case = (
+            any(a.islower() and b.isupper() for a, b in zip(lets_only, lets_only[1:]))
+            or (len(lets_only) >= 4 and 2 <= n_up < len(lets_only))
+        )
+        # Only floor Arabic confidence for genuine vocalized/real words (su >= 20, or harakat with su >= 10);
+        # never reward 0%-confidence Arabic hallucinations on non-Arabic text!
+        has_harakat = code == 'ara' and any(0x064B <= ord(c) <= 0x065F for c in core)
+        if code == 'ara' and nat >= 2 and not has_bad_sym and not has_mix_dig and (float(su) >= 20.0 or (has_harakat and float(su) >= 10.0)):
+            eff_su = max(48.0, float(su))
+        else:
+            eff_su = float(su)
+        if foreign > 0 or has_bad_sym or has_mix_dig or weird_case:
+            score += 0.25 * nat * eff_su - 22.0 - 15.0 * foreign
+            if cur_join:
+                joined_words.append(cur_join)
+                cur_join = ''
+            expect_join = False
+        else:
+            score += nat * eff_su
+            nat_total += nat
+            conf_sum += nat * eff_su
+            alpha_tok = ''.join(c.lower() for c in lets_only)
+            if len(alpha_tok) >= 2 and scripts.has_vowel_or_abjad(alpha_tok):
+                vow_words += 1
+            if code == 'ron':
+                ron_diac += scripts.count_romanian_diacritics(core)
+            if code == 'ara':
+                ara_tok_count += 1
+                if nat <= 2 and not has_harakat:
+                    short_ara_frags += 1
+            starts_h = core[:1] in JOINS
+            ends_h = core[-1:] in JOINS
+            if starts_h or ends_h:
+                hyphen_tokens += 1
+            clean_piece = core.strip(JOINS + STOPS + ' \'"‘’“”()[]')
+            if expect_join or starts_h:
+                cur_join += clean_piece
+            else:
+                if cur_join:
+                    joined_words.append(cur_join)
+                cur_join = clean_piece
+            expect_join = ends_h
+    if cur_join:
+        joined_words.append(cur_join)
+    if vow_words == 0 and nat_total < 3:
+        score *= 0.35
+    if vmap:
+        for jw in joined_words:
+            sk = _non_eng_skeleton(jw, lkey)
+            if len(sk) >= (2 if lkey == 'ara' else 3) and sk in vmap:
+                lit_hits += len(sk)
+        score += 18.0 * lit_hits
+    # Guard against Greek/Latin hyphenated syllables (e.g. 'ε - έ - η') hallucinated as 1-2 char Arabic letters
+    if code == 'ara' and lit_hits == 0 and hyphen_tokens >= 2 and ara_tok_count >= 3 and short_ara_frags >= 0.5 * ara_tok_count:
+        score *= 0.60
+    eng_held = 0
+    eng_tot = 0
+    if code == 'eng' and eng_known:
+        syls_e = _syllables(words_raw, eng_known)
+        eng_held, eng_tot = _held(syls_e, eng_known)
+        has_k3 = any(
+            len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 3
+            and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in eng_known
+            for w in _read_words(syls_e)
+        )
+        if eng_tot >= 4 and eng_held >= 0.42 * eng_tot and has_k3:
+            score += 18.0 * eng_held
+    elif code == 'ron' and ron_diac > 0:
+        score += 220.0 * min(ron_diac, 6)
+    mean_conf = (conf_sum / nat_total) if nat_total > 0 else 0.0
+    return {
+        'score': score,
+        'nat': nat_total,
+        'foreign': foreign_total,
+        'mean_conf': mean_conf,
+        'lit_hits': lit_hits,
+        'eng_held': eng_held,
+        'eng_tot': eng_tot,
+        'ron_diac': ron_diac,
+    }
+
+
+def _select_auto_indices(
+    items_meta: list[tuple[int, int, int, int, bool]],
+    page_height: int,
+    max_samples: int = 6,
+    staves: list[dict] | None = None,
+    space: float = 0.0,
+) -> list[int]:
+    """Deterministically selects up to `max_samples` representative lyric rows spanning early, middle,
+    and late pairs (covering both Verse 1 and Verse 2 on bilingual stacked-verse pages).
+
+    When `staves` and `space` are provided (Western OMR pages), prioritizes genuine under-staff lyric
+    bands (first 2 bands directly under each staff) so page titles, composer credits, and copyright
+    footers never hijack script detection.
+    """
+    valid = [it for it in items_meta if it[2] > it[1] and it[3] > 0]
+    if not valid:
+        return []
+    if staves and space > 0.0:
+        by_staff: dict[int, list[tuple[int, int, int, int, bool]]] = {}
+        for it in valid:
+            _, b_top, b_bot, _, _ = it
+            over = [si for si, st in enumerate(staves) if st['rows'][4] < b_top]
+            if not over:
+                continue  # above staff 0 -> title/header, not a lyric row
+            up_i = max(over, key=lambda si: staves[si]['rows'][4])
+            gap_up = float(b_top) - float(staves[up_i]['rows'][4])
+            # Exclude inter-hymn titles hugging the next staff below and distant bottom footers
+            if gap_up > 9.0 * space:
+                continue
+            by_staff.setdefault(up_i, []).append(it)
+        under_staff: list[tuple[int, int, int, int, bool]] = []
+        for si in sorted(by_staff, key=lambda k: staves[k]['rows'][4]):
+            s_bands = sorted(by_staff[si], key=lambda it: it[1])
+            s_bot = float(staves[si]['rows'][4])
+            kept_s: list[tuple[int, int, int, int, bool]] = []
+            for it in s_bands:
+                if not kept_s:
+                    if float(it[1]) - s_bot > 5.5 * space:
+                        continue
+                    kept_s.append(it)
+                else:
+                    prev_h = max(space, float(kept_s[-1][2] - kept_s[-1][1]))
+                    if float(it[1] - kept_s[-1][2]) <= 3.0 * prev_h:
+                        kept_s.append(it)
+                    if len(kept_s) >= 2:
+                        break
+            under_staff.extend(kept_s)
+        if under_staff:
+            valid = under_staff
+    if page_height > 0:
+        non_footer = [it for it in valid if it[1] <= 0.93 * page_height]
+        if non_footer:
+            valid = non_footer
+    max_w = max(it[3] for it in valid)
+    wide = [it for it in valid if not it[4] and it[3] >= 0.25 * max_w]
+    pool = wide if len(wide) >= 2 else valid
+    n = len(pool)
+    if n <= max_samples:
+        return [it[0] for it in pool]
+    mid = (n // 2) - ((n // 2) % 2)
+    mid = max(2, min(n - 2, mid))
+    late = max(mid + 2, n - 2) if n >= 6 else max(0, n - 2)
+    late = min(late, n - 2)
+    raw_pos = [0, 1, mid, min(n - 1, mid + 1), late, min(n - 1, late + 1)]
+    seen: set[int] = set()
+    picked: list[int] = []
+    for pos in raw_pos:
+        if 0 <= pos < n and pos not in seen:
+            seen.add(pos)
+            picked.append(pool[pos][0])
+            if len(picked) >= max_samples:
+                break
+    return picked
+
+
+def _aggregate_auto_band_votes(
+    band_metrics: list[dict[str, dict]],
+    candidates: list[str],
+) -> str:
+    """Aggregates per-band script probe scores into a canonical monolingual or bilingual Tesseract spec."""
+    if not band_metrics:
+        return 'eng' if 'eng' in candidates else (candidates[0] if candidates else LANGUAGE)
+    won_score: dict[str, float] = {}
+    won_bands: dict[str, int] = {}
+    strong_wins: dict[str, list[tuple[dict, dict[str, dict]]]] = {}
+    raw_total: dict[str, float] = {}
+
+    for m_by_lg in band_metrics:
+        if not m_by_lg:
+            continue
+        for lg, met in m_by_lg.items():
+            raw_total[lg] = raw_total.get(lg, 0.0) + max(0.0, float(met['score']))
+        ranked = sorted(m_by_lg.items(), key=lambda kv: (kv[1]['score'], kv[1]['nat']), reverse=True)
+        w_lg, w_m = ranked[0]
+        # Never let Romanian hijack a Latin band that contains zero Romanian diacritics.
+        if w_lg == 'ron' and w_m.get('ron_diac', 0) == 0 and 'eng' in m_by_lg:
+            w_lg = 'eng'
+            w_m = m_by_lg['eng']
+            rest = [kv for kv in ranked if kv[0] != 'eng' and kv[0] != 'ron']
+            r_sc = rest[0][1]['score'] if rest else 0.0
+        else:
+            r_sc = ranked[1][1]['score'] if len(ranked) > 1 else 0.0
+        min_nat = 3 if w_lg == 'ara' else 4
+        qualifies = (
+            w_m['nat'] >= min_nat
+            and w_m['score'] >= 220.0
+            and (w_m['score'] >= 1.15 * max(0.0, r_sc) or (w_m['score'] - r_sc) >= 100.0)
+        )
+        if qualifies:
+            won_score[w_lg] = won_score.get(w_lg, 0.0) + float(w_m['score'])
+            won_bands[w_lg] = won_bands.get(w_lg, 0) + 1
+            strong_wins.setdefault(w_lg, []).append((w_m, m_by_lg))
+
+    if not won_score:
+        best_raw = max(raw_total.items(), key=lambda kv: kv[1], default=('', 0.0))
+        if best_raw[0] and best_raw[1] > 0.0:
+            if best_raw[0] == 'ron' and 'eng' in raw_total:
+                return 'eng'
+            return best_raw[0]
+        return 'eng' if 'eng' in candidates else (candidates[0] if candidates else LANGUAGE)
+
+    top_lg = max(won_score, key=lambda lg: (won_score[lg], won_bands[lg]))
+    selected = [top_lg]
+    top_total = max(1.0, won_score[top_lg])
+
+    for lg2 in sorted((lg for lg in won_score if lg != top_lg), key=lambda lg: won_score[lg], reverse=True):
+        clear_wins = 0
+        for wm, all_m in strong_wins.get(lg2, ()):
+            top_sc_here = max(0.0, float(all_m.get(top_lg, {}).get('score', 0.0)))
+            nat_ok = (
+                wm['nat'] >= (3 if lg2 == 'ara' else 5)
+                or (wm['nat'] >= 4 and (wm.get('lit_hits', 0) >= 3 or wm.get('eng_held', 0) >= 4))
+            )
+            if not nat_ok or wm['score'] < 260.0:
+                continue
+            if wm['score'] < 1.30 * top_sc_here:
+                continue
+            if lg2 == 'ron' and top_lg == 'eng':
+                eng_m = all_m.get('eng') or {}
+                if wm.get('ron_diac', 0) < 1:
+                    continue
+                if eng_m.get('eng_tot', 0) >= 4 and eng_m.get('eng_held', 0) >= 0.35 * eng_m['eng_tot']:
+                    continue
+            clear_wins += 1
+        if clear_wins >= 1 and (won_score[lg2] >= 0.12 * top_total or clear_wins >= 2):
+            selected.append(lg2)
+
+    if 'eng' in selected:
+        selected = ['eng'] + [c for c in selected if c != 'eng']
+    return '+'.join(selected)
+
+
+def detect_strips_language(
+    strips: list[tuple[np.ndarray, float, float]],
+    page_height: int = 0,
+    eng_known: dict[str, int] | None = None,
+) -> tuple[str, dict[str, str | None], dict[str, list[str]]]:
+    """Detects the active liturgical script(s) across pre-extracted lyric strips (used by scanned Byzantine
+    OCR and standalone `--language auto` checks).
+
+    Returns `(resolved_lang_spec, primary_dir_by_code, extra_dirs_by_code)`.
+    """
+    eff_init, _, _, primary_by_code, extra_by_code = resolve_ocr_languages('auto')
+    if eff_init != 'auto' or not strips:
+        resolved = eff_init if eff_init != 'auto' else LANGUAGE
+        return resolved, primary_by_code, extra_by_code
+
+    all_have, all_primary, all_extra = _discover_ocr_packs()
+    primary_cands, has_ron = scripts.auto_language_candidates(all_have)
+    if len(primary_cands) == 1 and not has_ron:
+        sole = primary_cands[0]
+        return sole, {sole: all_primary.get(sole)}, {sole: all_extra.get(sole, [])}
+
+    if eng_known is None and 'eng' in primary_cands:
+        from .lyrics import default_words  # noqa: PLC0415
+        eng_known = _known(default_words())
+
+    meta = [
+        (i, int(top_in), int(bot_in), int(strip.shape[1]) if strip is not None and strip.size else 0, False)
+        for i, (strip, top_in, bot_in) in enumerate(strips)
+    ]
+    sample_idxs = _select_auto_indices(meta, page_height=page_height, max_samples=6)
+    if not sample_idxs:
+        sole = 'eng' if 'eng' in primary_cands else primary_cands[0]
+        return sole, {sole: all_primary.get(sole)}, {sole: all_extra.get(sole, [])}
+
+    def _probe_one(task: tuple[int, str, bool]) -> tuple[int, str, list[tuple[str, float, float, float]]]:
+        s_idx, lg, spaced = task
+        strip, top_in, bot_in = strips[s_idx]
+        t_dir = all_primary.get(lg)
+        if spaced:
+            res = read_spaced_strip(strip, top_in, bot_in, 0.0, 44, '', f'auto_sp_{s_idx}_{lg}', t_dir, lang=lg)
+            return s_idx, lg, res
+        st_in = _scrub_melisma_underlines(strip, top_in, bot_in, is_ara=(lg == 'ara')) if lg != 'eng' else strip
+        raw = [(t, float(l), float(r), su) for t, l, r, su in _line(st_in, '', f'auto_fl_{s_idx}_{lg}', t_dir, lang=lg)]
+        if lg != 'eng':
+            raw = _clean_non_eng_words(raw, lg)
+        return s_idx, lg, raw
+
+    workers = _ocr_workers()
+    tasks = [(s_idx, lg, False) for s_idx in sample_idxs for lg in primary_cands]
+    pool_size = min(workers, len(tasks)) if workers > 1 else 1
+    metrics_by_idx: dict[int, dict[str, dict]] = {s_idx: {} for s_idx in sample_idxs}
+    pool_cm = ThreadPoolExecutor(max_workers=pool_size) if pool_size > 1 else contextlib.nullcontext(None)
+    with pool_cm as pool:
+        results = list(pool.map(_probe_one, tasks)) if pool is not None else [_probe_one(t) for t in tasks]
+        for s_idx, lg, words_raw in results:
+            metrics_by_idx[s_idx][lg] = _score_auto_probe(words_raw, lg, eng_known if lg == 'eng' else None)
+
+        extra_tasks: list[tuple[int, str, bool]] = []
+        if 'ara' in primary_cands:
+            for s_idx in sample_idxs:
+                mb = metrics_by_idx[s_idx]
+                ara_m = mb.get('ara') or {}
+                other_best = max((m for k, m in mb.items() if k != 'ara'), key=lambda m: m['score'], default=None)
+                clean_other = (
+                    other_best is not None
+                    and other_best['nat'] >= 5
+                    and other_best['mean_conf'] >= 72.0
+                    and other_best['score'] >= 320.0
+                )
+                if ara_m.get('nat', 0) < 4 and not clean_other:
+                    extra_tasks.append((s_idx, 'ara', True))
+        if has_ron:
+            for s_idx in sample_idxs:
+                mb = metrics_by_idx[s_idx]
+                top_k = max(mb, key=lambda k: mb[k]['score']) if mb else ''
+                eng_m = mb.get('eng') or {}
+                if top_k == 'eng' and (eng_m.get('eng_tot', 0) < 4 or eng_m.get('eng_held', 0) < 0.40 * max(1, eng_m.get('eng_tot', 0))):
+                    extra_tasks.append((s_idx, 'ron', False))
+        if extra_tasks:
+            extra_res = list(pool.map(_probe_one, extra_tasks)) if pool is not None else [_probe_one(t) for t in extra_tasks]
+            for s_idx, lg, words_raw in extra_res:
+                m_new = _score_auto_probe(words_raw, lg, eng_known if lg == 'eng' else None)
+                prev_m = metrics_by_idx[s_idx].get(lg)
+                if prev_m is None or m_new['score'] > prev_m['score']:
+                    metrics_by_idx[s_idx][lg] = m_new
+
+    resolved = _aggregate_auto_band_votes([metrics_by_idx[i] for i in sample_idxs], primary_cands)
+    res_codes = [c for c in resolved.split('+') if c]
+    return (
+        resolved,
+        {c: all_primary.get(c) for c in res_codes},
+        {c: all_extra.get(c, []) for c in res_codes},
+    )
+
+
 def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
               language_spec: str | None = None) -> list[dict]:
     """The syllables of the rows of words of a page, read with Tesseract: {'band': (page, the number of the row),
@@ -6358,19 +6773,30 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
     height, width = grey.shape
     known = _known(lex)
     ways = _ways(lex, known)
+    raw_spec = scripts.resolve_language(
+        language_spec if language_spec is not None else setting('OCR_LANGUAGE', LANGUAGE),
+        default=LANGUAGE,
+    )
+    is_auto = scripts.is_auto_language(raw_spec)
     eff_lang, _, _, primary_by_code, extra_by_code = resolve_ocr_languages(language_spec)
-    eff_langs = [c for c in eff_lang.split('+') if c]
-    eng_only = scripts.is_english_only(eff_lang)
+    if is_auto and eff_lang != 'auto':
+        layers['detected_language'] = eff_lang
+    auto_cands: list[str] = []
+    auto_has_ron = False
+    if eff_lang == 'auto':
+        all_have_auto, _, _ = _discover_ocr_packs()
+        auto_cands, auto_has_ron = scripts.auto_language_candidates(all_have_auto)
+    eff_langs = [c for c in (auto_cands if eff_lang == 'auto' else eff_lang.split('+')) if c]
+    eng_only_box = [scripts.is_english_only(eff_lang) if eff_lang != 'auto' else False]
+    others_box: list[list[str]] = [second_files(eff_lang) if eng_only_box[0] else []]
     from . import lyricnet as _lyricnet
-    # LyricNet is English/Latin-only; load it whenever English is among active languages (for English bands only).
-    eng_ln_w = _lyricnet.load_weights() if scripts.has_english(eff_lang) else None
-    ln_w = eng_ln_w if eng_only else None
-    others = second_files(language_spec) if eng_only else []
+    eng_ln_w = _lyricnet.load_weights() if (eff_lang != 'auto' and scripts.has_english(eff_lang)) else None
+    ln_w = eng_ln_w if eng_only_box[0] else None
     ln_use_lex = [bool(known)]
     staves_init = layers.get('staves') or []
     workers = _ocr_workers()
     default_lang = language()
-    if workers > 1:
+    if workers > 1 and eff_lang != 'auto':
         if known:
             _pair_maps(known)
         if known and ways:
@@ -6382,19 +6808,15 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
     pool_size = min(workers, max(1, len(bands) * max(1, len(eff_langs)))) if workers > 1 else 1
     pool_cm = ThreadPoolExecutor(max_workers=pool_size) if pool_size > 1 else contextlib.nullcontext(None)
     with contextlib.nullcontext('') as folder, pool_cm as pool:
-        readers = []
-        seen_dicts: list[dict] = []
         band_lang_boxes: list[str] = [eff_langs[0] if eff_langs else LANGUAGE for _ in bands]
         band_ln_boxes: list[object] = [ln_w for _ in bands]
-        lang_readers_per_band: list[dict[str, object]] = []
+        band_entries: list[dict] = []
         for number, band in enumerate(bands):
             top, bottom = max(0, int(band['top'] - ROOM[0] * space)), min(height, int(band['bottom'] + ROOM[0] * space) + 1)
             first, last = max(0, int(band['x0'] - ROOM[1] * space)), min(width, int(band['x1'] + ROOM[1] * space) + 1)
             part = grey[top:bottom, first:last]
             if band['bottom'] <= band['top'] or band['x1'] <= band['x0'] or part.size == 0:
-                readers.append((lambda size: [], ()))
-                seen_dicts.append({})
-                lang_readers_per_band.append({})
+                band_entries.append({'empty': True, 'seen_by_lang': {}})
                 continue
             if HELD:
                 part = _no_held(part, band['top'] - top, band['bottom'] - top)
@@ -6413,8 +6835,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
             _ocr_mask_heads = list(layers.get('ocr_heads') or ()) + list(layers.get('ocr_breves') or ())
             nomusic = _mask_music(part if bare is None else bare, band, top, first,
                                   _ocr_mask_heads, layers.get('ocr_bars') or {}, space)
-            seen_by_lang: dict[str, dict[int, list]] = {lg: {} for lg in eff_langs}
-            seen_dicts.append(seen_by_lang[band_lang_boxes[number]])
+            init_langs = list(eff_langs) + (['ron'] if auto_has_ron and 'ron' not in eff_langs else [])
+            seen_by_lang: dict[str, dict[int, list]] = {lg: {} for lg in init_langs}
             band_lock = threading.Lock()
 
             def _read_for_lang(
@@ -6438,7 +6860,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     if size in seen_l:                 # a size under 0: the picture without the ink that crosses the row
                         return seen_l[size]
                 files = primary_by_code.get(lg)
-                extra_l = others if eng_only else extra_by_code.get(lg, [])
+                is_eng_only_now = eng_only_box[0]
+                extra_l = others_box[0] if is_eng_only_now else extra_by_code.get(lg, [])
                 scale_x = 1.0
                 if size <= -ENH_LYRICNET:
                     cur_ln_w = band_ln_boxes[number] if lg == 'eng' else None
@@ -6470,7 +6893,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                 elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
                     tall = -size - ENH_CHUNK
                     src_ch = nomusic if nomusic is not None else (part if bare is None else bare)
-                    if eng_only or lg == 'eng':
+                    if is_eng_only_now or lg == 'eng':
                         res_ch = _chunk_band(src_ch, band['top'] - top, band['bottom'] - top,
                                              first, tall, folder, f'{page}_{number}_{lg}_{size}', files)
                     else:
@@ -6540,22 +6963,148 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     return []
                 edge = tall // 2
                 crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-                tag = f'{page}_{number}_{size}' if eng_only else f'{page}_{number}_{lg}_{size}'
+                tag = f'{page}_{number}_{size}' if is_eng_only_now else f'{page}_{number}_{lg}_{size}'
                 raw_line = [
                     (text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
                     for text, left, right, sure in (
                         _line(crop, folder, tag, files)
-                        if (eng_only or lg == default_lang)
+                        if ((is_eng_only_now and default_lang == 'eng') or lg == default_lang)
                         else _line(crop, folder, tag, files, lang=lg)
                     )
                 ]
-                if not eng_only and lg != 'eng':
+                if lg != 'eng':
                     raw_line = _clean_non_eng_words(raw_line, lg)
                 if -ENH_SPLIT < size < -FEW_SIZE:
                     raw_line = _dashed(raw_line, dashes)
                 with band_lock:
                     seen_l[size] = raw_line
                 return raw_line
+
+            band_entries.append({
+                'empty': False,
+                'band': band,
+                'bare': bare,
+                'clear': clear,
+                'nomusic': nomusic,
+                'seen_by_lang': seen_by_lang,
+                'read_for_lang': _read_for_lang,
+            })
+
+        if eff_lang == 'auto':
+            probe_eng_known = known
+            if not probe_eng_known and 'eng' in auto_cands:
+                from .lyrics import default_words as _default_words  # noqa: PLC0415
+                probe_eng_known = _known(_default_words())
+            items_meta = [
+                (
+                    i,
+                    int(bands[i]['top']),
+                    int(bands[i]['bottom']),
+                    int(bands[i]['x1'] - bands[i]['x0']),
+                    bool(bands[i].get('few')),
+                )
+                for i, ent in enumerate(band_entries)
+                if not ent['empty']
+            ]
+            sample_idxs = _select_auto_indices(
+                items_meta, page_height=height, max_samples=6, staves=staves_init, space=space,
+            )
+            if not sample_idxs:
+                eff_lang = 'eng' if 'eng' in auto_cands else (auto_cands[0] if auto_cands else LANGUAGE)
+            else:
+                def _run_band_probe(task: tuple[int, str, int]) -> tuple[int, str, list[tuple[str, float, float, float]]]:
+                    bi, lg, sz = task
+                    return bi, lg, band_entries[bi]['read_for_lang'](lg, sz)
+
+                probe_tasks = [(bi, lg, HIGH) for bi in sample_idxs for lg in auto_cands]
+                probe_out = (
+                    list(pool.map(_run_band_probe, probe_tasks))
+                    if (pool is not None and len(probe_tasks) > 1)
+                    else [_run_band_probe(t) for t in probe_tasks]
+                )
+                metrics_by_idx: dict[int, dict[str, dict]] = {bi: {} for bi in sample_idxs}
+                for bi, lg, w_raw in probe_out:
+                    metrics_by_idx[bi][lg] = _score_auto_probe(
+                        w_raw, lg, probe_eng_known if lg == 'eng' else None,
+                    )
+
+                extra_probes: list[tuple[int, str, int]] = []
+                if 'ara' in auto_cands:
+                    for bi in sample_idxs:
+                        mb = metrics_by_idx[bi]
+                        ara_m = mb.get('ara') or {}
+                        other_best = max((m for k, m in mb.items() if k != 'ara'), key=lambda m: m['score'], default=None)
+                        clean_other = (
+                            other_best is not None
+                            and other_best['nat'] >= 5
+                            and other_best['mean_conf'] >= 72.0
+                            and other_best['score'] >= 320.0
+                        )
+                        if ara_m.get('nat', 0) < 4 and not clean_other:
+                            extra_probes.append((bi, 'ara', -(ENH_CHUNK + HIGH)))
+                if auto_has_ron:
+                    for bi in sample_idxs:
+                        mb = metrics_by_idx[bi]
+                        top_k = max(mb, key=lambda k: mb[k]['score']) if mb else ''
+                        eng_m = mb.get('eng') or {}
+                        if top_k == 'eng' and (
+                            eng_m.get('eng_tot', 0) < 4
+                            or eng_m.get('eng_held', 0) < 0.40 * max(1, eng_m.get('eng_tot', 0))
+                        ):
+                            extra_probes.append((bi, 'ron', HIGH))
+                if extra_probes:
+                    extra_out = (
+                        list(pool.map(_run_band_probe, extra_probes))
+                        if (pool is not None and len(extra_probes) > 1)
+                        else [_run_band_probe(t) for t in extra_probes]
+                    )
+                    for bi, lg, w_raw in extra_out:
+                        m_new = _score_auto_probe(w_raw, lg, probe_eng_known if lg == 'eng' else None)
+                        prev_m = metrics_by_idx[bi].get(lg)
+                        if prev_m is None or m_new['score'] > prev_m['score']:
+                            metrics_by_idx[bi][lg] = m_new
+
+                eff_lang = _aggregate_auto_band_votes([metrics_by_idx[bi] for bi in sample_idxs], auto_cands)
+
+            layers['detected_language'] = eff_lang
+            eff_langs = [c for c in eff_lang.split('+') if c]
+            eng_only_box[0] = scripts.is_english_only(eff_lang)
+            others_box[0] = second_files(eff_lang) if eng_only_box[0] else []
+            if not scripts.has_english(eff_lang):
+                known = {}
+                ways = None
+            eng_ln_w = _lyricnet.load_weights() if scripts.has_english(eff_lang) else None
+            ln_w = eng_ln_w if eng_only_box[0] else None
+            ln_use_lex[0] = bool(known)
+            band_lang_boxes[:] = [eff_langs[0] if eff_langs else LANGUAGE for _ in bands]
+            band_ln_boxes[:] = [ln_w for _ in bands]
+            if workers > 1:
+                if known:
+                    _pair_maps(known)
+                if known and ways:
+                    _ways_by_len(known, ways)
+                for _lg_warm in eff_langs:
+                    if _lg_warm != 'eng':
+                        _liturgical_index(_lg_warm)
+
+        eng_only = eng_only_box[0]
+        others = others_box[0]
+        readers = []
+        seen_dicts: list[dict] = []
+        lang_readers_per_band: list[dict[str, object]] = []
+        for number, ent in enumerate(band_entries):
+            if ent['empty']:
+                readers.append((lambda size: [], ()))
+                seen_dicts.append({})
+                lang_readers_per_band.append({})
+                continue
+            band = ent['band']
+            bare = ent['bare']
+            clear = ent['clear']
+            nomusic = ent['nomusic']
+            seen_by_lang = ent['seen_by_lang']
+            _read_for_lang = ent['read_for_lang']
+            seen_dicts.append(seen_by_lang.setdefault(band_lang_boxes[number], {}))
 
             def read(size: int, number=number, _read_for_lang=_read_for_lang) -> list[tuple[str, float, float, float]]:
                 return _read_for_lang(band_lang_boxes[number], size)

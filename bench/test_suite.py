@@ -5407,6 +5407,376 @@ def test_item5b_ocr_and_pipeline_parity_and_speed() -> None:
                 os.environ.pop(k, None)
 
 
+def test_item6_packaging_and_auto_language() -> None:
+    """Item 6: PEP 621 pyproject.toml packaging + /tmp `scoreread` invocation, and `--language auto`
+    automatic script detection across English, Russian/Slavonic, Greek, Arabic, bilingual stacked verses,
+    and scanned Byzantine pages."""
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    import tomllib
+    import zipfile
+    from PIL import Image, ImageDraw, ImageFont
+    from bench.drawn_check import draw as draw_check
+    from bench.test_abc_roundtrip import musicxml_to_parts
+    from scorereader import byz_scan, cli, lyrics, ocr, scripts
+
+    # 1. PEP 621 pyproject.toml metadata, package-data, and offline wheel/install invocation from /tmp
+    pyproject_path = ROOT / 'pyproject.toml'
+    assert pyproject_path.is_file(), 'Missing pyproject.toml at repo root'
+    meta = tomllib.loads(pyproject_path.read_text(encoding='utf-8'))
+    assert 'setuptools' in ' '.join(meta['build-system']['requires'])
+    proj = meta['project']
+    assert proj['name'] == 'scorereader' and proj.get('version') and proj.get('readme') == 'README.md'
+    deps_joined = ' '.join(proj['dependencies'])
+    for dep in ('opencv-python', 'numpy', 'pdfplumber'):
+        assert dep in deps_joined, f'Missing dependency {dep} in pyproject.toml'
+    assert proj['scripts']['scoreread'] == 'scorereader.cli:main'
+    assert proj['scripts']['scorereader'] == 'scorereader.cli:main'
+    pkg_find = meta['tool']['setuptools']['packages']['find']
+    assert 'scorereader*' in pkg_find['include']
+    for excl in ('bench*', 'tools*', 'experiments*', 'out*'):
+        assert excl in pkg_find['exclude'], f'Missing exclude {excl}'
+    pkg_data = meta['tool']['setuptools']['package-data']['scorereader']
+    assert '*.npz' in pkg_data and 'lexicon.txt.gz' in pkg_data, pkg_data
+
+    # Build wheel cleanly into a temporary directory, verify every .npz + lexicon.txt.gz ships inside,
+    # install into an isolated --target dir, and invoke `scoreread` from /tmp with zero repo cwd/PYTHONPATH!
+    with tempfile.TemporaryDirectory() as td_pkg:
+        td_p = Path(td_pkg)
+        whl_dir = td_p / 'wheels'
+        whl_dir.mkdir()
+        build_ok = subprocess.run(
+            [sys.executable, '-m', 'pip', 'wheel', '--no-build-isolation', '--no-deps', '-w', str(whl_dir), str(ROOT)],
+            capture_output=True, text=True,
+        )
+        # Clean up any egg-info/build directory setuptools may create in the source tree
+        for leftover in (ROOT / 'build', ROOT / 'scorereader.egg-info'):
+            if leftover.exists():
+                shutil.rmtree(leftover, ignore_errors=True)
+        assert build_ok.returncode == 0, build_ok.stdout + build_ok.stderr
+        whls = list(whl_dir.glob('scorereader-*.whl'))
+        assert len(whls) == 1, whls
+        with zipfile.ZipFile(whls[0]) as zf:
+            znames = set(zf.namelist())
+        repo_npzs = {p.name for p in (ROOT / 'scorereader').glob('*.npz')}
+        for asset in sorted(repo_npzs | {'lexicon.txt.gz'}):
+            assert f'scorereader/{asset}' in znames, f'Wheel missing {asset}'
+        for forbidden in ('bench/', 'tools/', 'experiments/', 'out/'):
+            assert not any(n.startswith(forbidden) for n in znames), f'Wheel leaked {forbidden}'
+
+        tgt = td_p / 'installed'
+        inst_ok = subprocess.run(
+            [sys.executable, '-m', 'pip', 'install', '--no-deps', '--target', str(tgt), str(whls[0])],
+            capture_output=True, text=True,
+        )
+        assert inst_ok.returncode == 0, inst_ok.stdout + inst_ok.stderr
+        bin_scoreread = tgt / 'bin' / 'scoreread'
+        bin_scorereader = tgt / 'bin' / 'scorereader'
+        assert bin_scoreread.is_file() and bin_scorereader.is_file()
+
+        # Run `scoreread --help` and `scoreread read` from /tmp with installed target first on PYTHONPATH
+        # and WITHOUT repo root in PYTHONPATH or cwd!
+        env_tmp = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+        orig_pp = [p for p in os.environ.get('PYTHONPATH', '').split(os.pathsep)
+                   if p and Path(p).resolve() != ROOT.resolve()]
+        env_tmp['PYTHONPATH'] = os.pathsep.join([str(tgt)] + orig_pp)
+        env_tmp['SCOREREADER_HEADNET'] = 'off'
+        r_help = subprocess.run([str(bin_scoreread), '--help'], cwd='/tmp', env=env_tmp, capture_output=True, text=True)
+        assert r_help.returncode == 0 and 'batch' in r_help.stdout and '--resume' in r_help.stdout, r_help.stdout + r_help.stderr
+
+        tmp_img = td_p / 'smoke.png'
+        cv2.imwrite(str(tmp_img), draw_check(space=20))
+        tmp_out = td_p / 'out_tmp'
+        r_read = subprocess.run(
+            [str(bin_scoreread), 'read', str(tmp_img), '--out', str(tmp_out), '--name', 'from_tmp', '--abc'],
+            cwd='/tmp', env=env_tmp, capture_output=True, text=True,
+        )
+        assert r_read.returncode == 0, r_read.stdout + r_read.stderr
+        assert (tmp_out / 'from_tmp.musicxml').is_file() and (tmp_out / 'from_tmp.abc').is_file()
+        # Verify lexicon.txt.gz and neural weights resolve inside the installed wheel directory (not repo)
+        r_loc = subprocess.run(
+            [sys.executable, '-c',
+             'import scorereader, scorereader.lyrics as ly; '
+             'assert scorereader.__file__.startswith(r"' + str(tgt) + '"); '
+             'assert ly.default_words() is not None'],
+            cwd='/tmp', env=env_tmp, capture_output=True, text=True,
+        )
+        assert r_loc.returncode == 0, r_loc.stdout + r_loc.stderr
+
+    # 2. `--language auto` resolution rules & single-pack fast-path
+    assert scripts.resolve_language('auto') == 'auto'
+    assert scripts.is_auto_language('auto') and scripts.is_auto_language('AUTO')
+    assert not scripts.is_auto_language('eng') and not scripts.is_auto_language(None)
+    assert scripts.resolve_installed_languages('auto', {'eng', 'rus'}) == ('auto', {}, [])
+    assert scripts.missing_tesseract_langs('auto') == []
+    assert scripts.auto_language_candidates({'eng'}) == (['eng'], False)
+    assert scripts.auto_language_candidates({'eng', 'rus', 'chu', 'ell', 'grc', 'ara', 'ron'}) == (['eng', 'chu', 'grc', 'ara'], True)
+    assert scripts.auto_language_candidates({'eng', 'rus', 'ell', 'ara'}) == (['eng', 'rus', 'ell', 'ara'], False)
+    assert cli.word_list(None, ocr=True, language='auto') is lyrics.default_words()
+    assert cli.word_list('off', ocr=True, language='auto') is None
+
+    env_saved = {
+        k: os.environ.get(k)
+        for k in ('SCOREREADER_OCR_LANGUAGE', 'SCOREREADER_OCR_SECOND', 'SCOREREADER_HEADNET', 'TESSDATA_PREFIX')
+    }
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        # Verify fast-path when ONLY `eng` is installed (zero probe overhead)
+        sys_eng = Path('/usr/share/tessdata/eng.traineddata')
+        if ocr.available() and sys_eng.is_file():
+            with tempfile.TemporaryDirectory() as td_fast:
+                os.symlink(sys_eng, Path(td_fast) / 'eng.traineddata')
+                os.environ['TESSDATA_PREFIX'] = td_fast
+                os.environ.pop('SCOREREADER_OCR_SECOND', None)
+                os.environ.pop('SCOREREADER_OCR_LANGUAGE', None)
+                eff_f, fbs_f, miss_f, _, _ = ocr.resolve_ocr_languages('auto')
+                assert eff_f == 'eng' and fbs_f == {} and miss_f == [], (eff_f, fbs_f, miss_f)
+                assert ocr.missing_languages('auto') == []
+
+        # 3. Live E2E `--language auto` across English, Russian, Greek, Arabic, Romanian, bilingual, and Byzantine
+        cand_tess_dirs = [
+            d for d in (
+                env_saved.get('SCOREREADER_OCR_SECOND') or '',
+                env_saved.get('TESSDATA_PREFIX') or '',
+                str(ROOT / 'out' / 'tools' / 'tessdata'),
+                '/home/sweet_cicero/Projects/ScoreReader/out/tools/tessdata',
+            )
+            if d and os.path.isdir(d)
+        ]
+        tess_dir = next(
+            (d for d in cand_tess_dirs if {'rus', 'grc', 'ara'}.issubset(scripts.installed_tesseract_langs('tesseract', d))),
+            None,
+        )
+        noto_serif = Path('/usr/share/fonts/noto/NotoSerif-Regular.ttf')
+        noto_ara = Path('/usr/share/fonts/noto/NotoNaskhArabic-Regular.ttf')
+        if ocr.available() and tess_dir and noto_serif.is_file() and noto_ara.is_file():
+            os.environ.pop('TESSDATA_PREFIX', None)
+            os.environ['SCOREREADER_OCR_SECOND'] = tess_dir
+            os.environ.pop('SCOREREADER_OCR_LANGUAGE', None)
+            assert ocr.missing_languages('auto') == []
+            assert ocr.resolve_ocr_languages('auto')[0] == 'auto'
+
+            f_lat = ImageFont.truetype(str(noto_serif), 30)
+            f_ara = ImageFont.truetype(str(noto_ara), 32)
+
+            def _render_auto_sheet(verses: list[list[str]], degrade: bool = False) -> np.ndarray:
+                W, H = 1520, 480
+                canvas = np.full((H, W), 255, dtype=np.uint8)
+                sp_px, y_st, xl, xr = 20, 120, 110, 1410
+                for k_l in range(5):
+                    cv2.line(canvas, (xl, y_st + k_l * sp_px), (xr, y_st + k_l * sp_px), 0, 2)
+                for bx in (xl, (xl + xr) // 2, xr):
+                    cv2.line(canvas, (bx, y_st), (bx, y_st + 4 * sp_px), 0, 3)
+                cv2.circle(canvas, (xl + 30, y_st + 3 * sp_px), 13, 0, 3)
+                cv2.line(canvas, (xl + 36, y_st - 15), (xl + 32, y_st + 4 * sp_px + 16), 0, 3)
+                nxs = [260 + i_n * 195 for i_n in range(6)]
+                nys = [y_st + 3 * sp_px, y_st + 50, y_st + 40, y_st + 50, y_st + 60, y_st + 70]
+                for nx, ny in zip(nxs, nys):
+                    cv2.ellipse(canvas, (nx, ny), (12, 9), -20, 0, 360, 0, -1)
+                    cv2.line(canvas, (nx + 11, ny), (nx + 11, ny - 64), 0, 3)
+                pil_im = Image.fromarray(canvas)
+                draw_im = ImageDraw.Draw(pil_im)
+                for v_i, v_syls in enumerate(verses):
+                    vy = y_st + 4 * sp_px + 56 + v_i * 64
+                    for i_s, syl_t in enumerate(v_syls):
+                        nx = nxs[i_s]
+                        hyph = syl_t.endswith('-')
+                        core_s = syl_t[:-1] if hyph else syl_t
+                        font_s = f_ara if scripts.is_abjad_text(core_s) else f_lat
+                        draw_im.text((nx, vy), core_s, font=font_s, fill=0, anchor='mm')
+                        if hyph and i_s + 1 < len(nxs):
+                            draw_im.text(((nx + nxs[i_s + 1]) // 2, vy), '-', font=f_lat, fill=0, anchor='mm')
+                arr_im = np.array(pil_im)
+                if degrade:
+                    rng = np.random.default_rng(7)
+                    arr_im = cv2.GaussianBlur(arr_im, (3, 3), 0.7)
+                    arr_im = np.clip(arr_im.astype(np.float32) + rng.normal(0.0, 8.0, size=arr_im.shape), 0, 255).astype(np.uint8)
+                return arr_im
+
+            with tempfile.TemporaryDirectory() as td_auto:
+                t_root = Path(td_auto)
+                lex_auto = cli.word_list(None, ocr=True, language='auto')
+                auto_cases = (
+                    ('mono_eng', [['Christ', 'is', 'ris-', 'en', 'from', 'death']], False, 'eng', ['latin']),
+                    ('mono_rus', [['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь']], True, 'rus', ['cyrillic']),
+                    ('mono_grc', [['Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν']], True, 'grc', ['greek']),
+                    ('mono_ara', [['قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ']], False, 'ara', ['arabic']),
+                    ('biling_rus', [
+                        ['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь'],
+                        ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
+                    ], True, 'eng+rus', ['cyrillic', 'latin']),
+                    ('biling_grc', [
+                        ['Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν'],
+                        ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
+                    ], True, 'eng+grc', ['greek', 'latin']),
+                    ('biling_ara', [
+                        ['قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ'],
+                        ['Ho-', 'ly', 'God,', 'Might-', 'y', 'One'],
+                    ], False, 'eng+ara', ['arabic', 'latin']),
+                )
+                for cname, verses, deg, exp_lang, exp_scripts in auto_cases:
+                    p_img = t_root / f'{cname}.png'
+                    cv2.imwrite(str(p_img), _render_auto_sheet(verses, degrade=deg))
+                    out_c = t_root / f'out_{cname}'
+                    rc_c, sum_c, _ = cli.read_one(
+                        'read', p_img, 1, out_c, cname, ocr=True, lex=lex_auto, language='auto',
+                    )
+                    assert rc_c == 0, f'{cname} read_one failed: {rc_c}'
+                    assert sum_c.get('detected_language') == exp_lang, f'{cname}: expected {exp_lang}, got {sum_c}'
+                    parts_c, _, _ = musicxml_to_parts(out_c / f'{cname}.musicxml', None)
+                    for v_idx, exp_sc in enumerate(exp_scripts, 1):
+                        v_toks = [t for b in parts_c[0] for n in b['notes'] for vn, t, _ in (n.get('lyrics') or ()) if vn == v_idx]
+                        assert len(v_toks) >= 5, f'{cname} v{v_idx} too few syllables: {v_toks}'
+                        dom_sc = scripts.detect_script(' '.join(v_toks))
+                        assert dom_sc in (exp_sc, 'slavonic' if exp_sc == 'cyrillic' else exp_sc), (
+                            f'{cname} v{v_idx} wrong script {dom_sc} != {exp_sc}: {v_toks}'
+                        )
+                # Verify read_hymn also records detected_language in <name>.hymn.json
+                rc_h, sum_h = cli.read_hymn(
+                    [t_root / 'biling_grc.png'], t_root / 'out_hymn_auto', 'hymn_grc_auto',
+                    ocr=True, lex=lex_auto, language='auto',
+                )
+                assert rc_h == 0 and sum_h.get('detected_language') == 'eng+grc', sum_h
+                h_json = json.loads((t_root / 'out_hymn_auto' / 'hymn_grc_auto.hymn.json').read_text(encoding='utf-8'))
+                assert h_json.get('detected_language') == 'eng+grc', h_json
+
+                # Verify Byzantine scanned OCR `--language auto` for Greek and Arabic
+                for bname, b_words_in, exp_bl in (
+                    ('byz_auto_ara', ('قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ'), 'ara'),
+                    ('byz_auto_grc', ('Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν'), 'grc'),
+                ):
+                    byz_im = np.full((340, 1400), 255, dtype=np.uint8)
+                    for i_b in range(6):
+                        bx0 = 150 + i_b * 190
+                        cv2.rectangle(byz_im, (bx0, 95), (bx0 + 82, 107), 0, -1)
+                    pil_b = Image.fromarray(byz_im)
+                    dr_b = ImageDraw.Draw(pil_b)
+                    for i_b, aw in enumerate(b_words_in):
+                        dr_b.text((190 + i_b * 190, 175), aw, font=(f_ara if scripts.is_abjad_text(aw) else f_lat), fill=0, anchor='mm')
+                    seg_b = byz_scan.segment_byzantine_image(np.array(pil_b), deskew=False)
+                    det_b: dict = {}
+                    _, out_bw = byz_scan._ocr_header_and_lyrics(
+                        seg_b['clean'], seg_b['rows'], seg_b['scale'],
+                        use_tesseract=True, language_spec='auto', detected=det_b,
+                    )
+                    assert det_b.get('language') == exp_bl, f'{bname}: {det_b}'
+                    assert len(out_bw) >= 5, f'{bname}: {out_bw}'
+    finally:
+        for k, val in env_saved.items():
+            if val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = val
+
+
+def test_item6_resumable_parallel_batch_and_folder() -> None:
+    """Item 6: Resumable parallel `batch` and upgraded `folder` conversion with `--jobs 2`, `--resume`,
+    `--abc`, `--split-voices`, `--review`, `--glob`, `--limit`, error isolation, and `<out>/batch_summary.json`."""
+    import json
+    import tempfile
+    import time
+    from bench.drawn_check import draw as draw_check
+    from scorereader import cli
+
+    env_saved = {k: os.environ.get(k) for k in ('SCOREREADER_HEADNET', 'SCOREREADER_THREADS')}
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        os.environ.pop('SCOREREADER_THREADS', None)
+
+        # 1. Per-worker thread budgeting never oversubscribes CPU
+        cpu_n = os.cpu_count() or 4
+        assert cli._batch_worker_threads(1) == min(cpu_n, 8)
+        assert cli._batch_worker_threads(2) == max(1, cpu_n // 2)
+        assert cli._batch_worker_threads(4) == max(1, cpu_n // 4)
+        assert cli._batch_worker_threads(cpu_n * 4) == 1
+        os.environ['SCOREREADER_THREADS'] = '1'
+        assert cli._batch_worker_threads(2) == 1
+        os.environ.pop('SCOREREADER_THREADS', None)
+
+        syn_grey = draw_check(space=20)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            in_dir = td_p / 'library'
+            (in_dir / 'vespers').mkdir(parents=True)
+            (in_dir / 'matins').mkdir(parents=True)
+            cv2.imwrite(str(in_dir / 'vespers' / 'hymn1.png'), syn_grey)
+            cv2.imwrite(str(in_dir / 'matins' / 'hymn2.png'), syn_grey)
+            cv2.imwrite(str(in_dir / 'matins' / 'hymn3.png'), syn_grey)
+            # Corrupt score must fail gracefully without aborting the batch
+            (in_dir / 'vespers' / 'corrupt.png').write_bytes(b'not-a-png')
+            out_dir = td_p / 'batch_out'
+
+            # 2. Initial parallel batch run (--jobs 2, --abc, --split-voices, --review)
+            rc1 = cli.main([
+                'batch', str(in_dir), '--out', str(out_dir),
+                '--jobs', '2', '--abc', '--split-voices', '--review', '--headnet', 'off',
+            ])
+            assert rc1 == 0, f'batch run 1 failed: {rc1}'
+            sum_path = out_dir / 'batch_summary.json'
+            assert sum_path.is_file(), 'Missing batch_summary.json'
+            s1 = json.loads(sum_path.read_text(encoding='utf-8'))
+            assert s1['total'] == 4 and s1['ok'] == 3 and s1['skipped'] == 0 and s1['failed'] == 1, s1
+            assert s1['pages'] == 3 and s1['notes'] > 0 and s1['elapsed_seconds'] >= 0.0, s1
+            assert s1['jobs'] == 2 and s1['worker_threads'] == max(1, cpu_n // 2), s1
+            assert [it['source'] for it in s1['items']] == sorted(it['source'] for it in s1['items'])
+
+            for rel_dir, stem in (('vespers', 'hymn1'), ('matins', 'hymn2'), ('matins', 'hymn3')):
+                sub = out_dir / rel_dir / stem
+                for ext in ('.hymn.json', '.musicxml', '.abc', '.review.html'):
+                    assert (sub / f'{stem}{ext}').is_file(), f'Missing {sub}/{stem}{ext}'
+
+            # 3. Simulate interruption: remove corrupt input, delete 1 .abc and truncate 1 .musicxml
+            (in_dir / 'vespers' / 'corrupt.png').unlink()
+            (out_dir / 'matins' / 'hymn2' / 'hymn2.abc').unlink()
+            (out_dir / 'matins' / 'hymn3' / 'hymn3.musicxml').write_text('<truncated', encoding='utf-8')
+            rc2 = cli.main([
+                'batch', str(in_dir), '--out', str(out_dir),
+                '--jobs', '2', '--resume', '--abc', '--split-voices', '--review', '--headnet', 'off',
+            ])
+            assert rc2 == 0
+            s2 = json.loads(sum_path.read_text(encoding='utf-8'))
+            assert s2['total'] == 3 and s2['ok'] == 2 and s2['skipped'] == 1 and s2['failed'] == 0, s2
+            by_src = {it['source']: it['status'] for it in s2['items']}
+            assert by_src == {'matins/hymn2.png': 'ok', 'matins/hymn3.png': 'ok', 'vespers/hymn1.png': 'skipped'}, by_src
+
+            # 4. Second resume on completed output folder: completes in <1s with skipped == total!
+            t0 = time.time()
+            rc3 = cli.main([
+                'batch', str(in_dir), '--out', str(out_dir),
+                '--jobs', '2', '--skip-existing', '--abc', '--split-voices', '--review', '--headnet', 'off',
+            ])
+            dt3 = time.time() - t0
+            assert rc3 == 0 and dt3 < 1.0, f'Full resume took {dt3:.3f}s (rc={rc3})'
+            s3 = json.loads(sum_path.read_text(encoding='utf-8'))
+            assert s3['total'] == 3 and s3['ok'] == 0 and s3['skipped'] == 3 and s3['failed'] == 0, s3
+            assert s3['notes'] == s1['notes'] and s3['pages'] == 3, s3
+
+            # 5. `--glob` + `--limit` filtering and backward-compatible `folder` command with `--resume`
+            out_filt = td_p / 'filt_out'
+            rc_filt = cli.main([
+                'folder', str(in_dir), '--out', str(out_filt),
+                '--glob', 'matins/*', '--limit', '1', '--jobs', '2', '--abc', '--headnet', 'off',
+            ])
+            assert rc_filt == 0 and (out_filt / 'folder.json').is_file()
+            sf = json.loads((out_filt / 'folder.json').read_text(encoding='utf-8'))
+            assert sf['files'] == 1 and sf['read'] == 1 and sf['items'][0]['source'] == 'matins/hymn2.png', sf
+            rc_filt2 = cli.main([
+                'folder', str(in_dir), '--out', str(out_filt),
+                '--glob', 'matins/*', '--limit', '1', '--resume', '--abc', '--headnet', 'off',
+            ])
+            assert rc_filt2 == 0
+            sf2 = json.loads((out_filt / 'folder.json').read_text(encoding='utf-8'))
+            assert sf2['skipped'] == 1 and sf2['ok'] == 0 and sf2['read'] == 1, sf2
+    finally:
+        for k, val in env_saved.items():
+            if val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = val
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -5472,6 +5842,8 @@ TESTS = [
     test_item3a_thick_rests_and_handwritten_near_exact_omr,
     test_item4_offline_review_report,
     test_item5b_ocr_and_pipeline_parity_and_speed,
+    test_item6_packaging_and_auto_language,
+    test_item6_resumable_parallel_batch_and_folder,
 ]
 
 

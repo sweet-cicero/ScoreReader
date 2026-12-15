@@ -690,7 +690,8 @@ def _predict_geometric(crops: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
 # ---------------------------------------------------------------------------
 def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
                            use_tesseract: bool = False,
-                           language_spec: str | None = None) -> tuple[str, list[dict]]:
+                           language_spec: str | None = None,
+                           detected: dict | None = None) -> tuple[str, list[dict]]:
     """Optionally reads title/mode text (above row 0) and lyric bands (below rows) using Tesseract."""
     if not use_tesseract or not rows:
         return '', []
@@ -701,34 +702,19 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
     prog = _ocr.program()
     if not prog:
         return '', []
+    raw_spec = _scripts.resolve_language(
+        language_spec if language_spec is not None else _ocr.setting('OCR_LANGUAGE', _ocr.LANGUAGE),
+        default=_ocr.LANGUAGE,
+    )
+    is_auto = _scripts.is_auto_language(raw_spec)
     eff_lang, _, _, primary_by_code, _ = _ocr.resolve_ocr_languages(language_spec)
-    eff_langs = [c for c in eff_lang.split('+') if c] or ['eng']
     h, w = clean.shape
     header_text = ''
     words: list[dict] = []
 
     with tempfile.TemporaryDirectory() as td:
-        # 1. Read header region above row 0 to detect "Tone 4", "Plagal 2", etc.
-        hdr_bot = max(0, rows[0]['y_top'] - int(4 * scale))
-        if hdr_bot >= int(80 * scale):
-            hp = Path(td) / 'hdr.png'
-            cv2.imwrite(str(hp), clean[:hdr_bot, :])
-            hdr_lg = 'eng' if 'eng' in eff_langs else eff_langs[0]
-            hdr_dir = primary_by_code.get(hdr_lg)
-            try:
-                res = subprocess.run(
-                    [prog, str(hp), 'stdout', '-l', hdr_lg, '--psm', '6']
-                    + (['--tessdata-dir', hdr_dir] if hdr_dir else []),
-                    capture_output=True, text=True, timeout=15,
-                    env=dict(os.environ, OMP_THREAD_LIMIT='1'),
-                )
-                header_text = res.stdout or ''
-            except (OSError, subprocess.SubprocessError):
-                pass
-
-        # 2. Read each row's lyric strip via diacritic-preserving spaced-cluster + full-strip Tesseract TSV,
-        #    masking Row-0 illuminated drop-caps / overhanging neume tails, scrubbing melisma extender underlines,
-        #    accumulating high-confidence intra-page vocabulary, and sorting strictly LTR.
+        # 1. Prepare each row's lyric strip (masking overhangs & Row-0 illuminated drop-caps) up front so
+        #    `--language auto` can probe representative lyric strips before choosing the active script(s).
         hyphs = _ocr.JOINS + '\u0640'
         prepared_rows: list[tuple[int, dict, np.ndarray, int, int, float, float]] = []
         for ri, r in enumerate(rows):
@@ -784,6 +770,33 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
             top_in = float(max(0, by0 - ly0))
             bot_in = float(min(strip.shape[0], max(top_in + 8.0, by1 - ly0)))
             prepared_rows.append((ri, r, strip, by0, by1, top_in, bot_in))
+
+        if eff_lang == 'auto':
+            eff_lang, primary_by_code, _ = _ocr.detect_strips_language(
+                [(strip, top_in, bot_in) for _, _, strip, _, _, top_in, bot_in in prepared_rows],
+                page_height=h,
+            )
+        if is_auto and detected is not None:
+            detected['language'] = eff_lang
+        eff_langs = [c for c in eff_lang.split('+') if c] or ['eng']
+
+        # 2. Read header region above row 0 to detect "Tone 4", "Plagal 2", etc.
+        hdr_bot = max(0, rows[0]['y_top'] - int(4 * scale))
+        if hdr_bot >= int(80 * scale):
+            hp = Path(td) / 'hdr.png'
+            cv2.imwrite(str(hp), clean[:hdr_bot, :])
+            hdr_lg = 'eng' if 'eng' in eff_langs else eff_langs[0]
+            hdr_dir = primary_by_code.get(hdr_lg)
+            try:
+                res = subprocess.run(
+                    [prog, str(hp), 'stdout', '-l', hdr_lg, '--psm', '6']
+                    + (['--tessdata-dir', hdr_dir] if hdr_dir else []),
+                    capture_output=True, text=True, timeout=15,
+                    env=dict(os.environ, OMP_THREAD_LIMIT='1'),
+                )
+                header_text = res.stdout or ''
+            except (OSError, subprocess.SubprocessError):
+                pass
 
         page_vocab: dict[str, dict[str, str]] = {lg: {} for lg in eff_langs if lg != 'eng'}
         fl_cache: dict[tuple[int, str], list[tuple[str, float, float, float]]] = {}
@@ -1548,7 +1561,10 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
 
     # Read optional title/mode text + OCR lyrics if requested.
     # When pdf_words are available, reconstruct top-of-page header in spatial reading order (excluding bottom footers!).
-    ocr_hdr, ocr_words = _ocr_header_and_lyrics(clean, rows, scale, use_tesseract=ocr, language_spec=language)
+    det_lang: dict = {}
+    ocr_hdr, ocr_words = _ocr_header_and_lyrics(
+        clean, rows, scale, use_tesseract=ocr, language_spec=language, detected=det_lang,
+    )
     top_pdf_hdr = ''
     if pdf_words:
         hdr_lim = rows[0]['y_top'] + 15.0 * scale
@@ -1741,7 +1757,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     xml = musicxml(parts, title, names)
     end_state = {'dia': cur_dia, 'scale': init_scale, 'ison': None, 'mode': mode_label}
-    return {
+    out_res = {
         'musicxml': xml,
         'parts': parts,
         'names': names,
@@ -1757,3 +1773,6 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         'mode': mode_label,
         'byzantine_state': end_state,
     }
+    if det_lang.get('language'):
+        out_res['detected_language'] = det_lang['language']
+    return out_res

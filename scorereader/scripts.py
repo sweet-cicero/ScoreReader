@@ -21,6 +21,7 @@ import unicodedata
 
 # Friendly CLI / env language aliases -> Tesseract traineddata code
 LANGUAGE_ALIASES: dict[str, str] = {
+    'auto': 'auto',
     'english': 'eng', 'en': 'eng', 'eng': 'eng',
     'russian': 'rus', 'ru': 'rus', 'rus': 'rus', 'cyrillic': 'rus',
     'slavonic': 'chu', 'church_slavonic': 'chu', 'church-slavonic': 'chu',
@@ -348,6 +349,44 @@ def resolve_language(spec: str | None, default: str = 'eng') -> str:
     return '+'.join(parts) if parts else default
 
 
+def is_auto_language(lang_spec: str | None) -> bool:
+    """True when automatic script detection (`--language auto`) is requested."""
+    if not lang_spec:
+        return False
+    return resolve_language(lang_spec) == 'auto'
+
+
+def auto_language_candidates(installed: set[str] | frozenset[str]) -> tuple[list[str], bool]:
+    """Selects supported liturgical Tesseract script candidates from `installed` packs for `--language auto`.
+
+    Returns `(primary_candidates, ron_secondary)` where `primary_candidates` spans distinct scripts
+    (`eng`, `chu` preferred over `rus`, `grc` preferred over `ell`, `ara`) and `ron_secondary` flags
+    whether Romanian (`ron`) is available as a secondary Latin-script candidate.
+    """
+    if not installed:
+        return ['eng'], False
+    primary: list[str] = []
+    if 'eng' in installed:
+        primary.append('eng')
+    if 'chu' in installed:
+        primary.append('chu')
+    elif 'rus' in installed:
+        primary.append('rus')
+    if 'grc' in installed:
+        primary.append('grc')
+    elif 'ell' in installed:
+        primary.append('ell')
+    if 'ara' in installed:
+        primary.append('ara')
+    has_ron = 'ron' in installed
+    if has_ron and 'eng' not in primary:
+        primary.append('ron')
+        has_ron = False
+    if not primary:
+        return ['eng'], False
+    return primary, has_ron
+
+
 def is_english_only(lang_spec: str | None) -> bool:
     """True only when every active OCR language is English ('eng')."""
     codes = resolve_language(lang_spec).split('+')
@@ -431,7 +470,10 @@ def resolve_installed_languages(
 
     Returns `(resolved_spec, fallbacks_used, missing_codes)`.
     """
-    wanted = resolve_language(lang_spec).split('+')
+    resolved_raw = resolve_language(lang_spec)
+    if resolved_raw == 'auto':
+        return 'auto', {}, []
+    wanted = resolved_raw.split('+')
     if not installed:
         return '+'.join(wanted), {}, []
     resolved: list[str] = []
@@ -455,7 +497,10 @@ def missing_tesseract_langs(lang_spec: str | None, tesseract_bin: str = 'tessera
                             tessdata_dir: str | None = None,
                             allow_fallbacks: bool = False) -> list[str]:
     """Returns any requested Tesseract language codes that are not installed locally."""
-    wanted = resolve_language(lang_spec).split('+')
+    resolved_raw = resolve_language(lang_spec)
+    if resolved_raw == 'auto':
+        return []
+    wanted = resolved_raw.split('+')
     have = installed_tesseract_langs(tesseract_bin, tessdata_dir)
     if not have:
         return []
@@ -530,6 +575,14 @@ def count_lang_script_letters(lang_code: str, text: str) -> tuple[int, int]:
         else:
             foreign += 1
     return native, foreign
+
+
+_ROMANIAN_DIACRITICS = frozenset('ăâîșțşţĂÂÎȘȚŞŢ')
+
+
+def count_romanian_diacritics(text: str) -> int:
+    """Counts Romanian-specific Latin diacritic letters (`ăâîșțşţ`) in `text`."""
+    return sum(1 for ch in text if ch in _ROMANIAN_DIACRITICS)
 
 
 def is_abjad_text(text: str) -> bool:
