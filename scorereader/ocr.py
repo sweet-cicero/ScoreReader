@@ -6494,8 +6494,8 @@ def _score_auto_probe(
         )
         if eng_tot >= 4 and eng_held >= 0.42 * eng_tot and has_k3:
             score += 18.0 * eng_held
-    elif code == 'ron' and ron_diac > 0:
-        score += 220.0 * min(ron_diac, 6)
+    elif code == 'ron' and ron_diac > 0 and (conf_sum / max(1, nat_total)) >= 65.0:
+        score += 65.0 * min(ron_diac, 6)
     mean_conf = (conf_sum / nat_total) if nat_total > 0 else 0.0
     return {
         'score': score,
@@ -6603,12 +6603,26 @@ def _aggregate_auto_band_votes(
             raw_total[lg] = raw_total.get(lg, 0.0) + max(0.0, float(met['score']))
         ranked = sorted(m_by_lg.items(), key=lambda kv: (kv[1]['score'], kv[1]['nat']), reverse=True)
         w_lg, w_m = ranked[0]
-        # Never let Romanian hijack a Latin band that contains zero Romanian diacritics.
-        if w_lg == 'ron' and w_m.get('ron_diac', 0) == 0 and 'eng' in m_by_lg:
-            w_lg = 'eng'
-            w_m = m_by_lg['eng']
-            rest = [kv for kv in ranked if kv[0] != 'eng' and kv[0] != 'ron']
-            r_sc = rest[0][1]['score'] if rest else 0.0
+        # Only let Romanian beat English on a Latin band when it has genuine diacritics AND higher
+        # confidence than English (preventing spurious 1-2 diacritic hallucinations on transliteration
+        # accents like 'Hristós voskrése' from hijacking English/Latin bands).
+        if w_lg == 'ron' and 'eng' in m_by_lg:
+            eng_m = m_by_lg['eng']
+            eng_lex_ok = eng_m.get('eng_tot', 0) >= 4 and eng_m.get('eng_held', 0) >= 0.35 * eng_m['eng_tot']
+            ron_genuine = (
+                not eng_lex_ok
+                and (
+                    (w_m.get('ron_diac', 0) >= 2 and w_m['mean_conf'] >= eng_m['mean_conf'] + 1.0)
+                    or (w_m.get('ron_diac', 0) >= 1 and w_m['nat'] <= 18 and w_m['mean_conf'] >= eng_m['mean_conf'] + 4.0)
+                )
+            )
+            if not ron_genuine:
+                w_lg = 'eng'
+                w_m = eng_m
+                rest = [kv for kv in ranked if kv[0] not in ('eng', 'ron')]
+                r_sc = rest[0][1]['score'] if rest else 0.0
+            else:
+                r_sc = ranked[1][1]['score'] if len(ranked) > 1 else 0.0
         else:
             r_sc = ranked[1][1]['score'] if len(ranked) > 1 else 0.0
         min_nat = 3 if w_lg == 'ara' else 4
@@ -6636,6 +6650,7 @@ def _aggregate_auto_band_votes(
 
     for lg2 in sorted((lg for lg in won_score if lg != top_lg), key=lambda lg: won_score[lg], reverse=True):
         clear_wins = 0
+        has_non_latin = any(c not in ('eng', 'ron') for c in selected)
         for wm, all_m in strong_wins.get(lg2, ()):
             top_sc_here = max(0.0, float(all_m.get(top_lg, {}).get('score', 0.0)))
             nat_ok = (
@@ -6646,13 +6661,24 @@ def _aggregate_auto_band_votes(
                 continue
             if wm['score'] < 1.30 * top_sc_here:
                 continue
-            if lg2 == 'ron' and top_lg == 'eng':
+            if lg2 == 'ron':
+                # Always validate secondary Romanian directly against English (regardless of whether
+                # top_lg is 'eng' or a non-Latin script like 'rus'), and require overwhelming multi-diacritic
+                # confidence superiority before adding 'ron' alongside 'eng' or a non-Latin script.
                 eng_m = all_m.get('eng') or {}
-                if wm.get('ron_diac', 0) < 1:
+                if eng_m.get('eng_tot', 0) >= 4 and eng_m.get('eng_held', 0) >= 0.30 * eng_m['eng_tot']:
                     continue
-                if eng_m.get('eng_tot', 0) >= 4 and eng_m.get('eng_held', 0) >= 0.35 * eng_m['eng_tot']:
+                min_diac = 3 if ('eng' in selected or has_non_latin) else 2
+                min_conf_gap = 6.0 if ('eng' in selected or has_non_latin) else 3.0
+                if wm.get('ron_diac', 0) < min_diac:
+                    continue
+                if wm['mean_conf'] < eng_m.get('mean_conf', 0.0) + min_conf_gap:
+                    continue
+                if wm['score'] < 1.15 * max(0.0, float(eng_m.get('score', 0.0))):
                     continue
             clear_wins += 1
+        if lg2 == 'ron' and 'eng' in selected and has_non_latin and clear_wins < 2:
+            continue
         if clear_wins >= 1 and (won_score[lg2] >= 0.12 * top_total or clear_wins >= 2):
             selected.append(lg2)
 

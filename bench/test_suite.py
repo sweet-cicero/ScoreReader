@@ -5603,10 +5603,15 @@ def test_item6_packaging_and_auto_language() -> None:
                     ('mono_rus', [['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь']], True, 'rus', ['cyrillic']),
                     ('mono_grc', [['Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν']], True, 'grc', ['greek']),
                     ('mono_ara', [['قُدُّوسٌ', 'اللّٰهُ', 'قُدُّوسٌ', 'القَوِيُّ', 'لَا', 'يَمُوتُ']], False, 'ara', ['arabic']),
+                    ('mono_ron', [['Îm-', 'pă-', 'ra-', 'te', 'ce-', 'resc']], False, 'ron', ['latin']),
                     ('biling_rus', [
                         ['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь'],
                         ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
                     ], True, 'eng+rus', ['cyrillic', 'latin']),
+                    ('biling_rus_translit', [
+                        ['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь'],
+                        ['Hri-', 'stós', 'vos-', 'kré-', 'se', 'dnes'],
+                    ], False, 'eng+rus', ['cyrillic', 'latin']),
                     ('biling_grc', [
                         ['Χρι-', 'στὸς', 'ἀ-', 'νέ-', 'στη', 'νῦν'],
                         ['Christ', 'is', 'ris-', 'en', 'from', 'death'],
@@ -5641,6 +5646,27 @@ def test_item6_packaging_and_auto_language() -> None:
                 assert rc_h == 0 and sum_h.get('detected_language') == 'eng+grc', sum_h
                 h_json = json.loads((t_root / 'out_hymn_auto' / 'hymn_grc_auto.hymn.json').read_text(encoding='utf-8'))
                 assert h_json.get('detected_language') == 'eng+grc', h_json
+
+                # Verify real archival bilingual Slavonic+transliteration (`znam`, `kiev`) never falsely add `ron`,
+                # while genuine Romanian (`pascha.tro.rom.and.eng.pdf` p1) resolves cleanly to `ron`.
+                oca_roots = [ROOT / 'out' / 'oca-music', Path('/home/sweet_cicero/Projects/ScoreReader/out/oca-music')]
+                oca_base = next((p for p in oca_roots if p.is_dir()), None)
+                if oca_base is not None:
+                    for pdf_rel, exp_dl in (
+                        ('Paschal/pascha.tro.znam.sla.eng.pmp.pdf', 'eng+rus'),
+                        ('Paschal/pascha.tro.kiev.sla.eng.pmp.pdf', 'eng+rus'),
+                        ('Paschal/pascha.tro.rom.and.eng.pdf', 'ron'),
+                    ):
+                        pdf_f = oca_base / pdf_rel
+                        if pdf_f.is_file():
+                            rc_a, sum_a, _ = cli.read_one(
+                                'read', pdf_f, 1, t_root / f'arch_{pdf_f.stem}', pdf_f.stem,
+                                drawing='off', ocr=True, lex=lex_auto, language='auto',
+                            )
+                            assert rc_a == 0, f'{pdf_rel} failed: {rc_a}'
+                            assert sum_a.get('detected_language') == exp_dl, (
+                                f'{pdf_rel}: expected {exp_dl}, got {sum_a.get("detected_language")}'
+                            )
 
                 # Verify Byzantine scanned OCR `--language auto` for Greek and Arabic
                 for bname, b_words_in, exp_bl in (
