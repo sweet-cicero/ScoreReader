@@ -8,7 +8,7 @@ Most sheet-music scanners work well on crisp modern computer prints, then fall a
 
 - **100% private and offline.** Everything runs on your own computer. Nothing is uploaded, and you don't need an account, internet connection, GPU, or heavy AI framework.
 - **Music rules + built-in local neural networks.** ScoreReader pairs straightforward sheet-music logic with local neural networks bundled right in this repository (~163 MB total). They run on a regular CPU using only Python, NumPy, and OpenCV. You can pass `--headnet off` to switch all neural networks off and run rules-only mode.
-- **It shows its work.** One command exports color-coded images of the page so you can see at a glance which ink marks were recognized as lines, stems, notes, or text.
+- **It shows its work.** One command exports color-coded images of the page so you can see at a glance which ink marks were recognized as lines, stems, notes, or text — and `--review` writes a self-contained offline `<name>.review.html` proofreading report highlighting only low-confidence bars, notes, and syllables directly on the page scan, with built-in multi-part Solo/Mute browser audio playback and one-click `.musicxml`/`.abc` downloads.
 
 ScoreReader is still under active development. See [How well it works today](#how-well-it-works-today) before relying on it without proofreading.
 
@@ -33,6 +33,9 @@ python -m scorereader hymn score.pdf --tesseract --abc --out out/my-hymn
 
 # Split 2-staff choir reductions and 3-/4-voice divisi chords into separate Soprano, Alto, Tenor, Bass, and Ison parts
 python -m scorereader hymn score.pdf --tesseract --split-voices --abc --out out/my-hymn
+
+# Write a self-contained offline <name>.review.html highlighting low-confidence bars, notes, and syllables on the scan, with multi-part Solo/Mute audio playback and one-click .musicxml/.abc downloads
+python -m scorereader hymn score.pdf --tesseract --split-voices --review --out out/my-hymn
 
 # Read a Byzantine chant PDF or scanned Byzantine page (digital Neanes/EZ, outlined, or scanned)
 python -m scorereader hymn chant.pdf --notation byzantine --abc --out out/my-chant
@@ -150,7 +153,7 @@ The core engine lives in the Python package `scorereader/`, grouped by what each
 - **Reading musical markings:** `symbols.py` (notes, stems, flags, beams, dots), `starts.py` (starting clefs & key signatures), `meter.py` (beat counts), `signs.py` (sharps, flats, naturals), `rests.py` (pauses), `ties.py` (curved connecting lines), `repeats.py` (repeat sections), `triplets.py` (triplet groups), `fermatas.py` (hold marks), `drone.py` (sustained chant-drone cues).
 - **Running local neural networks:** `handdet.py`, `notenet.py`, `tienet.py`, `lyricnet.py`, `byz_scan.py`, `classify.py`, and `headnet.py` (controls the `--headnet off` switch).
 - **Reading lyrics:** `words.py` (find text rows), `scripts.py` (Church Slavonic, Russian, Greek/`SymbolGreek`, and Arabic normalization & language handling), `ocr.py` (Tesseract + neural word reading + spelling cleanup), `letters.py` & `lyrics.py` (shape clustering and syllable placement).
-- **Putting it all together & exporting:** `reader.py` (full single-page pipeline), `grammar.py` (timing & bar-length checking), `music.py` (turns symbols into notes/voices and writes MusicXML), `vector.py` (reads digital Western PDFs directly), `byzantine.py` & `byz_scan.py` (read digital and scanned/outlined Byzantine chant pages), `hymn.py` (joins pages of a multi-page hymn), `abc_export.py` (writes `.abc` files), `cli.py` (command-line interface).
+- **Putting it all together & exporting:** `reader.py` (full single-page pipeline), `grammar.py` (timing & bar-length checking), `music.py` (turns symbols into notes/voices and writes MusicXML), `vector.py` (reads digital Western PDFs directly), `byzantine.py` & `byz_scan.py` (read digital and scanned/outlined Byzantine chant pages), `hymn.py` (joins pages of a multi-page hymn), `abc_export.py` (writes `.abc` files), `review.py` (writes offline HTML proofreading reports with audio preview), `cli.py` (command-line interface).
 
 Other folders in the repository:
 
@@ -163,11 +166,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 62 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 63 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 62 unit and regression tests
+python bench/test_suite.py    # Runs 63 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
