@@ -16,48 +16,54 @@ ScoreReader is still under active development. See [How well it works today](#ho
 
 ## Quick start
 
-You need **Python 3** with `opencv-python`, `numpy`, and `pdfplumber`. To read PDFs, install `pdftoppm` (included in `poppler`). For the best lyric reading on scanned pages, install **Tesseract** (`tesseract-ocr`).
+You need **Python 3.10+** (`opencv-python`, `numpy`, and `pdfplumber` are installed automatically by `pip`). To read PDFs, install `pdftoppm` (included in `poppler`). For the best lyric reading on scanned pages, install **Tesseract** (`tesseract-ocr`).
+
+Install ScoreReader from the repository root to make the `scoreread` CLI command available anywhere on your machine (or run directly from the repo with `python -m scorereader`):
 
 ```bash
-pip install opencv-python numpy pdfplumber
+pip install -e .    # or `pip install .` — installs the `scoreread` CLI and its Python dependencies
 ```
 
-Then run ScoreReader from the root folder of this repository:
+Then run ScoreReader with `scoreread` (or `python -m scorereader`):
 
 ```bash
 # Read a full multi-page hymn PDF and combine it into one score (recommended with lyrics)
-python -m scorereader hymn score.pdf --tesseract --out out/my-hymn
+scoreread hymn score.pdf --tesseract --out out/my-hymn
 
 # Also export an ABC text score (.abc) alongside MusicXML (.musicxml)
-python -m scorereader hymn score.pdf --tesseract --abc --out out/my-hymn
+scoreread hymn score.pdf --tesseract --abc --out out/my-hymn
 
 # Split 2-staff choir reductions and 3-/4-voice divisi chords into separate Soprano, Alto, Tenor, Bass, and Ison parts
-python -m scorereader hymn score.pdf --tesseract --split-voices --abc --out out/my-hymn
+scoreread hymn score.pdf --tesseract --split-voices --abc --out out/my-hymn
 
 # Write a self-contained offline <name>.review.html highlighting low-confidence bars, notes, and syllables on the scan, with multi-part Solo/Mute audio playback and one-click .musicxml/.abc downloads
-python -m scorereader hymn score.pdf --tesseract --split-voices --review --out out/my-hymn
+scoreread hymn score.pdf --tesseract --split-voices --review --out out/my-hymn
 
 # Read a Byzantine chant PDF or scanned Byzantine page (digital Neanes/EZ, outlined, or scanned)
-python -m scorereader hymn chant.pdf --notation byzantine --abc --out out/my-chant
+scoreread hymn chant.pdf --notation byzantine --abc --out out/my-chant
 
-# Read scanned scores with Russian, Church Slavonic, Greek, or Arabic lyrics (with matching Tesseract language data)
-python -m scorereader hymn slavonic.pdf --tesseract --language slavonic --out out/my-hymn
-python -m scorereader hymn greek.pdf --tesseract --language greek --out out/my-hymn
-python -m scorereader hymn arabic.pdf --tesseract --language arabic --out out/my-hymn
+# Auto-detect the lyric script (including bilingual stacked verses) across installed Tesseract packs, or pick a language explicitly
+scoreread hymn mixed.pdf --tesseract --language auto --out out/my-hymn
+scoreread hymn slavonic.pdf --tesseract --language slavonic --out out/my-hymn
+scoreread hymn greek.pdf --tesseract --language greek --out out/my-hymn
+scoreread hymn arabic.pdf --tesseract --language arabic --out out/my-hymn
+
+# Batch-convert an entire folder of PDFs and page scans in parallel with resumable progress and batch_summary.json
+scoreread batch choir_binder/ --out out/binder --jobs 4 --resume --tesseract --language auto --abc --review
 
 # Read a single page image
-python -m scorereader read page.png --tesseract --out out/my-hymn
+scoreread read page.png --tesseract --out out/my-hymn
 
 # Visual check: paint each kind of ink in its own color
-python -m scorereader layers page.png --out out/check
+scoreread layers page.png --out out/check
 
 # Quick layout check: find just the music lines and groups (~2 seconds)
-python -m scorereader layout page.png --out out/check
+scoreread layout page.png --out out/check
 ```
 
 Most scanned pages take **~12–20 seconds** cold-start on a standard desktop CPU (**~3–4×** faster than before via OpenCV DNN SIMD acceleration, zero-disk parallel per-row Tesseract OCR, and parallel multi-page hymn preparation; set `SCOREREADER_THREADS=1` for deterministic single-threaded execution). Software-exported digital PDFs finish in a couple of seconds. Along with your `.musicxml` score, ScoreReader saves helpful visual check files in the output folder: the straightened black-and-white page it read, the scan with detected music lines drawn on top, the color-coded ink layers, and a JSON list of every detected note and its exact position.
 
-Run `python -m scorereader --help` to see all options.
+Run `scoreread --help` (or `python -m scorereader --help`) to see all options.
 
 ---
 
@@ -115,7 +121,7 @@ Choir music needs its words, so ScoreReader reads the text rows underneath the m
 
 - **Digital & outlined PDFs:** Lyrics stored as text inside a PDF are read directly in UTF-8 — including multi-word reciting-tone chant phrases and outlined-music PDFs where only the text stayed digital — supporting **English, Church Slavonic, Russian Cyrillic, Modern & Polytonic Greek, Romanian**, and **Arabic** (including automatic right-to-left Presentation Forms cleanup), with automatic decoding of legacy non-Unicode Cyrillic/Slavonic (`VremyaFWF`, `Church-Slavonic`), Greek (`SymbolGreek`, `SuperGreek`, `GreekOldFace`, `GraecaII`), and stripped-`ToUnicode` TrueType/CFF PDF fonts — plus automatic 300-DPI lyric-band OCR fallback when a vector PDF's lyric font is unmapped and `--tesseract` is enabled.
 - **Scanned & handwritten pages (recommended: `--tesseract`):** ScoreReader isolates each row of lyrics (so text recognition never gets confused by music notes), reads it with **Tesseract** (an open-source offline text reader) alongside ScoreReader's built-in handwritten word neural network (`lyricnet.npz` for English), and places each syllable under its note.
-  - **Multiple languages & bilingual verses:** Pass `--language slavonic`, `--language russian`, `--language greek`, `--language polytonic`, `--language arabic`, `--language romanian`, or stacked-verse combinations like `--language eng+rus`, `--language eng+slavonic`, `--language eng+grc`, or `--language eng+ara`. ScoreReader routes each lyric row to its detected script — keeping full English dictionary and `lyricnet.npz` cleanup on English verses while protecting non-Latin verses from cross-script confusion — automatically falls back to a sibling script when an ancient Tesseract pack is absent (`slavonic`/`chu` → `rus`, `polytonic`/`grc` → `ell`), aligns right-to-left Arabic words, inter-note hyphens, and tatweels (`ـ`) left-to-right under the notes, and resolves multi-pack languages split across system data and `--second <folder>`.
+  - **Multiple languages & bilingual verses:** Pass `--language auto` for automatic script detection across your installed Tesseract packs — handling both monolingual pages and bilingual stacked verses automatically while fast-pathing to English when only `eng` is installed — or specify `--language slavonic`, `--language russian`, `--language greek`, `--language polytonic`, `--language arabic`, `--language romanian`, or stacked-verse combinations like `--language eng+rus`, `--language eng+slavonic`, `--language eng+grc`, or `--language eng+ara`. ScoreReader routes each lyric row to its detected script — keeping full English dictionary and `lyricnet.npz` cleanup on English verses while protecting non-Latin verses from cross-script confusion — automatically falls back to a sibling script when an ancient Tesseract pack is absent (`slavonic`/`chu` → `rus`, `polytonic`/`grc` → `ell`), aligns right-to-left Arabic words, inter-note hyphens, and tatweels (`ـ`) left-to-right under the notes, and resolves multi-pack languages split across system data and `--second <folder>`.
   - Optional: `--second <folder>` lets you point to extra or higher-accuracy Tesseract `.traineddata` files (used both as a second opinion on tricky lines and for split traineddata resolution when extra language packs live in a separate folder).
   - Optional: `--words words.txt` lets you supply your own custom list of choir words (`bench/wordlist.py` can build one from plain text).
 - **Rules-only fallback (`--words words.txt` without `--tesseract`):** ScoreReader also includes an experimental alphabet-free reader that groups matching letter shapes across the hymn and solves them against a word list. It uses no neural networks, though `--tesseract` is much more accurate today.
@@ -166,11 +172,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 64 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 66 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 64 unit and regression tests
+python bench/test_suite.py    # Runs 66 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
