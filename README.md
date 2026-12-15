@@ -55,7 +55,7 @@ python -m scorereader layers page.png --out out/check
 python -m scorereader layout page.png --out out/check
 ```
 
-Most scanned pages take around **10–30 seconds** on a standard desktop CPU (software-exported digital PDFs finish in a couple of seconds). Along with your `.musicxml` score, ScoreReader saves helpful visual check files in the output folder: the straightened black-and-white page it read, the scan with detected music lines drawn on top, the color-coded ink layers, and a JSON list of every detected note and its exact position.
+Most scanned pages take **~12–20 seconds** cold-start on a standard desktop CPU (**~3–4×** faster than before via OpenCV DNN SIMD acceleration, zero-disk parallel per-row Tesseract OCR, and parallel multi-page hymn preparation; set `SCOREREADER_THREADS=1` for deterministic single-threaded execution). Software-exported digital PDFs finish in a couple of seconds. Along with your `.musicxml` score, ScoreReader saves helpful visual check files in the output folder: the straightened black-and-white page it read, the scan with detected music lines drawn on top, the color-coded ink layers, and a JSON list of every detected note and its exact position.
 
 Run `python -m scorereader --help` to see all options.
 
@@ -166,11 +166,11 @@ Other folders in the repository:
 
 ## Running the built-in tests
 
-You can run the built-in smoke test and 63 unit tests without needing any private choir scans:
+You can run the built-in smoke test and 64 unit tests without needing any private choir scans:
 
 ```bash
 python bench/drawn_check.py   # Draws a test page from scratch and reads it end-to-end
-python bench/test_suite.py    # Runs 63 unit and regression tests
+python bench/test_suite.py    # Runs 64 unit and regression tests
 ```
 
 The larger choir-library benchmarks require scanned test pages that stay outside this repository; see [bench/README.md](bench/README.md) for details.
