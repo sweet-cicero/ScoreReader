@@ -139,11 +139,19 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
     if not WORDS:
         return []
     bare, space = layers['bare'], layers['space']
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(bare.astype(np.uint8), connectivity=8)
+    bare_u8 = bare if bare.dtype == np.uint8 else bare.astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(bare_u8, connectivity=8)
     low, high, wide, flat = LETTERS
-    letters = [(int(x), int(y), int(w), int(h)) for x, y, w, h, _ in stats[1:count]
-               if low * space <= h <= high * space and w <= wide * space and w <= flat * h]
-    pieces = {(int(x), int(y), int(w), int(h)): number for number, (x, y, w, h, _) in enumerate(stats[1:count], 1)}
+    if count > 1:
+        s = stats[1:count]
+        sw, sh = s[:, 2], s[:, 3]
+        keep_l = (sh >= low * space) & (sh <= high * space) & (sw <= wide * space) & (sw <= flat * sh)
+        l_idx = np.flatnonzero(keep_l) + 1
+        letters = [(int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3])) for i in l_idx.tolist()]
+        pieces = {box: int(i) for box, i in zip(letters, l_idx.tolist())}
+    else:
+        letters = []
+        pieces = {}
 
     def bow(letter: tuple) -> bool:
         # A slur that crosses a row of words (see HEIGHTS): one thin stroke that bends.

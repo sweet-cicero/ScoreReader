@@ -9,18 +9,33 @@ The rows are the reader's own (scorereader.words): Tesseract never sees the note
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import itertools
 import os
 import re
 import shutil
 import subprocess
-import tempfile
+import threading
 import unicodedata
 
 import cv2
 import numpy as np
 
 from . import scripts, setting
+
+_OCR_CACHE_LOCK = threading.Lock()
+
+
+def _ocr_workers() -> int:
+    """Bounded OCR worker count respecting SCOREREADER_THREADS (1 = exact sequential)."""
+    raw = setting('THREADS')
+    if raw is not None and str(raw).strip():
+        try:
+            return max(1, int(str(raw).strip()))
+        except ValueError:
+            pass
+    return min(os.cpu_count() or 4, 8)
 
 PROGRAM = 'tesseract'    # the program's name, or its path (SCOREREADER_TESSERACT names another)
 LANGUAGE = 'eng'         # the language file (SCOREREADER_OCR_LANGUAGE names another, as 'eng+ell')
@@ -477,22 +492,41 @@ def second_files(lang_spec: str | None = None) -> list[str]:
     return [folder for folder in first_extras if all(folder in extra_by_code.get(c, []) for c in codes[1:])]
 
 
-def _line(crop: np.ndarray, folder: str, name: str, files: str | None = None,
+def _encode_tesseract_input(crop: np.ndarray) -> bytes:
+    """Encodes a lyric crop in-memory for `tesseract stdin stdout` (zero disk I/O).
+
+    Uses raw binary PGM (P5) for 2D uint8 grayscale crops (zero zlib compression overhead and
+    byte-identical TSV output on Tesseract 5.x) and lossless uncompressed PNG otherwise.
+    """
+    if crop.ndim == 2 and crop.dtype == np.uint8:
+        h, w = crop.shape
+        return f'P5\n{w} {h}\n255\n'.encode('ascii') + np.ascontiguousarray(crop).tobytes()
+    ok, buf = cv2.imencode('.png', crop, [cv2.IMWRITE_PNG_COMPRESSION, 0])
+    return buf.tobytes() if ok else b''
+
+
+def _line(crop: np.ndarray, folder: str = '', name: str = '', files: str | None = None,
           lang: str | None = None, psm: str = '7') -> list[tuple[str, int, int, float]]:
     """The words of one line of text: (text, left, right, how sure) each, in the crop's px. `files`: the folder of
     another language file than the one that Tesseract comes with."""
-    path = os.path.join(folder, name + '.png')
-    cv2.imwrite(path, crop)
+    if crop is None or crop.size == 0:
+        return []
+    payload = _encode_tesseract_input(crop)
+    if not payload:
+        return []
     use_lang = lang or language()
     # One thread: on a line of text Tesseract's threads only wait for each other, most of all on a busy computer.
     # The table of the words is asked for by its setting, not by the config file 'tsv': a folder with only a
     # language file has no config files.
-    done = subprocess.run([program(), path, '-', '--psm', psm, '-l', use_lang]
-                          + (['--tessdata-dir', files] if files else []) + ['-c', 'tessedit_create_tsv=1'],
-                          capture_output=True, text=True, check=False,
+    cmd = [program(), 'stdin', 'stdout', '--psm', psm, '-l', use_lang]
+    if files:
+        cmd.extend(['--tessdata-dir', files])
+    cmd.extend(['-c', 'tessedit_create_tsv=1'])
+    done = subprocess.run(cmd, input=payload, capture_output=True, check=False,
                           env=dict(os.environ, OMP_THREAD_LIMIT='1'))
+    stdout = done.stdout.decode('utf-8', errors='replace') if isinstance(done.stdout, bytes) else (done.stdout or '')
     found = []
-    for row in done.stdout.splitlines()[1:]:
+    for row in stdout.splitlines()[1:]:
         cells = row.split('\t')
         if len(cells) < 12 or cells[0] != '5' or not cells[11].strip():
             continue
@@ -757,15 +791,19 @@ def _liturgical_index(lang_code: str) -> tuple[dict[str, str], dict[int, list[st
     cached = _LIT_INDEX_CACHE.get(lkey)
     if cached is not None:
         return cached
-    skel_map: dict[str, str] = {}
-    by_len: dict[int, list[str]] = {}
-    for w in _LITURGICAL_VOCAB_RAW[lkey]:
-        sk = _non_eng_skeleton(w, lkey)
-        if sk and sk not in skel_map:
-            skel_map[sk] = w
-            by_len.setdefault(len(sk), []).append(sk)
-    _LIT_INDEX_CACHE[lkey] = (skel_map, by_len)
-    return skel_map, by_len
+    with _OCR_CACHE_LOCK:
+        cached = _LIT_INDEX_CACHE.get(lkey)
+        if cached is not None:
+            return cached
+        skel_map: dict[str, str] = {}
+        by_len: dict[int, list[str]] = {}
+        for w in _LITURGICAL_VOCAB_RAW[lkey]:
+            sk = _non_eng_skeleton(w, lkey)
+            if sk and sk not in skel_map:
+                skel_map[sk] = w
+                by_len.setdefault(len(sk), []).append(sk)
+        _LIT_INDEX_CACHE[lkey] = (skel_map, by_len)
+        return skel_map, by_len
 
 
 def _transfer_arabic_harakat(orig_core: str, canon_word: str) -> str:
@@ -1370,8 +1408,15 @@ def _read_spaced_strip_arabic(
         return slot_out
 
     ara_map, _ = _liturgical_index('ara')
-    p1 = run_strip_pass(clean_src, base_scale, 'a1')
-    p2 = run_strip_pass(clean_src, round(base_scale * 1.6, 2), 'a2')
+    if _ocr_workers() > 1:
+        with ThreadPoolExecutor(max_workers=2) as _ara_ex:
+            _f1 = _ara_ex.submit(run_strip_pass, clean_src, base_scale, 'a1')
+            _f2 = _ara_ex.submit(run_strip_pass, clean_src, round(base_scale * 1.6, 2), 'a2')
+            p1 = _f1.result()
+            p2 = _f2.result()
+    else:
+        p1 = run_strip_pass(clean_src, base_scale, 'a1')
+        p2 = run_strip_pass(clean_src, round(base_scale * 1.6, 2), 'a2')
     need_soft = any(
         not t1 or su1 < 68.0 or (_ara_skeleton(t1) not in ara_map and _ara_skeleton(t2) not in ara_map)
         for (t1, su1), (t2, _) in zip(p1, p2)
@@ -2233,8 +2278,9 @@ def _known(lex) -> dict[str, int]:
     each other in the list's text (`lex.pairs`) as `pairs`."""
     if lex is not None:
         sig = _lex_sig(lex)
-        if _KNOWN_CACHE[0] is lex and _KNOWN_CACHE[1] == sig:
-            return _KNOWN_CACHE[2]
+        with _OCR_CACHE_LOCK:
+            if _KNOWN_CACHE[0] is lex and _KNOWN_CACHE[1] == sig:
+                return _KNOWN_CACHE[2]
 
     def plain(word: str) -> str:
         return ''.join(sign for sign in word.lower() if sign.isalpha())
@@ -2254,7 +2300,8 @@ def _known(lex) -> dict[str, int]:
                 head = ''.join(way[:cut])
                 known.heads[head] = known.heads.get(head, 0) + count
     if lex is not None:
-        _KNOWN_CACHE[:] = [lex, _lex_sig(lex), known]
+        with _OCR_CACHE_LOCK:
+            _KNOWN_CACHE[:] = [lex, _lex_sig(lex), known]
     return known
 
 
@@ -2266,8 +2313,9 @@ def _ways(lex, known: dict[str, int]) -> dict[str, tuple[str, ...]]:
         return _Ways()
     if lex is not None:
         sig = (*_lex_sig(lex), PARTS)
-        if _WAYS_CACHE[0] is lex and _WAYS_CACHE[1] is known and _WAYS_CACHE[2] == sig:
-            return _WAYS_CACHE[3]
+        with _OCR_CACHE_LOCK:
+            if _WAYS_CACHE[0] is lex and _WAYS_CACHE[1] is known and _WAYS_CACHE[2] == sig:
+                return _WAYS_CACHE[3]
     ways: dict[str, tuple[tuple[str, ...], int]] = {}
     for parts, count in (getattr(lex, 'parts', None) or {}).items():
         way = tuple(''.join(sign for sign in part.lower() if sign.isalpha()) for part in parts)
@@ -2279,7 +2327,8 @@ def _ways(lex, known: dict[str, int]) -> dict[str, tuple[str, ...]]:
     found.parted = {''.join(sign for part in parts for sign in part.lower() if sign.isalpha())
                     for parts in (getattr(lex, 'parts', None) or {}) if len(parts) > 1}
     if lex is not None:
-        _WAYS_CACHE[:] = [lex, known, (*_lex_sig(lex), PARTS), found]
+        with _OCR_CACHE_LOCK:
+            _WAYS_CACHE[:] = [lex, known, (*_lex_sig(lex), PARTS), found]
     return found
 
 
@@ -4160,14 +4209,30 @@ _WAYS_BY_LEN: list = [None, {}]
 
 def _pair_maps(known: dict[str, int]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     pairs = getattr(known, 'pairs', None) or frozenset()
-    if _PAIR_INDEX[0] is not pairs:
-        nxt_map: dict[str, set[str]] = {}
-        prv_map: dict[str, set[str]] = {}
-        for a, b in pairs:
-            nxt_map.setdefault(a, set()).add(b)
-            prv_map.setdefault(b, set()).add(a)
-        _PAIR_INDEX[:] = [pairs, nxt_map, prv_map]
-    return _PAIR_INDEX[1], _PAIR_INDEX[2]
+    if _PAIR_INDEX[0] is pairs:
+        return _PAIR_INDEX[1], _PAIR_INDEX[2]
+    with _OCR_CACHE_LOCK:
+        if _PAIR_INDEX[0] is not pairs:
+            nxt_map: dict[str, set[str]] = {}
+            prv_map: dict[str, set[str]] = {}
+            for a, b in pairs:
+                nxt_map.setdefault(a, set()).add(b)
+                prv_map.setdefault(b, set()).add(a)
+            _PAIR_INDEX[:] = [pairs, nxt_map, prv_map]
+        return _PAIR_INDEX[1], _PAIR_INDEX[2]
+
+
+def _ways_by_len(known: dict[str, int], ways: dict[str, tuple[str, ...]]) -> dict[int, list[tuple[str, tuple[str, ...]]]]:
+    if _WAYS_BY_LEN[0] is ways:
+        return _WAYS_BY_LEN[1]
+    with _OCR_CACHE_LOCK:
+        if _WAYS_BY_LEN[0] is not ways:
+            by_len: dict[int, list[tuple[str, tuple[str, ...]]]] = {}
+            for w_key, w_syls in ways.items():
+                if len(w_syls) >= 2 and known.get(w_key, 0) >= 5:
+                    by_len.setdefault(len(w_syls), []).append((w_key, w_syls))
+            _WAYS_BY_LEN[:] = [ways, by_len]
+        return _WAYS_BY_LEN[1]
 
 
 def _edit_dist(a: str, b: str, max_d: int = 3) -> int:
@@ -4218,13 +4283,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
     """Repairs multi-syllable hyphenated words corrupted by OCR using the bundled choral syllabifier and bigrams."""
     if not row or not ways:
         return row
-    if _WAYS_BY_LEN[0] is not ways:
-        by_len: dict[int, list[tuple[str, tuple[str, ...]]]] = {}
-        for w_key, w_syls in ways.items():
-            if len(w_syls) >= 2 and known.get(w_key, 0) >= 5:
-                by_len.setdefault(len(w_syls), []).append((w_key, w_syls))
-        _WAYS_BY_LEN[:] = [ways, by_len]
-    by_len = _WAYS_BY_LEN[1]
+    by_len = _ways_by_len(known, ways)
     pairs = getattr(known, 'pairs', None) or frozenset()
     nxt_map, prv_map = _pair_maps(known) if pairs else ({}, {})
     carried_l = ''.join(ch for ch in (carried or '').lower() if ch.isalpha())
@@ -5489,6 +5548,10 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
         # The words that every reading of the row holds with the same letters (see MEND_ALIKE), read when first asked.
         if not same:
             sizes = (HIGH,) + tuple(AGAIN or ()) + (tuple(size for size in more if size > 0) if MEND_ALIKE > 1 else ())
+            if len(sizes) > 2 and _ocr_workers() > 1:
+                with ThreadPoolExecutor(max_workers=min(4, len(sizes) - 1)) as _al_ex:
+                    for _f in [_al_ex.submit(read, sz) for sz in sizes[1:]]:
+                        _f.result()
             bare = (lambda words: _no_bow(words, grey, band, known)) if BOW and known and mend else (lambda words: words)
             same.append(set.intersection(*(
                 {''.join(sign for part in word for sign in part['text'].lower() if sign.isalpha())
@@ -6136,6 +6199,9 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
     return _parted(row, ways) if ways else row
 
 
+_DEFAULT_PICK = _pick
+
+
 def _mask_music(part: np.ndarray, band: dict, top: int, first: int,
                 heads: list[dict], bars: dict, space: float) -> np.ndarray | None:
     """Erases detected noteheads, ledger lines, stems, and crossing barlines colliding with a lyric band's
@@ -6302,8 +6368,20 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
     others = second_files(language_spec) if eng_only else []
     ln_use_lex = [bool(known)]
     staves_init = layers.get('staves') or []
+    workers = _ocr_workers()
+    default_lang = language()
+    if workers > 1:
+        if known:
+            _pair_maps(known)
+        if known and ways:
+            _ways_by_len(known, ways)
+        for _lg_warm in eff_langs:
+            if _lg_warm != 'eng':
+                _liturgical_index(_lg_warm)
     found = []
-    with tempfile.TemporaryDirectory() as folder:
+    pool_size = min(workers, max(1, len(bands) * max(1, len(eff_langs)))) if workers > 1 else 1
+    pool_cm = ThreadPoolExecutor(max_workers=pool_size) if pool_size > 1 else contextlib.nullcontext(None)
+    with contextlib.nullcontext('') as folder, pool_cm as pool:
         readers = []
         seen_dicts: list[dict] = []
         band_lang_boxes: list[str] = [eff_langs[0] if eff_langs else LANGUAGE for _ in bands]
@@ -6337,6 +6415,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                                   _ocr_mask_heads, layers.get('ocr_bars') or {}, space)
             seen_by_lang: dict[str, dict[int, list]] = {lg: {} for lg in eff_langs}
             seen_dicts.append(seen_by_lang[band_lang_boxes[number]])
+            band_lock = threading.Lock()
 
             def _read_for_lang(
                 lg: str,
@@ -6351,123 +6430,140 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                 clear=clear,
                 dashes=dashes,
                 nomusic=nomusic,
+                band_lock=band_lock,
+                use_lex_override: bool | None = None,
             ) -> list[tuple[str, float, float, float]]:
-                seen_l = seen_by_lang.setdefault(lg, {})
-                if size not in seen_l:                 # a size under 0: the picture without the ink that crosses the row
-                    files = primary_by_code.get(lg)
-                    extra_l = others if eng_only else extra_by_code.get(lg, [])
-                    scale_x = 1.0
-                    if size <= -ENH_LYRICNET:
-                        cur_ln_w = band_ln_boxes[number] if lg == 'eng' else None
-                        if cur_ln_w is None:
-                            seen_l[size] = []
-                            return seen_l[size]
-                        src_ln = nomusic if nomusic is not None else (bare if bare is not None else part)
-                        ln_known = known if ln_use_lex[0] else None
-                        seen_l[size] = _lyricnet.read_line(src_ln, float(first), known=ln_known, weights=cur_ln_w)
+                with band_lock:
+                    seen_l = seen_by_lang.setdefault(lg, {})
+                    if size in seen_l:                 # a size under 0: the picture without the ink that crosses the row
                         return seen_l[size]
-                    if -ENH_LYRICNET < size <= -ENH_DESKEW:
-                        tall = -size - ENH_DESKEW
-                        src_d = _deskew_crop(nomusic if nomusic is not None else (bare if bare is not None else part))
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _resize_scaled(src_d, scale)
-                    elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
-                        tall = -size - ENH_NOMUSIC
-                        if nomusic is None:
-                            seen_l[size] = []
-                            return seen_l[size]
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _resize_scaled(nomusic, scale)
-                    elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
-                        tall = -size - ENH_CHUNK
-                        src_ch = nomusic if nomusic is not None else (part if bare is None else bare)
-                        if eng_only or lg == 'eng':
-                            seen_l[size] = _chunk_band(src_ch, band['top'] - top, band['bottom'] - top,
-                                                       first, tall, folder, f'{page}_{number}_{lg}_{size}', files)
-                        else:
-                            seen_l[size] = read_spaced_strip(src_ch, band['top'] - top, band['bottom'] - top,
-                                                             first, tall, folder, f'{page}_{number}_{lg}_{size}',
-                                                             files, lang=lg)
-                        return seen_l[size]
-                    elif -ENH_CHUNK < size <= -ENH_SPLIT:
-                        tall = -size - ENH_SPLIT
-                        split = _split_upper_crop(part if bare is None else bare, band['top'] - top,
-                                                  band['bottom'] - top, space)
-                        if split is None:
-                            seen_l[size] = []
-                            return seen_l[size]
-                        upper_img, upper_h = split
-                        scale = tall / upper_h
-                        scale_x = scale
-                        crop = _resize_scaled(upper_img, scale)
-                    elif SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
-                        idx_f = size // SECOND - 1
-                        if idx_f >= len(extra_l):
-                            seen_l[size] = []
-                            return seen_l[size]
-                        picture, tall, files = part, size % SECOND, extra_l[idx_f]
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _resize_scaled(picture, scale)
-                    elif -ENH_SPLIT < size < -FEW_SIZE:  # the picture without the dashes of a row of few words
-                        picture, tall = clear, -size - FEW_SIZE
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _resize_scaled(picture, scale)
-                    elif -FEW_SIZE <= size <= -ENH_STRETCH:
-                        tall = -size - ENH_STRETCH
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = 1.55 * scale
-                        src = part
-                        if src.size:
-                            h_s, w_s = src.shape[:2]
-                            dw = max(1, int(round(w_s * scale_x)))
-                            dh = max(1, int(round(h_s * scale)))
-                            crop = cv2.resize(src, (dw, dh), interpolation=cv2.INTER_CUBIC)
-                        else:
-                            crop = src
-                    elif -ENH_STRETCH < size <= -ENH_OTSU:
-                        tall = -size - ENH_OTSU
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'otsu')
-                    elif -ENH_OTSU < size <= -ENH_CLAHE:
-                        tall = -size - ENH_CLAHE
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'clahe')
+                files = primary_by_code.get(lg)
+                extra_l = others if eng_only else extra_by_code.get(lg, [])
+                scale_x = 1.0
+                if size <= -ENH_LYRICNET:
+                    cur_ln_w = band_ln_boxes[number] if lg == 'eng' else None
+                    if cur_ln_w is None:
+                        res_ln: list = []
                     else:
-                        picture, tall = (part, size) if size > 0 else (bare, -size)
-                        scale = tall / max(1.0, band['bottom'] - band['top'])
-                        scale_x = scale
-                        crop = _resize_scaled(picture, scale)
-                    if crop.size == 0:
+                        src_ln = nomusic if nomusic is not None else (bare if bare is not None else part)
+                        use_l = ln_use_lex[0] if use_lex_override is None else use_lex_override
+                        ln_known = known if use_l else None
+                        res_ln = _lyricnet.read_line(src_ln, float(first), known=ln_known, weights=cur_ln_w)
+                    with band_lock:
+                        seen_l[size] = res_ln
+                    return res_ln
+                if -ENH_LYRICNET < size <= -ENH_DESKEW:
+                    tall = -size - ENH_DESKEW
+                    src_d = _deskew_crop(nomusic if nomusic is not None else (bare if bare is not None else part))
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _resize_scaled(src_d, scale)
+                elif -ENH_DESKEW < size <= -ENH_NOMUSIC:
+                    tall = -size - ENH_NOMUSIC
+                    if nomusic is None:
+                        with band_lock:
+                            seen_l[size] = []
+                        return []
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _resize_scaled(nomusic, scale)
+                elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
+                    tall = -size - ENH_CHUNK
+                    src_ch = nomusic if nomusic is not None else (part if bare is None else bare)
+                    if eng_only or lg == 'eng':
+                        res_ch = _chunk_band(src_ch, band['top'] - top, band['bottom'] - top,
+                                             first, tall, folder, f'{page}_{number}_{lg}_{size}', files)
+                    else:
+                        res_ch = read_spaced_strip(src_ch, band['top'] - top, band['bottom'] - top,
+                                                   first, tall, folder, f'{page}_{number}_{lg}_{size}',
+                                                   files, lang=lg)
+                    with band_lock:
+                        seen_l[size] = res_ch
+                    return res_ch
+                elif -ENH_CHUNK < size <= -ENH_SPLIT:
+                    tall = -size - ENH_SPLIT
+                    split = _split_upper_crop(part if bare is None else bare, band['top'] - top,
+                                              band['bottom'] - top, space)
+                    if split is None:
+                        with band_lock:
+                            seen_l[size] = []
+                        return []
+                    upper_img, upper_h = split
+                    scale = tall / upper_h
+                    scale_x = scale
+                    crop = _resize_scaled(upper_img, scale)
+                elif SECOND and size >= SECOND:      # a size from SECOND on: the picture as it is, a further file
+                    idx_f = size // SECOND - 1
+                    if idx_f >= len(extra_l):
+                        with band_lock:
+                            seen_l[size] = []
+                        return []
+                    picture, tall, files = part, size % SECOND, extra_l[idx_f]
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _resize_scaled(picture, scale)
+                elif -ENH_SPLIT < size < -FEW_SIZE:  # the picture without the dashes of a row of few words
+                    picture, tall = clear, -size - FEW_SIZE
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _resize_scaled(picture, scale)
+                elif -FEW_SIZE <= size <= -ENH_STRETCH:
+                    tall = -size - ENH_STRETCH
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = 1.55 * scale
+                    src = part
+                    if src.size:
+                        h_s, w_s = src.shape[:2]
+                        dw = max(1, int(round(w_s * scale_x)))
+                        dh = max(1, int(round(h_s * scale)))
+                        crop = cv2.resize(src, (dw, dh), interpolation=cv2.INTER_CUBIC)
+                    else:
+                        crop = src
+                elif -ENH_STRETCH < size <= -ENH_OTSU:
+                    tall = -size - ENH_OTSU
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'otsu')
+                elif -ENH_OTSU < size <= -ENH_CLAHE:
+                    tall = -size - ENH_CLAHE
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _enhance_crop(part if bare is None else bare, tall, band['bottom'] - band['top'], 'clahe')
+                else:
+                    picture, tall = (part, size) if size > 0 else (bare, -size)
+                    scale = tall / max(1.0, band['bottom'] - band['top'])
+                    scale_x = scale
+                    crop = _resize_scaled(picture, scale)
+                if crop.size == 0:
+                    with band_lock:
                         seen_l[size] = []
-                        return seen_l[size]
-                    edge = tall // 2
-                    crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
-                    tag = f'{page}_{number}_{size}' if eng_only else f'{page}_{number}_{lg}_{size}'
-                    raw_line = [
-                        (text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
-                        for text, left, right, sure in (
-                            _line(crop, folder, tag, files)
-                            if (eng_only or lg == language())
-                            else _line(crop, folder, tag, files, lang=lg)
-                        )
-                    ]
-                    if not eng_only and lg != 'eng':
-                        raw_line = _clean_non_eng_words(raw_line, lg)
+                    return []
+                edge = tall // 2
+                crop = cv2.copyMakeBorder(crop, edge, edge, edge, edge, cv2.BORDER_CONSTANT, value=255)
+                tag = f'{page}_{number}_{size}' if eng_only else f'{page}_{number}_{lg}_{size}'
+                raw_line = [
+                    (text, first + (left - edge) / scale_x, first + (right - edge) / scale_x, sure)
+                    for text, left, right, sure in (
+                        _line(crop, folder, tag, files)
+                        if (eng_only or lg == default_lang)
+                        else _line(crop, folder, tag, files, lang=lg)
+                    )
+                ]
+                if not eng_only and lg != 'eng':
+                    raw_line = _clean_non_eng_words(raw_line, lg)
+                if -ENH_SPLIT < size < -FEW_SIZE:
+                    raw_line = _dashed(raw_line, dashes)
+                with band_lock:
                     seen_l[size] = raw_line
-                    if -ENH_SPLIT < size < -FEW_SIZE:
-                        seen_l[size] = _dashed(seen_l[size], dashes)
-                return seen_l[size]
+                return raw_line
 
             def read(size: int, number=number, _read_for_lang=_read_for_lang) -> list[tuple[str, float, float, float]]:
                 return _read_for_lang(band_lang_boxes[number], size)
 
-            lang_readers_per_band.append({lg: (lambda s, lg=lg, fn=_read_for_lang: fn(lg, s)) for lg in eff_langs})
+            lang_readers_per_band.append({
+                lg: (lambda s, use_lex_override=None, lg=lg, fn=_read_for_lang: fn(lg, s, use_lex_override=use_lex_override))
+                for lg in eff_langs
+            })
             split_more = (-(ENH_SPLIT + HIGH),) if (band['bottom'] - band['top'] >= 1.80 * space and not band.get('few')) else ()
             nomusic_more = (-(ENH_NOMUSIC + HIGH),) if nomusic is not None else ()
             ln_more = (-(ENH_LYRICNET + HIGH),) if ln_w is not None else ()
@@ -6516,7 +6612,11 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
         band_mends: list[bool] = [False for _ in bands]
         band_ways_list: list[dict[str, tuple[str, ...]] | None] = [ways for _ in bands]
         if eng_only:
-            tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
+            if pool is not None and len(readers) > 1:
+                first_reads = list(pool.map(lambda rb: rb[0](HIGH), readers))
+                tess_first = list(zip(first_reads, bands))
+            else:
+                tess_first = [(read(HIGH), band) for (read, _), band in zip(readers, bands)]
             mend = bool(known) and _fits(tess_first, grey, known)
             if not mend and known and ln_w is not None:
                 # Probe language with unconstrained CTC (known=None) so non-English Greek/Spanish/Arabic pages
@@ -6525,7 +6625,12 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                 tess_mean = (sum(tess_sures) / len(tess_sures)) if tess_sures else 0.0
                 if tess_mean < 68.0 or len(tess_sures) < max(3, len(bands) * 2):
                     ln_use_lex[0] = False
-                    mend = _fits([(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)], grey, known)
+                    if pool is not None and len(readers) > 1:
+                        ln_reads = list(pool.map(lambda rb: rb[0](-(ENH_LYRICNET + HIGH)), readers))
+                        ln_first = list(zip(ln_reads, bands))
+                    else:
+                        ln_first = [(read(-(ENH_LYRICNET + HIGH)), band) for (read, _), band in zip(readers, bands)]
+                    mend = _fits(ln_first, grey, known)
                     if mend:
                         ln_use_lex[0] = True
                         for seen_d in seen_dicts:
@@ -6538,17 +6643,22 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
             # cross-script lookalike hallucinations on bilingual `eng+...` stacked verses) and isolate English
             # lexicon mending + LyricNet strictly to genuine English bands (never non-Latin or transliteration!).
             ln_use_lex[0] = True
-            updated_bands = []
-            updated_readers = []
-            for idx_b, ((read_fn, more_t), b_cur) in enumerate(zip(readers, bands)):
+            if pool is not None:
+                probe_tasks = [
+                    lmap[lg]
+                    for lmap in lang_readers_per_band if lmap
+                    for lg in eff_langs
+                ]
+                if len(probe_tasks) > 1:
+                    for _f in [pool.submit(fn, HIGH) for fn in probe_tasks]:
+                        _f.result()
+
+            def _route_band(idx_b: int):
+                read_fn, more_t = readers[idx_b]
+                b_cur = bands[idx_b]
                 lmap = lang_readers_per_band[idx_b]
                 if not lmap:
-                    band_knowns[idx_b] = None
-                    band_mends[idx_b] = False
-                    band_ways_list[idx_b] = None
-                    updated_bands.append(b_cur)
-                    updated_readers.append((read_fn, more_t))
-                    continue
+                    return idx_b, band_lang_boxes[idx_b], b_cur, None, False, None, band_ln_boxes[idx_b], (read_fn, more_t)
                 if len(eff_langs) == 1:
                     win_lg = eff_langs[0]
                     best_probe = lmap[win_lg](HIGH)
@@ -6570,7 +6680,6 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                             best_sc = sc_best
                             win_lg = lg
                             best_probe = p_best
-                band_lang_boxes[idx_b] = win_lg
                 b_new = dict(b_cur, band_lang=win_lg)
                 extra_l = extra_by_code.get(win_lg, [])
                 sec_more = tuple(
@@ -6597,34 +6706,31 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                             p_mean = (sum(p_sures) / len(p_sures)) if p_sures else 0.0
                             if p_mean < 68.0:
                                 band_ln_boxes[idx_b] = eng_ln_w
-                                ln_use_lex[0] = False
-                                ln_probe = lmap['eng'](-(ENH_LYRICNET + HIGH))
-                                ln_use_lex[0] = True
+                                ln_probe = lmap['eng'](-(ENH_LYRICNET + HIGH), False)
                                 ln_row = _text_row(ln_probe, grey, b_new, known, False)[0]
                                 hl_p, tl_p = _held(ln_row, known)
                                 if tl_p >= 4 and hl_p >= 0.45 * tl_p:
                                     use_eng_lex = True
                     if use_eng_lex:
-                        band_knowns[idx_b] = known
-                        band_mends[idx_b] = True
-                        band_ways_list[idx_b] = ways
-                        band_ln_boxes[idx_b] = eng_ln_w
                         new_more = more_t + sec_more + ((-(ENH_LYRICNET + HIGH),) if eng_ln_w is not None else ())
-                    else:
-                        band_knowns[idx_b] = None
-                        band_mends[idx_b] = False
-                        band_ways_list[idx_b] = None
-                        band_ln_boxes[idx_b] = None
-                        new_more = more_t + sec_more
-                else:
-                    b_new['non_eng'] = True
-                    band_knowns[idx_b] = None
-                    band_mends[idx_b] = False
-                    band_ways_list[idx_b] = None
-                    band_ln_boxes[idx_b] = None
-                    new_more = more_t + sec_more
+                        return idx_b, win_lg, b_new, known, True, ways, eng_ln_w, (read_fn, new_more)
+                    return idx_b, win_lg, b_new, None, False, None, None, (read_fn, more_t + sec_more)
+                b_new['non_eng'] = True
+                return idx_b, win_lg, b_new, None, False, None, None, (read_fn, more_t + sec_more)
+
+            routed = (list(pool.map(_route_band, range(len(bands))))
+                      if (pool is not None and len(bands) > 1)
+                      else [_route_band(idx_b) for idx_b in range(len(bands))])
+            updated_bands = []
+            updated_readers = []
+            for idx_b, win_lg, b_new, b_k, b_m, b_w, b_ln, r_pair in routed:
+                band_lang_boxes[idx_b] = win_lg
+                band_knowns[idx_b] = b_k
+                band_mends[idx_b] = b_m
+                band_ways_list[idx_b] = b_w
+                band_ln_boxes[idx_b] = b_ln
                 updated_bands.append(b_new)
-                updated_readers.append((read_fn, new_more))
+                updated_readers.append(r_pair)
             bands = updated_bands
             readers = updated_readers
             mend = any(band_mends)
@@ -6691,6 +6797,38 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                    for number, ((read, more), band) in enumerate(zip(readers, bands))]
         grouped.sort(key=lambda item: (-1.0, -1, item[1]) if item[0] is None
                      else (staves[item[0]]['rows'][4], item[0], item[1]))
+        pre_picked: dict[int, tuple[str, list[dict]]] = {}
+        if pool is not None and len(grouped) > 1 and _pick is _DEFAULT_PICK:
+            open_vals_init = {v for v in opened.values() if v}
+            unique_open_init = next(iter(open_vals_init)) if len(open_vals_init) == 1 else ''
+            seen_voice_init: set = set()
+            guess_tasks = []
+            for above_g, num_g, read_g, more_g, band_g in grouped:
+                g_car = ''
+                if MEND_BEFORE and opened:
+                    twin_g = band_g.get('twin') if TWIN else None
+                    tracks_g = above_g is not None and band_g.get('with') is None and twin_g is None
+                    voice_g = staves[above_g].get('number') if tracks_g else None
+                    if tracks_g and voice_g not in seen_voice_init:
+                        seen_voice_init.add(voice_g)
+                        if opened.get(voice_g):
+                            g_car = opened[voice_g]
+                        elif page > 0 and above_g == 0 and not band_g.get('few') and unique_open_init:
+                            g_car = unique_open_init
+                    elif not tracks_g and page > 0 and above_g in (None, 0) and not band_g.get('few') and unique_open_init:
+                        g_car = unique_open_init
+                b_arg = dict(band_g, carried=g_car) if g_car else dict(band_g)
+                guess_tasks.append((
+                    num_g, g_car, b_arg, read_g,
+                    band_knowns[num_g], band_mends[num_g], band_ways_list[num_g], more_g,
+                ))
+
+            def _run_spec_pick(item):
+                num_g, g_car, b_arg, read_g, bk, bm, bw, more_g = item
+                return num_g, g_car, _pick(read_g, grey, b_arg, bk, bm, bw, more_g)
+
+            for num_g, g_car, picked_row in pool.map(_run_spec_pick, guess_tasks):
+                pre_picked[num_g] = (g_car, picked_row)
         prev_above: int | None = None
         pre_opened: dict = dict(opened)
         for above, number, read, more, band in grouped:
@@ -6734,7 +6872,13 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                 open_vals = {v for v in opened.values() if v}
                 if len(open_vals) == 1:
                     band = dict(band, carried=next(iter(open_vals)))
-            row = [dict(syllable, band=(page, number)) for syllable in _pick(read, grey, band, b_known, b_mend, b_ways, more)]
+            actual_carried = band.get('carried') or ''
+            spec_hit = pre_picked.get(number)
+            if spec_hit is not None and spec_hit[0] == actual_carried:
+                picked_raw = spec_hit[1]
+            else:
+                picked_raw = _pick(read, grey, band, b_known, b_mend, b_ways, more)
+            row = [dict(syllable, band=(page, number)) for syllable in picked_raw]
             if tracks and row:
                 opened[vkey] = _open(row, b_known)
                 leaders[number] = vkey

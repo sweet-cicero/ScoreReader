@@ -59,6 +59,7 @@ solo and mute switch for each part. It is written after the other files, and cha
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -69,6 +70,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from . import setting
 from .page import clean_page, flat_paper
@@ -80,28 +82,74 @@ PAGE_MAX = 17.0     # inches: a longer PDF page is a picture that was kept with 
 PAGE_LONG = 3508    # pixels: such a page is made this long, as an A4 page at 300 dpi
 
 
+def _cli_workers() -> int:
+    """Bounded worker count respecting SCOREREADER_THREADS (1 = exact sequential)."""
+    raw = setting('THREADS')
+    if raw is not None and str(raw).strip():
+        try:
+            return max(1, int(str(raw).strip()))
+        except ValueError:
+            pass
+    return min(os.cpu_count() or 4, 8)
+
+
+def _pdf_page_sizes(path, first_page: int, last_page: int) -> dict[int, tuple[float, float]]:
+    """Queries PDF page dimensions (pts) for `first_page..last_page` in one `pdfinfo` call."""
+    try:
+        told = subprocess.run(
+            ['pdfinfo', '-f', str(first_page), '-l', str(last_page), str(path)],
+            capture_output=True, text=True,
+        ).stdout
+    except OSError:
+        return {}
+    sizes: dict[int, tuple[float, float]] = {}
+    for m in re.finditer(r'Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts', told):
+        sizes[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
+    return sizes
+
+
 def render(path, page: int, stem) -> None:
     """Makes <stem>.png of a PDF page: at 300 dpi, or as long as an A4 page when the page has no true size."""
-    told = subprocess.run(['pdfinfo', '-f', str(page), '-l', str(page), str(path)], capture_output=True, text=True).stdout
-    size = re.search(r'Page\s+%d size:\s+([\d.]+) x ([\d.]+) pts' % page, told)
-    huge = size is not None and max(float(size.group(1)), float(size.group(2))) / 72 > PAGE_MAX
+    size = _pdf_page_sizes(path, page, page).get(page)
+    huge = size is not None and max(size[0], size[1]) / 72 > PAGE_MAX
     scale = ['-scale-to', str(PAGE_LONG)] if huge else ['-r', '300']
     subprocess.run(['pdftoppm', *scale, '-gray', '-f', str(page), '-l', str(page), '-singlefile', '-png', str(path),
                     str(stem)], check=True, stderr=subprocess.PIPE)
 
 
-def load(path: Path, page: int) -> tuple:
+def _render_grey_pgm(path: Path, page: int, huge: bool) -> np.ndarray | None:
+    """Renders one PDF page directly to an in-memory grayscale array via `pdftoppm -gray` PGM stdout
+    (eliminating PNG compression & temporary disk I/O with bit-identical grayscale pixels)."""
+    scale = ['-scale-to', str(PAGE_LONG)] if huge else ['-r', '300']
+    proc = subprocess.run(
+        ['pdftoppm', *scale, '-gray', '-f', str(page), '-l', str(page), str(path)],
+        capture_output=True, check=True,
+    )
+    if not proc.stdout:
+        return None
+    return cv2.imdecode(np.frombuffer(proc.stdout, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+def load(path: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None) -> tuple:
     """The page as a grey image, and a name for its output files."""
     if path.suffix.lower() == '.pdf':
         if page < 1 or not path.is_file():
             return None, f'{path.stem}-p{page}'
-        with tempfile.TemporaryDirectory() as folder:
-            stem = Path(folder) / 'page'
-            try:
-                render(path, page, stem)
-            except (subprocess.CalledProcessError, OSError):
-                return None, f'{path.stem}-p{page}'
-            grey = cv2.imread(str(stem) + '.png', cv2.IMREAD_GRAYSCALE)
+        sizes = page_sizes if page_sizes is not None else _pdf_page_sizes(path, page, page)
+        size = sizes.get(page)
+        huge = size is not None and max(size[0], size[1]) / 72 > PAGE_MAX
+        try:
+            grey = _render_grey_pgm(path, page, huge)
+        except (subprocess.CalledProcessError, OSError):
+            return None, f'{path.stem}-p{page}'
+        if grey is None:
+            with tempfile.TemporaryDirectory() as folder:
+                stem = Path(folder) / 'page'
+                try:
+                    render(path, page, stem)
+                except (subprocess.CalledProcessError, OSError):
+                    return None, f'{path.stem}-p{page}'
+                grey = cv2.imread(str(stem) + '.png', cv2.IMREAD_GRAYSCALE)
         return grey, f'{path.stem}-p{page}'
     return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE), path.stem
 
@@ -147,10 +195,10 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
     return False
 
 
-def prepare(source: Path, page: int) -> dict | None:
+def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None) -> dict | None:
     """The first steps on the image of a page: {'grey', 'stem' (a name for its files), 'staves', 'systems', 'clean',
     'places'}; None when the file cannot be opened. A page with no staff has no 'clean'."""
-    grey, stem = load(source, page)
+    grey, stem = load(source, page, page_sizes=page_sizes)
     if grey is None:
         return None
     grey = flat_paper(grey)
@@ -1168,9 +1216,12 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     # The first look: single-open PDF prescan + vector Western pass across all pages first so dual
     # Western+BZByzantina booklets know `has_western` before running 300-DPI rendering on non-Western pages.
     vec_west: list[tuple[Path, int, str, dict | None, dict | None]] = []
+    pdf_sizes_by_src: dict[Path, dict[int, tuple[float, float]]] = {}
     has_western = False
     for source in sources:
         pnums = page_numbers(source, pages)
+        if source.suffix.lower() == '.pdf' and pnums and source not in pdf_sizes_by_src:
+            pdf_sizes_by_src[source] = _pdf_page_sizes(source, min(pnums), max(pnums))
         prescan = _prescan_pdf_pages(source, pnums) if (source.suffix.lower() == '.pdf' and drawing == 'auto') else {}
         for page in pnums:
             stem = f'{name}-p{len(vec_west) + 1}'
@@ -1183,39 +1234,80 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 has_western = True
             vec_west.append((source, page, stem, result, meta))
 
-    looked, shown = [], []
-    byz_state = None
+    # Pre-classify vector Byzantine / digital prose pages sequentially (preserving `byz_state`),
+    # then run independent scanned-page `prepare()` + `read_layers()` + `word_bands()` + `page_starts()`
+    # in parallel across multi-page hymns when SCOREREADER_THREADS != 1.
+    stage_meta: list[tuple[dict | None, bool, bool]] = []
+    byz_state_vec = None
     has_byzantine = False
-    for source, page, stem, result, meta in vec_west:
+    prep_tasks: list[tuple[int, Path, int]] = []
+    for idx_v, (source, page, stem, result, meta) in enumerate(vec_west):
         byz_res = None
-        ready = None
+        pure_bz_cand = False
         if result is None and drawing == 'auto':
             if meta is None or meta['byz_family'] is not None:
-                byz_res = drawn_byzantine(source, page, stem, state_before=byz_state)
+                byz_res = drawn_byzantine(source, page, stem, state_before=byz_state_vec)
             if byz_res is not None:
                 has_byzantine = True
-                byz_state = byz_res.get('byzantine_state') or byz_state
-            elif (has_western or notation == 'western') and (
-                meta['pure_bz'] if meta is not None else _is_pure_bz_font_page(source, page)
-            ):
-                byz_res = {'byzantine': True, '_skipped_bz': True}
+                byz_state_vec = byz_res.get('byzantine_state') or byz_state_vec
+            elif meta['pure_bz'] if meta is not None else _is_pure_bz_font_page(source, page):
+                pure_bz_cand = True
         is_prose = (
-            result is None and byz_res is None and drawing == 'auto'
+            result is None and byz_res is None and not pure_bz_cand and drawing == 'auto'
             and (meta['digital_prose'] if meta is not None else _is_digital_prose_page(source, page))
         )
+        stage_meta.append((byz_res, pure_bz_cand, is_prose))
+        if result is None and byz_res is None and not pure_bz_cand and not is_prose:
+            prep_tasks.append((idx_v, source, page))
+
+    def _prepare_scanned_page(item: tuple[int, Path, int]) -> tuple[int, dict | None, list[dict] | None]:
+        idx_p, src_p, pno_p = item
+        rdy = prepare(src_p, pno_p, page_sizes=pdf_sizes_by_src.get(src_p))
+        st_shown = None
+        if rdy is not None and rdy['staves']:
+            lay = read_layers(rdy['clean'], rdy['places'])
+            lay['words'] = word_bands(lay)
+            rdy['layers'] = lay
+            st_shown = page_starts(rdy['clean'], rdy['places'], layers=lay)
+        return idx_p, rdy, st_shown
+
+    prepped: dict[int, tuple[dict | None, list[dict] | None]] = {}
+    cli_workers = _cli_workers()
+    if cli_workers > 1 and len(prep_tasks) >= 2:
+        with ThreadPoolExecutor(max_workers=min(cli_workers, len(prep_tasks))) as _prep_pool:
+            for idx_p, rdy, st_shown in _prep_pool.map(_prepare_scanned_page, prep_tasks):
+                prepped[idx_p] = (rdy, st_shown)
+    else:
+        for item_p in prep_tasks:
+            idx_p, rdy, st_shown = _prepare_scanned_page(item_p)
+            prepped[idx_p] = (rdy, st_shown)
+
+    looked, shown = [], []
+    byz_state = None
+    for idx_v, (source, page, stem, result, meta) in enumerate(vec_west):
+        byz_res, pure_bz_cand, is_prose = stage_meta[idx_v]
+        if byz_res is not None:
+            byz_state = byz_res.get('byzantine_state') or byz_state
+        ready = None
+        st_shown = None
+        if pure_bz_cand:
+            if has_western or notation == 'western':
+                byz_res = {'byzantine': True, '_skipped_bz': True}
+            elif meta['digital_prose'] if meta is not None else _is_digital_prose_page(source, page):
+                is_prose = True
         if is_prose:
             ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
         elif result is None and byz_res is None:
-            ready = prepare(source, page)
+            if idx_v in prepped:
+                ready, st_shown = prepped[idx_v]
+            else:
+                _, ready, st_shown = _prepare_scanned_page((idx_v, source, page))
         if result is None and byz_res is None and ready is None:
             print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
             return 2, {}
         if ready is not None and ready['staves']:
             has_western = True
-            layers = read_layers(ready['clean'], ready['places'])
-            layers['words'] = word_bands(layers)
-            ready['layers'] = layers
-            shown.append(page_starts(ready['clean'], ready['places'], layers=layers))
+            shown.append(st_shown)
         elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
             byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state,
                                         ocr=ocr, drawing=drawing, language=language)

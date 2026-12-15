@@ -117,26 +117,44 @@ BLOT = 1.8           # solid ink that a disc of this many staff spaces fits in i
 
 def line_thickness(ink: np.ndarray, rows: list[float], x0: int, x1: int) -> float:
     """The thickness of a staff's lines in px: the median height of the ink in the lines' rows."""
-    runs = []
+    runs: list[np.ndarray] = []
     height = ink.shape[0]
+    xs = np.arange(int(x0) + 20, int(x1) - 20, 7, dtype=np.intp)
+    if xs.size == 0:
+        return 3.0
     for row in rows:
-        row = int(round(row))
-        if row - 12 < 0 or row + 13 > height:
+        r = int(round(row))
+        if r - 12 < 0 or r + 13 > height:
             continue
-        for x in range(int(x0) + 20, int(x1) - 20, 7):
-            column = ink[row - 12:row + 13, x]
-            near = np.where(column[10:15])[0]
-            if len(near) == 0:
-                continue
-            centre = 10 + int(near[np.argmin(np.abs(near - 2))])
-            first = centre
-            while first > 0 and column[first - 1]:
-                first -= 1
-            last = centre
-            while last < 24 and column[last + 1]:
-                last += 1
-            runs.append(last - first + 1)
-    return float(np.median(runs)) if runs else 3.0
+        block = ink[r - 12:r + 13, xs] > 0
+        # Match np.argmin(np.abs(near - 2)) priority: offset 2 > 1 > 3 > 0 > 4
+        centre = np.full(xs.size, -1, dtype=np.intp)
+        for off in (4, 0, 3, 1, 2):
+            centre[block[10 + off]] = 10 + off
+        valid = centre >= 0
+        if not valid.any():
+            continue
+        sub = block[:, valid]
+        cv = centre[valid]
+        cols = np.arange(cv.size, dtype=np.intp)
+        first = cv.copy()
+        active = np.ones(cv.size, dtype=bool)
+        while active.any():
+            idx = np.flatnonzero(active)
+            nxt = first[idx] - 1
+            ok = (nxt >= 0) & sub[np.maximum(0, nxt), cols[idx]]
+            first[idx[ok]] = nxt[ok]
+            active[idx[~ok]] = False
+        last = cv.copy()
+        active = np.ones(cv.size, dtype=bool)
+        while active.any():
+            idx = np.flatnonzero(active)
+            nxt = last[idx] + 1
+            ok = (nxt <= 24) & sub[np.minimum(24, nxt), cols[idx]]
+            last[idx[ok]] = nxt[ok]
+            active[idx[~ok]] = False
+        runs.append(last - first + 1)
+    return float(np.median(np.concatenate(runs))) if runs else 3.0
 
 
 END_BAR = (0.5, 0.25, 0.9)  # a staff ends with a bar line where a column from this many staff spaces before its end to
@@ -221,6 +239,7 @@ def scan_lines(grey: np.ndarray, ink: np.ndarray, places: list[dict]) -> np.ndar
         return out
     share, lean, darker, beside_paper, from_ends, heavy = SCAN_LINE
     height, width = ink.shape
+    full_seen_cache: dict[int, np.ndarray] = {}
     for place in places:
         lines = place['lines']
         if len(lines) < 2:
@@ -229,13 +248,15 @@ def scan_lines(grey: np.ndarray, ink: np.ndarray, places: list[dict]) -> np.ndar
         top, bottom = int(lines[0][0] - STRAY[0] * space), int(lines[-1][4] + STRAY[0] * space)
         if top < 0 or bottom >= height:
             continue
-        hat = cv2.morphologyEx(grey, cv2.MORPH_BLACKHAT, np.ones((1, int(round(beside_paper * space)) | 1), np.uint8))
-        seen = ((hat >= darker) | (ink > 0)).astype(np.uint8)
-        near = seen.copy()
-        near[:, 1:] |= seen[:, :-1]
-        near[:, :-1] |= seen[:, 1:]
+        kw = int(round(beside_paper * space)) | 1
+        # Horizontal 1xkw blackhat is independent per row; compute only on [top:bottom+1] unless a line is found.
+        hat_band = cv2.morphologyEx(grey[top:bottom + 1], cv2.MORPH_BLACKHAT, np.ones((1, kw), np.uint8))
+        seen_band = ((hat_band >= darker) | (ink[top:bottom + 1] > 0)).astype(np.uint8)
+        near_band = seen_band.copy()
+        near_band[:, 1:] |= seen_band[:, :-1]
+        near_band[:, :-1] |= seen_band[:, 1:]
         # The rows of the stretch, summed from its first row on: the sum of any run of rows is one difference.
-        sums = np.vstack([np.zeros((1, width), np.int32), np.cumsum(near[top:bottom + 1], axis=0, dtype=np.int32)])
+        sums = np.vstack([np.zeros((1, width), np.int32), np.cumsum(near_band, axis=0, dtype=np.int32)])
         rows = bottom - top + 1
         middle = (top + bottom) / 2
         first_x, last_x = min(x0 for x0, _ in place['x']), max(x1 for _, x1 in place['x'])
@@ -262,6 +283,13 @@ def scan_lines(grey: np.ndarray, ink: np.ndarray, places: list[dict]) -> np.ndar
                 if not (first_x + from_ends * space <= x <= last_x - from_ends * space):
                     continue
                 found.append((int(count[x]), x, float(slope)))
+        if not found:
+            continue
+        seen = full_seen_cache.get(kw)
+        if seen is None:
+            hat = cv2.morphologyEx(grey, cv2.MORPH_BLACKHAT, np.ones((1, kw), np.uint8))
+            seen = ((hat >= darker) | (ink > 0)).astype(np.uint8)
+            full_seen_cache[kw] = seen
         taken = []
         for _, x, slope in sorted(found, reverse=True):
             if any(abs(x - other) <= STRAY[1] * space for other in taken):
@@ -343,22 +371,26 @@ def clips(grey: np.ndarray, ink: np.ndarray, space: float) -> np.ndarray:
         return out
     low, high, inside, least, side, slim, fat, brush, even, length, bend, rim = CLIP
     dark, paper = ink_and_paper(grey, ink)
-    level = (grey.astype(np.float32) - dark) / max(1.0, paper - dark)
-    seed = (cv2.erode(ink, np.ones((2 * inside + 1, 2 * inside + 1), np.uint8)) > 0) & (level >= low) & (level <= high)
+    lut_level = (np.arange(256, dtype=np.float32) - np.float32(dark)) / np.float32(max(1.0, paper - dark))
+    in_range = (lut_level >= low) & (lut_level <= high)
+    ge_low = (lut_level >= low).astype(np.uint8)
+    seed = (cv2.erode(ink, np.ones((2 * inside + 1, 2 * inside + 1), np.uint8)) > 0) & in_range[grey]
     seed = cv2.morphologyEx(seed.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(seed, connectivity=8)
+    if count <= 1:
+        return out
     reach = inside + 2
     wider = reach + int(round(rim * space))
-    for index in range(1, count):
+    s = stats[1:]
+    cands = np.flatnonzero((s[:, 4] >= least * space * space) & (np.maximum(s[:, 2], s[:, 3]) >= side * space)) + 1
+    for index in cands.tolist():
         x, y, wide, tall, area = (int(value) for value in stats[index])
-        if area < least * space * space or max(wide, tall) < side * space:
-            continue
         x0, y0 = max(0, x - wider), max(0, y - wider)
         x1, y1 = min(ink.shape[1], x + wide + wider), min(ink.shape[0], y + tall + wider)
         piece = (labels[y0:y1, x0:x1] == index).astype(np.uint8)
         # The wire: the ink at the piece that is not as black as the print.
         wire = cv2.dilate(piece, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)) & ink[y0:y1, x0:x1] \
-            & (level[y0:y1, x0:x1] >= low).astype(np.uint8)
+            & ge_low[grey[y0:y1, x0:x1]]
         padded = np.pad(wire, 1)
         thick = 2 * float(cv2.distanceTransform(padded, cv2.DIST_L2, 5).max())
         if not slim * space <= thick <= fat * space or float(wire.sum()) / thick < length * space:
@@ -574,7 +606,8 @@ def _whole_inside(ink: np.ndarray, part: np.ndarray, x: int, y: int, space: floa
 
 def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[float] | None = None,
                clefs: list[tuple[float, float, float, float]] | None = None, least: float | None = None,
-               ledgers: list[float] | None = None, lean: list | None = None) -> np.ndarray:
+               ledgers: list[float] | None = None, lean: list | None = None,
+               _cc: tuple[int, np.ndarray, np.ndarray] | None = None) -> np.ndarray:
     """1 where paper is closed in by ink and can be the inside of a hollow note head.
 
     The inside of a head is round: it has no dent. Paper that is closed in between two marks has one. A sharp or a
@@ -591,22 +624,34 @@ def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[floa
     lines can run: a ledger line that is faint inside its head leaves a neck too (HOLE_LEDGER)."""
     lined = np.array(sorted(rows), float) if rows else None
     beside = np.array(sorted(ledgers), float) if ledgers else None
-    count, labels, stats, _ = cv2.connectedComponentsWithStats((1 - ink).astype(np.uint8), connectivity=4)
+    if _cc is not None:
+        count, labels, stats = _cc
+    else:
+        count, labels, stats, _ = cv2.connectedComponentsWithStats((1 - ink).astype(np.uint8), connectivity=4)
     keep = np.zeros(count, bool)
     dented = []
     leaned = []        # the insides that only HOLE_LEAN keeps (handed back in `lean`)
     pressed = []       # cells that are a whole note's inside but for a side that is a little thin (see WHOLE_OVER)
-    for index in range(1, count):
+    more = LINE_WIDE if line and HOLE_LINE else 1.0
+    max_area_d = more * HOLE[0] * space * space
+    max_h = HOLE[1] * space
+    max_w_d = more * HOLE[2] * space
+    max_area_h = HOLE[0] * space * space
+    max_w_h = HOLE[2] * space
+    if count > 1:
+        s = stats[1:]
+        cand_mask = (s[:, 4] >= 6) & (s[:, 4] <= max_area_d) & (s[:, 3] <= max_h) & (s[:, 2] <= max_w_d)
+        cand_indices = (np.flatnonzero(cand_mask) + 1).tolist()
+    else:
+        cand_indices = []
+    for index in cand_indices:
         x, y, width, height, area = stats[index]
-        more = LINE_WIDE if line and HOLE_LINE else 1.0
-        if area < 6 or area > more * HOLE[0] * space * space or height > HOLE[1] * space or width > more * HOLE[2] * space:
-            continue
         part = (labels[y:y + height, x:x + width] == index).astype(np.uint8)
         if height >= 0.6 * space and area >= 0.7 * width * height:
             # A cell between two staff lines and two upright strokes: it is as high as the gap between the lines in
             # most of its columns. The inside of a head is round, so few of its columns have the full height.
             if (part.sum(axis=0) >= 0.9 * height).mean() >= 0.5 and not _whole_inside(ink, part, x, y, space):
-                if WHOLE_OVER and line and area <= HOLE[0] * space * space and width <= HOLE[2] * space \
+                if WHOLE_OVER and line and area <= max_area_h and width <= max_w_h \
                         and _whole_inside(ink, part, x, y, space, WHOLE_OVER[0]) and _round(part, area, least):
                     pressed.append(index)
                 continue
@@ -615,7 +660,7 @@ def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[floa
                             for left, right, top, bottom in clefs or []):
             continue
         dented.append(index)
-        if area > HOLE[0] * space * space or width > HOLE[2] * space:
+        if area > max_area_h or width > max_w_h:
             continue
         if area >= 0.06 * space * space and not _round(part, area, least):
             if not (line and HOLE_NECK and lined is not None and _necked(part, area, line, y, lined)):
@@ -636,22 +681,35 @@ def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[floa
                     and _whole_inside(ink, (labels[oy:oy + oh, ox:ox + ow] == other).astype(np.uint8), ox, oy, space):
                 keep[index] = True
                 break
-    if line and HOLE_LINE:
+    if line and HOLE_LINE and dented:
+        dented_arr = np.asarray(dented, dtype=np.intp)
+        d_ys = stats[dented_arr, 1]
+        order = np.argsort(d_ys, kind='mergesort')
+        dented_sorted = dented_arr[order].tolist()
+        ys_sorted = d_ys[order]
+        max_gap = line + 3
         for upper in dented:
             ux, uy, uw, uh, ua = stats[upper]
-            for lower in dented:
+            lo_y = uy + uh + 1
+            hi_y = uy + uh + max_gap
+            i0 = int(np.searchsorted(ys_sorted, lo_y, side='left'))
+            i1 = int(np.searchsorted(ys_sorted, hi_y, side='right'))
+            for pos in range(i0, i1):
+                lower = dented_sorted[pos]
+                if lower == upper or (keep[upper] and keep[lower]):
+                    continue
                 lx, ly, lw, lh, la = stats[lower]
                 gap = ly - (uy + uh)
-                if lower == upper or (keep[upper] and keep[lower]) or not 1 <= gap <= line + 3:
+                if not 1 <= gap <= max_gap:
                     continue
                 x0, x1 = max(ux, lx), min(ux + uw, lx + lw)
-                if x1 - x0 < HOLE_LINE * min(uw, lw) or ly + lh - uy > HOLE[1] * space \
-                        or ua + la > LINE_WIDE * HOLE[0] * space * space:
+                if x1 - x0 < HOLE_LINE * min(uw, lw) or ly + lh - uy > max_h \
+                        or ua + la > max_area_d:
                     continue
                 if ink[uy + uh:ly, x0:x1].mean() < 0.9:
                     continue
                 left, right = min(ux, lx), max(ux + uw, lx + lw)
-                both = np.isin(labels[uy:ly + lh, left:right], (upper, lower)).astype(np.uint8)
+                both = ((labels[uy:ly + lh, left:right] == upper) | (labels[uy:ly + lh, left:right] == lower)).astype(np.uint8)
                 both[uh:uh + gap, x0 - left:x1 - left] = 1
                 # The band takes the two pieces' own columns only: the staff line goes on at both sides.
                 columns = both[:uh].any(axis=0) & both[uh + gap:].any(axis=0)
@@ -788,11 +846,15 @@ def staff_lines(solid: np.ndarray, staves: list[dict]) -> np.ndarray:
     """1 on the pixels of the staff lines that nothing else stands on."""
     out = np.zeros_like(solid)
     width = solid.shape[1]
+    thin_by_limit: dict[int, np.ndarray] = {}
     for staff in staves:
         thick = staff['thick']
         limit = int(round(thick + max(2.0, 0.5 * thick)))
-        tall = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((limit + 1, 1), np.uint8))
-        thin = solid & (1 - tall)
+        thin = thin_by_limit.get(limit)
+        if thin is None:
+            tall = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((limit + 1, 1), np.uint8))
+            thin = solid & (1 - tall)
+            thin_by_limit[limit] = thin
         half = int(np.ceil(thick / 2 + 2))
         first, last = max(0, int(staff['x0'] - 1.5 * staff['space'])), min(width, int(staff['x1'] + 1.5 * staff['space']))
         if last <= first:
@@ -874,8 +936,11 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     ledgers = [staff['rows'][end] + side * step * staff['space'] for staff in staves for end, side in ((0, -1), (4, 1))
                for step in range(1, HOLE_LEDGER[0] + 1)] if HOLE_LEDGER else None
     lean = []
-    holes = head_holes(ink, space, max(staff['thick'] for staff in staves), [row for staff in staves for row in staff['rows']], clefs,
-                       ledgers=ledgers, lean=lean)
+    max_thick = max(staff['thick'] for staff in staves)
+    staff_rows = [row for staff in staves for row in staff['rows']]
+    inv_cc = cv2.connectedComponentsWithStats((1 - ink).astype(np.uint8), connectivity=4)[:3]
+    holes = head_holes(ink, space, max_thick, staff_rows, clefs,
+                       ledgers=ledgers, lean=lean, _cc=inv_cc)
     # The rim of a hollow head can have a small break, in print and in a copy: the paper inside is closed in again
     # when the break is closed. These open holes are kept apart: they are asked only where a head is missing.
     size = int(max(3, round(HOLE_GAP * space))) | 1
@@ -884,8 +949,7 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     open_holes = head_holes(closed, space, clefs=clefs) & (1 - ink) & (1 - holes)
     ragged = np.zeros_like(holes)
     if RAGGED:
-        ragged = head_holes(ink, space, max(staff['thick'] for staff in staves),
-                            [row for staff in staves for row in staff['rows']], clefs, RAGGED) & (1 - holes)
+        ragged = head_holes(ink, space, max_thick, staff_rows, clefs, RAGGED, _cc=inv_cc) & (1 - holes)
     if no_holes is not None:
         count, labels = cv2.connectedComponents(holes, connectivity=4)
         gone = np.isin(labels, np.unique(labels[(no_holes > 0) & (holes > 0)])) & (holes > 0)
@@ -966,31 +1030,45 @@ def _strokes(up: np.ndarray, joined: np.ndarray, free: np.ndarray, space: float,
     height, width = free.shape
     strokes = []
     stems = np.zeros_like(free)
+    # Precompute all contiguous horizontal ink runs in `free` once so per-stroke span lookup is O(log R).
+    stride = width + 1
+    pad_f = np.zeros((height, stride), dtype=np.uint8)
+    pad_f[:, :width] = (free > 0)
+    flat_f = pad_f.ravel()
+    r_starts = np.flatnonzero((flat_f[1:] == 1) & (flat_f[:-1] == 0)) + 1
+    if flat_f.size and flat_f[0]:
+        r_starts = np.r_[0, r_starts]
+    r_ends = np.flatnonzero((flat_f[1:] == 0) & (flat_f[:-1] == 1))
     for index in range(1, count):
         x, y, wide, high, _ = stats[index]
         part = labels[y:y + high, x:x + wide] == index
-        columns = np.arange(wide)
-        xs = np.rint(x + (part * columns).sum(axis=1) / np.maximum(1, part.sum(axis=1))).astype(int)
+        columns = np.arange(wide, dtype=np.int32)
+        row_counts = part.sum(axis=1)
+        xs = np.rint(x + (part.astype(np.int32) @ columns) / np.maximum(1, row_counts)).astype(int)
+        rows_idx = np.arange(y, y + high, dtype=np.intp)
+        centres = np.full(high, -1, dtype=np.intp)
+        # Priority order: 0 > -1 > +1 > -2 > +2 (reverse overwrite)
+        for off in (2, -2, 1, -1, 0):
+            cand_c = xs + off
+            ok = (cand_c >= 0) & (cand_c < width)
+            if ok.any():
+                hit = ok.copy()
+                hit[ok] = free[rows_idx[ok], cand_c[ok]] > 0
+                centres[hit] = cand_c[hit]
         left = np.zeros(high, int)
         right = np.zeros(high, int)
-        for step in range(high):
-            row = free[y + step]
-            centre = xs[step]
-            if not row[centre]:
-                near = [c for c in (centre - 1, centre + 1, centre - 2, centre + 2) if 0 <= c < width and row[c]]
-                if not near:
-                    continue
-                centre = near[0]
-            first = centre
-            while first > 0 and row[first - 1]:
-                first -= 1
-            last = centre
-            while last + 1 < width and row[last + 1]:
-                last += 1
-            left[step], right[step] = xs[step] - first + 1, last - xs[step] + 1
+        valid = centres >= 0
+        if valid.any() and r_starts.size:
+            row_base = rows_idx[valid] * stride
+            pos = row_base + centres[valid]
+            ri = np.searchsorted(r_starts, pos, side='right') - 1
+            firsts = r_starts[ri] - row_base
+            lasts = r_ends[ri] - row_base
+            left[valid] = xs[valid] - firsts + 1
+            right[valid] = lasts - xs[valid] + 1
         runs = left + right - 1
         seen = runs[runs > 0]
-        own = float(np.median(seen)) if len(seen) else float(np.median(part.sum(axis=1)))
+        own = float(np.median(seen)) if len(seen) else float(np.median(row_counts))
         slim = own <= SLIM * space
         strokes.append({'x': float(np.median(xs)), 'y0': int(y), 'y1': int(y + high - 1), 'width': own, 'slim': bool(slim),
                         'xs': xs, 'left': left, 'right': right, 'runs': runs})

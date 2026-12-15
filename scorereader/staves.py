@@ -206,19 +206,22 @@ def find_staves(grey: np.ndarray) -> list[dict]:
     ink, and a piece of a staff is shorter than the staff."""
     dark = ink_mask(grey)
     init_run = max(10, int(round(25 * _dpi_scale(grey.shape[1]))))
-    staves = _find(dark, dark)
+    dark_init = line_ink(dark, init_run)
+    staves = _find(dark, dark, init_flat=dark_init)
     if not FAINT:
-        return _recenter_shifted(line_ink(dark, init_run), dark, _ends_on(dark, _without_false(line_ink(dark, init_run), staves)))
+        dark_v5 = _v5(dark_init)
+        return _recenter_shifted(dark_init, dark, _ends_on(dark, _without_false(dark_init, staves, dark_v5)), dark_v5)
     both = dark | faint_lines(grey)
     flat = line_ink(both, init_run)
+    flat_v5 = _v5(flat)
     # The dark look is the surer one: the look with the pale lines wins a place only by a clear margin.
-    found = [(_support(flat, staff) * (1.0 if look else FAINT_EDGE), -look, staff)
-             for look, group in enumerate((staves, _find(both, dark))) for staff in group]
+    found = [(_support(flat, staff, flat_v5) * (1.0 if look else FAINT_EDGE), -look, staff)
+             for look, group in enumerate((staves, _find(both, dark, init_flat=flat))) for staff in group]
     kept: list[dict] = []
     for _, _, staff in sorted(found, key=lambda item: item[:2], reverse=True):
         if not any(_same_place(staff, other) for other in kept):
             kept.append(staff)
-    kept = _recenter_shifted(flat, both, _ends_on(both, _without_false(flat, kept)))
+    kept = _recenter_shifted(flat, both, _ends_on(both, _without_false(flat, kept, flat_v5)), flat_v5)
     if kept:
         slopes = []
         for s in kept:
@@ -238,13 +241,14 @@ def find_staves(grey: np.ndarray) -> list[dict]:
                 d_dark = ink_mask(deskew)
                 d_both = d_dark | faint_lines(deskew)
                 d_flat = line_ink(d_both, init_run)
-                d_found = [(_support(d_flat, st) * (1.0 if look else FAINT_EDGE), -look, st)
-                           for look, grp in enumerate((_find(d_dark, d_dark), _find(d_both, d_dark))) for st in grp]
+                d_flat_v5 = _v5(d_flat)
+                d_found = [(_support(d_flat, st, d_flat_v5) * (1.0 if look else FAINT_EDGE), -look, st)
+                           for look, grp in enumerate((_find(d_dark, d_dark), _find(d_both, d_dark, init_flat=d_flat))) for st in grp]
                 d_kept: list[dict] = []
                 for _, _, st in sorted(d_found, key=lambda item: item[:2], reverse=True):
                     if not any(_same_place(st, other) for other in d_kept):
                         d_kept.append(st)
-                d_kept = _recenter_shifted(d_flat, d_both, _ends_on(d_both, _without_false(d_flat, d_kept)))
+                d_kept = _recenter_shifted(d_flat, d_both, _ends_on(d_both, _without_false(d_flat, d_kept, d_flat_v5)), d_flat_v5)
                 for st in d_kept:
                     st['lines'] = [[[x, round(y + med_slope * (x - cx), 2)] for x, y in pts] for pts in st['lines']]
                     if not any(_same_place(st, other) for other in kept):
@@ -299,7 +303,7 @@ def _line_thickness(flat: np.ndarray, staff: dict) -> float:
     return float(np.median(runs)) if runs else 0.0
 
 
-def _without_false(flat: np.ndarray, staves: list[dict]) -> list[dict]:
+def _without_false(flat: np.ndarray, staves: list[dict], flat_v5: np.ndarray | None = None) -> list[dict]:
     """Drops what is no staff: the level strokes of an ornament, of a title in large type or of the edge of a book
     in a photo. Its five 'lines' stand at uneven gaps, and one of them has ink along a part of its length only.
     Measured on 3,663 staves of 484 scans: all 22 such finds were false; a real staff that a hand ruled unevenly
@@ -315,21 +319,35 @@ def _without_false(flat: np.ndarray, staves: list[dict]) -> list[dict]:
             rows = [line_y(points, middle) for points in staff['lines']]
             gaps = [low - high for high, low in zip(rows, rows[1:])]
             columns = max(1.0, (staff['right'] - staff['left']) / 4)
-            if max(gaps) > UNEVEN[0] * max(1e-6, min(gaps)) and _support(flat, staff) < UNEVEN[1] * columns:
+            if max(gaps) > UNEVEN[0] * max(1e-6, min(gaps)) and _support(flat, staff, flat_v5) < UNEVEN[1] * columns:
                 continue
         kept.append(staff)
     return kept
 
 
-def _support(flat: np.ndarray, staff: dict) -> int:
+_V5_KERNEL = np.ones((5, 1), np.uint8)
+
+
+def _v5(arr: np.ndarray) -> np.ndarray:
+    """Vertical 5-pixel dilation: `arr[max(0, y - 2):y + 3, x].any()` equals `_v5(arr)[y, x] > 0`."""
+    return cv2.dilate(arr, _V5_KERNEL, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+def _support(flat: np.ndarray, staff: dict, flat_v5: np.ndarray | None = None) -> int:
     """How many columns (of every fourth) have line ink on the weakest of the staff's five lines."""
     height = flat.shape[0]
-    hits = [0] * 5
-    for x in range(int(staff['left']), int(staff['right']) + 1, 4):
-        for number, points in enumerate(staff['lines']):
-            y = int(round(line_y(points, x)))
-            hits[number] += bool(0 <= y < height and flat[max(0, y - 2):y + 3, x].any())
-    return min(hits)
+    xs = np.arange(int(staff['left']), int(staff['right']) + 1, 4, dtype=np.intp)
+    if xs.size == 0:
+        return 0
+    v5 = flat_v5 if flat_v5 is not None else _v5(flat)
+    best_min = int(xs.size)
+    for points in staff['lines']:
+        yi = np.rint(_line_ys(points, xs)).astype(np.intp)
+        valid = (yi >= 0) & (yi < height)
+        h = int((v5[yi[valid], xs[valid]] > 0).sum()) if valid.any() else 0
+        if h < best_min:
+            best_min = h
+    return best_min
 
 
 def _same_place(one: dict, two: dict) -> bool:
@@ -341,11 +359,11 @@ def _same_place(one: dict, two: dict) -> bool:
     return min(line_y(one['lines'][4], x), line_y(two['lines'][4], x)) > max(line_y(one['lines'][0], x), line_y(two['lines'][0], x))
 
 
-def _find(ink: np.ndarray, dark: np.ndarray) -> list[dict]:
+def _find(ink: np.ndarray, dark: np.ndarray, init_flat: np.ndarray | None = None) -> list[dict]:
     """The staves that the line ink of `ink` shows. `dark` is the dark ink alone: what stands on a staff is dark."""
     height, width = ink.shape
     init_run = max(10, int(round(25 * _dpi_scale(width))))
-    space0 = staff_space(line_ink(ink, init_run))
+    space0 = staff_space(init_flat if init_flat is not None else line_ink(ink, init_run))
     if space0 <= 0:
         return []
     flat = line_ink(ink, int(max(15, round(1.4 * space0))))
@@ -384,6 +402,7 @@ def _find(ink: np.ndarray, dark: np.ndarray) -> list[dict]:
         _extend(chain, ink, band, step, 1)
     chains.sort(key=lambda chain: float(np.median([top for _, top, _ in chain])))
     staves = []
+    ink_v5 = _v5(ink) if chains else None
     for chain in chains:
         space = float(np.median([s for _, _, s in chain]))
         lines = []
@@ -407,53 +426,68 @@ def _find(ink: np.ndarray, dark: np.ndarray) -> list[dict]:
             lines.append(points)
         # The staff's ends: the first and last column with ink on at least three of its lines.
         first, last = int(max(0, chain[0][0] - band)), int(min(width, chain[-1][0] + band))
-        columns = _line_columns(ink, lines, first, last, space)
+        columns = _line_columns(ink, lines, first, last, space, ink_v5)
         if not columns:
             continue
         # Stray ink past the end does not count: the staff ends where the columns with ink stop being dense.
-        columns = np.array(columns)
+        col_arr = np.asarray(columns, dtype=np.intp)
         dense_win = max(16, int(round(2.0 * space)))
-        dense = [x for x in columns if ((columns >= x - dense_win) & (columns <= x + dense_win)).sum() >= dense_win]
-        if not dense:
+        counts = np.searchsorted(col_arr, col_arr + dense_win, side='right') - np.searchsorted(col_arr, col_arr - dense_win, side='left')
+        dense = col_arr[counts >= dense_win]
+        if dense.size == 0:
             continue
-        columns = [dense[0], dense[-1]]
-        if columns[-1] - columns[0] < 6.0 * space:
+        c0, c1 = int(dense[0]), int(dense[-1])
+        if c1 - c0 < 6.0 * space:
             continue
-        staves.append({'left': int(columns[0]), 'right': int(columns[-1]), 'space': space,
+        staves.append({'left': c0, 'right': c1, 'space': space,
                        'lines': [[[round(x, 1), round(y, 2)] for x, y in points] for points in lines]})
     # What stands on a staff is dark: pale lines beside the rows of a pale staff are no music.
-    return [staff for staff in _without_twins(staves, flat) if not _blank(dark, staff)]
+    flat_v5 = _v5(flat) if staves else None
+    return [staff for staff in _without_twins(staves, flat, flat_v5) if not _blank(dark, staff)]
 
 
-def _line_columns(ink: np.ndarray, lines: list, first: int, last: int, space: float) -> list[int]:
+def _line_columns(ink: np.ndarray, lines: list, first: int, last: int, space: float,
+                  ink_v5: np.ndarray | None = None) -> list[int]:
     """The columns from first up to last with ink on at least three of the five lines, without the wide dark ones."""
+    if last <= first:
+        return []
     height = ink.shape[0]
-    columns = []
-    solid = []
-    for x in range(first, last):
-        hits = 0
-        rows = [line_y(points, x) for points in lines]
-        for y in rows:
-            y = int(round(y))
-            hits += bool(0 <= y < height and ink[max(0, y - 2):y + 3, x].any())
-        if hits < 3:
-            continue
-        columns.append(x)
-        # Dark all the way down: a bar line when it is thin, something else when it is wide (the shadow of a
-        # binding hole at the staff's end, for example).
-        between = sum(bool(ink[int(round((a + b) / 2)), x]) for a, b in zip(rows, rows[1:])
-                      if 0 <= int(round((a + b) / 2)) < height)
-        if between >= 3:
-            solid.append(x)
-    wide = set()
-    run: list[int] = []
-    for x in solid + [10 ** 9]:
-        if run and x - run[-1] > 1:
-            if len(run) > 0.6 * space:
-                wide.update(run)
-            run = []
-        run.append(x)
-    return [x for x in columns if x not in wide]
+    xs = np.arange(first, last, dtype=np.intp)
+    v5 = ink_v5 if ink_v5 is not None else _v5(ink)
+    rows_5 = np.stack([_line_ys(points, xs) for points in lines])
+    yi = np.rint(rows_5).astype(np.intp)
+    hits = np.zeros(xs.size, dtype=np.int32)
+    for k in range(5):
+        yk = yi[k]
+        valid = (yk >= 0) & (yk < height)
+        if valid.any():
+            hits[valid] += (v5[yk[valid], xs[valid]] > 0)
+    keep_idx = np.flatnonzero(hits >= 3)
+    if keep_idx.size == 0:
+        return []
+    kept_xs = xs[keep_idx]
+    kept_rows = rows_5[:, keep_idx]
+    mids = np.rint(0.5 * (kept_rows[:-1] + kept_rows[1:])).astype(np.intp)
+    between = np.zeros(keep_idx.size, dtype=np.int32)
+    for k in range(4):
+        mk = mids[k]
+        valid = (mk >= 0) & (mk < height)
+        if valid.any():
+            between[valid] += (ink[mk[valid], kept_xs[valid]] > 0)
+    solid_xs = kept_xs[between >= 3]
+    if solid_xs.size == 0:
+        return kept_xs.tolist()
+    breaks = np.flatnonzero(np.diff(solid_xs) > 1)
+    starts = np.r_[0, breaks + 1]
+    ends = np.r_[breaks, solid_xs.size - 1]
+    run_lens = ends - starts + 1
+    wide_mask = run_lens > 0.6 * space
+    if not wide_mask.any():
+        return kept_xs.tolist()
+    wide: set[int] = set()
+    for s_i, e_i in zip(starts[wide_mask].tolist(), ends[wide_mask].tolist()):
+        wide.update(solid_xs[s_i:e_i + 1].tolist())
+    return [x for x in kept_xs.tolist() if x not in wide]
 
 
 def _line_rows(found: list, guess: list, space: float):
@@ -591,39 +625,46 @@ def _blank(ink: np.ndarray, staff: dict) -> bool:
     has other ink than its lines in 0 % of its columns, and the emptiest staff with music in 8 %."""
     space = staff['space']
     width = staff['right'] - staff['left']
-    marked = 0
-    looked = 0
-    for x in range(int(staff['left'] + 0.03 * width), int(staff['right'] - 0.03 * width), 2):
-        rows = [line_y(points, x) for points in staff['lines']]
-        y0 = max(0, int(rows[0] - space))
-        column = ink[y0:int(rows[4] + space), x].copy()
-        for y in rows:
-            at = int(round(y)) - y0
-            column[max(0, at - 3):at + 4] = 0
-        marked += column.sum() >= 0.3 * space
-        looked += 1
-    return looked > 0 and marked / looked < 0.02
+    xs = np.arange(int(staff['left'] + 0.03 * width), int(staff['right'] - 0.03 * width), 2, dtype=np.intp)
+    if xs.size == 0:
+        return False
+    height = ink.shape[0]
+    rows_5 = np.stack([_line_ys(points, xs) for points in staff['lines']])
+    y0s = np.maximum(0, np.trunc(rows_5[0] - space).astype(np.intp))
+    y1s = np.minimum(height, np.maximum(0, np.trunc(rows_5[4] + space).astype(np.intp)))
+    g_y0 = int(y0s.min())
+    g_y1 = int(y1s.max())
+    if g_y1 <= g_y0:
+        return True
+    sub = ink[g_y0:g_y1, xs]
+    ry = np.arange(g_y0, g_y1, dtype=np.intp)[:, None]
+    mask = (ry >= y0s[None, :]) & (ry < y1s[None, :])
+    for k in range(5):
+        at = np.rint(rows_5[k]).astype(np.intp)[None, :]
+        mask &= (ry < at - 3) | (ry > at + 3)
+    marked = int(((sub * mask).sum(axis=0) >= 0.3 * space).sum())
+    return marked / xs.size < 0.02
 
 
-def _recenter_shifted(flat: np.ndarray, ink: np.ndarray, staves: list[dict]) -> list[dict]:
+def _recenter_shifted(flat: np.ndarray, ink: np.ndarray, staves: list[dict],
+                      flat_v5: np.ndarray | None = None) -> list[dict]:
     """Corrects any staff whose 5-line comb locked one staff space too high or too low (e.g. onto dense lyrics or
     ledger lines adjacent to a staff): if one outer line lacks horizontal line support while the parallel track one
     staff space past the opposite outer line is strongly supported, shifts the 5 lines by one step and re-traces
     the recovered outer line."""
     height, width = flat.shape
+    v5 = flat_v5 if flat_v5 is not None else (_v5(flat) if staves else None)
     for staff in staves:
         sp = float(staff['space'])
         left, right = int(staff['left']), int(staff['right'])
-        xs = list(range(max(0, left), min(width, right + 1), 4))
-        if len(xs) < 10:
+        xs = np.arange(max(0, left), min(width, right + 1), 4, dtype=np.intp)
+        if xs.size < 10:
             continue
 
         def _cov(pts: list, dy: float = 0.0) -> float:
-            hits = 0
-            for x in xs:
-                yi = int(round(line_y(pts, x) + dy))
-                hits += bool(0 <= yi < height and flat[max(0, yi - 2):yi + 3, x].any())
-            return hits / len(xs)
+            yi = np.rint(_line_ys(pts, xs) + dy).astype(np.intp)
+            valid = (yi >= 0) & (yi < height)
+            return float((v5[yi[valid], xs[valid]] > 0).sum()) / xs.size if valid.any() else 0.0
 
         c0 = _cov(staff['lines'][0], 0.0)
         c4 = _cov(staff['lines'][4], 0.0)
@@ -660,17 +701,22 @@ def _recenter_shifted(flat: np.ndarray, ink: np.ndarray, staves: list[dict]) -> 
             staff['lines'] = staff['lines'][1:] + [new_pts]
         else:
             staff['lines'] = [new_pts] + staff['lines'][:4]
-        gaps = [(line_y(staff['lines'][4], x) - line_y(staff['lines'][0], x)) / 4.0 for x in xs[::5]]
+        gaps = [(line_y(staff['lines'][4], int(x)) - line_y(staff['lines'][0], int(x))) / 4.0 for x in xs[::5]]
         if gaps:
             staff['space'] = float(np.median(gaps))
     return staves
 
 
-def _without_twins(staves: list[dict], flat: np.ndarray | None = None) -> list[dict]:
+def _without_twins(staves: list[dict], flat: np.ndarray | None = None,
+                   flat_v5: np.ndarray | None = None) -> list[dict]:
     """Drops a staff that lies over another staff (the comb can lock one line up or down): the best-supported
     (and longer) one stays."""
     kept: list[dict] = []
-    key_fn = (lambda s: (-_support(flat, s), s['left'] - s['right'])) if flat is not None else (lambda s: s['left'] - s['right'])
+    if flat is not None:
+        v5 = flat_v5 if flat_v5 is not None else (_v5(flat) if staves else None)
+        key_fn = lambda s: (-_support(flat, s, v5), s['left'] - s['right'])
+    else:
+        key_fn = lambda s: s['left'] - s['right']
     for staff in sorted(staves, key=key_fn):
         middle = (staff['left'] + staff['right']) / 2
         top, bottom = line_y(staff['lines'][0], middle), line_y(staff['lines'][4], middle)
@@ -690,26 +736,74 @@ def _without_twins(staves: list[dict], flat: np.ndarray | None = None) -> list[d
     return sorted(kept, key=lambda s: line_y(s['lines'][0], (s['left'] + s['right']) / 2))
 
 
+def _line_ys(points: list, xs_q: np.ndarray) -> np.ndarray:
+    """Vectorized line_y(points, x) for a 1D array of x values (exact linear interp + end extrapolation)."""
+    n = len(points)
+    if n == 0:
+        return np.empty(len(xs_q), dtype=np.float64)
+    if n == 1:
+        return np.full(len(xs_q), float(points[0][1]), dtype=np.float64)
+    px = np.fromiter((p[0] for p in points), dtype=np.float64, count=n)
+    py = np.fromiter((p[1] for p in points), dtype=np.float64, count=n)
+    xq = np.asarray(xs_q, dtype=np.float64)
+    ys = np.interp(xq, px, py)
+    left_m = xq < px[0]
+    if left_m.any():
+        ys[left_m] = py[0] + (py[1] - py[0]) * (xq[left_m] - px[0]) / (px[1] - px[0])
+    right_m = xq > px[-1]
+    if right_m.any():
+        ys[right_m] = py[-1] + (py[-1] - py[-2]) * (xq[right_m] - px[-1]) / (px[-1] - px[-2])
+    return ys
+
+
 def line_y(points: list, x: float) -> float:
     """The height of a staff line at x: straight pieces between the points, and the end pieces go on straight."""
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    if len(xs) > 1 and x <= xs[0]:
-        return ys[0] + (ys[1] - ys[0]) * (x - xs[0]) / (xs[1] - xs[0])
-    if len(xs) > 1 and x >= xs[-1]:
-        return ys[-1] + (ys[-1] - ys[-2]) * (x - xs[-1]) / (xs[-1] - xs[-2])
-    return float(np.interp(x, xs, ys))
+    n = len(points)
+    if n == 1:
+        return float(points[0][1])
+    xf = float(x)
+    p0 = points[0]
+    if xf <= p0[0]:
+        p1 = points[1]
+        return float(p0[1] + (p1[1] - p0[1]) * (xf - p0[0]) / (p1[0] - p0[0]))
+    pn = points[-1]
+    if xf >= pn[0]:
+        pm = points[-2]
+        return float(pn[1] + (pn[1] - pm[1]) * (xf - pn[0]) / (pn[0] - pm[0]))
+    lo, hi = 0, n - 1
+    while hi - lo > 1:
+        mid = (lo + hi) >> 1
+        if points[mid][0] <= xf:
+            lo = mid
+        else:
+            hi = mid
+    pa, pb = points[lo], points[hi]
+    dx = pb[0] - pa[0]
+    if dx == 0 or xf == pa[0]:
+        return float(pa[1])
+    return float(pa[1] + (pb[1] - pa[1]) * ((xf - pa[0]) / dx))
 
 
 def draw(grey: np.ndarray, staves: list[dict]) -> np.ndarray:
     """The page in colour with each staff line drawn in red and each staff's number at its left."""
     colour = cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR)
+    h = colour.shape[0]
     for number, staff in enumerate(staves, 1):
-        for points in staff['lines']:
-            for x in range(staff['left'], staff['right']):
-                y = int(round(line_y(points, x)))
-                if 0 <= y < colour.shape[0]:
-                    colour[max(0, y - 1):y + 2, x] = (0, 0, 255)
+        xs = np.arange(staff['left'], staff['right'], dtype=np.intp)
+        if xs.size:
+            for points in staff['lines']:
+                ys = np.rint(_line_ys(points, xs)).astype(np.intp)
+                valid = (ys >= 0) & (ys < h)
+                if valid.any():
+                    xv = xs[valid]
+                    yv = ys[valid]
+                    colour[yv, xv] = (0, 0, 255)
+                    m_up = yv > 0
+                    if m_up.any():
+                        colour[yv[m_up] - 1, xv[m_up]] = (0, 0, 255)
+                    m_dn = yv + 1 < h
+                    if m_dn.any():
+                        colour[yv[m_dn] + 1, xv[m_dn]] = (0, 0, 255)
         y = int(line_y(staff['lines'][4], staff['left']))
         cv2.putText(colour, str(number), (max(0, staff['left'] - 130), y), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 255), 8)
     return colour

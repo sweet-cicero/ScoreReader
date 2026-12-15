@@ -5257,6 +5257,156 @@ def test_item4_offline_review_report() -> None:
             os.environ.pop(key, None)
 
 
+def test_item5b_ocr_and_pipeline_parity_and_speed() -> None:
+    """Item 5B: zero-disk PGM stdin Tesseract, SCOREREADER_THREADS=1 vs multi-threaded parity across
+    ocr.read_rows (including cross-system carried hyphenation), vectorized staves/layers/words, and
+    multi-page cli.read_hymn parallel preparation."""
+    import shutil
+    import subprocess
+    import tempfile
+    from bench.drawn_check import draw as draw_check
+    from scorereader import cli, lyrics, ocr, scripts, staves as sr_staves
+
+    env_saved = {k: os.environ[k] for k in ('SCOREREADER_THREADS', 'SCOREREADER_HEADNET', 'SCOREREADER_OCR_LANGUAGE')
+                 if k in os.environ}
+    try:
+        os.environ.pop('SCOREREADER_OCR_LANGUAGE', None)
+        # 1. SCOREREADER_THREADS parsing & bounds
+        os.environ['SCOREREADER_THREADS'] = '1'
+        assert ocr._ocr_workers() == 1 and cli._cli_workers() == 1
+        os.environ['SCOREREADER_THREADS'] = '4'
+        assert ocr._ocr_workers() == 4 and cli._cli_workers() == 4
+        os.environ['SCOREREADER_THREADS'] = '0'
+        assert ocr._ocr_workers() == 1 and cli._cli_workers() == 1
+        os.environ.pop('SCOREREADER_THREADS', None)
+        expected_def = min(os.cpu_count() or 4, 8)
+        assert ocr._ocr_workers() == expected_def and cli._cli_workers() == expected_def
+
+        # 2. Vectorized staves.line_y & _line_ys exact equivalence with np.interp + linear end extrapolation
+        pts = [[100.0, 200.5], [350.0, 203.25], [700.0, 199.75], [1200.0, 205.0]]
+        xs_test = np.array([20.0, 100.0, 175.5, 350.0, 520.0, 700.0, 999.2, 1200.0, 1450.0])
+        ys_vec = sr_staves._line_ys(pts, xs_test)
+        px = [p[0] for p in pts]
+        py = [p[1] for p in pts]
+        for x_val, y_v in zip(xs_test.tolist(), ys_vec.tolist()):
+            if x_val <= px[0]:
+                y_ref = py[0] + (py[1] - py[0]) * (x_val - px[0]) / (px[1] - px[0])
+            elif x_val >= px[-1]:
+                y_ref = py[-1] + (py[-1] - py[-2]) * (x_val - px[-1]) / (px[-1] - px[-2])
+            else:
+                y_ref = float(np.interp(x_val, px, py))
+            y_sc = sr_staves.line_y(pts, x_val)
+            assert abs(y_sc - y_ref) < 1e-11, f'line_y mismatch at {x_val}: {y_sc} vs {y_ref}'
+            assert abs(y_v - y_ref) < 1e-11, f'_line_ys mismatch at {x_val}: {y_v} vs {y_ref}'
+
+        # 3. In-memory PGM / PNG encoding & stdin vs file TSV parity
+        crop_g = np.full((64, 620), 255, dtype=np.uint8)
+        cv2.putText(crop_g, 'Praise the Lord, Al-le-lu-ia', (20, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.95, 15, 2, cv2.LINE_AA)
+        pgm_bytes = ocr._encode_tesseract_input(crop_g)
+        assert pgm_bytes.startswith(b'P5\n620 64\n255\n') and len(pgm_bytes) == len(b'P5\n620 64\n255\n') + 64 * 620
+        png_bytes = ocr._encode_tesseract_input(cv2.cvtColor(crop_g, cv2.COLOR_GRAY2BGR))
+        assert png_bytes.startswith(b'\x89PNG\r\n\x1a\n')
+        if ocr.available():
+            toks_stdin = ocr._line(crop_g, '', 'stdin_test')
+            assert any('praise' in t.lower() or 'lord' in t.lower() for t, _, _, _ in toks_stdin), toks_stdin
+            with tempfile.TemporaryDirectory() as td:
+                p_png = os.path.join(td, 'ref.png')
+                cv2.imwrite(p_png, crop_g)
+                done = subprocess.run(
+                    [ocr.program(), p_png, '-', '--psm', '7', '-l', 'eng', '-c', 'tessedit_create_tsv=1'],
+                    capture_output=True, text=True, check=False, env=dict(os.environ, OMP_THREAD_LIMIT='1'),
+                )
+                ref_toks = []
+                for row_s in done.stdout.splitlines()[1:]:
+                    cells = row_s.split('\t')
+                    if len(cells) >= 12 and cells[0] == '5' and cells[11].strip():
+                        tok = scripts.normalize_lyric(cells[11].strip())
+                        if tok:
+                            ref_toks.append((tok, int(cells[6]), int(cells[6]) + int(cells[8]), float(cells[10])))
+                assert toks_stdin == ref_toks, f'stdin PGM vs file PNG mismatch: {toks_stdin} vs {ref_toks}'
+
+        # 4. Deterministic SCOREREADER_THREADS=1 vs multi-threaded parity on multi-system ocr.read_rows with carryover
+        if ocr.available():
+            page_img = np.full((620, 1100), 255, dtype=np.uint8)
+            st_rows = [
+                [40.0 + k * 20.0 for k in range(5)],
+                [320.0 + k * 20.0 for k in range(5)],
+            ]
+            for r5 in st_rows:
+                for ry in r5:
+                    cv2.line(page_img, (80, int(ry)), (1020, int(ry)), 20, 2)
+            band_defs = [
+                (155, 195, 'Praise the Lord, Al-le-'),
+                (215, 255, 'Glo-ry to Thee, O'),
+                (435, 475, 'lu-ia, A-men.'),
+                (495, 535, 'God our Sav-ior.'),
+            ]
+            bands = []
+            for top_b, bot_b, txt in band_defs:
+                cv2.putText(page_img, txt, (120, bot_b - 6), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 15, 2, cv2.LINE_AA)
+                bands.append({'top': top_b, 'bottom': bot_b, 'x0': 100, 'x1': 1000})
+            syn_layers = {
+                'grey': page_img,
+                'space': 20.0,
+                'staves': [
+                    {'rows': st_rows[0], 'x0': 80, 'x1': 1020, 'space': 20.0, 'system': 0, 'number': 0},
+                    {'rows': st_rows[1], 'x0': 80, 'x1': 1020, 'space': 20.0, 'system': 1, 'number': 0},
+                ],
+                'words': bands,
+            }
+            lex = lyrics.default_words()
+            os.environ['SCOREREADER_THREADS'] = '1'
+            open_seq: dict = {}
+            syls_seq = ocr.read_rows(syn_layers, 0, lex, open_seq)
+            os.environ['SCOREREADER_THREADS'] = '4'
+            open_par: dict = {}
+            syls_par = ocr.read_rows(syn_layers, 0, lex, open_par)
+            assert syls_seq and syls_par == syls_seq, f'read_rows THREADS parity failed:\nseq={syls_seq}\npar={syls_par}'
+            assert open_par == open_seq, f'read_rows carried state mismatch: {open_par} vs {open_seq}'
+
+        # 5. Deterministic read_page & multi-page cli.read_hymn parity (THREADS=1 vs THREADS=4)
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        syn_grey = draw_check(space=20)
+        flat_g = flat_paper(syn_grey)
+        sts_g = find_staves(flat_g)
+        sts_g, syss_g = lost_staves(flat_g, sts_g, find_systems(flat_g, sts_g))
+        cl_g, pl_g = clean_page(flat_g, sts_g, syss_g)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            p1, p2 = td_p / 'p1.png', td_p / 'p2.png'
+            cv2.imwrite(str(p1), syn_grey)
+            cv2.imwrite(str(p2), syn_grey)
+            lex = lyrics.default_words() if ocr.available() else None
+            os.environ['SCOREREADER_THREADS'] = '1'
+            r1 = read_page(cl_g, pl_g, title='syn')
+            rc_s, sum_s = cli.read_hymn([p1, p2], td_p / 'seq', 'hymn_syn', drawing='off', lex=lex, ocr=ocr.available())
+            os.environ['SCOREREADER_THREADS'] = '4'
+            r4 = read_page(cl_g, pl_g, title='syn')
+            rc_p, sum_p = cli.read_hymn([p1, p2], td_p / 'par', 'hymn_syn', drawing='off', lex=lex, ocr=ocr.available())
+            assert rc_s == 0 and rc_p == 0
+            assert r1['musicxml'] == r4['musicxml']
+            assert sum_s['notes'] == sum_p['notes'] and sum_s['syllables'] == sum_p['syllables']
+            for fn in ('hymn_syn.musicxml', 'hymn_syn-p1.notes.json', 'hymn_syn-p2.notes.json'):
+                assert (td_p / 'seq' / fn).read_bytes() == (td_p / 'par' / fn).read_bytes(), f'hymn parity mismatch on {fn}'
+
+            # 6. Bit-identical pdftoppm PGM stdout vs PNG disk load (if corpus PDF + pdftoppm present)
+            corpus = [ROOT / 'out', Path('/home/sweet_cicero/Projects/ScoreReader/out')]
+            vec = next((c / 'oca-music/Akathists/Sitka/Sitka-GodistheLord.pdf' for c in corpus
+                        if (c / 'oca-music/Akathists/Sitka/Sitka-GodistheLord.pdf').is_file()), None)
+            if vec is not None and shutil.which('pdftoppm'):
+                g_pgm, _ = cli.load(vec, 1)
+                stem_ref = td_p / 'ref_pdf'
+                cli.render(vec, 1, stem_ref)
+                g_png = cv2.imread(str(stem_ref) + '.png', cv2.IMREAD_GRAYSCALE)
+                assert g_pgm is not None and g_png is not None and np.array_equal(g_pgm, g_png), 'PDF PGM vs PNG mismatch'
+    finally:
+        for k in ('SCOREREADER_THREADS', 'SCOREREADER_HEADNET', 'SCOREREADER_OCR_LANGUAGE'):
+            if k in env_saved:
+                os.environ[k] = env_saved[k]
+            else:
+                os.environ.pop(k, None)
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -5321,6 +5471,7 @@ TESTS = [
     test_byzantine_viterbi_deskew_mode_and_weights,
     test_item3a_thick_rests_and_handwritten_near_exact_omr,
     test_item4_offline_review_report,
+    test_item5b_ocr_and_pipeline_parity_and_speed,
 ]
 
 
