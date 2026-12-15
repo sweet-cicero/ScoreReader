@@ -1,16 +1,21 @@
-"""Pure-NumPy offline handwritten lyric OCR model (Conv-ResNet + 2-Layer BiGRU + CTC).
+"""Pure-NumPy / OpenCV-DNN offline handwritten lyric OCR model (Conv-ResNet + Multi-Layer BiGRU + CTC).
 
-Zero PyTorch at runtime; honors SCOREREADER_HEADNET=off and SCOREREADER_LYRICNET=off cleanly.
+Zero PyTorch / ONNX Runtime at runtime; honors SCOREREADER_HEADNET=off, SCOREREADER_LYRICNET=off,
+and SCOREREADER_THREADS cleanly.
 Returns Tesseract-compatible (text, x0, x1, sure) tuples so ocr.read_rows() can evaluate it
 alongside standard Tesseract candidates and apply full liturgical lexicon & hyphenation mending.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import os
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .notenet import _OnnxGraph, _fast_matmul, _get_dnn_net, _nn_threads, _use_cv2_dnn
 
 ALPHABET = " -'abcdefghijklmnopqrstuvwxyz"
 BLANK = 0
@@ -18,51 +23,119 @@ NUM_CLASSES = len(ALPHABET) + 1  # 30 classes: 0=blank, 1..29=ALPHABET
 WEIGHTS_PATH = Path(__file__).resolve().parent / 'lyricnet.npz'
 
 _CACHE: dict[str, object] = {'key': None, 'weights': None}
+_CACHE_LOCK = threading.Lock()
+_GRU_T_CACHE_LOCK = threading.Lock()
+_GRU_T_CACHE: dict[int, tuple[object, np.ndarray]] = {}
+_GRU_POOL_LOCK = threading.Lock()
+_GRU_POOL: concurrent.futures.ThreadPoolExecutor | None = None
+
+
+def _get_gru_pool() -> concurrent.futures.ThreadPoolExecutor:
+    global _GRU_POOL
+    if _GRU_POOL is None:
+        with _GRU_POOL_LOCK:
+            if _GRU_POOL is None:
+                _GRU_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+    return _GRU_POOL
+
+
+def _cached_transpose(arr: np.ndarray) -> np.ndarray:
+    aid = id(arr)
+    with _GRU_T_CACHE_LOCK:
+        entry = _GRU_T_CACHE.get(aid)
+        if entry is not None and entry[0] is arr:
+            return entry[1]
+    at = np.ascontiguousarray(arr.astype(np.float32, copy=False).T)
+    with _GRU_T_CACHE_LOCK:
+        if len(_GRU_T_CACHE) >= 64:
+            _GRU_T_CACHE.pop(next(iter(_GRU_T_CACHE)))
+        _GRU_T_CACHE[aid] = (arr, at)
+    return at
+
+
+def _build_lyricnet_onnx(w: dict[str, np.ndarray]) -> bytes:
+    g = _OnnxGraph()
+    exp_h = 16 * int(w['col_w'].shape[2])
+    cur = g.relu(g.conv('input', 'stem_w', 'stem_b', 'stem_c', w['stem_w'], w['stem_b'], (1, 1)), 'stem_r')
+    cur = g.maxpool(cur, 'p1', 2, 2)
+    cur = g.resblock(cur, w, 'res2')
+    cur = g.maxpool(cur, 'p2', 2, 2)
+    cur = g.resblock(cur, w, 'res3')
+    cur = g.maxpool(cur, 'p3', 2, 1)
+    cur = g.resblock(cur, w, 'res4')
+    cur = g.maxpool(cur, 'p4', 2, 1)
+    cur = g.relu(g.conv(cur, 'col_w', 'col_b', 'col_c', w['col_w'], w['col_b'], (0, 1)), 'col_r')
+    c5 = int(w['col_w'].shape[0])
+    return g.build('input', (1, 1, exp_h, 400), cur, (1, c5, 1, 100))
 
 
 def load_weights(path: Path | None = None) -> dict[str, np.ndarray] | None:
-    """Loads pure-NumPy LyricNet weights lazily; returns None when disabled or missing."""
+    """Loads LyricNet weights lazily; returns None when disabled or missing."""
     hn = os.environ.get('SCOREREADER_HEADNET', '').strip().lower()
     ln = os.environ.get('SCOREREADER_LYRICNET', '').strip().lower()
     if hn in ('0', 'off', 'false', 'no') or ln in ('0', 'off', 'false', 'no'):
         return None
     target = Path(path) if path is not None else WEIGHTS_PATH
-    key = str(target)
-    if _CACHE['key'] != key:
-        if not target.exists():
-            _CACHE['key'] = key
-            _CACHE['weights'] = None
-        else:
-            raw = np.load(target)
-            _CACHE['key'] = key
-            _CACHE['weights'] = {k: raw[k].astype(np.float32) for k in raw.files}
-    return _CACHE['weights']  # type: ignore[return-value]
+    use_dnn = _use_cv2_dnn()
+    key = f'{target}|dnn={int(use_dnn)}'
+    with _CACHE_LOCK:
+        if _CACHE['key'] != key:
+            if not target.exists():
+                _CACHE['key'] = key
+                _CACHE['weights'] = None
+            else:
+                with np.load(target) as raw:
+                    d: dict[str, np.ndarray] = {}
+                    for k in raw.files:
+                        arr = raw[k]
+                        if use_dnn and arr.ndim == 4 and arr.dtype == np.float16:
+                            d[k] = arr
+                        else:
+                            d[k] = arr.astype(np.float32)
+                if use_dnn:
+                    net = _get_dnn_net('lyricnet', d, 'stem_w', _build_lyricnet_onnx)
+                    if net is None:
+                        for k, arr in list(d.items()):
+                            if arr.dtype != np.float32:
+                                d[k] = arr.astype(np.float32)
+                # Pre-warm contiguous GRU & head weight transposes
+                for k, arr in d.items():
+                    if k.endswith(('_wih', '_whh')) or k == 'head_w':
+                        _cached_transpose(arr)
+                _CACHE['key'] = key
+                _CACHE['weights'] = d
+        return _CACHE['weights']  # type: ignore[return-value]
 
 
 def _conv2d(x: np.ndarray, w: np.ndarray, b: np.ndarray, pad: tuple[int, int] = (1, 1)) -> np.ndarray:
     """Vectorized 2D convolution (C_in, H, W) -> (C_out, H_out, W_out) via sliding_window_view + BLAS GEMM."""
     c_in, h, wd = x.shape
-    c_out, _, kh, kw = w.shape
+    wf = w.astype(np.float32, copy=False)
+    bf = b.astype(np.float32, copy=False)
+    c_out, _, kh, kw = wf.shape
     ph, pw = pad
     if ph > 0 or pw > 0:
         xp = np.pad(x, ((0, 0), (ph, ph), (pw, pw)), mode='constant')
     else:
         xp = x
-    # sliding_window_view over (H, W) -> (c_in, ho, wo, kh, kw)
     cols = np.lib.stride_tricks.sliding_window_view(xp, (kh, kw), axis=(1, 2))
     ho, wo = cols.shape[1], cols.shape[2]
-    # Reshape to (c_in * kh * kw, ho * wo)
     mat = np.transpose(cols, (0, 3, 4, 1, 2)).reshape(c_in * kh * kw, ho * wo)
-    w_mat = w.reshape(c_out, c_in * kh * kw)
-    out = (w_mat @ mat + b[:, None]).reshape(c_out, ho, wo)
-    return out
+    w_mat = wf.reshape(c_out, c_in * kh * kw)
+    out = w_mat @ mat
+    out += bf[:, None]
+    return out.reshape(c_out, ho, wo)
 
 
 def _conv1x1(x: np.ndarray, w: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Fast 1x1 2D convolution (C_in, H, W) -> (C_out, H, W)."""
     c_in, h, wd = x.shape
-    c_out = w.shape[0]
-    return (w.reshape(c_out, c_in) @ x.reshape(c_in, h * wd) + b[:, None]).reshape(c_out, h, wd)
+    wf = w.astype(np.float32, copy=False)
+    bf = b.astype(np.float32, copy=False)
+    c_out = wf.shape[0]
+    out = wf.reshape(c_out, c_in) @ x.reshape(c_in, h * wd)
+    out += bf[:, None]
+    return out.reshape(c_out, h, wd)
 
 
 def _maxpool2d(x: np.ndarray, kh: int, kw: int) -> np.ndarray:
@@ -74,61 +147,110 @@ def _maxpool2d(x: np.ndarray, kh: int, kw: int) -> np.ndarray:
 
 def _gru_dir(x: np.ndarray, w_ih: np.ndarray, b_ih: np.ndarray,
              w_hh: np.ndarray, b_hh: np.ndarray, reverse: bool = False) -> np.ndarray:
-    """Single-direction PyTorch-compatible GRU in pure NumPy: x (T, C_in) -> out (T, H)."""
+    """Single-direction PyTorch-compatible GRU in pure NumPy (zero per-step allocations): x (T, C_in) -> out (T, H)."""
     t_len = x.shape[0]
-    h_dim = w_hh.shape[1]
+    h_dim = int(w_hh.shape[1])
+    h2 = 2 * h_dim
     seq = x[::-1] if reverse else x
-    gx = seq @ w_ih.T + b_ih  # (T, 3*H) vectorized BLAS GEMM
-    w_hh_t = np.ascontiguousarray(w_hh.T)
+    w_ih_t = _cached_transpose(w_ih)
+    w_hh_t = _cached_transpose(w_hh)
+    bih = b_ih.astype(np.float32, copy=False)
+    bhh = b_hh.astype(np.float32, copy=False)
+
+    gx = _fast_matmul(seq, w_ih_t)
+    gx += bih  # (T, 3*H) vectorized GEMM
+
     h = np.zeros(h_dim, dtype=np.float32)
     out = np.empty((t_len, h_dim), dtype=np.float32)
-    h2 = 2 * h_dim
+    gh = np.empty(3 * h_dim, dtype=np.float32)
+    rz = np.empty(h2, dtype=np.float32)
+    n_vec = np.empty(h_dim, dtype=np.float32)
+    r_view = rz[:h_dim]
+    z_view = rz[h_dim:]
+    gh_rz = gh[:h2]
+    gh_n = gh[h2:]
+
     for t in range(t_len):
-        gh = h @ w_hh_t + b_hh
-        r = 1.0 / (1.0 + np.exp(-np.clip(gx[t, :h_dim] + gh[:h_dim], -30.0, 30.0)))
-        z = 1.0 / (1.0 + np.exp(-np.clip(gx[t, h_dim:h2] + gh[h_dim:h2], -30.0, 30.0)))
-        n = np.tanh(gx[t, h2:] + r * gh[h2:])
-        h = (1.0 - z) * n + z * h
+        np.dot(h, w_hh_t, out=gh)
+        gh += bhh
+        gxt = gx[t]
+        np.add(gxt[:h2], gh_rz, out=rz)
+        np.clip(rz, -30.0, 30.0, out=rz)
+        np.negative(rz, out=rz)
+        np.exp(rz, out=rz)
+        rz += 1.0
+        np.reciprocal(rz, out=rz)
+
+        np.multiply(r_view, gh_n, out=n_vec)
+        n_vec += gxt[h2:]
+        np.tanh(n_vec, out=n_vec)
+
+        h -= n_vec
+        h *= z_view
+        h += n_vec
         out[t] = h
     return out[::-1] if reverse else out
 
 
 def _res2d(x: np.ndarray, weights: dict[str, np.ndarray], prefix: str) -> np.ndarray:
-    h = np.maximum(0.0, _conv2d(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], (1, 1)))
+    h = _conv2d(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], (1, 1))
+    np.maximum(h, 0.0, out=h)
     h = _conv2d(h, weights[f'{prefix}_c2_w'], weights[f'{prefix}_c2_b'], (1, 1))
     skip = _conv1x1(x, weights[f'{prefix}_sk_w'], weights[f'{prefix}_sk_b'])
-    return np.maximum(0.0, h + skip)
+    h += skip
+    np.maximum(h, 0.0, out=h)
+    return h
 
 
 def forward_logits(crop_h: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
-    """Runs pure-NumPy Conv-ResNet + multi-layer BiGRU on a (H, W) grayscale strip (H=32 or 48). Returns (T, 30) logits."""
+    """Runs Conv-ResNet + multi-layer BiGRU on a (H, W) grayscale strip (H=32 or 48). Returns (T, 30) logits."""
     h, w = crop_h.shape[:2]
     exp_h = 16 * int(weights['col_w'].shape[2])
     assert h == exp_h, f'expected H={exp_h}, got {h}'
     w_pad = ((w + 3) // 4) * 4
-    arr = (255.0 - crop_h.astype(np.float32)) / 255.0
+    arr = (255.0 - crop_h.astype(np.float32)) * np.float32(1.0 / 255.0)
     if w_pad > w:
         arr = np.pad(arr, ((0, 0), (0, w_pad - w)), mode='constant')
-    x = arr[None, :, :]  # (1, H, w_pad)
-    x = np.maximum(0.0, _conv2d(x, weights['stem_w'], weights['stem_b'], (1, 1)))
-    x = _maxpool2d(x, 2, 2)               # (C1, H/2, w_pad/2)
-    x = _res2d(x, weights, 'res2')
-    x = _maxpool2d(x, 2, 2)               # (C2, H/4, w_pad/4)
-    x = _res2d(x, weights, 'res3')
-    x = _maxpool2d(x, 2, 1)               # (C3, H/8, w_pad/4)
-    x = _res2d(x, weights, 'res4')
-    x = _maxpool2d(x, 2, 1)               # (C4, H/16, w_pad/4)
-    x = np.maximum(0.0, _conv2d(x, weights['col_w'], weights['col_b'], (0, 1)))  # (C5, 1, T)
+
+    dnn = _get_dnn_net('lyricnet', weights, 'stem_w', _build_lyricnet_onnx)
+    if dnn is not None:
+        x = dnn.run(arr[None, None, :, :])[0]  # (C5, 1, T)
+    else:
+        x = arr[None, :, :]  # (1, H, w_pad)
+        x = _conv2d(x, weights['stem_w'], weights['stem_b'], (1, 1))
+        np.maximum(x, 0.0, out=x)
+        x = _maxpool2d(x, 2, 2)               # (C1, H/2, w_pad/2)
+        x = _res2d(x, weights, 'res2')
+        x = _maxpool2d(x, 2, 2)               # (C2, H/4, w_pad/4)
+        x = _res2d(x, weights, 'res3')
+        x = _maxpool2d(x, 2, 1)               # (C3, H/8, w_pad/4)
+        x = _res2d(x, weights, 'res4')
+        x = _maxpool2d(x, 2, 1)               # (C4, H/16, w_pad/4)
+        x = _conv2d(x, weights['col_w'], weights['col_b'], (0, 1))  # (C5, 1, T)
+        np.maximum(x, 0.0, out=x)
+
     seq = np.ascontiguousarray(x[:, 0, :].T)  # (T, C5)
+    par_gru = _nn_threads() >= 2 and seq.shape[0] >= 32
+    pool = _get_gru_pool() if par_gru else None
     layer_i = 0
     while f'gru{layer_i}_f_wih' in weights:
-        fwd = _gru_dir(seq, weights[f'gru{layer_i}_f_wih'], weights[f'gru{layer_i}_f_bih'],
-                       weights[f'gru{layer_i}_f_whh'], weights[f'gru{layer_i}_f_bhh'], reverse=False)
-        bwd = _gru_dir(seq, weights[f'gru{layer_i}_b_wih'], weights[f'gru{layer_i}_b_bih'],
-                       weights[f'gru{layer_i}_b_whh'], weights[f'gru{layer_i}_b_bhh'], reverse=True)
+        f_args = (seq, weights[f'gru{layer_i}_f_wih'], weights[f'gru{layer_i}_f_bih'],
+                  weights[f'gru{layer_i}_f_whh'], weights[f'gru{layer_i}_f_bhh'], False)
+        b_args = (seq, weights[f'gru{layer_i}_b_wih'], weights[f'gru{layer_i}_b_bih'],
+                  weights[f'gru{layer_i}_b_whh'], weights[f'gru{layer_i}_b_bhh'], True)
+        if pool is not None:
+            fut_b = pool.submit(_gru_dir, *b_args)
+            fwd = _gru_dir(*f_args)
+            bwd = fut_b.result()
+        else:
+            fwd = _gru_dir(*f_args)
+            bwd = _gru_dir(*b_args)
         seq = np.concatenate((fwd, bwd), axis=1)
         layer_i += 1
-    logits = seq @ weights['head_w'].T + weights['head_b'][None, :]  # (T, 30)
+    head_wt = _cached_transpose(weights['head_w'])
+    head_b = weights['head_b'].astype(np.float32, copy=False)
+    logits = _fast_matmul(seq, head_wt)
+    logits += head_b[None, :]
     return logits
 
 
@@ -140,7 +262,6 @@ def _log_softmax(logits: np.ndarray) -> np.ndarray:
 
 def _beam_decode_span(logp: np.ndarray, beam_w: int = 8) -> list[tuple[str, float]]:
     """Fast CTC prefix beam search on a short word span (T_span, 30). Returns sorted [(text, logp)]."""
-    # State maps prefix string -> (p_blank, p_nonblank) in log-space
     neg_inf = -1e9
     beams: dict[str, tuple[float, float]] = {'': (0.0, neg_inf)}
 
@@ -155,12 +276,10 @@ def _beam_decode_span(logp: np.ndarray, beam_w: int = 8) -> list[tuple[str, floa
     t_len = logp.shape[0]
     for t in range(t_len):
         row = logp[t]
-        # Prune per frame to top-6 classes for speed
         top_idx = np.argpartition(row, -6)[-6:]
         nxt: dict[str, tuple[float, float]] = {}
         for pref, (pb, pnb) in beams.items():
             ptot = _lse(pb, pnb)
-            # Blank transition
             lp_b = float(row[BLANK])
             cb, cnb = nxt.get(pref, (neg_inf, neg_inf))
             nxt[pref] = (_lse(cb, ptot + lp_b), cnb)
@@ -172,7 +291,6 @@ def _beam_decode_span(logp: np.ndarray, beam_w: int = 8) -> list[tuple[str, floa
                 ch = ALPHABET[ci - 1]
                 lp_c = float(row[ci])
                 if ch == last_ch:
-                    # Same char: extending non-blank stays on pref; extending blank appends ch
                     cb, cnb = nxt.get(pref, (neg_inf, neg_inf))
                     nxt[pref] = (cb, _lse(cnb, pnb + lp_c))
                     npref = pref + ch
@@ -182,7 +300,6 @@ def _beam_decode_span(logp: np.ndarray, beam_w: int = 8) -> list[tuple[str, floa
                     npref = pref + ch
                     cb2, cnb2 = nxt.get(npref, (neg_inf, neg_inf))
                     nxt[npref] = (cb2, _lse(cnb2, ptot + lp_c))
-        # Keep top beam_w prefixes
         if len(nxt) > beam_w:
             scored = sorted(nxt.items(), key=lambda kv: _lse(kv[1][0], kv[1][1]), reverse=True)[:beam_w]
             beams = dict(scored)
@@ -195,7 +312,7 @@ def _beam_decode_span(logp: np.ndarray, beam_w: int = 8) -> list[tuple[str, floa
 
 def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = None,
               weights: dict[str, np.ndarray] | None = None) -> list[tuple[str, float, float, float]]:
-    """Reads a single grayscale lyric row strip with pure-NumPy LyricNet.
+    """Reads a single grayscale lyric row strip with LyricNet.
 
     Returns Tesseract-compatible [(text, x0, x1, sure), ...] in original page x-coordinates.
     """
@@ -209,7 +326,6 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
     nw = max(16, min(max_w, int(round(orig_w * scale))))
     interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
     img_r = cv2.resize(crop, (nw, target_h), interpolation=interp)
-    # Add small white margin on left/right so edge characters aren't clipped
     pad_x = 12 if target_h > 32 else 8
     img_r = cv2.copyMakeBorder(img_r, 0, 0, pad_x, pad_x, cv2.BORDER_CONSTANT, value=255)
     logits = forward_logits(img_r, w_net)
@@ -217,7 +333,6 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
     probs = np.exp(logp)
     best_ids = np.argmax(logp, axis=1)
 
-    # Collapse CTC path preserving character frame spans: [(char, t0, t1, peak_prob)]
     emissions: list[tuple[str, int, int, float]] = []
     prev_id = BLANK
     for t, cid in enumerate(best_ids):
@@ -232,7 +347,6 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
     if not emissions:
         return []
 
-    # Group non-space characters into word tokens with exact frame spans
     tokens: list[tuple[str, float, float, float]] = []
     cur: list[tuple[str, int, int, float]] = []
 
@@ -246,7 +360,6 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
         t1 = items[-1][2]
         mean_p = float(np.mean([pp for _, _, _, pp in items]))
         txt = raw_txt
-        # Optional lexicon-guided CTC prefix beam search when greedy token is OOV or low-confidence
         max_span = 96 if target_h > 32 else 56
         if known is not None and (t1 - t0 + 1) <= max_span:
             alpha = ''.join(c for c in raw_txt if c.isalpha())
@@ -278,9 +391,7 @@ def read_line(crop: np.ndarray, first_x: float, known: dict[str, int] | None = N
                     if best_cs is not None:
                         txt = best_cs
                         mean_p = max(mean_p, min(0.76, mean_p + 0.14))
-        # Map frame coordinates back to original page x coordinates.
-        # When a hyphenated word spans wide musical/melisma gaps (e.g. 'for-ev-er' or 'hea-vens'),
-        # emit each syllable with its exact per-syllable character frame span instead of one wide box.
+
         def _span_to_x(ta: int, tb: int) -> tuple[float, float]:
             x0_r = max(0.0, 4.0 * ta - pad_x)
             x1_r = min(float(nw), 4.0 * (tb + 1) - pad_x)

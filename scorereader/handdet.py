@@ -1,24 +1,23 @@
-"""Pure-NumPy offline dense staff-strip ResNet-FPN detector (HandDetNet).
+"""Pure-NumPy / OpenCV-DNN offline dense staff-strip ResNet-FPN detector (HandDetNet).
 
-Scans each detected staff strip normalized to H=96 px (8.0 px/space, covering 4 spaces above line 0
-to 4 spaces below line 4) with 3 channels (inverted grayscale ink, staff-line reference map, bare ink)
-and predicts stride-2 (0.25-space resolution) center heatmaps for:
-  - Ch 0: filled notehead
-  - Ch 1: hollow stemmed (half) notehead
-  - Ch 2: whole notehead
-  - Ch 3: quarter rest (standard + handwritten Kazan zigzag)
-  - Ch 4: eighth / 16th rest
-  - Ch 5: half / whole block rest
+Scans each detected staff strip normalized to H=96/112 px (8.0 px/space) with 3 or 4 channels
+(inverted grayscale ink, staff-line reference map, bare ink, optional holes) and predicts
+stride-2 (0.25-space resolution) center heatmaps for noteheads, rests, and accidentals.
 
-Zero PyTorch at runtime; honors SCOREREADER_HEADNET=off and SCOREREADER_HANDDET=off cleanly.
+Zero PyTorch / ONNX Runtime at runtime; honors SCOREREADER_HEADNET=off, SCOREREADER_HANDDET=off,
+and SCOREREADER_THREADS cleanly.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import os
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .notenet import _OnnxGraph, _get_dnn_net, _nn_threads, _use_cv2_dnn
 
 STRIP_H = 96         # default strip height (v2=96 -> 12.0 sp; v3=112 -> 14.0 sp covering +/-5.0 sp outside staff!)
 PX_PER_SP = 8.0      # exact 8.0 px per staff space (stride-2 output = 4.0 px = 0.50 space = 1 diatonic step!)
@@ -28,19 +27,60 @@ WEIGHTS_PATH = Path(__file__).resolve().parent / 'handdet.npz'
 XL_WEIGHTS_PATH = Path(__file__).resolve().parent / 'handdet_xl.npz'
 
 _CACHE: dict[str, object] = {'key': None, 'weights': None}
+_CACHE_LOCK = threading.Lock()
+
+
+def _build_handdet_onnx(w: dict[str, np.ndarray]) -> bytes:
+    g = _OnnxGraph()
+    in_ch = int(w['stem_w'].shape[1])
+    strip_h = int(round(float(np.asarray(w['strip_h']).flat[0]))) if 'strip_h' in w else STRIP_H
+
+    cur = g.conv('input', 'stem_w', 'stem_b', 'stem_c', w['stem_w'], w['stem_b'], (1, 1))
+    cur = g.relu(cur, 'stem_r')
+    e1 = g.resblock(g.maxpool(cur, 'p0', 2, 2), w, 'e1')
+    e2 = g.resblock(g.maxpool(e1, 'p1', 2, 2), w, 'e2')
+    e3 = g.resblock(g.maxpool(e2, 'p2', 2, 2), w, 'e3')
+    e3 = g.resblock(e3, w, 'e4')
+    if 'e5_c1_w' in w:
+        e3 = g.resblock(e3, w, 'e5')
+
+    p3 = g.conv(e3, 'lat3_w', 'lat3_b', 'p3', w['lat3_w'], w['lat3_b'], (0, 0))
+    l2 = g.conv(e2, 'lat2_w', 'lat2_b', 'l2', w['lat2_w'], w['lat2_b'], (0, 0))
+    p2_in = g.add(l2, g.upsample2x(p3, 'p3_up'), 'p2_in')
+    p2 = g.relu(g.conv(p2_in, 'fpn2_w', 'fpn2_b', 'p2_c', w['fpn2_w'], w['fpn2_b'], (1, 1)), 'p2')
+
+    l1 = g.conv(e1, 'lat1_w', 'lat1_b', 'l1', w['lat1_w'], w['lat1_b'], (0, 0))
+    p1_in = g.add(l1, g.upsample2x(p2, 'p2_up'), 'p1_in')
+    p1 = g.relu(g.conv(p1_in, 'fpn1_w', 'fpn1_b', 'p1_c', w['fpn1_w'], w['fpn1_b'], (1, 1)), 'p1')
+    logits = g.conv(p1, 'head_w', 'head_b', 'logits', w['head_w'], w['head_b'], (0, 0))
+
+    n_out = int(w['head_w'].shape[0])
+    return g.build('input', (1, in_ch, strip_h, 64), logits, (1, n_out, strip_h // 2, 32))
 
 
 def _load_one_npz(target: Path) -> dict[str, np.ndarray]:
-    raw = np.load(target)
-    d = {k: raw[k].astype(np.float32) for k in raw.files}
-    for k, arr in list(d.items()):
-        if arr.ndim == 4 and arr.shape[2] == 3 and arr.shape[3] == 3:
-            d[f'{k}_2d'] = np.ascontiguousarray(arr.transpose(0, 2, 3, 1)).reshape(arr.shape[0], -1)
+    use_dnn = _use_cv2_dnn()
+    with np.load(target) as raw:
+        d: dict[str, np.ndarray] = {}
+        for k in raw.files:
+            arr = raw[k]
+            if use_dnn and arr.ndim == 4 and arr.dtype == np.float16:
+                d[k] = arr
+            else:
+                d[k] = arr.astype(np.float32)
+    net = _get_dnn_net('handdet', d, 'stem_w', _build_handdet_onnx) if use_dnn else None
+    if net is None:
+        for k, arr in list(d.items()):
+            if arr.dtype != np.float32:
+                d[k] = arr.astype(np.float32)
+            if arr.ndim == 4 and arr.shape[2] == 3 and arr.shape[3] == 3:
+                af = d[k]
+                d[f'{k}_2d'] = np.ascontiguousarray(af.transpose(0, 2, 3, 1)).reshape(af.shape[0], -1)
     return d
 
 
 def load_weights(path: Path | None = None) -> dict[str, np.ndarray] | None:
-    """Loads pure-NumPy HandDetNet weights lazily (single model or heatmap-averaged ensemble).
+    """Loads HandDetNet weights lazily (single model or heatmap-averaged ensemble).
 
     Supports:
       - SCOREREADER_HEADNET=off or SCOREREADER_HANDDET=off -> None
@@ -60,19 +100,25 @@ def load_weights(path: Path | None = None) -> dict[str, np.ndarray] | None:
         targets = [WEIGHTS_PATH]
         if XL_WEIGHTS_PATH.exists():
             targets.append(XL_WEIGHTS_PATH)
-    key = '|'.join(str(t) for t in targets)
-    if _CACHE['key'] != key:
-        loaded = [_load_one_npz(t) for t in targets if t.exists()]
-        _CACHE['key'] = key
-        if not loaded:
-            _CACHE['weights'] = None
-        elif len(loaded) == 1:
-            _CACHE['weights'] = loaded[0]
-        else:
-            primary = dict(loaded[0])
-            primary['_ensemble'] = loaded  # type: ignore[assignment]
-            _CACHE['weights'] = primary
-    return _CACHE['weights']  # type: ignore[return-value]
+    key = '|'.join(str(t) for t in targets) + f'|dnn={int(_use_cv2_dnn())}'
+    with _CACHE_LOCK:
+        if _CACHE['key'] != key:
+            existing = [t for t in targets if t.exists()]
+            if len(existing) > 1 and _nn_threads() > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(existing), _nn_threads())) as pool:
+                    loaded = list(pool.map(_load_one_npz, existing))
+            else:
+                loaded = [_load_one_npz(t) for t in existing]
+            _CACHE['key'] = key
+            if not loaded:
+                _CACHE['weights'] = None
+            elif len(loaded) == 1:
+                _CACHE['weights'] = loaded[0]
+            else:
+                primary = dict(loaded[0])
+                primary['_ensemble'] = loaded  # type: ignore[assignment]
+                _CACHE['weights'] = primary
+        return _CACHE['weights']  # type: ignore[return-value]
 
 
 def extract_staff_strip(layers: dict, staff_idx: int, in_ch: int = 3, strip_h: int = STRIP_H) -> tuple[np.ndarray, dict]:
@@ -149,14 +195,22 @@ def _conv3x3(x: np.ndarray, w: np.ndarray, b: np.ndarray, w2d: np.ndarray | None
         for dx in range(3):
             col[dy, dx] = xp[:, dy:dy + h, dx:dx + wd]
     if w2d is None:
-        w2d = np.ascontiguousarray(w.transpose(0, 2, 3, 1)).reshape(o, 9 * c)
-    return (w2d @ col.reshape(9 * c, h * wd) + b[:, None]).reshape(o, h, wd)
+        wf = w.astype(np.float32, copy=False)
+        w2d = np.ascontiguousarray(wf.transpose(0, 2, 3, 1)).reshape(o, 9 * c)
+    bf = b.astype(np.float32, copy=False)
+    out = w2d @ col.reshape(9 * c, h * wd)
+    out += bf[:, None]
+    return out.reshape(o, h, wd)
 
 
 def _conv1x1(x: np.ndarray, w: np.ndarray, b: np.ndarray) -> np.ndarray:
     c, h, wd = x.shape
     o = w.shape[0]
-    return (w.reshape(o, c) @ x.reshape(c, h * wd) + b[:, None]).reshape(o, h, wd)
+    wf = w.astype(np.float32, copy=False)
+    bf = b.astype(np.float32, copy=False)
+    out = wf.reshape(o, c) @ x.reshape(c, h * wd)
+    out += bf[:, None]
+    return out.reshape(o, h, wd)
 
 
 def _maxpool2(x: np.ndarray) -> np.ndarray:
@@ -169,30 +223,56 @@ def _up2x(x: np.ndarray) -> np.ndarray:
 
 
 def _resblock(x: np.ndarray, weights: dict[str, np.ndarray], prefix: str) -> np.ndarray:
-    h = np.maximum(0.0, _conv3x3(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], weights.get(f'{prefix}_c1_w_2d')))
+    h = _conv3x3(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], weights.get(f'{prefix}_c1_w_2d'))
+    np.maximum(h, 0.0, out=h)
     h = _conv3x3(h, weights[f'{prefix}_c2_w'], weights[f'{prefix}_c2_b'], weights.get(f'{prefix}_c2_w_2d'))
     skip = _conv1x1(x, weights[f'{prefix}_sk_w'], weights[f'{prefix}_sk_b']) if f'{prefix}_sk_w' in weights else x
-    return np.maximum(0.0, h + skip)
+    h += skip
+    np.maximum(h, 0.0, out=h)
+    return h
 
 
 def forward_heatmaps(strip_u8: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
-    """Runs pure-NumPy HandDetNet on a (C, H, W_pad) uint8 strip. Returns (num_ch, H//2, W_pad//2) sigmoid heatmaps."""
-    x = strip_u8.astype(np.float32) * (1.0 / 255.0)
-    x = np.maximum(0.0, _conv3x3(x, weights['stem_w'], weights['stem_b'], weights.get('stem_w_2d')))
-    e1 = _resblock(_maxpool2(x), weights, 'e1')                                # (64, H/2, W/2)
-    e2 = _resblock(_maxpool2(e1), weights, 'e2')                               # (128, H/4, W/4)
-    e3 = _resblock(_maxpool2(e2), weights, 'e3')                               # (224/256, H/8, W/8)
-    e3 = _resblock(e3, weights, 'e4')                                          # (224/256, H/8, W/8)
+    """Runs HandDetNet on a (C, H, W_pad) uint8 strip. Returns (num_ch, H//2, W_pad//2) sigmoid heatmaps."""
+    dnn = _get_dnn_net('handdet', weights, 'stem_w', _build_handdet_onnx)
+    if dnn is not None:
+        blob = strip_u8[None].astype(np.float32)
+        blob *= np.float32(1.0 / 255.0)
+        logits = dnn.run(blob)[0]
+        np.clip(logits, -30.0, 30.0, out=logits)
+        np.negative(logits, out=logits)
+        np.exp(logits, out=logits)
+        logits += 1.0
+        np.reciprocal(logits, out=logits)
+        return logits
+
+    x = strip_u8.astype(np.float32)
+    x *= np.float32(1.0 / 255.0)
+    x = _conv3x3(x, weights['stem_w'], weights['stem_b'], weights.get('stem_w_2d'))
+    np.maximum(x, 0.0, out=x)
+    e1 = _resblock(_maxpool2(x), weights, 'e1')
+    e2 = _resblock(_maxpool2(e1), weights, 'e2')
+    e3 = _resblock(_maxpool2(e2), weights, 'e3')
+    e3 = _resblock(e3, weights, 'e4')
     if 'e5_c1_w' in weights:
         e3 = _resblock(e3, weights, 'e5')
 
     p3 = _conv1x1(e3, weights['lat3_w'], weights['lat3_b'])
-    p2 = _conv1x1(e2, weights['lat2_w'], weights['lat2_b']) + _up2x(p3)
-    p2 = np.maximum(0.0, _conv3x3(p2, weights['fpn2_w'], weights['fpn2_b'], weights.get('fpn2_w_2d')))
-    p1 = _conv1x1(e1, weights['lat1_w'], weights['lat1_b']) + _up2x(p2)
-    p1 = np.maximum(0.0, _conv3x3(p1, weights['fpn1_w'], weights['fpn1_b'], weights.get('fpn1_w_2d')))
+    p2 = _conv1x1(e2, weights['lat2_w'], weights['lat2_b'])
+    p2 += _up2x(p3)
+    p2 = _conv3x3(p2, weights['fpn2_w'], weights['fpn2_b'], weights.get('fpn2_w_2d'))
+    np.maximum(p2, 0.0, out=p2)
+    p1 = _conv1x1(e1, weights['lat1_w'], weights['lat1_b'])
+    p1 += _up2x(p2)
+    p1 = _conv3x3(p1, weights['fpn1_w'], weights['fpn1_b'], weights.get('fpn1_w_2d'))
+    np.maximum(p1, 0.0, out=p1)
     logits = _conv1x1(p1, weights['head_w'], weights['head_b'])
-    return 1.0 / (1.0 + np.exp(-np.clip(logits, -30.0, 30.0)))
+    np.clip(logits, -30.0, 30.0, out=logits)
+    np.negative(logits, out=logits)
+    np.exp(logits, out=logits)
+    logits += 1.0
+    np.reciprocal(logits, out=logits)
+    return logits
 
 
 def decode_peaks(heatmaps: np.ndarray, meta: dict,
@@ -205,11 +285,12 @@ def decode_peaks(heatmaps: np.ndarray, meta: dict,
     y_orig = float(meta['y_orig'])
     max_x2 = min(w2 - 1, int(meta['raw_w'] // 2))
     out: list[dict] = []
+    kernel3 = np.ones((3, 3), np.uint8)
     for ch in range(n_ch):
         hm = heatmaps[ch]
         thr = thresholds[ch] if ch < len(thresholds) else 0.55
         # 3x3 local max NMS via dilation
-        mx = cv2.dilate(hm, np.ones((3, 3), np.uint8))
+        mx = cv2.dilate(hm, kernel3)
         ys, xs = np.where((hm >= thr) & (hm >= mx - 1e-6))
         for yi, xi in zip(ys, xs):
             yi, xi = int(yi), int(xi)
@@ -256,12 +337,10 @@ def detect_page(layers: dict, weights: dict[str, np.ndarray] | None = None,
         if len(parts) == len(models):
             m_weights = parts
     w_sum = max(1e-6, sum(m_weights))
-    # Head-channel (0..2) max/mean blend prevents 1-pixel CenterNet peak dilution when ensembling
-    # while NoteNet (41.1M) filters Stage-1 proposals; rests (3..5) & accidentals (6..8) use consensus mean.
     hb_raw = os.environ.get('SCOREREADER_HANDDET_HEAD_BLEND', '').strip()
     head_blend = float(hb_raw) if hb_raw else 0.0
-    dets: list[dict] = []
-    for st_i in range(len(layers['staves'])):
+
+    def _run_staff(st_i: int) -> list[dict]:
         strip_cache: dict[tuple[int, int], tuple[np.ndarray, dict]] = {}
         hm_acc: np.ndarray | None = None
         hm_max: np.ndarray | None = None
@@ -287,5 +366,23 @@ def detect_page(layers: dict, weights: dict[str, np.ndarray] | None = None,
             if hm_max is not None and head_blend > 0.0:
                 n_hd = min(3, hm_out.shape[0])
                 hm_out[:n_hd] = head_blend * hm_max[:n_hd] + (1.0 - head_blend) * hm_out[:n_hd]
-            dets.extend(decode_peaks(hm_out, meta_ref, thresholds=thresholds))
+            return decode_peaks(hm_out, meta_ref, thresholds=thresholds)
+        return []
+
+    n_staves = len(layers['staves'])
+    # When cv2.dnn is active it saturates all _nn_threads() cores inside each staff forward;
+    # when using pure-NumPy fallback, parallelize independent staves across threads.
+    use_staff_pool = (
+        n_staves > 1
+        and _nn_threads() > 1
+        and _get_dnn_net('handdet', models[0], 'stem_w', _build_handdet_onnx) is None
+    )
+    dets: list[dict] = []
+    if use_staff_pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(n_staves, _nn_threads())) as pool:
+            for st_dets in pool.map(_run_staff, range(n_staves)):
+                dets.extend(st_dets)
+    else:
+        for st_i in range(n_staves):
+            dets.extend(_run_staff(st_i))
     return dets

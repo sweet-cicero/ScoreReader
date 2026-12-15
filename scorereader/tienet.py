@@ -1,6 +1,6 @@
-"""Pure-NumPy offline pairwise tie classifier (TieNet).
+"""Pure-NumPy / OpenCV-DNN offline pairwise tie classifier (TieNet).
 
-Evaluates a 4-channel (48 x 96) normalized pair crop spanning two consecutive same-pitch
+Evaluates a 4-channel (64 x 96) normalized pair crop spanning two consecutive same-pitch
 noteheads (one, two) on the same staff:
   Ch 0: inverted grayscale ink (255 - grey)
   Ch 1: bare non-staff-line ink (layers['bare'] * 255)
@@ -8,15 +8,20 @@ noteheads (one, two) on the same staff:
   Ch 3: geometric reference (staff lines + exact boxes/stems of `one` & `two` + span bar)
 and predicts binary tie probability [no_tie, tied].
 
-Zero PyTorch at runtime; honors SCOREREADER_HEADNET=off and SCOREREADER_TIENET=off cleanly.
+Zero PyTorch / ONNX Runtime at runtime; honors SCOREREADER_HEADNET=off, SCOREREADER_TIENET=off,
+and SCOREREADER_THREADS cleanly.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import os
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .notenet import _OnnxGraph, _fast_matmul, _get_dnn_net, _nn_threads, _use_cv2_dnn
 
 PATCH_H = 64    # 9.0 staff spaces vertically (+/- 4.5 sp at ~7.1 px/sp, covering stem-tip ties)
 PATCH_W = 96    # normalized horizontal span from (one.cx - 1.4*sp) to (two.cx + 1.4*sp)
@@ -26,19 +31,51 @@ WEIGHTS_PATH = Path(__file__).resolve().parent / 'tienet.npz'
 AUX_WEIGHTS_PATH = Path(__file__).resolve().parent / 'tienet_v4.npz'
 
 _CACHE: dict[str, object] = {'key': None, 'weights': None}
+_CACHE_LOCK = threading.Lock()
+
+
+def _build_tienet_onnx(w: dict[str, np.ndarray]) -> bytes:
+    g = _OnnxGraph()
+    in_ch = int(w['stem_w'].shape[1])
+    cur = g.conv('input', 'stem_w', 'stem_b', 'stem_c', w['stem_w'], w['stem_b'], (1, 1))
+    cur = g.relu(cur, 'stem_r')
+    cur = g.maxpool(cur, 'p0', 2, 2)
+    cur = g.resblock(cur, w, 'r1')
+    cur = g.maxpool(cur, 'p1', 2, 2)
+    cur = g.resblock(cur, w, 'r2')
+    cur = g.maxpool(cur, 'p2', 2, 2)
+    cur = g.resblock(cur, w, 'r3')
+    cur = g.maxpool(cur, 'p3', 2, 2)
+    cur = g.resblock(cur, w, 'r4')
+    if 'r5_c1_w' in w:
+        cur = g.resblock(cur, w, 'r5')
+    c_last = int(w['fc_w'].shape[1]) // 2
+    return g.build('input', (1, in_ch, PATCH_H, PATCH_W), cur, (1, c_last, PATCH_H // 16, PATCH_W // 16))
 
 
 def _load_one_npz(target: Path) -> dict[str, np.ndarray]:
-    raw = np.load(target)
-    d = {k: raw[k].astype(np.float32) for k in raw.files}
-    for k, arr in list(d.items()):
-        if arr.ndim == 4 and arr.shape[2] == 3 and arr.shape[3] == 3:
-            d[f'{k}_2d'] = np.ascontiguousarray(arr.transpose(0, 2, 3, 1)).reshape(arr.shape[0], -1)
+    use_dnn = _use_cv2_dnn()
+    with np.load(target) as raw:
+        d: dict[str, np.ndarray] = {}
+        for k in raw.files:
+            arr = raw[k]
+            if use_dnn and arr.ndim == 4 and arr.dtype == np.float16:
+                d[k] = arr
+            else:
+                d[k] = arr.astype(np.float32)
+    net = _get_dnn_net('tienet', d, 'stem_w', _build_tienet_onnx) if use_dnn else None
+    if net is None:
+        for k, arr in list(d.items()):
+            if arr.dtype != np.float32:
+                d[k] = arr.astype(np.float32)
+            if arr.ndim == 4 and arr.shape[2] == 3 and arr.shape[3] == 3:
+                af = d[k]
+                d[f'{k}_2d'] = np.ascontiguousarray(af.transpose(0, 2, 3, 1)).reshape(af.shape[0], -1)
     return d
 
 
 def load_weights(path: Path | None = None) -> dict[str, np.ndarray] | list[dict[str, np.ndarray]] | None:
-    """Loads pure-NumPy TieNet weights lazily (single model or comma-separated logit ensemble)."""
+    """Loads TieNet weights lazily (single model or comma-separated logit ensemble)."""
     hn = os.environ.get('SCOREREADER_HEADNET', '').strip().lower()
     tn_raw = os.environ.get('SCOREREADER_TIENET', '').strip()
     tn = tn_raw.lower()
@@ -52,19 +89,25 @@ def load_weights(path: Path | None = None) -> dict[str, np.ndarray] | list[dict[
         targets = [WEIGHTS_PATH]
         if AUX_WEIGHTS_PATH.exists():
             targets.append(AUX_WEIGHTS_PATH)
-    key = '|'.join(str(t) for t in targets)
-    if _CACHE['key'] != key:
-        loaded = [_load_one_npz(t) for t in targets if t.exists()]
-        _CACHE['key'] = key
-        if not loaded:
-            _CACHE['weights'] = None
-        elif len(loaded) == 1:
-            _CACHE['weights'] = loaded[0]
-        else:
-            primary = dict(loaded[0])
-            primary['_ensemble'] = loaded
-            _CACHE['weights'] = primary
-    return _CACHE['weights']  # type: ignore[return-value]
+    key = '|'.join(str(t) for t in targets) + f'|dnn={int(_use_cv2_dnn())}'
+    with _CACHE_LOCK:
+        if _CACHE['key'] != key:
+            existing = [t for t in targets if t.exists()]
+            if len(existing) > 1 and _nn_threads() > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(existing), _nn_threads())) as pool:
+                    loaded = list(pool.map(_load_one_npz, existing))
+            else:
+                loaded = [_load_one_npz(t) for t in existing]
+            _CACHE['key'] = key
+            if not loaded:
+                _CACHE['weights'] = None
+            elif len(loaded) == 1:
+                _CACHE['weights'] = loaded[0]
+            else:
+                primary = dict(loaded[0])
+                primary['_ensemble'] = loaded
+                _CACHE['weights'] = primary
+        return _CACHE['weights']  # type: ignore[return-value]
 
 
 def _make_thin_u8(bare: np.ndarray, space: float) -> np.ndarray:
@@ -82,7 +125,7 @@ def extract_pair_patches(
     pairs: list[tuple[dict, dict]],
     thin: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Extracts (N, 4, 48, 96) uint8 patches for candidate same-pitch pairs (one, two)."""
+    """Extracts (N, 4, 64, 96) uint8 patches for candidate same-pitch pairs (one, two)."""
     n = len(pairs)
     if n == 0:
         return np.zeros((0, 4, PATCH_H, PATCH_W), dtype=np.uint8)
@@ -173,14 +216,22 @@ def _conv3x3(x: np.ndarray, w: np.ndarray, b: np.ndarray, w2d: np.ndarray | None
         for dx in range(3):
             col[dy, dx] = xp[:, :, dy:dy + h, dx:dx + wd]
     if w2d is None:
-        w2d = np.ascontiguousarray(w.transpose(0, 2, 3, 1)).reshape(o, 9 * c)
-    return (w2d @ col.reshape(9 * c, n * h * wd) + b[:, None]).reshape(o, n, h, wd)
+        wf = w.astype(np.float32, copy=False)
+        w2d = np.ascontiguousarray(wf.transpose(0, 2, 3, 1)).reshape(o, 9 * c)
+    bf = b.astype(np.float32, copy=False)
+    out = w2d @ col.reshape(9 * c, n * h * wd)
+    out += bf[:, None]
+    return out.reshape(o, n, h, wd)
 
 
 def _conv1x1(x: np.ndarray, w: np.ndarray, b: np.ndarray) -> np.ndarray:
     c, n, h, wd = x.shape
     o = w.shape[0]
-    return (w.reshape(o, c) @ x.reshape(c, n * h * wd) + b[:, None]).reshape(o, n, h, wd)
+    wf = w.astype(np.float32, copy=False)
+    bf = b.astype(np.float32, copy=False)
+    out = wf.reshape(o, c) @ x.reshape(c, n * h * wd)
+    out += bf[:, None]
+    return out.reshape(o, n, h, wd)
 
 
 def _maxpool2(x: np.ndarray) -> np.ndarray:
@@ -190,37 +241,74 @@ def _maxpool2(x: np.ndarray) -> np.ndarray:
 
 
 def _resblock(x: np.ndarray, weights: dict[str, np.ndarray], prefix: str) -> np.ndarray:
-    h = np.maximum(0.0, _conv3x3(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], weights.get(f'{prefix}_c1_w_2d')))
+    h = _conv3x3(x, weights[f'{prefix}_c1_w'], weights[f'{prefix}_c1_b'], weights.get(f'{prefix}_c1_w_2d'))
+    np.maximum(h, 0.0, out=h)
     h = _conv3x3(h, weights[f'{prefix}_c2_w'], weights[f'{prefix}_c2_b'], weights.get(f'{prefix}_c2_w_2d'))
     if f'{prefix}_sk_w' in weights:
         skip = _conv1x1(x, weights[f'{prefix}_sk_w'], weights[f'{prefix}_sk_b'])
     else:
         skip = x
-    return np.maximum(0.0, h + skip)
+    h += skip
+    np.maximum(h, 0.0, out=h)
+    return h
+
+
+def _forward_logits_numpy_chunk(chunk_u8: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
+    x = np.ascontiguousarray(chunk_u8.transpose(1, 0, 2, 3), dtype=np.float32)
+    x *= np.float32(1.0 / 255.0)
+    x = _conv3x3(x, weights['stem_w'], weights['stem_b'], weights.get('stem_w_2d'))
+    np.maximum(x, 0.0, out=x)
+    x = _maxpool2(x)
+    x = _resblock(x, weights, 'r1')
+    x = _maxpool2(x)
+    x = _resblock(x, weights, 'r2')
+    x = _maxpool2(x)
+    x = _resblock(x, weights, 'r3')
+    x = _maxpool2(x)
+    x = _resblock(x, weights, 'r4')
+    if 'r5_c1_w' in weights:
+        x = _resblock(x, weights, 'r5')
+    feat = np.concatenate((x.mean(axis=(2, 3)).T, x.max(axis=(2, 3)).T), axis=1)
+    fc_w = weights['fc_w'].astype(np.float32, copy=False)
+    fc_b = weights['fc_b'].astype(np.float32, copy=False)
+    feat = feat @ fc_w.T + fc_b
+    np.maximum(feat, 0.0, out=feat)
+    return feat @ weights['h_tie_w'].astype(np.float32, copy=False).T + weights['h_tie_b'].astype(np.float32, copy=False)
 
 
 def forward_logits(patches_u8: np.ndarray, weights: dict[str, np.ndarray], batch_size: int = 32) -> np.ndarray:
-    """Runs pure-NumPy TieNet on (N, 4, 48, 96) uint8 patches. Returns (N, 2) logits [no_tie, tied]."""
+    """Runs TieNet on (N, 4, 64, 96) uint8 patches. Returns (N, 2) logits [no_tie, tied]."""
     n = patches_u8.shape[0]
     if n == 0:
         return np.zeros((0, 2), dtype=np.float32)
-    chunks = []
-    for s0 in range(0, n, batch_size):
-        x = np.ascontiguousarray(patches_u8[s0:s0 + batch_size].transpose(1, 0, 2, 3), dtype=np.float32) * (1.0 / 255.0)
-        x = np.maximum(0.0, _conv3x3(x, weights['stem_w'], weights['stem_b'], weights.get('stem_w_2d')))
-        x = _maxpool2(x)               # 24x48
-        x = _resblock(x, weights, 'r1')
-        x = _maxpool2(x)               # 12x24
-        x = _resblock(x, weights, 'r2')
-        x = _maxpool2(x)               # 6x12
-        x = _resblock(x, weights, 'r3')
-        x = _maxpool2(x)               # 3x6
-        x = _resblock(x, weights, 'r4')
-        if 'r5_c1_w' in weights:
-            x = _resblock(x, weights, 'r5')
-        feat = np.concatenate((x.mean(axis=(2, 3)).T, x.max(axis=(2, 3)).T), axis=1)
-        feat = np.maximum(0.0, feat @ weights['fc_w'].T + weights['fc_b'])
-        chunks.append(feat @ weights['h_tie_w'].T + weights['h_tie_b'])
+
+    dnn = _get_dnn_net('tienet', weights, 'stem_w', _build_tienet_onnx)
+    if dnn is not None:
+        chunks = []
+        fc_wt = np.ascontiguousarray(weights['fc_w'].astype(np.float32, copy=False).T)
+        fc_b = weights['fc_b'].astype(np.float32, copy=False)
+        ht_wt = np.ascontiguousarray(weights['h_tie_w'].astype(np.float32, copy=False).T)
+        ht_b = weights['h_tie_b'].astype(np.float32, copy=False)
+        scale = np.float32(1.0 / 255.0)
+        for s0 in range(0, n, batch_size):
+            blob = patches_u8[s0:s0 + batch_size].astype(np.float32)
+            blob *= scale
+            x = dnn.run(blob)
+            feat = np.concatenate((x.mean(axis=(2, 3)), x.max(axis=(2, 3))), axis=1)
+            feat = _fast_matmul(feat, fc_wt)
+            feat += fc_b
+            np.maximum(feat, 0.0, out=feat)
+            chunks.append(_fast_matmul(feat, ht_wt) + ht_b)
+        return np.concatenate(chunks, axis=0)
+
+    n_thr = _nn_threads()
+    mb = min(batch_size, 16) if n_thr > 1 else batch_size
+    slices = [patches_u8[s0:s0 + mb] for s0 in range(0, n, mb)]
+    if n_thr > 1 and len(slices) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(n_thr, len(slices))) as pool:
+            chunks = list(pool.map(lambda c: _forward_logits_numpy_chunk(c, weights), slices))
+    else:
+        chunks = [_forward_logits_numpy_chunk(c, weights) for c in slices]
     return np.concatenate(chunks, axis=0)
 
 

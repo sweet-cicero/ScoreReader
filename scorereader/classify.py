@@ -14,6 +14,7 @@ Classes (19):
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 import cv2
@@ -21,6 +22,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from . import setting
+from .notenet import _OnnxGraph, _fast_matmul, _get_dnn_net, _use_cv2_dnn
 
 PATCH_SIZE = 32
 PATCH_SPACES = 3.5
@@ -48,6 +50,48 @@ TIME_WEIGHTS = str(Path(__file__).resolve().parent / 'timenet.npz')
 ACC_WEIGHTS = str(Path(__file__).resolve().parent / 'accnet.npz')
 OFF = ('off', 'none', 'no', '0', '')
 _CACHE: dict[str, dict] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _build_small_onnx(w: dict) -> bytes:
+    g = _OnnxGraph()
+    in_ch = int(w['c1w'].shape[1])
+    sz = 24 if in_ch == 1 else PATCH_SIZE
+    cur = g.maxpool(g.relu(g.conv('input', 'c1w', 'c1b', 'c1', w['c1w'], w['c1b'], (1, 1)), 'r1'), 'p1', 2, 2)
+    cur = g.maxpool(g.relu(g.conv(cur, 'c2w', 'c2b', 'c2', w['c2w'], w['c2b'], (1, 1)), 'r2'), 'p2', 2, 2)
+    if 'c4w' in w:
+        cur = g.maxpool(g.relu(g.conv(cur, 'c3w', 'c3b', 'c3', w['c3w'], w['c3b'], (1, 1)), 'r3'), 'p3', 2, 2)
+        cur = g.relu(g.conv(cur, 'c4w', 'c4b', 'c4', w['c4w'], w['c4b'], (1, 1)), 'r4')
+        out_ch = int(w['c4w'].shape[0])
+        out_sz = sz // 8
+        if 'c5w' in w:
+            if 'res5' in w and int(w['c5w'].shape[0]) == out_ch:
+                h5 = g.conv(cur, 'c5w', 'c5b', 'c5', w['c5w'], w['c5b'], (1, 1))
+                cur = g.relu(g.add(cur, h5, 'a5'), 'r5')
+            else:
+                cur = g.relu(g.conv(cur, 'c5w', 'c5b', 'c5', w['c5w'], w['c5b'], (1, 1)), 'r5')
+                out_ch = int(w['c5w'].shape[0])
+    else:
+        cur = g.relu(g.conv(cur, 'c3w', 'c3b', 'c3', w['c3w'], w['c3b'], (1, 1)), 'r3')
+        out_ch = int(w['c3w'].shape[0])
+        out_sz = sz // 4
+    return g.build('input', (1, in_ch, sz, sz), cur, (1, out_ch, out_sz, out_sz))
+
+
+def _build_stem_v2_onnx(w: dict) -> bytes:
+    g = _OnnxGraph()
+    in_ch = int(w['stem_w'].shape[1])
+    ph = int(round(float(w['patch_h'][0]))) if 'patch_h' in w else 48
+    pw = int(round(float(w['patch_w'][0]))) if 'patch_w' in w else 64
+    cur = g.relu(g.conv('input', 'stem_w', 'stem_b', 'stem_c', w['stem_w'], w['stem_b'], (1, 1)), 'stem_r')
+    cur = g.resblock(g.maxpool(cur, 'p1', 2, 2), w, 'b1')
+    cur = g.resblock(g.maxpool(cur, 'p2', 2, 2), w, 'b2')
+    cur = g.resblock(g.maxpool(cur, 'p3', 2, 2), w, 'b3')
+    out_ch = int(w['b3_c2_w'].shape[0])
+    if 'b4_c1_w' in w:
+        cur = g.resblock(cur, w, 'b4')
+        out_ch = int(w['b4_c2_w'].shape[0])
+    return g.build('input', (1, in_ch, ph, pw), cur, (1, out_ch, ph // 8, pw // 8))
 
 
 def weights_path(env_key: str = 'SYMNET', default: str = WEIGHTS) -> str | None:
@@ -59,20 +103,38 @@ def weights_path(env_key: str = 'SYMNET', default: str = WEIGHTS) -> str | None:
 
 
 def load_weights(path: str | None = None, env_key: str = 'SYMNET', default: str = WEIGHTS) -> dict | None:
-    """Loads folded weights once into float32 arrays."""
+    """Loads folded weights once into float32/float16 arrays and prepares cached OpenCV DNN net."""
     path = path or weights_path(env_key, default)
     if not path or not os.path.exists(path):
         return None
-    if path not in _CACHE:
-        with np.load(path) as data:
-            loaded = {}
-            for key in data.files:
-                if key == 'classes':
-                    loaded[key] = tuple(str(x) for x in data[key])
+    use_dnn = _use_cv2_dnn()
+    ckey = f'{path}|dnn={int(use_dnn)}'
+    with _CACHE_LOCK:
+        if ckey not in _CACHE:
+            with np.load(path) as data:
+                loaded: dict = {}
+                for key in data.files:
+                    if key == 'classes':
+                        loaded[key] = tuple(str(x) for x in data[key])
+                    else:
+                        arr = data[key]
+                        if use_dnn and arr.ndim == 4 and arr.dtype == np.float16:
+                            loaded[key] = arr
+                        else:
+                            loaded[key] = arr.astype(np.float32)
+            if use_dnn:
+                if 'stem_w' in loaded:
+                    net = _get_dnn_net('stemv2', loaded, 'stem_w', _build_stem_v2_onnx)
+                elif 'c1w' in loaded:
+                    net = _get_dnn_net('small', loaded, 'c1w', _build_small_onnx)
                 else:
-                    loaded[key] = data[key].astype(np.float32)
-            _CACHE[path] = loaded
-    return _CACHE[path]
+                    net = None
+                if net is None:
+                    for key, val in list(loaded.items()):
+                        if isinstance(val, np.ndarray) and val.dtype != np.float32:
+                            loaded[key] = val.astype(np.float32)
+            _CACHE[ckey] = loaded
+        return _CACHE[ckey]
 
 
 def load_hand_weights(path: str | None = None) -> dict | None:
@@ -124,43 +186,61 @@ def extract_patch(grey: np.ndarray, bare: np.ndarray, staff_rows: list[float], s
 
     dark, paper = page_levels(grey) if levels is None else levels
     denom = max(25.0, paper - dark)
+    inv_denom = np.float32(1.0 / denom)
+    paper_f = np.float32(paper)
+
+    sx0, sy0 = max(0, x0), max(0, y0)
+    sx1, sy1 = min(w, x1), min(h, y1)
+
+    if side > size:
+        # All 3 channels use cv2.INTER_AREA -> single fused 3-channel resize
+        crop3 = np.zeros((side, side, 3), dtype=np.float32)
+        if sx1 > sx0 and sy1 > sy0:
+            dx0, dy0 = sx0 - x0, sy0 - y0
+            dx1, dy1 = dx0 + (sx1 - sx0), dy0 + (sy1 - sy0)
+            sub0 = crop3[dy0:dy1, dx0:dx1, 0]
+            np.subtract(paper_f, grey[sy0:sy1, sx0:sx1], out=sub0)
+            sub0 *= inv_denom
+            np.clip(sub0, 0.0, 1.0, out=sub0)
+            crop3[dy0:dy1, dx0:dx1, 1] = (bare[sy0:sy1, sx0:sx1] > 0)
+        for row in staff_rows:
+            ry = int(round(row - y0))
+            if 0 <= ry < side:
+                crop3[max(0, ry - 1):min(side, ry + 2), :, 2] = 1.0
+        r3 = cv2.resize(crop3, (size, size), interpolation=cv2.INTER_AREA)
+        return np.ascontiguousarray(r3.transpose(2, 0, 1))
 
     g_crop = np.full((side, side), paper, dtype=np.float32)
     b_crop = np.zeros((side, side), dtype=np.float32)
     l_crop = np.zeros((side, side), dtype=np.float32)
-
-    sx0, sy0 = max(0, x0), max(0, y0)
-    sx1, sy1 = min(w, x1), min(h, y1)
     if sx1 > sx0 and sy1 > sy0:
         dx0, dy0 = sx0 - x0, sy0 - y0
         dx1, dy1 = dx0 + (sx1 - sx0), dy0 + (sy1 - sy0)
         g_crop[dy0:dy1, dx0:dx1] = grey[sy0:sy1, sx0:sx1]
         b_crop[dy0:dy1, dx0:dx1] = (bare[sy0:sy1, sx0:sx1] > 0).astype(np.float32)
-
     for row in staff_rows:
         ry = int(round(row - y0))
         if 0 <= ry < side:
-            r0, r1 = max(0, ry - 1), min(side, ry + 2)
-            l_crop[r0:r1, :] = 1.0
-
-    ch0 = np.clip((paper - g_crop) / denom, 0.0, 1.0)
-    interp = cv2.INTER_AREA if side > size else cv2.INTER_LINEAR
-    p0 = cv2.resize(ch0, (size, size), interpolation=interp)
-    p1 = cv2.resize(b_crop, (size, size), interpolation=interp)
+            l_crop[max(0, ry - 1):min(side, ry + 2), :] = 1.0
+    ch0 = np.clip((paper_f - g_crop) * inv_denom, 0.0, 1.0)
+    p0 = cv2.resize(ch0, (size, size), interpolation=cv2.INTER_LINEAR)
+    p1 = cv2.resize(b_crop, (size, size), interpolation=cv2.INTER_LINEAR)
     p2 = cv2.resize(l_crop, (size, size), interpolation=cv2.INTER_AREA)
     return np.stack([p0, p1, p2], axis=0).astype(np.float32)
 
 
 def _conv3x3_relu(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, relu: bool = True) -> np.ndarray:
-    """Fast sliding-window im2col + BLAS 3x3 same-padded convolution with optional ReLU."""
+    """Fast sliding-window im2col + BLAS 3x3 same-padded convolution with optional ReLU (NumPy fallback)."""
     n, c, h, w = x.shape
+    wf = weight.astype(np.float32, copy=False)
+    bf = bias.astype(np.float32, copy=False)
     padded = np.pad(x, ((0, 0), (0, 0), (1, 1), (1, 1)))
     win = sliding_window_view(padded, (3, 3), axis=(2, 3))           # (N, C, H, W, 3, 3)
     cols = win.transpose(0, 2, 3, 1, 4, 5).reshape(n * h * w, c * 9)
-    out = cols @ weight.reshape(weight.shape[0], -1).T + bias
+    out = cols @ wf.reshape(wf.shape[0], -1).T + bf
     if relu:
         np.maximum(out, 0.0, out=out)
-    return out.reshape(n, h, w, weight.shape[0]).transpose(0, 3, 1, 2)
+    return out.reshape(n, h, w, wf.shape[0]).transpose(0, 3, 1, 2)
 
 
 def _maxpool2x2(x: np.ndarray) -> np.ndarray:
@@ -188,11 +268,42 @@ def _pool_features(x: np.ndarray, expected_dim: int) -> np.ndarray:
     return np.concatenate([gap, gmp], axis=1)
 
 
+def _head_probs(x: np.ndarray, weights: dict) -> np.ndarray:
+    fc1w = weights['fc1w'].astype(np.float32, copy=False)
+    fc1b = weights['fc1b'].astype(np.float32, copy=False)
+    fc2w = weights['fc2w'].astype(np.float32, copy=False)
+    fc2b = weights['fc2b'].astype(np.float32, copy=False)
+    feat = _pool_features(x, int(fc1w.shape[0]))
+    feat = _fast_matmul(feat, fc1w)
+    feat += fc1b
+    np.maximum(feat, 0.0, out=feat)
+    logits = _fast_matmul(feat, fc2w)
+    logits += fc2b
+    temp = float(weights['temperature'][0]) if 'temperature' in weights else 1.0
+    if temp != 1.0:
+        logits /= max(0.1, temp)
+    logits -= logits.max(axis=1, keepdims=True)
+    probs = np.exp(logits)
+    probs /= probs.sum(axis=1, keepdims=True)
+    return probs.astype(np.float32)
+
+
+def _run_dnn_chunked(dnn, x: np.ndarray, weights: dict, chunk: int = 128) -> np.ndarray:
+    n = x.shape[0]
+    if n <= chunk:
+        return _head_probs(dnn.run(x), weights)
+    outs = [_head_probs(dnn.run(x[s0:s0 + chunk]), weights) for s0 in range(0, n, chunk)]
+    return np.concatenate(outs, axis=0)
+
+
 def predict_patches(patches: np.ndarray, weights: dict) -> np.ndarray:
     """Runs SymNet (4-conv v4 or 5-conv residual v5) forward pass on (N, 3, 32, 32) patches."""
     if len(patches) == 0:
         return np.zeros((0, len(CLASSES)), dtype=np.float32)
     x = patches.astype(np.float32, copy=False)
+    dnn = _get_dnn_net('small', weights, 'c1w', _build_small_onnx)
+    if dnn is not None:
+        return _run_dnn_chunked(dnn, x, weights, chunk=128)
     x = _maxpool2x2(_conv3x3_relu(x, weights['c1w'], weights['c1b']))   # 16x16
     x = _maxpool2x2(_conv3x3_relu(x, weights['c2w'], weights['c2b']))   # 8x8
     x = _maxpool2x2(_conv3x3_relu(x, weights['c3w'], weights['c3b']))   # 4x4
@@ -203,15 +314,7 @@ def predict_patches(patches: np.ndarray, weights: dict) -> np.ndarray:
             x = np.maximum(x + h, 0.0)
         else:
             x = _conv3x3_relu(x, weights['c5w'], weights['c5b'])
-    feat = _pool_features(x, int(weights['fc1w'].shape[0]))
-    feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
-    logits = feat @ weights['fc2w'] + weights['fc2b']
-    temp = float(weights['temperature'][0]) if 'temperature' in weights else 1.0
-    logits = logits / max(0.1, temp)
-    logits -= logits.max(axis=1, keepdims=True)
-    probs = np.exp(logits)
-    probs /= probs.sum(axis=1, keepdims=True)
-    return probs.astype(np.float32)
+    return _head_probs(x, weights)
 
 
 def _cached_levels(layers: dict) -> tuple[float, float]:
@@ -240,10 +343,13 @@ def classify_points(layers: dict, points: list[tuple[int, float, float]],
 
 
 def _predict_small(x: np.ndarray, weights: dict) -> np.ndarray:
-    """Runs SmallConvNet (3-conv v4 or 4/5-conv v5 StemNet/TimeNet/AccNet) forward pass in pure NumPy."""
+    """Runs SmallConvNet (3-conv v4 or 4/5-conv v5 StemNet/TimeNet/AccNet) forward pass."""
     if len(x) == 0:
         return np.zeros((0, len(weights['classes'])), dtype=np.float32)
     x = x.astype(np.float32, copy=False)
+    dnn = _get_dnn_net('small', weights, 'c1w', _build_small_onnx)
+    if dnn is not None:
+        return _run_dnn_chunked(dnn, x, weights, chunk=128)
     x = _maxpool2x2(_conv3x3_relu(x, weights['c1w'], weights['c1b']))
     x = _maxpool2x2(_conv3x3_relu(x, weights['c2w'], weights['c2b']))
     if 'c4w' in weights:
@@ -257,22 +363,16 @@ def _predict_small(x: np.ndarray, weights: dict) -> np.ndarray:
                 x = _conv3x3_relu(x, weights['c5w'], weights['c5b'])
     else:
         x = _conv3x3_relu(x, weights['c3w'], weights['c3b'])
-    feat = _pool_features(x, int(weights['fc1w'].shape[0]))
-    feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
-    logits = feat @ weights['fc2w'] + weights['fc2b']
-    temp = float(weights['temperature'][0]) if 'temperature' in weights else 1.0
-    logits = logits / max(0.1, temp)
-    logits -= logits.max(axis=1, keepdims=True)
-    probs = np.exp(logits)
-    probs /= probs.sum(axis=1, keepdims=True)
-    return probs.astype(np.float32)
+    return _head_probs(x, weights)
 
 
 def _conv1x1(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
     """Fast batched 1x1 convolution (N, C, H, W) -> (N, O, H, W)."""
     n, c, h, w = x.shape
-    o = weight.shape[0]
-    out = x.transpose(0, 2, 3, 1).reshape(n * h * w, c) @ weight.reshape(o, c).T + bias
+    wf = weight.astype(np.float32, copy=False)
+    bf = bias.astype(np.float32, copy=False)
+    o = wf.shape[0]
+    out = x.transpose(0, 2, 3, 1).reshape(n * h * w, c) @ wf.reshape(o, c).T + bf
     return out.reshape(n, h, w, o).transpose(0, 3, 1, 2)
 
 
@@ -294,17 +394,29 @@ def extract_stem_patch_v2(grey: np.ndarray, bare: np.ndarray, staff_rows: list[f
     half_h, half_w = patch_h / 2.0, patch_w / 2.0
     dark, paper = page_levels(grey) if levels is None else levels
     denom = max(25.0, paper - dark)
-    mat = np.array([
-        [scale, 0.0, half_w - float(sx) * scale],
-        [0.0, scale, half_h - float(send) * scale],
-    ], dtype=np.float32)
-    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-    g_w = cv2.warpAffine(grey.astype(np.float32), mat, (patch_w, patch_h), flags=interp,
-                         borderMode=cv2.BORDER_CONSTANT, borderValue=paper)
-    ch0 = np.clip((paper - g_w) / denom, 0.0, 1.0)
-    b_u8 = (bare > 0).astype(np.uint8) * 255
-    ch1 = cv2.warpAffine(b_u8, mat, (patch_w, patch_h), flags=interp,
-                         borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32) * (1.0 / 255.0)
+    # Crop tight local ROI around (sx, send) instead of casting the full 300-DPI page per stem
+    rx_pad = int(np.ceil(half_w / scale)) + 4
+    ry_pad = int(np.ceil(half_h / scale)) + 4
+    ix0 = max(0, int(np.floor(float(sx))) - rx_pad)
+    iy0 = max(0, int(np.floor(float(send))) - ry_pad)
+    ix1 = min(w, int(np.ceil(float(sx))) + rx_pad + 1)
+    iy1 = min(h, int(np.ceil(float(send))) + ry_pad + 1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        ch0 = np.zeros((patch_h, patch_w), dtype=np.float32)
+        ch1 = np.zeros((patch_h, patch_w), dtype=np.float32)
+    else:
+        mat = np.array([
+            [scale, 0.0, half_w - (float(sx) - ix0) * scale],
+            [0.0, scale, half_h - (float(send) - iy0) * scale],
+        ], dtype=np.float32)
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+        g_roi = grey[iy0:iy1, ix0:ix1].astype(np.float32)
+        g_w = cv2.warpAffine(g_roi, mat, (patch_w, patch_h), flags=interp,
+                             borderMode=cv2.BORDER_CONSTANT, borderValue=paper)
+        ch0 = np.clip((paper - g_w) / denom, 0.0, 1.0)
+        b_u8 = (bare[iy0:iy1, ix0:ix1] > 0).astype(np.uint8) * 255
+        ch1 = cv2.warpAffine(b_u8, mat, (patch_w, patch_h), flags=interp,
+                             borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32) * (1.0 / 255.0)
     ch2 = np.zeros((patch_h, patch_w), dtype=np.float32)
     for row in staff_rows:
         ry = int(round(half_h + (float(row) - float(send)) * scale))
@@ -319,25 +431,20 @@ def extract_stem_patch_v2(grey: np.ndarray, bare: np.ndarray, staff_rows: list[f
 
 
 def _predict_stem_v2(x: np.ndarray, weights: dict) -> np.ndarray:
-    """Runs StemNet v2 (4-stage ResNet, 48x64) forward pass in pure NumPy."""
+    """Runs StemNet v2 (4-stage ResNet, 48x64) forward pass."""
     if len(x) == 0:
         return np.zeros((0, 3), dtype=np.float32)
     x = x.astype(np.float32, copy=False)
+    dnn = _get_dnn_net('stemv2', weights, 'stem_w', _build_stem_v2_onnx)
+    if dnn is not None:
+        return _run_dnn_chunked(dnn, x, weights, chunk=64)
     x = _conv3x3_relu(x, weights['stem_w'], weights['stem_b'], relu=True)
     x = _resblock_batch(_maxpool2x2(x), weights, 'b1')
     x = _resblock_batch(_maxpool2x2(x), weights, 'b2')
     x = _resblock_batch(_maxpool2x2(x), weights, 'b3')
     if 'b4_c1_w' in weights:
         x = _resblock_batch(x, weights, 'b4')
-    feat = _pool_features(x, int(weights['fc1w'].shape[0]))
-    feat = np.maximum(feat @ weights['fc1w'] + weights['fc1b'], 0.0)
-    logits = feat @ weights['fc2w'] + weights['fc2b']
-    temp = float(weights['temperature'][0]) if 'temperature' in weights else 1.0
-    logits = logits / max(0.1, temp)
-    logits -= logits.max(axis=1, keepdims=True)
-    probs = np.exp(logits)
-    probs /= probs.sum(axis=1, keepdims=True)
-    return probs.astype(np.float32)
+    return _head_probs(x, weights)
 
 
 def classify_stems(layers: dict, stems: list[tuple[int, float, float, str]],

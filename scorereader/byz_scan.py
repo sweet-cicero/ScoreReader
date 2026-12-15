@@ -36,6 +36,7 @@ from .byzantine import (
     _snap_to_pitch_class,
 )
 from .music import musicxml
+from .notenet import _OnnxGraph, _fast_matmul, _get_dnn_net, _use_cv2_dnn
 from .page import flat_paper
 
 # ---------------------------------------------------------------------------
@@ -528,12 +529,25 @@ def _im2col_3x3(x: np.ndarray) -> np.ndarray:
     return patches.transpose(0, 2, 3, 1, 4, 5).reshape(n * h * w, c * 9)
 
 
+def _build_byznet_onnx(wts: dict[str, np.ndarray]) -> bytes:
+    g = _OnnxGraph()
+    cur = g.maxpool(g.relu(g.conv('input', 'c1_w', 'c1_b', 'c1', wts['c1_w'], wts['c1_b'], (1, 1)), 'r1'), 'p1', 2, 2)
+    cur = g.maxpool(g.relu(g.conv(cur, 'c2_w', 'c2_b', 'c2', wts['c2_w'], wts['c2_b'], (1, 1)), 'r2'), 'p2', 2, 2)
+    cur = g.maxpool(g.relu(g.conv(cur, 'c3_w', 'c3_b', 'c3', wts['c3_w'], wts['c3_b'], (1, 1)), 'r3'), 'p3', 2, 2)
+    cur = g.relu(g.conv(cur, 'c4_w', 'c4_b', 'c4', wts['c4_w'], wts['c4_b'], (1, 1)), 'r4')
+    cur = g.relu(g.conv(cur, 'c5_w', 'c5_b', 'c5', wts['c5_w'], wts['c5_b'], (1, 1)), 'r5')
+    c5 = int(wts['c5_w'].shape[0])
+    return g.build('input', (1, 1, CROP_SIZE, CROP_SIZE), cur, (1, c5, CROP_SIZE // 8, CROP_SIZE // 8))
+
+
 def _conv_relu(x: np.ndarray, w: np.ndarray, b: np.ndarray) -> np.ndarray:
     n, _, h, width = x.shape
-    oc = w.shape[0]
+    wf = w.astype(np.float32, copy=False)
+    bf = b.astype(np.float32, copy=False)
+    oc = wf.shape[0]
     col = _im2col_3x3(x)
-    out = col @ w.reshape(oc, -1).T + b
-    out = np.maximum(out, 0.0)
+    out = col @ wf.reshape(oc, -1).T + bf
+    np.maximum(out, 0.0, out=out)
     return out.reshape(n, h, width, oc).transpose(0, 3, 1, 2)
 
 
@@ -547,13 +561,26 @@ def _byznet_disabled() -> bool:
     return v in ('off', 'none', '0', 'false')
 
 
-@lru_cache(maxsize=2)
-def _load_weights(path_str: str) -> dict[str, np.ndarray] | None:
+@lru_cache(maxsize=4)
+def _load_weights(path_str: str, use_dnn: bool = True) -> dict[str, np.ndarray] | None:
     p = Path(path_str)
     if not p.is_file():
         return None
-    data = np.load(str(p), allow_pickle=False)
-    return {k: data[k].astype(np.float32) for k in data.files}
+    with np.load(str(p), allow_pickle=False) as data:
+        d: dict[str, np.ndarray] = {}
+        for k in data.files:
+            arr = data[k]
+            if use_dnn and arr.ndim == 4 and arr.dtype == np.float16:
+                d[k] = arr
+            else:
+                d[k] = arr.astype(np.float32)
+    if use_dnn:
+        net = _get_dnn_net('byznet', d, 'c1_w', _build_byznet_onnx)
+        if net is None:
+            for k, arr in list(d.items()):
+                if arr.dtype != np.float32:
+                    d[k] = arr.astype(np.float32)
+    return d
 
 
 def _weights() -> dict[str, np.ndarray] | None:
@@ -561,7 +588,7 @@ def _weights() -> dict[str, np.ndarray] | None:
         return None
     custom = os.environ.get('SCOREREADER_BYZNET')
     path = custom if custom else str(DEFAULT_WEIGHTS)
-    return _load_weights(path)
+    return _load_weights(path, _use_cv2_dnn())
 
 
 def _softmax(logits: np.ndarray) -> np.ndarray:
@@ -571,31 +598,46 @@ def _softmax(logits: np.ndarray) -> np.ndarray:
 
 
 def _predict_cnn(crops: np.ndarray, wts: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Runs pure-NumPy forward pass on (N, 48, 48) float32 crops -> (step_probs, time_probs, mart_probs)."""
+    """Runs pure-NumPy / OpenCV-DNN forward pass on (N, 48, 48) float32 crops -> (step_probs, time_probs, mart_probs)."""
     if len(crops) == 0:
         return (np.zeros((0, len(STEP_CLASSES)), np.float32),
                 np.zeros((0, len(TIME_CLASSES)), np.float32),
                 np.zeros((0, 8), np.float32))
-    # Run in mini-batches of 64 to keep peak RAM tiny
+    dnn = _get_dnn_net('byznet', wts, 'c1_w', _build_byznet_onnx)
+    fc_wt = np.ascontiguousarray(wts['fc_w'].astype(np.float32, copy=False).T)
+    fc_b = wts['fc_b'].astype(np.float32, copy=False)
+    step_wt = np.ascontiguousarray(wts['step_w'].astype(np.float32, copy=False).T)
+    step_b = wts['step_b'].astype(np.float32, copy=False)
+    time_wt = np.ascontiguousarray(wts['time_w'].astype(np.float32, copy=False).T)
+    time_b = wts['time_b'].astype(np.float32, copy=False)
+    mart_wt = np.ascontiguousarray(wts['mart_w'].astype(np.float32, copy=False).T)
+    mart_b = wts['mart_b'].astype(np.float32, copy=False)
+
+    # Run in mini-batches of 64 to keep peak RAM tiny and L2/L3 cache hot
     s_all, t_all, m_all = [], [], []
     for i in range(0, len(crops), 64):
-        x = crops[i:i + 64, None, :, :].astype(np.float32)
-        x = _maxpool2(_conv_relu(x, wts['c1_w'], wts['c1_b']))   # 24x24
-        x = _maxpool2(_conv_relu(x, wts['c2_w'], wts['c2_b']))   # 12x12
-        x = _maxpool2(_conv_relu(x, wts['c3_w'], wts['c3_b']))   # 6x6
-        x = _conv_relu(x, wts['c4_w'], wts['c4_b'])              # 6x6
-        x = _conv_relu(x, wts['c5_w'], wts['c5_b'])              # 6x6
+        x = crops[i:i + 64, None, :, :].astype(np.float32, copy=False)
+        if dnn is not None:
+            x = dnn.run(x)
+        else:
+            x = _maxpool2(_conv_relu(x, wts['c1_w'], wts['c1_b']))   # 24x24
+            x = _maxpool2(_conv_relu(x, wts['c2_w'], wts['c2_b']))   # 12x12
+            x = _maxpool2(_conv_relu(x, wts['c3_w'], wts['c3_b']))   # 6x6
+            x = _conv_relu(x, wts['c4_w'], wts['c4_b'])              # 6x6
+            x = _conv_relu(x, wts['c5_w'], wts['c5_b'])              # 6x6
         # Spatial pyramid pooling (supports both 3x3 avg+max grid = c*9 and legacy 2x2 avg grid = c*4)
         n, c, _, _ = x.shape
-        if wts['fc_w'].shape[1] == c * 9:
+        if fc_wt.shape[0] == c * 9:
             grid = x.reshape(n, c, 3, 2, 3, 2)
             feat = (0.5 * (grid.mean(axis=(3, 5)) + grid.max(axis=(3, 5)))).reshape(n, c * 9)
         else:
             feat = x.reshape(n, c, 2, 3, 2, 3).mean(axis=(3, 5)).reshape(n, c * 4)
-        h = np.maximum(feat @ wts['fc_w'].T + wts['fc_b'], 0.0)
-        s_all.append(_softmax(h @ wts['step_w'].T + wts['step_b']))
-        t_all.append(_softmax(h @ wts['time_w'].T + wts['time_b']))
-        m_all.append(_softmax(h @ wts['mart_w'].T + wts['mart_b']))
+        h = _fast_matmul(feat, fc_wt)
+        h += fc_b
+        np.maximum(h, 0.0, out=h)
+        s_all.append(_softmax(_fast_matmul(h, step_wt) + step_b))
+        t_all.append(_softmax(_fast_matmul(h, time_wt) + time_b))
+        m_all.append(_softmax(_fast_matmul(h, mart_wt) + mart_b))
     return np.concatenate(s_all, axis=0), np.concatenate(t_all, axis=0), np.concatenate(m_all, axis=0)
 
 
