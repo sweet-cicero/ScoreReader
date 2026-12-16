@@ -472,8 +472,26 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
         if grey is None:
             return None
     # Guard against scanned Western staff pages (5-line staves)
-    if find_staves(flat_paper(grey)):
-        return None
+    flat = flat_paper(grey)
+    staves = find_staves(flat)
+    if staves:
+        gw = float(grey.shape[1]) or 1.0
+        max_span = max(float(st['right'] - st['left']) for st in staves) / gw
+        if len(staves) >= 3 and max_span >= 0.45:
+            return None
+        # Low-staff-count or narrow hit (e.g. decorative horizontal rules/borders): verify whether
+        # Western OMR actually finds musical content before rejecting Byzantine OMR.
+        if max_span >= 0.35:
+            systems = find_systems(flat, staves)
+            st_kept, sys_kept = lost_staves(flat, staves, systems)
+            if st_kept:
+                from .reader import read_page  # noqa: PLC0415
+                clean, places = clean_page(flat, st_kept, sys_kept)
+                w_res = read_page(clean, places)
+                if (len(w_res.get('notes') or ()) >= 2
+                        or len(w_res.get('heads') or ()) >= 2
+                        or any(b.get('rests') for pt in (w_res.get('parts') or ()) for b in pt)):
+                    return None
     page_text = ''
     pdf_words: list[dict] | None = None
     if drawing == 'auto' and source.suffix.lower() == '.pdf' and source.is_file():
@@ -511,9 +529,14 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
         except Exception:
             pass
     from .byz_scan import read_byzantine_image  # noqa: PLC0415
-    return read_byzantine_image(grey, title=name or '', state_before=state_before,
+    bres = read_byzantine_image(grey, title=name or '', state_before=state_before,
                                 page_text=page_text, pdf_words=pdf_words, ocr=ocr,
                                 language=language)
+    if staves and bres is not None:
+        n_mel = sum(1 for n in (bres.get('notes') or ()) if not n.get('ison'))
+        if n_mel < 6:
+            return None
+    return bres
 
 
 def word_list(path: str | None, ocr: bool = False, language: str | None = None):
@@ -535,6 +558,38 @@ def word_list(path: str | None, ocr: bool = False, language: str | None = None):
     return load_words(path)
 
 
+_CID_RE = re.compile(r'\(cid:\d+\)')
+_PAGE_LABEL_RE = re.compile(r'^(?:page|pg\.?|p\.?)\s*\d+(?:\s*(?:of|/)\s*\d+)?$', re.I)
+
+
+def _strip_pua_and_cid(text: str) -> str:
+    """Removes `(cid:...)` tokens and Private-Use-Area codepoints (`U+E000..U+F8FF`) from lyric text."""
+    if not text:
+        return ''
+    cleaned = _CID_RE.sub('', text)
+    if any('\ue000' <= ch <= '\uf8ff' for ch in cleaned):
+        cleaned = ''.join(ch for ch in cleaned if not ('\ue000' <= ch <= '\uf8ff'))
+    return cleaned
+
+
+def _is_page_or_footer_texts(texts: list[str], allow_single_digit: bool = True) -> bool:
+    """Returns True when a row of lyric tokens is a copyright/URL footer or isolated page number."""
+    non_empty = [t.strip() for t in texts if t and t.strip()]
+    if not non_empty:
+        return True
+    from .vector import _is_footer_row  # noqa: PLC0415
+    if _is_footer_row([{'text': t} for t in non_empty]):
+        return True
+    joined = ' '.join(non_empty)
+    if _PAGE_LABEL_RE.fullmatch(joined):
+        return True
+    if allow_single_digit and len(non_empty) == 1:
+        tok = non_empty[0].strip('-–—. ')
+        if tok.isdigit():
+            return True
+    return False
+
+
 def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float], ready: dict,
                            page_idx: int = 0) -> tuple[list[dict], list[dict]]:
     """Maps embedded digital PDF words (in PDF points) onto the clean page's coordinates and groups them into
@@ -544,8 +599,8 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
     from .scripts import normalize_lyric  # noqa: PLC0415
     from .staves import line_y  # noqa: PLC0415
     from .vector import (  # noqa: PLC0415
-        _HYPHENS, _VOICE_MARGIN_LABELS, _is_aloisen, _is_footer_row,
-        _is_nwc, _is_smufl, _is_sonata, _is_special_music,
+        _HYPHENS, _VOICE_MARGIN_LABELS, _is_aloisen,
+        _is_nwc, _is_smufl, _is_sonata, _is_special_music, _is_symbolic_ornament_font,
     )
 
     pg_w, pg_h = float(page_size[0]), float(page_size[1])
@@ -584,13 +639,14 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
     mapped: list[dict] = []
     for w in raw_words:
         fname = w.get('fontname') or ''
-        if (fname.lower() in ('', 'unknown') or _is_sonata(fname) or _is_smufl(fname) or _is_aloisen(fname)
+        if (fname.lower() in ('', 'unknown') or _is_symbolic_ornament_font(fname)
+                or _is_sonata(fname) or _is_smufl(fname) or _is_aloisen(fname)
                 or _is_nwc(fname) or _is_special_music(fname) or any(bf in fname for bf in byz_skip)):
             continue
         raw_text = w.get('text', '')
         if '(cid:' in raw_text or (float(w['bottom']) - float(w['top'])) < 2.0:
             continue
-        raw_norm = normalize_lyric(raw_text, fname)
+        raw_norm = _strip_pua_and_cid(normalize_lyric(raw_text, fname))
         if not raw_norm.strip():
             continue
         gx0, gx1 = float(w['x0']) * sx, float(w['x1']) * sx
@@ -660,10 +716,7 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
         non_empty = [it for it in grp if it['text']]
         if not non_empty:
             continue
-        if _is_footer_row(non_empty):
-            continue
-        # Drop isolated page numbers (e.g. '2', '- 3 -').
-        if len(non_empty) == 1 and non_empty[0]['text'].isdigit():
+        if _is_page_or_footer_texts([it['text'] for it in non_empty], allow_single_digit=True):
             continue
 
         row_syls: list[dict] = []
@@ -847,7 +900,29 @@ def attach_ocr_lyrics_to_vector(source: Path, page: int, result: dict, lex=None,
         result['detected_language'] = layers['detected_language']
     if not syls:
         return 0
-    count = set_under(proxy_res, syls, page=page_idx)
+    # Hygiene: strip any PUA/(cid:...) artifacts and drop copyright/footer/page-number bands.
+    clean_syls: list[dict] = []
+    by_band: dict[object, list[dict]] = {}
+    for syl in syls:
+        txt_s = _strip_pua_and_cid(str(syl.get('text') or ''))
+        if not txt_s.strip():
+            continue
+        s_copy = dict(syl, text=txt_s) if txt_s != syl.get('text') else syl
+        by_band.setdefault(s_copy.get('band'), []).append(s_copy)
+    last_staff_bot = max((st['rows'][4] for st in l_staves), default=0.0)
+    last_gap_px = max(2.0, float(vec_staves[-1]['gap']) * sy)
+    for b_key, b_syls in by_band.items():
+        b_idx = b_key[1] if isinstance(b_key, tuple) and len(b_key) >= 2 else None
+        is_bottom_margin = (
+            b_idx is not None and 0 <= b_idx < len(kept_bands)
+            and kept_bands[b_idx]['top'] > last_staff_bot + 3.5 * last_gap_px
+        )
+        if _is_page_or_footer_texts([s['text'] for s in b_syls], allow_single_digit=is_bottom_margin):
+            continue
+        clean_syls.extend(b_syls)
+    if not clean_syls:
+        return 0
+    count = set_under(proxy_res, clean_syls, page=page_idx)
     if count > 0:
         for p_note, orig_i in zip(proxy_notes, mel_indices):
             rn = orig_notes[orig_i]

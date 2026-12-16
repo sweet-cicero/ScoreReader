@@ -21,12 +21,14 @@ import json
 import logging
 import multiprocessing as mp
 import os
+import random
 import re
 import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -220,6 +222,257 @@ def _run_live_image_page(pdf_path: Path, pno: int, n_chars: int = 0,
     if sb is not None:
         return 'IMG_BYZ', sb
     return 'NO_STAVES', None
+
+
+def _multiset_f1(a: Counter, b: Counter) -> tuple[float, int, int, int]:
+    tp = sum((a & b).values())
+    na, nb = sum(a.values()), sum(b.values())
+    if na == 0 and nb == 0:
+        return 100.0, 0, 0, 0
+    f1 = 200.0 * tp / (na + nb) if (na + nb) else 0.0
+    return f1, tp, na, nb
+
+
+def _extract_two_witness_parts_and_melody(res: dict) -> tuple[list[list[dict]], list[dict]]:
+    """Extracts non-Ison staves (with ties joined) and Voice-1 top-staff soprano melody notes via MusicXML."""
+    from bench import eval_f1
+
+    with tempfile.NamedTemporaryFile('w', suffix='.musicxml', delete=False, encoding='utf-8') as tmp:
+        tmp.write(res['musicxml'])
+        tmp_path = Path(tmp.name)
+    try:
+        parsed = eval_f1.read_musicxml(tmp_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    names = res.get('names') or {}
+    non_ison: list[list[dict]] = []
+    for idx, staff_notes in enumerate(parsed['notes']):
+        if str(names.get(idx) or '').strip().lower() == 'ison':
+            continue
+        non_ison.append(eval_f1.join_ties(staff_notes))
+
+    melody: list[dict] = []
+    if non_ison:
+        top_notes = non_ison[0]
+        v1 = [n for n in top_notes if str(n.get('voice', '1')) == '1']
+        if not v1:
+            v1 = list(top_notes)
+        v1.sort(key=lambda n: (Fraction(n['on']), int(n['midi'])))
+        for n in v1:
+            if melody and Fraction(n['on']) == Fraction(melody[-1]['on']):
+                melody[-1] = n  # keep top soprano note of same-onset voice-1 chord
+            else:
+                melody.append(n)
+    return non_ison, melody
+
+
+def _two_witness_worker_init() -> None:
+    """Initializes a spawned Two-Witness worker with single-threaded OpenCV/OMR execution."""
+    os.environ['SCOREREADER_THREADS'] = '1'
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
+    os.environ['OMP_NUM_THREADS'] = '1'
+    os.environ['MKL_NUM_THREADS'] = '1'
+    try:
+        import cv2
+        cv2.setNumThreads(1)
+    except Exception:
+        pass
+
+
+def _two_witness_one(args: tuple[int, str, str]) -> dict[str, Any]:
+    """Runs vector vs 300-DPI image Two-Witness cross-check on the first vector Western page of an OCA PDF."""
+    orig_idx, root_str, rel_path = args
+    import pdfplumber
+    from scorereader.cli import prepare
+    from scorereader.reader import read_page
+    from scorereader.vector import _signs, read_pdf_page
+
+    logging.getLogger('pdfminer').setLevel(logging.ERROR)
+    pdf_path = Path(root_str) / rel_path
+    cand_pages: list[int] = []
+    try:
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            for pno, pg in enumerate(pdf.pages, 1):
+                signs, _plain, mfonts = _signs(pg)
+                if signs or mfonts:
+                    cand_pages.append(pno)
+    except Exception as exc:
+        return {'idx': orig_idx, 'rel': rel_path, 'page': 0, 'status': 'OPEN_ERR', 'error': repr(exc)}
+
+    if not cand_pages:
+        return {'idx': orig_idx, 'rel': rel_path, 'page': 0, 'status': 'SKIP_NONVEC'}
+
+    pno_hit: int | None = None
+    vec: dict | None = None
+    for pno in cand_pages:
+        try:
+            cand = read_pdf_page(pdf_path, pno, title=pdf_path.stem)
+        except Exception as exc:
+            return {'idx': orig_idx, 'rel': rel_path, 'page': pno, 'status': 'VEC_ERR', 'error': repr(exc)}
+        if cand is not None and (cand.get('notes') or any(b.get('notes') for pt in (cand.get('parts') or ()) for b in pt)):
+            pno_hit = pno
+            vec = cand
+            break
+
+    if vec is None or pno_hit is None:
+        return {'idx': orig_idx, 'rel': rel_path, 'page': 0, 'status': 'SKIP_NONVEC'}
+
+    try:
+        ready = prepare(pdf_path, pno_hit)
+        if ready is None or not ready.get('staves'):
+            return {'idx': orig_idx, 'rel': rel_path, 'page': pno_hit, 'status': 'IMG_NOSTAVES'}
+        img = read_page(ready['clean'], ready['places'], title=pdf_path.stem)
+    except Exception as exc:
+        return {'idx': orig_idx, 'rel': rel_path, 'page': pno_hit, 'status': 'IMG_ERR', 'error': repr(exc)}
+
+    vec_staves, vec_mel = _extract_two_witness_parts_and_melody(vec)
+    img_staves, img_mel = _extract_two_witness_parts_and_melody(img)
+
+    vec_mel_p = Counter(int(n['midi']) for n in vec_mel)
+    img_mel_p = Counter(int(n['midi']) for n in img_mel)
+    vec_mel_pd = Counter((int(n['midi']), round(float(n['len']), 4)) for n in vec_mel)
+    img_mel_pd = Counter((int(n['midi']), round(float(n['len']), 4)) for n in img_mel)
+
+    vec_all_p = Counter((s, int(n['midi'])) for s, st in enumerate(vec_staves) for n in st)
+    img_all_p = Counter((s, int(n['midi'])) for s, st in enumerate(img_staves) for n in st)
+    vec_all_pd = Counter((s, int(n['midi']), round(float(n['len']), 4)) for s, st in enumerate(vec_staves) for n in st)
+    img_all_pd = Counter((s, int(n['midi']), round(float(n['len']), 4)) for s, st in enumerate(img_staves) for n in st)
+
+    vec_flat_pd = Counter((int(n['midi']), round(float(n['len']), 4)) for st in vec_staves for n in st)
+    img_flat_pd = Counter((int(n['midi']), round(float(n['len']), 4)) for st in img_staves for n in st)
+
+    mel_p_f1, _, n_vec_mel, n_img_mel = _multiset_f1(vec_mel_p, img_mel_p)
+    mel_pd_f1, _, _, _ = _multiset_f1(vec_mel_pd, img_mel_pd)
+    all_p_f1, _, n_vec_all, n_img_all = _multiset_f1(vec_all_p, img_all_p)
+    all_pd_f1, _, _, _ = _multiset_f1(vec_all_pd, img_all_pd)
+    flat_pd_f1, _, _, _ = _multiset_f1(vec_flat_pd, img_flat_pd)
+
+    return {
+        'idx': orig_idx,
+        'rel': rel_path,
+        'page': pno_hit,
+        'status': 'OK',
+        'vec_staves': vec.get('staves', 0),
+        'img_staves': img.get('staves', 0),
+        'vec_sys': vec.get('systems', 0),
+        'img_sys': img.get('systems', 0),
+        'vec_key': vec.get('key', 0),
+        'img_key': img.get('key', 0),
+        'vec_clefs': list(vec.get('clefs') or ())[:4],
+        'img_clefs': list(img.get('clefs') or ())[:4],
+        'n_vec_mel': n_vec_mel,
+        'n_img_mel': n_img_mel,
+        'n_vec_all': n_vec_all,
+        'n_img_all': n_img_all,
+        'mel_p_f1': round(mel_p_f1, 4),
+        'mel_pd_f1': round(mel_pd_f1, 4),
+        'all_p_f1': round(all_p_f1, 4),
+        'all_pd_f1': round(all_pd_f1, 4),
+        'flat_pd_f1': round(flat_pd_f1, 4),
+        'mel_only_vec': sorted((vec_mel_pd - img_mel_pd).elements())[:8],
+        'mel_only_img': sorted((img_mel_pd - vec_mel_pd).elements())[:8],
+        'all_only_vec': sorted((vec_all_pd - img_all_pd).elements())[:8],
+        'all_only_img': sorted((img_all_pd - vec_all_pd).elements())[:8],
+    }
+
+
+def _select_two_witness_candidates(pdfs: list[str], target: int) -> list[str]:
+    """Builds a deterministic stratified ordering of `pdfs` so `--two-witness-limit N` is 100% reproducible."""
+    n = len(pdfs)
+    if target <= 0 or target >= n:
+        return list(pdfs)
+    primary_idx = [int(i * n / target) for i in range(target)]
+    seen = set(primary_idx)
+    rest_idx = [i for i in range(n) if i not in seen]
+    random.Random(42).shuffle(rest_idx)
+    return [pdfs[i] for i in primary_idx + rest_idx]
+
+
+def run_two_witness_audit(root: Path, pdfs: list[str], limit: int, workers: int) -> dict[str, Any]:
+    """Runs deterministic Two-Witness melody & full-part cross-check across OCA vector Western PDFs."""
+    t0 = time.time()
+    ordered = _select_two_witness_candidates(pdfs, limit)
+    target = limit if limit > 0 else len(ordered)
+    tested_by_idx: dict[int, dict[str, Any]] = {}
+    errors: list[dict[str, Any]] = []
+    skipped_nonvec = 0
+
+    print(
+        f'\nRunning OCA Two-Witness melody cross-check (target={target}, workers={workers})...',
+        flush=True,
+    )
+    cursor = 0
+    done_in_run = 0
+    ctx = mp.get_context('spawn')
+    with ctx.Pool(workers, initializer=_two_witness_worker_init) as pool:
+        while len(tested_by_idx) < target and cursor < len(ordered):
+            remaining = target - len(tested_by_idx)
+            batch_sz = remaining if limit <= 0 else min(len(ordered) - cursor, max(remaining, int(remaining * 1.25) + 4))
+            jobs = [(cursor + i, str(root), ordered[cursor + i]) for i in range(batch_sz)]
+            cursor += batch_sz
+            for r in pool.imap_unordered(_two_witness_one, jobs, chunksize=1):
+                done_in_run += 1
+                orig_idx = int(r.pop('idx'))
+                st = r.get('status')
+                if st == 'SKIP_NONVEC':
+                    skipped_nonvec += 1
+                elif st in ('OPEN_ERR', 'VEC_ERR', 'IMG_ERR', 'IMG_NOSTAVES'):
+                    errors.append(r)
+                elif st == 'OK':
+                    tested_by_idx[orig_idx] = r
+                if done_in_run % 20 == 0 or len(tested_by_idx) >= target:
+                    print(
+                        f'  [two-witness] processed={done_in_run} ok={min(len(tested_by_idx), target)}/{target} '
+                        f'(skipped_nonvec={skipped_nonvec}, errors={len(errors)}, {time.time()-t0:.1f}s)',
+                        flush=True,
+                    )
+
+    cases = [tested_by_idx[i] for i in sorted(tested_by_idx)][:target]
+    n_ok = len(cases)
+    avg = lambda k: round(sum(c[k] for c in cases) / max(1, n_ok), 4)
+    disagree_mel_p = [c for c in cases if c['mel_p_f1'] < 100.0]
+    disagree_mel_pd = [c for c in cases if c['mel_pd_f1'] < 100.0]
+    disagree_all_pd = [c for c in cases if c['all_pd_f1'] < 100.0]
+
+    print(f'\n================ OCA TWO-WITNESS SUMMARY ({n_ok} PDFs in {time.time()-t0:.1f}s) ================')
+    print(f'  Melody Pitch F1     : {avg("mel_p_f1"):.2f}%  (100% exact: {n_ok - len(disagree_mel_p)}/{n_ok})')
+    print(f'  Melody Pitch+Dur F1 : {avg("mel_pd_f1"):.2f}%  (100% exact: {n_ok - len(disagree_mel_pd)}/{n_ok})')
+    print(f'  All-Parts Pitch F1  : {avg("all_p_f1"):.2f}%')
+    print(f'  All-Parts P+Dur F1  : {avg("all_pd_f1"):.2f}%  (100% exact: {n_ok - len(disagree_all_pd)}/{n_ok})')
+    print(f'  Flat Pitch+Dur F1   : {avg("flat_pd_f1"):.2f}%')
+    print(f'  Errors / NoStaves   : {len(errors)} | Skipped non-vector: {skipped_nonvec}')
+    if disagree_mel_pd:
+        print(f'\n  --- MELODY DISAGREEMENTS ({len(disagree_mel_pd)}) ---')
+        for c in disagree_mel_pd[:25]:
+            print(
+                f"    {c['rel']} (p{c['page']}): mel_p={c['mel_p_f1']:.2f}% mel_pd={c['mel_pd_f1']:.2f}% "
+                f"all_pd={c['all_pd_f1']:.2f}% flat_pd={c['flat_pd_f1']:.2f}% "
+                f"stv={c['vec_staves']}/{c['img_staves']} sys={c['vec_sys']}/{c['img_sys']} "
+                f"key={c['vec_key']}/{c['img_key']} n_mel={c['n_vec_mel']}/{c['n_img_mel']}"
+            )
+            if c['mel_only_vec'] or c['mel_only_img']:
+                print(f"      mel_only_vec={c['mel_only_vec']}  mel_only_img={c['mel_only_img']}")
+    if errors:
+        print(f'\n  --- TWO-WITNESS ERRORS ({len(errors)}) ---')
+        for er in errors[:10]:
+            print(f"    {er}")
+
+    return {
+        'total_tested': n_ok,
+        'skipped_nonvec': skipped_nonvec,
+        'errors': errors,
+        'mean_melody_pitch_f1': avg('mel_p_f1'),
+        'mean_melody_pd_f1': avg('mel_pd_f1'),
+        'mean_all_parts_pitch_f1': avg('all_p_f1'),
+        'mean_all_parts_pd_f1': avg('all_pd_f1'),
+        'mean_flat_pd_f1': avg('flat_pd_f1'),
+        'exact_melody_pitch': n_ok - len(disagree_mel_p),
+        'exact_melody_pd': n_ok - len(disagree_mel_pd),
+        'exact_all_parts_pd': n_ok - len(disagree_all_pd),
+        'melody_disagreements': disagree_mel_pd,
+        'all_cases': cases,
+    }
 
 
 def _audit_one(args: tuple[str, str, bool, bool]) -> dict[str, Any]:
@@ -739,6 +992,34 @@ def run_self_tests() -> None:
         assert (out_h / 'synth_hymn-p1.abc').is_file() and (out_h / 'synth_hymn-p2.abc').is_file()
         assert all(isinstance(pg.get('systems'), int) for pg in summ_h['pages'] if pg.get('read')), summ_h['pages']
 
+    # 6. Two-Witness MusicXML melody extraction: excludes Ison part, joins ties, and keeps top soprano chord note.
+    from scorereader.music import musicxml as build_musicxml
+    tw_parts = [
+        [{
+            'clef': 'G', 'key': 0, 'time': (4, 4, None),
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4, 'midi': 67, 'tie_start': True},
+                {'onset': Fraction(0), 'length': Fraction(2), 'voice': 1, 'step': 'E', 'alter': 0, 'octave': 4, 'midi': 64},
+                {'onset': Fraction(2), 'length': Fraction(2), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4, 'midi': 67, 'tie_stop': True},
+                {'onset': Fraction(0), 'length': Fraction(4), 'voice': 2, 'step': 'C', 'alter': 0, 'octave': 4, 'midi': 60},
+            ],
+        }],
+        [{
+            'clef': 'G', 'key': 0, 'time': (4, 4, None),
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'step': 'D', 'alter': 0, 'octave': 4, 'midi': 62},
+            ],
+        }],
+    ]
+    tw_res = {'musicxml': build_musicxml(tw_parts, 'TWTest', {1: 'Ison'}), 'names': {1: 'Ison'}}
+    tw_staves, tw_mel = _extract_two_witness_parts_and_melody(tw_res)
+    assert len(tw_staves) == 1, f'Expected Ison part excluded, got {len(tw_staves)} parts'
+    assert len(tw_mel) == 1 and tw_mel[0]['midi'] == 67 and float(tw_mel[0]['len']) == 4.0, (
+        f'Expected tied soprano G4=4.0, got {tw_mel}'
+    )
+    f1_self, _, _, _ = _multiset_f1(Counter(n['midi'] for n in tw_mel), Counter([67]))
+    assert f1_self == 100.0, f'Expected 100.0 self F1, got {f1_self}'
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description='Audit OCA Liturgical Music PDFs through ScoreReader.')
@@ -751,6 +1032,9 @@ def main() -> int:
     ap.add_argument('--update-img-cache', action='store_true', help='Persist any newly evaluated image pages back into audit_all_img.json')
     ap.add_argument('--hymn', action='store_true', help='Also run end-to-end multi-page scorereader.cli.read_hymn(--abc) audit')
     ap.add_argument('--hymn-only', action='store_true', help='Run only the end-to-end multi-page read_hymn(--abc) audit')
+    ap.add_argument('--two-witness', action='store_true', help='Run reproducible vector-vs-image Two-Witness melody cross-check on OCA PDFs')
+    ap.add_argument('--two-witness-limit', type=int, default=100, help='Number of OCA vector PDFs for --two-witness (0 = all)')
+    ap.add_argument('--two-witness-strict', action='store_true', help='Exit non-zero if --two-witness finds any melody/part disagreement')
     ap.add_argument('--self-test', action='store_true', help='Run offline self-tests and exit')
     ap.add_argument('--out', default='out/oca-music/audit_report.json')
     args = ap.parse_args()
@@ -770,8 +1054,11 @@ def main() -> int:
     pdfs_scheduled = sorted(pdfs, key=lambda rel: -(root / rel).stat().st_size)
 
     report_payload: dict[str, Any] = {}
+    run_main_audit = not args.hymn_only and (
+        not args.two_witness or args.image_fallback or args.hymn or args.update_img_cache
+    )
 
-    if not args.hymn_only:
+    if run_main_audit:
         cache_path = Path(args.img_cache) if args.img_cache else (root / 'audit_all_img.json')
         use_cache = (not args.no_img_cache) and (not args.image_fallback) and cache_path.is_file()
         img_cache = load_img_cache(cache_path) if use_cache else {}
@@ -960,16 +1247,28 @@ def main() -> int:
             'failures': h_fail,
         }
 
+    if args.two_witness:
+        tw_res = run_two_witness_audit(root, pdfs, args.two_witness_limit, args.workers)
+        report_payload['two_witness'] = tw_res
+
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(report_payload, indent=2), encoding='utf-8')
     print(f'Wrote report -> {out_p}', flush=True)
+    tw_fail = False
+    if args.two_witness:
+        tw = report_payload['two_witness']
+        if tw.get('errors'):
+            tw_fail = True
+        if args.two_witness_strict and (tw.get('melody_disagreements') or tw.get('exact_all_parts_pd', 0) < tw.get('total_tested', 0)):
+            tw_fail = True
     has_failures = (
         report_payload.get('crashes', 0) > 0
         or report_payload.get('bad_xml', 0) > 0
         or report_payload.get('bad_abc', 0) > 0
         or report_payload.get('vec_none', 0) > 0
         or report_payload.get('hymn_e2e', {}).get('fail', 0) > 0
+        or tw_fail
     )
     return 1 if has_failures else 0
 
