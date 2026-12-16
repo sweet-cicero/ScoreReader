@@ -1515,8 +1515,11 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                     next_band is not None and next_row is not None
                     and _is_cue_band(next_band, next_row, None, None, staves[index], space)
                 )
+                row_span_i = (float(row[-1]['x1']) - float(row[0]['x0'])) if row else 0.0
+                staff_w_i = max(space, float(staves[index]['x1'] - staves[index]['x0']))
+                cue_title_ok = closer_to_next or (len(row) <= 6 and row_span_i < 0.40 * staff_w_i) or not any(s.get('join') for s in row)
                 if inter_system and gap_above > 4.2 * space and (
-                    next_is_cue
+                    (next_is_cue and cue_title_ok)
                     or (width >= 2 and staves[index]['number'] == width - 1 and bottom_usually_silent and closer_to_next)
                 ):
                     continue
@@ -1597,6 +1600,11 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             if (index in above_spans_of or paren_v2_cols) and verse == 1:
                 spans = above_spans_of.get(index, ())
                 taken = above_cols_of.get(index, set())
+                shared_paren_cols = {
+                    c_j for c_j in paren_v2_cols
+                    if index not in above_spans_of
+                    and any(result['notes'][at]['voice'] == 1 and not result['notes'][at].get('tie_stop') for at in columns[c_j])
+                }
                 count += _emit_entries(
                     index, columns, texts, first, final, work,
                     lambda col_j, _top, spans=spans, taken=taken, pcols=paren_v2_cols: (
@@ -1605,6 +1613,9 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
                     ),
                     prefer_v2_cols=paren_v2_cols,
                 )
+                if shared_paren_cols:
+                    shared_texts = {c_j: texts[c_j] for c_j in shared_paren_cols}
+                    _emit_entries(index, columns, shared_texts, first, final, work, lambda _j, _top: 1)
             else:
                 v_out = verse + 1 if index in above_spans_of else verse
                 count += _emit_entries(index, columns, texts, first, final, work, lambda _j, _top, v=v_out: v)

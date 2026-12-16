@@ -238,7 +238,7 @@ HIGH_FREQ_WORDS: dict[str, int] = {
     'hour': 400, 'hours': 300, 'week': 300, 'month': 300, 'dawn': 400, 'dusk': 200,
     'east': 400, 'west': 400, 'north': 300, 'south': 300, 'rain': 300, 'snow': 300,
     'song': 400, 'tune': 300, 'note': 300, 'tone': 300, 'bell': 300, 'bells': 300, 'harp': 300,
-    'nature': 300,
+    'nature': 300, 'beam': 200,
 }
 
 # Standard public-domain general English & universal sacred/choral phrase blocks
@@ -321,6 +321,8 @@ PUBLIC_PHRASES = [
     'in es-sence', 'es-sence and', 'who mys-ti-cal-ly', 'know thee', 'o vir-gin',
     'vir-gin a-lone', 'with-out cor-rup-tion', 'cor-rup-tion didst', 'sal-va-tion of',
     'and be', 'o zi-on', 'nativity o', 'father son', 'o virgin', 'virgin alone',
+    'who sing to thee', 'tend the beam', 'the beam and', 'rejoice when the',
+    'didst bring forth', 'when they', 'they who',
 ]
 
 # Unambiguous standard English dictionary hyphenations for common choral/English multi-syllable words.
@@ -468,6 +470,8 @@ STANDARD_HYPHENATIONS: dict[str, str] = {
     'together': 'to-geth-er',
     'himself': 'him-self',
     'herself': 'her-self',
+    'prefestival': 'pre-fes-ti-val',
+    'sanctifieth': 'sanc-ti-fi-eth',
     'itself': 'it-self',
     'myself': 'my-self',
     'thyself': 'thy-self',

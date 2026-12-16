@@ -2648,7 +2648,7 @@ def _whole(syllables: list[dict], known: dict[str, int], ways: dict[str, tuple[s
             and (has_vowelless or (
                 sum(c in VOWELS for c in pieces[0]) == 1
                 and pieces[1] in ('u', 're', 'dge', 'se', 'ce', 'te', 've', 'ne', 'me', 'ze')
-            ))
+            ) or (pieces[0].endswith('i') and pieces[1] == 'ed'))
         )
         if len(run) > 1 and all(pieces) and known.get(whole, 0) >= 1 and whole not in parted and whole not in ways \
                 and not run[-1]['join'] and all(any(sign in VOWELS for sign in text) for text in beside + pieces[:1]) \
@@ -2728,8 +2728,23 @@ def _parted(syllables: list[dict], ways: dict[str, tuple[str, ...]]) -> list[dic
             continue
         signs = [(part, at) for part in word for at in range(len(part['text']))]
         p_alphas = [''.join(c for c in p['text'].lower() if c.isalpha()) for p in word]
+        if len(word) >= 3 and p_alphas[0] == 'alle' and tuple(p_alphas[1:]) in (('lu', 'i', 'a'), ('lu', 'ia')):
+            w0 = word[0]
+            t0 = w0['text']
+            alphas0 = [i for i, ch in enumerate(t0) if ch.isalpha()]
+            if len(alphas0) == 4:
+                cut = alphas0[1] + 1
+                mid_x = 0.5 * (float(w0['x0']) + float(w0['x1']))
+                found.append(dict(w0, text=t0[:cut], x1=mid_x, join=True))
+                found.append(dict(w0, text=t0[cut:], x0=mid_x, join=True))
+                found.extend(word[1:])
+                word = []
+                continue
         way = ways.get(''.join(p_alphas))
-        snap_pair = bool(way and len(way) == len(word) == 2 and p_alphas == ['e', 'ver'] and tuple(p_alphas) != way)
+        snap_pair = bool(
+            way and len(way) == len(word) and tuple(p_alphas) != way
+            and (p_alphas == ['e', 'ver'] or tuple(p_alphas) == ('con', 'se', 'cra', 'ted'))
+        )
         if way and (len(way) > len(word) or snap_pair):
             ends, letters = [], 0          # the number of the last sign of each syllable
             for piece in way:
@@ -3381,14 +3396,19 @@ def _unread(words: list[tuple[str, float, float, float]], grey: np.ndarray, band
     found = []
     # A bar line that was read as a stroke covers no letter: its box can begin in one.
     words = [word for word in words if word[0].strip('|')]
-    for (_, _, before, _), (_, after, _, _) in zip(words, words[1:]):
-        first, last = max(0, int(before) + 1), min(grey.shape[1], int(after))
-        if last - first < (least + 2 * apart) * high:
+    spans = [
+        (max(0, int(before) + 1), min(grey.shape[1], int(after)), True)
+        for (_, _, before, _), (_, after, _, _) in zip(words, words[1:])
+    ]
+    if words and int(band.get('x1', 0)) > int(words[-1][2]) + 1:
+        spans.append((max(0, int(words[-1][2]) + 1), min(grey.shape[1], int(band['x1'])), False))
+    for first, last, is_mid in spans:
+        if last - first < (least + (2 if is_mid else 1) * apart) * high:
             continue
         columns = (grey[top:bottom + 1, first:last] < 128).any(axis=0)
         edges = np.flatnonzero(np.diff(np.concatenate(([0], columns.astype(np.int8), [0]))))
         for begin, end in zip(edges[::2].tolist(), edges[1::2].tolist()):
-            if not least * high <= end - begin <= most * high or begin < apart * high or last - first - end < apart * high:
+            if not least * high <= end - begin <= most * high or begin < apart * high or (is_mid and last - first - end < apart * high):
                 continue
             piece = grey[:, first + begin:first + end] < 128
             rows = piece.any(axis=1)
@@ -4734,6 +4754,22 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                 w_parts[merged_idx:merged_idx + 2] = [comb]
                 idx += 1
                 continue
+        if len(w_parts) == 4 and whole not in known and len(p_alphas[2]) == 1 and p_alphas[2] not in VOWELS:
+            merged_tail = p_alphas[2] + p_alphas[3]
+            h3_t = [
+                (wk, ws) for wk, ws in by_len.get(3, [])
+                if known.get(wk, 0) >= 200 and ws[0] == p_alphas[0] and ws[1] == p_alphas[1]
+                and _edit_dist(merged_tail, ws[2], 1) == 1
+            ]
+            if len(h3_t) == 1:
+                wk, ws = h3_t[0]
+                row_up = sum(ch.isupper() for p in w_parts for ch in p['text']) > sum(ch.islower() for p in w_parts for ch in p['text'])
+                a_p, b_p = w_parts[2], w_parts[3]
+                new_t = ws[2].upper() if row_up else _apply_case(b_p['text'], ws[2])
+                w_parts[2:4] = [dict(a_p, text=new_t, x1=b_p['x1'], join=b_p['join'])]
+                alphas[idx] = wk
+                idx += 1
+                continue
 
         # 1b. Collapse 4-piece OCR-split 3-syl choral word (e.g. 'MYS-Tic-I-Cy' -> 'MYS-TI-C'LY' / 'mysticly').
         if len(w_parts) == 4 and whole not in known and len(p_alphas[0]) >= 3:
@@ -4803,6 +4839,31 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                 alphas[idx:idx + 1] = [p_alphas[0], split_cands[0]]
                 idx += 2
                 continue
+        if len(w_parts) == 2 and p_alphas[0] in known and whole not in known and len(p_alphas[1]) == 1 \
+                and p_alphas[1] not in ('a', 'e', 'i', 'o', 'u', 'y', 's') and w_parts[1].get('sure', 0.0) < 40.0 \
+                and not (carried_l and known.get(carried_l + whole, 0) > 0):
+            w_parts[0]['join'] = False
+            w_parts.pop()
+            alphas[idx] = p_alphas[0]
+            idx += 1
+            continue
+        if unparted_1syl and max(p.get('sure', 0.0) for p in w_parts) < 42.0 and idx + 1 < len(words):
+            w_nxt = words[idx + 1]
+            nxt_pa = [''.join(ch for ch in q['text'].lower() if ch.isalpha()) for q in w_nxt]
+            if len(w_nxt) >= 2 and all(nxt_pa):
+                rep_hits = [
+                    (wk, ws) for wk, ws in by_len.get(len(w_nxt) + 1, [])
+                    if known.get(wk, 0) >= 200 and ws[1:] == tuple(nxt_pa)
+                    and ((prev_w, wk) in pairs or (idx + 2 < len(words) and (wk, alphas[idx + 2]) in pairs)
+                         or (not prev_w and idx + 2 >= len(words)))
+                ]
+                if len(rep_hits) == 1:
+                    wk, ws = rep_hits[0]
+                    comb_p = dict(w_parts[0], text=_apply_case(w_parts[0]['text'], ws[0]), x1=w_parts[1]['x1'], join=True)
+                    words[idx:idx + 2] = [[comb_p] + w_nxt]
+                    alphas[idx:idx + 2] = [wk]
+                    idx += 1
+                    continue
         if unparted_1syl and (prev_w or nxt_w):
             # 1-syllable known word erroneously hyphenated (e.g. 'ag-e of' -> 'ag-es of'):
             # check for a unique high-frequency 2-syllable word 1 edit away with bigram support.
@@ -5070,7 +5131,11 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
                 if _edit_dist(cur, cand, 1) == 1:
                     cnt = known.get(cand, 0)
                     if len(cand) == len(cur):
-                        if cnt >= 25 and (cnt >= min_ratio * max(1, cur_cnt) or (cnt >= 100 and cnt >= 3 * cur_cnt and w_parts[0].get('sure', 0.0) < 92.0)):
+                        if cnt >= 25 and (
+                            cnt >= min_ratio * max(1, cur_cnt)
+                            or (cnt >= 100 and cnt >= 3 * cur_cnt and w_parts[0].get('sure', 0.0) < 92.0)
+                            or (cnt >= 400 and w_parts[0].get('sure', 0.0) < 90.0)
+                        ):
                             cands.append(cand)
                     elif cnt >= 100 and (
                         (cnt >= 3 * max(1, cur_cnt) and w_parts[0].get('sure', 0.0) < 92.0)
@@ -5144,7 +5209,13 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
                 and len(w0_raw) == len(t1)
                 and not ((prev, t1) in pairs and (t1, t2) in pairs)
             )
-            if clean_join and joined in known and (t1 not in known or t2 not in known):
+            w0_p, w1_p = words[idx][0], words[idx + 1][0]
+            touch_join = (
+                clean_join and joined in known and known.get(joined, 0) >= 100
+                and (float(w1_p['x0']) - float(w0_p['x1'])) <= 2.0
+                and bool(prev and (prev, joined) in pairs and (prev, t1) not in pairs)
+            )
+            if clean_join and joined in known and ((t1 not in known or t2 not in known) or touch_join):
                 has_pair_j = (not prev or (prev, joined) in pairs) or (not nxt or (joined, nxt) in pairs)
                 if known.get(joined, 0) >= 100 or has_pair_j:
                     w0, w1 = words[idx][0], words[idx + 1][0]
@@ -5192,6 +5263,11 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
                 su_c = float(w[0].get('sure', 0.0))
                 p_a = m_alphas[idx_c - 1] if idx_c > 0 else ''
                 n_a = m_alphas[idx_c + 1] if idx_c + 1 < len(merged) else ''
+                if a_c == 'i' and (float(w[0]['x1']) - float(w[0]['x0'])) <= 7.0 and su_c < 75.0:
+                    if 0 < idx_c < len(merged) - 1 and p_a and n_a and (p_a, 'i') not in pairs and ('i', n_a) not in pairs:
+                        continue
+                    if idx_c == len(merged) - 1 and idx_c > 0 and merged[idx_c - 1][-1]['text'].rstrip().endswith(('.', '!', '?')):
+                        continue
                 if a_c == 'i' and 0 < idx_c < len(merged) - 1 and su_c < 55.0 \
                         and p_a and n_a and (p_a, 'i') not in pairs and ('i', n_a) not in pairs \
                         and ((p_a, n_a) in pairs or (p_a in _preps and n_a in _obj_pron)):
@@ -5545,7 +5621,13 @@ def _recover_gap_words(row: list[dict], others: list[list[dict]], known: dict[st
                 continue
             ta = letters(nxt_w)
             su = float(tok.get('sure', 0.0))
-            if last_join and ta and (la + ta) in known and su >= 25.0:
+            joined_back = bool(
+                last_join and ta and any(
+                    ''.join(letters(w) for w in out[-k:]) + ta in known
+                    for k in range(1, min(4, len(out)) + 1)
+                )
+            )
+            if last_join and ta and joined_back and su >= 25.0:
                 sc = 150.0 + su
                 if best_tail is None or sc > best_tail[0]:
                     best_tail = (sc, dict(tok))
@@ -5655,6 +5737,28 @@ def _mend_cross_row(voice_rows: list[list[dict]], known: dict[str, int],
                         tail_w[0]['join'] = True
                         r_prev.pop()
                         continue
+        if not open_tail and ways and len(pw) >= 3 and len(pw[-1]) == 1 and len(pw[-2]) == 1 \
+                and len(head_w) == 1 and head_w[0].get('sure', 0.0) < 65.0:
+            p_a2, p_a1 = letters(pw[-2]), tail_a
+            p_prev3 = letters(pw[-3])
+            nxt_h = letters(nw[1]) if len(nw) >= 2 else ''
+            hits3x = [
+                (wk, ws) for wk, ws in ways.items()
+                if len(ws) == 3 and known.get(wk, 0) >= 150
+                and ws[0] == p_a2 and ws[1] == p_a1 and ws[2] != head_a
+                and (sorted(ws[2]) == sorted(head_a) or _edit_dist(head_a, ws[2], 1) == 1)
+                and ((p_prev3 and (p_prev3, wk) in pairs) or (nxt_h and (wk, nxt_h) in pairs))
+            ]
+            if len(hits3x) == 1:
+                ws = hits3x[0][1]
+                pw[-2][0]['join'] = True
+                pw[-1][0]['join'] = True
+                head_w[0]['text'] = _apply_case(head_w[0]['text'], ws[2])
+                continue
+        if not open_tail and len(tail_w) == 2 and [_fold_alpha(p['text']) for p in tail_w] == ['mys', 'tic'] and head_a == 'cly':
+            tail_w[1]['text'] = _apply_case(tail_w[1]['text'], 'ti')
+            tail_w[1]['join'] = True
+            continue
 
         # 4. Row-final low-confidence 'I' between prev word and next row's opening word
         #    (e.g. 'WOR-SHIP I(16)' + 'FA-THER' -> 'WOR-SHIP THE' + 'FA-THER').
@@ -5960,6 +6064,15 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                             return True
             return False
 
+        bh_pk = max(1.0, float(band.get('bottom', 0.0) - band.get('top', 0.0)))
+        dropped_tail_x0 = None
+        if best is not None and best[0]:
+            last_bx1 = float(best[0][-1]['x1'])
+            tail_toks = [float(l) for t, l, r, _ in read(HIGH) if any(c.isalpha() for c in t) and float(l) > last_bx1 + 0.3 * bh_pk]
+            if tail_toks:
+                dropped_tail_x0 = min(tail_toks)
+        has_unread_tail = (dropped_tail_x0 is not None) or bool(_unread(read(HIGH), grey, band))
+
         if best is not None and best[1] >= 0 and known and mend and size > -ENH_LYRICNET:
             h_old_g, t_old_g = _held(best[0], known)
             oov_old_g = t_old_g - h_old_g
@@ -5970,15 +6083,15 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
             bad_open_g = bool(best[0]) and bool(best[0][-1].get('join')) and bool(last_w_g) and last_w_g not in heads_g
             if (t_old_g >= 6 and oov_old_g == 0 and not _has_tess_junk(best[0]) and not bad_open_g
                     and not _has_leading_stray_1let(best[0]) and not _has_bad_hyph(best[0])
-                    and not _unread(read(HIGH), grey, band)):
+                    and not has_unread_tail):
                 if size < 0 and ((s_old_g >= 86.0 and min_s_g >= 58.0) or (t_old_g >= 8 and s_old_g >= 68.0 and min_s_g >= 45.0)):
                     continue
                 if number >= 1 and ((s_old_g >= 90.0 and min_s_g >= 65.0) or (t_old_g >= 8 and s_old_g >= 74.0 and min_s_g >= 52.0)):
                     continue
-            if oov_old_g <= 1 and ((s_old_g >= 84.0) or (t_old_g >= 8 and s_old_g >= 68.0)) and not _has_tess_junk(best[0]):
+            if oov_old_g <= 1 and ((s_old_g >= 84.0) or (t_old_g >= 8 and s_old_g >= 68.0)) and not _has_tess_junk(best[0]) and not has_unread_tail:
                 if size in tuple(-sz for sz in (AGAIN or ())) or (-ENH_STRETCH < size <= -ENH_OTSU):
                     continue
-            if -FEW_SIZE <= size <= -ENH_STRETCH and oov_old_g < 2 and not _unread(read(HIGH), grey, band):
+            if -FEW_SIZE <= size <= -ENH_STRETCH and oov_old_g < 2 and not has_unread_tail:
                 continue
 
         if size <= -ENH_LYRICNET:
@@ -5994,11 +6107,11 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                     last_w_sk = ''.join(c for p in _read_words(best[0])[-1] for c in p['text'].lower() if c.isalpha()) if best[0] else ''
                     bad_open_sk = bool(best[0]) and bool(best[0][-1].get('join')) and bool(last_w_sk) and last_w_sk not in heads_sk
                     if crisp_page:
-                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk \
+                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk and not has_unread_tail \
                                 and (s_old_sk >= 84.0 or (s_old_sk >= 76.0 and min_s_sk >= 60.0)):
                             continue
                     else:
-                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk \
+                        if t_old >= 6 and oov_old == 0 and not _has_tess_junk(best[0]) and not bad_open_sk and not has_unread_tail \
                                 and not _has_leading_stray_1let(best[0]) and not _has_bad_hyph(best[0]) \
                                 and s_old_sk >= 90.0 and min_s_sk >= 65.0:
                             continue
