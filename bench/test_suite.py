@@ -6162,10 +6162,19 @@ def test_gate2_auto_lang_lexicon_hygiene_and_headnet_off() -> None:
         ocr.read_rows(lay_blank, lex=eng_lex, language_spec='auto')
         assert lay_blank.get('detected_language') == 'eng', lay_blank.get('detected_language')
 
-        # 2b. Pure punctuation / barline noise strip ('--- ||| ...') -> 'eng'
+        # 2b. Pure punctuation / barline noise strip ('--- ||| ...') -> 'eng' (both detect_strips_language & read_rows)
         noise_strip = np.full((44, 400), 255, dtype=np.uint8)
         cv2.putText(noise_strip, '--- ||| ...', (40, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 0, 2)
         assert ocr.detect_strips_language([(noise_strip, 0.0, 44.0)], page_height=1000)[0] == 'eng'
+        lay_noise = {
+            'grey': np.vstack([np.full((120, 520), 255, dtype=np.uint8),
+                               np.pad(noise_strip, ((0, 0), (50, 70)), constant_values=255)]),
+            'space': 20.0,
+            'staves': [st_auto],
+            'words': [{'top': 120, 'bottom': 164, 'x0': 50, 'x1': 450}],
+        }
+        ocr.read_rows(lay_noise, lex=eng_lex, language_spec='auto')
+        assert lay_noise.get('detected_language') == 'eng', lay_noise.get('detected_language')
 
         if noto_serif.is_file():
             f_lat = ImageFont.truetype(str(noto_serif), 28)
@@ -6185,7 +6194,7 @@ def test_gate2_auto_lang_lexicon_hygiene_and_headnet_off() -> None:
             ocr.read_rows(lay_to, lex=eng_lex, language_spec='auto')
             assert lay_to.get('detected_language') == 'eng', lay_to.get('detected_language')
 
-            # 2d. Degraded + melisma-underlined Greek strip -> 'grc'
+            # 2d. Degraded + melisma-underlined Greek strip -> 'grc' (both detect_strips_language & read_rows)
             im_grc = Image.new('L', (600, 44), 255)
             ImageDraw.Draw(im_grc).text((20, 2), 'Κύ- ρι- ε ἐ- λέ- η- σον', font=f_lat, fill=0)
             arr_grc = np.array(im_grc)
@@ -6196,6 +6205,7 @@ def test_gate2_auto_lang_lexicon_hygiene_and_headnet_off() -> None:
             mask_g = rng_g.random(arr_grc.shape)
             arr_grc[mask_g < 0.0075] = 0
             arr_grc[mask_g > 0.9925] = 255
+            assert ocr.detect_strips_language([(arr_grc, 0.0, 44.0)], page_height=1000, eng_known=eng_known)[0] == 'grc'
             lay_grc = {
                 'grey': np.vstack([np.full((120, 640), 255, dtype=np.uint8),
                                    np.pad(arr_grc, ((0, 0), (20, 20)), constant_values=255)]),
