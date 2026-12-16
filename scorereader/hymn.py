@@ -250,21 +250,13 @@ def _page_ties(before: list[dict], after: list[dict]) -> None:
     }
     active_going = [note for note in going if id(note) not in blocked_going]
     active_coming = [note for note in coming if id(note) not in blocked_coming]
-    last_voices = {n.get('voice', 1) for n in last}
-    first_voices = {n.get('voice', 1) for n in first}
-    shared_to_split = (len(last_voices) == 1 and len(active_going) >= 2 and len(first_voices) == 2)
-    split_to_shared = (len(first_voices) == 1 and len(active_coming) >= 2 and len(last_voices) == 2)
 
-    def _matches(a: dict, pool: list[dict], allow_shared_voice: bool) -> bool:
-        if any(other['midi'] == a['midi'] and other.get('voice', 1) == a.get('voice', 1) for other in pool):
-            return True
-        if allow_shared_voice:
-            return any(other['midi'] == a['midi'] for other in pool)
-        return False
+    def _matches(a: dict, pool: list[dict]) -> bool:
+        return any(other['midi'] == a['midi'] and other.get('voice', 1) == a.get('voice', 1) for other in pool)
 
     for note in going:
-        if id(note) in blocked_going or not _matches(note, active_coming, shared_to_split or split_to_shared):
+        if id(note) in blocked_going or not _matches(note, active_coming):
             note['tie_start'] = False
     for note in coming:
-        if id(note) in blocked_coming or not _matches(note, active_going, shared_to_split or split_to_shared):
+        if id(note) in blocked_coming or not _matches(note, active_going):
             note['tie_stop'] = False

@@ -1446,7 +1446,21 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     for v in (1, 2)
                 ]
                 _active = [s for s in _v_sums if s > 0]
-                if _active and any(s >= Fraction(3) and s.denominator == 1 for s in _active):
+                _r_len = max(e['length'] for e in _c0)
+                _other_sums = [
+                    sum((min(e['length'] for e in col if e['voice'] == v)
+                         for col in bar_cols if any(e['voice'] == v for e in col)), Fraction(0))
+                    for bar_cols in measures[1:]
+                    for v in (1, 2)
+                    if any(e['voice'] == v for col in bar_cols for e in col)
+                ]
+                if _active and any(
+                    s >= Fraction(4) and s.denominator == 1
+                    and (_r_len < Fraction(1)
+                         or (s + _r_len not in (Fraction(6), Fraction(8), Fraction(12))
+                             and (s + _r_len) not in _other_sums))
+                    for s in _active
+                ):
                     measures = [measures[0][1:], *measures[1:]]
     base = key_alters(key)
     out = []
@@ -1494,6 +1508,24 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     elif min(e['place'] for e in hollows) > max(e['place'] for e in filleds):
                         for e in (hollows if v == 2 else filleds):
                             e['voice'] = 3 - v
+            elif len(notes_c) >= 3 and vs_c == {1, 2}:
+                for v in (1, 2):
+                    v_notes = [e for e in notes_c if e['voice'] == v]
+                    o_notes = [e for e in notes_c if e['voice'] == 3 - v]
+                    hollows = [e for e in v_notes if e['head'].get('hollow') and e['length'] >= Fraction(2)]
+                    filleds = [e for e in v_notes if not e['head'].get('hollow') and e['length'] < Fraction(2)]
+                    if (hollows and filleds and len(hollows) + len(filleds) == len(v_notes)
+                            and o_notes and all(e['head'].get('hollow') and e['length'] == hollows[0]['length'] for e in o_notes)):
+                        if v == 1 and max(e['place'] for e in hollows) < min(e['place'] for e in filleds) \
+                                and max(e['place'] for e in o_notes) < min(e['place'] for e in filleds):
+                            for e in hollows:
+                                e['voice'] = 2
+                            break
+                        if v == 2 and min(e['place'] for e in hollows) > max(e['place'] for e in filleds) \
+                                and min(e['place'] for e in o_notes) > max(e['place'] for e in filleds):
+                            for e in hollows:
+                                e['voice'] = 1
+                            break
         for ci in range(len(columns) - 1):
             c0 = [e for e in columns[ci] if not e.get('rest')]
             c1 = [e for e in columns[ci + 1] if not e.get('rest')]
@@ -1669,23 +1701,93 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                     elif _n['onset'] > Fraction(0):
                         _n['tie_stop'] = False
         # Reconcile cross-bar ties between consecutive bars on this staff (`bi_bar > 0`).
-        # Allow a valid downbeat tie (onset == 0) whose voice changed across the barline (e.g. polyphonic <-> unison)
-        # so long as pitch_key and alter match at onset == 0.
+        # Only preserve a downbeat tie (onset == 0) when both voice and pitch/alter match across the barline,
+        # reconciling voice IDs on safe chord/single-voice transitions so MusicXML and ABC ties stay balanced.
         if bi_bar > 0:
             matched_in: set[tuple[int, tuple[int, int]]] = set()
-            for _n in notes:
-                if _n.get('rest') or not _n.get('tie_stop'):
+            downbeat_stops = [
+                _n for _n in notes
+                if not _n.get('rest') and _n.get('tie_stop') and _n['onset'] == Fraction(0)
+            ]
+            for _n in downbeat_stops:
+                _pk = ((MIDDLE[clef] + _n['place']) % 7, _n['place'])
+                _tk = (_n['voice'], _pk)
+                if _tk in incoming_ties and _n['alter'] == incoming_ties[_tk][0]:
+                    matched_in.add(_tk)
+            for _n in downbeat_stops:
+                _pk = ((MIDDLE[clef] + _n['place']) % 7, _n['place'])
+                _tk = (_n['voice'], _pk)
+                if _tk in matched_in:
                     continue
-                if _n['onset'] == Fraction(0):
-                    _pk = ((MIDDLE[clef] + _n['place']) % 7, _n['place'])
-                    _tk = (_n['voice'], _pk)
-                    _tk_alt = (3 - _n['voice'], _pk)
-                    if _tk in incoming_ties and _n['alter'] == incoming_ties[_tk][0]:
+                _v_curr = _n['voice']
+                _v_prev = 3 - _v_curr
+                _tk_alt = (_v_prev, _pk)
+                if _tk_alt not in incoming_ties or _tk_alt in matched_in:
+                    continue
+                _prev_alter, _prev_n = incoming_ties[_tk_alt]
+                if _n['alter'] != _prev_alter:
+                    continue
+                _prev_bar = out[-1] if out else []
+                _moved = False
+                # Case 1: `_prev_n` is in a split chord at `p_ons` where `_v_curr` also has a same-length note
+                # and another `_v_prev` note stays at `p_ons` (so neither voice loses its rhythm).
+                if _prev_bar and not _prev_n.get('tie_stop'):
+                    _p_ons, _p_len = _prev_n['onset'], _prev_n['length']
+                    if (any(x is not _prev_n and not x.get('rest') and x['onset'] == _p_ons
+                            and x['voice'] == _v_prev and x['length'] == _p_len for x in _prev_bar)
+                            and any(not x.get('rest') and x['onset'] == _p_ons
+                                    and x['voice'] == _v_curr and x['length'] == _p_len for x in _prev_bar)
+                            and not any(not x.get('rest') and x['onset'] == _p_ons
+                                        and x['voice'] == _v_curr and x['place'] == _prev_n['place'] for x in _prev_bar)):
+                        _prev_n['voice'] = _v_curr
+                        incoming_ties[_tk] = incoming_ties.pop(_tk_alt)
                         matched_in.add(_tk)
-                    elif _tk_alt in incoming_ties and _n['alter'] == incoming_ties[_tk_alt][0]:
-                        matched_in.add(_tk_alt)
-                    else:
-                        _n['tie_stop'] = False
+                        _moved = True
+                # Case 2: `_n` is in a split downbeat chord in `notes` where `_v_prev` also has a same-length note
+                # and another `_v_curr` note stays at onset 0.
+                if (not _moved
+                        and any(x is not _n and not x.get('rest') and x['onset'] == Fraction(0)
+                                and x['voice'] == _v_curr and x['length'] == _n['length'] for x in notes)
+                        and any(not x.get('rest') and x['onset'] == Fraction(0)
+                                and x['voice'] == _v_prev and x['length'] == _n['length'] for x in notes)
+                        and not any(not x.get('rest') and x['onset'] == Fraction(0)
+                                    and x['voice'] == _v_prev and x['place'] == _n['place'] for x in notes)):
+                    _n['voice'] = _v_prev
+                    if _n.get('tie_start'):
+                        if _tk in next_tied:
+                            next_tied[_tk_alt] = next_tied.pop(_tk)
+                        if _tk in active_ties:
+                            active_ties[_tk_alt] = active_ties.pop(_tk)
+                    matched_in.add(_tk_alt)
+                    _moved = True
+                # Case 3: `curr_bar` is single-voice (`{_v_curr}`) with no same-voice matched incoming ties.
+                if not _moved and not matched_in and {x['voice'] for x in notes} == {_v_curr}:
+                    for _x in notes:
+                        _x['voice'] = _v_prev
+                    next_tied = {(_v_prev if k[0] == _v_curr else k[0], k[1]): v for k, v in next_tied.items()}
+                    active_ties = {(_v_prev if k[0] == _v_curr else k[0], k[1]): v for k, v in active_ties.items()}
+                    for _dn in downbeat_stops:
+                        _dpk = ((MIDDLE[clef] + _dn['place']) % 7, _dn['place'])
+                        _dtk = (_v_prev, _dpk)
+                        if _dtk in incoming_ties and _dn['alter'] == incoming_ties[_dtk][0]:
+                            matched_in.add(_dtk)
+                    _moved = True
+                # Case 4: `prev_bar` is single-voice (`{_v_prev}`) with no incoming ties of its own.
+                if (not _moved and not matched_in and _prev_bar
+                        and {x['voice'] for x in _prev_bar} == {_v_prev}
+                        and not any(x.get('tie_stop') for x in _prev_bar)):
+                    for _x in _prev_bar:
+                        _x['voice'] = _v_curr
+                    incoming_ties = {(_v_curr if k[0] == _v_prev else k[0], k[1]): v for k, v in incoming_ties.items()}
+                    for _dn in downbeat_stops:
+                        _dpk = ((MIDDLE[clef] + _dn['place']) % 7, _dn['place'])
+                        _dtk = (_v_curr, _dpk)
+                        if _dtk in incoming_ties and _dn['alter'] == incoming_ties[_dtk][0]:
+                            matched_in.add(_dtk)
+            for _n in downbeat_stops:
+                _pk = ((MIDDLE[clef] + _n['place']) % 7, _n['place'])
+                if (_n['voice'], _pk) not in matched_in:
+                    _n['tie_stop'] = False
             for _tk, (_, _prev_n) in incoming_ties.items():
                 if _tk not in matched_in:
                     _prev_n['tie_start'] = False

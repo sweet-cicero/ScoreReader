@@ -687,13 +687,6 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
             full_count = count + way.get('tail', 0) if ends and way.get('tail', 0) > 0 else None
             if not _is_bow(way, space, flat, full_count=full_count) or pencil(way, column):
                 continue
-            if (layers is not None and layers.get('crisp_page') and staff_bar is None
-                    and bool(one.get('stems')) != bool(two.get('stems'))
-                    and abs(one['cy'] - two['cy']) <= 0.15 * space
-                    and abs((way['rows'][0] - one['cy']) - (way['rows'][-1] - two['cy'])) > 0.35 * space
-                    and not any(one['cx'] + 0.2 * space < bx < two['cx'] - 0.2 * space
-                                for bx in (layers.get('tie_bars') or {}).get(one['staff'], ()))):
-                continue
             return True
     return False
 
@@ -2574,8 +2567,7 @@ def _rescue_slur_arc_ties(
                 if not chain_mids and bool(h_prev.get('stems')) != bool(h_next.get('stems')) and (
                         crosses_bar
                         or (not (h_prev.get('hollow') and h_next.get('hollow'))
-                            and abs(arc['vis_y0'] - arc['vis_y1']) > 0.35 * space)
-                        or arc['span'] < 0.70 * (h_next['cx'] - h_prev['cx'])):
+                            and abs(arc['vis_y0'] - arc['vis_y1']) > 0.35 * space)):
                     continue
                 if not crosses_bar and (not (h_prev.get('hollow') or h_next.get('hollow')) or (h_next['cx'] - h_prev['cx']) < 3.5 * space):
                     continue
