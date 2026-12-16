@@ -5523,6 +5523,26 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     elif not head.get('from_sandwiched_whole') and not head.get('_unanimous_ch2'):
                         _nn_rejected.add(hi_nn)
                         continue
+                # Reject tight slur-arc lens hollow false positives sandwiched between two nearby stemmed heads
+                # where NoteNet predicts false_positive >= 0.60 with negligible hollow/whole probability <= 0.06.
+                if (not crisp_engraved_page and head['hollow'] and not is_diam_cue and not is_bare_br
+                        and not head.get('from_sandwiched_whole') and not head.get('_unanimous_ch2')
+                        and float(pk[3]) >= 0.60 and float(pk[1] + pk[2]) <= 0.06):
+                    _sp_sl = float(staves[head['staff']].get('space') or space)
+                    _cx_sl = float(head['cx'])
+                    _ls_sl = [
+                        float(o['cx']) for oi_s, o in enumerate(heads)
+                        if o is not head and oi_s not in _nn_rejected and o['staff'] == head['staff']
+                        and o.get('stems') and 0.55 * _sp_sl <= _cx_sl - float(o['cx']) <= 3.20 * _sp_sl
+                    ]
+                    _rs_sl = [
+                        float(o['cx']) for oi_s, o in enumerate(heads)
+                        if o is not head and oi_s not in _nn_rejected and o['staff'] == head['staff']
+                        and o.get('stems') and 0.55 * _sp_sl <= float(o['cx']) - _cx_sl <= 3.20 * _sp_sl
+                    ]
+                    if _ls_sl and _rs_sl and (min(_rs_sl) - max(_ls_sl)) <= 5.00 * _sp_sl:
+                        _nn_rejected.add(hi_nn)
+                        continue
                 # Reject barline-clinging hollow FP heads when sibling staves in the same system agree on a tilted
                 # or faint barline at the exact linear x-position and vertical ink is >= 92% on this staff; recover barline.
                 if (not crisp_engraved_page and head['hollow'] and not is_diam_cue
@@ -5642,7 +5662,21 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     continue
                 # 2. Filled <-> Hollow / Whole kind refinement (never override crisp engraved pages).
                 has_t = any(head.get('tails', {}).values()) or bool(head.get('flag_ink'))
+                _nn_far_filled_mismatch = False
                 if head['hollow']:
+                    _nn_far_filled_mismatch = (
+                        not crisp_engraved_page
+                        and not head.get('stems')
+                        and h_sym is not None and float(h_sym[0]) <= 0.05 and float(h_sym[1] + h_sym[2]) >= 0.85
+                        and float(pk[0]) >= 0.90
+                        and abs(_notenet_mod.DPITCH_VALS[int(pdp.argmax())]) >= 2 and float(pdp.max()) >= 0.80
+                        and any(
+                            o is not head and o['staff'] == head['staff']
+                            and abs(float(o['cx']) - float(head['cx'])) <= 0.65 * space
+                            and abs(float(o['place']) - (float(head['place']) + _notenet_mod.DPITCH_VALS[int(pdp.argmax())])) <= 1.50
+                            for o in heads
+                        )
+                    )
                     crisp_hollow = (h_sym is not None and float(h_sym[1]) >= 0.96
                                     and float(head.get('hole', 0.0) or 0.0) >= 0.05)
                     if head['stems']:
@@ -5816,6 +5850,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             head['half_stemless'] = True
                             head['net_flip'] = True
                         elif (not is_bare_br and not crisp_engraved_page
+                                and not _nn_far_filled_mismatch
                                 and not (head.get('_sym_hollow') and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
                                                                             max(0, int(head['x0'])):int(head['x1']) + 1].mean()) < 0.82)
                                 and (
@@ -5862,6 +5897,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             head['tails'] = {}
                         head['net_flip'] = True
                     elif (not crisp_engraved_page and not has_t
+                          and not (head.get('stems') and float(head.get('hole', 0.0) or 0.0) < 0.02
+                                   and h_sym is not None and float(h_sym[0]) >= 0.96 and float(h_sym[2]) <= 0.01
+                                   and (not _printed_photocopy_page or float(head['x1'] - head['x0'] + 1) < 1.35 * space))
                           and float(pk[2]) >= 0.92 and float(pk[0]) <= 0.04 and float(pk[1]) <= 0.06):
                         if (float(head.get('hole', 0.0) or 0.0) < 0.02
                                 and h_sym is not None and float(h_sym[0]) >= 0.70 and float(h_sym[2]) <= 0.10
@@ -5883,7 +5921,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 # never override centered classical heads on crisp engraved pages; use calibrated NoteNet v4
                 # thresholds on handwritten/non-crisp scans while preventing chord collisions.
                 best_dp = int(pdp.argmax())
-                if best_dp != 2:
+                if best_dp != 2 and not _nn_far_filled_mismatch:
                     d_step = _notenet_mod.DPITCH_VALS[best_dp]
                     pl_cur = float(head['place'])
                     crisp_head = (not head.get('from_handdet') and sym_head_p >= 0.95)
@@ -5970,8 +6008,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             (head.get('hollow') and not head.get('stems'))
                             or float(head['y1'] - head['y0'] + 1) >= 0.72 * sp_dp
                         )
+                        _box_tol_dp = 0.15 * sp_dp
                         _box_ok_dp = (not _need_box_dp) or (
-                            float(head['y0']) - 0.15 * sp_dp <= _new_cy_dp <= float(head['y1']) + 0.15 * sp_dp
+                            float(head['y0']) - _box_tol_dp <= _new_cy_dp <= float(head['y1']) + _box_tol_dp
                         )
                         if abs(new_pl) <= 11.5 and not collides and _box_ok_dp:
                             head.setdefault('raw_cy', float(head['cy']))
@@ -6250,6 +6289,36 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             sc_a = abs(float(h_a['place']) - round(float(h_a['place'])))
                             sc_b = abs(float(h_b['place']) - round(float(h_b['place'])))
                             _drop_post_nn.add(id(h_b) if sc_a <= sc_b else id(h_a))
+                    # 1b) Merge a horizontally-overlapping from_handdet duplicate on an opposite-stem unison hollow head.
+                    for i_a, h_a in enumerate(heads):
+                        if id(h_a) in _drop_post_nn or not h_a.get('hollow') or not h_a.get('stems'):
+                            continue
+                        st_a = int(h_a['staff'])
+                        sp_a = float(staves[st_a].get('space') or space)
+                        for h_b in heads[i_a + 1:]:
+                            if id(h_b) in _drop_post_nn or int(h_b['staff']) != st_a or not h_b.get('hollow') or not h_b.get('stems'):
+                                continue
+                            if bool(h_a.get('from_handdet')) == bool(h_b.get('from_handdet')):
+                                continue
+                            if abs(float(h_a['place']) - float(h_b['place'])) > 0.35 or abs(float(h_a['cx']) - float(h_b['cx'])) > 0.95 * sp_a:
+                                continue
+                            _xov_u = min(float(h_a['x1']), float(h_b['x1'])) - max(float(h_a['x0']), float(h_b['x0'])) + 1.0
+                            _mw_u = max(1.0, min(float(h_a['x1'] - h_a['x0'] + 1), float(h_b['x1'] - h_b['x0'] + 1)))
+                            if _xov_u < 0.35 * _mw_u:
+                                continue
+                            h_keep, h_dup = (h_b, h_a) if h_a.get('from_handdet') else (h_a, h_b)
+                            _k_sym = h_keep.get('symnet')
+                            if _k_sym is None or float(_k_sym[1] + _k_sym[2]) < 0.92 or float(h_keep.get('hole', 0.0) or 0.0) < 0.20:
+                                continue
+                            _k_dirs = {s['direction'] for s in h_keep['stems']}
+                            for s_d in h_dup['stems']:
+                                if s_d['direction'] not in _k_dirs:
+                                    h_keep['stems'].append(s_d)
+                                    _k_dirs.add(s_d['direction'])
+                                    for _dk, _dv in (h_dup.get('tails') or {}).items():
+                                        if _dk not in (h_keep.get('tails') or {}):
+                                            h_keep.setdefault('tails', {})[_dk] = _dv
+                            _drop_post_nn.add(id(h_dup))
                     # 2) Staff-line-bisected hollow half-note split into a stemmed + stemless half in one column.
                     if _printed_photocopy_page:
                         for i_a, h_a in enumerate(heads):
@@ -10405,6 +10474,41 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if active_bar_meter is None and bar:
                 _restore_unmetered_dotted_wholes(bar, crisp_engraved_page)
             bar_target = Fraction(active_bar_meter[0] * 4, active_bar_meter[1]) if active_bar_meter else None
+            # In a bar where one voice has a single bar-spanning stemless whole note offset slightly
+            # right to avoid colliding with beat 0's unison notehead in the other voice (which already sums
+            # to that whole-note length from beat 0), realign that whole note back to beat 0 and close any
+            # gap inserted by staff_columns() after it.
+            if bar and (bar_target is None or bar_target >= Fraction(3)):
+                for _vw in (1, 2):
+                    _vw_ns = [n for n in bar if not n.get('rest') and n.get('voice') == _vw]
+                    _vo_ns = [n for n in bar if not n.get('rest') and n.get('voice') == (3 - _vw)]
+                    _w_len = _vw_ns[0]['length'] if _vw_ns else Fraction(0)
+                    if (len(_vw_ns) == 1 and _vo_ns
+                            and _vw_ns[0]['onset'] > Fraction(0)
+                            and _w_len >= Fraction(3)
+                            and (bar_target is None or _w_len == bar_target)
+                            and _vw_ns[0].get('head') is not None
+                            and _vw_ns[0]['head'].get('hollow')
+                            and not _vw_ns[0]['head'].get('stems')
+                            and min(n['onset'] for n in _vo_ns) == Fraction(0)
+                            and sum((n['length'] for n in _vo_ns), Fraction(0)) == _w_len):
+                        _orig_on_w = _vw_ns[0]['onset']
+                        _after_on_w = _orig_on_w + _w_len
+                        _vo_after = [n for n in _vo_ns if n['onset'] >= _after_on_w]
+                        if (not _vo_after) or min(n['onset'] for n in _vo_after) == _after_on_w:
+                            _vw_ns[0]['onset'] = Fraction(0)
+                            for _na in _vo_after:
+                                _na['onset'] -= _w_len
+                            _cur_rests = parts[staff['number']][-1].get('rests')
+                            if _cur_rests:
+                                _new_rs = []
+                                for _r in _cur_rests:
+                                    if _r.get('voice') == _vw and _r.get('onset', Fraction(0)) < _orig_on_w:
+                                        continue
+                                    if _r.get('voice') == (3 - _vw) and _r.get('onset', Fraction(0)) >= _after_on_w:
+                                        _r['onset'] -= _w_len
+                                    _new_rs.append(_r)
+                                parts[staff['number']][-1]['rests'] = _new_rs
             bar_end = max((item['onset'] + item['length'] for item in bar), default=Fraction(0))
             bar_sum_ok = (bar_end == bar_target) if (bar_target is not None and bar) else None
             for note in bar:
