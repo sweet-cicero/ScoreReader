@@ -1514,6 +1514,42 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
                 continue
             ends[index] = placed[1]
             start['placed'] = placed
+    if key and best != 'key':
+        free_gap = _free(layers)
+        fh_g, fw_g = free_gap.shape
+        for index, (start, staff) in enumerate(zip(starts, staves)):
+            if seen[index][1] in ('key', 'reach') or index in acc_end_override or start.get('placed') or start.get('time'):
+                continue
+            sp_g = float(staff['space'])
+            x_anc = max(float(start['end']), float(start['x1']))
+            x_hi_g = float(ends[index])
+            if x_hi_g - x_anc < 1.5 * sp_g:
+                continue
+            gx0 = max(0, int(round(x_anc - 0.1 * sp_g)))
+            gx1 = min(fw_g, int(round(x_hi_g)))
+            gy0 = max(0, int(round(float(staff['rows'][0]) - 0.8 * sp_g)))
+            gy1 = min(fh_g, int(round(float(staff['rows'][4]) + 0.8 * sp_g)))
+            if gx1 - gx0 < int(round(1.4 * sp_g)) or gy1 <= gy0 + 4:
+                continue
+            col_cnt = free_gap[gy0:gy1, gx0:gx1].sum(axis=0)
+            is_empty = col_cnt <= max(2, int(round(0.08 * sp_g)))
+            best_gap = None
+            run_s = None
+            for k_c, emp in enumerate(is_empty):
+                if emp:
+                    if run_s is None:
+                        run_s = k_c
+                else:
+                    if run_s is not None:
+                        best_gap = (gx0 + run_s, gx0 + k_c) if best_gap is None or (k_c - run_s) > (best_gap[1] - best_gap[0]) else best_gap
+                        run_s = None
+            if run_s is not None:
+                best_gap = (gx0 + run_s, gx1) if best_gap is None or (gx1 - (gx0 + run_s)) > (best_gap[1] - best_gap[0]) else best_gap
+            if best_gap is not None and (best_gap[1] - best_gap[0]) >= 1.25 * sp_g \
+                    and best_gap[0] <= x_anc + 0.85 * sp_g and best_gap[1] <= x_hi_g - 0.25 * sp_g:
+                nx1 = min(fw_g, int(round(x_hi_g + 0.8 * sp_g)))
+                if int(free_gap[gy0:gy1, best_gap[1]:nx1].sum()) >= int(round(0.12 * sp_g * sp_g)):
+                    ends[index] = min(ends[index], float(best_gap[1]) - 0.15 * sp_g)
     if TIME:
         # The time signature stands between the key signature and the first note.
         for index, (start, staff) in enumerate(zip(starts, staves)):

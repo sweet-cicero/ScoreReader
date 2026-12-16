@@ -1744,6 +1744,28 @@ def _staff_of(layers: dict, x: float, y: float) -> int | None:
     return best
 
 
+_FOLLOW_POW2 = np.array([1 << i for i in range(16)], dtype=np.int64)
+_FOLLOW_MEAN_LUT: list[int] | None = None
+
+
+def _follow_mean_lut() -> list[int]:
+    global _FOLLOW_MEAN_LUT
+    if _FOLLOW_MEAN_LUT is None:
+        lut = [0] * (1 << 16)
+        for m in range(1, 1 << 16):
+            s = 0
+            c = 0
+            x = m
+            while x:
+                lsb = x & -x
+                s += lsb.bit_length() - 1
+                c += 1
+                x ^= lsb
+            lut[m] = s // c
+        _FOLLOW_MEAN_LUT = lut
+    return _FOLLOW_MEAN_LUT
+
+
 def follow(ink: np.ndarray, x: int, y: int, step: int, space: float, least: int = 0, most: int = 10 ** 9,
            bridge: float = 1.0) -> tuple[int, int, list]:
     """Follows ink from (x, y) up (step -1) or down (step 1), in a band of a quarter staff space to each side of x
@@ -1753,24 +1775,79 @@ def follow(ink: np.ndarray, x: int, y: int, step: int, space: float, least: int 
     height, width = ink.shape
     half = max(2, int(round(0.22 * space)))
     first, last = max(0, x - half, least), min(width, x + half + 1, most + 1)
-    if last - first < 1 or not first <= x < last:
-        return y, x, []
-    reach = np.zeros(last - first, bool)
-    reach[max(0, x - 1 - first):x + 2 - first] = ink[y, max(first, x - 1):min(last, x + 2)] > 0
-    if not reach.any():
+    w = last - first
+    if w < 1 or not first <= x < last:
         return y, x, []
     limit = max(2, int(GAP * bridge * space))
+    if w <= 16:
+        lut = _follow_mean_lut()
+        full_mask = (1 << w) - 1
+        rx0 = max(first, x - 1)
+        rx1 = min(last, x + 2)
+        reach = 0
+        row_y = ink[y, rx0:rx1]
+        for idx_c in range(rx1 - rx0):
+            if row_y[idx_c] > 0:
+                reach |= 1 << (rx0 - first + idx_c)
+        if not reach:
+            return y, x, []
+        pow2 = _FOLLOW_POW2[:w]
+        end, end_x, gap = y, x, 0
+        path: list[tuple[int, int]] = []
+        row = y + step
+        if step > 0:
+            while row < height:
+                c_end = min(height, row + 64)
+                masks = ((ink[row:c_end, first:last] > 0) @ pow2).tolist()
+                for off, m in enumerate(masks):
+                    spread = reach | ((reach << 1) & full_mask) | (reach >> 1)
+                    here = m & spread
+                    if here:
+                        reach = here
+                        gap = 0
+                        end = row + off
+                        end_x = first + lut[here]
+                        path.append((end, end_x))
+                    else:
+                        gap += 1
+                        if gap > limit:
+                            return end, end_x, path
+                row = c_end
+        else:
+            while row >= 0:
+                c_start = max(0, row - 63)
+                masks = ((ink[c_start:row + 1, first:last] > 0) @ pow2).tolist()
+                for off in range(len(masks) - 1, -1, -1):
+                    m = masks[off]
+                    spread = reach | ((reach << 1) & full_mask) | (reach >> 1)
+                    here = m & spread
+                    if here:
+                        reach = here
+                        gap = 0
+                        end = c_start + off
+                        end_x = first + lut[here]
+                        path.append((end, end_x))
+                    else:
+                        gap += 1
+                        if gap > limit:
+                            return end, end_x, path
+                row = c_start - 1
+        return end, end_x, path
+    reach_arr = np.zeros(w, bool)
+    reach_arr[max(0, x - 1 - first):x + 2 - first] = ink[y, max(first, x - 1):min(last, x + 2)] > 0
+    if not reach_arr.any():
+        return y, x, []
     end, end_x, gap = y, x, 0
     path = []
     row = y + step
     while 0 <= row < height:
-        spread = reach.copy()
-        spread[1:] |= reach[:-1]
-        spread[:-1] |= reach[1:]
-        here = (ink[row, first:last] > 0) & spread
-        if here.any():
-            reach, gap = here, 0
-            end, end_x = row, first + int(np.nonzero(here)[0].mean())
+        spread_arr = reach_arr.copy()
+        spread_arr[1:] |= reach_arr[:-1]
+        spread_arr[:-1] |= reach_arr[1:]
+        here_arr = (ink[row, first:last] > 0) & spread_arr
+        if here_arr.any():
+            reach_arr, gap = here_arr, 0
+            end, end_x = row, first + int(np.nonzero(here_arr)[0].mean())
             path.append((end, end_x))
         else:
             gap += 1
