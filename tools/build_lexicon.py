@@ -195,7 +195,7 @@ HIGH_FREQ_WORDS: dict[str, int] = {
     'befitting': 300, 'fitting': 300, 'spotless': 400, 'blameless': 400, 'purest': 400,
     'allholy': 300, 'mostholy': 300, 'sweet': 400, 'sweetness': 300, 'joyful': 400,
     'blessedness': 300, 'mysticly': 300, 'seat': 300,
-    'paradise': 400, 'consecrated': 300, 'eanswythe': 200,
+    'paradise': 400, 'consecrated': 300,
     'joyfully': 300, 'gladly': 400, 'humble': 400, 'lowly': 400,
     'gentle': 400, 'kind': 400, 'kindness': 400, 'goodness': 400, 'lovingkindness': 300,
     'philanthropy': 200, 'lover': 400, 'friend': 400, 'friends': 400, 'bridegroom': 400,
@@ -276,14 +276,9 @@ PUBLIC_PHRASES = [
     'blessed is he who comes in the name of the lord',
     'it is truly meet to bless thee o theotokos ever blessed and most pure and the mother of our god',
     'more honorable than the cherubim and more glorious beyond compare than the seraphim',
-    'a wonder beyond nature beyond nature for it did not burn',
-    'god grant many years many years to thee',
-    'have mercy now gracious lord',
     'to the souls of thy servants',
     'mother of our god',
     'let us who mystically represent the cherubim',
-    'life of blessedness which',
-    'bring forth to the o lord o god',
     'the king', 'king of', 'of all', 'all the', 'for our', 'our sake', 'for the',
     'god was', 'was born', 'born of', 'born as', 'as a', 'a little', 'little child',
     'by a', 'from on', 'on high', 'glory to', 'to thee', 'to the', 'and the', 'with thy',
@@ -319,10 +314,8 @@ PUBLIC_PHRASES = [
     'our sav-iour', 'prais-ing the', 'of right-eous-ness', 'sun of',
     'the in-ter-ces-sions', 'is meet', 'meet and', 'and right', 'fa-ther son',
     'in es-sence', 'es-sence and', 'who mys-ti-cal-ly', 'know thee', 'o vir-gin',
-    'vir-gin a-lone', 'with-out cor-rup-tion', 'cor-rup-tion didst', 'sal-va-tion of',
-    'and be', 'o zi-on', 'nativity o', 'father son', 'o virgin', 'virgin alone',
-    'who sing to thee', 'tend the beam', 'the beam and', 'rejoice when the',
-    'didst bring forth', 'when they', 'they who',
+    'sal-va-tion of',
+    'and be', 'o zi-on', 'nativity o', 'father son', 'o virgin',
 ]
 
 # Unambiguous standard English dictionary hyphenations for common choral/English multi-syllable words.
@@ -623,7 +616,6 @@ STANDARD_HYPHENATIONS: dict[str, str] = {
     'mysticly': 'mys-ti-cly',
     'paradise': 'par-a-dise',
     'consecrated': 'con-se-crat-ed',
-    'eanswythe': 'eans-wythe',
 }
 
 

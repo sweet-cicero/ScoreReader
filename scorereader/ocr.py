@@ -2728,29 +2728,13 @@ def _parted(syllables: list[dict], ways: dict[str, tuple[str, ...]]) -> list[dic
             continue
         signs = [(part, at) for part in word for at in range(len(part['text']))]
         p_alphas = [''.join(c for c in p['text'].lower() if c.isalpha()) for p in word]
-        if len(word) >= 3 and p_alphas[0] == 'alle' and tuple(p_alphas[1:]) in (('lu', 'i', 'a'), ('lu', 'ia')):
-            w0 = word[0]
-            t0 = w0['text']
-            alphas0 = [i for i, ch in enumerate(t0) if ch.isalpha()]
-            if len(alphas0) == 4:
-                cut = alphas0[1] + 1
-                mid_x = 0.5 * (float(w0['x0']) + float(w0['x1']))
-                found.append(dict(w0, text=t0[:cut], x1=mid_x, join=True))
-                found.append(dict(w0, text=t0[cut:], x0=mid_x, join=True))
-                found.extend(word[1:])
-                word = []
-                continue
         way = ways.get(''.join(p_alphas))
-        snap_pair = bool(
-            way and len(way) == len(word) and tuple(p_alphas) != way
-            and (p_alphas == ['e', 'ver'] or tuple(p_alphas) == ('con', 'se', 'cra', 'ted'))
-        )
-        if way and (len(way) > len(word) or snap_pair):
+        if way and len(way) > len(word):
             ends, letters = [], 0          # the number of the last sign of each syllable
             for piece in way:
                 letters += len(piece)
                 ends.append(letters)
-            if len(word) >= 2 and not snap_pair:
+            if len(word) >= 2:
                 # Preserve explicit printed hyphen boundaries (e.g. PERSECUT-ED -> PER-SE-CUT-ED rather than PER-SE-CU-TED)
                 # by snapping the closest lexicon boundary within <=2 letters when all resulting syllables keep a vowel.
                 whole_alpha = ''.join(part['text'][at].lower() for part, at in signs if part['text'][at].isalpha())
@@ -4735,11 +4719,27 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
         if len(w_parts) < 2:
             idx += 1
             continue
-        # Never touch contractions/possessives (e.g. "fa-ther's"), except OCR-corrupted "mys-tic-c'ly" -> "mys-ti-c'ly".
+        # Never touch standard contractions/possessives (e.g. "fa-ther's"), except 1-edit OCR repairs on OOV apostrophe words.
         if any("'" in p['text'] or '’' in p['text'] for p in w_parts):
-            if p_alphas == ['mys', 'tic', 'cly'] and not ("'" in w_parts[1]['text'] or '’' in w_parts[1]['text']):
-                w_parts[1]['text'] = _apply_case(w_parts[1]['text'], 'ti')
-                alphas[idx] = 'mysticly'
+            if whole not in known and len(w_parts) >= 2 and not any(
+                p['text'].rstrip(STOPS).lower().endswith(("'s", "’s")) for p in w_parts
+            ):
+                ap_hits = [
+                    (wk, ws) for wk, ws in by_len.get(len(w_parts), [])
+                    if known.get(wk, 0) >= 100 and _edit_dist(whole, wk, 1) == 1
+                    and sum(pa != wa for pa, wa in zip(p_alphas, ws)) == 1
+                    and all(
+                        "'" not in wp['text'] and "’" not in wp['text']
+                        for wp, pa, wa in zip(w_parts, p_alphas, ws) if pa != wa
+                    )
+                    and sum(_edit_dist(pa, wa, 1) for pa, wa in zip(p_alphas, ws)) == 1
+                ]
+                if len(ap_hits) == 1:
+                    wk, ws = ap_hits[0]
+                    for wp, pa, wa in zip(w_parts, p_alphas, ws):
+                        if pa != wa:
+                            wp['text'] = _apply_case(wp['text'], wa)
+                    alphas[idx] = wk
             idx += 1
             continue
         # 1. Re-join an accidentally split consonant+vowel inside a known hyphenated word (e.g. sal-va-t-ion -> sal-va-tion).
@@ -4916,11 +4916,20 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
                     alphas[idx] = ck
                     idx += 1
                     continue
-            if p_alphas == ['he', 'a', 'men'] and ((prev_w, 'heaven') in pairs or ('heaven', nxt_w) in pairs):
-                w0_h = dict(w_parts[0], text=_apply_case(w_parts[0]['text'], 'heav'), x1=w_parts[1]['x1'], join=True)
-                w1_h = dict(w_parts[2], text=_apply_case(w_parts[2]['text'], 'en'))
+            col2_hits = [
+                (wk, ws) for wk, ws in by_len.get(2, [])
+                if known.get(wk, 0) >= 200 and abs(len(wk) - len(whole)) <= 1
+                and _edit_dist(whole, wk, 2) <= 2
+                and _edit_dist(p_alphas[0] + p_alphas[1], ws[0], 2) <= 2
+                and _edit_dist(p_alphas[2], ws[1], 1) <= 1
+                and ((prev_w, wk) in pairs or (wk, nxt_w) in pairs)
+            ]
+            if len(col2_hits) == 1:
+                wk, ws = col2_hits[0]
+                w0_h = dict(w_parts[0], text=_apply_case(w_parts[0]['text'], ws[0]), x1=w_parts[1]['x1'], join=True)
+                w1_h = dict(w_parts[2], text=_apply_case(w_parts[2]['text'], ws[1]))
                 words[idx] = [w0_h, w1_h]
-                alphas[idx] = 'heaven'
+                alphas[idx] = wk
                 idx += 1
                 continue
         scored = []
@@ -5034,7 +5043,9 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
                     cur_b == 'how'
                     and ((nxt_b == 'and' and idx_b + 2 < len(words) and alphas[idx_b + 2] == 'ever')
                          or (prv_b == 'both' and nxt_b == 'and')
-                         or (prv_b in ('mercy', 'even', 'and', 'both') and (prv_b, 'now') in pairs and (prv_b, 'how') not in pairs))
+                         or (prv_b in ('mercy', 'even', 'and', 'both')
+                             and ((prv_b, 'now') in pairs or (prv_b == 'mercy' and idx_b >= 2 and alphas[idx_b - 2] == 'have'))
+                             and (prv_b, 'how') not in pairs))
                 )
                 is_strict_hn = (
                     bool(prv_b and nxt_b)
@@ -5192,15 +5203,27 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
     idx = 0
     while idx < len(words):
         if idx + 1 < len(words) and len(words[idx]) == 2 and len(words[idx + 1]) == 2 \
-                and alphas[idx] == 'mystic' and alphas[idx + 1] in ('icy', 'lcy', 'cly') \
-                and min(p.get('sure', 0.0) for p in words[idx + 1]) < 45.0:
+                and known.get(alphas[idx + 1], 0) <= 30 and min(p.get('sure', 0.0) for p in words[idx + 1]) < 45.0:
             w0, w1 = words[idx], words[idx + 1]
-            row_up_m = sum(ch.isupper() for p in w0 for ch in p['text']) > sum(ch.islower() for p in w0 for ch in p['text'])
-            m1 = dict(w0[1], text='TI' if row_up_m else _apply_case(w0[1]['text'], 'ti'), join=True)
-            m2 = dict(w1[1], text="C'LY" if row_up_m else _apply_case(w1[1]['text'], "c'ly"), x0=w1[0]['x0'], join=w1[1]['join'])
-            merged.append([w0[0], m1, m2])
-            idx += 2
-            continue
+            pa0 = ''.join(ch for ch in w0[0]['text'].lower() if ch.isalpha())
+            comb_4 = alphas[idx] + alphas[idx + 1]
+            prev_4 = ''.join(ch for p in merged[-1] for ch in p['text'].lower() if ch.isalpha()) if merged else ''
+            nxt_4 = alphas[idx + 2] if idx + 2 < len(words) else ''
+            if len(pa0) >= 3 and comb_4 not in known and ways:
+                hits_3m = [
+                    (wk, ws) for wk, ws in ways.items()
+                    if len(ws) == 3 and known.get(wk, 0) >= 100 and ws[0] == pa0
+                    and abs(len(wk) - len(comb_4)) <= 2 and _edit_dist(comb_4, wk, 2) <= 2
+                    and (not (prev_4 or nxt_4) or (prev_4, wk) in pairs or (wk, nxt_4) in pairs)
+                ]
+                if len(hits_3m) == 1:
+                    wk, ws = hits_3m[0]
+                    row_up_m = sum(ch.isupper() for p in w0 for ch in p['text']) > sum(ch.islower() for p in w0 for ch in p['text'])
+                    m1 = dict(w0[1], text=ws[1].upper() if row_up_m else _apply_case(w0[1]['text'], ws[1]), join=True)
+                    m2 = dict(w1[1], text=ws[2].upper() if row_up_m else _apply_case(w1[1]['text'], ws[2]), x0=w1[0]['x0'], join=w1[1]['join'])
+                    merged.append([w0[0], m1, m2])
+                    idx += 2
+                    continue
         if idx > 0 and idx + 1 < len(words) and len(words[idx]) == 1 and len(words[idx + 1]) == 1:
             prev = ''.join(ch for p in merged[-1] for ch in p['text'].lower() if ch.isalpha())
             t1, t2 = alphas[idx], alphas[idx + 1]
@@ -5759,10 +5782,23 @@ def _mend_cross_row(voice_rows: list[list[dict]], known: dict[str, int],
                 pw[-1][0]['join'] = True
                 head_w[0]['text'] = _apply_case(head_w[0]['text'], ws[2])
                 continue
-        if not open_tail and len(tail_w) == 2 and [_fold_alpha(p['text']) for p in tail_w] == ['mys', 'tic'] and head_a == 'cly':
-            tail_w[1]['text'] = _apply_case(tail_w[1]['text'], 'ti')
-            tail_w[1]['join'] = True
-            continue
+        if not open_tail and ways and len(tail_w) >= 2 and len(head_w) == 1 and head_a not in known:
+            t_alphas = [letters([p]) for p in tail_w]
+            p_prev_cr = letters(pw[-2]) if len(pw) >= 2 else ''
+            nxt_cr = letters(nw[1]) if len(nw) >= 2 else ''
+            hits_cr = [
+                (wk, ws) for wk, ws in ways.items()
+                if len(ws) == len(tail_w) + 1 and known.get(wk, 0) >= 150 and ws[-1] == head_a
+                and sum(a != b for a, b in zip(t_alphas, ws[:-1])) == 1
+                and sum(_edit_dist(a, b, 1) for a, b in zip(t_alphas, ws[:-1])) == 1
+                and ((p_prev_cr and (p_prev_cr, wk) in pairs) or (nxt_cr and (wk, nxt_cr) in pairs))
+            ]
+            if len(hits_cr) == 1:
+                for tp_w, ta_cur, wa_tgt in zip(tail_w, t_alphas, hits_cr[0][1][:-1]):
+                    if ta_cur != wa_tgt:
+                        tp_w['text'] = _apply_case(tp_w['text'], wa_tgt)
+                tail_w[-1]['join'] = True
+                continue
 
         # 4. Row-final low-confidence 'I' between prev word and next row's opening word
         #    (e.g. 'WOR-SHIP I(16)' + 'FA-THER' -> 'WOR-SHIP THE' + 'FA-THER').
@@ -7027,14 +7063,17 @@ def _repair_non_eng_row(row: list[dict], band_lang: str, carried: str = '') -> l
 
     # 2. Systematic Slavonic / Old-Cyrillic orthographic repairs for `rus.traineddata`
     _cyr_cons = set('бвгджзклмнпрстфхцчшщ')
-    # Rejoin unhyphenated split `кр` + `кй` (`join=False` under heavy degradation) before word grouping.
     for j_i in range(len(out) - 1):
         if not out[j_i].get('join'):
             p0_j = out[j_i].get('text', '').strip(STOPS + '\'"‘’“”()[]')
             p1_j = out[j_i + 1].get('text', '').strip(STOPS + '\'"‘’“”()[]')
-            if _non_eng_skeleton(p0_j, 'rus') == 'кр' and p1_j.lower() in ('кй', 'ки', 'кі', 'к') \
+            sk0_j = _non_eng_skeleton(p0_j, 'rus')
+            sk1_j = _non_eng_skeleton(p1_j, 'rus')
+            if 2 <= len(sk0_j) <= 3 and 1 <= len(sk1_j) <= 2 and sk0_j not in vmap and sk1_j not in vmap \
+                    and sk0_j not in _NE_SHORT_WORDS and sk1_j not in _NE_SHORT_WORDS \
                     and float(out[j_i].get('sure', 0.0)) < 50.0 and float(out[j_i + 1].get('sure', 0.0)) < 65.0:
-                out[j_i]['join'] = True
+                if any(k.startswith(sk0_j) and k.endswith(sk1_j[-1:]) and len(k) >= len(sk0_j) + len(sk1_j) for k in vmap):
+                    out[j_i]['join'] = True
     words = _read_words(out)
     for w_parts in words:
         w_txt = ''.join(p.get('text', '') for p in w_parts)
@@ -7096,10 +7135,18 @@ def _repair_non_eng_row(row: list[dict], band_lang: str, carried: str = '') -> l
                     mended_s = _mend_non_eng_word(last_p['text'], float(last_p.get('sure', 0.0)), code)
                     if mended_s != last_p['text']:
                         last_p['text'] = mended_s
-                elif len(sk_now) == 3 and sk_now == 'гли' and 'гди' in vmap:
-                    last_p['text'] = re.sub(r'ли', 'ди', last_p['text'], flags=re.IGNORECASE)
-                elif len(sk_now) == 2 and sk_now == 'ги' and 'гди' in vmap:
-                    last_p['text'] = re.sub(r'([Гг])([Ии])', lambda m: m.group(1) + ('Д' if m.group(1).isupper() and m.group(2).isupper() else 'д') + m.group(2), last_p['text'])
+                elif 2 <= len(sk_now) <= 3 and sk_now not in _NE_SHORT_WORDS and not last_p.get('join'):
+                    su_s = float(last_p.get('sure', 0.0))
+                    hits_s = [
+                        k for k in by_len.get(3, ())
+                        if k[0] == sk_now[0] and k[-1] == sk_now[-1] and _edit_dist(sk_now, k, 1) == 1
+                        and (su_s < 72.0 or not any(c in 'аеиоуыэюя' for c in (set(sk_now) ^ set(k))))
+                    ]
+                    if len(hits_s) == 1:
+                        canon_s = vmap[hits_s[0]]
+                        if last_p['text'].strip(STOPS + '\'"‘’“”()[]')[:1].isupper():
+                            canon_s = canon_s[:1].upper() + canon_s[1:]
+                        last_p['text'] = re.sub(r'[А-Яа-яЁёІіѢѣ]+', canon_s, last_p['text'], count=1)
             elif len(w_parts) >= 2 and len(sk_now) >= 3:
                 # Middle 1-letter `т` before `ю` (`смер-т-ю` -> `смер-ті-ю`)
                 if len(w_parts) >= 3 and w_parts[-2]['text'].strip(STOPS).lower() == 'т' and w_parts[-1]['text'].strip(STOPS).lower() == 'ю':
@@ -7109,36 +7156,46 @@ def _repair_non_eng_row(row: list[dict], band_lang: str, carried: str = '') -> l
                     if cand_sk in vmap:
                         t_mid = w_parts[-2]['text']
                         w_parts[-2]['text'] = ('Ті' if t_mid[:1].isupper() else 'ті') + t_mid[1:]
-                # Trailing `-ки` / `-кі` / `-к` / `-кй` missing final `-й`/`-ій` (`крѣп-ки` -> `крѣп-кій`, `крфп-к` -> `крѣп-кій`, `кр-кй` -> `крѣп-кій`)
-                elif len(w_parts) == 2 and lt_core.lower() in ('ки', 'кі', 'к', 'кй'):
+                # 2-syllable OOV Slavonic liturgical word recovery via general `vmap` skeleton + onset split.
+                elif len(w_parts) == 2 and not w_parts[-1].get('join'):
                     p0_core = w_parts[0]['text'].strip(STOPS + '\'"‘’“”()[]')
                     p0_sk = _non_eng_skeleton(p0_core, 'rus')
-                    k_hits = [
-                        k for k in vmap
-                        if k.endswith('кий') and len(k) == len(p0_sk) + 3 and _edit_dist(p0_sk, k[:-3], 1) <= 1
-                    ]
-                    if not k_hits and p0_sk == 'кр' and 'крепкий' in vmap:
-                        k_hits = ['крепкий']
-                    if len(k_hits) == 1:
-                        canon_k = vmap[k_hits[0]]
-                        new_p0 = 'Крѣп' if k_hits[0] == 'крепкий' else canon_k[:-3]
-                        if p0_core[:1].isupper() and new_p0[:1].islower():
-                            new_p0 = new_p0[:1].upper() + new_p0[1:]
-                        if p0_core.isupper():
-                            new_p0 = new_p0.upper()
-                        w_parts[0]['text'] = re.sub(r'[А-Яа-яЁёІіѢѣ]+', new_p0, w_parts[0]['text'], count=1)
-                        w_parts[1]['text'] = re.sub(r'(к)[иій]?', lambda m: m.group(1) + ('ІЙ' if m.group(1).isupper() else 'ій'), lt, flags=re.IGNORECASE)
-                # Severely degraded 2-syllable `кр...-..й` Slavonic trisagion (`Кри(5)-юй(46)` -> `Крѣп-кій`)
-                elif len(w_parts) == 2 and min(float(p.get('sure', 100.0)) for p in w_parts) < 20.0 \
-                        and len(sk_now) >= 5 and sk_now.startswith('кр') and sk_now.endswith('й') and 'крепкий' in vmap:
-                    p0_core = w_parts[0]['text'].strip(STOPS + '\'"‘’“”()[]')
-                    new_p0 = 'КРѢП' if p0_core.isupper() else ('Крѣп' if p0_core[:1].isupper() else 'крѣп')
-                    new_p1 = 'КІЙ' if p0_core.isupper() else 'кій'
-                    m0_k = re.match(r'^([^А-Яа-яЁёІіѢѣ]*)(.*?)([^А-Яа-яЁёІіѢѣ]*)$', w_parts[0]['text'])
-                    m1_k = re.match(r'^([^А-Яа-яЁёІіѢѣ]*)(.*?)([^А-Яа-яЁёІіѢѣ]*)$', lt)
-                    if m0_k and m1_k:
-                        w_parts[0]['text'] = m0_k.group(1) + new_p0 + m0_k.group(3)
-                        w_parts[1]['text'] = m1_k.group(1) + new_p1 + m1_k.group(3)
+                    p1_sk = _non_eng_skeleton(lt_core, 'rus')
+                    min_su2 = min(float(p.get('sure', 100.0)) for p in w_parts)
+                    cands2 = []
+                    if len(p0_sk) >= 2 and p1_sk:
+                        for k in vmap:
+                            if len(k) < 5 or not k.startswith(p0_sk[:2]):
+                                continue
+                            if len(p1_sk) <= 2 and p1_sk[0] in k[2:-1]:
+                                sp_k = k.rfind(p1_sk[0], 2)
+                                if (len(p1_sk) == 1 or _edit_dist(p1_sk, k[sp_k:], 1) <= 1) and _edit_dist(p0_sk, k[:sp_k], 2) <= 2:
+                                    cands2.append((_edit_dist(sk_now, k, 4), k))
+                            elif min_su2 < 25.0 and len(sk_now) >= 5 and k[-1] == p1_sk[-1] \
+                                    and abs(len(k) - len(sk_now)) <= 2 and _edit_dist(sk_now, k, 4) <= 4:
+                                cands2.append((_edit_dist(sk_now, k, 4), k))
+                    if cands2:
+                        cands2.sort()
+                        best_d2 = cands2[0][0]
+                        best_ks2 = [k for d, k in cands2 if d == best_d2]
+                        if len(best_ks2) == 1:
+                            canon_k = vmap[best_ks2[0]]
+                            if p1_sk and p1_sk[0] in canon_k[2:-1]:
+                                split_c = canon_k.rfind(p1_sk[0], 2)
+                            else:
+                                # Split at onset consonant(s) before final syllable vowel
+                                cyr_vow = set('аеиоуыэюяѣіѵ')
+                                v_last = max((vi for vi in range(len(canon_k) - 1) if canon_k[vi] in cyr_vow), default=max(2, len(canon_k) // 2))
+                                split_c = v_last
+                                if split_c > 2 and canon_k[split_c - 1] not in cyr_vow:
+                                    split_c -= 1
+                            new_p0, new_p1 = canon_k[:split_c], canon_k[split_c:]
+                            if p0_core.isupper():
+                                new_p0, new_p1 = new_p0.upper(), new_p1.upper()
+                            elif p0_core[:1].isupper():
+                                new_p0 = new_p0[:1].upper() + new_p0[1:]
+                            w_parts[0]['text'] = re.sub(r'[А-Яа-яЁёІіѢѣ]+', new_p0, w_parts[0]['text'], count=1)
+                            w_parts[1]['text'] = re.sub(r'[А-Яа-яЁёІіѢѣ]+', new_p1, lt, count=1)
                 # Last syllable 1-edit fix when whole hyphenated word hits `vmap` (e.g. `да-ро-вавь`)
                 elif len(sk_now) >= 6:
                     cands_h = [k for k in by_len.get(len(sk_now), ()) if _edit_dist(sk_now, k, 1) == 1]
@@ -7339,7 +7396,7 @@ def _score_auto_probe(
     """Scores a candidate monolingual Tesseract reading for `--language auto` script detection."""
     if not words_raw:
         return {
-            'score': 0.0, 'nat': 0, 'foreign': 0, 'mean_conf': 0.0,
+            'score': -100.0, 'nat': 0, 'foreign': 0, 'mean_conf': 0.0,
             'lit_hits': 0, 'eng_held': 0, 'eng_tot': 0, 'ron_diac': 0,
         }
     code = scripts.LANGUAGE_ALIASES.get(lg.lower(), lg.lower())
@@ -7435,24 +7492,32 @@ def _score_auto_probe(
             if len(sk) >= (2 if lkey == 'ara' else 3) and sk in vmap:
                 lit_hits += len(sk)
         score += 18.0 * lit_hits
-    # Guard against Greek/Latin hyphenated syllables (e.g. 'ε - έ - η') hallucinated as 1-2 char Arabic letters
-    if code == 'ara' and lit_hits == 0 and hyphen_tokens >= 2 and ara_tok_count >= 3 and short_ara_frags >= 0.5 * ara_tok_count:
-        score *= 0.60
+    # Guard against Greek/Latin hyphenated or noise tokens hallucinated as Arabic fragments without liturgical hits
+    if code == 'ara' and lit_hits == 0 and (vow_words == 0 or (hyphen_tokens >= 2 and ara_tok_count >= 3 and short_ara_frags >= 0.5 * ara_tok_count)):
+        score *= 0.55
     eng_held = 0
     eng_tot = 0
+    mean_conf = (conf_sum / nat_total) if nat_total > 0 else 0.0
+    if nat_total == 0:
+        return {
+            'score': -100.0, 'nat': 0, 'foreign': foreign_total, 'mean_conf': 0.0,
+            'lit_hits': 0, 'eng_held': 0, 'eng_tot': 0, 'ron_diac': 0,
+        }
     if code == 'eng' and eng_known:
         syls_e = _syllables(words_raw, eng_known)
         eng_held, eng_tot = _held(syls_e, eng_known)
-        has_k3 = any(
-            len(''.join(c for p in w for c in p['text'].lower() if c.isalpha())) >= 3
-            and ''.join(c for p in w for c in p['text'].lower() if c.isalpha()) in eng_known
-            for w in _read_words(syls_e)
-        )
+        eng_words = [''.join(c for p in w for c in p['text'].lower() if c.isalpha()) for w in _read_words(syls_e)]
+        eng_words = [w for w in eng_words if w]
+        has_k3 = any(len(w) >= 3 and w in eng_known for w in eng_words)
         if eng_tot >= 4 and eng_held >= 0.42 * eng_tot and has_k3:
             score += 18.0 * eng_held
-    elif code == 'ron' and ron_diac > 0 and (conf_sum / max(1, nat_total)) >= 65.0:
+        elif 1 <= eng_tot <= 3 and foreign_total == 0 and eng_held == eng_tot and mean_conf >= 70.0 \
+                and eng_words and all(eng_known.get(w, 0) >= 200 for w in eng_words):
+            score += 25.0 * eng_held
+    elif code == 'ron' and ron_diac > 0 and mean_conf >= 65.0:
         score += 65.0 * min(ron_diac, 6)
-    mean_conf = (conf_sum / nat_total) if nat_total > 0 else 0.0
+    if (mean_conf < 25.0 or nat_total < 2) and lit_hits == 0 and eng_held == 0:
+        score = min(score, 0.0)
     return {
         'score': score,
         'nat': nat_total,
@@ -7669,7 +7734,13 @@ def detect_strips_language(
         eng_known = _known(default_words())
 
     meta = [
-        (i, int(top_in), int(bot_in), int(strip.shape[1]) if strip is not None and strip.size else 0, False)
+        (
+            i,
+            int(top_in),
+            int(bot_in),
+            int(strip.shape[1]) if (strip is not None and strip.size and int(np.count_nonzero(strip < 200)) >= 3) else 0,
+            False,
+        )
         for i, (strip, top_in, bot_in) in enumerate(strips)
     ]
     sample_idxs = _select_auto_indices(meta, page_height=page_height, max_samples=6)
@@ -7701,19 +7772,22 @@ def detect_strips_language(
             metrics_by_idx[s_idx][lg] = _score_auto_probe(words_raw, lg, eng_known if lg == 'eng' else None)
 
         extra_tasks: list[tuple[int, str, bool]] = []
-        if 'ara' in primary_cands:
-            for s_idx in sample_idxs:
-                mb = metrics_by_idx[s_idx]
-                ara_m = mb.get('ara') or {}
-                other_best = max((m for k, m in mb.items() if k != 'ara'), key=lambda m: m['score'], default=None)
-                clean_other = (
-                    other_best is not None
-                    and other_best['nat'] >= 5
-                    and other_best['mean_conf'] >= 72.0
-                    and other_best['score'] >= 320.0
-                )
-                if ara_m.get('nat', 0) < 4 and not clean_other:
-                    extra_tasks.append((s_idx, 'ara', True))
+        for s_idx in sample_idxs:
+            mb = metrics_by_idx[s_idx]
+            other_best = max(mb.values(), key=lambda m: m['score'], default=None)
+            clean_other = (
+                other_best is not None
+                and other_best['nat'] >= 5
+                and other_best['mean_conf'] >= 72.0
+                and other_best['score'] >= 320.0
+            )
+            if not clean_other:
+                for lg_fb in ('ara', 'grc', 'rus'):
+                    if lg_fb not in primary_cands:
+                        continue
+                    lm = mb.get(lg_fb) or {}
+                    if lm.get('nat', 0) < (4 if lg_fb == 'ara' else 5) or (lg_fb != 'ara' and lm.get('lit_hits', 0) == 0):
+                        extra_tasks.append((s_idx, lg_fb, True))
         if has_ron:
             for s_idx in sample_idxs:
                 mb = metrics_by_idx[s_idx]
@@ -7725,6 +7799,9 @@ def detect_strips_language(
             extra_res = list(pool.map(_probe_one, extra_tasks)) if pool is not None else [_probe_one(t) for t in extra_tasks]
             for s_idx, lg, words_raw in extra_res:
                 m_new = _score_auto_probe(words_raw, lg, eng_known if lg == 'eng' else None)
+                if lg == 'ara' and all(m.get('nat', 0) == 0 for m in metrics_by_idx[s_idx].values()):
+                    if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 45.0):
+                        m_new['score'] = -100.0
                 prev_m = metrics_by_idx[s_idx].get(lg)
                 if prev_m is None or m_new['score'] > prev_m['score']:
                     metrics_by_idx[s_idx][lg] = m_new
@@ -7798,8 +7875,9 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
             first, last = max(0, int(band['x0'] - ROOM[1] * space)), min(width, int(band['x1'] + ROOM[1] * space) + 1)
             part = grey[top:bottom, first:last]
             if band['bottom'] <= band['top'] or band['x1'] <= band['x0'] or part.size == 0:
-                band_entries.append({'empty': True, 'seen_by_lang': {}})
+                band_entries.append({'empty': True, 'has_ink': False, 'seen_by_lang': {}})
                 continue
+            has_ink_b = int(np.count_nonzero(part < 200)) >= 3
             if HELD:
                 part = _no_held(part, band['top'] - top, band['bottom'] - top)
             bare = None
@@ -7973,6 +8051,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
 
             band_entries.append({
                 'empty': False,
+                'has_ink': has_ink_b,
                 'band': band,
                 'bare': bare,
                 'clear': clear,
@@ -7995,7 +8074,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     bool(bands[i].get('few')),
                 )
                 for i, ent in enumerate(band_entries)
-                if not ent['empty']
+                if not ent['empty'] and ent.get('has_ink', True)
             ]
             sample_idxs = _select_auto_indices(
                 items_meta, page_height=height, max_samples=6, staves=staves_init, space=space,
@@ -8020,19 +8099,22 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     )
 
                 extra_probes: list[tuple[int, str, int]] = []
-                if 'ara' in auto_cands:
-                    for bi in sample_idxs:
-                        mb = metrics_by_idx[bi]
-                        ara_m = mb.get('ara') or {}
-                        other_best = max((m for k, m in mb.items() if k != 'ara'), key=lambda m: m['score'], default=None)
-                        clean_other = (
-                            other_best is not None
-                            and other_best['nat'] >= 5
-                            and other_best['mean_conf'] >= 72.0
-                            and other_best['score'] >= 320.0
-                        )
-                        if ara_m.get('nat', 0) < 4 and not clean_other:
-                            extra_probes.append((bi, 'ara', -(ENH_CHUNK + HIGH)))
+                for bi in sample_idxs:
+                    mb = metrics_by_idx[bi]
+                    other_best = max(mb.values(), key=lambda m: m['score'], default=None)
+                    clean_other = (
+                        other_best is not None
+                        and other_best['nat'] >= 5
+                        and other_best['mean_conf'] >= 72.0
+                        and other_best['score'] >= 320.0
+                    )
+                    if not clean_other:
+                        for lg_fb in ('ara', 'grc', 'rus'):
+                            if lg_fb not in auto_cands:
+                                continue
+                            lm = mb.get(lg_fb) or {}
+                            if lm.get('nat', 0) < (4 if lg_fb == 'ara' else 5) or (lg_fb != 'ara' and lm.get('lit_hits', 0) == 0):
+                                extra_probes.append((bi, lg_fb, -(ENH_CHUNK + HIGH)))
                 if auto_has_ron:
                     for bi in sample_idxs:
                         mb = metrics_by_idx[bi]
@@ -8051,6 +8133,9 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     )
                     for bi, lg, w_raw in extra_out:
                         m_new = _score_auto_probe(w_raw, lg, probe_eng_known if lg == 'eng' else None)
+                        if lg == 'ara' and all(m.get('nat', 0) == 0 for m in metrics_by_idx[bi].values()):
+                            if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 45.0):
+                                m_new['score'] = -100.0
                         prev_m = metrics_by_idx[bi].get(lg)
                         if prev_m is None or m_new['score'] > prev_m['score']:
                             metrics_by_idx[bi][lg] = m_new
@@ -8260,6 +8345,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                                 if tl_p >= 4 and hl_p >= 0.45 * tl_p:
                                     use_eng_lex = True
                     if use_eng_lex:
+                        band_entries[idx_b]['seen_by_lang'].get('eng', {}).pop(-(ENH_LYRICNET + HIGH), None)
                         new_more = more_t + sec_more + ((-(ENH_LYRICNET + HIGH),) if eng_ln_w is not None else ())
                         return idx_b, win_lg, b_new, known, True, ways, eng_ln_w, (read_fn, new_more)
                     new_more_nl = more_t + sec_more + ((-(ENH_LYRICNET + HIGH),) if eng_ln_w is not None else ())
