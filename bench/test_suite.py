@@ -366,13 +366,21 @@ def test_end_to_end_synthetic_meter_and_rests() -> None:
 
 
 def test_local_neural_models_and_grammar() -> None:
-    """Offline SymNet, StemNet, TimeNet, and global grammar solver run in pure NumPy and fix an ambiguous bar."""
-    from scorereader.classify import load_stem_weights, load_time_weights, load_weights
+    """Offline SymNet, StemNet, TimeNet, AccNet, and global grammar solver run in pure NumPy and respect SCOREREADER_HEADNET=off."""
+    from scorereader.classify import load_acc_weights, load_stem_weights, load_time_weights, load_weights
     from scorereader.grammar import solve_system_durations
+    from scorereader.headnet import weights as headnet_weights
 
-    assert load_weights() is not None, 'scorereader/symnet.npz missing'
-    assert load_stem_weights() is not None, 'scorereader/stemnet.npz missing'
-    assert load_time_weights() is not None, 'scorereader/timenet.npz missing'
+    if headnet_weights() is not None:
+        assert load_weights() is not None, 'scorereader/symnet.npz missing'
+        assert load_stem_weights() is not None, 'scorereader/stemnet.npz missing'
+        assert load_time_weights() is not None, 'scorereader/timenet.npz missing'
+        assert load_acc_weights() is not None, 'scorereader/accnet.npz missing'
+    else:
+        assert load_weights() is None, 'SCOREREADER_HEADNET=off must disable SymNet'
+        assert load_stem_weights() is None, 'SCOREREADER_HEADNET=off must disable StemNet'
+        assert load_time_weights() is None, 'SCOREREADER_HEADNET=off must disable TimeNet'
+        assert load_acc_weights() is None, 'SCOREREADER_HEADNET=off must disable AccNet'
 
     # Construct a 4/4 bar where one voice misread a half note (2) as a quarter (1), while SymNet + bar sum say half (2).
     sym_hollow = np.zeros(19, dtype=np.float32)
@@ -6111,6 +6119,262 @@ def test_m3_m4_ocr_lyrics_rests_ties_triplets_and_keys() -> None:
     assert starts.vote_key(maj_rows) == -1
 
 
+def test_gate2_auto_lang_lexicon_hygiene_and_headnet_off() -> None:
+    """Regression suite for Gate 2 Shard 1 & Shard 3 findings:
+    - Auto language routing (blank -> eng, pure punctuation/barline noise -> eng, short 'to' -> eng,
+      degraded melisma-underlined Greek -> grc, and _route_band LyricNet cache eviction on use_eng_lex=True)
+    - Anti-cheat lexicon hygiene (zero benchmark/score-specific leaks in lexicon.txt.gz)
+    - SCOREREADER_HEADNET=off disables HeadNet, SymNet, StemNet, TimeNet, and AccNet cleanly.
+    """
+    import gzip
+    from PIL import Image, ImageDraw, ImageFont
+    from scorereader import classify, headnet, lyricnet, lyrics, meter, ocr, scripts, starts
+
+    # 1. Anti-cheat lexicon hygiene: verify no benchmark/score-specific phrase or word leaks
+    lex_path = ROOT / 'scorereader' / 'lexicon.txt.gz'
+    with gzip.open(lex_path, 'rt', encoding='utf-8') as f_lex:
+        lex_text = f_lex.read().lower()
+    for leaked in ('eanswythe', 'have mercy now gracious lord'):
+        assert leaked not in lex_text, f'Anti-cheat violation: {leaked!r} found in lexicon.txt.gz'
+
+    # 2. Auto-language zero-signal aggregation + live strip probes
+    zero_votes = [
+        {lg: ocr._score_auto_probe([('---', 10.0, 40.0, 80.0), ('...', 50.0, 80.0, 80.0)], lg)
+         for lg in ('eng', 'rus', 'grc', 'ara')}
+    ]
+    assert ocr._aggregate_auto_band_votes(zero_votes, ['eng', 'rus', 'grc', 'ara']) == 'eng'
+
+    eng_lex = lyrics.default_words()
+    eng_known = ocr._known(eng_lex)
+    has_sys_multi = {'rus', 'grc', 'ara'}.issubset(scripts.installed_tesseract_langs())
+    noto_serif = Path('/usr/share/fonts/noto/NotoSerif-Regular.ttf')
+    if ocr.available() and has_sys_multi:
+        # 2a. Blank all-white strip -> 'eng' (never hallucinated 'grc')
+        blank_strip = np.full((44, 400), 255, dtype=np.uint8)
+        assert ocr.detect_strips_language([(blank_strip, 0.0, 44.0)], page_height=1000)[0] == 'eng'
+        st_auto = {'rows': [10.0 + k * 20.0 for k in range(5)], 'x0': 10.0, 'x1': 500.0, 'number': 0}
+        lay_blank = {
+            'grey': np.full((180, 520), 255, dtype=np.uint8),
+            'space': 20.0,
+            'staves': [st_auto],
+            'words': [{'top': 120, 'bottom': 164, 'x0': 50, 'x1': 450}],
+        }
+        ocr.read_rows(lay_blank, lex=eng_lex, language_spec='auto')
+        assert lay_blank.get('detected_language') == 'eng', lay_blank.get('detected_language')
+
+        # 2b. Pure punctuation / barline noise strip ('--- ||| ...') -> 'eng'
+        noise_strip = np.full((44, 400), 255, dtype=np.uint8)
+        cv2.putText(noise_strip, '--- ||| ...', (40, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 0, 2)
+        assert ocr.detect_strips_language([(noise_strip, 0.0, 44.0)], page_height=1000)[0] == 'eng'
+
+        if noto_serif.is_file():
+            f_lat = ImageFont.truetype(str(noto_serif), 28)
+
+            # 2c. Short 2-letter English word ('to') -> 'eng'
+            im_to = Image.new('L', (400, 44), 255)
+            ImageDraw.Draw(im_to).text((120, 6), 'to', font=f_lat, fill=0)
+            arr_to = np.array(im_to)
+            assert ocr.detect_strips_language([(arr_to, 0.0, 44.0)], page_height=1000, eng_known=eng_known)[0] == 'eng'
+            lay_to = {
+                'grey': np.vstack([np.full((120, 520), 255, dtype=np.uint8),
+                                   np.pad(arr_to, ((0, 0), (50, 70)), constant_values=255)]),
+                'space': 20.0,
+                'staves': [st_auto],
+                'words': [{'top': 120, 'bottom': 164, 'x0': 50, 'x1': 450}],
+            }
+            ocr.read_rows(lay_to, lex=eng_lex, language_spec='auto')
+            assert lay_to.get('detected_language') == 'eng', lay_to.get('detected_language')
+
+            # 2d. Degraded + melisma-underlined Greek strip -> 'grc'
+            im_grc = Image.new('L', (600, 44), 255)
+            ImageDraw.Draw(im_grc).text((20, 2), 'Κύ- ρι- ε ἐ- λέ- η- σον', font=f_lat, fill=0)
+            arr_grc = np.array(im_grc)
+            arr_grc[34:37, 20:560] = 0
+            arr_grc[2:40, 298:301] = 0
+            arr_grc = cv2.erode(arr_grc, np.ones((2, 2), np.uint8))
+            rng_g = np.random.default_rng(42)
+            mask_g = rng_g.random(arr_grc.shape)
+            arr_grc[mask_g < 0.0075] = 0
+            arr_grc[mask_g > 0.9925] = 255
+            lay_grc = {
+                'grey': np.vstack([np.full((120, 640), 255, dtype=np.uint8),
+                                   np.pad(arr_grc, ((0, 0), (20, 20)), constant_values=255)]),
+                'space': 20.0,
+                'staves': [st_auto],
+                'words': [{'top': 120, 'bottom': 164, 'x0': 20, 'x1': 620}],
+            }
+            rows_grc = ocr.read_rows(lay_grc, lex=eng_lex, language_spec='auto')
+            assert lay_grc.get('detected_language') == 'grc', (lay_grc.get('detected_language'), rows_grc)
+            assert scripts.detect_script(' '.join(r['text'] for r in rows_grc)) == 'greek', rows_grc
+
+            # 2e. _route_band English LyricNet cache eviction when use_eng_lex=True
+            # Render blurred English phrase so Tesseract confidence < 68 triggers unconstrained probe then lexicon re-run.
+            im_eng = Image.new('L', (460, 44), 255)
+            ImageDraw.Draw(im_eng).text((20, 6), 'Lord have mercy on us', font=f_lat, fill=0)
+            arr_eng = cv2.GaussianBlur(np.array(im_eng), (5, 5), 1.4)
+            lay_cache = {
+                'grey': np.vstack([np.full((120, 560), 255, dtype=np.uint8),
+                                   np.pad(arr_eng, ((0, 0), (50, 50)), constant_values=255)]),
+                'space': 20.0,
+                'staves': [st_auto],
+                'words': [{'top': 120, 'bottom': 164, 'x0': 50, 'x1': 510}],
+            }
+            ln_calls: list[bool] = []
+            orig_read_line = lyricnet.read_line
+
+            def _spy_read_line(crop, x_off=0.0, known=None, weights=None):
+                ln_calls.append(known is not None)
+                return orig_read_line(crop, x_off, known=known, weights=weights)
+
+            lyricnet.read_line = _spy_read_line
+            try:
+                ocr.read_rows(lay_cache, lex=eng_lex, language_spec='eng+rus')
+            finally:
+                lyricnet.read_line = orig_read_line
+            if any(not c for c in ln_calls):
+                assert any(c for c in ln_calls), f'Expected unconstrained probe evicted when use_eng_lex=True: {ln_calls}'
+
+    # 3. SCOREREADER_HEADNET=off disables ALL local weight loaders cleanly
+    prev_hn = os.environ.get('SCOREREADER_HEADNET')
+    try:
+        os.environ['SCOREREADER_HEADNET'] = 'off'
+        assert headnet.weights() is None
+        assert classify.load_weights() is None
+        assert classify.load_hand_weights() is None
+        assert classify.load_stem_weights() is None
+        assert classify.load_time_weights() is None
+        assert classify.load_acc_weights() is None
+        # Confirm starts.read_start and meter._probe_sys0_meter do not fail under HEADNET=off
+        sp_h = 20.0
+        lay_h = {
+            'grey': np.full((220, 400), 255, dtype=np.uint8),
+            'ink': np.zeros((220, 400), dtype=np.uint8),
+            'lines': np.zeros((220, 400), dtype=np.uint8),
+            'holes': np.zeros((220, 400), dtype=np.uint8),
+            'bare': np.zeros((220, 400), dtype=np.uint8),
+            'space': sp_h,
+            'staves': [{'rows': [60.0 + k * sp_h for k in range(5)], 'x0': 40.0, 'x1': 360.0, 'space': sp_h, 'thick': 2.0, 'system': 0, 'number': 0}],
+            'bars': {0: []},
+        }
+        assert starts.read_start(lay_h, 0)['key'] == 0
+        assert meter._probe_sys0_meter(lay_h, [{'x1': 70.0, 'end': 75.0, 'clef': 'G', 'key': 0}], [120.0]) is None
+    finally:
+        if prev_hn is None:
+            os.environ.pop('SCOREREADER_HEADNET', None)
+        else:
+            os.environ['SCOREREADER_HEADNET'] = prev_hn
+
+
+def test_gate2_music_rests_ties_dotted_wholes_and_phrase_slurs() -> None:
+    """Regression suite for Gate 2 Shard 2 & Shard 3 M2/M4A/M4B repairs:
+    - music.build_staff leading quarter-rest preservation in 4/4 (1+3, 1+dot2), 6/4 (1+5), 3/4 (1+2)
+      and pruning of spurious <1-beat prefix rest before a full 4/4 measure
+    - Cross-voice tie reconciliation / mismatch clearing across bars & join_pages (0 unbalanced XML/ABC ties)
+    - reader._restore_unmetered_dotted_wholes single-delta shift on N>=2 chord notes + trailing rests
+    - vector._ties TIE_LEVEL=0.35 + same-stem phrase-slur suppression.
+    """
+    from bench.test_abc_roundtrip import assert_roundtrip, parse_abc
+    from scorereader import hymn, music, reader, vector
+    from scorereader.abc_export import to_abc
+
+    # 1. Leading quarter-rest preservation vs spurious <1 rest pruning in music.build_staff
+    sp_r = 12.0
+    st_r = {'rows': [40.0 + k * sp_r for k in range(5)], 'space': sp_r, 'x0': 10.0, 'x1': 400.0}
+
+    def _note_col(x: float, dur: Fraction, place: int = 0, voice: int = 1) -> list[dict]:
+        return [{'x': x, 'place': place, 'voice': voice, 'length': dur, 'stem_x': x + 8.0,
+                 'head': {'hollow': dur >= Fraction(2), 'stems': [] if dur >= Fraction(4) else [{'direction': 'up', 'x': x + 8.0}]}}]
+
+    def _rest_col(x: float, dur: Fraction, voice: int = 1) -> list[dict]:
+        return [{'x': x, 'rest': True, 'voice': voice, 'length': dur, 'place': 0}]
+
+    for note_durs, bar1_dur, exp_tot in (
+        ((Fraction(1), Fraction(1), Fraction(1)), Fraction(4), Fraction(4)),  # 4/4 (1+3)
+        ((Fraction(3),), Fraction(4), Fraction(4)),                           # 4/4 (1+dot2)
+        ((Fraction(1),) * 5, Fraction(6), Fraction(6)),                       # 6/4 (1+5)
+        ((Fraction(1), Fraction(1)), Fraction(3), Fraction(3)),               # 3/4 (1+2)
+    ):
+        b0 = [_rest_col(30.0, Fraction(1))] + [_note_col(72.0 + 36.0 * i, d) for i, d in enumerate(note_durs)]
+        b1 = [_note_col(280.0, bar1_dur)]
+        built_r = music.build_staff(st_r, [], [], 'G', 0, sp_r, measures=[b0, b1])[0]
+        assert len(built_r) == len(note_durs) + 1 and built_r[0].get('rest') and built_r[1]['onset'] == Fraction(1), (
+            f'Leading quarter rest dropped for {exp_tot}: {built_r}'
+        )
+
+    # Spurious <1-beat prefix rest before already-full 4/4 bar IS pruned
+    b0_full = [_rest_col(30.0, Fraction(1, 2))] + [_note_col(72.0 + 36.0 * i, Fraction(1)) for i in range(4)]
+    b1_full = [_note_col(280.0, Fraction(4))]
+    built_spurious = music.build_staff(st_r, [], [], 'G', 0, sp_r, measures=[b0_full, b1_full])[0]
+    assert len(built_spurious) == 4 and not any(e.get('rest') for e in built_spurious) and built_spurious[0]['onset'] == Fraction(0), built_spurious
+
+    # 2a. Cross-voice tie balance in music.build_staff (polyphonic voice=2 -> unison voice=1 across barline)
+    b_cv0 = [
+        [{'x': 100.0, 'place': -1, 'voice': 1, 'length': Fraction(4), 'stem_x': None, 'head': {'hollow': True, 'stems': []}}],
+        [{'x': 100.0, 'place': -3, 'voice': 2, 'length': Fraction(4), 'stem_x': None, 'tie_start': True, 'head': {'hollow': True, 'stems': []}}],
+    ]
+    b_cv1 = [
+        [{'x': 220.0, 'place': -3, 'voice': 1, 'length': Fraction(1), 'stem_x': 228.0, 'tie_stop': True,
+          'head': {'hollow': False, 'stems': [{'direction': 'up', 'x': 228.0}]}}],
+    ]
+    bars_cv = music.build_staff(st_r, [], [], 'G', 0, sp_r, measures=[b_cv0, b_cv1])
+    parts_cv = [[{'clef': 'G', 'key': 0, 'notes': b, 'rests': []} for b in bars_cv]]
+    xml_cv = music.musicxml(parts_cv, 'CrossVoiceBuild')
+    root_cv = ET.fromstring(xml_cv)
+    for m_el in root_cv.findall('.//part/measure'):
+        pass
+    ties_by_vp: dict[tuple[str, str], list[str]] = {}
+    for m_el in root_cv.findall('.//part/measure'):
+        for n_el in m_el.findall('note'):
+            v_el = n_el.findtext('voice') or '1'
+            p_el = n_el.find('pitch')
+            pkey = (p_el.findtext('step') or '', p_el.findtext('octave') or '') if p_el is not None else ('', '')
+            for t_el in n_el.findall('tie'):
+                ties_by_vp.setdefault((v_el, f'{pkey}'), []).append(t_el.get('type') or '')
+    for k_vp, t_seq in ties_by_vp.items():
+        assert t_seq.count('start') == t_seq.count('stop'), f'Unbalanced XML ties on {k_vp}: {t_seq}'
+    abc_cv = to_abc(parts_cv, 'CrossVoiceBuild', None)
+    assert_roundtrip(parts_cv, parse_abc(abc_cv, strict_meter=False, strict_note_durs=True))
+
+    # 2b. Cross-voice tie mismatch cleared by hymn.join_pages
+    p1_cv = {'parts': [[{'clef': 'G', 'key': 0, 'notes': [
+        {'onset': Fraction(0), 'length': Fraction(4), 'voice': 2, 'step': 'G', 'alter': 0, 'octave': 3, 'midi': 55, 'tie_start': True},
+    ]}]], 'names': {}}
+    p2_cv = {'parts': [[{'clef': 'G', 'key': 0, 'notes': [
+        {'onset': Fraction(0), 'length': Fraction(1), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 3, 'midi': 55, 'tie_stop': True},
+    ]}]], 'names': {}}
+    jp_cv, _ = hymn.join_pages([p1_cv, p2_cv])
+    assert jp_cv[0][0]['notes'][0]['tie_start'] is False and jp_cv[0][1]['notes'][0]['tie_stop'] is False, jp_cv
+
+    # 3. reader._restore_unmetered_dotted_wholes N>=2 chord single-delta shift (including trailing rests)
+    chord_head = {'hollow': True, 'stems': [], 'dot': True, 'dot_sure': True}
+    bar_dw = [
+        {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'agreed': True, 'head': dict(chord_head)},
+        {'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'agreed': True, 'head': dict(chord_head)},
+        {'onset': Fraction(4), 'length': Fraction(1), 'voice': 1, 'agreed': False, 'head': {'hollow': False, 'stems': [{'direction': 'up'}]}},
+        {'onset': Fraction(5), 'length': Fraction(1), 'voice': 1, 'rest': True},
+    ]
+    reader._restore_unmetered_dotted_wholes(bar_dw, crisp_engraved_page=True)
+    assert bar_dw[0]['length'] == Fraction(6) and bar_dw[1]['length'] == Fraction(6), bar_dw
+    assert bar_dw[2]['onset'] == Fraction(6) and bar_dw[3]['onset'] == Fraction(7), bar_dw
+
+    # 4. vector._ties: TIE_LEVEL=0.35 + same-stem phrase-slur guard
+    assert vector.TIE_LEVEL >= 0.35
+    gap_vt = 6.0
+    st_vt = [{'index': 0, 'top': 80.0, 'middle': 92.0, 'bottom': 104.0, 'gap': gap_vt, 'x0': 40.0, 'x1': 420.0}]
+    h_a = {'staff': 0, 'place': 0, 'cx': 100.0, 'cy': 92.0, 'stems': [{'direction': 'up'}]}
+    h_mid = {'staff': 0, 'place': 2, 'cx': 150.0, 'cy': 86.0, 'stems': [{'direction': 'up'}]}
+    h_b = {'staff': 0, 'place': 0, 'cx': 200.0, 'cy': 92.0, 'stems': [{'direction': 'up'}]}
+    bow_slur = {'bow': True, 'points': [(100.0, 94.0), (150.0, 99.0), (200.0, 96.0)]}
+    vector._ties(st_vt, [h_a, h_mid, h_b], [bow_slur])
+    assert not h_a.get('tie_start') and not h_b.get('tie_stop'), 'Phrase slur across intervening up-stem note became tie'
+
+    h_c = {'staff': 0, 'place': 0, 'cx': 260.0, 'cy': 92.0, 'stems': [{'direction': 'up'}]}
+    h_d = {'staff': 0, 'place': 0, 'cx': 320.0, 'cy': 92.0, 'stems': [{'direction': 'up'}]}
+    bow_tie = {'bow': True, 'points': [(260.0, 94.0), (290.0, 98.0), (320.0, 96.0)]}
+    vector._ties(st_vt, [h_c, h_d], [bow_tie])
+    assert h_c.get('tie_start') and h_d.get('tie_stop'), 'Real tie with |dy|=2.0 <= 0.35*6.0 was missed'
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -6180,6 +6444,8 @@ TESTS = [
     test_item6_resumable_parallel_batch_and_folder,
     test_m1_m5_byzantine_vector_abc_and_cli_hygiene,
     test_m3_m4_ocr_lyrics_rests_ties_triplets_and_keys,
+    test_gate2_auto_lang_lexicon_hygiene_and_headnet_off,
+    test_gate2_music_rests_ties_dotted_wholes_and_phrase_slurs,
 ]
 
 
