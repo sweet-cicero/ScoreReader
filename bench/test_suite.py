@@ -4354,8 +4354,13 @@ def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
     assert scripts.has_lyric_letters('قُدُّوـ') and scripts.has_lyric_letters('ـسٌ')
 
     prev_sec = os.environ.get('SCOREREADER_OCR_SECOND')
+    prev_td_prefix = os.environ.get('TESSDATA_PREFIX')
     try:
-        with tempfile.TemporaryDirectory() as tmp_td:
+        with tempfile.TemporaryDirectory() as tmp_prim, tempfile.TemporaryDirectory() as tmp_td:
+            # Isolate primary tessdata to a temp dir with ONLY eng.traineddata so external
+            # TESSDATA_PREFIX packs (e.g. out/tools/tessdata) never preempt the --second mock dir.
+            (Path(tmp_prim) / 'eng.traineddata').write_bytes(b'dummy')
+            os.environ['TESSDATA_PREFIX'] = tmp_prim
             # Create a dummy custom --second folder holding ONLY rus.traineddata (no eng.traineddata)
             (Path(tmp_td) / 'rus.traineddata').write_bytes(b'dummy')
             os.environ['SCOREREADER_OCR_SECOND'] = tmp_td
@@ -4370,6 +4375,10 @@ def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
             os.environ.pop('SCOREREADER_OCR_SECOND', None)
         else:
             os.environ['SCOREREADER_OCR_SECOND'] = prev_sec
+        if prev_td_prefix is None:
+            os.environ.pop('TESSDATA_PREFIX', None)
+        else:
+            os.environ['TESSDATA_PREFIX'] = prev_td_prefix
 
     # 2. Pre-reform Cyrillic decimal `і` repair & Arabic bracket-hyphen / tatweel / harakat handling
     cleaned_cyr = ocr._clean_non_eng_words(
@@ -4525,7 +4534,7 @@ def test_multilingual_scanned_ocr_bilingual_arabic_byz_and_roundtrip() -> None:
                 t_root = Path(td_e2e)
                 in_folder = t_root / 'scores'
                 in_folder.mkdir()
-                sec_args = ['--second', tess_dir] if tess_dir else []
+                sec_args = [] if has_sys_multi else (['--second', tess_dir] if tess_dir else [])
                 for case_name, lang_arg, v_in, exp_script, deg_flag in (
                     ('slav_eng', 'eng+slavonic', [
                         ['Хрі-', 'стосъ', 'вос-', 'кре-', 'се', 'днесь'],
@@ -4709,8 +4718,10 @@ def test_tatweel_arabic_rejoining_and_degraded_byzantine_ocr() -> None:
         try:
             with tempfile.TemporaryDirectory() as td_tat:
                 t_root = Path(td_tat)
-                sec_args = ['--second', tess_dir] if tess_dir else []
-                if tess_dir:
+                sec_args = [] if has_sys_ga else (['--second', tess_dir] if tess_dir else [])
+                if has_sys_ga:
+                    os.environ.pop('SCOREREADER_OCR_SECOND', None)
+                elif tess_dir:
                     os.environ['SCOREREADER_OCR_SECOND'] = tess_dir
 
                 # 6a. Degraded tatweel-split vocalized Arabic Western score ('الـ - ـمَـ - ـسِيحُ قَامَ بَيْـ - ـنِ')
@@ -5803,6 +5814,303 @@ def test_item6_resumable_parallel_batch_and_folder() -> None:
                 os.environ[k] = val
 
 
+def test_m1_m5_byzantine_vector_abc_and_cli_hygiene() -> None:
+    """Verifies M1/M2/M5 fixes across abc_export, vector, byzantine, and cli:
+    - abc_export: non-standard rest/note durations (1/32, 1/64 rests, 10-beat note) strict roundtrip
+    - vector: stem-reaching-top-line preserved as stem (not barline), EngraverFontExtras flat 'j'/'\\uf06a',
+      clipped-slur rect_fill dedup, and PUA/(cid:) stripping in extract_decoded_pdf_words
+    - byzantine: Neanes 0xE0E0 caesura barline, EZ 0x51+0x91 half_self vs tall neume+0x91 klasma
+    - cli: scanned_byzantine narrow decorative bar false-positive guard & _strip_pua_and_cid/_is_page_or_footer_texts.
+    """
+    from types import SimpleNamespace
+    from bench.drawn_check import draw as draw_synth
+    from bench.test_abc_roundtrip import assert_roundtrip, parse_abc
+    from scorereader import byzantine, cli, vector
+    from scorereader.abc_export import to_abc
+
+    # 1. abc_export: 1/32, 1/64 rests and 10-beat drone note strict ABC roundtrip
+    parts_abc = [[
+        {
+            'clef': 'G', 'key': 0, 'time': (4, 4, None),
+            'notes': [
+                {'onset': Fraction(0), 'length': Fraction(10), 'voice': 1, 'step': 'G', 'alter': 0, 'octave': 4, 'midi': 67},
+                {'onset': Fraction(10) + Fraction(1, 32) + Fraction(1, 64), 'length': Fraction(3, 4),
+                 'voice': 1, 'step': 'A', 'alter': 0, 'octave': 4, 'midi': 69},
+            ],
+            'rests': [
+                {'onset': Fraction(10), 'length': Fraction(1, 32), 'voice': 1},
+                {'onset': Fraction(10) + Fraction(1, 32), 'length': Fraction(1, 64), 'voice': 1},
+            ],
+        },
+    ]]
+    abc_txt = to_abc(parts_abc, 'NonStdDur', None)
+    assert 'G10' not in abc_txt, f'Expected 10-beat note split into tied valid durations: {abc_txt}'
+    parsed_abc = parse_abc(abc_txt, strict_meter=False, strict_note_durs=True)
+    assert_roundtrip(parts_abc, parsed_abc)
+
+    # 2a. vector._signs: EngraverFontExtras 'j' and '\uf06a' -> flat
+    mock_pg_signs = SimpleNamespace(
+        chars=[
+            {'fontname': 'AAAAAA+EngraverFontExtras', 'text': 'j', 'x0': 100.0, 'x1': 108.0,
+             'top': 92.0, 'bottom': 108.0, 'y0': 692.0, 'matrix': (1, 0, 0, 1, 100.0, 692.0), 'size': 24.0},
+            {'fontname': 'AAAAAA+EngraverFontExtras', 'text': '\uf06a', 'x0': 120.0, 'x1': 128.0,
+             'top': 92.0, 'bottom': 108.0, 'y0': 692.0, 'matrix': (1, 0, 0, 1, 120.0, 692.0), 'size': 24.0},
+        ],
+        lines=[], rects=[], curves=[],
+    )
+    signs_e, _, mf_e = vector._signs(mock_pg_signs)
+    assert len(signs_e) == 2 and all(s['kind'] == 'flat' for s in signs_e), signs_e
+    assert 'AAAAAA+EngraverFontExtras' in mf_e
+
+    # 2b. vector._strokes: clipped-slur filled bbox rect_fill dropped when coinciding with bow curve
+    bow_pts = [(100.0, 90.0), (115.0, 82.0), (130.0, 80.0), (145.0, 82.0), (160.0, 90.0)]
+    mock_pg_strokes = SimpleNamespace(
+        lines=[],
+        rects=[{'x0': 100.0, 'x1': 160.0, 'top': 80.0, 'bottom': 90.0, 'fill': True, 'stroke': False}],
+        curves=[{'pts': bow_pts, 'path': [('m', (100, 90)), ('c', (115, 82), (145, 82), (160, 90))], 'fill': False}],
+    )
+    _, _, shapes_s = vector._strokes(mock_pg_strokes)
+    assert len(shapes_s) == 1 and shapes_s[0].get('bow'), f'Expected phantom rect_fill dropped, got {shapes_s}'
+
+    # 2c. vector._read: stem touching staff top line on bottom-space note NOT misclassified as barline
+    gap_v = 6.0
+    stave_v = [{'index': 0, 'top': 100.0, 'middle': 112.0, 'bottom': 124.0, 'gap': gap_v, 'x0': 50.0, 'x1': 400.0,
+                'lines': [100.0, 106.0, 112.0, 118.0, 124.0]}]
+    signs_v = [
+        {'kind': 'clef G', 'x': 60.0, 'y': 118.0, 'wide': 12.0, 'size': 24.0, 'text': '&'},
+        {'kind': 'head black', 'x': 150.0, 'y': 121.0, 'wide': 7.0, 'size': 24.0, 'text': 'q'},
+        {'kind': 'head black', 'x': 220.0, 'y': 115.0, 'wide': 7.0, 'size': 24.0, 'text': 'q'},
+    ]
+    # Stem rises from head_0 (cy=121.0, x1=157.0) up to staff top=100.0; true final barline at x=395.0
+    upright_v = [
+        {'x': 157.0, 'top': 100.0, 'bottom': 121.0},
+        {'x': 395.0, 'top': 100.0, 'bottom': 124.0},
+    ]
+    vec_res = vector._read(stave_v, signs_v, [], upright_v, [], [], 'StemTopTest')
+    assert len(vec_res['parts'][0]) == 1 and len(vec_res['notes']) == 2, (
+        f'Stem reaching top line falsely split measure: bars={vec_res.get("bars")} parts={vec_res["parts"]}'
+    )
+
+    # 2d. vector.extract_decoded_pdf_words PUA/(cid:) stripping + cli hygiene helpers
+    mock_pg_words = SimpleNamespace(
+        chars=[
+            {'fontname': 'TimesNewRoman', 'text': 'A\ue001', 'x0': 10.0, 'x1': 18.0, 'top': 140.0, 'bottom': 152.0, 'size': 12.0, 'upright': True, 'doctop': 140.0},
+            {'fontname': 'TimesNewRoman', 'text': 'men', 'x0': 18.0, 'x1': 36.0, 'top': 140.0, 'bottom': 152.0, 'size': 12.0, 'upright': True, 'doctop': 140.0},
+            {'fontname': 'TimesNewRoman', 'text': '\ue002', 'x0': 42.0, 'x1': 48.0, 'top': 140.0, 'bottom': 152.0, 'size': 12.0, 'upright': True, 'doctop': 140.0},
+            {'fontname': 'unknown', 'text': '(cid:99)', 'x0': 50.0, 'x1': 58.0, 'top': 140.0, 'bottom': 152.0, 'size': 12.0, 'upright': True, 'doctop': 140.0},
+        ],
+    )
+    dec_words, unm_chars = vector.extract_decoded_pdf_words(mock_pg_words)
+    assert [w['text'] for w in dec_words] == ['Amen'] and len(unm_chars) == 2, (dec_words, unm_chars)
+    assert cli._strip_pua_and_cid('Al\ue001(cid:12)le') == 'Alle'
+    assert cli._is_page_or_footer_texts(['Page', '2', 'of', '4'])
+    assert cli._is_page_or_footer_texts(['©', '2024', 'oca.org'])
+    assert not cli._is_page_or_footer_texts(['Al', 'le', 'lu', 'ia'])
+
+    # 3. byzantine: Neanes 0xE0E0 caesura barline + EZ 0x51+0x91 half_self vs tall neume+0x91 klasma
+    assert 0xE0E0 in byzantine.NEANES_BARLINES and 0xE0E0 not in byzantine.NEANES_TIME
+    n_rows = [{'y': 100.0, 'items': [
+        {'font': 'Neanes', 'code': 0xE011, 'x0': 50.0, 'x1': 65.0, 'cx': 57.5, 'top': 92.0, 'bottom': 108.0, 'size': 20.0},
+        {'font': 'Neanes', 'code': 0xE0E0, 'x0': 68.0, 'x1': 72.0, 'cx': 70.0, 'top': 90.0, 'bottom': 110.0, 'size': 20.0},
+        {'font': 'Neanes', 'code': 0xE011, 'x0': 78.0, 'x1': 93.0, 'cx': 85.5, 'top': 92.0, 'bottom': 108.0, 'size': 20.0},
+    ]}]
+    n_notes, _ = byzantine._attach_modifiers_and_emit(n_rows, 'Neanes', 29, 'diatonic_ni', explicit_pitch=True)
+    assert len(n_notes) == 2 and n_notes[0]['length'] == Fraction(1) and n_notes[1].get('bar_before'), n_notes
+
+    ez_rows = [{'y': 100.0, 'items': [
+        {'font': 'EZPsaltica', 'code': 0x51, 'x0': 50.0, 'x1': 64.0, 'cx': 57.0, 'top': 92.0, 'bottom': 108.0, 'size': 20.0},
+        {'font': 'EZPsaltica', 'code': 0x91, 'x0': 64.0, 'x1': 64.0, 'cx': 64.0, 'top': 86.0, 'bottom': 94.0, 'size': 20.0},
+        {'font': 'EZPsaltica', 'code': 0x65, 'x0': 80.0, 'x1': 94.0, 'cx': 87.0, 'top': 92.0, 'bottom': 108.0, 'size': 20.0},
+        {'font': 'EZPsaltica', 'code': 0x91, 'x0': 94.0, 'x1': 94.0, 'cx': 94.0, 'top': 86.0, 'bottom': 94.0, 'size': 20.0},
+    ]}]
+    ez_notes, _ = byzantine._attach_modifiers_and_emit(ez_rows, 'EZ', 29, 'diatonic_ni', explicit_pitch=True)
+    assert [n['length'] for n in ez_notes] == [Fraction(1, 2), Fraction(2)], ez_notes
+
+    # 4. cli.scanned_byzantine: rejects Western 2-staff image, accepts Byzantine image with narrow 5-line ornament
+    assert cli.scanned_byzantine(Path('west.png'), 1, 'west', grey=draw_synth()) is None
+    byz_orn = np.full((1150, 1400), 255, dtype=np.uint8)
+    # Narrow 5-line horizontal ornament box at top-left (w_frac ~ 0.25 < 0.35)
+    for k in range(5):
+        cv2.line(byz_orn, (120, 70 + k * 15), (460, 70 + k * 15), 0, 2)
+    for row_y in (280, 540, 800):
+        x = 140
+        for kind in ('ison', 'oligon', 'oligon', 'apost', 'bar', 'oligon', 'apost', 'ison'):
+            if kind == 'ison':
+                cv2.ellipse(byz_orn, (x + 28, row_y + 2), (24, 9), 0, 180, 360, 0, 5)
+                cv2.line(byz_orn, (x + 4, row_y + 4), (x + 52, row_y + 4), 0, 5)
+                x += 120
+            elif kind == 'oligon':
+                cv2.line(byz_orn, (x, row_y + 4), (x + 56, row_y + 4), 0, 7)
+                x += 120
+            elif kind == 'apost':
+                cv2.ellipse(byz_orn, (x + 14, row_y + 2), (14, 14), 0, -40, 130, 0, 6)
+                x += 105
+            elif kind == 'bar':
+                cv2.line(byz_orn, (x + 6, row_y - 24), (x + 6, row_y + 26), 0, 4)
+                x += 65
+    sb_orn = cli.scanned_byzantine(Path('byz_orn.png'), 1, 'byz_orn', grey=byz_orn)
+    assert sb_orn is not None and len([n for n in sb_orn['notes'] if not n.get('ison')]) >= 12, sb_orn
+
+
+def test_m3_m4_ocr_lyrics_rests_ties_triplets_and_keys() -> None:
+    """Verifies M3/M4 fixes across ocr, lyrics, drone, triplets, ties, music, and starts:
+    - ocr: _repair_non_eng_row (Slavonic .. split & merged word split, Greek ὰα/ΜΝ junk), _whole (cri-ed),
+      _mend_hyphenated (low-confidence single trailing consonant drop)
+    - lyrics: _is_cue_band (catches Alternate-Tenor/end alt. tenor/copyright, keeps ex-alt)
+    - drone.is_breve: thick-rim hollow notehead guard vs true separated breve bars
+    - triplets.mark_triplets: intervening lyric words band guard
+    - ties._half_stem visibility guard & _is_bow full_count
+    - music.build_staff leading key-sig prefix rest guard
+    - starts.vote_key single-page split-key vs multi-staff key voting.
+    """
+    from scorereader import drone, lyrics, music, ocr, starts, ties, triplets
+
+    # 1a. ocr._repair_non_eng_row Slavonic & Greek fixes
+    slav_row = [
+        {'text': 'скре..се', 'x0': 10.0, 'x1': 90.0, 'join': False, 'sure': 82.0},
+        {'text': 'сущимво', 'x0': 110.0, 'x1': 190.0, 'join': False, 'sure': 85.0},
+    ]
+    slav_rep = ocr._repair_non_eng_row(slav_row, 'rus')
+    assert [s['text'] for s in slav_rep] == ['скре', 'се', 'сущим', 'во'], slav_rep
+    assert slav_rep[0]['join'] is True and slav_rep[2]['join'] is False
+
+    grc_row = [
+        {'text': 'ΜΝ', 'x0': 10.0, 'x1': 35.0, 'join': False, 'sure': 40.0},
+        {'text': 'κὰα', 'x0': 50.0, 'x1': 85.0, 'join': False, 'sure': 82.0},
+    ]
+    grc_rep = ocr._repair_non_eng_row(grc_row, 'grc')
+    assert [s['text'] for s in grc_rep] == ['κὰ'], grc_rep
+
+    # 1b. ocr._whole ('cri-ed' -> 'cried') and _mend_hyphenated stray consonant drop
+    eng_lex = lyrics.default_words()
+    eng_known = ocr._known(eng_lex)
+    ways = ocr._ways(eng_lex, eng_known)
+    cried_out = ocr._whole(
+        [{'band': (0, 0), 'text': 'cri', 'x0': 10.0, 'x1': 30.0, 'join': True, 'sure': 90.0},
+         {'band': (0, 0), 'text': 'ed', 'x0': 45.0, 'x1': 65.0, 'join': False, 'sure': 90.0}],
+        eng_known, ways,
+    )
+    assert len(cried_out) == 1 and cried_out[0]['text'] == 'cried', cried_out
+
+    mended_row = ocr._mend_hyphenated(
+        [{'text': 'Lord', 'x0': 10.0, 'x1': 50.0, 'join': True, 'sure': 92.0},
+         {'text': 'k', 'x0': 56.0, 'x1': 64.0, 'join': False, 'sure': 22.0},
+         {'text': 'have', 'x0': 90.0, 'x1': 130.0, 'join': False, 'sure': 94.0}],
+        eng_known, ways,
+    )
+    assert [s['text'] for s in mended_row] == ['Lord', 'have'] and mended_row[0]['join'] is False, mended_row
+
+    # 1c. lyrics._is_cue_band
+    st_cue = {'x0': 80.0, 'x1': 980.0, 'rows': [100.0 + k * 20.0 for k in range(5)]}
+    b_cue = {'top': 210.0, 'bottom': 234.0, 'x0': 100.0, 'x1': 260.0}
+    b_next = {'top': 250.0, 'bottom': 274.0, 'x0': 100.0, 'x1': 800.0}
+    assert lyrics._is_cue_band(
+        b_cue,
+        [{'text': 'Alternate', 'x0': 100.0, 'x1': 185.0, 'join': True},
+         {'text': 'Tenor', 'x0': 190.0, 'x1': 250.0, 'join': False}],
+        None, None, st_cue, 20.0,
+    )
+    assert lyrics._is_cue_band(
+        b_cue,
+        [{'text': 'end', 'x0': 100.0, 'x1': 135.0, 'join': False, 'sure': 65.0},
+         {'text': 'alt.', 'x0': 140.0, 'x1': 175.0, 'join': False, 'sure': 65.0},
+         {'text': 'tenor', 'x0': 180.0, 'x1': 240.0, 'join': False, 'sure': 65.0}],
+        b_next,
+        [{'text': t, 'x0': 100.0 + 100 * i, 'x1': 180.0 + 100 * i, 'join': False} for i, t in enumerate(('Give', 'glory', 'to', 'the', 'Lord', 'always'))],
+        st_cue, 20.0,
+    )
+    assert not lyrics._is_cue_band(
+        b_cue,
+        [{'text': 'ex', 'x0': 100.0, 'x1': 130.0, 'join': True},
+         {'text': 'alt', 'x0': 140.0, 'x1': 175.0, 'join': False}],
+        None, None, st_cue, 20.0,
+    )
+
+    # 2. drone.is_breve: thick-rim hollow notehead vs separated breve bars
+    sp_d = 20.0
+    bare_thick = np.zeros((100, 140), dtype=np.uint8)
+    holes_d = np.zeros((100, 140), dtype=np.uint8)
+    # Thick vertical rims directly touching the central hole (no outward gap)
+    bare_thick[40:61, 56:62] = 1
+    bare_thick[40:61, 78:84] = 1
+    holes_d[44:57, 62:78] = 1
+    head_d = {'x0': 54, 'x1': 86, 'y0': 38, 'y1': 63}
+    assert drone.is_breve({'space': sp_d, 'bare': bare_thick, 'holes': holes_d}, head_d) is False
+    bare_breve = bare_thick.copy()
+    # Add genuinely separated outward breve bars (gap at x=53..55 and x=85..87, bars at x=50..52 and x=88..90)
+    bare_breve[38:63, 49:52] = 1
+    bare_breve[38:63, 88:91] = 1
+    assert drone.is_breve({'space': sp_d, 'bare': bare_breve, 'holes': holes_d}, head_d) is True
+
+    # 3. triplets.mark_triplets: intervening lyric band blocks cross-staff bracket attachment
+    sp_t = 20.0
+    bare_t = np.zeros((240, 360), dtype=np.uint8)
+    # Draw crisp down-pointing triplet bracket at y=60 (left arm x=110..145, '3' block x=156..168, right arm x=180..215)
+    bare_t[60:63, 110:146] = 1
+    bare_t[60:76, 110:113] = 1
+    bare_t[60:63, 180:216] = 1
+    bare_t[60:76, 213:216] = 1
+    bare_t[52:70, 156:168] = 1
+    heads_t = [
+        {'staff': 0, 'cx': 120.0 + 40 * i, 'cy': 140.0,
+         'stems': [{'direction': 'up', 'x': 128.0 + 40 * i, 'end': 130.0}], 'whole': False}
+        for i in range(3)
+    ]
+    layers_t = {
+        'space': sp_t,
+        'bare': bare_t,
+        'staves': [{'rows': [120.0 + k * sp_t for k in range(5)], 'x0': 50.0, 'x1': 340.0, 'system': 0}],
+        'words': [{'top': 95.0, 'bottom': 115.0, 'x0': 100.0, 'x1': 230.0}],
+    }
+    res_t_blocked = triplets.mark_triplets(layers_t, heads_t)
+    assert len(res_t_blocked) == 1 and res_t_blocked[0]['heads'] == 0 and not any('triplet' in h for h in heads_t), res_t_blocked
+    # Without the intervening words band, the same bracket attaches to the 3 heads
+    layers_t_nowords = dict(layers_t, words=[])
+    res_t_ok = triplets.mark_triplets(layers_t_nowords, heads_t)
+    assert len(res_t_ok) == 1 and res_t_ok[0]['heads'] == 3 and all('triplet' in h for h in heads_t), res_t_ok
+
+    # 4. ties._is_bow full_count & _half_stem visibility guard
+    # Left half of a smooth parabolic bow over total=60 columns (bend=10.0 with full_count=60, 2.5<4.0 without)
+    along_half = np.linspace(-1.0, 1.0, 60)[:30]
+    rows_bow = 50.0 - 10.0 * (1.0 - along_half ** 2)
+    way_partial = {'rows': rows_bow, 'shown': np.ones(30, dtype=bool), 'seen': 30, 'hidden': 0}
+    assert not ties._is_bow(way_partial, 20.0, flat=False, full_count=None)
+    assert ties._is_bow(way_partial, 20.0, flat=False, full_count=60)
+
+    thin_hs = np.zeros((120, 120), dtype=np.uint8)
+    lines_hs = np.zeros((120, 120), dtype=np.uint8)
+    # Sparse dashes with blank gaps (seen < 0.75 * count) rejected by _half_stem
+    thin_hs[40, 30:35] = 1
+    thin_hs[40, 39:42] = 1
+    thin_hs[40, 46] = 1
+    h_hs1 = {'cx': 20.0, 'cy': 60.0, 'x0': 14.0, 'stems': [{'direction': 'up', 'x': 28.0, 'end': 40.0}]}
+    h_hs2 = {'cx': 20.0, 'cy': 80.0, 'x0': 14.0, 'stems': [{'direction': 'down', 'x': 14.0, 'end': 100.0}]}
+    assert ties._half_stem(thin_hs, lines_hs, [], h_hs1, [h_hs1, h_hs2], 110, 20.0) is None
+    thin_hs[40, 35:46] = 1
+    assert ties._half_stem(thin_hs, lines_hs, [], h_hs1, [h_hs1, h_hs2], 110, 20.0) is not None
+
+    # 5. music.build_staff leading key-sig prefix rest guard
+    sp_m = 20.0
+    st_m = {'rows': [100.0 + k * sp_m for k in range(5)], 'space': sp_m, 'x0': 80.0, 'x1': 900.0}
+    cols_prefix_rest = [
+        [{'x': 120.0, 'rest': True, 'voice': 1, 'length': Fraction(1), 'place': 0}],
+        [{'x': 220.0, 'place': 0, 'voice': 1, 'length': Fraction(2), 'stem_x': 230.0, 'head': {'hollow': True, 'stems': [{'direction': 'up', 'x': 230}]}}],
+        [{'x': 300.0, 'place': 1, 'voice': 1, 'length': Fraction(2), 'stem_x': 310.0, 'head': {'hollow': True, 'stems': [{'direction': 'up', 'x': 310}]}}],
+    ]
+    built_m = music.build_staff(st_m, [], [], 'G', -2, sp_m, measures=[cols_prefix_rest])[0]
+    assert len(built_m) == 2 and built_m[0]['onset'] == Fraction(0) and built_m[1]['onset'] == Fraction(2), built_m
+
+    # 6. starts.vote_key single-page split-key guard
+    split_rows = (
+        [{'key': 0, 'miss': 0.0, 'clef': 'G', 'key_clef': 'G', 'weak': False, 'time': (4, 4, None)}]
+        + [{'key': 0, 'miss': 0.0, 'clef': 'G', 'key_clef': 'G', 'weak': False, 'time': None} for _ in range(5)]
+        + [{'key': 1, 'miss': 0.0, 'clef': 'G', 'key_clef': 'G', 'weak': False, 'time': (3, 4, None)} for _ in range(2)]
+    )
+    assert starts.vote_key(split_rows) == 0, f'Expected 0 for split-key page, got {starts.vote_key(split_rows)}'
+    maj_rows = [{'key': -1, 'miss': 0.0, 'clef': 'G', 'key_clef': 'G', 'weak': False, 'time': None} for _ in range(4)]
+    assert starts.vote_key(maj_rows) == -1
+
+
 TESTS = [
     test_tied_accidental_across_barline,
     test_tied_accidental_mismatch_broken,
@@ -5870,6 +6178,8 @@ TESTS = [
     test_item5b_ocr_and_pipeline_parity_and_speed,
     test_item6_packaging_and_auto_language,
     test_item6_resumable_parallel_batch_and_folder,
+    test_m1_m5_byzantine_vector_abc_and_cli_hygiene,
+    test_m3_m4_ocr_lyrics_rests_ties_triplets_and_keys,
 ]
 
 
