@@ -687,6 +687,13 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
             full_count = count + way.get('tail', 0) if ends and way.get('tail', 0) > 0 else None
             if not _is_bow(way, space, flat, full_count=full_count) or pencil(way, column):
                 continue
+            if (layers is not None and layers.get('crisp_page') and staff_bar is None
+                    and bool(one.get('stems')) != bool(two.get('stems'))
+                    and abs(one['cy'] - two['cy']) <= 0.15 * space
+                    and abs((way['rows'][0] - one['cy']) - (way['rows'][-1] - two['cy'])) > 0.35 * space
+                    and not any(one['cx'] + 0.2 * space < bx < two['cx'] - 0.2 * space
+                                for bx in (layers.get('tie_bars') or {}).get(one['staff'], ()))):
+                continue
             return True
     return False
 
@@ -1275,6 +1282,7 @@ def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], spa
                 and (inter_dn_max is None or float(h['place']) > inter_dn_max + 1.0)]
         col2 = [h for h in own2 if h is not two
                 and abs(h['cx'] - two['cx']) <= 0.6 * space and not h.get('tie_stop')
+                and not (h.get('stems') and two.get('stems') and bool(h.get('hollow')) != bool(two.get('hollow')))
                 and ((inter_up_min is None and inter_dn_max is None) or (h.get('hollow') and not h.get('stems')))]
         for o1 in col1:
             p1 = round(o1['place'])
@@ -2563,7 +2571,11 @@ def _rescue_slur_arc_ties(
                         and not any(s.get('marks') or s.get('beam_only') for s in h_next.get('stems', ())):
                     continue
                 crosses_bar = any(h_prev['cx'] + 0.2 * space < bx < h_next['cx'] - 0.2 * space for bx in bar_xs)
-                if crosses_bar and not chain_mids and bool(h_prev.get('stems')) != bool(h_next.get('stems')):
+                if not chain_mids and bool(h_prev.get('stems')) != bool(h_next.get('stems')) and (
+                        crosses_bar
+                        or (not (h_prev.get('hollow') and h_next.get('hollow'))
+                            and abs(arc['vis_y0'] - arc['vis_y1']) > 0.35 * space)
+                        or arc['span'] < 0.70 * (h_next['cx'] - h_prev['cx'])):
                     continue
                 if not crosses_bar and (not (h_prev.get('hollow') or h_next.get('hollow')) or (h_next['cx'] - h_prev['cx']) < 3.5 * space):
                     continue

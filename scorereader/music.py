@@ -1432,6 +1432,22 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
     """Builds the bars of a staff with exact onsets, tied barline accidentals, and optional rests."""
     if measures is None:
         measures = staff_columns(staff, heads, bars, space, rests=rests)
+    if measures and measures[0]:
+        _c0 = measures[0][0]
+        if (_c0 and all(e.get('rest') for e in _c0)
+                and max(e['length'] for e in _c0) < Fraction(2)
+                and len(measures[0]) > 1
+                and _c0[0]['x'] < staff['x0'] + (3.2 + 0.9 * abs(key)) * space):
+            _later_notes = [e for col in measures[0][1:] for e in col if not e.get('rest')]
+            if _later_notes and min(e['x'] for e in _later_notes) - _c0[0]['x'] >= 3.0 * space:
+                _v_sums = [
+                    sum((min(e['length'] for e in col if not e.get('rest') and e['voice'] == v)
+                         for col in measures[0][1:] if any(not e.get('rest') and e['voice'] == v for e in col)), Fraction(0))
+                    for v in (1, 2)
+                ]
+                _active = [s for s in _v_sums if s > 0]
+                if _active and any(s >= Fraction(3) and s.denominator == 1 for s in _active):
+                    measures = [measures[0][1:], *measures[1:]]
     base = key_alters(key)
     out = []
     tied_alters: dict[tuple[int, tuple[int, int]], int] = {}
