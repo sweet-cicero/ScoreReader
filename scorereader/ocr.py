@@ -3150,6 +3150,10 @@ def _mend(syllables: list[dict], known: dict[str, int], mended: list | None = No
             continue
         if last and sure >= MEND[3] and not often:
             continue
+        if how == 'less' and last and sure >= 85.0 and number == len(syllables) - 1 \
+                and read in (getattr(known, 'heads', None) or ()) \
+                and (not getattr(known, 'pairs', None) or not before or (before, new) not in known.pairs):
+            continue
         part, place = places[min(at, len(places) - 1)]
         text = part['text']
         if how == 'more' and at > 0 and at < len(places):
@@ -4250,17 +4254,24 @@ def _other_size(row: list[dict], others: list[list[dict]], known: dict[str, int]
         return ''.join(sign for part in word for sign in part['text'].lower() if sign.isalpha())
 
     found: list[dict] = []
-    for word in _read_words(row):
+    words_os = _read_words(row)
+    heads_os = getattr(known, 'heads', None) or ()
+    for idx_w, word in enumerate(words_os):
         text = letters(word)
         raw_w = ''.join(part['text'] for part in word)
         choice = None
         if text and text not in known and not _poetic_known(raw_w, text, known):
             left, right = word[0]['x0'], word[-1]['x1']
-            begins = _begins(known, text) if MEND_HEAD and word[-1]['join'] else 0    # the word goes on in the next row
+            is_tail_head = (idx_w == len(words_os) - 1) and text in heads_os
+            begins = _begins(known, text) if (MEND_HEAD and (word[-1]['join'] or is_tail_head)) else 0
+            cur_sure_os = min(float(p.get('sure', 0.0)) for p in word)
             for other in others:
                 for there in _read_words(other):
                     new = letters(there)
                     first, last = there[0]['x0'], there[-1]['x1']
+                    other_sure_os = min(float(p.get('sure', 0.0)) for p in there)
+                    if cur_sure_os >= 85.0 and other_sure_os < 40.0:
+                        continue
                     need_share = 0.50 if ((len(text) == 1 and len(new) == 2 and known.get(new, 0) >= 50)
                                           or (len(text) == 2 and new in ('a', 'i', 'o'))) else share
                     one_vowel_fix = (
@@ -5064,7 +5075,7 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
                     cand for cand in nxt_map.get(prv_b, set())
                     if len(cand) == len(cur_b) + 1 and cand[1:] == cur_b
                     and known.get(cand, 0) >= 150
-                    and known.get(cand, 0) >= 3 * max(1, known.get(cur_b, 0))
+                    and known.get(cand, 0) >= 2 * max(1, known.get(cur_b, 0))
                     and (not nxt_b or (cand, nxt_b) in pairs)
                 ]
                 if len(hits_bar) == 1 and (not nxt_b or (cur_b, nxt_b) not in pairs or (hits_bar[0], nxt_b) in pairs):
@@ -5095,9 +5106,22 @@ def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = No
     #    slur-extended 'thee'->'the', and truncated 'O Lo'->'O Lord').
     for idx in range(1, len(words) - 1):
         w_parts = words[idx]
-        if len(w_parts) != 1:
-            continue
         cur, prev, nxt = alphas[idx], alphas[idx - 1], alphas[idx + 1]
+        if len(w_parts) > 1:
+            if 2 <= len(w_parts) <= 3 and ways and prev and nxt \
+                    and (prev, cur) not in pairs and (cur, nxt) not in pairs:
+                between_m = nxt_map.get(prev, set()) & prv_map.get(nxt, set())
+                cands_m = [
+                    cand for cand in between_m
+                    if cand != cur and len(cand) == len(cur) and _edit_dist(cur, cand, 1) == 1
+                    and cand in ways and len(ways[cand]) == len(w_parts)
+                    and known.get(cand, 0) >= 15 * max(1, known.get(cur, 0)) and known.get(cand, 0) >= 100
+                ]
+                if len(cands_m) == 1:
+                    for wp, ws in zip(w_parts, ways[cands_m[0]]):
+                        wp['text'] = _apply_case(wp['text'], ws)
+                    alphas[idx] = cands_m[0]
+            continue
         if not (1 <= len(cur) <= 7) or not prev or not nxt:
             continue
         if (prev, cur) in pairs or (cur, nxt) in pairs:
@@ -5794,6 +5818,13 @@ def _mend_cross_row(voice_rows: list[list[dict]], known: dict[str, int],
                 and sum(_edit_dist(a, b, 1) for a, b in zip(t_alphas, ws[:-1])) == 1
                 and ((p_prev_cr and (p_prev_cr, wk) in pairs) or (nxt_cr and (wk, nxt_cr) in pairs))
             ]
+            if not hits_cr and len(head_a) >= 3:
+                hits_cr = [
+                    (wk, ws) for wk, ws in ways.items()
+                    if len(ws) == len(tail_w) + 1 and known.get(wk, 0) >= 300 and ws[-1] == head_a
+                    and sum(a != b for a, b in zip(t_alphas, ws[:-1])) == 1
+                    and sum(_edit_dist(a, b, 1) for a, b in zip(t_alphas, ws[:-1])) == 1
+                ]
             if len(hits_cr) == 1:
                 for tp_w, ta_cur, wa_tgt in zip(tail_w, t_alphas, hits_cr[0][1][:-1]):
                     if ta_cur != wa_tgt:
@@ -6369,7 +6400,7 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                     new_bad_hyph = _has_bad_hyph(row_eval)
                     old_crisp = (oov_old == 0 and t_old >= 6 and not old_has_junk and not old_open_bad
                                  and (
-                                     (crisp_page and (s_old >= 84.0 or (s_old >= 76.0 and min_s_old >= 60.0)))
+                                     (crisp_page and ((s_old >= 84.0 and min_s_old >= 45.0) or (s_old >= 76.0 and min_s_old >= 60.0)))
                                      or (not crisp_page and not old_has_stray_lead and not old_bad_hyph
                                          and s_old >= 90.0 and min_s_old >= 65.0)
                                  ))
@@ -6398,17 +6429,19 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         and (s_new >= s_old + 4.0 or min_s_old < 72.0)
                     )
                     ln_clean_override = (
-                        not crisp_page and oov_new == 0 and min_s_new >= 90.0 and s_new >= 96.0 and has_real_word
-                        and h_new >= h_old - 1
-                        and len(row_eval) >= len(old_eval) - (1 if (old_has_stray_lead and not new_has_stray_lead) else 0)
+                        oov_new == 0 and min_s_new >= 90.0 and s_new >= 96.0 and has_real_word
+                        and h_new >= h_old - (0 if crisp_page else 1)
+                        and len(row_eval) >= len(old_eval) - (1 if (not crisp_page and old_has_stray_lead and not new_has_stray_lead) else 0)
                         and (
-                            (old_bad_hyph and not new_bad_hyph)
-                            or (old_has_stray_lead and not new_has_stray_lead)
-                            or (min_s_old < 60.0 and s_old < 91.0)
-                            or (s_old < 88.0 and s_new >= s_old + 7.0)
+                            (not crisp_page and (
+                                (old_bad_hyph and not new_bad_hyph)
+                                or (old_has_stray_lead and not new_has_stray_lead)
+                                or (min_s_old < 60.0 and s_old < 91.0)
+                                or (s_old < 88.0 and s_new >= s_old + 7.0)
+                            ))
                             or (min_s_new >= 94.0 and s_new >= 97.0 and bool(words_new) and bool(words_old)
                                 and words_new[-1] in heads_ln and words_old[-1] != words_new[-1]
-                                and float(old_eval[-1].get('sure', 100.0)) < 75.0)
+                                and float(old_eval[-1].get('sure', 100.0)) < (45.0 if crisp_page else 75.0))
                         )
                     )
                     if not old_crisp and not drops_syl and not trunc_ln and (
@@ -8669,4 +8702,23 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
         unmended_rows = [r for idx_r, r in enumerate(found) if r and not band_mends[idx_r]]
         if unmended_rows:
             _mend_page_repeat(unmended_rows)
-    return [syllable for row in found for syllable in row]
+    out_syls = [syllable for row in found for syllable in row]
+    for syl in out_syls:
+        t_s = syl.get('text', '')
+        if any(c in t_s for c in '()[]'):
+            if t_s.count('(') != t_s.count(')'):
+                while t_s.startswith('(') and t_s.count('(') > t_s.count(')'):
+                    t_s = t_s[1:]
+                m_tr = re.match(r'^(.*?)(\)+)([.,;:!?]*)$', t_s)
+                if m_tr and t_s.count(')') > t_s.count('('):
+                    extra_p = min(len(m_tr.group(2)), t_s.count(')') - t_s.count('('))
+                    t_s = m_tr.group(1) + m_tr.group(2)[extra_p:] + m_tr.group(3)
+            if t_s.count('[') != t_s.count(']'):
+                while t_s.startswith('[') and t_s.count('[') > t_s.count(']'):
+                    t_s = t_s[1:]
+                m_tr = re.match(r'^(.*?)(\]+)([.,;:!?]*)$', t_s)
+                if m_tr and t_s.count(']') > t_s.count('['):
+                    extra_p = min(len(m_tr.group(2)), t_s.count(']') - t_s.count('['))
+                    t_s = m_tr.group(1) + m_tr.group(2)[extra_p:] + m_tr.group(3)
+            syl['text'] = t_s
+    return out_syls
