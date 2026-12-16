@@ -505,8 +505,20 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
             pl_counts: dict[int, int] = {}
             for _pl in sim_v2_places:
                 pl_counts[_pl] = pl_counts.get(_pl, 0) + 1
-            if hollow_v2 >= 0.80 * len(sim_v2_events) and max(pl_counts.values()) >= 0.70 * len(sim_v2_events):
+            min_hol_r = 0.70 if mean_sim_v2 <= -2.0 else 0.80
+            min_plc_r = 0.65 if mean_sim_v2 <= -2.0 else 0.70
+            if hollow_v2 >= min_hol_r * len(sim_v2_events) and max(pl_counts.values()) >= min_plc_r * len(sim_v2_events):
                 is_ison_staff = True
+        staff_col_dxs = sorted(
+            cols[i + 1][0]['x'] - cols[i][0]['x']
+            for cols in out for i in range(len(cols) - 1)
+            if cols[i + 1][0]['x'] > cols[i][0]['x']
+        )
+        staff_med_dx = staff_col_dxs[len(staff_col_dxs) // 2] if staff_col_dxs else 0.0
+        wide_hand_spacing = (
+            len(staff_col_dxs) >= 4
+            and staff_med_dx >= 2.5 * space
+        )
         for columns in out:
             for column in columns:
                 notes_col = [ev for ev in column if not ev.get('rest')]
@@ -886,18 +898,89 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                     _, ci_m, cur_end = best_m
                     columns[ci_m:ci_m + 2] = [[columns[ci_m][0], columns[ci_m + 1][0]]]
 
+            # On non-crisp handwritten bars with wide note spacing (including unmetered chant/hymns),
+            # merge slanted chord pairs and stemless whole-note pedals under moving voices.
+            if wide_hand_spacing and len(columns) >= 2:
+                slanted_merged: list[list[dict]] = []
+                ci_s = 0
+                while ci_s < len(columns):
+                    if ci_s + 1 < len(columns) and len(columns[ci_s]) == 1 and len(columns[ci_s + 1]) == 1:
+                        e0, e1 = columns[ci_s][0], columns[ci_s + 1][0]
+                        if (not e0.get('rest') and not e1.get('rest')
+                                and not e0['head'].get('crisp_page') and not e1['head'].get('crisp_page')):
+                            dx_s = float(e1['x']) - float(e0['x'])
+                            max_opp_dx = (min(1.30 * space, 0.35 * staff_med_dx)
+                                          if staff_med_dx >= 3.2 * space else 0.90 * space)
+                            opp_same_len = (
+                                {e0['voice'], e1['voice']} == {1, 2}
+                                and e0['length'] >= Fraction(1) and e0['length'] == e1['length']
+                                and 0.0 <= dx_s <= max_opp_dx
+                            )
+                            hollow_slanted = (
+                                staff_med_dx >= 3.2 * space
+                                and e0['length'] >= Fraction(2) and e0['length'] == e1['length']
+                                and e0['head'].get('hollow') and e1['head'].get('hollow')
+                                and abs(e0['place'] - e1['place']) >= 3
+                                and 0.0 <= dx_s <= min(1.10 * space, 0.30 * staff_med_dx)
+                            )
+                            whole_pedal = False
+                            if 0.0 <= dx_s <= 1.15 * space and abs(e0['place'] - e1['place']) >= 2:
+                                for cand_w, cand_m in ((e0, e1), (e1, e0)):
+                                    if (cand_w['stem_x'] is None and cand_w['length'] >= Fraction(4)
+                                            and cand_m['length'] <= Fraction(2)):
+                                        rem_dur = sum(
+                                            (max((ev['length'] for ev in c), default=Fraction(0))
+                                             for c in columns[ci_s + 2:]),
+                                            Fraction(0),
+                                        )
+                                        if rem_dur >= Fraction(1) and rem_dur == cand_w['length'] - cand_m['length']:
+                                            whole_pedal = True
+                                            break
+                            if opp_same_len or hollow_slanted or whole_pedal:
+                                if e1['place'] > e0['place']:
+                                    e1['voice'], e0['voice'] = 1, 2
+                                elif e0['place'] > e1['place']:
+                                    e0['voice'], e1['voice'] = 1, 2
+                                slanted_merged.append([e0, e1])
+                                ci_s += 2
+                                continue
+                    slanted_merged.append(columns[ci_s])
+                    ci_s += 1
+                if len(slanted_merged) != len(columns):
+                    columns[:] = slanted_merged
+
             bar_voices = {ev['voice'] for col in columns for ev in col if not ev.get('rest')}
             has_v1_rest = any(ev.get('rest') and ev['voice'] == 1 for col in columns for ev in col)
+            has_v2_rest = any(ev.get('rest') and ev['voice'] == 2 for col in columns for ev in col)
             # Standard single-voice stem-flip engraving: in a purely monophonic bar (zero simultaneous
             # 2-voice columns and zero voice-1 rests), collapse high stem-down melody notes back into voice=1.
             if not has_v1_rest and all(len({ev['voice'] for ev in col}) == 1 for col in columns):
                 v1_pls = [ev['place'] for col in columns for ev in col if not ev.get('rest') and ev['voice'] == 1]
                 v2_pls = [ev['place'] for col in columns for ev in col if not ev.get('rest') and ev['voice'] == 2]
                 v2_lens_bar = [ev['length'] for col in columns for ev in col if not ev.get('rest') and ev['voice'] == 2]
+                seq_evs = [ev for col in columns for ev in col if not ev.get('rest')]
+                bar_sum_mono = sum((ev['length'] for ev in seq_evs), Fraction(0))
+                stepwise_flip = (
+                    bool(v1_pls) and bool(v2_pls) and not has_v2_rest
+                    and (bar_beats is None or bar_sum_mono <= bar_beats)
+                    and all(
+                        ev['length'] < Fraction(3)
+                        and not ev['head'].get('tie_start') and not ev['head'].get('tie_stop')
+                        for ev in seq_evs
+                    )
+                    and len(seq_evs) >= 2
+                    and all(
+                        a['voice'] == b['voice'] or abs(a['place'] - b['place']) <= 2
+                        for a, b in zip(seq_evs, seq_evs[1:])
+                    )
+                )
                 if v2_pls and (
                     (not v1_pls and min(v2_pls) >= 0 and (mean_sim_v2 is None or mean_sim_v2 <= -1.0))
                     or (is_ison_staff and all(ln < Fraction(4) for ln in v2_lens_bar))
                     or (v1_pls and min(v2_pls) >= 0 and max(v1_pls) <= 1 and min(v2_pls) >= max(v1_pls))
+                    or (v1_pls and min(v2_pls) >= 1 and all(ln < Fraction(4) for ln in v2_lens_bar)
+                        and sum(v2_pls) * len(v1_pls) > sum(v1_pls) * len(v2_pls))
+                    or stepwise_flip
                     or (v1_pls and min(v2_pls) >= -1 and max(v2_pls) >= 1 and sum(v2_pls) >= 0
                         and max(v1_pls) <= 0 and sum(v2_pls) * len(v1_pls) > sum(v1_pls) * len(v2_pls) + len(v1_pls) * len(v2_pls))
                 ):
@@ -916,6 +999,9 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                         and free[1] <= free[2] and (
                             (is_ison_staff and notes_col[0]['length'] < Fraction(2)
                              and (mean_sim_v2 is None or notes_col[0]['place'] > mean_sim_v2))
+                            or (mean_sim_v2 is not None and mean_sim_v2 <= -1.0 and notes_col[0]['place'] >= 1
+                                and notes_col[0]['length'] < Fraction(2)
+                                and (last_place[1] is None or last_place[1] >= -1))
                             or (mean_sim_v2 is not None and mean_sim_v2 <= -2.0 and notes_col[0]['place'] >= -1
                                 and (notes_col[0]['place'] >= 0
                                      or (last_place[1] is not None and last_place[1] >= 0)
