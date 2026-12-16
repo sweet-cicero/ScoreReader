@@ -4213,6 +4213,10 @@ def _held(row: list[dict], known: dict[str, int], least: int = 1) -> tuple[int, 
     """How many letters of a row stand in words that the list of words holds (words of `least` letters or more),
     and how many letters the row has."""
     held = total = 0
+    if not known:
+        for syllable in row:
+            total += sum(1 for sign in syllable['text'] if sign.isalpha())
+        return held, total
     now = ''
     raw_now = ''
     heads = getattr(known, 'heads', None) or ()
@@ -6585,7 +6589,7 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                              and _row_sure(row) >= best_sure + 6.0)
             if not (allow_no_lex or allow_non_eng):
                 continue
-        if second and SECOND_MORE and best is not None and best[1] >= 0:
+        if second and known and SECOND_MORE and best is not None and best[1] >= 0:
             (held, total), (old, before) = _held(row, known, SECOND_MORE), _held(best[0], known, SECOND_MORE)
             if not (total - held < before - old and held >= old):
                 continue
