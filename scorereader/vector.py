@@ -169,7 +169,7 @@ SIGN_AT = (3.2, 0.3)  # a sharp, flat or natural stands at most this far left of
 KEY_STEP = 1.6        # the signs of a key signature follow the clef, each at most this many gaps after the last
 KEY_FIRST = 3.2       # max gaps from clef right edge to the first key-signature sign when well left of the first note
 TIE_END = 1.9         # a tie begins and ends at most this many gaps from the middle of its heads, sideways
-TIE_LEVEL = 0.25      # the two ends of a tie are at one height: at most this many gaps apart
+TIE_LEVEL = 0.35      # the two ends of a tie are at one height: at most this many gaps apart
 TIE_OFF = 1.2         # and passes at most this many gaps over or under them
 DRONE_REST = (2.6, 0.6)  # gaps: an open head without a stem at most this far after a rest, or before it, is the ison
 PILE = 0.2              # pt: the hair lines of one pile are at most this far apart
@@ -2494,10 +2494,18 @@ def _ties(staves: list[dict], heads: list[dict], shapes: list[dict]) -> None:
             right = [head for head in own if abs(head['cx'] - x1) <= TIE_END * gap and top - TIE_OFF * gap <= head['cy'] <= bottom + TIE_OFF * gap]
             done = False
             for first in left:
+                first_dirs = {s['direction'] for s in first.get('stems', ())}
                 for second in right:
-                    between = [head for head in own if first['cx'] + 0.5 * gap < head['cx'] < second['cx'] - 0.5 * gap
-                               and head['place'] == first['place']]
-                    if second is not first and second['place'] == first['place'] and second['cx'] > first['cx'] and not between:
+                    if second is first or second['place'] != first['place'] or second['cx'] <= first['cx']:
+                        continue
+                    shared_dirs = first_dirs & {s['direction'] for s in second.get('stems', ())}
+                    between = [
+                        head for head in own
+                        if first['cx'] + 0.5 * gap < head['cx'] < second['cx'] - 0.5 * gap
+                        and (head['place'] == first['place']
+                             or (len(shared_dirs) == 1 and {s['direction'] for s in head.get('stems', ())} == shared_dirs))
+                    ]
+                    if not between:
                         first['tie_start'] = second['tie_stop'] = True
                         done = True
             if done:
