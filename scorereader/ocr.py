@@ -5014,6 +5014,7 @@ def _mend_hyphenated(row: list[dict], known: dict[str, int], ways: dict[str, tup
 def _mend_trigram(row: list[dict], known: dict[str, int], band: dict | None = None) -> list[dict]:
     """Mends single-syllable OCR errors backed by both neighbor bigrams, 2-token accidental splits, and poetic o'er."""
     pairs = getattr(known, 'pairs', None)
+    ways = getattr(known, 'ways', None)
     if not row:
         return row
     words = _read_words(row)
@@ -7388,6 +7389,27 @@ def _score_lang_probe(
     return score
 
 
+def _has_glyph_ink(strip: np.ndarray) -> bool:
+    """True when a lyric strip contains at least one non-punctuation/non-barline ink component."""
+    if strip is None or strip.size == 0 or int(np.count_nonzero(strip < 200)) < 3:
+        return False
+    H = max(1, int(strip.shape[0]))
+    inv = (strip < 190).astype(np.uint8)
+    cnt, _, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
+    for k in range(1, cnt):
+        _, _, w, h, area = (int(v) for v in stats[k])
+        if area < 3:
+            continue
+        if max(w, h) <= max(5, int(round(0.18 * H))):
+            continue
+        if h <= max(4, int(round(0.16 * H))) and w >= 2 * h:
+            continue
+        if w <= max(4, int(round(0.12 * H))) and h >= 2 * w and area >= 0.72 * w * h:
+            continue
+        return True
+    return False
+
+
 def _score_auto_probe(
     words_raw: list[tuple[str, float, float, float]],
     lg: str,
@@ -7444,10 +7466,10 @@ def _score_auto_probe(
             any(a.islower() and b.isupper() for a, b in zip(lets_only, lets_only[1:]))
             or (len(lets_only) >= 4 and 2 <= n_up < len(lets_only))
         )
-        # Only floor Arabic confidence for genuine vocalized/real words (su >= 20, or harakat with su >= 10);
-        # never reward 0%-confidence Arabic hallucinations on non-Arabic text!
+        # Only floor Arabic confidence for genuine vocalized/real words (su >= 40, or harakat with su >= 15);
+        # never reward low-confidence Arabic hallucinations on non-Arabic or punctuation text!
         has_harakat = code == 'ara' and any(0x064B <= ord(c) <= 0x065F for c in core)
-        if code == 'ara' and nat >= 2 and not has_bad_sym and not has_mix_dig and (float(su) >= 20.0 or (has_harakat and float(su) >= 10.0)):
+        if code == 'ara' and nat >= 2 and not has_bad_sym and not has_mix_dig and ((has_harakat and float(su) >= 15.0) or float(su) >= 40.0):
             eff_su = max(48.0, float(su))
         else:
             eff_su = float(su)
@@ -7474,7 +7496,7 @@ def _score_auto_probe(
             ends_h = core[-1:] in JOINS
             if starts_h or ends_h:
                 hyphen_tokens += 1
-            clean_piece = core.strip(JOINS + STOPS + ' \'"‘’“”()[]')
+            clean_piece = ''.join(ch for ch in core if ch not in JOINS + STOPS + ' \'"‘’“”()[]')
             if expect_join or starts_h:
                 cur_join += clean_piece
             else:
@@ -7516,7 +7538,7 @@ def _score_auto_probe(
             score += 25.0 * eng_held
     elif code == 'ron' and ron_diac > 0 and mean_conf >= 65.0:
         score += 65.0 * min(ron_diac, 6)
-    if (mean_conf < 25.0 or nat_total < 2) and lit_hits == 0 and eng_held == 0:
+    if (mean_conf < 25.0 or nat_total < 2 or (vow_words == 0 and mean_conf < 60.0)) and lit_hits == 0 and eng_held == 0:
         score = min(score, 0.0)
     return {
         'score': score,
@@ -7738,7 +7760,7 @@ def detect_strips_language(
             i,
             int(top_in),
             int(bot_in),
-            int(strip.shape[1]) if (strip is not None and strip.size and int(np.count_nonzero(strip < 200)) >= 3) else 0,
+            int(strip.shape[1]) if _has_glyph_ink(strip) else 0,
             False,
         )
         for i, (strip, top_in, bot_in) in enumerate(strips)
@@ -7799,8 +7821,8 @@ def detect_strips_language(
             extra_res = list(pool.map(_probe_one, extra_tasks)) if pool is not None else [_probe_one(t) for t in extra_tasks]
             for s_idx, lg, words_raw in extra_res:
                 m_new = _score_auto_probe(words_raw, lg, eng_known if lg == 'eng' else None)
-                if lg == 'ara' and all(m.get('nat', 0) == 0 for m in metrics_by_idx[s_idx].values()):
-                    if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 45.0):
+                if all(m.get('nat', 0) == 0 for m in metrics_by_idx[s_idx].values()):
+                    if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 40.0):
                         m_new['score'] = -100.0
                 prev_m = metrics_by_idx[s_idx].get(lg)
                 if prev_m is None or m_new['score'] > prev_m['score']:
@@ -7877,7 +7899,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
             if band['bottom'] <= band['top'] or band['x1'] <= band['x0'] or part.size == 0:
                 band_entries.append({'empty': True, 'has_ink': False, 'seen_by_lang': {}})
                 continue
-            has_ink_b = int(np.count_nonzero(part < 200)) >= 3
+            has_ink_b = _has_glyph_ink(part)
             if HELD:
                 part = _no_held(part, band['top'] - top, band['bottom'] - top)
             bare = None
@@ -7914,10 +7936,12 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                 nomusic=nomusic,
                 band_lock=band_lock,
                 use_lex_override: bool | None = None,
+                auto_probe: bool = False,
             ) -> list[tuple[str, float, float, float]]:
+                cache_ok = not (auto_probe and bool(staves_init))
                 with band_lock:
                     seen_l = seen_by_lang.setdefault(lg, {})
-                    if size in seen_l:                 # a size under 0: the picture without the ink that crosses the row
+                    if cache_ok and size in seen_l:     # a size under 0: the picture without the ink that crosses the row
                         return seen_l[size]
                 files = primary_by_code.get(lg)
                 is_eng_only_now = eng_only_box[0]
@@ -7952,7 +7976,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     crop = _resize_scaled(nomusic, scale)
                 elif -ENH_NOMUSIC < size <= -ENH_CHUNK:
                     tall = -size - ENH_CHUNK
-                    src_ch = part if lg == 'ara' else (
+                    src_ch = part if (lg == 'ara' or (lg != 'eng' and not is_eng_only_now and (not staves_init or (auto_probe and lg == 'grc')))) else (
                         (part if bare is None else bare) if (lg != 'eng' and not is_eng_only_now) else (
                             nomusic if nomusic is not None else (part if bare is None else bare)
                         )
@@ -7965,8 +7989,9 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                         res_ch = read_spaced_strip(src_ch, band['top'] - top, band['bottom'] - top,
                                                    first, tall_ch, folder, f'{page}_{number}_{lg}_{size}',
                                                    files, lang=lg)
-                    with band_lock:
-                        seen_l[size] = res_ch
+                    if cache_ok:
+                        with band_lock:
+                            seen_l[size] = res_ch
                     return res_ch
                 elif -ENH_CHUNK < size <= -ENH_SPLIT:
                     tall = -size - ENH_SPLIT
@@ -8023,6 +8048,10 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                         with band_lock:
                             seen_l[size] = []
                         return []
+                    if (auto_probe or not staves_init) and size > 0 and lg != 'eng' and not is_eng_only_now:
+                        picture = _scrub_melisma_underlines(
+                            picture, band['top'] - top, band['bottom'] - top, is_ara=(lg == 'ara')
+                        )
                     scale = tall / max(1.0, band['bottom'] - band['top'])
                     scale_x = scale
                     crop = _resize_scaled(picture, scale)
@@ -8045,8 +8074,9 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     raw_line = _clean_non_eng_words(raw_line, lg)
                 if -ENH_SPLIT < size < -FEW_SIZE:
                     raw_line = _dashed(raw_line, dashes)
-                with band_lock:
-                    seen_l[size] = raw_line
+                if cache_ok:
+                    with band_lock:
+                        seen_l[size] = raw_line
                 return raw_line
 
             band_entries.append({
@@ -8084,7 +8114,7 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
             else:
                 def _run_band_probe(task: tuple[int, str, int]) -> tuple[int, str, list[tuple[str, float, float, float]]]:
                     bi, lg, sz = task
-                    return bi, lg, band_entries[bi]['read_for_lang'](lg, sz)
+                    return bi, lg, band_entries[bi]['read_for_lang'](lg, sz, auto_probe=True)
 
                 probe_tasks = [(bi, lg, HIGH) for bi in sample_idxs for lg in auto_cands]
                 probe_out = (
@@ -8133,8 +8163,8 @@ def read_rows(layers: dict, page: int = 0, lex=None, before: dict | None = None,
                     )
                     for bi, lg, w_raw in extra_out:
                         m_new = _score_auto_probe(w_raw, lg, probe_eng_known if lg == 'eng' else None)
-                        if lg == 'ara' and all(m.get('nat', 0) == 0 for m in metrics_by_idx[bi].values()):
-                            if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 45.0):
+                        if all(m.get('nat', 0) == 0 for m in metrics_by_idx[bi].values()):
+                            if m_new.get('nat', 0) < 2 or (m_new.get('lit_hits', 0) == 0 and m_new.get('mean_conf', 0.0) < 40.0):
                                 m_new['score'] = -100.0
                         prev_m = metrics_by_idx[bi].get(lg)
                         if prev_m is None or m_new['score'] > prev_m['score']:
