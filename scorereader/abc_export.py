@@ -93,7 +93,7 @@ def _is_triplet_len(length: Fraction) -> bool:
 _STD_REST_DURS: tuple[Fraction, ...] = (
     Fraction(4), Fraction(3), Fraction(2), Fraction(3, 2), Fraction(1),
     Fraction(3, 4), Fraction(1, 2), Fraction(3, 8), Fraction(1, 4),
-    Fraction(1, 8), Fraction(1, 16),
+    Fraction(1, 8), Fraction(1, 16), Fraction(1, 32), Fraction(1, 64), Fraction(1, 128),
 )
 
 

@@ -178,13 +178,13 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
                         add_step += EZ_ADD_STEP[mcd]
                     elif mcd in EZ_TIME:
                         tk = EZ_TIME[mcd]
+                        if mcd == 0x91 and cd != 0x51:
+                            tk = 'klasma'
                         if tk == 'digorgon_1note':
                             tk = 'digorgon' if len(steps) == 1 else 'gorgon'
                         times.append(tk)
                 elif family == 'EZ' and mfn == 'EZSpecialI' and mcd in EZ_SPEC1_TIME:
                     tk = EZ_SPEC1_TIME[mcd]
-                    if tk == 'heteron_2note':
-                        tk = 'gorgon'
                     times.append(tk)
             if add_step and steps:
                 steps = (steps[0] + add_step,) + steps[1:]
@@ -214,16 +214,20 @@ def _gt_row_items(page, family: str) -> tuple[list[dict], float, float]:
             t_label = 'none'
             if 'dipli' in times or 'tripli' in times:
                 t_label = 'dipli'
-            elif 'argon_gorgon' in times or (has_plus1 and ('gorgon_first' in times or ('gorgon' in times and is_first_half_2n))):
+            elif ('argon_gorgon' in times and not has_antikenoma) or (has_plus1 and ('gorgon_first' in times or ('gorgon' in times and is_first_half_2n))):
                 t_label = 'argon_gorgon'
+            elif 'heteron_2note' in times and len(steps) == 2:
+                t_label = 'heteron_2note'
             elif 'gorgon_dot_l' in times:
                 t_label = 'gorgon_dot_l'
             elif 'gorgon_dot_r' in times:
                 t_label = 'gorgon_dot_r'
             elif 'digorgon' in times:
                 t_label = 'digorgon'
-            elif 'gorgon_first' in times or ('gorgon' in times and is_first_half_2n):
+            elif 'gorgon_first' in times or ('argon_gorgon' in times and has_antikenoma) or ('gorgon' in times and is_first_half_2n):
                 t_label = 'gorgon_first'
+            elif 'half_self' in times:
+                t_label = 'half_self'
             elif 'gorgon' in times or 'gorgon_nobar' in times:
                 t_label = 'gorgon'
             elif has_plus1:
@@ -386,6 +390,7 @@ class ByzDataset(Dataset):
         return len(self.xs)
 
     def __getitem__(self, idx: int):
+        cv2.setNumThreads(0)
         img = self.xs[idx].astype(np.float32) / 255.0
         s_lbl = int(self.ys_step[idx])
         if self.augment:
@@ -395,26 +400,28 @@ class ByzDataset(Dataset):
                 img = cv2.dilate(img, np.ones((1, random.choice([2, 3])), np.uint8), iterations=1)
             else:
                 r = random.random()
-                if r < 0.18:
+                if r < 0.16:
                     k = random.choice([2, 3])
                     img = cv2.dilate(img, np.ones((k, k), np.uint8), iterations=1)
-                elif r < 0.32:
+                elif r < 0.30:
                     # Flatten/widen horizontal bars (bridges curved Neanes/EZ -> flat rectangular monochrome Oligons)
                     img = cv2.dilate(img, np.ones((1, 3), np.uint8), iterations=1)
                     if random.random() < 0.45:
                         img = cv2.erode(img, np.ones((2, 1), np.uint8), iterations=1)
-                elif r < 0.46:
-                    img = cv2.erode(img, np.ones((2, 2), np.uint8), iterations=1)
                 elif r < 0.56:
+                    # Thin-pen / monochrome crisp erosion (bridges bulbous Neanes/EZ -> uniform thin BZByzantina strokes)
+                    ek = random.choice([(2, 2), (1, 2), (2, 1)])
+                    img = cv2.erode(img, np.ones(ek, np.uint8), iterations=1)
+                elif r < 0.65:
                     img = cv2.dilate(img, np.ones((random.choice([2, 3]), 1), np.uint8), iterations=1)
-                elif r < 0.62:
+                elif r < 0.71:
                     img = cv2.morphologyEx(img, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
 
             # 2. Cross-font scale, wide-kerning aspect stretch, calligraphic shear/slant, rotation & baseline jitter
-            if random.random() < 0.88:
+            if random.random() < 0.90:
                 ang = random.uniform(-4.5, 4.5)
-                sx = random.uniform(0.68, 1.30)
-                sy = random.uniform(0.70, 1.26)
+                sx = random.uniform(0.58, 1.38)
+                sy = random.uniform(0.66, 1.26)
                 shx = random.uniform(-0.17, 0.17) if random.random() < 0.58 else 0.0
                 tx = random.uniform(-3.3, 3.3)
                 ty = random.uniform(-3.0, 3.0)
@@ -446,12 +453,12 @@ class ByzDataset(Dataset):
                 img[ey:ey + eh, ex:ex + ew] = np.maximum(img[ey:ey + eh, ex:ex + ew], random.uniform(0.25, 0.85))
 
             # 4. Monochrome ink-shade decoupling (saturates mid-gray red martyriai/fthorai/gorgons to pure 1.0 black
-            #    so monochrome scans have zero ink-intensity shortcut) vs natural grayscale contrast & blur
-            if random.random() < 0.45:
-                thr = random.uniform(0.16, 0.36)
-                soft_w = random.uniform(0.03, 0.14)
+            #    so monochrome scans have zero ink-intensity shortcut) vs crisp sharp edges vs natural blur
+            if random.random() < 0.50:
+                thr = random.uniform(0.18, 0.42)
+                soft_w = random.uniform(0.02, 0.12)
                 img = np.clip((img - thr) / soft_w, 0.0, 1.0)
-                if random.random() < 0.50:
+                if random.random() < 0.40:
                     img = cv2.GaussianBlur(img, (3, 3), random.uniform(0.35, 0.85))
             else:
                 if random.random() < 0.38:
@@ -562,9 +569,10 @@ def export_npz(model: ByzNet, out_path: Path, sample_crops: np.ndarray) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--corpus-dir', default=None, help='Path to out/antiochian-music')
-    ap.add_argument('--pages-per-family', type=int, default=560)
-    ap.add_argument('--val-pages-per-family', type=int, default=54)
-    ap.add_argument('--epochs', type=int, default=30)
+    ap.add_argument('--pages-per-family', type=int, default=280)
+    ap.add_argument('--val-pages-per-family', type=int, default=40)
+    ap.add_argument('--epochs', type=int, default=16)
+    ap.add_argument('--batch-size', type=int, default=384)
     ap.add_argument('--workers', type=int, default=16)
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--out', default=str(ROOT / 'scorereader/byznet.npz'))
@@ -629,6 +637,44 @@ def main() -> None:
                 continue
         print(f'Selected {fam:6s}: train_pages={n_tr} (MD5%10 in 2..9), val_pages={n_va} (MD5%10==1), heldout_bucket_0=UNTOUCHED')
 
+        # Targeted rare-class mining (only from non-quarantine bucket 2..9 train / bucket 1 val): ensure (-3, 1) (EZPsaltica 0x54) is included!
+        if fam == 'EZ':
+            seen_keys = {(j[0], j[1]) for j in train_jobs + val_jobs}
+            rare_tr, rare_va = 0, 0
+            for r in cands:
+                if rare_tr >= 12 and rare_va >= 4:
+                    break
+                bucket = int(hashlib.md5(r['rel_path'].encode()).hexdigest()[:8], 16) % 10
+                if bucket == 0:
+                    continue
+                is_val = (bucket == 1)
+                if (is_val and rare_va >= 4) or (not is_val and rare_tr >= 12):
+                    continue
+                p = lib / r['rel_path']
+                try:
+                    with pdfplumber.open(str(p)) as pdf:
+                        for pi, pg in enumerate(pdf.pages, 1):
+                            if (str(p), pi) in seen_keys:
+                                continue
+                            if any('bz' in (c.get('fontname') or '').lower() for c in pg.chars):
+                                continue
+                            if _detect_family(pg.chars) != 'EZ':
+                                continue
+                            gids = _ez_gid_tables(pg)
+                            if any(_norm_font(c.get('fontname', '')) == 'EZPsaltica'
+                                   and _ez_code(c.get('text', ''), gids.get(c.get('fontname', ''))) == 0x54
+                                   for c in pg.chars):
+                                seen_keys.add((str(p), pi))
+                                if is_val and rare_va < 4:
+                                    val_jobs.append((str(p), pi, 'EZ', False))
+                                    rare_va += 1
+                                elif not is_val and rare_tr < 12:
+                                    train_jobs.append((str(p), pi, 'EZ', True))
+                                    rare_tr += 1
+                except Exception:
+                    continue
+            print(f'Mined rare EZPsaltica 0x54 (-3,1) pages: +{rare_tr} train (bucket 2..9), +{rare_va} val (bucket 1)')
+
     print(f'Extracting crops ({len(train_jobs)} train + {len(val_jobs)} val pages, workers={args.workers})...', flush=True)
     with mp.Pool(args.workers) as pool:
         tr_chunks = pool.map(_extract_pdf_worker, train_jobs)
@@ -637,6 +683,30 @@ def main() -> None:
     tr_items = [x for ch in tr_chunks for x in ch]
     va_items = [x for ch in va_chunks for x in ch]
     print(f'Extracted crops in {time.time() - t0:.1f}s: train={len(tr_items)}, val={len(va_items)}', flush=True)
+
+    # Balanced oversampling of ultra-rare step/time classes & tricky compound combos so augmented views appear in every epoch
+    step_cnt = Counter(z[1] for z in tr_items)
+    time_cnt = Counter(z[2] for z in tr_items if z[1] >= 3)
+    sid_m1m1 = STEP_TO_ID[(-1, -1)]
+    sid_m2p1 = STEP_TO_ID[(-2, 1)]
+    tid_klasma = TIME_TO_ID['klasma']
+    tid_gorgon = TIME_TO_ID['gorgon']
+    extra_tr: list[tuple[np.ndarray, int, int, int]] = []
+    for z in tr_items:
+        rep = 0
+        if 0 < step_cnt[z[1]] < 48:
+            rep = max(rep, min(28, max(1, 48 // step_cnt[z[1]] - 1)))
+        if z[1] >= 3 and 0 < time_cnt[z[2]] < 48:
+            rep = max(rep, min(16, max(1, 48 // time_cnt[z[2]] - 1)))
+        if z[1] == sid_m1m1 and z[2] == tid_klasma:
+            rep = max(rep, 3)
+        elif z[1] == sid_m2p1 and z[2] == tid_gorgon:
+            rep = max(rep, 2)
+        for _ in range(rep):
+            extra_tr.append(z)
+    if extra_tr:
+        tr_items.extend(extra_tr)
+        print(f'Oversampled rare/compound crops: +{len(extra_tr)} (total train={len(tr_items)})', flush=True)
 
     tr_x = np.stack([z[0] for z in tr_items], axis=0)
     tr_s = np.array([z[1] for z in tr_items], dtype=np.int64)
@@ -658,17 +728,17 @@ def main() -> None:
     s_w = np.clip(s_w, 0.6, 3.2)
     note_tr_t = tr_t[tr_s >= 3]
     t_counts = np.bincount(note_tr_t, minlength=len(TIME_CLASSES)).astype(np.float32)
-    t_w = np.where(t_counts > 0, (t_counts.max() / np.maximum(t_counts, 1.0)) ** 0.14, 0.0)
-    t_w = np.clip(t_w, 0.7, 2.0)
+    t_w = np.where(t_counts > 0, (t_counts.max() / np.maximum(t_counts, 1.0)) ** 0.22, 0.0)
+    t_w = np.clip(t_w, 0.6, 2.8)
 
     tr_ds = ByzDataset(tr_x, tr_s, tr_t, tr_m, augment=True)
     va_ds = ByzDataset(va_x, va_s, va_t, va_m, augment=False)
-    tr_ld = DataLoader(tr_ds, batch_size=128, shuffle=True, num_workers=4, drop_last=True)
-    va_ld = DataLoader(va_ds, batch_size=256, shuffle=False, num_workers=2)
+    tr_ld = DataLoader(tr_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, drop_last=True, persistent_workers=True)
+    va_ld = DataLoader(va_ds, batch_size=384, shuffle=False, num_workers=1)
 
-    torch.set_num_threads(min(12, os.cpu_count() or 8))
+    torch.set_num_threads(min(16, os.cpu_count() or 8))
     model = ByzNet()
-    opt = torch.optim.AdamW(model.parameters(), lr=2.2e-3, weight_decay=2e-4)
+    opt = torch.optim.AdamW(model.parameters(), lr=2.8e-3, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs, eta_min=6e-5)
     crit_s = nn.CrossEntropyLoss(weight=torch.from_numpy(s_w), label_smoothing=0.015)
     crit_t = nn.CrossEntropyLoss(weight=torch.from_numpy(t_w), label_smoothing=0.01)

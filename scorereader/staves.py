@@ -369,7 +369,7 @@ def _find(ink: np.ndarray, dark: np.ndarray, init_flat: np.ndarray | None = None
     flat = line_ink(ink, int(max(15, round(1.4 * space0))))
     band = int(max(60, round(6 * space0)))
     step = band // 2
-    spaces = np.arange(0.85 * space0, 1.2 * space0 + 0.01, 0.25)
+    spaces = np.arange(0.72 * space0, 1.2 * space0 + 0.01, 0.25)
     chains: list[list[tuple[float, float, float]]] = []  # each: (band middle x, top row, space)
     for x0 in range(0, width - band + 1, step):
         profile = flat[:, x0:x0 + band].sum(axis=1).astype(float)

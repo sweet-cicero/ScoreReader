@@ -15,6 +15,7 @@ import argparse
 import bisect
 import json
 import logging
+import multiprocessing as mp
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -139,19 +140,30 @@ def eval_pdf(pdf_path: Path, family: str) -> dict | None:
     }
 
 
-def run_family(family: str, limit: int = 80):
+def _eval_worker(job: tuple[str, str, str]) -> tuple[str, dict | None]:
+    rel, pdf_str, family = job
+    return rel, eval_pdf(Path(pdf_str), family)
+
+
+def run_family(family: str, limit: int = 80, workers: int = 1, all_pages: bool = False):
     inv = json.load(open(ROOT / 'out/antiochian-music/library_inventory.json'))
-    cands = [r for r in inv['files'] if r['category'] == 'vector_dual' and r['pages'] <= 4 and (
+    cands = [r for r in inv['files'] if r['category'] == 'vector_dual' and (all_pages or r['pages'] <= 4) and (
         (family == 'Neanes' and any('Neanes' in f for f in r.get('fonts', []))) or
         (family == 'EZ' and any('EZPsaltica' in f or 'EZ-Psaltica' in f for f in r.get('fonts', []))
          and not any('Neanes' in f for f in r.get('fonts', [])))
     )]
     cands.sort(key=lambda r: (r['pages'], r['rel_path']))
+    selected = cands[:limit] if limit > 0 else cands
+    jobs = [(r['rel_path'], str(ROOT / 'out/antiochian-music' / r['rel_path']), family) for r in selected]
+    if workers > 1 and len(jobs) > 1:
+        with mp.Pool(min(workers, len(jobs))) as pool:
+            raw_out = list(pool.map(_eval_worker, jobs, chunksize=4))
+    else:
+        raw_out = [_eval_worker(j) for j in jobs]
     results = []
     skipped = 0
     byz_none = 0
-    for r in cands[:limit]:
-        res = eval_pdf(ROOT / 'out/antiochian-music' / r['rel_path'], family)
+    for rel, res in raw_out:
         if res is None:
             continue
         if res['status'] == 'BYZ_NONE':
@@ -160,7 +172,7 @@ def run_family(family: str, limit: int = 80):
         if res['status'] == 'SKIP_LEN':
             skipped += 1
             continue
-        res['rel'] = r['rel_path']
+        res['rel'] = rel
         results.append(res)
 
     if not results:
@@ -195,8 +207,10 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=80)
     ap.add_argument('--family', choices=('all', 'Neanes', 'EZ'), default='all')
+    ap.add_argument('--workers', type=int, default=1)
+    ap.add_argument('--all-pages', action='store_true')
     args = ap.parse_args()
     if args.family in ('all', 'Neanes'):
-        run_family('Neanes', args.limit)
+        run_family('Neanes', args.limit, workers=args.workers, all_pages=args.all_pages)
     if args.family in ('all', 'EZ'):
-        run_family('EZ', args.limit)
+        run_family('EZ', args.limit, workers=args.workers, all_pages=args.all_pages)

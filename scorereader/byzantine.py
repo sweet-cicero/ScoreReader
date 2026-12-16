@@ -151,7 +151,6 @@ NEANES_TIME: dict[int, str] = {
     0xE0D3: 'dipli',        # +2 beats (3 beats total)
     0xE0D4: 'dipli',
     0xE0D6: 'tripli',       # +3 beats (4 beats total)
-    0xE0E0: 'argon',        # +1 beat (slow/argon)
     0xE0F0: 'gorgon',       # halves prev + curr (0.5 + 0.5)
     0xE0F1: 'gorgon',       # gorgon below
     0xE0F2: 'digorgon',     # 3 notes in 1 beat (or 0.5, 0.25, 0.25)
@@ -265,7 +264,7 @@ NEANES_ISON: dict[int, str | int] = {
     0xE26A: 34,  # Zo (B4)
 }
 
-NEANES_BARLINES = {0xE210, 0xE213, 0xE214, 0xE215, 0xE21A, 0xE21B}
+NEANES_BARLINES = {0xE0E0, 0xE210, 0xE213, 0xE214, 0xE215, 0xE21A, 0xE21B}
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +365,7 @@ EZ_TIME: dict[int, str] = {
     0x7B: 'antikenoma',   # '{' antikenoma on oligon/kentemata + klasma
     0x3B: 'turn_gorgon_next',  # ';' gorgon on '"' upper-neighbor turn (host stays 1.0, following note becomes 0.5)
     0xF8: 'gorgon',       # 0xF0F8 gorgon companion to 0xF0D7
-    0x91: 'half_self',    # 0xF091 petasti tsakisma/flutter modifier (0.5 on petasti without halving prev)
+    0x91: 'half_self',    # 0xF091 half-beat on 'Q' (0x51); klasma (+1) above tall ascending neumes (0x65/0x70/0x71/0x72/0x77)
     0xD0: 'gorgon',       # 0xF0D0 gorgon on hyporrhoe
 }
 
@@ -517,8 +516,8 @@ def _resolve_ez_fthora(code: int, host_dia: int, cur_scale: str) -> str:
     return EZ_FTHORA.get(code, cur_scale)
 
 
-# Full chromatic accidentals vs 2-morion microtonal attraction sharps ('+', '=')
-EZ_MICRO_SHARP = {0x2B, 0x3D}
+# Full chromatic accidentals vs 2-morion microtonal attraction sharps ('+', '=', ']', '}')
+EZ_MICRO_SHARP = {0x2B, 0x3D, 0x5D, 0x7D}
 EZ_ACCIDENTAL: dict[int, int] = {
     0x5D: +1,  # ']' diesis (sharp) in EZFthora
     0x7D: +1,  # '}' diesis variant (low/below neume)
@@ -530,7 +529,7 @@ EZ_ACCIDENTAL: dict[int, int] = {
 }
 
 EZ_BARLINES = {0x4A}  # 'J' single barline in EZPsaltica
-NEANES_BARLINES = {0xE210, 0xE213, 0xE214, 0xE215, 0xE21A, 0xE21B}  # Note: 0xE219 is running-elaphron modifier on 0xE025!
+NEANES_BARLINES = {0xE0E0, 0xE210, 0xE213, 0xE214, 0xE215, 0xE21A, 0xE21B}  # Note: 0xE219 is running-elaphron modifier on 0xE025!
 
 # Fixed TrueType GID -> EZ code maps for stripped-ToUnicode Type0 Identity-H EZ subsets,
 # keyed by (normalized font name, TrueType `loca` table byte length).
@@ -732,14 +731,18 @@ def _parse_mode_header(header_items: list[dict], family: str, page_text: str) ->
     if family == 'Neanes':
         codes = [it['code'] for it in header_items]
         cset = set(codes)
-        # Base pitch note from header
-        for cd in codes:
-            if cd in NEANES_MODE_NOTE:
-                base_dia = NEANES_MODE_NOTE[cd]
-                explicit_pitch = True
-            elif cd in NEANES_MARTYRIA:
-                base_dia = NEANES_MARTYRIA[cd]
-                explicit_pitch = True
+        # Base pitch note from header: explicit NEANES_MODE_NOTE takes priority over any trailing
+        # parenthetical vocal-range martyriai (e.g. `(Ni - Vou')` in Nicholas-Habib / All-Saints).
+        mode_notes = [NEANES_MODE_NOTE[cd] for cd in codes if cd in NEANES_MODE_NOTE]
+        if mode_notes:
+            base_dia = mode_notes[-1]
+            explicit_pitch = True
+        else:
+            for cd in codes:
+                if cd in NEANES_MARTYRIA:
+                    base_dia = NEANES_MARTYRIA[cd]
+                    explicit_pitch = True
+                    break
         # Tone 4 Legetos uses [E2F1, F004, E025] with no E2E* letter -> base Vou (E4 = 30)
         if base_dia is None and 0xF004 in cset and 0xE025 in cset:
             base_dia = 30
@@ -1131,6 +1134,12 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             add_step = 0
             has_running_e219 = False
             has_explicit_fthora = False
+            ez_varia_gorgon = (
+                family == 'EZ'
+                and any(m['font'] == 'EZPsaltica' and m['code'] == 0x22 for m in mods)
+                and any(m['font'] == 'EZPsaltica' and m['code'] == 0x3B for m in mods)
+            )
+            consumed_varia_gorgon = False
 
             for m in mods:
                 mfn, mcd = m['font'], m['code']
@@ -1152,20 +1161,25 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     if mfn == 'EZPsaltica' and mcd in EZ_ADD_STEP:
                         add_step += EZ_ADD_STEP[mcd]
                     elif mfn == 'EZPsaltica' and mcd in EZ_TIME:
+                        if ez_varia_gorgon and not consumed_varia_gorgon and mcd == 0x3B:
+                            consumed_varia_gorgon = True
+                            times.append('varia_gorgon_next')
+                            continue
                         t_kind = EZ_TIME[mcd]
+                        if mcd == 0x91 and cd != 0x51:
+                            t_kind = 'klasma'
                         if t_kind == 'digorgon_1note':
                             t_kind = 'digorgon' if len(steps) == 1 else 'gorgon'
-                        # Backstrike kentemata '"' followed by 's'/';' applies gorgon to ('"', next_note)!
-                        if cd == 0x22 and mcd in (0x73, 0x3B):
-                            t_kind = 'gorgon_next'
                         times.append(t_kind)
                     elif mfn == 'EZSpecialI' and mcd in EZ_SPEC1_TIME:
                         times.append(EZ_SPEC1_TIME[mcd])
                     elif mfn == 'EZFthora' and mcd in EZ_ACCIDENTAL:
                         if mcd in EZ_MICRO_SHARP:
-                            # 2-morion attraction sharps ('+', '=') sharpen D/F/G/C/A, never Vou (E) or Zo (B).
-                            target_pc = (cur_dia + (steps[0] if steps else 0)) % 7
-                            if target_pc not in (2, 6):
+                            # 2-morion attraction sharps ('+', '=') sharpen D/F/G/C/A, never Vou (E) or Zo (B);
+                            # keep on 2-note compounds when the second note is alterable (e.g. hyporrhoe E4 -> D#4).
+                            target_pc0 = (cur_dia + (steps[0] if steps else 0)) % 7
+                            target_pc1 = (cur_dia + steps[0] + steps[1]) % 7 if len(steps) >= 2 else target_pc0
+                            if target_pc0 not in (2, 6) or target_pc1 not in (2, 6):
                                 local_acc = EZ_ACCIDENTAL[mcd]
                         else:
                             local_acc = EZ_ACCIDENTAL[mcd]
@@ -1296,6 +1310,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 elif first_i > 0:
                     events[first_i - 1]['length'] = Fraction(1, 2)
                     events[first_i]['length'] = Fraction(3, 2)
+            if 'varia_gorgon_next' in times:
+                events[last_i]['length'] = Fraction(3, 2)
+                events[last_i]['_dotted'] = True
+                pending_half_next = True
             if 'turn_gorgon_next' in times:
                 pending_half_next = True
                 has_antikenoma = True
@@ -1323,7 +1341,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                         events[end_i - 1]['length'] = Fraction(1, 4)
                         events[end_i]['length'] = Fraction(1, 4)
             elif 'trigorgon' in times:
-                if first_i >= 3:
+                if len(emitted_indices) == 2:
+                    events[first_i]['length'] = Fraction(1, 4)
+                    events[last_i]['length'] = Fraction(3, 4)
+                elif first_i >= 3:
                     for k in range(first_i - 3, first_i + 1):
                         events[k]['length'] = Fraction(1, 4)
             elif 'gorgon' in times or ('gorgon_nobar' in times and not events[first_i].get('bar_before')):
@@ -1413,11 +1434,11 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 allow_intonation_reanchor=False, _reanchored=True,
             )
 
-    # Chrysanthine unwritten Zo (B4 = 34) attraction rule in EZ diatonic modes:
-    #   - In Tone 1 / Plagal 1 (diatonic_pa), Zo is natural (B4) when ascending to Ni' (C5+), and in Plagal 1
-    #     also when descending directly from Ni'/Pa' (C5+).
+    # Chrysanthine unwritten Zo (B4 = 34) attraction rule (applies to both Neanes and EZ):
+    #   - In Tone 1 / Plagal 1 (diatonic_pa), Zo is natural (B4) when ascending to Ni' (C5+), or as an upper neighbor returning to Ni'.
+    #   - In Plagal 2 / Tone 6 (hard_chromatic_pa/di), Zo is natural (B4) when ascending through Ke -> Zo -> Ni'+ (C5+).
     #   - In Plagal 4 on Ni (diatonic_ni, base 28), Zo is flattened (Bb4) when acting as a strict upper-neighbor peak.
-    if family == 'EZ' and events:
+    if events:
         n_evs = len(events)
         for idx_e, ev in enumerate(events):
             if ev['dia'] != 34 or ev.get('_explicit_pitch_mod'):
@@ -1425,11 +1446,16 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             prev_d = events[idx_e - 1]['dia'] if idx_e > 0 else 34
             next_d = events[idx_e + 1]['dia'] if idx_e + 1 < n_evs else 34
             sc = ev['scale']
-            if sc == 'diatonic_pa':
-                if next_d >= 35 or (ev.get('_mode') in ('Plagal 1', 'Tone 5') and prev_d >= 35):
+            if sc == 'diatonic_pa' or (sc == 'diatonic_ga' and ev.get('_mode') in ('Plagal 1', 'Tone 5', 'Tone 1')):
+                if next_d >= 35 or (prev_d >= 35 and next_d >= 34):
                     ev['alter'] = 0
                     ev['midi'] = 71
-            elif sc == 'diatonic_ni' and (ev.get('_base_dia') == 28 or ev.get('_mode') in ('Plagal 4', 'Tone 8')):
+            elif sc in ('hard_chromatic_pa', 'hard_chromatic_di') and prev_d < 34 and next_d >= 35:
+                next_alt = events[idx_e + 1]['alter'] if idx_e + 1 < n_evs else 0
+                if next_alt == 0:
+                    ev['alter'] = 0
+                    ev['midi'] = 71
+            elif family == 'EZ' and sc == 'diatonic_ni' and (ev.get('_base_dia') == 28 or ev.get('_mode') in ('Plagal 4', 'Tone 8')):
                 if prev_d < 34 and next_d < 34:
                     ev['alter'] = -1
                     ev['midi'] = 70

@@ -894,7 +894,9 @@ _NON_LYRIC_PHRASES = (
     'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
     'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
     'used with permission', 'pronounced:', 'pronunciation guide', 'excerpted from',
-    'adapted and arranged by', 'transcribed and arranged by',
+    'adapted and arranged by', 'transcribed and arranged by', 'transcribed by',
+    'for additional information', 'common variant', 'as sung by', 'orthodoxpsalm',
+    'continue to next page',
 )
 
 
@@ -942,6 +944,8 @@ def _is_cue_band(band: dict, row: list[dict], next_band: dict | None, next_row: 
         joined_raw += s_it.get('text', '')
     joined_low = joined_raw.strip().lower()
     if any(p in joined_low for p in _NON_LYRIC_PHRASES):
+        return True
+    if re.search(r'(?:www\.|[a-z0-9-]+\.(?:org|com|net)\b)', joined_low):
         return True
     if joined_low.startswith('[') and joined_low.endswith(']') \
             and ('...' in joined_low or '. .' in joined_low or '…' in joined_low):
@@ -1219,6 +1223,7 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
     # Identify polyphonic above-staff Voice-1 lyric bands on multi-staff systems (width >= 2, staff['number'] == 0).
     above_for: dict[int, int] = {}
     reassigned: set[int] = set()
+    bottom_usually_silent = False
     if width >= 2:
         # Count how many bottom staves (number == width - 1) have close below-staff lyric bands (within 2.5 space).
         bottom_staves = [i for i, st in enumerate(staves) if st['number'] == width - 1]
@@ -1493,8 +1498,30 @@ def set_under(result: dict, syllables: list[dict], page: int = 0) -> int:
             if index in last_band_of:
                 if not _is_stacked_verse(band, last_band_of[index], staves, space, row, prev_row=last_row_of.get(index)):
                     continue
-            elif row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
-                continue
+            else:
+                gap_above = float(band['top'] - staves[index]['rows'][4])
+                dn_i = index + 1 if index + 1 < len(staves) else None
+                inter_system = (
+                    dn_i is not None
+                    and staves[index].get('system') is not None
+                    and staves[dn_i].get('system') is not None
+                    and staves[index].get('system') != staves[dn_i].get('system')
+                )
+                closer_to_next = (
+                    dn_i is not None
+                    and (float(staves[dn_i]['rows'][0]) - float(band['bottom'])) < 1.35 * max(1.0, gap_above)
+                )
+                next_is_cue = (
+                    next_band is not None and next_row is not None
+                    and _is_cue_band(next_band, next_row, None, None, staves[index], space)
+                )
+                if inter_system and gap_above > 4.2 * space and (
+                    next_is_cue
+                    or (width >= 2 and staves[index]['number'] == width - 1 and bottom_usually_silent and closer_to_next)
+                ):
+                    continue
+                if row and not any(s.get('join') for s in row) and row[0].get('text', '').strip().lower() in RUBRIC_LABELS:
+                    continue
             texts, first, final, work = _align_row_to_columns(row, columns, result, space)
             if not texts:
                 continue

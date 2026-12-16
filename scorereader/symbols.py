@@ -3663,7 +3663,14 @@ def read_symbols(layers: dict) -> dict:
                     continue
                 if any(own['direction'] == 'up' and abs(own['x'] - stem['x']) <= 0.35 * space
                        and own['end'] <= mark['y1'] + 0.3 * space for own in other['stems']) \
-                        and stem['end'] <= other['y1'] + 0.6 * space:
+                        and (stem['end'] <= other['y1'] + 0.6 * space
+                             or (layers.get('head')
+                                 and (mark['x1'] - mark['x0'] + 1) <= 0.78 * layers['head'][0]
+                                 and (mark['y1'] - mark['y0'] + 1) <= 0.82 * layers['head'][1]
+                                 and other['x0'] - 2 <= stem['x'] <= other['x1'] + 2
+                                 and any(own['direction'] == 'up' and abs(own['x'] - stem['x']) <= 0.35 * space
+                                         and mark['y0'] <= own['end'] + 0.8 * space for own in other['stems'])
+                                 and stem['end'] <= other['y1'] + 2.0 * space)):
                     mark['stems'].remove(stem)
                     mark['tail_of'] = other
                     break
@@ -3793,6 +3800,10 @@ def read_symbols(layers: dict) -> dict:
             continue
         if meet.get(id(mark)) is False:
             continue        # the paper where two filled heads meet: see HEADS_MEET
+        if mark['kind'] == 'head' and mark['hole'] >= 0.90 \
+                and (mark['x1'] - mark['x0'] + 1) < 0.50 * layers['head'][0] \
+                and (mark['y1'] - mark['y0'] + 1) < 0.50 * layers['head'][1]:
+            continue        # tiny pure-hole pocket between strokes, too small to be a hollow notehead
         hollow = mark['hole'] >= limit and id(mark) not in meet
         cy = mark['hole_cy'] if HOLE_PLACE and hollow and mark['hole_cy'] is not None else mark['cy']
         or_hollow = None
@@ -3890,7 +3901,12 @@ def read_symbols(layers: dict) -> dict:
             # of its inside, so that the middle of the hole stands at the border of the next place (LINE_HOLE).
             box, part = head['alt']['box'], abs(place) - int(abs(place))
             line = 2 * round(box / 2)
-            if LINE_HOLE[0] <= part <= 1 - LINE_HOLE[0] and abs(box - line) <= LINE_HOLE[1] and round(place) != line:
+            _edge_straddle = (
+                abs(line) == 4 and abs(box - line) <= 0.55
+                and (head['alt']['top'] - line if line > 0 else line - head['alt']['bottom']) >= 1.2
+                and (line - head['alt']['bottom'] if line > 0 else head['alt']['top'] - line) >= 0.35
+            )
+            if LINE_HOLE[0] <= part <= 1 - LINE_HOLE[0] and (abs(box - line) <= LINE_HOLE[1] or _edge_straddle) and round(place) != line:
                 head['place'] = place = float(line)
         if slit:
             head['speck'], head['speck_place'] = slit, slit_place
@@ -9476,13 +9492,13 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
             graces.append(grace)
             if GRACE_SEEN is not None:
                 GRACE_SEEN.append(dict(grace, staff_ref=None, ws=ws, knob=[first, last], left=left, right=right, near=float(near_ink.sum()) / space ** 2, rows=rows))
-    # Also detect standard up-stem small flagged/slashed grace notes (acciaccaturas).
+    # Also detect small isolated flagged/slashed grace notes (acciaccaturas) of either stem direction.
     up_grace_ids = set()
     for head in heads:
         if head['hollow'] or len(head['stems']) != 1:
             continue
         stm = head['stems'][0]
-        if stm['direction'] != 'up':
+        if stm['direction'] not in ('up', 'down'):
             continue
         marks = stm.get('marks', [])
         if not marks or any(m.get('beam') for m in marks):
@@ -9491,14 +9507,14 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
         hh = head['y1'] - head['y0'] + 1
         if not (hw <= 0.82 * space and hh <= 0.68 * space and hw <= 0.72 * head_wide and hh <= 0.65 * head_high):
             continue
-        stem_len = float(head['cy']) - float(stm['end'])
+        stem_len = (float(head['cy']) - float(stm['end'])) if stm['direction'] == 'up' else (float(stm['end']) - float(head['cy']))
         if not (1.0 * space <= stem_len <= 2.6 * space):
             continue
         # Do not drop a small chord note sharing its stem or vertical chord column with another head.
         if any(other is not head and other['staff'] == head['staff']
                and (
                    abs(float(other['cx']) - float(head['cx'])) <= 0.45 * space
-                   or any(s['direction'] == 'up' and abs(s['x'] - stm['x']) <= 0.3 * space for s in other['stems'])
+                   or any(s['direction'] == stm['direction'] and abs(s['x'] - stm['x']) <= 0.3 * space for s in other['stems'])
                )
                for other in heads):
             continue
@@ -9506,7 +9522,8 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
         graces.append({
             'staff': head['staff'], 'cx': head['cx'], 'cy': head['cy'],
             'place': head['place'], 'x': stm['x'],
-            'top': float(stm['end']), 'bottom': float(head['y1']),
+            'top': float(stm['end']) if stm['direction'] == 'up' else float(head['y0']),
+            'bottom': float(head['y1']) if stm['direction'] == 'up' else float(stm['end']),
         })
     if not graces:
         return heads, []

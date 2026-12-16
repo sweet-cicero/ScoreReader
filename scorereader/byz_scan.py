@@ -82,6 +82,8 @@ TIME_CLASSES: tuple[str, ...] = (
     'gorgon_dot_r',  # 6: dotted-right gorgon (0.5 + 1.5)
     'argon_gorgon',  # 7: gorgon on (prev, first) + klasma (+1) on second note of 2-note compound
     'digorgon',      # 8: 3 notes in 1+0.5 beat (0.5, 0.25, 0.25)
+    'heteron_2note', # 9: heteron / dotted-right gorgon on 2-note compound (0.25, 0.75)
+    'half_self',     # 10: half-beat on current note only (e.g. EZ 0x51 + 0x91)
 )
 TIME_TO_ID: dict[str, int] = {c: i for i, c in enumerate(TIME_CLASSES)}
 
@@ -267,7 +269,11 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         if len(wccs) < 2 or (len(wccs) == 2 and ts > 0.75 * ws):
             continue
         x_span = max(c[1] + c[3] for c in wccs) - min(c[1] for c in wccs)
-        if x_span < 0.08 * w:
+        has_major_bar = any(c[3] >= 65 * scale and c[4] <= 48 * scale and c[6] >= 1.5 for c in wccs)
+        left_x0 = min(c[1] for c in wccs)
+        band_h = max(c[2] + c[4] for c in wccs) - min(c[2] for c in wccs)
+        min_x_span = (0.035 * w) if (has_major_bar and left_x0 < 0.30 * w and band_h >= 18 * scale) else (0.08 * w)
+        if x_span < min_x_span:
             continue
         # Connected cursive Arabic lyric band sitting tightly below a detected neume row:
         # Arabic words have wide aspect ratios (1.4..5.0) accompanied by dense detached i'jam dots / harakat
@@ -283,8 +289,49 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                 or ((ry0 - rows[-1]['y1']) <= 75 * scale and ts >= 0.45 * max(1, ws))
             ):
                 continue
+        if rows and ry0 > 0.91 * h and (ry1 - ry0) < 38 * scale:
+            if not any(c[3] >= 52 * scale and c[4] <= 22 * scale and c[6] >= 3.5 for c in wccs):
+                continue
         yc = float(np.median([c[2] + c[4] / 2.0 for c in wccs]))
         rows.append({'y0': ry0, 'y1': ry1, 'yc': yc, 'n_wide': len(wccs), 'x_span': x_span})
+
+    # Rescue sparse 1-neume + martyria short rows (e.g. a concluding "-ness." / "-ed." line) at exact row cadence
+    if len(rows) >= 2:
+        row_dys = [rows[i + 1]['yc'] - rows[i]['yc'] for i in range(len(rows) - 1) if 75 * scale <= (rows[i + 1]['yc'] - rows[i]['yc']) <= 380 * scale]
+        if row_dys:
+            cad_dy = float(np.median(row_dys))
+            min_dy = float(min(row_dys))
+            cand_ycs: list[float] = []
+            for i in range(len(rows) - 1):
+                gap_y = rows[i + 1]['yc'] - rows[i]['yc']
+                if gap_y > 1.62 * cad_dy:
+                    k_steps = max(2, int(round(gap_y / cad_dy)))
+                    for ks in range(1, k_steps):
+                        cand_ycs.append(rows[i]['yc'] + ks * gap_y / k_steps)
+                    if min_dy < 0.85 * cad_dy and gap_y > 1.62 * min_dy:
+                        cand_ycs.append(rows[i]['yc'] + min_dy)
+            if rows[-1]['yc'] + cad_dy < 0.96 * h:
+                cand_ycs.append(rows[-1]['yc'] + cad_dy)
+            existing_ycs = [r['yc'] for r in rows]
+            for yc_exp in cand_ycs:
+                if any(abs(yc_exp - ey) < 0.45 * min_dy for ey in existing_ycs):
+                    continue
+                b_lo = max(0, int(round(yc_exp - 48 * scale)))
+                b_hi = min(h, int(round(yc_exp + 48 * scale)))
+                wccs_s = [c for c in ccs if c[3] >= 22 * scale and c[4] <= 80 * scale and c[6] >= 0.70
+                          and not (c[3] > 175 * scale and c[6] > 16.0 and c[4] <= 11 * scale)
+                          and b_lo <= c[2] + c[4] / 2.0 <= b_hi]
+                if len(wccs_s) >= 2 and any(c[3] >= 65 * scale and c[4] <= 48 * scale and c[6] >= 1.4 for c in wccs_s):
+                    ry0_s = min(c[2] for c in wccs_s)
+                    ry1_s = max(c[2] + c[4] for c in wccs_s)
+                    ws_s = int(wide_proj[ry0_s:ry1_s].sum())
+                    ts_s = int(text_proj[ry0_s:ry1_s].sum())
+                    if ws_s > 0 and ts_s <= 1.25 * ws_s:
+                        x_span_s = max(c[1] + c[3] for c in wccs_s) - min(c[1] for c in wccs_s)
+                        yc_s = float(np.median([c[2] + c[4] / 2.0 for c in wccs_s]))
+                        rows.append({'y0': ry0_s, 'y1': ry1_s, 'yc': yc_s, 'n_wide': len(wccs_s), 'x_span': x_span_s})
+                        existing_ycs.append(yc_s)
+            rows.sort(key=lambda r: r['yc'])
 
     # Estimate intrinsic page neume scale from canonical single horizontal Oligon/Ison bars (ref ~116px at 300 DPI).
     # This makes crop size & column splitting font-size invariant (e.g. BZByzantina 78-95px bars vs Neanes 121px bars).
@@ -428,8 +475,14 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                     cp = int(core_proj[x])
                     fp = int(proj[x])
                     ok_bridge = (cp == 0 and fp <= int(14 * scale))
-                    ok_touch = (cw_col >= int(round(112.0 * u)) and fp <= max(2, int(round(6.5 * scale))) and cp <= max(2, int(round(5.0 * scale))))
-                    if not (ok_bridge or ok_touch):
+                    ok_pinch = False
+                    if cw_col >= int(round(92.0 * u)) and cp <= max(2, int(round(2.5 * scale))) and fp <= int(round(24.0 * scale)):
+                        win_p = max(12, int(round(22.0 * u)))
+                        l_cp = int(core_proj[max(a, x - win_p):x].max()) if x > a else 0
+                        r_cp = int(core_proj[x + 1:min(b, x + 1 + win_p)].max()) if x + 1 < b else 0
+                        if min(l_cp, r_cp) >= cp + max(4, int(round(5.0 * scale))):
+                            ok_pinch = True
+                    if not (ok_bridge or ok_pinch):
                         continue
                     # Do not cut through a single continuous horizontal Oligon/Ison bar unless very wide (>148*u)
                     if cw_col <= int(round(148.0 * u)):
@@ -441,19 +494,79 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                     if key < best_key:
                         best_key = key
                         sp_best = x
-            if sp_best is None and cw_col > int(round(130.0 * max(u, 0.85 * scale))):
+            if sp_best is None and cw_col > int(round(156.0 * max(u, 0.85 * scale))):
                 m0 = a + int(0.22 * cw_col)
                 m1 = b - int(0.22 * cw_col)
                 sub = proj[m0:m1]
                 if len(sub) > 0:
                     sp = m0 + int(np.argmin(sub))
-                    if proj[sp] <= 8 * scale:
+                    win_f = max(12, int(round(20.0 * u)))
+                    l_fp = int(proj[max(a, sp - win_f):sp].max()) if sp > a else 0
+                    r_fp = int(proj[sp + 1:min(b, sp + 1 + win_f)].max()) if sp + 1 < b else 0
+                    if proj[sp] <= 8 * scale and min(l_fp, r_fp) >= int(proj[sp]) + max(4, int(round(5.0 * scale))):
                         sp_best = sp
             if sp_best is not None:
                 stack.append([sp_best + 1, b])
                 stack.append([a, sp_best])
                 continue
             final_cols.append((a, b))
+
+        # Drop isolated non-core sub-baseline/upper text bleed columns (zero ink in expanded core band)
+        ec0 = max(0, int(round(r['yc'] - 26.0 * u)) - y_top)
+        ec1 = min(y_bot - y_top, max(ec0 + 1, int(round(r['yc'] + 26.0 * u)) - y_top))
+        ext_core_proj = row_mask[ec0:ec1, :].sum(axis=0)
+        final_cols = [(a, b) for a, b in final_cols if int(ext_core_proj[a:b].sum()) > 0]
+
+        # Re-merge split intra-glyph pairs:
+        #   (a) Oligon/Petaste bar + tightly-kerned right-hand Kentema (Neanes 0xE002/0xE042, EZ '1'+'~')
+        #   (b) 1-2px hairline-broken syneches elaphron (0x5F / 0xE025)
+        merged_cols: list[tuple[int, int]] = []
+        for a, b in final_cols:
+            if not merged_cols:
+                merged_cols.append((a, b))
+                continue
+            pa, pb = merged_cols[-1]
+            gap = a - pb
+            w0, w1 = pb - pa, b - a
+            ys0 = np.nonzero(row_mask[:, pa:pb])[0]
+            ys1 = np.nonzero(row_mask[:, a:b])[0]
+            if len(ys0) > 0 and len(ys1) > 0:
+                h0 = int(ys0.max() - ys0.min() + 1)
+                h1 = int(ys1.max() - ys1.min() + 1)
+                y1_min_r = int(ys1.min()) + y_top - r['yc']
+                y1_max_r = int(ys1.max()) + y_top - r['yc']
+                y0_min_r = int(ys0.min()) + y_top - r['yc']
+                y0_max_r = int(ys0.max()) + y_top - r['yc']
+                cy0 = max(0, int(round(r['yc'] - 24.0 * u)) - y_top)
+                cy1 = min(row_mask.shape[0], int(round(r['yc'] + 24.0 * u)) - y_top + 1)
+                ys0_c = np.nonzero(row_mask[cy0:cy1, pa:pb])[0] if cy1 > cy0 else np.empty(0, dtype=np.int64)
+                h0_core = int(ys0_c.max() - ys0_c.min() + 1) if len(ys0_c) > 0 else h0
+                is_oligon_kent = (
+                    0 < gap <= max(6, int(round(10.0 * u)))
+                    and w0 >= 85.0 * u and h0_core <= 38.0 * u and h0 <= 82.0 * u
+                    and 12.0 * u <= w1 <= 36.0 * u and 12.0 * u <= h1 <= 36.0 * u
+                    and y1_min_r >= -30.0 * u and y1_max_r <= 28.0 * u
+                )
+                tail_start = (a + b) // 2
+                cproj_lr = row_mask[cy0:cy1, a:b].sum(axis=0) if (cy1 > cy0 and b > a) else proj[a:b]
+                ts_rel = max(1, (a + b) // 2 - a)
+                c_left = int(cproj_lr[:ts_rel].max()) if ts_rel > 0 else 0
+                c_right = int(cproj_lr[ts_rel:].max()) if ts_rel < len(cproj_lr) else 0
+                is_broken_syneches = (
+                    0 < gap <= max(3, int(round(3.5 * u)))
+                    and 30.0 * u <= w0 <= 54.0 * u and w1 >= 72.0 * u and (b - pa) <= 168.0 * u
+                    and y0_min_r >= -26.0 * u and y0_max_r <= 26.0 * u
+                    and y1_min_r >= -58.0 * u and y1_max_r <= 76.0 * u
+                    and tail_start > a
+                    and c_left >= max(10, int(round(16.0 * u)))
+                    and c_right <= max(14, int(round(19.0 * u)))
+                    and c_left >= 1.5 * max(1, c_right)
+                )
+                if is_oligon_kent or is_broken_syneches:
+                    merged_cols[-1] = (pa, b)
+                    continue
+            merged_cols.append((a, b))
+        final_cols = merged_cols
         r['y_top'] = y_top
         r['y_bot'] = y_bot
         r['cols'] = final_cols
@@ -1169,12 +1282,18 @@ def _viterbi_decode_page(
             if d == init_clamped:
                 dp[0, d - d_min] = 0.0
             elif d in sec_bases:
-                # Tone 4 Legetos (Vou=30) is co-equal in Apolytikia/Troparia; other modal branches take mild prior penalty
-                dp[0, d - d_min] = -0.45 if (mode_label == 'Tone 4' and d == 30) else -1.35
+                # Tone 4 Legetos (Vou=30) & Plagal 4 Triphonos (Ga=31) are frequent unprinted modal starts;
+                # keep other secondary branches tighter so a single step ambiguity cannot shift the whole opening stanza.
+                if mode_label == 'Tone 4' and d == 30:
+                    dp[0, d - d_min] = -0.45
+                elif mode_label == 'Plagal 4' and d == 31:
+                    dp[0, d - d_min] = -1.65
+                else:
+                    dp[0, d - d_min] = -2.75
             elif (d - init_clamped) == 7 and d <= 36:
                 dp[0, d - d_min] = -2.8
             elif d <= 34:
-                dp[0, d - d_min] = -2.55
+                dp[0, d - d_min] = -4.8
     else:
         # Headerless page: nearly flat prior across canonical Byzantine base gamut [28..34]
         for d in range(28, 35):
@@ -1502,12 +1621,13 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             continue
         preds = [int(np.argmax(step_p[i])) for i in cidxs]
         n_notes = sum(1 for p in preds if p >= 3)
+        n_mart = sum(1 for p in preds if p == 2)
         n_non = sum(1 for p in preds if p == 0)
         frac_notes = n_notes / len(cidxs)
-        # Reject header/footer/blurred-text rows with too few actual neumes
-        if n_notes < 2 or (used_cnn and frac_notes < 0.42):
+        # Reject header/footer/blurred-text rows with too few actual neumes (preserve 1-note + martyria concluding lines)
+        if n_notes < 1 or (n_notes == 1 and n_mart == 0) or (used_cnn and frac_notes < 0.42):
             continue
-        if r['yc'] > 0.91 * h and n_notes < 6:
+        if r['yc'] > 0.91 * h and n_notes < 6 and 'lyr_y0' not in r and n_mart == 0:
             continue
         if ri == 0 and n_notes <= 2 and r['x_span'] < 0.30 * w_img:
             continue
@@ -1682,7 +1802,9 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             # gorgon_first is a multi-note compound timing; on a 1-note column only treat as gorgon if confident
             g_prob = float(time_p[idx, t_id]) + float(time_p[idx, TIME_TO_ID['gorgon']])
             t_kind = 'gorgon' if g_prob >= 0.65 else 'none'
-        if t_kind == 'klasma':
+        if t_kind == 'half_self':
+            events[last_i]['length'] = Fraction(1, 2)
+        elif t_kind == 'klasma':
             events[last_i]['length'] += Fraction(1)
         elif t_kind == 'dipli':
             events[last_i]['length'] += Fraction(2)
@@ -1721,6 +1843,14 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
                 prev_ev = events[first_i - 1]
                 prev_ev['length'] = Fraction(3, 2) if prev_ev['length'] >= Fraction(2) else Fraction(1, 2)
             events[first_i]['length'] = Fraction(1, 2)
+        elif t_kind == 'heteron_2note':
+            if len(emitted) >= 2:
+                events[first_i]['length'] = Fraction(1, 4)
+                events[last_i]['length'] = Fraction(3, 4)
+            else:
+                if first_i > 0:
+                    events[first_i - 1]['length'] = Fraction(1, 4)
+                events[first_i]['length'] = Fraction(3, 4)
         elif t_kind == 'gorgon':
             if len(emitted) == 2:
                 events[first_i]['length'] = Fraction(1, 2)

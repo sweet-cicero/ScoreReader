@@ -1252,9 +1252,14 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
         elif is_legacy_greek_font(fname):
             txt = _unfold_pua_and_std_cid(txt, std_ascii_gid=True)
 
-        if '(cid:' in txt or (txt.strip() and all('\ue000' <= c <= '\uf8ff' for c in txt)):
+        if '(cid:' in txt or (txt.strip() and all('\ue000' <= c <= '\uf8ff' or c.isspace() for c in txt)):
             unmapped_chars.append(char)
             continue
+        if any('\ue000' <= c <= '\uf8ff' for c in txt):
+            txt = ''.join(c for c in txt if not ('\ue000' <= c <= '\uf8ff'))
+            if not txt.strip():
+                unmapped_chars.append(char)
+                continue
         if not txt:
             continue
         c_new = dict(char, text=txt) if txt != char.get('text') else char
@@ -1416,7 +1421,13 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
         elif _is_special_music(name):
             music_fonts.add(name)
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
-            kind = 'dot' if text == '\u2122' else None
+            # Finale EngraverFontExtras puts microtonal flat (b↑, used in key signatures/accidentals) at 'j' / U+F06A.
+            if text == '\u2122':
+                kind = 'dot'
+            elif 'EngraverFontExtras' in name and text in ('j', '\uf06a'):
+                kind = 'flat'
+            else:
+                kind = None
         elif name in auto_pua_sonata:
             kind = SONATA.get(ord(text) - 0xF000) if len(text) == 1 and 0xF000 <= ord(text) <= 0xF0FF else None
         elif name in codecs:
@@ -1513,7 +1524,8 @@ def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
                 add(box['x0'], box['top'], box['x1'], box['bottom'], 0)
             else:
                 shapes.append({'points': [(box['x0'], box['top']), (box['x1'], box['top']), (box['x1'], box['bottom']),
-                                          (box['x0'], box['bottom'])], 'thick': 0})
+                                          (box['x0'], box['bottom'])], 'thick': 0,
+                               'rect_fill': bool(box.get('fill') and not box.get('stroke'))})
     for curve in page.curves:
         points = [(float(x), float(y)) for x, y in curve.get('pts', [])]
         if any(step[0] in 'cvy' for step in curve.get('path') or []) and len(points) >= 2:
@@ -1536,6 +1548,28 @@ def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
             shapes.append({'points': points, 'thick': 0})
         elif len(points) > 4:
             shapes.append({'points': points, 'thick': 0, 'bow': True, 'fill': bool(curve.get('fill'))})
+    # Some PDF generators (e.g. Encore/Quartz) draw curved slurs/ties via a Bezier clipping path (W* n)
+    # followed by a filled bounding-box rectangle (re f), which pdfplumber exposes as an unclipped rect_fill
+    # sitting inside the same bounding box as the bow curves. Drop those phantom rects so they are never read as beams.
+    bow_boxes = [
+        (min(pt[0] for pt in s['points']), max(pt[0] for pt in s['points']),
+         min(pt[1] for pt in s['points']), max(pt[1] for pt in s['points']))
+        for s in shapes if s.get('bow') and s['points']
+    ]
+    if bow_boxes:
+        kept_shapes = []
+        for s in shapes:
+            if s.get('rect_fill') and s['points']:
+                rx0 = min(pt[0] for pt in s['points'])
+                rx1 = max(pt[0] for pt in s['points'])
+                ry0 = min(pt[1] for pt in s['points'])
+                ry1 = max(pt[1] for pt in s['points'])
+                if any(abs(rx0 - bx0) <= 2.0 and abs(rx1 - bx1) <= 2.0
+                       and abs(ry0 - by0) <= 2.0 and abs(ry1 - by1) <= 2.0
+                       for bx0, bx1, by0, by1 in bow_boxes):
+                    continue
+            kept_shapes.append(s)
+        shapes = kept_shapes
     return level, upright, shapes
 
 
@@ -1798,22 +1832,37 @@ def _reconcile_part_ties(part_bars: list[dict]) -> None:
             )
             for bar in part_bars
         ]
+        per_bar_rest_onsets = [
+            [
+                Fraction(r['onset'])
+                for r in bar.get('rests', ())
+                if int(r.get('voice', 1)) == voice and Fraction(r.get('length', 0)) > 0
+            ]
+            for bar in part_bars
+        ]
         matched_starts: set[int] = set()
         matched_stops: set[int] = set()
         for b_idx, v_notes in enumerate(per_bar):
             if not v_notes:
                 continue
             bar_end = max(Fraction(n['onset']) + Fraction(n['length']) for n in v_notes)
+            rest_ons = per_bar_rest_onsets[b_idx]
             for n1 in v_notes:
                 if not n1.get('tie_start'):
                     continue
-                end1 = Fraction(n1['onset']) + Fraction(n1['length'])
-                cands = [
-                    n2 for n2 in v_notes
-                    if n2 is not n1 and id(n2) not in matched_stops and n2.get('tie_stop')
-                    and n2['midi'] == n1['midi'] and Fraction(n2['onset']) == end1
-                ]
-                if not cands and end1 == bar_end and b_idx + 1 < len(per_bar):
+                on1 = Fraction(n1['onset'])
+                end1 = on1 + Fraction(n1['length'])
+                cands = []
+                if not any(on1 < Fraction(nm['onset']) < end1 for nm in v_notes) \
+                        and not any(on1 < ron < end1 for ron in rest_ons):
+                    cands = [
+                        n2 for n2 in v_notes
+                        if n2 is not n1 and id(n2) not in matched_stops and n2.get('tie_stop')
+                        and n2['midi'] == n1['midi'] and Fraction(n2['onset']) == end1
+                    ]
+                if not cands and end1 == bar_end and b_idx + 1 < len(per_bar) \
+                        and not any(Fraction(nm['onset']) > on1 for nm in v_notes) \
+                        and not any(ron > on1 for ron in rest_ons):
                     cands = [
                         n2 for n2 in per_bar[b_idx + 1]
                         if id(n2) not in matched_stops and n2.get('tie_stop')
@@ -1936,20 +1985,6 @@ def _read(staves, signs, level, upright, shapes, words, title,
         staff['system'] = system
     for staff in staves:
         staff['number'] = sum(1 for other in staves if other['system'] == staff['system'] and other['index'] < staff['index'])
-    # Bar lines: upright strokes over the whole height of a staff.
-    bars = {staff['index']: [] for staff in staves}
-    stems = []
-    for stroke in upright:
-        crossed = [staff for staff in staves if stroke['top'] <= staff['top'] + 0.3 * staff['gap']
-                   and stroke['bottom'] >= staff['bottom'] - 0.3 * staff['gap']
-                   and staff['x0'] - staff['gap'] <= stroke['x'] <= staff['x1'] + staff['gap']]
-        exact = [staff for staff in crossed if stroke.get('bar') or len(crossed) > 1
-                 or (abs(stroke['top'] - staff['top']) <= 0.3 * staff['gap'] and abs(stroke['bottom'] - staff['bottom']) <= 0.3 * staff['gap'])]
-        if exact:
-            for staff in exact:
-                bars[staff['index']].append(stroke['x'])
-        else:
-            stems.append(stroke)
     # Heads: each on the staff whose lines and spaces it fits, the nearest first.
     heads = []
     for sign in signs:
@@ -1975,6 +2010,35 @@ def _read(staves, signs, level, upright, shapes, words, title,
     heads = [head for number, head in enumerate(heads)
              if not (number and heads[number - 1]['staff'] == head['staff'] and heads[number - 1]['place'] == head['place']
                      and heads[number - 1]['hollow'] == head['hollow'] and head['cx'] - heads[number - 1]['cx'] <= TWICE * head['gap'])]
+    # Bar lines: upright strokes over the whole height of a staff, excluding note stems whose tip reaches the outer line.
+    bars = {staff['index']: [] for staff in staves}
+    stems = []
+    for stroke in upright:
+        crossed = [staff for staff in staves if stroke['top'] <= staff['top'] + 0.3 * staff['gap']
+                   and stroke['bottom'] >= staff['bottom'] - 0.3 * staff['gap']
+                   and staff['x0'] - staff['gap'] <= stroke['x'] <= staff['x1'] + staff['gap']]
+        exact = [staff for staff in crossed if stroke.get('bar') or len(crossed) > 1
+                 or (abs(stroke['top'] - staff['top']) <= 0.3 * staff['gap'] and abs(stroke['bottom'] - staff['bottom']) <= 0.3 * staff['gap'])]
+        if exact and len(exact) == 1 and not stroke.get('bar'):
+            st = exact[0]
+            g = st['gap']
+            if any(
+                head['staff'] == st['index'] and not head['whole']
+                and (
+                    (abs(stroke['bottom'] - head['cy']) <= 0.45 * g
+                     and head['x0'] + 0.4 * g <= stroke['x'] <= head['x1'] + STEM_SIDE * g)
+                    or
+                    (abs(stroke['top'] - head['cy']) <= 0.45 * g
+                     and head['x0'] - STEM_SIDE * g <= stroke['x'] <= head['x1'] - 0.4 * g)
+                )
+                for head in heads
+            ):
+                exact = []
+        if exact:
+            for staff in exact:
+                bars[staff['index']].append(stroke['x'])
+        else:
+            stems.append(stroke)
     # Stems of Encore: the pieces that stand at a head's origin. In a chord Encore starts the pile of stem pieces
     # one step inward (at the inner chord head), so a same-hollowness chord neighbor 1 gap below an up-stem (or
     # above a down-stem) with no opposite stem of its own shares that stem.
@@ -2096,14 +2160,18 @@ def _read(staves, signs, level, upright, shapes, words, title,
             sign = clef_signs[0]
             clef = {'clef G': 'G', 'clef G8': 'G8vb', 'clef F': 'F', 'clef C': 'C'}[sign['kind'].replace('maybe ', '')]
             edge = sign['x'] + max(sign['wide'], 2 * gap)
-        first = min((head['x0'] for head in heads if head['staff'] == staff['index']), default=staff['x1'])
+        first_heads = [head for head in heads if head['staff'] == staff['index']]
+        first = min((head['x0'] for head in first_heads), default=staff['x1'])
+        first_col = [head for head in first_heads if head['x0'] <= first + 0.5 * gap]
         count = 0
         for sign in sorted((sign for sign in near if sign['kind'] in ('sharp', 'flat', 'natural')), key=lambda sign: sign['x']):
             step_lim = KEY_STEP * gap
             if count == 0 and clef is not None and first - sign['x'] > SIGN_AT[0] * gap \
                     and sign['x'] + sign['wide'] <= first - 2.0 * gap:
                 step_lim = KEY_FIRST * gap
-            if sign['x'] - edge > step_lim or sign['x'] + sign['wide'] > first - 0.5 * gap:
+            on_first_pitch = any(abs(sign['y'] - head['cy']) <= 0.6 * gap for head in first_col)
+            right_lim = first - (0.5 * gap if on_first_pitch else 0.1 * gap)
+            if sign['x'] - edge > step_lim or (sign['x'] + sign['wide'] > right_lim and (on_first_pitch or sign['x'] >= first - 0.1 * gap)):
                 break
             sign['in_key'] = True
             edge = sign['x'] + sign['wide']
@@ -2135,6 +2203,25 @@ def _read(staves, signs, level, upright, shapes, words, title,
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
                 if not between:
                     head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+    # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
+    grace_heads: list[dict] = []
+    staff_norm_sz: dict[int, float] = {}
+    for staff in staves:
+        own_s = [h['small'] for h in heads if h['staff'] == staff['index']]
+        if len(own_s) >= 3:
+            own_s.sort()
+            staff_norm_sz[staff['index']] = own_s[(3 * len(own_s)) // 4]
+        else:
+            staff_norm_sz[staff['index']] = 4.0 * staff['gap']
+    kept_heads: list[dict] = []
+    for head in heads:
+        norm_sz = staff_norm_sz.get(head['staff'], 4.0 * head['gap'])
+        if not head['hollow'] and not head['whole'] and head['small'] <= 0.72 * norm_sz \
+                and any(t >= 1 for t in head['tails'].values()):
+            grace_heads.append(head)
+        else:
+            kept_heads.append(head)
+    heads = kept_heads
     _ties(staves, heads, shapes)
     # Choir rule, as in the reader of scans: in a system of three or more staves, a treble staff over the bass
     # staff is the tenors'.
@@ -2245,6 +2332,34 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
                                       ison=False))
                     note_pairs.append((note, notes[-1]))
+            for g in (gh for gh in grace_heads if gh['staff'] == index):
+                later = [
+                    (number, note) for number, b_entry in enumerate(built_slot)
+                    for note in b_entry.get('notes', ())
+                    if not note.get('rest') and note['x'] > g['cx']
+                ]
+                if not later:
+                    continue
+                number, note = min(later, key=lambda item: (item[1]['x'], -item[1]['midi']))
+                gn = build_staff(
+                    staff, [], [], clef, keys[index], gap,
+                    [[[{'head': g, 'x': g['cx'], 'place': g['place'], 'voice': 1, 'length': Fraction(1, 2)}]]],
+                )[0][0]
+                if g.get('sign') is None:
+                    prev_same = [
+                        n0 for n0 in built_slot[number].get('notes', ())
+                        if not n0.get('rest') and n0['x'] < g['cx'] and n0.get('place') == g['place']
+                    ]
+                    if prev_same:
+                        p_alt = int(prev_same[-1]['alter'])
+                        if p_alt != int(gn['alter']):
+                            gn['midi'] += p_alt - int(gn['alter'])
+                            gn['alter'] = p_alt
+                built_slot[number].setdefault('graces', []).append({
+                    'onset': note['onset'], 'voice': note['voice'],
+                    'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
+                    'x': float(g['cx']),
+                })
             slot_bars[dst_slot] = built_slot
             if width == 1:
                 for number, bar in enumerate(ison):
@@ -2462,7 +2577,8 @@ _VOICE_MARGIN_LABELS = frozenset({'soprano', 'alto', 'tenor', 'bass', 'sop.', 't
 _FOOTER_PHRASES = (
     '©', 'copyright', 'rights reserved', 'all other rights', 'permission is granted',
     'duplicate for', 'liturgical use', 'department of liturgical', 'www.', 'http://', 'https://',
-    'oca.org', 'antiochian.org', 'antiochian orthodox', 'archdiocese of north america',
+    'oca.org', 'antiochian.org', 'antiochian orthodox', 'antiochian christian orthodox',
+    'christian orthodox archdiocese', 'orthodox archdiocese', 'archdiocese of north america',
     'stanthonysmonastery', 'public domain', '.org/', '.com/', 'used by permission',
     'used with permission', 'pronounced:', 'pronunciation guide', 'excerpted from', 'a publication of',
 )
@@ -2471,6 +2587,8 @@ _FOOTER_PHRASES = (
 def _is_footer_row(row: list[dict]) -> bool:
     joined = ' '.join(w['text'] for w in row).strip().lower()
     if any(p in joined for p in _FOOTER_PHRASES):
+        return True
+    if 'archdiocese' in joined and ('antiochian' in joined or 'orthodox' in joined):
         return True
     # Bracketed page-turn catchwords (e.g. '[with the flower . . . ]' at the foot of OCA pages).
     if joined.startswith('[') and joined.endswith(']') and ('...' in joined or '. .' in joined or '…' in joined):
@@ -2492,7 +2610,8 @@ def _words(staves: list[dict], heads: list[dict], words: list[dict]) -> None:
         if '(cid:' in raw_txt and not (is_legacy_greek_font(fname) or is_legacy_slavonic_font(fname)):
             continue
         raw_norm = normalize_lyric(raw_txt, fname)
-        if not raw_norm.strip():
+        raw_norm = ''.join(ch for ch in raw_norm if not ('\ue000' <= ch <= '\uf8ff'))
+        if '(cid:' in raw_norm or not raw_norm.strip():
             continue
         over = [staff for staff in staves if staff['bottom'] < word['bottom'] <= staff['bottom'] + (WORDS_UNDER + 1.5) * staff['gap']
                 and staff['x0'] - 2 * staff['gap'] <= word['x0'] <= staff['x1']]

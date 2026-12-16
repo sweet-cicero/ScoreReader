@@ -447,6 +447,32 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
     tall = max(high, COMMON_CUT[0]) if COMMON_CUT else high
     tall_scan = max(tall, 5.8) if COMMON_CUT else high
     _ep_bc = bool(layers.get('_early_photocopy', True))
+    extra_sub: list[tuple[int, int, int, int, int, np.ndarray]] = []
+    if COMMON_BOLD:
+        mid_rel = float(rows[2] - y0)
+        for label_s, (sx, sy, sbw, sbh, _) in enumerate(stats):
+            if not label_s:
+                continue
+            if not (narrow * space <= sbw <= 2.95 * space and sbh > high * space and sbh <= 4.5 * space):
+                continue
+            if not (y0 + sy <= rows[2] - 0.70 * space and y0 + sy + sbh >= rows[2] + 1.35 * space):
+                continue
+            r_lo = max(int(sy), int(round(mid_rel - 1.25 * space)))
+            r_hi = min(int(sy + sbh), int(round(mid_rel + 1.15 * space)))
+            if r_hi - r_lo < int(low * space):
+                continue
+            sub_m = (labels[r_lo:r_hi, sx:sx + sbw] == label_s)
+            rs_s, cs_s = np.nonzero(sub_m)
+            if not len(rs_s):
+                continue
+            sr0, sr1 = int(rs_s.min()), int(rs_s.max()) + 1
+            sc0, sc1 = int(cs_s.min()), int(cs_s.max()) + 1
+            sh_s, sw_s = sr1 - sr0, sc1 - sc0
+            if not (low * space <= sh_s <= high * space and narrow * space <= sw_s <= wide * space):
+                continue
+            if abs(y0 + r_lo + (sr0 + sr1) / 2.0 - rows[2]) > off * space:
+                continue
+            extra_sub.append((int(sx + sc0), int(r_lo + sr0), sw_s, sh_s, int(label_s), sub_m[sr0:sr1, sc0:sc1]))
     pieces = sorted(
         (int(x), int(y), int(bw), int(bh), label)
         for label, (x, y, bw, bh, _) in enumerate(stats)
@@ -454,6 +480,27 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
         and abs(y0 + y + bh / 2 - rows[2]) <= (0.28 if (_ep_bc and COMMON_CUT and bh >= 2.6 * space) else off) * space
     )
     found, used = [], set()
+    for sx_s, sy_s, sw_s, sh_s, s_lbl, sbox in extra_sub:
+        if not (thin <= float(sbox.mean()) <= full):
+            continue
+        if _closed_hole_count(sbox.astype(np.uint8)) > 1:
+            continue
+        others_s = (labels[:, sx_s:sx_s + sw_s] > 0) & (labels[:, sx_s:sx_s + sw_s] != s_lbl)
+        pad_s = int(space / 2)
+        if others_s[max(0, sy_s - pad_s):sy_s + sh_s].sum() > 0.15 * space * space:
+            continue
+        q_s = max(1, sh_s // 4)
+        if float(sbox[q_s:sh_s - q_s, max(1, sw_s // 2):].mean()) > 0.15:
+            continue
+        waist_s = _waist(sbox) / space
+        arm_b = max(1, sh_s // 5)
+        arms_s = [float(np.nonzero(r_.any(axis=0))[0].max() + 1) / sw_s if r_.any() else 0.0
+                  for r_ in (sbox[:arm_b], sbox[-arm_b:])]
+        if waist_s <= min(bow, -0.08) and min(arms_s) >= COMMON_ARM:
+            after_b = any(0 <= (x0 + sx_s) - bx <= COMMON_AT[1] * space for bx in bar_cols)
+            found.append({'x0': float(x0 + sx_s), 'x1': float(x0 + sx_s + sw_s - 1), 'common': True,
+                          'bold': True, 'cut': False, 'high': sh_s / space, 'wide': sw_s / space,
+                          'ink': float(sbox.mean()), 'waist': waist_s, 'arms': arms_s, 'after_bar': after_b})
     for index, (x, y, bw, bh, label) in enumerate(pieces):
         if index in used:
             continue
@@ -492,6 +539,21 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
                 continue
         elif bottom - top > high * space:
             cut = bool(COMMON_CUT) and _cut_stroke(box, space)
+            if not cut and COMMON_CUT and 2.5 * space <= bottom - top <= 4.15 * space and _waist(box) / space <= -0.35:
+                tall_s, wide_s = box.shape
+                full_s = box.mean(axis=0)
+                cols_s = [c for c in range(int(COMMON_CUT[2] * wide_s), min(wide_s, int(COMMON_CUT[3] * wide_s) + 1))
+                          if full_s[c] >= 0.80]
+                if cols_s:
+                    slack_s = 0.25 * space
+                    ok_s = True
+                    for r_edge in (box[0], box[-1]):
+                        inked_e = np.nonzero(r_edge)[0]
+                        if not len(inked_e) or inked_e[0] < cols_s[0] - slack_s or inked_e[-1] > cols_s[-1] + slack_s:
+                            ok_s = False
+                            break
+                    if ok_s:
+                        cut = True
             if not cut:
                 continue
         elif bottom - top >= 2.4 * space and COMMON_CUT and _cut_stroke(box, space):
@@ -507,7 +569,7 @@ def _bold_commons_in(layers: dict, staff: dict, first: float, last: float, every
         arms = [float(np.nonzero(rows_.any(axis=0))[0].max() + 1) / box.shape[1] if rows_.any() else 0.0
                 for rows_ in (box[:arm_band], box[-arm_band:])]
         if oversized:
-            if not _ep_bc or right - left > wide * space:
+            if not _ep_bc or (not cut and right - left > wide * space) or right - left > 2.45 * space:
                 if bottom - top > high * space and (not cut or (right - left) < 2.20 * space):
                     continue
                 if not cut and (right - left) > 2.40 * space:
@@ -650,7 +712,7 @@ def start_sign(layers: dict, staff: dict, first: float, last: float, key_end: fl
         if COMMON:
             found += [sign for sign in bold_commons(layers, staff, first, reach + staff['space'])
                       if sign['x0'] <= last and (sign['wide'] > COMMON_BOLD[4]
-                                                 or (sign['wide'] >= 1.2 and sign['ink'] >= 0.30
+                                                 or (sign['wide'] >= 1.08 and sign['ink'] >= 0.30
                                                      and min(sign['arms']) >= 0.40))]
         if not found:
             found += [sign for sign in _oversized_time_signs(layers, staff, first, reach + staff['space']) if sign['x0'] <= last]
@@ -899,16 +961,24 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                 else:
                     hit_xs = np.flatnonzero(st_bar_cols[0][x_start_sys:x_end_sys] >= 0.94) + x_start_sys
                 _min_ag_m = 0.90 if _is_ep_m else 0.92
-                for hx in hit_xs:
-                    fx = float(hx)
-                    if any(abs(fx - ex) <= 1.2 * sp_sys for ex in all_bxs):
-                        continue
-                    n_agree = sum(
-                        1 for cov in st_bar_cols
-                        if cov[max(0, int(hx) - rad_s):min(w, int(hx) + rad_s + 1)].max(initial=0.0) >= _min_ag_m
-                    )
-                    if n_agree >= 2:
-                        all_bxs.append(fx)
+                if len(hit_xs):
+                    _hx_groups: list[list[int]] = [[int(hit_xs[0])]]
+                    for hx in hit_xs[1:]:
+                        if int(hx) - _hx_groups[-1][-1] <= max(3, int(round(0.45 * sp_sys))):
+                            _hx_groups[-1].append(int(hx))
+                        else:
+                            _hx_groups.append([int(hx)])
+                    for _hgrp in _hx_groups:
+                        hx_peak = max(_hgrp, key=lambda x_c: sum(float(cov[x_c]) for cov in st_bar_cols))
+                        fx = float(hx_peak)
+                        if any(abs(fx - ex) <= 1.2 * sp_sys for ex in all_bxs):
+                            continue
+                        n_agree = sum(
+                            1 for cov in st_bar_cols
+                            if cov[max(0, hx_peak - rad_s):min(w, hx_peak + rad_s + 1)].max(initial=0.0) >= _min_ag_m
+                        )
+                        if n_agree >= 2:
+                            all_bxs.append(fx)
         # Also check right after clef/key (`ends[si]`) for paired handwritten opening/system-start meters
         # (e.g. Karam 3/4, 4/4 on theophany-kontakion--s2 and forerunner-nativity-kontakion) missed by start_sign().
         start_anchor = float(np.median([ends[si] for si in sys_sts]))
@@ -1044,7 +1114,11 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                 for si in sys_sts:
                     st = staves[si]
                     sp = float(st['space'])
-                    if any(c[6] is not None and abs(c[6] - bx) <= 1.2 * sp for c in cands[si]):
+                    _prev_idx_m = next(
+                        (ci for ci, c in enumerate(cands[si]) if c[6] is not None and abs(c[6] - bx) <= 1.2 * sp),
+                        None,
+                    )
+                    if _prev_idx_m is not None and cands[si][_prev_idx_m][5] >= 0.85:
                         continue
                     top, mid, bot = float(st['rows'][0]), float(st['rows'][2]), float(st['rows'][4])
                     y0 = max(0, int(top - 0.20 * sp))
@@ -1057,12 +1131,16 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                     if bx_hi_r > bx_lo_r and r4_s > r0_s + 4:
                         b_cov = cv2.morphologyEx((ink_full[r0_s:r4_s + 1, bx_lo_r:bx_hi_r] > 0).astype(np.uint8),
                                                  cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8)).mean(axis=0)
-                        if float(b_cov.max()) >= 0.82:
+                        b_cand_cols = np.flatnonzero(b_cov >= 0.85)
+                        if len(b_cand_cols):
+                            best_col = min(b_cand_cols, key=lambda c_idx: abs((bx_lo_r + int(c_idx)) - float(bx_seed)))
+                            bx_use = float(bx_lo_r + int(best_col))
+                        elif float(b_cov.max()) >= 0.82:
                             bx_use = float(bx_lo_r + int(np.argmax(b_cov)))
                     close_v = np.ones((int(st['thick'] + 5) | 1, 1), np.uint8)
                     esize = max(3, int(round(0.68 * sp)))
                     ekern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (esize, esize))
-                    best_box_si = None
+                    best_by_mpair: dict[tuple[int, int], tuple] = {}
                     for mode_w in ('pre', 'post', 'straddle'):
                         if mode_w == 'pre':
                             x_lo = max(int(ends[si]), int(bx_use - 1.75 * sp))
@@ -1082,7 +1160,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                         # overlapping straddling digit like '4' when digit ink flanks the barline in that half).
                         bc_rel = int(round(bx_use)) - x_lo
                         max_bw = max(3, int(round(0.36 * sp)))
-                        rad_b = max(3, int(round(0.38 * sp)))
+                        rad_b = max(3, int(round(0.38 * sp))) if mode_w == 'straddle' else max(2, int(round(0.14 * sp)))
                         c_min = max(0, bc_rel - rad_b)
                         c_max = min(raw_w.shape[1] - 1, bc_rel + rad_b)
                         if c_min <= c_max:
@@ -1159,35 +1237,94 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                                 continue
                             if mode_w == 'pre' and bx_use - gx1 > 0.75 * sp:
                                 continue
-                            if mode_w == 'post' and gx0 - bx_use > 0.75 * sp:
+                            if mode_w == 'post' and gx0 - bx_use > 0.95 * sp:
                                 continue
                             sub = keep[:, a:b]
                             ys = np.nonzero(sub.any(axis=1))[0]
                             if len(ys) < 8:
                                 continue
                             gy0, gy1 = y0 + int(ys[0]), y0 + int(ys[-1]) + 1
-                            if not (2.40 <= (gy1 - gy0) / sp <= 4.65) or gy0 > top + 0.88 * sp or gy1 < bot - 0.88 * sp:
+                            _top_lim_g = 1.45 if mode_w == 'pre' else 0.88
+                            if not (2.40 <= (gy1 - gy0) / sp <= 4.65) or gy0 > top + _top_lim_g * sp or gy1 < bot - 0.88 * sp:
                                 continue
                             if cv2.erode(sub.astype(np.uint8), ekern).sum() / (sp * sp) > 0.14:
                                 continue
-                            y_sp = int(round(mid))
-                            if y_sp <= gy0 + 4 or y_sp >= gy1 - 4:
-                                continue
-                            up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
-                            dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
-                            us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
-                            ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
-                            if not us or not ds or us.get('other', 0.0) > 0.18 or ds.get('other', 0.0) > 0.18:
-                                continue
-                            for num, den in VALID_METERS:
-                                ns, ds_ = str(num), str(den)
-                                if ns in us and ds_ in ds and us[ns] >= 0.45 and ds[ds_] >= 0.40:
-                                    cf = 0.5 * (us[ns] + ds[ds_])
-                                    if cf >= 0.60 and (best_box_si is None or cf > best_box_si[5]):
-                                        best_box_si = (float(gx0), float(gx1 - 1), float(gy0), float(gy1 - 1),
-                                                       (num, den), float(cf), float(bx))
-                    if best_box_si is not None:
-                        cands[si].append(best_box_si)
+                            prof_s = sub[ys[0]:ys[-1] + 1].sum(axis=1)
+                            y_cands = [int(round(mid))]
+                            if len(prof_s) >= 10:
+                                mlo_s = int(0.30 * len(prof_s))
+                                mhi_s = max(mlo_s + 1, int(0.70 * len(prof_s)))
+                                y_val_s = gy0 + mlo_s + int(np.argmin(prof_s[mlo_s:mhi_s]))
+                                if abs(y_val_s - int(round(mid))) >= 2:
+                                    y_cands.append(y_val_s)
+                            for y_sp in y_cands:
+                                if y_sp <= gy0 + 4 or y_sp >= gy1 - 4:
+                                    continue
+                                up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
+                                dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
+                                us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
+                                ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
+                                if not us or not ds or us.get('other', 0.0) > 0.18 or ds.get('other', 0.0) > 0.18:
+                                    continue
+                                for num, den in VALID_METERS:
+                                    ns, ds_ = str(num), str(den)
+                                    if ns in us and ds_ in ds and us[ns] >= 0.45 and ds[ds_] >= 0.40:
+                                        cf = 0.5 * (us[ns] + ds[ds_])
+                                        mp_k = (num, den)
+                                        if cf >= 0.65 and (mp_k not in best_by_mpair or cf > best_by_mpair[mp_k][5]):
+                                            best_by_mpair[mp_k] = (float(gx0), float(gx1 - 1), float(gy0), float(gy1 - 1),
+                                                                   mp_k, float(cf), float(bx))
+                    _max_mp_cf = max((b[5] for b in best_by_mpair.values()), default=0.0)
+                    for mp_k, box_k in best_by_mpair.items():
+                        if box_k[5] < _max_mp_cf - 0.15:
+                            continue
+                        ex_i = next(
+                            (ci for ci, c in enumerate(cands[si])
+                             if c[4] == mp_k and c[6] is not None and abs(c[6] - bx) <= 1.2 * sp),
+                            None,
+                        )
+                        if ex_i is not None:
+                            if box_k[5] > cands[si][ex_i][5]:
+                                cands[si][ex_i] = box_k
+                        else:
+                            cands[si].append(box_k)
+
+        # Deduplicate per (si, anc_bx) by choosing the meter pair with highest cross-staff agreement
+        # (n_staves_agree, sum_cf) before creating kept[] entries.
+        for si in sys_sts:
+            sp = float(staves[si]['space'])
+            mates = [j for j in sys_sts if j != si]
+            # Group anchored candidates by anc_bx; non-anchored stay verbatim.
+            best_cands_si: list[tuple] = []
+            anc_groups: dict[float, list[tuple]] = {}
+            for c_item in cands[si]:
+                if c_item[6] is None:
+                    best_cands_si.append(c_item)
+                else:
+                    matched_k = next((ak for ak in anc_groups if abs(ak - c_item[6]) <= 1.2 * sp), None)
+                    anc_groups.setdefault(matched_k if matched_k is not None else c_item[6], []).append(c_item)
+            for grp in anc_groups.values():
+                if len(grp) == 1:
+                    best_cands_si.append(grp[0])
+                else:
+                    def _cons_key(c_item: tuple) -> tuple[int, float]:
+                        mx_c, gx_c, mp_c, cf_c = float(c_item[6]), 0.5 * (c_item[0] + c_item[1]), c_item[4], float(c_item[5])
+                        agree_sts = 1
+                        tot_cf = cf_c
+                        for j in mates:
+                            best_mcf = max(
+                                (float(mc[5]) for mc in cands[j]
+                                 if mc[4] == mp_c
+                                 and abs((mc[6] if mc[6] is not None else 0.5 * (mc[0] + mc[1])) - mx_c) <= 2.3 * sp
+                                 and abs(0.5 * (mc[0] + mc[1]) - gx_c) <= 2.3 * sp),
+                                default=0.0,
+                            )
+                            if best_mcf > 0.0 and max(cf_c, best_mcf) >= 0.65:
+                                agree_sts += 1
+                                tot_cf += best_mcf
+                        return (agree_sts, tot_cf)
+                    best_cands_si.append(max(grp, key=_cons_key))
+            cands[si] = best_cands_si
 
         for si in sys_sts:
             sp = float(staves[si]['space'])
@@ -1199,7 +1336,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                 for j in mates:
                     for mgx0, mgx1, _, _, mm_pair, mcf, manc_bx in cands[j]:
                         mmx = manc_bx if manc_bx is not None else 0.5 * (mgx0 + mgx1)
-                        if abs(mmx - mx) <= 2.3 * sp:
+                        if abs(mmx - mx) <= 2.3 * sp and abs(0.5 * (mgx0 + mgx1) - 0.5 * (gx0 + gx1)) <= 2.3 * sp:
                             if mm_pair == m_pair and max(cf, mcf) >= 0.65:
                                 paired_ok = True
                                 exact_mate = True
@@ -1510,8 +1647,8 @@ def read_meter(layers: dict, staff: dict, sign: dict) -> tuple[tuple[int, int, s
             mid_x1 = max(mid_x0 + 1, int(0.76 * (x1 - x0)))
             col_span = crop[ys_all[0]:ys_all[-1] + 1, mid_x0:mid_x1].mean(axis=0)
             if 2.55 <= c_high <= 3.65 and abs(c_mid) <= 0.55 and len(col_span) and float(col_span.max()) >= 0.82:
-                # For the left-expanded search, also verify the vertical slash stands inside the C rather than on a barline.
-                if left_pad == 0.0 or _cut_stroke(crop[ys_all[0]:ys_all[-1] + 1], space):
+                # Verify the vertical slash stands inside the C rather than an attached lyric below the bottom line.
+                if _cut_stroke(crop[ys_all[0]:ys_all[-1] + 1], space):
                     return (2, 2, 'cut'), 0.90
         return (4, 4, 'common'), 0.90
 

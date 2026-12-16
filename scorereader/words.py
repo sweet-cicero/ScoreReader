@@ -203,8 +203,36 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
                 while last + 1 < len(whole) and whole[last + 1] >= floor:
                     last += 1
                 if LINE[2] * space <= last - first + 1 <= LINE[3] * space:
-                    bands.append({'top': top + first, 'bottom': top + last, 'few': True,
-                                  'x0': int(min(upper['x0'], lower['x0'])), 'x1': int(max(upper['x1'], lower['x1']))})
+                    sp_band = {'top': top + first, 'bottom': top + last, 'few': True,
+                               'x0': int(min(upper['x0'], lower['x0'])), 'x1': int(max(upper['x1'], lower['x1']))}
+                    bands.append(sp_band)
+                    # Detect an aligned short Verse-2 sparse row directly under `sp_band` (e.g. 'us.' under 'насъ.').
+                    sub_top = top + last + max(1, int(round(0.10 * space)))
+                    sub_bot = min(bottom, top + last + int(round(2.40 * space)))
+                    if sub_bot - sub_top >= int(round(0.50 * space)):
+                        sp_lets = [
+                            (x, y, w, h) for x, y, w, h in letters
+                            if sp_band['top'] <= y + h / 2 <= sp_band['bottom']
+                            and sp_band['x0'] <= x + w / 2 <= sp_band['x1']
+                        ]
+                        if sp_lets:
+                            ax0 = min(x for x, _, _, _ in sp_lets) - 0.8 * space
+                            ax1 = max(x + w for x, _, w, _ in sp_lets) + 0.8 * space
+                            sub_cov = np.zeros(sub_bot - sub_top, dtype=int)
+                            for x, y, w, h in letters:
+                                if y >= sub_top and y + h <= sub_bot and ax0 <= x + w / 2 <= ax1:
+                                    sub_cov[y - sub_top:y + h - sub_top] += 1
+                            p2 = int(sub_cov.argmax()) if sub_cov.size else 0
+                            if sub_cov.size and sub_cov[p2] >= 2:
+                                fl2 = max(1, int(round(LINE[1] * sub_cov[p2])))
+                                f2 = l2 = p2
+                                while f2 > 0 and sub_cov[f2 - 1] >= fl2:
+                                    f2 -= 1
+                                while l2 + 1 < len(sub_cov) and sub_cov[l2 + 1] >= fl2:
+                                    l2 += 1
+                                if 0.45 * space <= l2 - f2 + 1 <= LINE[3] * space:
+                                    bands.append({'top': sub_top + f2, 'bottom': sub_top + l2, 'few': True,
+                                                  'x0': sp_band['x0'], 'x1': sp_band['x1']})
         if STAGGER and staggered and high_stretch:
             # The letters between these two staves that stand in no row: with the stretch, the short rows beside it.
             found = [band for band in bands if top <= band['top'] < bottom]

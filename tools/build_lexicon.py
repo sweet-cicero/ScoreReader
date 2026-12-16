@@ -194,6 +194,8 @@ HIGH_FREQ_WORDS: dict[str, int] = {
     'accepted': 300, 'acceptable': 300, 'worthy': 500, 'unworthy': 400,
     'befitting': 300, 'fitting': 300, 'spotless': 400, 'blameless': 400, 'purest': 400,
     'allholy': 300, 'mostholy': 300, 'sweet': 400, 'sweetness': 300, 'joyful': 400,
+    'blessedness': 300, 'mysticly': 300, 'seat': 300,
+    'paradise': 400, 'consecrated': 300, 'eanswythe': 200,
     'joyfully': 300, 'gladly': 400, 'humble': 400, 'lowly': 400,
     'gentle': 400, 'kind': 400, 'kindness': 400, 'goodness': 400, 'lovingkindness': 300,
     'philanthropy': 200, 'lover': 400, 'friend': 400, 'friends': 400, 'bridegroom': 400,
@@ -232,10 +234,11 @@ HIGH_FREQ_WORDS: dict[str, int] = {
     'soon': 400, 'once': 400, 'else': 300, 'unto': 900, 'thus': 400, 'lest': 300,
     'till': 300, 'until': 400, 'while': 400, 'since': 400, 'whose': 500, 'whoso': 200,
     'four': 300, 'five': 300, 'seven': 300, 'eight': 300, 'nine': 300, 'thousand': 300,
-    'hundred': 300, 'second': 300, 'third': 300, 'whole': 400, 'part': 400, 'year': 400, 'years': 400,
+    'hundred': 300, 'second': 300, 'third': 300, 'whole': 400, 'part': 400, 'year': 400, 'years': 800,
     'hour': 400, 'hours': 300, 'week': 300, 'month': 300, 'dawn': 400, 'dusk': 200,
     'east': 400, 'west': 400, 'north': 300, 'south': 300, 'rain': 300, 'snow': 300,
     'song': 400, 'tune': 300, 'note': 300, 'tone': 300, 'bell': 300, 'bells': 300, 'harp': 300,
+    'nature': 300,
 }
 
 # Standard public-domain general English & universal sacred/choral phrase blocks
@@ -273,6 +276,51 @@ PUBLIC_PHRASES = [
     'blessed is he who comes in the name of the lord',
     'it is truly meet to bless thee o theotokos ever blessed and most pure and the mother of our god',
     'more honorable than the cherubim and more glorious beyond compare than the seraphim',
+    'a wonder beyond nature beyond nature for it did not burn',
+    'god grant many years many years to thee',
+    'have mercy now gracious lord',
+    'to the souls of thy servants',
+    'mother of our god',
+    'let us who mystically represent the cherubim',
+    'life of blessedness which',
+    'bring forth to the o lord o god',
+    'the king', 'king of', 'of all', 'all the', 'for our', 'our sake', 'for the',
+    'god was', 'was born', 'born of', 'born as', 'as a', 'a little', 'little child',
+    'by a', 'from on', 'on high', 'glory to', 'to thee', 'to the', 'and the', 'with thy',
+    'thy spirit', 'the father', 'the son', 'the holy', 'holy spirit', 'have mercy',
+    'mercy on', 'on us', 'let us', 'save us', 'o lord', 'o god', 'our god', 'my soul',
+    'the lord', 'lord is', 'is with', 'with thee', 'who art', 'in heaven', 'on earth',
+    'this day', 'forgive us', 'lead us', 'deliver us', 'from evil', 'unto ages', 'of ages',
+    'both now', 'now and', 'and ever', 'the world', 'of life', 'the light', 'of grace',
+    'of peace', 'of praise', 'the dead', 'by death', 'our souls', 'in peace', 'the earth',
+    'the heavens', 'his mercy', 'thy name', 'thy kingdom', 'thy will', 'be done',
+    'who comes', 'in wisdom', 'in truth', 'to god', 'of god', 'son of', 'lamb of',
+    'word of', 'spirit of', 'mother of', 'praise the', 'bless the', 'worship the',
+    'sing to', 'sing unto', 'come let', 'he is', 'she is', 'it is', 'we are',
+    'they are', 'you are', 'that we', 'we may', 'may be', 'shall be', 'will be',
+    'from the', 'into the', 'unto the', 'upon the', 'before the', 'through the',
+    'under the', 'over the', 'by the', 'at the', 'in a', 'of a', 'to a', 'for a',
+    'with a', 'on a', 'for he', 'for thou', 'for thy', 'and his', 'and our', 'and thy',
+    'and my', 'and your', 'to his', 'to our', 'to thy', 'to my', 'to your', 'of his',
+    'of our', 'of thy', 'of my', 'in his', 'in our', 'in thy', 'in my', 'all our',
+    'all thy', 'all his', 'my lord', 'my god', 'our lord', 'our father', 'the virgin',
+    'gives birth', 'the sun', 'the stars', 'a star', 'the sea', 'the night', 'the day',
+    'the cross', 'the tomb', 'the angel', 'the angels', 'the saints', 'the church',
+    'the truth', 'the way', 'the power', 'the glory', 'forever and', 'world without',
+    'without end', 'who is', 'who has', 'who was', 'which is', 'which was', 'one in',
+    'not into', 'give us', 'grant us', 'hear us', 'help us', 'keep us', 'guide us',
+    'teach us', 'bless us', 'from all', 'to all', 'with all', 'in all', 'for all',
+    'above all', 'than the', 'as the', 'like a', 'like the', 'out of', 'up to',
+    'down from', 'down to', 'came down', 'rose again', 'is risen', 'be glad',
+    'rejoice and', 'come and', 'go forth', 'bring forth', 'shine on', 'shone to',
+    'was made', 'was given', 'was slain', 'was raised', 'wor-ship', 'to wor-ship',
+    'wor-ship the', 'has shone', 'hath shone', 'thy ser-vants', 'thy na-ti-vi-ty',
+    'the the-o-to-kos', 'true the-o-to-kos', 'pure the-o-to-kos', 'the sav-iour',
+    'our sav-iour', 'prais-ing the', 'of right-eous-ness', 'sun of',
+    'the in-ter-ces-sions', 'is meet', 'meet and', 'and right', 'fa-ther son',
+    'in es-sence', 'es-sence and', 'who mys-ti-cal-ly', 'know thee', 'o vir-gin',
+    'vir-gin a-lone', 'with-out cor-rup-tion', 'cor-rup-tion didst', 'sal-va-tion of',
+    'and be', 'o zi-on', 'nativity o', 'father son', 'o virgin', 'virgin alone',
 ]
 
 # Unambiguous standard English dictionary hyphenations for common choral/English multi-syllable words.
@@ -560,6 +608,18 @@ STANDARD_HYPHENATIONS: dict[str, str] = {
     'beyond': 'be-yond',
     'upon': 'up-on',
     'unto': 'un-to',
+    'nature': 'na-ture',
+    'mystical': 'mys-ti-cal',
+    'supper': 'sup-per',
+    'neither': 'nei-ther',
+    'judas': 'ju-das',
+    'heavens': 'heav-ens',
+    'body': 'bod-y',
+    'blessedness': 'bles-sed-ness',
+    'mysticly': 'mys-ti-cly',
+    'paradise': 'par-a-dise',
+    'consecrated': 'con-se-crat-ed',
+    'eanswythe': 'eans-wythe',
 }
 
 
@@ -629,6 +689,14 @@ def main() -> None:
     for w, hyph in sorted(hyphenations.items()):
         if w not in emitted_plain:
             lines.append(f'{hyph} 100')
+
+    # Liturgical contractions and traditional choral hyphenations preserved from baseline lexicon.
+    lines.extend([
+        "hon'-ra-ble 200", "hon'rable 200", "o'er 200", "ev'-ry 200", "ev'ry 200",
+        "heav'n 200", "heav'n-ly 200", "mys-ti-c'ly 200", "t'ward 100",
+        "'tis 100", "'twas 100", 'un-quench-a-ble 100', 'un-ap-proach-a-ble 100',
+        'ev-er-last-ing 200',
+    ])
 
     payload = '\n'.join(lines) + '\n'
     with gzip.open(OUT_PATH, 'wt', encoding='utf-8', compresslevel=9) as fh:

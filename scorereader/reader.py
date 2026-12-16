@@ -598,16 +598,76 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
     return updated, leftover
 
 
-def _rejoin_split_large_systems(staves: list[dict], space: float) -> None:
-    """When an interior tempo/expression rubric (e.g. 'Vivace e leggiero possibile' between Bass and Piano RH)
-    splits one 5+ staff choral+piano system into two consecutive sub-systems (e.g. 4 + 2 == 6) while another
-    system on the same page has the full N >= 5 staves, rejoin the split pair and renumber systems cleanly."""
-    if len(staves) < 10:
+def _rejoin_split_large_systems(staves: list[dict], space: float, ink: np.ndarray | None = None) -> None:
+    """Normalizes split or falsely joined systems (rejoining split 5+ staff systems, splitting a trailing indented
+    1-staff ending paired onto a 1-staff page, or splitting two 2-staff SATB systems bridged at the border)."""
+    if not staves:
         return
     by_sys: dict[int, list[dict]] = {}
     for st in staves:
         by_sys.setdefault(int(st['system']), []).append(st)
     sids = sorted(by_sys)
+    # Case A: On a predominantly 1-staff chant page (>=4 systems with >=3 single-staff systems), split a lone
+    # trailing 2-staff group whose 2nd staff is a shorter or indented ending/coda staff.
+    if len(sids) >= 4:
+        counts_a = [len(by_sys[s]) for s in sids]
+        if counts_a.count(1) >= len(sids) - 1 and counts_a.count(1) >= 3:
+            split_groups: list[list[dict]] = []
+            changed_a = False
+            for s in sids:
+                grp = by_sys[s]
+                if len(grp) == 2:
+                    ga, gb = grp
+                    wa = max(1.0, float(ga['x1']) - float(ga['x0']))
+                    wb = max(1.0, float(gb['x1']) - float(gb['x0']))
+                    if (float(gb['x0']) - float(ga['x0']) >= 2.0 * space
+                            or wb <= 0.45 * wa
+                            or abs(float(gb['x1']) - float(ga['x1'])) >= 3.0 * space):
+                        split_groups.extend([[ga], [gb]])
+                        changed_a = True
+                        continue
+                split_groups.append(grp)
+            if changed_a:
+                for new_sid, grp in enumerate(split_groups):
+                    for num, st in enumerate(grp):
+                        st['system'] = new_sid
+                        st['number'] = num
+                return
+    # Case B: A single 4-staff system whose 0<->1 and 2<->3 pairs carry shared right barlines and interior
+    # lyric ink while the 1<->2 gap has empty white paper and no shared right barline (2 SATB systems bridged).
+    if len(sids) == 1 and len(staves) == 4 and ink is not None:
+        ink_b = ink > 0
+        bh_b, bw_b = ink_b.shape
+        r_bars = []
+        dens_g = []
+        for a, b in ((0, 1), (1, 2), (2, 3)):
+            ya = max(0, int(round(staves[a]['rows'][4])) + 4)
+            yb = min(bh_b, int(round(staves[b]['rows'][0])) - 4)
+            if yb <= ya + 8:
+                r_bars.append(False)
+                dens_g.append(1.0)
+                continue
+            rx_lo = max(0, min(int(staves[a]['x1']), int(staves[b]['x1'])) - int(round(0.6 * space)))
+            rx_hi = min(bw_b, max(int(staves[a]['x1']), int(staves[b]['x1'])) + int(round(0.6 * space)) + 1)
+            has_rb = False
+            if rx_hi > rx_lo:
+                col_cov = cv2.dilate(ink_b[ya:yb, rx_lo:rx_hi].astype(np.uint8), np.ones((1, 5), np.uint8)).mean(axis=0)
+                has_rb = float(col_cov.max(initial=0.0)) >= 0.85
+            r_bars.append(has_rb)
+            ym0 = ya + (yb - ya) // 4
+            ym1 = yb - (yb - ya) // 4
+            gx0 = max(int(staves[a]['x0']), int(staves[b]['x0'])) + int(round(2.0 * space))
+            gx1 = min(int(staves[a]['x1']), int(staves[b]['x1'])) - int(round(2.0 * space))
+            d_val = float(ink_b[ym0:ym1, gx0:gx1].mean()) if ym1 > ym0 and gx1 > gx0 else 1.0
+            dens_g.append(d_val)
+        if r_bars[0] and not r_bars[1] and r_bars[2] and dens_g[1] <= 0.005 and min(dens_g[0], dens_g[2]) >= 0.025:
+            for new_sid, grp in enumerate((staves[:2], staves[2:])):
+                for num, st in enumerate(grp):
+                    st['system'] = new_sid
+                    st['number'] = num
+            return
+    if len(staves) < 10:
+        return
     if len(sids) < 3:
         return
     counts = [len(by_sys[s]) for s in sids]
@@ -681,7 +741,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads = symbols['heads']
     space = layers['space']
     staves = layers['staves']
-    _rejoin_split_large_systems(staves, space)
+    _rejoin_split_large_systems(staves, space, layers.get('ink'))
     begin = read_starts(layers, key_before, clefs_before, key_hymn)
     big = big_holes(layers, [head for head in heads if head['cx'] > begin['ends'][head['staff']] + 0.3 * space])
     if big is not None:
@@ -691,7 +751,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         symbols = read_symbols(layers)
         heads = symbols['heads']
         staves = layers['staves']
-        _rejoin_split_large_systems(staves, space)
+        _rejoin_split_large_systems(staves, space, layers.get('ink'))
         begin = read_starts(layers, key_before, clefs_before, key_hymn)
     key, clefs, ends, keys = begin['key'], list(begin['clefs']), list(begin['ends']), begin['keys']
     _page_thick_sp = sum(float(st.get('thick', 0.0)) / float(st.get('space') or space) for st in staves) / max(1, len(staves))
@@ -935,6 +995,62 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         bars[index] = sorted(bars[index] + found)
     orphans = [head for head in symbols['orphans'] if head['cx'] > ends[head['staff']] + 0.3 * space
                and not in_rest(head, rests, space)]
+    # Filter out small symmetric filled diamond Ison cues (e.g., Tamburo cue marks on ledger lines below staff)
+    # so chord_stems / word-band / leaning stem follow rules never turn stemless Ison cues into melody notes.
+    def _is_filled_diamond_cue(mark: dict) -> bool:
+        if mark.get('hollow') or float(mark.get('place', 0.0)) > -5.8 or not layers.get('head'):
+            return False
+        _hw_d, _hh_d = layers['head']
+        _mw_d = mark['x1'] - mark['x0'] + 1
+        _mh_d = mark['y1'] - mark['y0'] + 1
+        if _mw_d > 0.90 * _hw_d or _mh_d > 0.85 * _hh_d or _mw_d < 8 or _mh_d < 8:
+            return False
+        _bare_d = layers['bare']
+        _y0_d, _y1_d = max(0, int(mark['y0'])), min(_bare_d.shape[0], int(mark['y1']) + 1)
+        _x0_d, _x1_d = max(0, int(mark['x0'])), min(_bare_d.shape[1], int(mark['x1']) + 1)
+        _patch_d = _bare_d[_y0_d:_y1_d, _x0_d:_x1_d] > 0
+        _ph_d, _pw_d = _patch_d.shape
+        if _ph_d < 8 or _pw_d < 8:
+            return False
+        _ym_d, _xm_d = _ph_d // 2, _pw_d // 2
+        _tl_d = int(_patch_d[:_ym_d, :_xm_d].sum())
+        _tr_d = int(_patch_d[:_ym_d, _pw_d - _xm_d:].sum())
+        _bl_d = int(_patch_d[_ph_d - _ym_d:, :_xm_d].sum())
+        _br_d = int(_patch_d[_ph_d - _ym_d:, _pw_d - _xm_d:].sum())
+        _tot_d = _tl_d + _tr_d + _bl_d + _br_d
+        if _tot_d < 16:
+            return False
+        if abs((_tr_d + _bl_d) - (_tl_d + _br_d)) / _tot_d > 0.08:
+            return False
+        if abs((_tl_d + _bl_d) - (_tr_d + _br_d)) / _tot_d > 0.08:
+            return False
+        if abs((_tl_d + _tr_d) - (_bl_d + _br_d)) / _tot_d > 0.08:
+            return False
+        _cy0_d, _cy1_d = _ph_d // 4, _ph_d - _ph_d // 4
+        _cx0_d, _cx1_d = _pw_d // 4, _pw_d - _pw_d // 4
+        if _cy1_d <= _cy0_d or _cx1_d <= _cx0_d:
+            return False
+        if float(_patch_d[_cy0_d:_cy1_d, _cx0_d:_cx1_d].mean()) < 0.85:
+            return False
+        _corners_d = (
+            float(_patch_d[:_cy0_d, :_cx0_d].mean())
+            + float(_patch_d[:_cy0_d, _cx1_d:].mean())
+            + float(_patch_d[_cy1_d:, :_cx0_d].mean())
+            + float(_patch_d[_cy1_d:, _cx1_d:].mean())
+        ) / 4.0
+        return _corners_d <= 0.40
+
+    _diamond_cues = [m for m in heads + orphans if _is_filled_diamond_cue(m)]
+    _diamond_cue_pts: list[tuple[int, float, float]] = []
+    if len(_diamond_cues) >= 2:
+        _diamond_ids = {id(m) for m in _diamond_cues}
+        _diamond_cue_pts = [(int(m['staff']), float(m['cx']), float(m['cy'])) for m in _diamond_cues]
+        _diamond_mark_idxs = {m.get('mark') for m in _diamond_cues if m.get('mark') is not None}
+        for _dm_idx in _diamond_mark_idxs:
+            if 0 <= _dm_idx < len(symbols['marks']):
+                symbols['marks'][_dm_idx]['_diamond_cue'] = True
+        heads = [h for h in heads if id(h) not in _diamond_ids]
+        orphans = [o for o in orphans if id(o) not in _diamond_ids]
     lost_stems(layers, heads, bars, ends, orphans)
     heads = without_joints(heads, space)
     heads += thin_heads(layers, heads, bars, ends)
@@ -957,6 +1073,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     broken = open_wholes(layers, heads, ends)
     gone = {id(other) for head in broken for other in head.get('replaces', [])}
     heads = [head for head in heads if id(head) not in gone] + broken
+    if _diamond_cue_pts:
+        heads = [
+            h for h in heads
+            if not any(ds == int(h['staff']) and abs(dx - float(h['cx'])) <= 0.70 * space
+                       and abs(dy - float(h['cy'])) <= 0.70 * space for ds, dx, dy in _diamond_cue_pts)
+        ]
     # The numbers of a new time signature are no notes.
     times = mid_signs(layers, ends, bars) if TIMES else {}
     if TIMES:
@@ -1120,6 +1242,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 min_core = 0.50 if (is_slim_p and score >= 0.98 and col_cov >= 0.85) else 0.65
                 if top_cls == 0 and core_ink < min_core:
                     continue
+                if top_cls == 0 and abs(float(p[6]) - round(float(p[6]))) >= 0.0:
+                    _pl_op = pitch_place(staves[p[0]], float(p[7]))
+                    if abs(_pl_op) <= 4.3 and abs(_pl_op - round(_pl_op)) <= 0.30 and int(round(abs(_pl_op))) % 2 == 0:
+                        _bare_core = float((bare_l[cy0:cy1, cx0:cx1] & (~stems_l[cy0:cy1, cx0:cx1])).mean())
+                        if _bare_core < 0.22:
+                            continue
                 if top_cls == 1 and core_ink > (0.48 if is_slim_p else 0.45):
                     continue
                 rank = score + (0.08 * core_ink if top_cls == 0 else -0.15 * core_ink)
@@ -1153,7 +1281,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                 cy_use = cy_h
                             hole_share = float(h_area) / max(1.0, (hy1 - hy0) * (hx1 - hx0))
                         else:
-                            if _early_photocopy and _page_thick_sp >= 0.225 and any(
+                            if _early_photocopy and _page_thick_sp >= 0.19 and any(
                                 h['staff'] == st_i and abs(float(h['cx']) - cx) <= 0.85 * space for h in heads
                             ):
                                 continue
@@ -1369,7 +1497,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
 
         h2_cands: list[tuple[int, int, dict, dict]] = []
         for idx_m, mark in enumerate(symbols['marks']):
-            if idx_m in head_mark_ids or mark.get('tail_of') is not None:
+            if idx_m in head_mark_ids or mark.get('tail_of') is not None or mark.get('_diamond_cue'):
                 continue
             if mark.get('kind') in ('beam', 'loop'):
                 continue
@@ -1459,7 +1587,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if len(staves) >= 2 and stemmed_per_st < 4.5:
             ch_cands: list[tuple[int, int, dict]] = []
             for idx_m, mark in enumerate(symbols['marks']):
-                if idx_m in head_mark_ids or mark.get('tail_of') is not None:
+                if idx_m in head_mark_ids or mark.get('tail_of') is not None or mark.get('_diamond_cue'):
                     continue
                 if mark.get('kind') in ('beam', 'loop', 'sharp', 'flat', 'natural'):
                     continue
@@ -1582,6 +1710,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     for _dh in _pre_sem:
         if id(_dh) not in _kept_pre_grace_ids:
             _hd_blocked_pts.append((_dh['staff'], float(_dh['cx']), float(_dh['cy'])))
+    if _diamond_cue_pts:
+        _hd_blocked_pts.extend(_diamond_cue_pts)
     # A grace note is no note of the bar: the marks that were read from it go, and it is written before the next note
     # of its staff (scorereader.symbols.GRACE).
     _pre_grace = list(heads)
@@ -3292,7 +3422,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 if ev in (-4, -2, 0, 2, 4) and 0.36 <= abs(pl - ev) <= 0.50:
                     r_ev = float(st['rows'][(4 - ev) // 2])
                     hy0_c, hy1_c = max(0, int(h['y0'])), min(sh_g12, int(h['y1']) + 1)
-                    if hy1_c > hy0_c:
+                    if hy1_c - hy0_c >= 0.72 * sp_s:
                         ys_c = np.nonzero(bare_ns_g12[hy0_c:hy1_c, hx0:hx1].any(axis=1))[0]
                         if ys_c.size >= 3:
                             y_top_c = hy0_c + int(ys_c[0])
@@ -3305,14 +3435,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             if tot_c >= 6:
                                 ext_ab = (r_ev - y_top_c) / sp_s
                                 ext_bl = (y_bot_c - r_ev) / sp_s
-                                if pl > ev and ab_ink / tot_c >= 0.82 and ext_bl <= 0.15 and ext_ab >= 0.45:
+                                if pl > ev and ab_ink / tot_c >= 0.82 and ext_bl <= 0.15 and ext_ab >= 0.78:
                                     tgt_c = ev + 1
                                     if not any(o is not h and o['staff'] == h['staff']
                                                and abs(float(o['cx']) - float(h['cx'])) <= 0.65 * sp_s
                                                and abs(float(o['place']) - tgt_c) <= 1.35 for o in heads):
                                         h['place'] = float(tgt_c)
                                         continue
-                                elif pl < ev and bl_ink / tot_c >= 0.82 and ext_ab <= 0.15 and ext_bl >= 0.45:
+                                elif pl < ev and bl_ink / tot_c >= 0.82 and ext_ab <= 0.15 and ext_bl >= 0.78:
                                     tgt_c = ev - 1
                                     if not any(o is not h and o['staff'] == h['staff']
                                                and abs(float(o['cx']) - float(h['cx'])) <= 0.65 * sp_s
@@ -4279,12 +4409,27 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                 if not o.get('from_handdet') and o['staff'] == st_i and abs(float(o['cx']) - cx) <= 0.85 * sp
                             ]
                             _has_cls_col = bool(_cls_in_col)
-                            if ch == 0 and _has_cls_col and not (prob >= 0.86 and _ink_w_sp >= 0.78 and abs(pl_use) < 5.6):
-                                continue
+                            if ch == 0 and _has_cls_col:
+                                _has_cls_up = any(s['direction'] == 'up' for o in _cls_in_col for s in o.get('stems', ()))
+                                _has_cls_dn = any(s['direction'] == 'down' for o in _cls_in_col for s in o.get('stems', ()))
+                                _opp_dir_ok = (
+                                    (cy_use < min(float(o['cy']) for o in _cls_in_col) - 1.5 * sp
+                                     and (not _has_cls_up or (prob >= 0.86 and _ink_w_sp >= 0.85
+                                                              and cy_use < min(float(o['cy']) for o in _cls_in_col) - 2.0 * sp)))
+                                    or (cy_use > max(float(o['cy']) for o in _cls_in_col) + 1.5 * sp and not _has_cls_dn)
+                                )
+                                _max_pl_p4 = 7.6 if _opp_dir_ok else 5.6
+                                if not (prob >= 0.84 and _ink_w_sp >= 0.78 and abs(pl_use) < _max_pl_p4):
+                                    continue
                             if ch == 1 and _has_cls_col:
                                 _has_cls_up = any(s['direction'] == 'up' for o in _cls_in_col for s in o.get('stems', ()))
                                 _has_cls_dn = any(s['direction'] == 'down' for o in _cls_in_col for s in o.get('stems', ()))
-                                if not _has_real_hole or (_has_cls_up and _has_cls_dn):
+                                _min_dy_p4 = min(abs(cy_use - float(o['cy'])) for o in _cls_in_col)
+                                _unholed_opp_ok = (
+                                    prob >= 0.82 and _ink_w_sp >= 0.85 and abs(pl_use) <= 5.5
+                                    and _min_dy_p4 >= 1.2 * sp
+                                )
+                                if (_has_cls_up and _has_cls_dn) or (not _has_real_hole and not _unholed_opp_ok):
                                     continue
                         if (ch == 0 and prob >= 0.50) or (ch == 1 and prob >= 0.56):
                             same_col = [o for o in heads + hd_added
@@ -4333,6 +4478,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     'hollow': (ch in (1, 2)), 'hole': hole_share,
                     'stems': stems_hd, 'tails': {}, 'mark': None, 'core': None, 'alt': None,
                     'from_handdet': True, 'handdet_prob': prob, 'handdet_ch': ch, 'local_ink_w': _ink_w_sp,
+                    '_no_real_hole': (ch in (1, 2) and not _has_real_hole),
+                    '_p4_need_sym': (ch in (0, 1)) and bool(not stems_hd or any(s.get('lost') for s in stems_hd)) and _printed_photocopy_page,
                 }
                 hd_added.append(cand_hd)
                 hd_staves.add(st_i)
@@ -4349,8 +4496,30 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 hd_ps = classify.classify_points(layers, hd_pts, sym_w) if sym_w is not None else None
                 hd_kept = []
                 for idx_h, cand_h in enumerate(hd_added):
+                    if (_printed_photocopy_page and not crisp_engraved_page
+                            and cand_h.get('hollow') and cand_h.get('_no_real_hole') and not cand_h.get('stems')
+                            and float(cand_h['place']) >= 4.2
+                            and float(cand_h['cx']) >= float(cand_h['staff_ref']['x1']) - 5.0 * space
+                            and any(
+                                o is not cand_h and o['staff'] == cand_h['staff']
+                                and abs(float(o['cx']) - float(cand_h['cx'])) <= 0.85 * space
+                                and float(cand_h['place']) - float(o['place']) >= 1.5
+                                for o in heads + hd_added
+                            )):
+                        continue
                     ph = hd_ph[idx_h] if hd_ph is not None else None
                     ps = hd_ps[idx_h] if hd_ps is not None else None
+                    if (cand_h.get('handdet_ch') == 1 and cand_h.get('_no_real_hole')
+                            and float(cand_h['place']) >= 4.5
+                            and (not cand_h.get('stems') or all(s.get('lost') for s in cand_h.get('stems', ())))
+                            and (ps is None or float(ps[1]) < 0.90)
+                            and any(
+                                o['staff'] == cand_h['staff'] and not o.get('from_handdet')
+                                and abs(float(o['cx']) - float(cand_h['cx'])) <= 0.65 * space
+                                and float(o['place']) < 4.0
+                                for o in heads
+                            )):
+                        continue
                     if ph is not None:
                         p_head_h = float(ph[:4].sum())
                         p_sym_h = float(ph[4:18].sum())
@@ -4383,7 +4552,24 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         p_head_s = float(ps[:4].sum())
                         p_sym_s = float(ps[4:18].sum())
                         p_head_h = float(ph[:4].sum()) if ph is not None else p_head_s
-                        if p_sym_s >= 0.92 and p_head_s <= 0.05 and p_head_h <= 0.20:
+                        p_ns_s = float(ps[18]) if len(ps) > 18 else 0.0
+                        p_ns_h_cur = float(ph[18]) if (ph is not None and len(ph) > 18) else p_ns_s
+                        if _printed_photocopy_page and p_ns_s >= 0.95 and p_ns_h_cur >= 0.95 and p_head_s <= 0.02 and p_head_h <= 0.02:
+                            continue
+                        if _printed_photocopy_page and p_sym_s >= 0.92 and p_head_s <= 0.05 and p_head_h <= 0.20:
+                            continue
+                        if _printed_photocopy_page and cand_h.get('from_handdet'):
+                            if (cand_h.get('stems') and all(s.get('lost') and s.get('handdet_stem') for s in cand_h['stems'])
+                                    and float(ps[0]) <= 0.02
+                                    and ((float(ps[1]) >= 0.55 and float(ps[2]) <= 0.15) or float(ps[2]) >= 0.60)):
+                                cand_h['hollow'] = True
+                                cand_h['_sym_hollow'] = True
+                                if float(ps[2]) >= 0.50:
+                                    cand_h['stems'] = []
+                                    cand_h['_no_detached_stem'] = True
+                        if cand_h.get('_p4_need_sym') and cand_h.get('_no_real_hole') and float(ps[1]) < 0.85:
+                            continue
+                        if cand_h.get('_p4_need_sym') and abs(float(cand_h['place'])) >= 5.6 and float(ps[0]) < 0.85:
                             continue
                     hd_kept.append(cand_h)
                 hd_added = hd_kept
@@ -4864,6 +5050,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                         _acc_veto_set.add(hi_ac)
 
             nn_kept = []
+            _nn_rejected: set[int] = set()
             _nn_single_staff = (max((int(st.get('number', 0)) for st in staves), default=0) == 0)
             for hi_nn, head in enumerate(heads):
                 pk = nn_probs['kind'][hi_nn]
@@ -4892,10 +5079,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         if is_diam_cue:
                             head['_nn_fp_diam_defer'] = True
                         else:
+                            _nn_rejected.add(hi_nn)
                             continue
                     if crisp_engraved_page:
                         hd_p_c = float(head.get('handdet_prob', 0.0))
                         if not (hd_p_c >= 0.85 and float(pk[:3].max()) >= 0.90):
+                            _nn_rejected.add(hi_nn)
                             continue
                     if not head['hollow'] and float(pk[2]) >= 0.85 and float(pk[0]) <= 0.08:
                         head['hollow'] = True
@@ -4906,10 +5095,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         head['hollow'] = True
                         head['tails'] = {}
                         head['net_flip'] = True
-                    elif head['hollow'] and head['stems'] and float(pk[0]) >= 0.85 and float(pk[1]) <= 0.10 and float(pk[2]) <= 0.08:
+                    elif (head['hollow'] and head['stems'] and float(pk[0]) >= 0.85 and float(pk[1]) <= 0.10 and float(pk[2]) <= 0.08
+                          and not (head.get('_sym_hollow') and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
+                                                                      max(0, int(head['x0'])):int(head['x1']) + 1].mean()) < 0.82)):
                         head['hollow'] = False
                         head['net_flip'] = True
-                    elif head['hollow'] and not head['stems'] and float(pk[0]) >= 0.88 and float(pk[1]) <= 0.08 and float(pk[2]) <= 0.06:
+                    elif (head['hollow'] and not head['stems'] and float(pk[0]) >= 0.88 and float(pk[1]) <= 0.08 and float(pk[2]) <= 0.06
+                          and not (head.get('_sym_hollow') and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
+                                                                      max(0, int(head['x0'])):int(head['x1']) + 1].mean()) < 0.82)):
                         head['hollow'] = False
                         d_v = 'up' if float(head['place']) < 0 else 'down'
                         sp_v = float(staves[head['staff']].get('space') or space)
@@ -4955,6 +5148,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if is_diam_cue:
                         head['_nn_fp_diam_defer'] = True
                     elif not head.get('from_sandwiched_whole'):
+                        _nn_rejected.add(hi_nn)
                         continue
                 # Reject oversized hollow inter-stem cavities (e.g. white trapezoid enclosed by beamed stems + staff line)
                 # that exceed any real whole-note bbox and are rejected as whole notes by both NoteNet and SymNet.
@@ -4966,6 +5160,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         and any(other is not head and other['staff'] == head['staff'] and other.get('stems')
                                 and abs(float(other['cx']) - float(head['cx'])) <= 1.25 * space
                                 for other in heads)):
+                    _nn_rejected.add(hi_nn)
                     continue
                 # 2. Filled <-> Hollow / Whole kind refinement (never override crisp engraved pages).
                 has_t = any(head.get('tails', {}).values()) or bool(head.get('flag_ink'))
@@ -4986,6 +5181,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             )
                         )
                         if (not is_bare_br and not _unison_hol_keep
+                                and not (head.get('_sym_hollow') and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
+                                                                            max(0, int(head['x0'])):int(head['x1']) + 1].mean()) < 0.82)
                                 and (not _printed_photocopy_page or has_t or float(head.get('hole', 0.0) or 0.0) < 0.28)
                                 and ((not crisp_engraved_page and (
                             (not crisp_hollow and float(pk[0]) >= 0.84 and float(pk[1]) <= 0.12 and float(pk[2]) <= 0.06)
@@ -5104,6 +5301,15 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                     head['dot_sure'] = False
                                     head['_no_nn_dot'] = True
                     else:
+                        if (not crisp_engraved_page and float(head.get('hole', 0.0) or 0.0) < 0.02
+                                and h_sym is not None and float(h_sym[0]) >= 0.70 and float(h_sym[2]) <= 0.10
+                                and any(
+                                    o is not head and o['staff'] == head['staff'] and o.get('hollow')
+                                    and abs(float(o['cx']) - float(head['cx'])) <= 1.25 * space
+                                    for o in heads
+                                )):
+                            _nn_rejected.add(hi_nn)
+                            continue
                         _wide_whole_under_half = (
                             not crisp_engraved_page and float(head['place']) <= -5.5
                             and not (float(pk[1]) >= 0.96 and float(pk[2]) <= 0.02)
@@ -5125,7 +5331,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                 and float(pk[1]) >= 0.84 and float(pk[2]) <= 0.12 and float(pk[0]) <= 0.05):
                             head['half_stemless'] = True
                             head['net_flip'] = True
-                        elif not is_bare_br and not crisp_engraved_page and (not _printed_photocopy_page or float(head.get('hole', 0.0) or 0.0) < 0.25) and float(pk[0]) >= 0.92 and float(pk[1]) <= 0.05 and float(pk[2]) <= 0.03:
+                        elif (not is_bare_br and not crisp_engraved_page
+                                and not (head.get('_sym_hollow') and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
+                                                                            max(0, int(head['x0'])):int(head['x1']) + 1].mean()) < 0.82)
+                                and (
+                                not _printed_photocopy_page
+                                or float(head.get('hole', 0.0) or 0.0) < 0.25
+                                or (float(pk[0]) >= 0.98 and float(pk[1]) <= 0.01 and float(pk[2]) <= 0.01
+                                    and float(layers['bare'][max(0, int(head['y0'])):int(head['y1']) + 1,
+                                              max(0, int(head['x0'])):int(head['x1']) + 1].mean()) >= 0.65)
+                        ) and float(pk[0]) >= 0.92 and float(pk[1]) <= 0.05 and float(pk[2]) <= 0.03):
                             head['hollow'] = False
                             head['net_flip'] = True
                         elif _printed_photocopy_page and not is_bare_br and not crisp_engraved_page and float(head.get('hole', 0.0) or 0.0) >= 0.25 and float(pk[2]) < 0.50:
@@ -5151,6 +5366,15 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         head['net_flip'] = True
                     elif (not crisp_engraved_page and not has_t
                           and float(pk[2]) >= 0.92 and float(pk[0]) <= 0.04 and float(pk[1]) <= 0.06):
+                        if (float(head.get('hole', 0.0) or 0.0) < 0.02
+                                and h_sym is not None and float(h_sym[0]) >= 0.70 and float(h_sym[2]) <= 0.10
+                                and any(
+                                    o is not head and o['staff'] == head['staff'] and o.get('hollow')
+                                    and abs(float(o['cx']) - float(head['cx'])) <= 1.25 * space
+                                    for o in heads
+                                )):
+                            _nn_rejected.add(hi_nn)
+                            continue
                         head['hollow'] = True
                         head['stems'] = []
                         head['tails'] = {}
@@ -5170,7 +5394,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         dp_ok = (
                             abs(d_step) == 1 and (
                                 (float(pdp[best_dp]) >= 0.992 and float(pdp[2]) <= 0.008
-                                 and (head.get('from_handdet') or abs(pl_cur) > 4.2 or abs(pl_cur - round(pl_cur)) > 0.32))
+                                 and (head.get('from_handdet') or sym_head_p < 0.85 or abs(pl_cur) > 4.2 or abs(pl_cur - round(pl_cur)) > 0.32))
                                 or (float(pdp[best_dp]) >= 0.965 and float(pdp[2]) <= 0.025
                                     and abs(pl_cur - round(pl_cur)) >= 0.36)
                             )
@@ -5201,9 +5425,17 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         new_pl = float(round(pl_cur) + d_step)
                         h_dirs_dp = {s['direction'] for s in (head.get('stems') or ())}
                         collides = any(
-                            o is not head and o['staff'] == head['staff']
+                            o is not head and oi_c not in _nn_rejected and o['staff'] == head['staff']
                             and float(nn_probs['kind'][oi_c][3]) < 0.50
                             and abs(float(o['cx']) - float(head['cx'])) <= (0.95 if crisp_engraved_page else 0.45) * sp_dp
+                            and not (
+                                not crisp_engraved_page
+                                and len(head.get('stems') or ()) == 1 and len(o.get('stems') or ()) == 1
+                                and head['stems'][0]['direction'] == o['stems'][0]['direction']
+                                and abs(float(head['stems'][0]['x']) - float(o['stems'][0]['x'])) <= 0.18 * sp_dp
+                                and abs(float(o['cx']) - float(head['cx'])) <= 0.35 * sp_dp
+                                and abs(float(o['place']) - pl_cur) <= 1.60
+                            )
                             and (
                                 abs(float(o['place']) - new_pl) <= 0.65
                                 or (
@@ -5228,10 +5460,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             )
                             for oi_c, o in enumerate(heads)
                         )
-                        if abs(new_pl) <= 11.5 and not collides:
+                        _new_cy_dp = float(st_ref['rows'][2] - 0.5 * st_ref['space'] * new_pl)
+                        _box_ok_dp = not ((_printed_photocopy_page or crisp_engraved_page) and head.get('hollow') and not head.get('stems')) or (
+                            float(head['y0']) - 0.15 * sp_dp <= _new_cy_dp <= float(head['y1']) + 0.15 * sp_dp
+                        )
+                        if abs(new_pl) <= 11.5 and not collides and _box_ok_dp:
                             head.setdefault('raw_cy', float(head['cy']))
                             head['place'] = new_pl
-                            head['cy'] = float(st_ref['rows'][2] - 0.5 * st_ref['space'] * new_pl)
+                            head['cy'] = _new_cy_dp
                 # 4. Augmentation dot refinement (isolated right-side dot CC or ultra-confident NoteNet v4 with
                 # right-side non-head/non-barline bare ink for dots touching a staff line/stem/slur).
                 if not head.get('triplet'):
@@ -5818,6 +6054,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             continue
                         if _sy1 - _cyo < 2.2 * _spo:
                             continue
+                        if any(o is not _ho and abs(float(o['cx']) - _sxo) <= 0.85 * _spo
+                               and o['y0'] - 0.25 * _spo <= _sy0 <= o['y1'] + 0.25 * _spo for o in _sho):
+                            continue
                         _dist_o = abs(_dxo + 0.48 * _spo) + (_sy0 - _cyo)
                         if _best_sk is None or _dist_o < _best_sk[0]:
                             _best_sk = (_dist_o, int(round(_sxo)), _sy1)
@@ -5827,6 +6066,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         if not (_cyo - 1.35 * _spo <= _sy1 <= _cyo - 0.35 * _spo):
                             continue
                         if _cyo - _sy0 < 2.2 * _spo:
+                            continue
+                        if any(o is not _ho and abs(float(o['cx']) - _sxo) <= 0.85 * _spo
+                               and o['y0'] - 0.25 * _spo <= _sy1 <= o['y1'] + 0.25 * _spo for o in _sho):
                             continue
                         _dist_o = abs(_dxo - 0.48 * _spo) + (_cyo - _sy1)
                         if _best_sk is None or _dist_o < _best_sk[0]:
@@ -5903,7 +6145,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             sx_v = int(round(float(h['x1']) if d_v == 'up' else float(h['x0'])))
             ey_v = int(round(cy_fs - 2.3 * sp_fs if d_v == 'up' else cy_fs + 2.3 * sp_fs))
             h['stems'] = [{'direction': d_v, 'x': sx_v, 'end': ey_v, 'length': 2.3 * sp_fs, 'lost': True}]
-            if nn_fs is not None and float(nn_fs['flags'][1]) >= 0.85 and float(nn_fs['flags'][0]) <= 0.10:
+            if not _printed_photocopy_page and nn_fs is not None and float(nn_fs['flags'][1]) >= 0.85 and float(nn_fs['flags'][0]) <= 0.10:
                 h.setdefault('tails', {})[d_v] = 1
 
     # Suppress same-stem same-side adjacent-step ledger-line duplicates: two real chord noteheads a 2nd
@@ -5942,7 +6184,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     and abs(float(hi['cx']) - float(hj['cx'])) <= 0.25 * sp_i
                     and abs(float(hi['place']) - float(hj['place'])) <= 1.60
                 )
-                if abs(float(hi['place'])) < 5.0 and abs(float(hj['place'])) < 5.0 and not in_staff_hd_dup and not same_side_hol_2nd:
+                same_side_fil_2nd = (
+                    not crisp_engraved_page
+                    and not hi.get('hollow') and not hj.get('hollow')
+                    and len(hi.get('stems') or ()) == 1 and len(hj.get('stems') or ()) == 1
+                    and hi['stems'][0]['direction'] == hj['stems'][0]['direction']
+                    and abs(float(hi['stems'][0]['x']) - float(hj['stems'][0]['x'])) <= 0.18 * sp_i
+                    and abs(float(hi['cx']) - float(hj['cx'])) <= 0.25 * sp_i
+                    and abs(float(hi['place']) - float(hj['place'])) <= 1.25
+                )
+                if abs(float(hi['place'])) < 5.0 and abs(float(hj['place'])) < 5.0 and not in_staff_hd_dup and not same_side_hol_2nd and not same_side_fil_2nd:
                     continue
                 if abs(float(hi['cx']) - float(hj['cx'])) > 0.45 * sp_i:
                     continue
@@ -7944,7 +8195,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         'kind': 'quarter', 'length': Fraction(1), 'neural': True, 'from_handdet': True, 'prob': prob,
                     })
                 elif ch == 4:
-                    if near_crisp_rest_page or not (prob >= 0.25 and float(pr[7]) >= 0.90 and p_head <= 0.04 and p_ns <= 0.04):
+                    p_ns_s = float(prs[18]) if len(prs) > 18 else 0.0
+                    if (
+                        near_crisp_rest_page
+                        or not (prob >= 0.25 and float(pr[7]) >= 0.90 and p_head <= 0.04 and p_ns <= 0.04)
+                        or (prs is not pr and float(prs[7]) < 0.15 and p_ns_s >= 0.35 and prob < 0.72)
+                    ):
                         continue
                     all_rests.append({
                         'staff': st_i, 'x': 0.5 * (bx0 + bx1), 'x0': bx0, 'x1': bx1,
@@ -8020,6 +8276,33 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if not is_dup:
                 dedup_rests.append(r_cand)
         all_rests = dedup_rests
+    # Trim margin artifacts strictly past a system's closing barline when >= 2 staves end together near x1
+    # with zero following stemmed notes (e.g. cropped photocopy right-margin hyphens/ledger stubs).
+    _by_sys_end: dict[int, list[int]] = {}
+    for _si_e, _st_e in enumerate(staves):
+        _by_sys_end.setdefault(int(_st_e['system']), []).append(_si_e)
+    for _sids_e in _by_sys_end.values():
+        if len(_sids_e) < 2:
+            continue
+        _end_bars_e = [float(bars[_s][-1]) for _s in _sids_e if bars.get(_s)]
+        if len(_end_bars_e) < 2:
+            continue
+        _bx_end = float(np.median(_end_bars_e))
+        if sum(1 for _b in _end_bars_e if abs(_b - _bx_end) <= 0.6 * space) < len(_sids_e):
+            continue
+        _max_x1_e = max(float(staves[_s]['x1']) for _s in _sids_e)
+        if not (0.2 * space <= _max_x1_e - _bx_end <= 3.0 * space):
+            continue
+        _past_heads = [
+            h for h in heads
+            if h['staff'] in _sids_e and _bx_end + 0.5 * space < float(h['cx']) < _max_x1_e - 0.15 * space
+        ]
+        _past_stemmed = [h for h in _past_heads if h.get('stems')]
+        if _past_stemmed and not (len(_sids_e) >= 3 and len({h['staff'] for h in _past_heads}) <= 1):
+            continue
+        _sid_set_e = set(_sids_e)
+        heads = [h for h in heads if not (h['staff'] in _sid_set_e and float(h['cx']) > _bx_end + 0.3 * space)]
+        all_rests = [r for r in all_rests if not (r['staff'] in _sid_set_e and float(r['x']) > _bx_end + 0.3 * space)]
     opening_meter, meter_changes = page_meter(layers, begin['starts'], times, ends)
     effective_meter = opening_meter or meter_before
     prelim_beats = Fraction(effective_meter[0] * 4, effective_meter[1]) if effective_meter else None

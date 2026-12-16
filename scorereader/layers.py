@@ -917,6 +917,48 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
                         bcols = np.nonzero(blot_mask[top_b:bot_b, c_lo:c_hi].any(axis=0))[0]
                         if bcols.size:
                             st['x1'] = max(min_x1, c_lo + int(bcols[0]) - 1)
+    if any(staff['x1'] - staff['x0'] >= 6.0 * staff['space'] for staff in staves):
+        _flat_chk = cv2.erode(ink, np.ones((1, max(12, int(round(1.2 * space)))), np.uint8))
+        _fh_chk, _fw_chk = _flat_chk.shape
+        for staff in staves:
+            _sp_c = float(staff['space'])
+            if staff['x1'] - staff['x0'] < 6.0 * _sp_c:
+                continue
+            _cx0 = max(0, int(staff['x0'] + 2.0 * _sp_c))
+            _cx1 = min(_fw_chk, int(staff['x1'] - 2.0 * _sp_c))
+            if _cx1 <= _cx0 + 12:
+                continue
+
+            def _line_cov(ry_f: float) -> float:
+                _ry0 = max(0, int(round(ry_f)) - 2)
+                _ry1 = min(_fh_chk, int(round(ry_f)) + 3)
+                return float(_flat_chk[_ry0:_ry1, _cx0:_cx1].any(axis=0).mean()) if _ry1 > _ry0 else 0.0
+
+            def _refine_line(ry_f: float) -> float:
+                _ry0 = max(0, int(round(ry_f)) - max(3, int(round(0.25 * _sp_c))))
+                _ry1 = min(_fh_chk, int(round(ry_f)) + max(3, int(round(0.25 * _sp_c))) + 1)
+                if _ry1 <= _ry0:
+                    return float(ry_f)
+                _w = ink[_ry0:_ry1, _cx0:_cx1].sum(axis=1).astype(float)
+                if _w.max() <= 0:
+                    return float(ry_f)
+                _mask_w = _w * (_w >= 0.6 * _w.max())
+                return float(_ry0 + (_mask_w * np.arange(len(_w))).sum() / _mask_w.sum())
+
+            _rs = list(staff['rows'])
+            _covs = [_line_cov(r) for r in _rs]
+            _c_abv = _line_cov(_rs[0] - _sp_c)
+            _c_bel = _line_cov(_rs[4] + _sp_c)
+            if _covs[0] <= 0.45 and min(_covs[1:]) >= 0.72 and _c_bel >= 0.70 and _c_abv <= 0.25:
+                _r_new = _refine_line(_rs[4] + _sp_c)
+                staff['rows'] = [_rs[1], _rs[2], _rs[3], _rs[4], _r_new]
+                staff['space'] = (staff['rows'][4] - staff['rows'][0]) / 4.0
+                staff['thick'] = line_thickness(ink, staff['rows'], staff['x0'], staff['x1'])
+            elif _covs[4] <= 0.45 and min(_covs[:4]) >= 0.72 and _c_abv >= 0.70 and _c_bel <= 0.25:
+                _r_new = _refine_line(_rs[0] - _sp_c)
+                staff['rows'] = [_r_new, _rs[0], _rs[1], _rs[2], _rs[3]]
+                staff['space'] = (staff['rows'][4] - staff['rows'][0]) / 4.0
+                staff['thick'] = line_thickness(ink, staff['rows'], staff['x0'], staff['x1'])
     for staff in staves:
         top, bottom = int(staff['rows'][0]), int(staff['rows'][4])
         columns = ink[top:bottom + 1, max(0, int(staff['x1'] - END_BAR[0] * space)):int(staff['x1'] + END_BAR[1] * space) + 1]

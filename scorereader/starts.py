@@ -979,6 +979,19 @@ def read_start(layers: dict, index: int) -> dict:
         (clef, kind), (found, miss) = item
         return (len(found), miss <= 0.7 or clef == shape['clef'], clef == shape['clef'], -miss)
     (clef, kind), (found, miss) = max(chains.items(), key=rank)
+    # A lone flat/sharp sitting far after the clef (>= 1.25*sp) and immediately hugging a notehead body
+    # (within <= 0.72*sp on bare ink) is an accidental on the first note, not a key signature.
+    if len(found) == 1 and shape['clef'] is not None and found[0]['x0'] - shape['x1'] >= 1.25 * space:
+        sg0 = found[0]
+        bare = layers.get('bare')
+        if bare is not None:
+            xa = max(0, int(sg0['x1'] + 0.03 * space))
+            xb = min(bare.shape[1], int(sg0['x1'] + 0.72 * space) + 1)
+            ys = float(staff['rows'][2]) - 0.5 * space * float(sg0['place'])
+            ya = max(0, int(ys - 1.5 * space))
+            yb = min(bare.shape[0], int(ys + 1.5 * space) + 1)
+            if xb > xa and yb > ya and float(bare[ya:yb, xa:xb].sum()) >= 0.20 * space * space:
+                return out
     # One mark alone that is no clear sign (two strokes that ran together), or that stands inside the clef or at a
     # staff whose clef was not found, is a weak witness: a part of the clef looks like that too.
     weak = len(found) == 1 and (bool(found[0].get('joined')) or shape['clef'] is None
@@ -1013,7 +1026,18 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
               and row.get('miss', 0.0) <= 0.75
               and (not row['clef'] or row.get('key_clef') == row['clef'])}
     key = max(votes, key=lambda value: (votes[value], value in strong if value != 0 else False, value == 0)) if votes else 0
-    if key == 0 and KEY_LOST:
+    _multi_zero_split = False
+    if key == 0 and len(vote_rows) >= 6:
+        _nz_idx = [i for i, r in enumerate(vote_rows) if r['key'] != 0]
+        if _nz_idx:
+            # Contiguous tail hymn in a non-zero key after >= 4 clean key=0 staves on a single page (e.g. C major followed by +1/+2).
+            if len(vote_rows) <= 12 and _nz_idx[0] >= 4 and _nz_idx == list(range(_nz_idx[0], len(vote_rows))):
+                _multi_zero_split = True
+            # Contiguous head hymn (>= 2 non-zero staves) followed by >= 5 clean key=0 staves starting with a time sign.
+            elif (_nz_idx[0] == 0 and len(_nz_idx) >= 2 and _nz_idx == list(range(len(_nz_idx)))
+                  and len(vote_rows) - len(_nz_idx) >= 5 and vote_rows[len(_nz_idx)].get('time') is not None):
+                _multi_zero_split = True
+    if key == 0 and KEY_LOST and not _multi_zero_split:
         shown = {}
         clear = {row['key'] for row in vote_rows if row['key'] and row['miss'] <= KEY_LOST[0] and not row.get('weak')}
         for row in vote_rows:
@@ -1046,7 +1070,7 @@ def vote_key(rows: list[dict], before: int | None = None) -> int:
             ]
             if all_good:
                 key = max(all_good)[2]
-    if KEY_STRONG:
+    if KEY_STRONG and not _multi_zero_split:
         for sort in (-1, 1):
             shown = {}
             # Signs that were added for run-together ones (GAPS) are a guess. Where more staves show fewer signs of
@@ -1143,8 +1167,9 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
             while pref < len(rows) and _same_other(rows[pref], k0):
                 pref += 1
             block, rest = rows[:pref], rows[pref:]
-            if pref >= 3 and len(rest) >= 3 and any(_clear_anchor(r, k0) for r in block) \
-                    and sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest) \
+            if (pref >= 3 or (pref >= 2 and rest[0].get('time') is not None)) \
+                    and len(rest) >= (3 if pref >= 3 else 4) and any(_clear_anchor(r, k0) for r in block) \
+                    and (all(r['key'] == 0 for r in rest) if pref == 2 else sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest)) \
                     and not any(_same_other(r, k0) for r in rest):
                 for idx in range(pref):
                     keys[idx] = k0
@@ -1154,8 +1179,9 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
             while suff < len(rows) and _same_other(rows[len(rows) - 1 - suff], kn):
                 suff += 1
             block, rest = rows[len(rows) - suff:], rows[:len(rows) - suff]
-            if suff >= 3 and len(rest) >= 3 and any(_clear_anchor(r, kn) for r in block) \
-                    and sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest) \
+            if (suff >= 3 or (suff >= 2 and all(_clear_anchor(r, kn) for r in block))) \
+                    and len(rest) >= (3 if suff >= 3 else 4) and any(_clear_anchor(r, kn) for r in block) \
+                    and (all(r['key'] == 0 for r in rest) if suff == 2 else sum(1 for r in rest if r['key'] == key) >= 0.75 * len(rest)) \
                     and not any(_same_other(r, kn) for r in rest):
                 for idx in range(len(rows) - suff, len(rows)):
                     keys[idx] = kn
@@ -1238,7 +1264,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     # Fallback for handwritten key signatures touching the clef (swallowed inside clef x0..x1):
     # when rule voting returns 0, scan the narrow clef-tail zone with offline AccNet for strong consensus (-1, +1, +2).
     acc_end_override: dict[int, float] = {}
-    if key == 0 and (key_hymn is None or key_hymn == 0):
+    if key in (0, -1) and (key_hymn is None or key_hymn == key or (key == -1 and key_hymn == -3)):
         acc_w = classify.load_acc_weights()
         if acc_w is not None and len(staves) >= 2:
             width_pre = max(staff['number'] for staff in staves) + 1
@@ -1250,6 +1276,18 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
                 clef_c = 'F' if (width_pre >= 2 and staff['number'] == width_pre - 1 and st_r['over'] >= 3.1) else st_r['clef']
                 sp = float(staff['space'])
                 t_x0 = (st_r['time']['x0'] - 0.3 * sp) if st_r.get('time') else float('inf')
+                if key == -1:
+                    x_lo_fl = float(st_r['x0']) + 1.7 * sp
+                    x_hi_fl = min(float(st_r['x1']) + 3.4 * sp, t_x0)
+                    if x_hi_fl > x_lo_fl + 0.6 * sp:
+                        for tag, pl in zip(('fl1', 'fl2', 'fl3'), FLAT_PLACES[clef_c][:3]):
+                            y_fl = float(staff['rows'][2]) - 0.5 * sp * pl
+                            if _ink(layers, x_lo_fl - 0.3 * sp, x_hi_fl + 0.3 * sp, y_fl - 0.8 * sp, y_fl + 0.8 * sp) >= 0.12 * sp * sp:
+                                for x in np.linspace(x_lo_fl, x_hi_fl, 7):
+                                    if _ink(layers, float(x) - 0.45 * sp, float(x) + 0.45 * sp, y_fl - 0.75 * sp, y_fl + 0.75 * sp) >= 0.10 * sp * sp:
+                                        cand_pts.append((idx, float(x), y_fl))
+                                        cand_meta.append((idx, tag, float(x)))
+                    continue
                 x_hi = min(float(st_r['x1']) + 2.5 * sp, t_x0)
                 if x_hi <= float(st_r['x0']) + 1.8 * sp:
                     x_hi = float(st_r['x0']) + 3.8 * sp
@@ -1279,37 +1317,63 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
                                 cand_meta.append((idx, 'sh2', float(x)))
             if cand_pts:
                 probs_fb = classify.classify_accidentals(layers, cand_pts, acc_w)
-                best_tag: dict[tuple[int, str], tuple[float, float]] = {}
-                for (idx, tag, x), pr in zip(cand_meta, probs_fb):
-                    p_val = float(pr[2]) if tag == 'fl1' else float(pr[1])
-                    cur = best_tag.get((idx, tag))
-                    if cur is None or p_val > cur[0]:
-                        best_tag[(idx, tag)] = (p_val, x)
                 cleffed_n = sum(1 for st_r in starts if st_r['clef'])
                 need_n = max(2, math.ceil(0.55 * cleffed_n))
-                fl_hits = {i: x for (i, tag), (p, x) in best_tag.items() if tag == 'fl1' and p >= 0.90}
-                sh2_hits = {}
-                sh1_hits = {}
-                for i in range(len(staves)):
-                    p1, x1 = best_tag.get((i, 'sh1'), (0.0, 0.0))
-                    p2, x2 = best_tag.get((i, 'sh2'), (0.0, 0.0))
-                    sp_i = float(staves[i]['space'])
-                    if p1 >= 0.90 and p2 >= 0.90 and x2 >= x1 + 0.45 * sp_i:
-                        sh2_hits[i] = x2
-                    elif p1 >= 0.94:
-                        sh1_hits[i] = x1
-                if len(sh2_hits) >= need_n and len(sh2_hits) >= len(fl_hits):
-                    key = 2
-                    for i, x in sh2_hits.items():
-                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
-                elif len(fl_hits) >= need_n and len(fl_hits) > len(sh1_hits):
-                    key = -1
-                    for i, x in fl_hits.items():
-                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
-                elif len(sh1_hits) >= need_n and len(sh1_hits) > len(fl_hits):
-                    key = 1
-                    for i, x in sh1_hits.items():
-                        acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
+                if key == -1:
+                    by_st_fl: dict[int, dict[str, list[tuple[float, float]]]] = {}
+                    for (idx, tag, x), pr in zip(cand_meta, probs_fb):
+                        by_st_fl.setdefault(idx, {}).setdefault(tag, []).append((float(x), float(pr[2])))
+                    fl3_hits = {}
+                    for i, tags_d in by_st_fl.items():
+                        sp_i = float(staves[i]['space'])
+                        l1 = [(x, p) for x, p in tags_d.get('fl1', ()) if p >= 0.90]
+                        l2 = [(x, p) for x, p in tags_d.get('fl2', ()) if p >= 0.92]
+                        l3 = [(x, p) for x, p in tags_d.get('fl3', ()) if p >= 0.92]
+                        best_x3 = None
+                        for x1, _ in l1:
+                            for x2, _ in l2:
+                                if not (0.35 * sp_i <= x2 - x1 <= 1.85 * sp_i):
+                                    continue
+                                for x3, _ in l3:
+                                    if 0.35 * sp_i <= x3 - x2 <= 1.85 * sp_i:
+                                        if best_x3 is None or x3 > best_x3:
+                                            best_x3 = x3
+                        if best_x3 is not None:
+                            fl3_hits[i] = best_x3
+                    if len(fl3_hits) >= need_n:
+                        key = -3
+                        for i, x3 in fl3_hits.items():
+                            acc_end_override[i] = x3 + 0.55 * float(staves[i]['space'])
+                else:
+                    best_tag: dict[tuple[int, str], tuple[float, float]] = {}
+                    for (idx, tag, x), pr in zip(cand_meta, probs_fb):
+                        p_val = float(pr[2]) if tag == 'fl1' else float(pr[1])
+                        cur = best_tag.get((idx, tag))
+                        if cur is None or p_val > cur[0]:
+                            best_tag[(idx, tag)] = (p_val, x)
+                    fl_hits = {i: x for (i, tag), (p, x) in best_tag.items() if tag == 'fl1' and p >= 0.90}
+                    sh2_hits = {}
+                    sh1_hits = {}
+                    for i in range(len(staves)):
+                        p1, x1 = best_tag.get((i, 'sh1'), (0.0, 0.0))
+                        p2, x2 = best_tag.get((i, 'sh2'), (0.0, 0.0))
+                        sp_i = float(staves[i]['space'])
+                        if p1 >= 0.90 and p2 >= 0.90 and x2 >= x1 + 0.45 * sp_i:
+                            sh2_hits[i] = x2
+                        elif p1 >= 0.94:
+                            sh1_hits[i] = x1
+                    if len(sh2_hits) >= need_n and len(sh2_hits) >= len(fl_hits):
+                        key = 2
+                        for i, x in sh2_hits.items():
+                            acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
+                    elif len(fl_hits) >= need_n and len(fl_hits) > len(sh1_hits):
+                        key = -1
+                        for i, x in fl_hits.items():
+                            acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
+                    elif len(sh1_hits) >= need_n and len(sh1_hits) > len(fl_hits):
+                        key = 1
+                        for i, x in sh1_hits.items():
+                            acc_end_override[i] = x + 0.55 * float(staves[i]['space'])
     width = max(staff['number'] for staff in staves) + 1
     # Choir music is the weak witness: the lowest staff of a system of two or more is a bass staff, the others are
     # treble staves.
