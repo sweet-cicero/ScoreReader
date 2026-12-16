@@ -146,6 +146,24 @@ def mark_triplets(layers: dict, heads: list[dict]) -> list[dict]:
         own = [head for _, head in near if head['staff'] == staff]
         if len(own) < 2:
             continue
+        # A bracket separated from its candidate notes by an entire lyric text band belongs to the
+        # inter-staff text/phrase area above/below the lyrics rather than across the words to that staff.
+        words = layers.get('words') or []
+        if words:
+            if down:
+                note_top = min(float(head['cy']) for head in own)
+                if any(bracket['y'] + 0.2 * space <= band['top']
+                       and band['bottom'] <= note_top - 0.2 * space
+                       and band['x0'] <= bracket['x1'] and bracket['x0'] <= band['x1']
+                       for band in words):
+                    continue
+            else:
+                note_bot = max(float(head['cy']) for head in own)
+                if any(note_bot + 0.2 * space <= band['top']
+                       and band['bottom'] <= bracket['y'] - 0.2 * space
+                       and band['x0'] <= bracket['x1'] and bracket['x0'] <= band['x1']
+                       for band in words):
+                    continue
         # Two voices stand there when at least two heads have a stem on the bracket's side, and one a stem on the other.
         side, other = ('up', 'down') if down else ('down', 'up')
         ways = [stem['direction'] for head in own for stem in head['stems']]

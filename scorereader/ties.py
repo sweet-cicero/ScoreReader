@@ -296,7 +296,7 @@ def _thin(bare: np.ndarray, height: int) -> tuple[np.ndarray, np.ndarray]:
     return core, core
 
 
-def _is_bow(way: dict, space: float, flat: bool = False) -> bool:
+def _is_bow(way: dict, space: float, flat: bool = False, full_count: int | None = None) -> bool:
     """Is the way that was followed one smooth bow? The curve of a bow (a parabola) is laid through the rows where
     ink was seen: it is high enough, its highest place is in the middle part, and the ink stays close to it. A
     straight line with a hook at its end, and a line with a mark on it, are no bow. `flat`: the way begins and ends
@@ -304,7 +304,8 @@ def _is_bow(way: dict, space: float, flat: bool = False) -> bool:
     count = len(way['rows'])
     if way['seen'] < 8:
         return False
-    along = np.linspace(-1.0, 1.0, count)[way['shown']]
+    total = full_count if full_count and full_count >= count else count
+    along = np.linspace(-1.0, 1.0, total)[:count][way['shown']]
     rows = way['rows'][way['shown']]
     bend, lean, level = np.polyfit(along, rows, 2)
     rest = float(np.sqrt(np.mean((rows - (bend * along ** 2 + lean * along + level)) ** 2)))
@@ -683,7 +684,8 @@ def _way(thin: np.ndarray, lines: np.ndarray, one: dict, two: dict, space: float
                                                          and _dips(way, lines, column, space)) and not ends:
                 continue
             flat = low and min(abs(way['rows'][0] - one['cy']), abs(way['rows'][-1] - two['cy'])) >= TIE_FLAT[2] * space
-            if not _is_bow(way, space, flat) or pencil(way, column):
+            full_count = count + way.get('tail', 0) if ends and way.get('tail', 0) > 0 else None
+            if not _is_bow(way, space, flat, full_count=full_count) or pencil(way, column):
                 continue
             return True
     return False
@@ -820,6 +822,8 @@ def _half_stem(thin: np.ndarray, lines: np.ndarray, words: list[dict], head: dic
                         }
                 count = len(way['rows'])
                 if best is not None and count <= best['count']:
+                    continue
+                if way['seen'] + way['hidden'] < 0.75 * count:
                     continue
                 passing = thin[max(0, int(row - 0.25 * space)):int(row + 0.25 * space) + 1,
                                max(0, int(head['x0'] - 1.0 * space)):max(0, int(head['x0'] - 0.3 * space))]
