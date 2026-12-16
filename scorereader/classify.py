@@ -48,7 +48,7 @@ HAND_WEIGHTS = str(Path(__file__).resolve().parent / 'symnet_hand.npz')
 STEM_WEIGHTS = str(Path(__file__).resolve().parent / 'stemnet.npz')
 TIME_WEIGHTS = str(Path(__file__).resolve().parent / 'timenet.npz')
 ACC_WEIGHTS = str(Path(__file__).resolve().parent / 'accnet.npz')
-OFF = ('off', 'none', 'no', '0', '')
+OFF = ('off', 'none', 'no', '0', 'false', 'disabled', '')
 _CACHE: dict[str, dict] = {}
 _CACHE_LOCK = threading.Lock()
 
@@ -95,7 +95,10 @@ def _build_stem_v2_onnx(w: dict) -> bytes:
 
 
 def weights_path(env_key: str = 'SYMNET', default: str = WEIGHTS) -> str | None:
-    """Returns a local neural weights path, or None when disabled via SCOREREADER_<KEY>=off."""
+    """Returns a local neural weights path, or None when disabled via SCOREREADER_HEADNET=off or SCOREREADER_<KEY>=off."""
+    hn = setting('HEADNET')
+    if hn is not None and hn.strip().lower() in OFF:
+        return None
     named = setting(env_key)
     if named is not None:
         return None if named.strip().lower() in OFF else named
@@ -104,7 +107,12 @@ def weights_path(env_key: str = 'SYMNET', default: str = WEIGHTS) -> str | None:
 
 def load_weights(path: str | None = None, env_key: str = 'SYMNET', default: str = WEIGHTS) -> dict | None:
     """Loads folded weights once into float32/float16 arrays and prepares cached OpenCV DNN net."""
-    path = path or weights_path(env_key, default)
+    if path is None:
+        path = weights_path(env_key, default)
+    else:
+        hn = setting('HEADNET')
+        if hn is not None and hn.strip().lower() in OFF:
+            return None
     if not path or not os.path.exists(path):
         return None
     use_dnn = _use_cv2_dnn()
@@ -139,6 +147,9 @@ def load_weights(path: str | None = None, env_key: str = 'SYMNET', default: str 
 
 def load_hand_weights(path: str | None = None) -> dict | None:
     """Loads multi-domain handwritten SymNet weights once, falling back to primary SymNet when absent."""
+    hn = setting('HEADNET')
+    if hn is not None and hn.strip().lower() in OFF:
+        return None
     named = setting('SYMNET')
     if named is not None and named.strip().lower() in OFF:
         return None

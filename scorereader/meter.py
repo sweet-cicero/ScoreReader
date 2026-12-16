@@ -1742,8 +1742,8 @@ def infer_opening_meter(bar_lengths) -> tuple[int, int, str | None] | None:
 def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tuple[int, int, str | None] | None:
     """Offline TimeNet fallback for handwritten/touched opening time signatures on System 0 staves
     when rule-based box finders (start_sign/bold_commons/time_signs) find no opening meter."""
-    from . import classify
-    if classify.load_time_weights() is None:
+    from . import classify, headnet
+    if headnet.weights() is None or classify.load_time_weights() is None:
         return None
     staves = layers['staves']
     sys0 = [idx for idx, staff in enumerate(staves) if staff['system'] == 0]

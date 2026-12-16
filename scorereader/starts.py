@@ -17,7 +17,7 @@ import math
 import cv2
 import numpy as np
 
-from . import classify
+from . import classify, headnet
 from .layers import DASH_GAP, upright
 from .meter import start_sign
 from .symbols import pitch_place
@@ -900,7 +900,7 @@ def read_start(layers: dict, index: int) -> dict:
             signs = [sign for sign in signs if not time['x0'] - 0.2 * space <= (sign['x0'] + sign['x1']) / 2 <= last]
     # Validate and relabel key-signature candidates with local offline AccNet when neural models are enabled:
     # filters text/digit false sharps (e.g. "TROPARION", 9/8) and corrects thick handwritten flats misread as sharps.
-    acc_w = classify.load_acc_weights()
+    acc_w = classify.load_acc_weights() if headnet.weights() is not None else None
     if acc_w is not None and signs:
         cand_idx = [
             i for i, sg in enumerate(signs)
@@ -1265,7 +1265,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     # when rule voting returns 0, scan the narrow clef-tail zone with offline AccNet for strong consensus (-1, +1, +2).
     acc_end_override: dict[int, float] = {}
     if key in (0, -1) and (key_hymn is None or key_hymn == key or (key == -1 and key_hymn == -3)):
-        acc_w = classify.load_acc_weights()
+        acc_w = classify.load_acc_weights() if headnet.weights() is not None else None
         if acc_w is not None and len(staves) >= 2:
             width_pre = max(staff['number'] for staff in staves) + 1
             cand_pts: list[tuple[int, float, float]] = []

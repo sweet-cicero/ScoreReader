@@ -734,6 +734,53 @@ def _rejoin_split_large_systems(staves: list[dict], space: float, ink: np.ndarra
                 st['number'] = num
 
 
+def _restore_unmetered_dotted_wholes(bar: list[dict], crisp_engraved_page: bool) -> None:
+    """In un-metered bars, restore agreed dotted stemless whole notes (o., 6 beats) shortened below 6.
+
+    Groups by `(voice, orig_onset)` so chords shift later items (both notes and rests) once by `1 * delta`.
+    """
+    if not bar:
+        return
+    orig_onsets = {id(m): m['onset'] for m in bar}
+    groups_d6: dict[tuple[int, Fraction], list[dict]] = {}
+    for nt in bar:
+        if nt.get('rest') or not nt.get('agreed'):
+            continue
+        nh = nt.get('head')
+        if (nh is not None and nh.get('hollow') and not nh.get('stems')
+                and nh.get('dot') and (nh.get('dot_sure') or crisp_engraved_page)
+                and nt['length'] < Fraction(6)):
+            groups_d6.setdefault((nt['voice'], orig_onsets[id(nt)]), []).append(nt)
+    for (_, orig_on), grp_nts in sorted(groups_d6.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        delta = max(Fraction(6) - nt['length'] for nt in grp_nts)
+        for nt in grp_nts:
+            nt['length'] = Fraction(6)
+            nt['agreed'] = False
+        v_same = grp_nts[0]['voice']
+        later_same = [m for m in bar if m['voice'] == v_same and orig_onsets[id(m)] > orig_on]
+        if not later_same:
+            continue
+        first_l = min(later_same, key=lambda m: m['onset'])
+        on_l = first_l['onset']
+        v2_prev_end = max(
+            (m['onset'] + m['length'] for m in bar
+             if not m.get('rest') and m['voice'] == 2 and m['onset'] < on_l),
+            default=Fraction(-1),
+        )
+        has_other_at_on = any(
+            m is not first_l and not m.get('rest') and m['onset'] == on_l for m in bar
+        )
+        sh = first_l.get('head')
+        if (v_same == 1 and not first_l.get('rest') and not has_other_at_on
+                and v2_prev_end == on_l and (sh is None or not sh.get('stems'))):
+            for m in later_same:
+                if m['voice'] == 1:
+                    m['voice'] = 2
+        else:
+            for m in later_same:
+                m['onset'] += delta
+
+
 def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before: int | None = None,
               clefs_before: list[str] | None = None, key_hymn: int | None = None, ties_before: list | None = None,
               layers: dict | None = None, meter_before: tuple | None = None) -> dict:
@@ -10072,39 +10119,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             # In un-metered bars (active_bar_meter is None), do not let agree_lengths() shorten a clearly
             # dotted stemless whole note (o., 6 beats) down to an undotted whole/half duration (4 or 2).
             if active_bar_meter is None and bar:
-                for _ni, _nt in enumerate(bar):
-                    if _nt.get('rest') or not _nt.get('agreed'):
-                        continue
-                    _nh = _nt.get('head')
-                    if (_nh is not None and _nh.get('hollow') and not _nh.get('stems')
-                            and _nh.get('dot') and (_nh.get('dot_sure') or crisp_engraved_page)
-                            and _nt['length'] < Fraction(6)):
-                        _old_len = _nt['length']
-                        _delta = Fraction(6) - _old_len
-                        _nt['length'] = Fraction(6)
-                        _nt['agreed'] = False
-                        _v_same = _nt['voice']
-                        _later_same = [m for m in bar if not m.get('rest') and m['voice'] == _v_same and m['onset'] > _nt['onset']]
-                        if _later_same:
-                            _first_l = min(_later_same, key=lambda m: m['onset'])
-                            _on_l = _first_l['onset']
-                            _v2_prev_end = max(
-                                (m['onset'] + m['length'] for m in bar
-                                 if not m.get('rest') and m['voice'] == 2 and m['onset'] < _on_l),
-                                default=Fraction(-1),
-                            )
-                            _has_other_at_on = any(
-                                m is not _first_l and not m.get('rest') and m['onset'] == _on_l for m in bar
-                            )
-                            _sh = _first_l.get('head')
-                            if (_v_same == 1 and not _has_other_at_on and _v2_prev_end == _on_l
-                                    and (_sh is None or not _sh.get('stems'))):
-                                for m in _later_same:
-                                    if m['voice'] == 1:
-                                        m['voice'] = 2
-                            else:
-                                for m in _later_same:
-                                    m['onset'] += _delta
+                _restore_unmetered_dotted_wholes(bar, crisp_engraved_page)
             bar_target = Fraction(active_bar_meter[0] * 4, active_bar_meter[1]) if active_bar_meter else None
             bar_end = max((item['onset'] + item['length'] for item in bar), default=Fraction(0))
             bar_sum_ok = (bar_end == bar_target) if (bar_target is not None and bar) else None
