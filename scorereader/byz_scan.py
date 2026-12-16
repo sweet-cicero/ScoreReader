@@ -321,7 +321,10 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                 wccs_s = [c for c in ccs if c[3] >= 22 * scale and c[4] <= 80 * scale and c[6] >= 0.70
                           and not (c[3] > 175 * scale and c[6] > 16.0 and c[4] <= 11 * scale)
                           and b_lo <= c[2] + c[4] / 2.0 <= b_hi]
-                if len(wccs_s) >= 2 and any(c[3] >= 65 * scale and c[4] <= 48 * scale and c[6] >= 1.4 for c in wccs_s):
+                x_span_cand = (max(c[1] + c[3] for c in wccs_s) - min(c[1] for c in wccs_s)) if len(wccs_s) >= 2 else 0
+                has_bar_s = any(c[3] >= 65 * scale and c[4] <= 48 * scale and c[6] >= 1.4 for c in wccs_s)
+                has_sparse_phrase = x_span_cand >= 0.45 * w and any(c[3] >= 35 * scale and c[4] <= 55 * scale for c in wccs_s)
+                if len(wccs_s) >= 2 and (has_bar_s or has_sparse_phrase):
                     ry0_s = min(c[2] for c in wccs_s)
                     ry1_s = max(c[2] + c[4] for c in wccs_s)
                     ws_s = int(wide_proj[ry0_s:ry1_s].sum())
@@ -347,7 +350,7 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
 
     # Locate paired lyric band beneath each neume row (including connected cursive Arabic words via lyr_proj)
     for ri, r in enumerate(rows):
-        lo = int(r['y1'] + 4 * scale)
+        lo = max(int(r['y1'] + 4 * scale), int(r['yc'] + 42 * neume_scale))
         hi = min(int(rows[ri + 1]['y0'] - 25 * scale) if ri + 1 < len(rows) else h,
                  int(r['y1'] + 160 * scale))
         if hi > lo + 10:
@@ -1434,14 +1437,18 @@ def _viterbi_decode_page(
             notes_since_mart += 1
 
         cands_nm: list[tuple[int, float]] = []
-        for sid_i in non_mart_ids[:6]:
-            p = float(sp[sid_i])
-            if p < 1e-4 and cands_nm:
-                continue
-            lp = float(np.log(max(p, 1e-4)))
-            if p_top >= 0.68 and step_n_emit[sid_i] != n_top:
-                lp -= 0.30 * abs(step_n_emit[sid_i] - n_top)
-            cands_nm.append((sid_i, lp))
+        max_note_p = max((float(sp[k]) for k in non_mart_ids if k != sid_non), default=0.0)
+        if top_nm == sid_non and max_note_p < 0.35:
+            cands_nm.append((sid_non, float(np.log(max(p_top, 1e-4)))))
+        else:
+            for sid_i in non_mart_ids[:6]:
+                p = float(sp[sid_i])
+                if p < 1e-4 and cands_nm:
+                    continue
+                lp = float(np.log(max(p, 1e-4)))
+                if p_top >= 0.68 and step_n_emit[sid_i] != n_top:
+                    lp -= 0.30 * abs(step_n_emit[sid_i] - n_top)
+                cands_nm.append((sid_i, lp))
 
         for s in range(n_states):
             cur_v = float(dp[i, s])
@@ -1662,7 +1669,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         for ri_p, r_p in enumerate(rows):
             if 'lyr_y0' in r_p:
                 continue
-            lo_p = int(r_p['y1'] + 4 * scale)
+            lo_p = max(int(r_p['y1'] + 4 * scale), int(r_p['yc'] + 42 * float(r_p.get('neume_scale', scale))))
             hi_p = min(
                 int(rows[ri_p + 1]['y0'] - 20 * scale) if ri_p + 1 < len(rows) else h,
                 int(r_p['y1'] + 160 * scale),
@@ -1698,7 +1705,11 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     if t_dia is None:
         t_dia, t_scale, t_label, explicit_hdr_base = _parse_scan_mode_text(' '.join(t for t in (ocr_hdr, page_text) if t))
 
-    if state_before is not None and state_before.get('dia') is not None:
+    has_new_page_hdr = (
+        state_before is not None and t_dia is not None
+        and (explicit_hdr_base or (t_label and t_label != state_before.get('mode')))
+    )
+    if state_before is not None and state_before.get('dia') is not None and not has_new_page_hdr:
         init_dia = int(state_before['dia'])
         init_scale = (t_scale if t_dia is not None else None) or state_before.get('scale') or t_scale or 'diatonic_ni'
         mode_label = (t_label if t_dia is not None else '') or state_before.get('mode') or t_label or f'Byzantine ({STEP_TO_BYZ[init_dia % 7]})'
@@ -1802,6 +1813,9 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             # gorgon_first is a multi-note compound timing; on a 1-note column only treat as gorgon if confident
             g_prob = float(time_p[idx, t_id]) + float(time_p[idx, TIME_TO_ID['gorgon']])
             t_kind = 'gorgon' if g_prob >= 0.65 else 'none'
+        elif t_kind == 'half_self' and (len(emitted) >= 2 or steps != (-1,)):
+            # half_self (0x51 + 0x91) only applies to 1-note (-1,); on 2-note (-1, -1) compounds fall back to klasma
+            t_kind = 'klasma' if float(time_p[idx, TIME_TO_ID['klasma']]) >= 0.12 else 'none'
         if t_kind == 'half_self':
             events[last_i]['length'] = Fraction(1, 2)
         elif t_kind == 'klasma':

@@ -233,8 +233,9 @@ def _resolve_neanes_fthora(code: int, host_dia: int, cur_scale: str) -> str:
             return 'hard_chromatic_ke_nat'
         return 'diatonic_pa'
     if code == 0xE19C:
+        # Kliton inside Plagal 2 cancels high C#5 (natural C5) while keeping Bb4/F#4/Eb4
         if cur_scale in ('hard_chromatic_pa', 'hard_chromatic_di', 'hard_chromatic_ke_nat'):
-            return 'hard_chromatic_pa'
+            return 'hard_chromatic_ke_nat'
         return 'diatonic_ga'
     if code == 0xE19A and pc == 5:
         return 'soft_chromatic_ke'
@@ -984,7 +985,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                                stam_12tet: bool = False,
                                mode_label: str = '',
                                allow_intonation_reanchor: bool = False,
-                               _reanchored: bool = False) -> tuple[list[dict], dict]:
+                               _reanchored: bool = False,
+                               home_dia: int | None = None,
+                               home_scale: str | None = None,
+                               has_mode_header: bool = False) -> tuple[list[dict], dict]:
     """Walks all melody rows left-to-right and produces raw note/barline/martyria events."""
     events: list[dict] = []
     scale_name = 'diatonic_di' if (stam_12tet and init_scale == 'soft_chromatic') else init_scale
@@ -994,6 +998,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
     cur_ison: int | str | None = init_ison
     cur_mode = mode_label
     cur_base_dia = init_dia
+    h_dia = init_dia if home_dia is None else home_dia
+    h_scale = scale_name if home_scale is None else ('diatonic_di' if (stam_12tet and home_scale == 'soft_chromatic') else home_scale)
     pending_bar = False
     pending_acc: int | None = None
     pending_gorgon_next = False
@@ -1002,6 +1008,18 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
     first_martyria_anchor: tuple[int, int, bool] | None = None  # (raw_dia_before_snap, target_dia, exact_oct)
     mart_checks: list[tuple[int, int]] = []
 
+    mel_rows_plain = [r for r in rows if not r.get('_mid_header') and not r.get('_mid_martyria') and r.get('items')]
+    mel_dys = [
+        mel_rows_plain[k + 1]['y'] - mel_rows_plain[k]['y']
+        for k in range(len(mel_rows_plain) - 1)
+        if 25.0 <= (mel_rows_plain[k + 1]['y'] - mel_rows_plain[k]['y']) <= 105.0
+    ]
+    med_mel_dy = sorted(mel_dys)[len(mel_dys) // 2] if mel_dys else 60.0
+    body_left_x0 = min((min(it['x0'] for it in r['items']) for r in mel_rows_plain), default=90.0)
+    first_mel_x0 = min(it['x0'] for it in mel_rows_plain[0]['items']) if mel_rows_plain else body_left_x0
+    has_mid_mart = any(r.get('_mid_martyria') for r in rows)
+    prev_mel_y: float | None = None
+
     for row_idx, row in enumerate(rows):
         if row.get('_mid_header'):
             new_dia, new_scale, new_mode, _ = _parse_mode_header(row['items'], family, '')
@@ -1009,6 +1027,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 new_scale = 'diatonic_di'
             cur_dia = new_dia
             cur_base_dia = new_dia
+            h_dia = new_dia
+            h_scale = new_scale
             cur_mode = new_mode or cur_mode
             scale_name = new_scale
             _, alter_map = SCALES.get(scale_name, (0, {}))
@@ -1019,6 +1039,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             pending_gorgon_next = False
             pending_half_next = False
             pending_quarter_next = False
+            prev_mel_y = None
             continue
         if row.get('_mid_martyria'):
             m_items = row['items']
@@ -1043,6 +1064,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             pending_gorgon_next = False
             pending_half_next = False
             pending_quarter_next = False
+            prev_mel_y = None
             continue
         items = row['items']
         if not items:
@@ -1053,6 +1075,23 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
         q_indices = [i for i, it in enumerate(items) if _is_quantity(it, family)]
         if not q_indices:
             continue
+        row_x0 = min(it['x0'] for it in items)
+        if (has_mode_header and not has_mid_mart and prev_mel_y is not None
+                and (row['y'] - prev_mel_y) >= max(105.0, 1.85 * med_mel_dy)
+                and first_mel_x0 >= body_left_x0 + 25.0
+                and abs(row_x0 - first_mel_x0) <= 6.0
+                and len(q_indices) >= 6):
+            cur_dia = h_dia
+            cur_base_dia = h_dia
+            scale_name = h_scale
+            _, alter_map = SCALES.get(scale_name, (0, {}))
+            alter_map = dict(alter_map)
+            pending_bar = True
+            pending_acc = None
+            pending_gorgon_next = False
+            pending_half_next = False
+            pending_quarter_next = False
+        prev_mel_y = row['y']
 
         bound_mods: dict[int, list[dict]] = {qi: [] for qi in q_indices}
         standalone: dict[int, list[dict]] = {}
@@ -1276,8 +1315,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['length'] += Fraction(3)
             if 'argon' in times:
                 events[last_i]['length'] += Fraction(1)
-            # In EZ, gorgon + parestigmene/hapli (e.g. 'S' + ':') on the same note = dotted-right gorgon (0.5 + 1.5)!
-            if family == 'EZ' and 'gorgon' in times and ('parestigmene' in times or 'hapli' in times) and not has_antikenoma:
+            # Gorgon + parestigmene/hapli (e.g. EZ 'S'+':', Neanes E0F0+E0D2) on the same note = dotted-right gorgon (0.5 + 1.5)!
+            if 'gorgon' in times and ('parestigmene' in times or 'hapli' in times) and not has_antikenoma:
                 times = [t for t in times if t not in ('gorgon', 'parestigmene', 'hapli')] + ['gorgon_dot_r']
             elif 'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times and not has_antikenoma:
                 events[last_i]['length'] += Fraction(1)
@@ -1830,6 +1869,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     if state_before is not None and not has_new_hdr:
         init_dia = state_before['dia']
         init_scale = state_before['scale']
+        home_dia = state_before.get('home_dia', init_dia)
         home_scale = state_before.get('home_scale', init_scale)
         init_ison = state_before.get('ison')
         mode_label = state_before.get('mode', '')
@@ -1850,6 +1890,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     else:
         init_dia, init_scale, mode_label, explicit_pitch = _parse_mode_header(header_items, family, page_text)
         init_ison = state_before.get('ison') if state_before is not None else None
+        home_dia = init_dia
         home_scale = 'diatonic_di' if (stam_12tet and init_scale == 'soft_chromatic') else init_scale
 
     # On a headerless EZ page (e.g. standalone Katavasia, or resuming a Chromatic Canon after a 1-page
@@ -1902,11 +1943,13 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         melody_rows, family, init_dia, init_scale, init_ison,
         explicit_pitch=explicit_pitch, stam_12tet=stam_12tet, mode_label=mode_label,
         allow_intonation_reanchor=(state_before is None or has_new_hdr),
+        home_dia=home_dia, home_scale=home_scale, has_mode_header=has_new_hdr,
     )
     if not events:
         return None
     end_state['mode'] = mode_label
     end_state['stam_12tet'] = stam_12tet
+    end_state['home_dia'] = home_dia
     end_state['home_scale'] = home_scale
 
     _attach_lyrics(events, melody_rows, words)
