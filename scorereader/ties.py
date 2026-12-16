@@ -1388,14 +1388,19 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                             inter_cnt += 1
                     if (two_b is not None and inter_cnt == 1 and two_b.get('hollow')
                             and not _explicit_sign_conflict(one, two_b)
-                            and not (graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two_b['x0'] for g in graces))):
+                            and not (graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two_b['x0']
+                                                    and round(g['place']) == place for g in graces))):
                         blocked_pairs.append((one, two_b))
                 continue
-            if graces and any(g['staff'] == staff and one['x1'] < g['cx'] < two['x0'] for g in graces):
+            inter_graces = [g for g in (graces or ()) if g['staff'] == staff and one['x1'] < g['cx'] < two['x0']]
+            if any(round(g['place']) == place for g in inter_graces):
+                continue
+            if inter_graces and not one.get('hollow') and not two.get('hollow') \
+                    and not any(s.get('marks') or s.get('beam_only') for s in two.get('stems', ())):
                 continue
             tied = _bow(thin, lines, one, two, space, core, swell, layers, staff_bar, own) \
-                or bool(TIE_LINE and _in_line(layers, one, two, space)) \
-                or (bold is not None and _way(bold, lines, one, two, space, False, TIE_BOLD))
+                or (not inter_graces and bool(TIE_LINE and _in_line(layers, one, two, space))) \
+                or (not inter_graces and bold is not None and _way(bold, lines, one, two, space, False, TIE_BOLD))
             if not _explicit_sign_conflict(one, two):
                 cand_pairs.append((one, two, bool(tied)))
             if tied and not _explicit_sign_conflict(one, two):
@@ -2547,7 +2552,11 @@ def _rescue_slur_arc_ties(
             for h_prev, h_next in zip(chain, chain[1:]):
                 if h_prev.get('tie_start') or h_next.get('tie_stop') or _explicit_sign_conflict(h_prev, h_next):
                     continue
-                if graces and any(g['staff'] == s_idx and h_prev['x1'] < g['cx'] < h_next['x0'] for g in graces):
+                _arc_graces = [g for g in (graces or ()) if g['staff'] == s_idx and h_prev['x1'] < g['cx'] < h_next['x0']]
+                if any(round(g['place']) == round(h_prev['place']) for g in _arc_graces):
+                    continue
+                if _arc_graces and not h_prev.get('hollow') and not h_next.get('hollow') \
+                        and not any(s.get('marks') or s.get('beam_only') for s in h_next.get('stems', ())):
                     continue
                 crosses_bar = any(h_prev['cx'] + 0.2 * space < bx < h_next['cx'] - 0.2 * space for bx in bar_xs)
                 if crosses_bar and not chain_mids and bool(h_prev.get('stems')) != bool(h_next.get('stems')):

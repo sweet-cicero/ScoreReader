@@ -420,33 +420,56 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     return out
 
 
-def _bar(layers: dict, x_from: int, x_to: int, row: float) -> bool:
-    """Whether a column from x_from to x_to holds a bar of a breve through the row (see BREVE)."""
+def _bar(layers: dict, edge: int, step: int, row: float) -> bool:
+    """Whether an outward-separated bar of a breve stands beside the inside edge through `row` (see BREVE)."""
     space, ink = layers['space'], layers['bare']
     best = None
     near = int(0.25 * space)
-    for x in range(max(0, x_from), min(ink.shape[1], x_to + 1)):
+    y = int(round(row))
+    x_min = int(BREVE[3] * space)
+    x_max = int(BREVE[4] * space)
+    seen_sep = False
+    seen_rim = False
+    min_over = float('inf')
+    min_h = float('inf')
+    for distance in range(1, x_max + 1):
+        x = edge + step * distance
+        if not 0 <= x < ink.shape[1]:
+            break
         column = ink[:, x] > 0
-        y = int(round(row))
         found = next((yy for d in range(near + 1) for yy in (y - d, y + d) if 0 <= yy < len(column) and column[yy]), None)
         if found is None:
+            seen_sep = True
+            min_over = min(min_over, 0.0)
+            min_h = min(min_h, 0.0)
             continue
         top = bottom = found
         while top - 1 >= 0 and (column[top - 1] or (top - 2 >= 0 and column[top - 2])):
             top -= 1
         while bottom + 1 < len(column) and (column[bottom + 1] or (bottom + 2 < len(column) and column[bottom + 2])):
             bottom += 1
-        if bottom - top + 1 > BREVE[5] * space:
-            continue
+        height = bottom - top + 1
         over = min(row - top, bottom - row)
-        if best is None or over > best[0]:
-            best = (over, bottom - top + 1)
+        if seen_rim and (height <= 0.55 * space or over <= 0.15 * space):
+            seen_sep = True
+        if height >= 0.55 * space:
+            seen_rim = True
+        separated = seen_sep or (
+            seen_rim and over >= min_over + 0.18 * space and height >= min_h + 0.30 * space
+        )
+        if seen_rim:
+            min_over = min(min_over, over)
+            min_h = min(min_h, height)
+        if height > BREVE[5] * space:
+            continue
+        if distance >= x_min and separated:
+            if best is None or over > best[0]:
+                best = (over, height)
     return best is not None and BREVE[6] * space <= best[1] <= BREVE[7] * space and best[0] >= BREVE[8] * space
 
 
 def is_breve(layers: dict, head: dict) -> bool:
     """Whether a hollow head is a breve: a bar at each side of its inside (see BREVE)."""
-    space = layers['space']
     box = (slice(head['y0'], head['y1'] + 1), slice(head['x0'], head['x1'] + 1))
     inside = (layers['holes'][box] > 0).astype(np.uint8)
     count, _, stats, centres = cv2.connectedComponentsWithStats(inside, connectivity=8)
@@ -456,8 +479,7 @@ def is_breve(layers: dict, head: dict) -> bool:
     left = head['x0'] + int(stats[big, cv2.CC_STAT_LEFT])
     right = left + int(stats[big, cv2.CC_STAT_WIDTH]) - 1
     row = head['y0'] + float(centres[big][1])
-    return _bar(layers, left - int(BREVE[4] * space), left - int(BREVE[3] * space), row) \
-        and _bar(layers, right + int(BREVE[3] * space), right + int(BREVE[4] * space), row)
+    return _bar(layers, left, -1, row) and _bar(layers, right, 1, row)
 
 
 def _stroke(layers: dict, edge: int, step: int, row: float,
