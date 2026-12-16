@@ -885,6 +885,20 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
                         strip[:, :x_dc1][dc_dil[ly0 - y_dc0:ly1 - y_dc0, :] > 0] = 255
             top_in = float(max(0, by0 - ly0))
             bot_in = float(min(strip.shape[0], max(top_in + 8.0, by1 - ly0)))
+            # Scrub isolated thin flat baseline melisma-underline fragments (e.g. broken '______' on degraded scans)
+            # that lack character-body ink above them so Tesseract doesn't hallucinate phantom syllables.
+            und_bw = (strip < 192).astype(np.uint8)
+            n_u, u_lbl, u_st, _ = cv2.connectedComponentsWithStats(und_bw, connectivity=8)
+            min_u_w = max(14, int(14 * scale))
+            max_u_h = max(7, int(8 * scale))
+            body_y0 = max(0, int(top_in))
+            for ku in range(1, n_u):
+                ux, uy, ucw, uch, _ = (int(v) for v in u_st[ku])
+                if uch <= max_u_h and ucw >= min_u_w and (ucw / max(1.0, uch)) >= 2.8 and uy >= bot_in - int(8 * scale):
+                    body_y1 = max(body_y0, uy - max(2, int(2 * scale)))
+                    above_ink = int((strip[body_y0:body_y1, ux:ux + ucw] < 192).sum()) if body_y1 > body_y0 else 0
+                    if above_ink <= max(6, int(0.15 * ucw)):
+                        strip[uy:uy + uch, ux:ux + ucw][u_lbl[uy:uy + uch, ux:ux + ucw] == ku] = 255
             prepared_rows.append((ri, r, strip, by0, by1, top_in, bot_in))
 
         if eff_lang == 'auto':
@@ -1710,13 +1724,15 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         and (explicit_hdr_base or (t_label and t_label != state_before.get('mode')))
     )
     if state_before is not None and state_before.get('dia') is not None and not has_new_page_hdr:
-        init_dia = int(state_before['dia'])
+        home_dia = int(state_before.get('home_dia', state_before['dia']))
+        init_dia = home_dia if rows[0]['yc'] >= 0.25 * h else int(state_before['dia'])
         init_scale = (t_scale if t_dia is not None else None) or state_before.get('scale') or t_scale or 'diatonic_ni'
         mode_label = (t_label if t_dia is not None else '') or state_before.get('mode') or t_label or f'Byzantine ({STEP_TO_BYZ[init_dia % 7]})'
         locked_from_prev = True
     else:
         locked_from_prev = False
         init_dia = t_dia if t_dia is not None else 29  # default Pa (D4)
+        home_dia = init_dia
         init_scale = t_scale or 'diatonic_ni'
         mode_label = t_label or f'Byzantine ({STEP_TO_BYZ[init_dia % 7]})'
 
@@ -1736,6 +1752,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             locked_from_prev=locked_from_prev,
             cadence_dy=kept_cadence_dy,
         )
+        if state_before is None or has_new_page_hdr:
+            home_dia = init_dia
         if not locked_from_prev and not t_label and t_dia is None:
             mode_label = f'Byzantine ({STEP_TO_BYZ[init_dia % 7]})'
         if mode_label == 'Tone 4' and init_dia == 30 and init_scale == 'diatonic_di':
@@ -1900,7 +1918,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
 
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     xml = musicxml(parts, title, names)
-    end_state = {'dia': cur_dia, 'scale': init_scale, 'ison': None, 'mode': mode_label}
+    end_state = {'dia': cur_dia, 'home_dia': home_dia, 'scale': init_scale, 'ison': None, 'mode': mode_label}
     out_res = {
         'musicxml': xml,
         'parts': parts,
