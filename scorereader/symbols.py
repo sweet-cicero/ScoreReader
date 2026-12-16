@@ -10442,22 +10442,31 @@ def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) ->
     free = _free(layers)
     side, reach = max(3, int(0.35 * space)), max(2, int(0.3 * space))
     lines = {}
+    strong_lines = {}
     for index, staff in enumerate(staves):
         top, bottom = int(staff['rows'][0]), int(staff['rows'][4])
         share = wide[top:bottom + 1].mean(axis=0)
         stems = [stem['x'] for head in heads if head['staff'] == index for stem in head['stems']]
         found = []
+        strong = []
         for column in np.nonzero(share >= BAR_FAINT[0])[0]:
             column = int(column)
             if not staff['x0'] + 2 * space < column < min(staff['x1'] - space, share.size - side - 5):
                 continue
             if share[column] < share[column - reach:column + reach + 1].max() or (found and column - found[-1][0] <= reach):
                 continue
-            if free[top:bottom + 1, column - 3 - side:column - 3].mean() > BAR_FAINT[2] \
-                    or free[top:bottom + 1, column + 4:column + 4 + side].mean() > BAR_FAINT[2]:
-                continue
+            fl = float(free[top:bottom + 1, column - 3 - side:column - 3].mean())
+            fr = float(free[top:bottom + 1, column + 4:column + 4 + side].mean())
             if any(abs(column - x) <= 0.4 * space for x in stems) or any(
                     head['staff'] == index and head['x0'] - 0.2 * space <= column <= head['x1'] + 0.2 * space for head in heads):
+                continue
+            if _is_page_crease(layers, staves, staff, column, space):
+                continue
+            if fl <= 0.07 and fr <= 0.07 and float(share[column]) >= 0.85:
+                peak_w = int((share[max(0, column - reach):column + reach + 1] >= 0.5).sum())
+                if peak_w <= max(4, int(round(0.70 * space))) and (not strong or column - strong[-1][0] > reach):
+                    strong.append((column, float(share[column])))
+            if fl > BAR_FAINT[2] or fr > BAR_FAINT[2]:
                 continue
             numbers = [mate['number'] for mate in staves if mate['system'] == staff['system']]
             spans = []
@@ -10468,10 +10477,9 @@ def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) ->
             if not any(last > first and layers['ink'][first:last, column - 2:column + 3].any(axis=1).mean() >= BAR_FAINT[4]
                        for first, last in spans):
                 continue
-            if _is_page_crease(layers, staves, staff, column, space):
-                continue
             found.append((column, float(share[column])))
         lines[index] = found
+        strong_lines[index] = strong
     for index, staff in enumerate(staves):
         mates = [other for other, mate in enumerate(staves) if other != index and mate['system'] == staff['system']]
         for column, share in lines[index]:
@@ -10483,6 +10491,20 @@ def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) ->
                         abs(column - x) <= BAR_FAINT[3] * space and max(share, its) >= BAR_FAINT[1] for x, its in lines[other]):
                     agree += 1
             if 2 * agree >= len(mates):
+                out[index].append(float(column))
+        for column, share in strong_lines[index]:
+            if not mates or any(abs(column - x) < 0.9 * space for x in bars[index]) or any(
+                    abs(column - x) < 0.9 * space for x in out[index]):
+                continue
+            agree_s = 0
+            for other in mates:
+                if any(
+                        abs(column - x) <= 0.95 * space
+                        and all(abs(x - bx) >= 0.9 * space for bx in bars[other])
+                        for x, _ in strong_lines[other]
+                ):
+                    agree_s += 1
+            if 2 * agree_s >= len(mates):
                 out[index].append(float(column))
     return out
 
