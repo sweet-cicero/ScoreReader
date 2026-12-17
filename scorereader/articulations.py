@@ -42,16 +42,16 @@ def _comma(piece: np.ndarray) -> bool:
     return bool(mid > 0.56 and mid - centers[-max(1, h // 7):].mean() > 0.15)
 
 
-def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
+def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float, below: bool = False) -> bool:
     """Check both sides of a curved fermata above or below the dot."""
     r = round(2 * sp)
     cx, cy = round(x), round(y)
     if min(cx, cy) < r or cx + r >= bare.shape[1] or cy + r >= bare.shape[0]:
         return False
     patch = bare[cy - r:cy + r + 1, cx - r:cx + r + 1]
-    for side in (patch, patch[::-1]):
-        # A neighboring notehead does not wrap around the dot.
-        wings = side[r - round(0.28 * sp):r + round(0.18 * sp)]
+    # The ends of a handwritten inverted fermata can stop below its dot.
+    for side, wing in ((patch, 0.28), (patch[::-1], 0.42 if below else 0.28)):
+        wings = side[r - round(wing * sp):r + round(0.18 * sp)]
         margin = round(0.47 * sp)
         if not wings[:, :r - margin].any() or not wings[:, r + margin:].any():
             continue
@@ -489,6 +489,24 @@ def _joined_stroke(piece: np.ndarray, sp: float) -> tuple[int, int, int, int] | 
     return None
 
 
+def _dot_fragment(bare: np.ndarray, x: int, y: int, w: int, h: int, sp: float) -> bool:
+    """Check the gaps between an isolated dot and adjacent strokes."""
+    cx, cy = x + w / 2, y + h / 2
+    # A broken slur or a notehead fragment can have a round tip.
+    band = bare[max(0, round(cy - 0.25 * sp)):round(cy + 0.25 * sp)]
+    left = band[:, max(0, round(cx - sp)):x]
+    right = band[:, x + w:round(cx + sp)]
+    if left.sum() + right.sum() > 0.015 * sp ** 2:
+        return True
+    # A broken stem can leave aligned fragments above and below the dot.
+    column = bare[:, max(0, round(cx - 0.18 * sp)):round(cx + 0.18 * sp)]
+    above = column[max(0, round(cy - 1.45 * sp)):max(0, round(cy - 0.5 * sp))]
+    below = column[round(cy + 0.5 * sp):round(cy + 1.45 * sp)]
+    if min(above.any(axis=1).sum(), below.any(axis=1).sum()) > 0.5 * sp:
+        return True
+    return False
+
+
 def _lyric_dot(bare: np.ndarray, x: float, y: float, sp: float, words: list[dict] | tuple) -> bool:
     """A handwritten i can have a large gap between the dot and its vertical stroke."""
     for row in words:
@@ -911,7 +929,9 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                         tip = stems[0]['end']
                         if (tip - cy) * (target['cy'] - cy) < 0 and abs(tip - cy) > 0.5 * sp:
                             continue
-                    if _inside_arc(bare, cx, cy, sp):
+                    if not stem_dot and _dot_fragment(bare, x, y, w, h, sp):
+                        continue
+                    if _inside_arc(bare, cx, cy, sp, cy > bottom):
                         continue
                     # A slur can leave a short fragment along one edge of a staff line.
                     shifted = abs(target['cx'] - cx) > 0.18 * sp or abs(target['cy'] - cy) > 1.8 * sp

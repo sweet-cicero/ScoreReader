@@ -331,6 +331,18 @@ class ArticulationTest(unittest.TestCase):
             marks = detect(layers, [self.staff], self.heads)
             self.assertCountEqual([m['mark'] for m in marks], expected)
 
+    def test_dot_beside_a_stroke(self):
+        for x in (100, 220, 340):
+            cv2.circle(self.bare, (x, 110), 3, 1, -1)
+        cv2.line(self.bare, (110, 102), (110, 116), 1, 2)
+        cv2.line(self.bare, (220, 81), (220, 101), 1, 3)
+        self.assertEqual(self.read(), [(340, 'staccato')])
+
+    def test_dot_inside_a_low_inverted_fermata(self):
+        cv2.ellipse(self.bare, (340, 215), (3, 3), 0, 0, 360, 1, -1)
+        cv2.ellipse(self.bare, (340, 224), (10, 8), 0, 0, 180, 1, 2)
+        self.assertEqual(self.read(), [])
+
     def test_no_staccato_inside_a_small_inverted_fermata(self):
         cv2.circle(self.bare, (340, 207), 4, 1, -1)
         cv2.ellipse(self.bare, (340, 207), (12, 11), 0, 0, 180, 1, 2)
