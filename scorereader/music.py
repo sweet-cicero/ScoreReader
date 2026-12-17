@@ -2441,7 +2441,8 @@ def _note_xml(note: dict, chord: bool, ticks: int = DIVISIONS) -> str:
 
 def _grace_xml(grace: dict) -> str:
     """A grace note takes no time in the bar. A fermata can extend its sound."""
-    return (f"<note><grace slash=\"yes\"/><pitch><step>{grace['step']}</step>"
+    slash = 'yes' if grace.get('slash', True) else 'no'
+    return (f"<note><grace slash=\"{slash}\"/><pitch><step>{grace['step']}</step>"
             + (f"<alter>{grace['alter']}</alter>" if grace['alter'] else '')
             + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type>"
             + _accidental_xml(grace) + _notations_xml(grace) + '</note>')

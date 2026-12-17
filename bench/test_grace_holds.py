@@ -9,6 +9,24 @@ from scorereader.abc_export import to_abc
 
 
 class GraceHoldTest(unittest.TestCase):
+    def test_grace_notes_with_and_without_a_slash(self):
+        from scorereader.music import musicxml
+
+        parts = self.score(False)['parts']
+        graces = parts[0][0]['graces']
+        graces[0]['slash'] = False
+        graces.append(dict(graces[0], x=110, step='D', slash=True, fermata=False))
+        abc = to_abc(parts)
+        self.assertIn('!invertedfermata!{c}{/d}', abc)
+        xml = musicxml(parts)
+        self.assertIn('<grace slash="no"/>', xml)
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertEqual(check_split(parts, {}), {})
+        damaged = abc.replace('{c}', '{/c}')
+        with self.assertRaisesRegex(AssertionError, 'grace note slashes'):
+            assert_abc_markings(parts, parse_abc(damaged))
+        self.assertIn('musicxml', check_exports(parts, {}, xml.replace('slash="no"', 'slash="yes"')))
+
     def score(self, barline):
         staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
         signs = [

@@ -735,6 +735,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
 def _grace_group(graces: list[dict], bar_alters: dict, key_map: dict) -> str:
     """Put each hold before its grace group. Some readers treat a decoration inside braces as pitches."""
     tokens = []
+    group_slash = None
     for grace in graces:
         step = str(grace['step']).strip().upper()
         octave = int(grace['octave'])
@@ -744,10 +745,12 @@ def _grace_group(graces: list[dict], bar_alters: dict, key_map: dict) -> str:
         if alter != current or grace.get('accidental'):
             accidental = ALTER_PREFIX.get(max(-2, min(2, alter)), '')
             bar_alters[(step, octave)] = alter
-        if not tokens or grace.get('fermata'):
+        slash = grace.get('slash', True)
+        if not tokens or grace.get('fermata') or slash != group_slash:
             if tokens:
                 tokens.append('}')
-            tokens.append(_fermata_abc([grace]) + '{/')
+            tokens.append(_fermata_abc([grace]) + ('{/' if slash else '{'))
+            group_slash = slash
         tokens.append(accidental + _abc_pitch(step, octave))
     return ''.join(tokens) + '}' if tokens else ''
 
