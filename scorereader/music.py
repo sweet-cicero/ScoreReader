@@ -1809,7 +1809,10 @@ def _restore_eighth_dot(votes: list[dict], spans: list[tuple], sure: list, full:
     """Restore a visible dot before a sixteenth when the dot completes the bar."""
     sixteenth = Fraction(1, 4)
     dotted = Fraction(3, 4)
-    if full is None or sixteenth not in sure or None in sure or sum(sure) + sixteenth != full:
+    if sixteenth not in sure or None in sure:
+        return
+    total = sum(sure) + sixteenth
+    if total != full and (full is not None or total % 1):
         return
     candidates = [
         i for i, value in enumerate(sure[:-1])
@@ -1820,6 +1823,12 @@ def _restore_eighth_dot(votes: list[dict], spans: list[tuple], sure: list, full:
     if len(candidates) != 1:
         return
     step, = candidates
+    if full is None:
+        # The first pass uses these lengths to estimate the meter. Require independent dot evidence.
+        heads = [e['head'] for start, stop, events, _, _ in spans if start == step and stop == step + 1
+                 for e in events if not e.get('rest')]
+        if len(heads) < 3 or any((h.get('notenet') or {}).get('dot', (1, 0))[1] < 0.98 for h in heads):
+            return
     if any(start == step and stop == step + 1 and length == dotted and not pause
            and any(e['head'].get('dot_sure') for e in events if not e.get('rest'))
            for start, stop, events, length, pause in spans):
