@@ -726,6 +726,45 @@ def _repeated_modifier(ink, words: list[dict]) -> None:
             first['text'] = second['text'] = known[0]['text']
 
 
+def _italic_rit(crop, text: str) -> str:
+    """Check the italic r when a slur or a damaged serif hides the letter."""
+    import cv2
+    import numpy as np
+
+    from .ocr import _line
+
+    h, w = crop.shape
+    if not 1.2 * h <= w <= 3 * h:
+        return text
+    crossed = text == 'it'
+    if crossed:
+        # A slur must enter and leave the crop. A lyric can contain the word "it".
+        edges = [np.flatnonzero(crop[:, i]) for i in (0, -1)]
+        if any(not len(edge) or edge[0] < h * 0.3 or edge[-1] >= h - 1
+               or edge[-1] - edge[0] > 0.25 * h for edge in edges):
+            return text
+        top, bottom = (np.rint(np.linspace(edges[0][i], edges[1][i], w)).astype(int) for i in (0, -1))
+        crop = crop.copy()
+        # Keep strokes that continue on both sides of the slur.
+        for x, (a, b) in enumerate(zip(top, bottom)):
+            crop[a:b + 1, x] = crop[a - 1, x] & crop[b + 1, x]
+        columns = np.flatnonzero(crop.any(axis=0))
+        if not len(columns):
+            return text
+        crop = crop[:, columns[0]:columns[-1] + 1]
+        w = crop.shape[1]
+    # Correct the slant before the second OCR pass.
+    matrix = np.float32([[1, 0.25, 12 - h / 8], [0, 1, 6]])
+    upright = cv2.warpAffine(255 - 255 * crop, matrix, (w + 24, h + 12), flags=cv2.INTER_CUBIC, borderValue=255)
+    if crossed:
+        upright = cv2.resize(upright, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    try:
+        retry = _line(upright, lang='eng', psm='8' if crossed else '7')
+    except OSError:
+        return text
+    return retry[0][0] if len(retry) == 1 and retry[0][0].lower() == 'rit.' else text
+
+
 def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool = True) -> list[dict]:
     import os
     import subprocess
@@ -792,6 +831,8 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
                 retry = []
             if len(retry) == 1 and normalize(retry[0][0]) == 'ritardando':
                 text = retry[0][0]
+        if (text == 'it' or re.fullmatch(r'[^\w]it\.', text)) and width >= 0.8 * widths[i]:
+            text = _italic_rit(ink[y:y + h, x:x + w], text)
         words.append(dict(x0=x + (left - pad) * w / widths[i], x1=x + (left + width - pad) * w / widths[i],
                           top=y, bottom=y + h, text=text))
     _repeated_modifier(ink, words)

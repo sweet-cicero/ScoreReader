@@ -478,6 +478,17 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(run.call_count, 3)
         self.assertEqual((word['text'], word['top']), ('cresc.', 90))
 
+    def test_italic_rit_under_a_slur(self):
+        crop = np.zeros((40, 72), np.uint8)
+        cv2.putText(crop, 'it', (21, 35), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        with patch('scorereader.ocr._line', return_value=[('rit.', 10, 85, 58)]) as read:
+            self.assertEqual(expression._italic_rit(crop, 'it'), 'it')
+            read.assert_not_called()
+            cv2.line(crop, (0, 25), (71, 30), 1, 2)
+            self.assertEqual(expression._italic_rit(crop, 'it'), 'rit.')
+            read.return_value = [('it', 10, 85, 80)]
+            self.assertEqual(expression._italic_rit(crop, 'it'), 'it')
+
     def test_hyphen_before_rit(self):
         ink = np.zeros((140, 230), np.uint8)
         staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]
