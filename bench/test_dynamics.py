@@ -87,9 +87,21 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, levels + [wedge])
         self.assertEqual([m['onset'] for m in result if m['mark'] == 'f'], [2] * 4)
         self.assertEqual(next(m['end_onset'] for m in result if m['mark'] == 'crescendo'), 2)
+        self.assertEqual([m['onset'] for m in attach(staves, bars, levels[1:])], [2] * 3)
+        # The moving notes belong to another choir.
+        self.assertEqual([m['onset'] for m in attach(staves, bars, levels[:3])], [4] * 3)
         bars[4][0]['notes'].pop()
         result = attach(staves, bars, levels)
         self.assertEqual(result[0]['onset'], 4)
+
+    def test_repeated_level_between_the_same_two_notes(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0)
+                  for y in (100, 220, 340)]
+        bars = {i: [dict(notes=[dict(x=100, onset=0, length=3), dict(x=180, onset=3, length=1)])]
+                for i in range(3)}
+        levels = [dict(x=x, y=y, mark='pp') for x, y in [(135, 75), (138, 195), (145, 315)]]
+        self.assertEqual([m['onset'] for m in attach(staves, bars, levels)], [0, 0, 0])
+        self.assertEqual([m['onset'] for m in attach(staves, bars, levels[1:])], [0, 3])
 
     def test_parallel_hairpins_at_an_ambiguous_column(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0)

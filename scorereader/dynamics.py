@@ -520,13 +520,22 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
                  staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor | None:
     """Use two moving parts to locate a common level within a held chord."""
     system = staves[i]['system']
-    repeated = {k: m['x'] for k, m, _, _, _, _ in events
+    repeated = {k: (m['x'], other) for k, m, other, _, _, _ in events
                 if staves[k].get('system') == system and m['mark'] == symbol['mark']
                 and abs(m['x'] - symbol['x']) <= 2 * space}
-    # Individual entries can differ. Require a full row of four or more printed levels.
-    if len(repeated) < 4:
+    if len(repeated) < 3:
         return None
-    center = median(repeated.values())
+    # A level between two attacks can apply to the held downbeat in all parts.
+    if first.onset >= 2 and first.x > symbol['x'] + 2 * space:
+        for point in anchors[i]:
+            if (point.bar == first.bar and point.onset == 0 and point.voice == first.voice
+                    and not point.rest and point.length == first.onset
+                    and 0 < symbol['x'] - point.x < first.x - symbol['x'] + 1.5 * space):
+                parts = {k for k, (_, other) in repeated.items() if k != i and not other.rest
+                         and other.time == point.time and other.length == point.length}
+                if len(parts) >= 2:
+                    return point
+    center = median(x for x, _ in repeated.values())
     columns = {}
     for k, points in anchors.items():
         if staves[k].get('system') == system:
@@ -537,6 +546,9 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
     if len(confirmed) != 1:
         return None
     onset = confirmed[0]
+    # Three repeated levels need a moving part that also carries the level.
+    if len(repeated) == 3 and columns[onset].isdisjoint(repeated):
+        return None
     for p in anchors[i]:
         if (p.bar == first.bar and p.voice == first.voice and not p.rest
                 and p.onset < onset < p.onset + p.length and p.x + space < symbol['x']):
