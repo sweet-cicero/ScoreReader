@@ -4,7 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader.symbols import _crossed_sharp, handwritten_cadence
+from scorereader.symbols import _crossed_sharp, handwritten_cadence, without_split_slashes
 from scorereader.music import staff_columns
 
 
@@ -89,3 +89,37 @@ class HandwrittenCadenceTest(unittest.TestCase):
         self.holds.clear()
         self.read()
         self.assertEqual(len(self.heads), 8)
+
+
+class SplitSlashTest(unittest.TestCase):
+    def setUp(self):
+        ink = np.zeros((300, 200), np.uint8)
+        cv2.line(ink, (75, 155), (105, 145), 1, 4)
+        cv2.line(ink, (105, 145), (105, 90), 1, 3)
+        cv2.line(ink, (70, 175), (100, 165), 1, 4)
+        cv2.line(ink, (70, 175), (70, 230), 1, 3)
+        self.layers = dict(bare=ink, staves=[dict(space=20)], _handwritten_page=True)
+        extra = head(0, 80, -0.4, ('down', 70, 230), from_floating_stem=True)
+        extra.update(x0=75, x1=85)
+        self.heads = [extra, head(0, 85, -2, ('down', 70, 230)), head(0, 95, 0.2, ('up', 105, 90))]
+
+    def test_two_detected_heads_on_one_slash(self):
+        self.assertEqual(without_split_slashes(self.layers, self.heads), self.heads[1:])
+
+    def test_broken_stroke_or_missing_owner(self):
+        ink = self.layers['bare']
+        for y, x in [(150, 87), (118, 105), (200, 70)]:
+            with self.subTest(x=x):
+                self.layers['bare'] = ink.copy()
+                self.layers['bare'][y-5:y+6, x-3:x+4] = 0
+                self.assertEqual(without_split_slashes(self.layers, self.heads), self.heads)
+        self.layers['bare'] = ink
+        self.heads.pop(1)
+        self.assertEqual(without_split_slashes(self.layers, self.heads), self.heads)
+
+    def test_accidental_or_nonfloating_match(self):
+        self.heads[0]['sign'] = 0
+        self.assertEqual(without_split_slashes(self.layers, self.heads), self.heads)
+        del self.heads[0]['sign']
+        self.heads[0].pop('from_floating_stem')
+        self.assertEqual(without_split_slashes(self.layers, self.heads), self.heads)

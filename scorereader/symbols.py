@@ -2257,6 +2257,48 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
+def without_split_slashes(layers: dict, heads: list[dict]) -> list[dict]:
+    """Discard a floating stem match when two detections share one handwritten slash."""
+    if not layers.get('_handwritten_page'):
+        return heads
+    rejected = set()
+    for h in heads:
+        if (not h.get('from_floating_stem') or h['hollow'] or len(h['stems']) != 1
+                or h.get('dot') or h.get('sign') is not None or h.get('accidental')):
+            continue
+        stem = h['stems'][0]
+        space = layers['staves'][h['staff']]['space']
+        if space < 10 or h['x1'] - h['x0'] > 0.75 * space:
+            continue
+        matches = [n for n in heads if n['staff'] == h['staff'] and not n.get('from_floating_stem')
+                   and not n['hollow'] and len(n.get('stems', ())) == 1 and abs(n['cx'] - h['cx']) < space]
+        same = [n for n in matches if n['stems'][0]['x'] == stem['x'] and n['stems'][0]['end'] == stem['end']
+                and 1.5 <= abs(n['place'] - h['place']) <= 3]
+        other = [n for n in matches if n['stems'][0]['direction'] != stem['direction']
+                 and round(n['place']) == round(h['place']) and abs(n['cy'] - h['cy']) <= 0.5 * space]
+        if len(same) != 1 or len(other) != 1:
+            continue
+        # The two real heads form one chord. The extra detection uses the wrong stem.
+        owner, peer = same[0], other[0]
+        if abs(owner['cx'] - peer['cx']) > 0.6 * space:
+            continue
+        x, y = round(h['cx']), round(h['cy'])
+        x0, y0 = max(0, x - round(3 * space)), max(0, y - round(5 * space))
+        crop = layers['bare'][y0:y+round(5 * space), x0:x+round(3 * space)]
+        coords = [(round(n['cy']) - y0, round(n['cx']) - x0) for n in (h, owner, peer)]
+        for n in (owner, peer):
+            own = n['stems'][0]
+            coords.append((round((own['end'] + n['cy']) / 2) - y0, round(own['x']) - x0))
+        if any(not (0 <= row < crop.shape[0] and 0 <= col < crop.shape[1]) for row, col in coords):
+            continue
+        _, labels, stats, _ = cv2.connectedComponentsWithStats((crop > 0).astype(np.uint8))
+        extra, real, slash, owner_stem, peer_stem = (labels[p] for p in coords)
+        if (slash and real and slash != real and extra == slash == peer_stem and real == owner_stem
+                and stats[slash, cv2.CC_STAT_WIDTH] <= 1.8 * space):
+            rejected.add(id(h))
+    return [h for h in heads if id(h) not in rejected] if rejected else heads
+
+
 def _crossed_sharp(mask: np.ndarray, space: float) -> bool:
     """Check for two sloping bars that extend past both upright strokes."""
     y, x = np.nonzero(mask)
