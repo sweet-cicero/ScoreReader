@@ -1319,6 +1319,53 @@ def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                 break
 
 
+def _choir_releases(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """Check the moving choir for a beat before the other choir releases a held chord."""
+    groups = {}
+    for j, (i, wedge, start, end, side, space) in enumerate(events):
+        system = staves[i].get('system')
+        if system is None or 'rows' not in staves[i] or wedge['mark'] != 'diminuendo' or not end:
+            continue
+        held = next((p for p in anchors[i] if p.voice == start.voice and not p.rest and p.length >= 3
+                     and p.bar == end.bar and p.onset + p.length == end.onset), None)
+        if not held:
+            continue
+        for k, (staff, level, point, _, position, _) in enumerate(events):
+            if (staff == i and position == side and point.time == end.time and level['mark'] in ('p', 'pp', 'ppp')
+                    and 0 < level['x'] - wedge['x2'] < 4 * space and abs(level['y'] - wedge['y']) < 2 * space):
+                key = system, start.time, end.time
+                groups.setdefault(key, {})[i] = j, k, held
+                break
+    for (system, _, stop), parts in groups.items():
+        if len(parts) < 3:
+            continue
+        tip = median(events[j][1]['x2'] for j, _, _ in parts.values())
+        gap = median(events[j][-1] for j, _, _ in parts.values())
+        if any(abs(events[j][1]['x2'] - tip) > 2 * gap for j, _, _ in parts.values()):
+            continue
+        # The moving parts must agree on one beat inside each held note.
+        lower = max(held.onset for _, _, held in parts.values())
+        support = {}
+        for i, points in anchors.items():
+            if i in parts or staves[i].get('system') != system:
+                continue
+            for p in points:
+                if (not p.rest and p.bar == stop[0] and lower < p.onset < stop[1]
+                        and abs(p.x - tip) < 1.5 * gap):
+                    support.setdefault(p.onset, set()).add(i)
+        beats = [beat for beat, voices in support.items() if len(voices) >= 3]
+        if len(beats) != 1:
+            continue
+        beat = beats[0]
+        for i, (j, k, held) in parts.items():
+            _, wedge, start, _, side, space = events[j]
+            if start.time >= (stop[0], beat):
+                continue
+            target = replace(held, x=tip, onset=beat, length=Fraction(0))
+            events[j] = i, wedge, start, target, side, space
+            events[k] = i, events[k][1], target, None, side, space
+
+
 def _paired_entry(i: int, symbol: dict, first: _Anchor, space: float,
                   events: list, staves: list[dict], points: list[_Anchor]) -> _Anchor | None:
     """Use the other parts to identify a shared entry before a phrase."""
@@ -2319,6 +2366,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _continued_wedges(events, staves, staff_bars)
     _choir_targets(events, staves, anchors)
     _release_levels(events, staves, anchors)
+    _choir_releases(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
     for i, symbol, first, last, side, space in events:
         bars = staff_bars[i]
