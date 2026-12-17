@@ -52,7 +52,39 @@ def _shape(piece: np.ndarray, space: float) -> tuple[str, float] | None:
         return None
     if width < 3.6 * space and (keep.mean() < 0.81 or width < 2.1 * height):
         return None
+    if width > 5 * space and np.mean(runs == 2) > 0.90:
+        # Two ties can start close together. Their separation grows faster toward the notes.
+        gap = edges[:, 1] - edges[:, 0]
+        quarters = [np.median(g) for g in np.array_split(gap, 4)]
+        if quarters[0] + quarters[3] - quarters[1] - quarters[2] > 0.28 * space:
+            return None
     if np.median(piece.sum(axis=0)[opened]) > 0.91 * space:
+        return None
+    return ('crescendo' if left < right else 'diminuendo', float(ends.mean()))
+
+
+def _uneven(piece: np.ndarray, space: float) -> tuple[str, float] | None:
+    """Check the shared span of two straight strokes with unequal lengths."""
+    height, width = piece.shape
+    runs = np.count_nonzero(piece[1:] & ~piece[:-1], axis=0) + piece[0]
+    paired = np.flatnonzero(runs == 2)
+    if len(paired) < 0.5 * width or runs.max() > 2 or len(paired) < 0.95 * (paired[-1] - paired[0] + 1):
+        return None
+    if min(paired[0], width - 1 - paired[-1]) < 0.04 * width:
+        return None
+    x = np.linspace(0, 1, width)
+    basis = np.column_stack((1 - x, x))
+    edges = np.column_stack((piece.argmax(axis=0), height - 1 - piece[::-1].argmax(axis=0)))
+    ends = np.linalg.lstsq(basis[paired], edges[paired], rcond=None)[0]
+    left, right = ends[:, 1] - ends[:, 0]
+    spread = abs(right - left)
+    if not (0 <= min(left, right) < 0.60 * space and space < spread < 2.5 * space):
+        return None
+    if abs(ends[0].mean() - ends[1].mean()) > 0.65 * spread:
+        return None
+    # The longer arm must continue along the fitted line beyond the shorter arm.
+    error = np.abs(basis @ ends - edges)
+    if error[paired].mean() > 0.030 * space or error.min(axis=1).mean() > 0.040 * space:
         return None
     return ('crescendo' if left < right else 'diminuendo', float(ends.mean()))
 
@@ -134,6 +166,8 @@ def _detect(ink: np.ndarray, space: float, rows: np.ndarray) -> list[dict]:
         box = np.s_[y:y + h, x:x + w]
         piece = (labels[box] == label) & (ink[box] > 0)
         shape = _shape(piece, space)
+        if not shape and w > 5 * space:
+            shape = _uneven(piece, space)
         if shape:
             mark, center = shape
             cy = float(rows[y + round(center)])
@@ -249,16 +283,29 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     inside = (fraction >= 0) & (fraction <= 1)
     outer = inside & (fraction > 0.5)
     center = lines.mean(axis=1)
-    density = piece[center[outer].round().astype(int).clip(0, height - 1), x[outer]].mean()
+    center_ink = piece[center.round().astype(int).clip(0, height - 1), x]
+    density = center_ink[outer].mean()
     support = hit[inside].mean(axis=0)
     coverage = len(matched) / span
     # A lyric extension and part of a slur can give one horizontal edge.
     if tilt > 0.77 and (coverage < 0.50 or span < 0.85 * width):
         return None
-    # A segment of two long slurs can form a narrow angle far from both ends of the component.
+    # A slur can connect a wedge to a second mark. Two slurs can also appear to meet.
+    # Require ink at the actual tip when both ends lie inside a larger component.
     inset = min(tip, width - 1 - tip, end, width - 1 - end)
-    if inset > space and coverage < 0.70:
-        return None
+    if inset > space and (coverage < 0.70 or span < 8 * space):
+        narrow = inside & (abs(x - tip) < 0.25 * space)
+        if (span <= 4 * space or tilt >= 0.48 or opening <= 1.4 * space or coverage <= 0.35
+                or support.max() <= 0.99 or support.min() <= 0.90):
+            return None
+        if density >= 0.10 and (opening <= 2 * space or support.min() <= 0.99 or density >= 0.45):
+            return None
+        if not narrow.any() or center_ink[narrow].mean() <= 0.75:
+            return None
+        if (hit[inside & (fraction < 0.1)].mean(axis=0).min() <= 0.85
+                or hit[inside & (fraction > 0.2)].mean(axis=0).min() <= 0.95):
+            return None
+        return min(tip, end), max(tip, end), np.median(center[inside]), 'crescendo' if slope > 0 else 'diminuendo'
     if density > 0.50 or support.min() < 0.48:
         return None
     if span < 12 * space:

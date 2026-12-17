@@ -183,6 +183,46 @@ def test_hyphen_below_slur() -> None:
         assert detect(layers, [dict(rows=[40, 60, 80, 100, 120])]) == []
 
 
+def test_unequal_hairpin_arms() -> None:
+    staves = [dict(rows=[10, 40, 70, 100, 130])]
+    for a, b, tip in (
+        ((74, 180), (128, 222), (294, 205)),
+        ((62, 184), (95, 229), (555, 180)),
+    ):
+        grey = np.full((320, 630), 255, np.uint8)
+        for point in (a, b):
+            cv2.line(grey, point, tip, 0, 6, cv2.LINE_AA)
+        for image, mark in ((grey, 'diminuendo'), (cv2.flip(grey, 1), 'crescendo')):
+            found = detect(dict(ink=ink_mask(image), space=30, grey=image), staves)
+            assert len(found) == 1 and found[0]['mark'] == mark, found
+            assert abs(found[0]['x2'] - found[0]['x'] - (tip[0] - a[0])) <= 8
+
+
+def test_ties_across_a_barline() -> None:
+    grey = np.full((320, 400), 255, np.uint8)
+    # The ties enter together from the preceding system and curve toward separate notes.
+    x = np.arange(171)
+    for sign in (-1, 1):
+        y = np.round(210 + sign * (3 + 18 * (x / 170) ** 2))
+        points = np.column_stack((x + 80, y)).astype(np.int32)
+        cv2.polylines(grey, [points], False, 0, 4, cv2.LINE_AA)
+    cv2.line(grey, (165, 160), (165, 260), 0, 1)
+    layers = dict(ink=ink_mask(grey), space=26, grey=grey)
+    assert detect(layers, [dict(rows=[10, 36, 62, 88, 114])]) == []
+
+
+def test_wedge_between_slur_and_punch_hole() -> None:
+    grey = np.full((380, 600), 255, np.uint8)
+    for point in ((166, 164), (180, 240)):
+        cv2.line(grey, point, (340, 202), 0, 6, cv2.LINE_AA)
+    cv2.ellipse(grey, (132, 291), (164, 92), 0, 245, 337, 0, 8, cv2.LINE_AA)
+    cv2.circle(grey, (380, 190), 39, 40, 3)
+    layers = dict(ink=ink_mask(grey), space=29, grey=grey)
+    found = detect(layers, [dict(rows=[5, 34, 63, 92, 121])])
+    assert len(found) == 1 and found[0]['mark'] == 'diminuendo', found
+    assert abs(found[0]['x'] - 180) < 8 and abs(found[0]['x2'] - 340) < 8
+
+
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
@@ -196,4 +236,7 @@ if __name__ == '__main__':
     test_slur_over_lyric_extension()
     test_nested_slurs()
     test_hyphen_below_slur()
+    test_unequal_hairpin_arms()
+    test_ties_across_a_barline()
+    test_wedge_between_slur_and_punch_hole()
     print('Hairpin tests passed.')
