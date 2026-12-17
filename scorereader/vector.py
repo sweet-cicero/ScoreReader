@@ -1,4 +1,4 @@
-"""Reads a page that notation software wrote into a PDF, from the PDF's own drawing. No model, and no image.
+"""Reads a page that notation software wrote into a PDF, from the PDF's own drawing. Use the scan reader for inserted images.
 
 Such a PDF keeps every sign as a character of a music font at its exact place: a note head, a clef, a sharp, a flag,
 a dot. The staff lines, the stems and the bar lines are drawn lines, the beams are filled shapes, and the words are
@@ -1938,14 +1938,21 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if not 1 <= number <= len(pdf.pages):
             return None
         page = pdf.pages[number - 1]
-        if covered_score(page):
-            return None
         signs, plain, music_fonts = _signs(page)
         has_heads = any(sign['kind'] in HEADS for sign in signs)
         has_tacet = (sum(1 for sign in signs if sign['kind'].startswith('rest ')) >= 2
                      and any(sign['kind'].startswith('clef ') for sign in signs))
         if not (has_heads or has_tacet):
             return None
+        inserts = []
+        if getattr(page, 'images', None):
+            from . import mixed_staves
+            visible, inserts = mixed_staves.read(path, number, page)
+            if covered_score(visible):
+                return None
+            if visible is not page:
+                page = visible
+                signs, plain, music_fonts = _signs(page)
         other_marks = vector_marks.detect(page, music_fonts, signs)
         signs = [s for s in signs if not s['kind'].startswith('symbol ')]
         level, upright, shapes = _strokes(page)
@@ -1976,6 +1983,9 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if len(raw_staves) >= 4 and len(staves) * 2 <= len(raw_staves) \
                 and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
             return None
+    if inserts:
+        staves.extend(inserts)
+        staves.sort(key=lambda staff: staff['lines'][0])
     tempos = metronome.vector(chars, music_fonts, staves)
     other_marks.extend(tempos)
     words = expression.without_markings(words, tempos)
@@ -3134,6 +3144,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             sign['in_key'] = True
             edge = sign['x'] + sign['wide']
             count += {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+        if 'scan' in staff:
+            first_bar = staff['scan']['parts'][0][0]
+            clef, count = first_bar['clef'], first_bar['key']
         clefs.append(clef)
         keys.append(count)
         ends.append(edge)
@@ -3350,6 +3363,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     notes = []
     note_pairs: list[tuple[dict, dict]] = []
     holding = {}        # the ison mark that holds, from one line of a chant page to the next
+    has_ison = width == 1 or any('scan' in st and len(st['scan']['parts']) == 2 for st in staves)
     sys_ids = sorted({staff['system'] for staff in staves})
     clef_votes = [Counter() for _ in range(width)]
     for sys_id in sys_ids:
@@ -3372,6 +3386,20 @@ def _read(staves, signs, level, upright, shapes, words, title,
             dst_slot = src_to_dst[src_idx]
             staff['number'] = dst_slot
             index, gap = staff['index'], staff['gap']
+            if scan := staff.get('scan'):
+                slot_bars[dst_slot] = staff_bars[index] = scan['parts'][0]
+                if len(scan['parts']) == 2:
+                    ison_bars = scan['parts'][1]
+                for bar in slot_bars[dst_slot] + ison_bars:
+                    bar['system'] = sys_id
+                    for grace in bar.get('graces', ()):
+                        grace['staff'] = index
+                bars[index] = scan['bars']
+                for pn, note in scan['pairs']:
+                    note['staff'] = index
+                    notes.append(note)
+                    note_pairs.append((pn, note))
+                continue
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
             dotted = [x for x in dotted_halves.get(index, ()) if x in centered.get(index, {})] if width >= 2 else []
@@ -3598,7 +3626,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     parts[slot].append({
                         'notes': [], 'clef': pad_clef, 'key': pad_key, 'system': sys_id, 'pad_length': ref_dur,
                     })
-            if width == 1:
+            if has_ison:
                 if bi < len(ison_bars):
                     parts[width].append(ison_bars[bi])
                 else:
@@ -3644,6 +3672,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
     dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
+    # The scan reader already attached these marks to the notes and bars.
+    for staff in staves:
+        if scan := staff.get('scan'):
+            printed_marks.extend(dict(m, staff=staff['index']) for m in scan['markings'])
+            timed_marks.extend(dict(m, staff=staff['index']) for m in scan['dynamics'])
     # A rest in the silent voice must not take the dynamic from a simultaneous note.
     for bar, staff, dotted in dotted_bars:
         _dotted_half_rest(bar, staff, dotted)

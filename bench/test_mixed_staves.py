@@ -1,0 +1,92 @@
+"""Check scanned systems on a page with vector notation."""
+import unittest
+from fractions import Fraction
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from pdfminer.layout import LTChar, LTImage
+from pdfminer.pdftypes import PDFStream
+
+from scorereader import mixed_staves, vector
+from bench.audit_markings import check_exports, check_split
+from scorereader.page import MARGIN_X
+
+
+def _response(curved=False):
+    staff = dict(left=40, right=430, lines=[[(40, 60 + 12 * i)] for i in range(5)])
+    if curved:
+        for i, line in enumerate(staff['lines']):
+            line.extend([(220, 72 + 13 * i), (430, 60 + 12 * i)])
+    place = dict(left=40, lines=[[260 + 12 * i for i in range(5)]])
+    notes = [dict(onset=Fraction(i), length=Fraction(1), voice=1, step='B', octave=4, alter=0,
+                  midi=71, x=MARGIN_X + 120 + 40 * i, place=0) for i in range(2)]
+    notes[1].update(articulations=['breath-mark'], mark_placement={'breath-mark': 'above'})
+    mark = dict(mark='breath-mark', staff=0, bar=0, onset=1., voice=1, placement='above',
+                x=MARGIN_X + 180, y=266 if curved else 250, box=(320, 240, 340, 260))
+    result = dict(parts=[[dict(notes=notes, clef='G', key=0)]], part_notes=notes,
+                  notes=[dict(n, staff=0, bar=0) for n in notes], bars={0: [MARGIN_X + 390]},
+                  markings=[mark], dynamics=[])
+    ison = dict(notes[0], step='F', midi=65, place=-3, length=Fraction(2))
+    result['parts'].append([dict(notes=[ison], clef='G', key=0)])
+    return mixed_staves._project(result, [staff], [place], 40, 216, 2, 2)
+
+
+class MixedStaffTest(unittest.TestCase):
+    def test_scan_beside_vector_system(self):
+        signs = []
+        level = []
+        for top, clef in [(80, 'G'), (156, 'F')]:
+            level.extend(dict(x0=330, x1=560, y=top + 6 * i, thick=0.4) for i in range(5))
+            signs.append(dict(kind='clef ' + clef, x=336, y=top + (6 if clef == 'F' else 18),
+                              size=24, wide=12))
+            signs.append(dict(kind='head whole', x=400, y=top + 12, size=24, wide=8))
+        staves = vector._staves(level, signs)
+        staves[1:1] = _response()
+        words = [dict(text='Quickly', x0=336, x1=375, top=132, bottom=144)]
+        result = vector._read(staves, signs, level, [dict(x=330, top=80, bottom=180)], [], words, '')
+        self.assertEqual([s['system'] for s in result['vec_staves']], [0, 1, 0])
+        self.assertEqual(result['bars'][1], [235])
+        scan_notes = [n for n in result['notes'] if n['staff'] == 1]
+        self.assertEqual([(n['x'], n['ison']) for n in scan_notes], [(100, False), (120, False), (100, True)])
+        self.assertEqual(result['names'], {2: 'Ison'})
+        self.assertEqual([len(p) for p in result['parts']], [2, 2, 2])
+        self.assertEqual(result['parts'][2][1]['notes'][0]['step'], 'F')
+        self.assertEqual(len(result['notes']), len(result['part_notes']))
+        self.assertEqual([(m['mark'], m['staff'], m['onset']) for m in result['markings']],
+                         [('quickly', 2, 0), ('breath-mark', 1, 1)])
+        mark = result['markings'][1]
+        self.assertEqual((mark['x'], mark['y']), (130, 133))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_staff_curve_at_mark(self):
+        mark = _response(curved=True)[0]['scan']['markings'][0]
+        # The mark is halfway between the first two lines at x = 220 in the original scan.
+        self.assertEqual(mark['x'], 130)
+        self.assertEqual(mark['y'], (216 + (72 + 85) / 2) / 2)
+        self.assertNotIn('box', mark)
+
+    def test_image_order(self):
+        char = LTChar.__new__(LTChar)
+        char.set_bbox((100, 215, 110, 230))
+        stream = PDFStream({}, b'')
+        image = LTImage('scan', stream, (50, 200, 550, 270))
+        box = dict(stream=stream, x0=50, x1=550, top=530, bottom=600)
+        page = SimpleNamespace(layout=[image, char], height=800)
+        self.assertFalse(mixed_staves._foreground(page, box))
+        page.layout.reverse()
+        self.assertTrue(mixed_staves._foreground(page, box))
+        stream.attrs['SMask'] = 1
+        self.assertFalse(mixed_staves._foreground(page, box))
+
+    def test_blank_image_keeps_vector_score(self):
+        image = dict(x0=50, x1=550, top=530, bottom=600, width=500, height=70, imagemask=False)
+        page = SimpleNamespace(width=600, height=800, images=[image], chars=[])
+        grey = np.full((800, 600), 255, np.uint8)
+        with patch('scorereader.cli.load', return_value=(grey, 'test')):
+            self.assertEqual(mixed_staves.read('test.pdf', 1, page), (page, []))
+
+
+if __name__ == '__main__':
+    unittest.main()
