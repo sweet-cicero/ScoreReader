@@ -122,6 +122,11 @@ class ReferenceTest(unittest.TestCase):
                          ['da-capo-al-fine', 'da-capo-al-fine', 'ritardando', 'piu-mosso', 'presto'])
         self.assertEqual(row['marks'][2]['x'], 22.5)
 
+    def test_modifier_in_two_pdf_runs(self):
+        row = _page([_run('Times-Italic', 'p'), _run('Times-Italic', 'oco rit.', x=5),
+                     _run('Times-Italic', ' rit.', x=125), _run('Times-Italic', 'molto', x=100, size=18)])
+        self.assertEqual([m['x'] for m in row['marks']], [22.5, 125])
+
 
 if __name__ == '__main__':
     unittest.main()

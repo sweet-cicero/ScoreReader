@@ -69,6 +69,7 @@ _PHRASE = re.compile(
     r'dolce|espr(?:ess(?:ivo)?)?|cantabile|segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
     re.I,
 )
+_MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
 
 
 def _glyph(font: str, code: int, width: float) -> str | None:
@@ -170,7 +171,7 @@ def _offset(font: str, code: int, mark: str) -> float:
     return 0.0
 
 
-def _text_marks(span: dict):
+def _text_marks(span: dict, spans: list[dict]):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         return
     # A PDF can use a single text operation for the same direction on
@@ -179,13 +180,13 @@ def _text_marks(span: dict):
     for char in span['chars']:
         if run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
                     or abs(run[-1][3][2] - char[2][0]) > 2 * span['size']):
-            yield from _line_marks(run, span['size'], span['font'])
+            yield from _line_marks(run, span['size'], span['font'], spans)
             run = []
         run.append(char)
-    yield from _line_marks(run, span['size'], span['font'])
+    yield from _line_marks(run, span['size'], span['font'], spans)
 
 
-def _line_marks(chars: list, size: float, font: str):
+def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
@@ -201,8 +202,20 @@ def _line_marks(chars: list, size: float, font: str):
             continue
         if key == 'fine' and (text.strip() != match[0] or not match[0][0].isupper()):
             continue
-        prefix = re.search(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', text[:match.start()], re.I)
+        before = text[:match.start()]
+        prefix = _MODIFIER.search(before)
         x0, y = chars[prefix.start() if prefix else match.start()][2]
+        # A font size change or a separate initial can split a tempo modifier.
+        if not prefix and before.endswith(' '):
+            for span in spans:
+                left = span['chars']
+                if (not left or span['font'] != font or span.get('type') == 3 or span.get('opacity') == 0
+                        or abs(left[-1][2][1] - y) > size * 0.1
+                        or abs(left[-1][3][2] - chars[0][2][0]) > size * 0.1):
+                    continue
+                if _MODIFIER.fullmatch(''.join(chr(c[0]) for c in left) + before):
+                    x0 = left[0][2][0]
+                    break
         x1 = chars[match.end() - 1][3][2]
         yield _entry(_TERMS[key], (x0 + x1) / 2, y - size * 0.33, size)
 
@@ -315,7 +328,7 @@ def _page(spans: list[dict]) -> dict:
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
-            marks.extend(_text_marks(span))
+            marks.extend(_text_marks(span, spans))
             continue
         entries = []
         for code, _, (x, y), box in span['chars']:
