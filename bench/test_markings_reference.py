@@ -21,6 +21,19 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times', 'rit:', y=240)])
         self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat'])
 
+    def test_standalone_repeats(self):
+        words = ['(repeat)', 'REPEAT:', 'Repeat as needed', '[Repeat two more times]',
+                 'Repeat after each of the following verses:', 'Repeat first verse and Refrain']
+        row = _page([_run('Times', word, y=30 * i) for i, word in enumerate(words)]
+                    + [_run('Times', 'Some verses repeat.', y=360)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['repeat'] * len(words))
+
+    def test_repeat_instruction_with_font_changes(self):
+        row = _page([_run('Times-Bold', 'Repeat the above'), _run('Times-Italic', 'after', x=85),
+                     _run('Times-Bold', 'each verse:', x=115), _run('Times-Bold', 'Text', x=260),
+                     _run('Times', 'Title', x=170, y=155)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=85, y=73.4, size=20)])
+
     def test_printed_ison_position(self):
         row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
                      _run('Times', 'Ab', x=65), _run('TimesNewRoman,Bold', 'F♮', y=90)])

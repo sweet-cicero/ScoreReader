@@ -74,7 +74,12 @@ _PHRASE = re.compile(
     re.I,
 )
 _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
-_REPEAT = re.compile(r'\(?repeat\s+(?:the\s+(?:[\w-]+\s+){0,4}[\w-]+|as\s+necessary)[,.)]?', re.I)
+_REPEAT = re.compile(
+    r'[\[(]?\s*repeat(?:\s+(?:as\s+(?:needed|necessary)|(?:two|three|four|\d+)(?: more)? times|'
+    r'first verse and refrain|after each of the following verses|after the next two petitions|'
+    r'the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
+)
+_REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -203,6 +208,23 @@ def _text_marks(span: dict, spans: list[dict]):
     yield from _line_marks(run, span['size'], span['font'], spans)
 
 
+def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> float:
+    """Include the title and any other text after a font change in a repeat instruction."""
+    continuations = []
+    for span in spans:
+        if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
+                or abs(span['size'] - size) > 0.05 * size):
+            continue
+        for code, _, (left, baseline), box in span['chars']:
+            if left >= x - 0.05 * size and abs(y - baseline) <= 0.1 * size and not chr(code).isspace():
+                continuations.append((left, box[2]))
+    for left, right in sorted(continuations):
+        if left - x > 0.6 * size:
+            break
+        x = max(x, right)
+    return x
+
+
 def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
     if 'bold' in font.lower() and re.fullmatch(r'(?:Un\.|[A-G][#♯♮b♭]?|\s)+', text):
@@ -224,11 +246,12 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     if (size >= 16 and font.startswith('TimesNewRoman') and 'Bold' in font and text.strip() == ','):
         _, _, (x, y), box = chars[text.index(',')]
         yield _entry('breath-mark', (x + box[2]) / 2, y, size)
-    instruction = _REPEAT.fullmatch(text.strip().rstrip(':'))
-    if instruction and re.search('bold|italic|oblique', font, re.I):
+    if (_REPEAT.fullmatch(text.strip())
+            or (_REPEAT_TITLE.fullmatch(text.strip()) and re.search('bold|italic|oblique', font, re.I))):
         start = len(text) - len(text.lstrip())
         x0, y = chars[start][2]
-        x1 = chars[start + instruction.end() - 1][3][2]
+        end = chars[len(text.rstrip()) - 1][3][2]
+        x1 = _instruction_end(end, y, size, spans)
         yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
