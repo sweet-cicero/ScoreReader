@@ -6,12 +6,12 @@ import numpy as np
 from scorereader.page import _join_mark, _split_at_stems, clean_page
 
 
-def _staff(image, top, right=720):
+def _staff(image, top, right=720, left=60):
     lines = []
     for y in range(top, top + 81, 20):
-        image[y:y + 2, 60:right] = 0
-        lines.append([(60, y), (right, y)])
-    return dict(left=60, right=right, space=20, lines=lines)
+        image[y:y + 2, left:right] = 0
+        lines.append([(left, y), (right, y)])
+    return dict(left=left, right=right, space=20, lines=lines)
 
 
 class MarkingMarginsTest(unittest.TestCase):
@@ -30,6 +30,20 @@ class MarkingMarginsTest(unittest.TestCase):
         col = place['x'][0][0] + 30
         row = round(place['lines'][0][0])
         np.testing.assert_array_equal(result[row - 165:row - 110, col:col + 50], self.grey[135:190, 90:140])
+
+    def test_tempo_word_left_of_an_indented_staff(self):
+        staff = _staff(self.grey, 400, left=250)
+        self.grey[160:215, 318:320] = 0
+        self.grey[201:215, 300:320] = 0
+        self.grey[199:201, 330:350] = 0
+        self.grey[205:207, 330:350] = 0
+        self.grey[180:205, 110:242:12] = 0
+        self.grey[370:400, 110:135] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][0] - 140
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row - 240:row - 185, col:col + 240], self.grey[160:215, 110:350])
+        self.assertTrue(result[row - 30:row, col:col + 25].all())
 
     def test_mark_above_the_next_staff(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]

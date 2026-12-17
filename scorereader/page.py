@@ -28,6 +28,7 @@ SIDE = 0.8           # space before the opening line, in staff spaces
 RIGHT = 2.25         # a handwritten dynamic can extend past the closing barline
 CUT_MARGIN = 3       # each system keeps this many pixels across the cut
 OVER = (3.0, 9.0)    # rows kept over the page's first staff: at least and at most, in staff spaces
+TEMPO_OVER = 14.0    # A beat and an equals sign can occur above the usual upper margin.
 UNDER = (4.0, 14.0)  # rows kept under the page's last staff: at least and at most
 EMPTY = 1.8          # a band of paper this many staff spaces high ends the music of the first or the last system
 
@@ -72,11 +73,16 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     return min(grey.shape[1], right)
 
 
-def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: float) -> tuple[np.ndarray, list[float], int]:
+def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: float, *,
+           opening: bool = False) -> tuple[np.ndarray, list[float], int]:
     """A system as a level strip: (image, the rows of each staff line in the strip, the scan's x of the strip's left
     edge). top_keep and bottom_keep are the px kept over the first line and under the last line."""
     space = float(np.mean([staff['space'] for staff in staves]))
     left = int(max(0, min(staff['left'] for staff in staves) - SIDE * space))
+    edge = left
+    if opening and top_keep > OVER[1] * staves[0]['space'] + CUT_MARGIN:
+        # A tempo word can start before an indented staff. Keep only the margin beside the beat.
+        left = min(left, max(0, int(staves[0]['left'] - 9 * space)))
     right = _right_edge(grey, staves, space, top_keep, bottom_keep)
     targets = []       # the mean height of each staff line of the system
     sources = []       # for each line: its height in each column of the strip
@@ -100,6 +106,8 @@ def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: f
         moves = sources[:, column] - targets
         map_y[:, column] = out_rows + np.interp(out_rows, targets, moves)
     strip = cv2.remap(grey, map_x, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    if left < edge:
+        strip[round(4 * space):, :edge - left] = 255
     return strip, [float(target - first_row) for target in targets], left
 
 
@@ -157,9 +165,7 @@ def _opening_margin(ink: np.ndarray, staff: dict) -> float:
     """Keep a metronome mark above a blank row near the first staff."""
     over = _reach(ink, staff, False, OVER)
     space = staff['space']
-    limit = int(OVER[1] * space)
-    if over >= limit:
-        return over
+    limit = int(TEMPO_OVER * space)
     line = staff['lines'][0]
     left, right = int(staff['left']), int(staff['right'])
     top = max(0, int(min(y for _, y in line)) - limit)
@@ -333,7 +339,7 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
             first = group[0]
             if first['right'] - first['left'] > 1.25 * previous.shape[1]:
                 extra = max(0, round(3.5 * first['space'] - over))
-        strip, rows, left = _level(grey, group, over + extra, under)
+        strip, rows, left = _level(grey, group, over + extra, under, opening=not strips)
         if extra:
             # A word can cross the edge of the previous strip.
             # Move the word only if paper separates it from the staff and the rows above.
