@@ -34,6 +34,18 @@ class PairedBarsTest(unittest.TestCase):
         self.ink[25:40, 200:206] = 1
         self.assertEqual(bar_lines(self.layers, []), {0: []})
 
+    def test_barline_touches_the_four_in_a_time_signature(self):
+        for staff in self.staves:
+            staff['thick'] = 5
+            y = staff['rows'][0]
+            self.ink[y:y+81, 200:205] = 1
+            for row in (y+20, y+60):
+                self.ink[row-4:row+5, 205:238] = 1
+                self.ink[row-17:row+14, 232:236] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [202], 1: [202]})
+        self.ink[218:240, 200:205] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+
     def test_faded_strokes(self):
         # The grayscale image still shows the barlines after the ink mask loses them.
         for i, y in enumerate((40, 240)):
