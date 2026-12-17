@@ -7,6 +7,19 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_alternating_rests_need_matching_attacks_on_both_staves(self):
+        upper = dict(notes=[dict(x=x, onset=i, length=1, voice=1) for i, x in enumerate((110, 140, 170))])
+        lower = dict(notes=[dict(x=80, onset=0, length=2, voice=1)])
+        parts = [(dict(index=i, gap=6), bar, []) for i, bar in enumerate((upper, lower))]
+        printed = {0: {80: 1}, 1: {170: 2}}
+        vector._paired_pauses(parts, printed, printed)
+        self.assertNotIn('rests', upper)
+        printed[1] = {140: 2}
+        vector._paired_pauses(parts, printed, printed)
+        self.assertEqual([n['onset'] for n in upper['notes']], [1, 2, 3])
+        self.assertEqual([r['onset'] for r in upper['rests']], [0])
+        self.assertEqual([r['onset'] for r in lower['rests']], [2])
+
     def test_mezzo_forte_after_the_last_rest_and_before_the_barline(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

@@ -2547,11 +2547,10 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
     """Restore rests in one melody before the reader calculates the ison durations."""
     rests = held_rests
     if centered and notes and len({n['voice'] for n in notes}) == 1:
-        # In one melody a centered quarter rest also separates sung phrases.
+        # In one melody a short centered rest can separate phrases or complete a bar.
         first = min(n['x'] for n in notes)
-        last = max(n['x'] for n in notes)
         rests = {**rests, **{x: d for x, d in centered.items()
-                            if x + space < first or (d == 1 and first < x < last)}}
+                            if x + space < first or (d <= 1 and x > first + space)}}
     return _held_rests(notes, edges, rests, space)
 
 
@@ -2590,6 +2589,18 @@ class _Pause(NamedTuple):
     centered: bool
 
 
+def _alternate_rests(a: _Pause, b: _Pause, gap: float) -> bool:
+    """Check a rest at the start of one part and at the end of the other."""
+    if not a.centered or not b.centered:
+        return False
+    first, last = (a, b) if a.onset == 0 else (b, a)
+    if first.onset or last.next_x is not None:
+        return False
+    return (any(not n['onset'] and abs(n['x'] - first.x) < 0.75 * gap for n in last.bar['notes'])
+            and any(n['onset'] + first.length == last.onset and abs(n['x'] - last.x) < 0.75 * gap
+                    for n in first.bar['notes']))
+
+
 def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed: dict) -> None:
     """Check aligned rests when both staves need the same total duration."""
     candidates = []
@@ -2602,9 +2613,9 @@ def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed
             if any(min(x, notes[0]['x']) < edge < max(x, notes[0]['x']) for edge in edges):
                 continue
             before = [n for n in notes if n['x'] < x]
-            if not before or any(abs(n['x'] - x) < 0.75 * gap for n in notes):
+            if any(abs(n['x'] - x) < 0.75 * gap for n in notes):
                 continue
-            onset = max(n['onset'] + n['length'] for n in before)
+            onset = max((n['onset'] + n['length'] for n in before), default=Fraction(0))
             after = [n for n in notes if n['x'] > x]
             if after and min(n['onset'] for n in after) != onset:
                 continue
@@ -2613,10 +2624,14 @@ def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed
             next_x = min((n['x'] for n in after), default=None)
             current = _Pause(bar, x, length, onset, end, next_x, central)
             for other in candidates:
-                if (bar is other.bar or other.bar.get('rests') or not (central or other.centered)
-                        or abs(x - other.x) >= 0.75 * gap or onset != other.onset or end != other.end):
+                if bar is other.bar or other.bar.get('rests') or not (central or other.centered) or end != other.end:
                     continue
-                if length == other.length:
+                if not onset or not other.onset:
+                    if not _alternate_rests(current, other, gap):
+                        continue
+                elif abs(x - other.x) >= 0.75 * gap or onset != other.onset:
+                    continue
+                elif length == other.length:
                     # An offset rest needs matching entries on both staves.
                     if next_x is None or other.next_x is None or abs(next_x - other.next_x) >= 0.75 * gap:
                         continue
@@ -3323,7 +3338,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                          and any(h['staff'] == staff['index'] and h.get('whole')
                                  and abs(h['cx'] - x) < 0.75 * staff['gap'] for h in heads))
                 if width >= 2 and length <= 1 and 3.1 < abs(offset) <= 4.6:
-                    outer = any(h['staff'] == staff['index'] and h['hollow']
+                    outer = any(h['staff'] == staff['index'] and (h['hollow'] or h.get('dot'))
                                 and abs(h['cx'] - x) < 1.5 * staff['gap'] for h in heads)
                 if (abs(offset) <= 3.1 or outer) and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']

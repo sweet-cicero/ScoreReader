@@ -43,6 +43,12 @@ class VectorRestTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['onset']) for m in events], [('slow', 3), ('breath-mark', 4)])
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_short_rests_between_notes_and_after_the_last_note(self):
+        notes = [_note(i, 1, 1, 'G', 4, x=x) for i, x in enumerate((60, 160))]
+        rests = _melody_rests(notes, [20, 240], {}, {110: Fraction(1, 2), 210: 1, 270: 1}, 10)
+        self.assertEqual([(r['onset'], r['length']) for r in rests], [(1, Fraction(1, 2)), (Fraction(5, 2), 1)])
+        self.assertEqual(notes[1]['onset'], Fraction(3, 2))
+
     def test_shared_rest_columns(self):
         rests = _shared_rests(self.staves, {
             0: {50: 1, 100: 1, 150: 1, 200: 1, 250: 1},
