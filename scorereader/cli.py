@@ -531,6 +531,8 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     ]
                     page_text = ' '.join(w['text'] for w in kept[:40])
                     if kept:
+                        from . import byz_tempo  # noqa: PLC0415
+                        kept.extend(byz_tempo.words(pg.chars))
                         pdf_words = [{
                             'text': w['text'],
                             'fontname': w.get('fontname', ''),

@@ -1,12 +1,12 @@
-"""Read repeat instructions below Byzantine neume rows."""
+"""Read repeat instructions and tempo signs on Byzantine pages."""
 from __future__ import annotations
 
-from . import expression
+from . import byz_tempo, expression
 
 
 def annotations(page) -> list[dict]:
-    """Read visible FreeText instructions that the PDF text layer omits."""
-    words = []
+    """Read tempo signs and visible FreeText instructions."""
+    words = byz_tempo.words(getattr(page, 'chars', []))
     for item in page.annots:
         data = item.get('data', {})
         if getattr(data.get('Subtype'), 'name', '') != 'FreeText':
@@ -29,8 +29,8 @@ def _single_print(word: dict) -> dict:
 
 
 def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Remove repeat instructions from the lyrics and identify the preceding melody row."""
-    repeats = []
+    """Remove directions from the lyrics and identify their melody rows."""
+    repeats = byz_tempo.directions(words, rows, events)
     seen = set()
     printed = [_single_print(w) for w in words]
     for word in printed:
@@ -71,18 +71,21 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
 
 
 def attach(parts: list, notes: list[dict], repeats: list[dict]) -> list[dict]:
-    """Place each instruction after the last melody note on its row."""
+    """Apply the tempo at the first note. Apply the repeat after the last note."""
     if not parts or not repeats:
         return []
     # A measure can contain several rows. Read exact durations from the melody part.
     melody = (n for bar in parts[0] for n in bar['notes'])
     printed = (n for n in notes if not n.get('ison'))
-    ends = {note['staff']: (note['bar'], event) for note, event in zip(printed, melody)}
+    starts, ends = {}, {}
+    for note, event in zip(printed, melody):
+        starts.setdefault(note['staff'], (note['bar'], event['onset']))
+        ends[note['staff']] = note['bar'], event['onset'] + event['length']
     records = []
     for mark in repeats:
-        bar, event = ends[mark['staff']]
-        onset = event['onset'] + event['length']
-        direction = dict(mark='repeat', text=mark['text'], placement='below', onset=onset, voice=1)
+        times = starts if mark['mark'] == 'metronome' else ends
+        bar, onset = times[mark['staff']]
+        direction = dict(mark=mark['mark'], text=mark['text'], placement=mark['placement'], onset=onset, voice=1)
         parts[0][bar].setdefault('markings', []).append(direction)
         records.append(dict(mark, bar=bar, onset=float(onset), voice=1))
     return records
