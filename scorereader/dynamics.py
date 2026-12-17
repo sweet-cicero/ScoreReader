@@ -351,6 +351,12 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         if (right - left >= 6 * space and lead.bar == first.bar and lead.onset == 0
                 and abs(lead.x - left) <= 1.5 * space):
             first = lead
+        # A word above a held upper note can extend over the second attack of the lower voice.
+        if (first.voice == 2 and first.onset > 0 and lead.bar == first.bar and lead.onset == 0
+                and not lead.rest and abs(lead.x - left) < space and symbol['y'] < staff['rows'][0]
+                and any(p.bar == lead.bar and p.onset == 0 and p.voice == 1 and not p.rest
+                        and abs(p.x - lead.x) <= 1.3 * space and p.length > first.onset for p in points)):
+            first = lead
     if 'rows' not in staff and symbol['mark'] in WORDS and 'box' in symbol:
         # A prefix can place the first word over the downbeat and the abbreviation over the next note.
         left = symbol['box'][0]

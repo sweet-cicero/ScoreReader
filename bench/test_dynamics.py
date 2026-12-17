@@ -270,6 +270,14 @@ class DynamicsTest(unittest.TestCase):
         wedge, level = attach(self.staves, bars, marks)
         self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 3, 1))
 
+    def test_word_over_a_sustained_upper_note(self):
+        for duration, y, expected in [(2, 80, (0, 1)), (1, 80, (1, 2)), (2, 155, (1, 2))]:
+            notes = [dict(x=110, onset=0, length=duration, voice=1), dict(x=120, onset=0, length=1, voice=2),
+                     dict(x=150, onset=1, length=1, voice=2)]
+            mark = dict(x=140, y=y, mark='dim.', box=[125, y - 5, 155, y + 5])
+            direction, = attach(self.staves, {0: [dict(notes=notes)]}, [mark])
+            self.assertEqual((direction['onset'], direction['voice']), expected)
+
     def test_prefix_on_downbeat(self):
         mark = dict(x=130, y=220, mark='cresc.', text='piu cres.', box=[78, 215, 150, 225])
         first, = attach(self.staves, self.bars, [mark])
