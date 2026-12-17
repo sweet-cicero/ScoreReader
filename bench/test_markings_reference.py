@@ -60,6 +60,12 @@ class ReferenceTest(unittest.TestCase):
                      _run('Arial', 'Do the ', y=170), _run('Arial-Bold', 'ritard', x=35, y=170)])
         self.assertEqual([m['mark'] for m in row['marks']], ['ritardando'])
 
+    def test_repeat_after_a_line_break(self):
+        row = _page([_run('Times', 'Read the words at the end.'),
+                     _run('Times', '(thrice)', y=104), _run('Times-Italic', 'Repeat “The refrain”', y=130),
+                     _run('EZPsaltica', 'a', y=180), _run('EZOmega', '(Twice)', y=216)])
+        self.assertEqual([m['y'] for m in row['marks']], [123.4, 209.4])
+
     def test_printed_ison_position(self):
         row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
                      _run('Times', 'Ab', x=65), _run('TimesNewRoman,Bold', 'F♮', y=90)])
