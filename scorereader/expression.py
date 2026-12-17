@@ -112,7 +112,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         text = ' '.join(words)
         if repeat:
             text = _quotes(text)
-        mark = normalize('[' + text if token == ']' and start and row[start - 1]['text'] == '[' else text)
+        left = row[start - 1]['text'] if start else ''
+        mark = normalize(left + text if (left, token) in (('[', ']'), ('(', ')')) else text)
         if mark:
             match = j + 1, mark, text
     return match
@@ -124,6 +125,9 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     after = row[end] if end < len(row) else None
     if mark == 'repeat':
         if _COUNT.fullmatch(word['text']):
+            if before and not after and re.fullmatch(r'[A-G][♯♭♮]?', before['text']):
+                # An ison pitch can touch the repeat count above the barline.
+                return False
             if after and after['text'].lower() in ('third', 'fourth') and word['text'].endswith(':'):
                 return False
             # A repeat count can follow the final lyric without a gap.

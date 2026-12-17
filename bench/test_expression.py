@@ -111,6 +111,12 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual((mark['text'], mark['target_x']), (text, 500))
         self.assertEqual(expression.vector([_word('twice', 470)], _STAVES), [])
         self.assertEqual(expression.vector([_word('THRICE', 120), _word('-', 158)], _STAVES), [])
+        words = [_word('A', 440), _word('(Twice)', 465)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(expression.without_markings(words, [mark]), words[:1])
+        words = [_word(t, 425 + i * 25) for i, t in enumerate(('(', 'Twice', ')'))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], '(Twice)')
         words = [_word('Twice:', 160), _word('Third', 185), _word('time:', 210)]
         mark, = expression.vector(words, _STAVES)
         bars = {0: [dict(notes=[dict(x=140, onset=1, length=2)]), dict(notes=[dict(x=185, onset=0, length=1)])]}
