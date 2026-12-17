@@ -1680,6 +1680,23 @@ def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
     return seq
 
 
+def _apli_under_curve(crop: np.ndarray) -> bool:
+    """Find one duration dot inside the lower curve of an oligon."""
+    pieces = cv2.connectedComponentsWithStats((crop > 0.25).astype(np.uint8))[2][1:]
+    if len(pieces) != 3:
+        return False
+    # The main stroke and the curve span most of the column.
+    stroke, curve, dot = sorted(pieces.tolist(), key=lambda p: p[1])
+    x, y, width, height, _ = stroke
+    left, top, w, h, _ = curve
+    a, b, u, v, area = dot
+    return (width > 0.5 * crop.shape[1] and width > 5 * height
+            and 0.8 * width <= w <= 1.2 * width and 3 * h <= w <= 6 * h
+            and y + height < top < y + 0.4 * width and abs(left - x) < 0.25 * width
+            and 0.3 * w < a + u / 2 - left < 0.65 * w and top < b and b + v <= top + h
+            and 0.05 * w <= u <= 0.17 * w and 0.05 * w <= v <= 0.17 * w and area >= 0.5 * u * v)
+
+
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
                          ocr: bool = False, language: str | None = None,
@@ -1908,6 +1925,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         steps = s_cls  # tuple of int deltas
         t_id = int(np.argmax(time_p[idx]))
         t_kind = TIME_CLASSES[t_id] if time_p[idx, t_id] >= 0.40 else 'none'
+        if steps == (1,) and t_kind == 'none' and _apli_under_curve(crops[kept_idx[idx]]):
+            t_kind = 'klasma'
         cx = (x0 + x1) / 2.0
         emitted: list[int] = []
         for s_idx, delta in enumerate(steps):

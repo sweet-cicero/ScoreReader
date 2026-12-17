@@ -67,3 +67,51 @@ class ByzantineRestBarTest(unittest.TestCase):
         self.assertEqual((mark['bar'], mark['onset']), (1, 2))
         self.assertEqual(check_exports(parts, names), {})
         self.assertEqual(check_split(parts, names), {})
+
+
+class ScannedOligonTest(unittest.TestCase):
+    @staticmethod
+    def _read(dots, timing='none'):
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from scorereader import byz_scan
+
+        image = np.full((400, 500), 255, np.uint8)
+        glyph = np.zeros((48, 48), np.float32)
+        glyph[24:28, 4:40] = 1
+        glyph[31:33, 7:42] = 1
+        glyph[32:39, 38:42] = 1
+        for x in dots:
+            glyph[35:38, x:x + 3] = 1
+        blank = np.zeros_like(glyph)
+        # Discard the first row. The remaining row must keep its original image columns.
+        rows = [dict(y0=20, yc=40, y1=60, cols=[(20, 100)], n_wide=1, x_span=80),
+                dict(y0=200, yc=220, y1=240, cols=[(20, 100), (120, 200), (220, 300)], n_wide=3, x_span=280)]
+        seg = dict(clean=image, scale=1, rows=rows)
+        steps = ['non_note', (1,), (-1,), (0,)]
+        times = ['none', timing, 'gorgon', 'dipli']
+        sp = np.eye(len(byz_scan.STEP_CLASSES))[[byz_scan.STEP_TO_ID[k] for k in steps]]
+        tp = np.eye(len(byz_scan.TIME_CLASSES))[[byz_scan.TIME_TO_ID[k] for k in times]]
+        with patch.object(byz_scan, 'segment_byzantine_image', return_value=seg), \
+                patch.object(byz_scan, 'is_byzantine_image', return_value=True), \
+                patch.object(byz_scan, 'extract_col_crop', side_effect=[blank, glyph, blank, blank]), \
+                patch.object(byz_scan, '_weights', return_value=None), \
+                patch.object(byz_scan, '_predict_geometric', return_value=(sp, tp, np.zeros((4, 8)))):
+            return byz_scan.read_byzantine_image(image)
+
+    def test_dot_inside_the_curve_before_a_gorgon(self):
+        page = self._read([21])
+        self.assertEqual([n['length'] for n in page['notes']], [1.5, 0.5, 3])
+        self.assertEqual(check_exports(page['parts'], page['names']), {})
+        self.assertEqual(check_split(page['parts'], page['names']), {})
+
+    def test_no_dot_or_unrelated_ink(self):
+        for dots in ([], [12], [20, 27]):
+            with self.subTest(dots=dots):
+                self.assertEqual([n['length'] for n in self._read(dots)['notes']], [0.5, 0.5, 3])
+
+    def test_keep_a_recognized_duration(self):
+        page = self._read([21], timing='gorgon')
+        self.assertEqual(page['notes'][0]['length'], 0.5)
