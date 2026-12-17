@@ -1,5 +1,9 @@
 """Check tempo, expression, and navigation instructions."""
 import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
 
 from scorereader import expression
 from scorereader.markings import DIRECTIONS
@@ -41,6 +45,30 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.without_markings(words, marks), lyrics + title)
         syllables = [dict(band=(0, i), x0=200, x1=220) for i in range(2)]
         self.assertEqual(expression.without_markings(syllables, marks, [words[-2], lyrics[4]]), syllables[1:])
+
+
+class ScanTest(unittest.TestCase):
+    def test_no_ocr(self):
+        with patch('scorereader.ocr.program', return_value=None):
+            self.assertEqual(expression.scan({}, _STAVES), [])
+
+    def test_printed_instructions(self):
+        from scorereader import ocr
+
+        if not ocr.available() or 'eng' not in ocr._discover_ocr_packs()[0]:
+            self.skipTest('Install Tesseract with English data for the scan test.')
+        labels = ['Allegro', 'Andante', 'Moderato', 'rit.', 'accel.', 'a tempo', 'Dolce', 'espressivo',
+                  'cantabile', 'D.C. al Fine', 'D.S. al Coda', 'Fine', 'Segno', 'To Coda', 'Largo', 'Andantino']
+        staves = [dict(rows=[y + 20 * i for i in range(5)], x0=20, x1=1580) for y in range(135, 1050, 250)]
+        ink = np.zeros((1100, 1600), dtype=np.uint8)
+        for i, text in enumerate(labels):
+            pos = 40 + 380 * (i % 4), 75 + 250 * (i // 4)
+            cv2.putText(ink, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        for staff in staves:
+            for row in staff['rows']:
+                cv2.line(ink, (20, row), (1580, row), 1, 2)
+        marks = expression.scan({'ink': ink, 'space': 20}, staves)
+        self.assertEqual([m['mark'] for m in marks], [expression.normalize(text) for text in labels])
 
 
 if __name__ == '__main__':

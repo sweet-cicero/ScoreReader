@@ -35,7 +35,7 @@ def normalize(text: str) -> str | None:
 
 
 def _key(text: str) -> str:
-    return text.lower().strip('() ,.*')
+    return text.lower().strip('() ,*').replace('.', '')
 
 
 def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
@@ -116,7 +116,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if space <= 0 or not staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space:
                     continue
                 distance = abs(y - lines[2]) / space
-                if 2.1 <= distance <= 12 and 0.38 * space <= height <= 4.5 * space:
+                # The first tempo can sit over the part labels at the left edge of a system.
+                reach = 18 if y < lines[0] and abs(x0 - staff['x0']) <= 4 * space else 12
+                if 2.1 <= distance <= reach and 0.38 * space <= height <= 4.5 * space:
                     choices.append((distance, index, space))
             if choices:
                 _, index, space = min(choices)
@@ -143,3 +145,83 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
         if not any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes):
             keep.append(word)
     return keep
+
+
+def _crops(ink, space: float, staves: list[dict]):
+    import cv2
+    import numpy as np
+
+    # Join adjacent letters. Small vertical gaps occur at the dots of i and in abbreviations.
+    rx, ry = max(1, round(0.45 * space)), max(1, round(0.13 * space))
+    mask = cv2.dilate(ink, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = []
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        x, y = x + rx, y + ry
+        w, h = w - 2 * rx, h - 2 * ry
+        if not (0.50 * space <= h <= 3.5 * space and 1.2 * space <= w <= 28 * space and 1.05 <= w / h <= 18):
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        d = min((abs(s['rows'][2] - cy) for s in staves if s['x0'] - space <= cx <= s['x1'] + space),
+                default=float('inf'))
+        if not 2.35 * space <= d <= 18 * space:
+            continue
+        crop = ink[y:y + h, x:x + w]
+        if 0.07 <= cv2.countNonZero(crop) / crop.size <= 0.63:
+            boxes.append((x, y, w, h))
+    return sorted(boxes, key=lambda b: (b[1], b[0]))
+
+
+def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
+    import os
+    import subprocess
+
+    import cv2
+    import numpy as np
+
+    from .ocr import _encode_tesseract_input
+
+    # A single column keeps Tesseract from joining different staff rows.
+    height, pitch, pad = 36, 72, 16
+    widths = [round(w * height / h) for x, y, w, h in boxes]
+    page = np.full((pitch * len(boxes), max(widths) + 2 * pad), 255, dtype=np.uint8)
+    for i, (x, y, w, h) in enumerate(boxes):
+        top = i * pitch + pad
+        crop = np.where(ink[y:y + h, x:x + w], 0, 255).astype(np.uint8)
+        page[top:top + height, pad:pad + widths[i]] = cv2.resize(crop, (widths[i], height))
+    try:
+        proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '6', '-l', 'eng',
+                               '-c', 'tessedit_create_tsv=1'],
+                              input=_encode_tesseract_input(page), capture_output=True,
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=12)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    words = []
+    for line in proc.stdout.decode('utf-8', errors='replace').splitlines():
+        fields = line.split('\t', 11)
+        if len(fields) != 12 or fields[0] != '5' or not fields[11].strip():
+            continue
+        left, top, width, high = map(int, fields[6:10])
+        i = (top + high // 2) // pitch
+        if not 0 <= i < len(boxes):
+            continue
+        x, y, w, h = boxes[i]
+        words.append(dict(x0=x + (left - pad) * w / widths[i], x1=x + (left + width - pad) * w / widths[i],
+                          top=y, bottom=y + h, text=fields[11].strip(), confidence=float(fields[10])))
+    return words
+
+
+def scan(layers: dict, staves: list[dict]) -> list[dict]:
+    """Read printed instructions outside the staves if English Tesseract is available."""
+    from .ocr import program
+
+    exe = program()
+    if not staves or not exe:
+        return []
+    ink = layers['ink']
+    boxes = _crops(ink, layers['space'], staves)
+    words = []
+    for i in range(0, len(boxes), 100):
+        words.extend(_scan_words(ink, boxes[i:i + 100], exe))
+    return vector(words, staves)
