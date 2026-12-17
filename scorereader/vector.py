@@ -2608,6 +2608,33 @@ def _choir_clefs(staves, clefs, words, width, opening_layout):
         clefs[staff['index']] = 'G8vb'
 
 
+def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) -> dict[int, int]:
+    """Find matching short barlines on different staves of one system."""
+    groups = {}
+    for staff in staves:
+        gap = staff['gap']
+        index = staff['index']
+        for number, stroke in enumerate(upright):
+            x = stroke['x']
+            if not staff['x0'] < x <= staff['x1'] + 0.2 * gap:
+                continue
+            start = (stroke['top'] - staff['top']) / gap
+            end = (stroke['bottom'] - staff['top']) / gap
+            # Some chant scores use a tick across the top line or a stroke down to the middle line.
+            tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.12
+            if not tick and not (abs(start) <= 0.12 and abs(end - 2) <= 0.12):
+                continue
+            if any(h['staff'] == index and h['x0'] - 0.2 * gap <= x <= h['x1'] + 0.2 * gap for h in heads):
+                continue
+            groups.setdefault((staff['system'], tick), []).append((number, index, x, gap))
+    bars = {}
+    for group in groups.values():
+        for number, index, x, gap in group:
+            if any(other != index and abs(x - xx) <= 0.1 * gap for _, other, xx, _ in group):
+                bars[number] = index
+    return bars
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -2699,10 +2726,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
     heads = [head for number, head in enumerate(heads)
              if not (number and heads[number - 1]['staff'] == head['staff'] and heads[number - 1]['place'] == head['place']
                      and heads[number - 1]['hollow'] == head['hollow'] and head['cx'] - heads[number - 1]['cx'] <= TWICE * head['gap'])]
-    # Bar lines: upright strokes over the whole height of a staff, excluding note stems whose tip reaches the outer line.
     bars = {staff['index']: [] for staff in staves}
     stems = []
-    for stroke in upright:
+    short = _short_barlines(staves, upright, heads)
+    for number, stroke in enumerate(upright):
+        if number in short:
+            bars[short[number]].append(stroke['x'])
+            continue
+        # A stem that reaches the outer line can look like a full barline.
         crossed = [staff for staff in staves if stroke['top'] <= staff['top'] + 0.3 * staff['gap']
                    and stroke['bottom'] >= staff['bottom'] - 0.3 * staff['gap']
                    and staff['x0'] - staff['gap'] <= stroke['x'] <= staff['x1'] + staff['gap']]
