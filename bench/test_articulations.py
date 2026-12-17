@@ -227,6 +227,14 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['target_x']) for m in marks],
                          [('breath-mark', 100), ('breath-mark', 340)])
 
+    def test_short_stem_cannot_confirm_a_breath_tick(self):
+        lower = dict(self.staff, rows=[240, 260, 280, 300, 320])
+        heads = self.heads + [dict(h, staff=1, cy=248, stems=[]) for h in self.heads]
+        points = np.int32([(112, 70), (118, 70), (118, 78), (116, 89), (114, 89), (112, 78)])
+        for offset in (0, 140):
+            cv2.fillConvexPoly(self.bare, points + [0, offset], 1)
+        self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)

@@ -952,7 +952,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             if (-4 < rel - sh / 2 < -0.3 and 0.22 <= sw < 0.48 and 0.67 < sh < 1.2
                     and 0.22 < w / h < 0.46 and 0.55 < fill < 0.92 and h >= 6
                     and _breath_tick(labels[y:y + h, x:x + w] == k)):
-                ticks.append((i, cx, cy, h))
+                # A short stem can separate from its notehead in a low-contrast scan.
+                # A pair of stems must not supply evidence for a pair of breath marks.
+                if not any(abs(head['cx'] - cx) < 0.6 * sp or
+                           (0 < cx - head['cx'] < sp and 0 < head['cy'] - cy < 1.8 * sp)
+                           for head in own):
+                    ticks.append((i, cx, cy, h))
             # Heavy strokes increase the width of a printed accent. A short hairpin has thin arms.
             wide_accent = 2.1 < sw <= 2.25 and fill > 0.42 and w / h <= 2
             if ((1.1 <= sw <= 2.1 or wide_accent) and 0.54 <= sh <= 1.48
@@ -1058,7 +1063,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         if not any(j != i and abs(x - cx) < sp and abs(h - height) < 0.2 * sp for j, x, _, height in ticks):
             continue
         target = _near_head(by_staff[i], cx, cy, sp, 'breath-mark')
-        if target is None or any(abs(head['cx'] - cx) < 0.6 * sp for head in by_staff[i]):
+        if target is None:
             continue
         if any(m['mark'] == 'breath-mark' and m['staff'] == i and abs(m['x'] - cx) < sp for m in out):
             continue
