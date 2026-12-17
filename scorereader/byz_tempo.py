@@ -156,17 +156,21 @@ def scanned_words(grey) -> list[dict]:
     return words
 
 
-def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict], *, phrase_end=None) -> bool:
-    """Check for an ison over an oligon in the opening phrase of a scan."""
+def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict], *,
+                 phrase_start=0, phrase_end=None) -> bool:
+    """Check for an ison over an oligon near the tempo sign of a verse."""
     import cv2
 
     limit = row['y1'] if phrase_end is None else phrase_end
-    if not any(w['text'] in _NAMES and w['top'] <= limit for w in tempos):
+    if not any(w['text'] in _NAMES and phrase_start <= w['top'] <= limit for w in tempos):
         return False
     width = right - left
-    crop = clean[row['y0']:row['y1'] + 1, left:right]
-    if not 1.5 * crop.shape[0] <= width <= 3 * crop.shape[0]:
+    height = row['y1'] + 1 - row['y0']
+    if not 1.5 * height <= width <= 3 * height:
         return False
+    # The hook can extend above the detected row.
+    top = max(0, row['y0'] - round(0.1 * width))
+    crop = clean[top:row['y1'] + 1, left:right]
     # The upper hook and the lower stroke span the same column.
     rects = cv2.connectedComponentsWithStats((crop < 190).astype('uint8'))[2][1:]
     bars = sorted((y, h) for x, y, w, h, area in rects if w >= 0.8 * width and area > 0.04 * width ** 2)

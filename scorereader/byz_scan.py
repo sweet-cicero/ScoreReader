@@ -1872,14 +1872,15 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     for idx, (ri, x0, x1) in enumerate(col_meta):
         s_id = chosen_sids[idx]
         s_cls = STEP_CLASSES[s_id]
-        # The opening phrase can span two rows. Check for an accent in a run of isons.
-        if (ri < 2 and s_cls == 'non_note' and idx not in reset_actions
+        # A verse can start on any row. Check for an accent in a run of isons.
+        if (s_cls == 'non_note' and idx not in reset_actions
                 and any(0 <= idx + a and idx + b < len(col_meta)
                         and col_meta[idx + a][0] == col_meta[idx + b][0] == ri
                         and STEP_CLASSES[chosen_sids[idx + a]] == STEP_CLASSES[chosen_sids[idx + b]] == (0,)
                         for a, b in ((-2, -1), (-1, 1), (1, 2)))
                 and byz_tempo.opening_ison(clean, rows[ri], x0, x1, scan_tempos,
-                                           phrase_end=rows[min(1, len(rows) - 1)]['y1'])):
+                                           phrase_start=rows[ri - 2]['y1'] if ri >= 2 else 0,
+                                           phrase_end=rows[min(ri + 1, len(rows) - 1)]['y1'])):
             s_cls = (0,)
         if s_cls == 'non_note':
             act_entry = reset_actions.get(idx)

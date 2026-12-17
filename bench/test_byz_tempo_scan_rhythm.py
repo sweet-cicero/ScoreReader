@@ -19,20 +19,20 @@ class ScannedTempoRhythmTest(unittest.TestCase):
                 spans = byz_scan._neume_columns(np.repeat(full, scale) * scale, np.repeat(core, scale) * scale, scale)
                 self.assertEqual(spans, [[0, 3 * scale], [12 * scale, 16 * scale], [17 * scale, 20 * scale]])
 
-    def _opening(self, neighbor):
-        image = np.full((320, 400), 255, np.uint8)
+    def _opening(self, neighbor, start=0):
+        image = np.full((320 + start, 400), 255, np.uint8)
         rows = []
-        for y in (0, 160):
+        for y in range(0, 320 + start, 160):
             cols = [(x, x + 100) for x in (20, 140, 260)]
-            rows.append(dict(y0=y + 15, y1=y + 65, yc=y + 40, cols=cols, x_span=340, n_wide=3))
+            rows.append(dict(y0=y + (26 if start else 15), y1=y + 65, yc=y + 40, cols=cols, x_span=340, n_wide=3))
             image[y + 36:y + 46, 145:232] = 0
             image[y + 18:y + 46, 145:153] = 0
             image[y + 52:y + 65, 140:240] = 0
         seg = dict(rows=rows, clean=image, scale=1)
-        sign = dict(text='𝂟', top=201, bottom=235, x0=245, x1=260)
-        steps = [(0,), 'non_note', neighbor] * 2
+        sign = dict(text='𝂟', top=201 + start, bottom=235 + start, x0=245, x1=260)
+        steps = [(0,)] * (3 * start // 160) + [(0,), 'non_note', neighbor] * 2
         step = np.eye(len(byz_scan.STEP_CLASSES))[[byz_scan.STEP_TO_ID[s] for s in steps]]
-        preds = step, np.zeros((6, len(byz_scan.TIME_CLASSES))), np.zeros((6, 8))
+        preds = step, np.zeros((len(step), len(byz_scan.TIME_CLASSES))), np.zeros((len(step), 8))
         with patch.object(byz_scan, 'segment_byzantine_image', return_value=seg), \
                 patch.object(byz_scan, 'is_byzantine_image', return_value=True), \
                 patch.object(byz_scan, 'extract_col_crop', return_value=np.zeros((48, 48))), \
@@ -48,6 +48,12 @@ class ScannedTempoRhythmTest(unittest.TestCase):
         self.assertEqual((mark['staff'], mark['bar'], mark['onset']), (1, 0, 5))
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_later_verse_keeps_hooks_above_the_row(self):
+        result = self._opening((0,), start=320)
+        self.assertEqual(len(result['notes']), 12)
+        mark, = result['markings']
+        self.assertEqual((mark['staff'], mark['bar'], mark['onset']), (3, 0, 11))
 
     def test_reject_an_accent_without_two_isons_in_the_same_row(self):
         result = self._opening((1,))
