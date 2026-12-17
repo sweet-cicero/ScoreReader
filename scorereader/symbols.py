@@ -2328,13 +2328,51 @@ def _matching_chords(row: list[dict], other: list[dict], space: float) -> bool:
     return True
 
 
+def _label_bar(layers: dict, head: dict) -> float | None:
+    """Check for a barline that the reader used as a stem below a shaded label."""
+    grey = layers.get('grey')
+    if grey is None or len(head['stems']) != 1:
+        return None
+    staff = layers['staves'][head['staff']]
+    space, stem = staff['space'], head['stems'][0]
+    top, bottom = staff['rows'][0], staff['rows'][-1]
+    if (stem['direction'] != 'down' or stem.get('end') is None
+            or not 0.25 * space < top - head['cy'] < 2 * space
+            or abs(stem['end'] - bottom) > 0.25 * space):
+        return None
+    x = round(stem['x'])
+    y0, y1 = round(top - 1.5 * space), round(top - 0.25 * space)
+    if y0 < 0 or x < 5 * space or x + 4 * space > grey.shape[1]:
+        return None
+    # The gray background and black text end at the point of the label.
+    label = grey[y0:y1, round(x - 5 * space):x]
+    after = grey[y0:y1, round(x + 2 * space):round(x + 4 * space)]
+    if ((label < 205).mean() < 0.8 or ((label > 65) & (label < 200)).mean() < 0.35
+            or (label < 55).mean() < 0.12 or (after > 220).mean() < 0.7):
+        return None
+    pad = round(0.3 * space)
+    strip = layers['ink'][round(top):round(bottom), x - pad:x + pad + 1]
+    columns = np.flatnonzero((strip != 0).mean(axis=0) > 0.95)
+    if len(columns) >= 0.12 * space:
+        return float(x - pad + np.median(columns))
+    return None
+
+
 def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
-    """Reject a curved handwritten arrow before a bar of matching chords."""
+    """Reject noteheads on handwritten arrows and pointed labels."""
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
         return heads
     staves = layers['staves']
     rejected = set()
     for head in heads:
+        bar = _label_bar(layers, head)
+        if bar is not None:
+            rejected.add(id(head))
+            edges = bars[head['staff']]
+            if not any(abs(edge - bar) < staves[head['staff']]['space'] for edge in edges):
+                edges.append(bar)
+                edges.sort()
+            continue
         if (not head.get('hollow') or head.get('dot') or head.get('sign') is not None
                 or len(head['stems']) != 1 or (head.get('hole') or 0) < 0.30):
             continue

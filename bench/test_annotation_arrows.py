@@ -34,6 +34,23 @@ class AnnotationArrowTest(unittest.TestCase):
         cv2.line(ink, (104, 306), (104, 368), 1, 2)
         self.assertIn(self.arrow, self.read())
 
+    def test_shaded_label_above_a_barline(self):
+        grey = np.full((420, 500), 255, np.uint8)
+        grey[188:216, 50:235] = 140
+        grey[190:214, 60:220:4] = 10
+        grey[220:301, 197:204] = 10
+        self.layers.update(grey=grey, ink=grey < 90)
+        heads = [dict(staff=1, cx=218, cy=y, stems=[dict(direction='down', x=200, end=300)])
+                 for y in (190, 210)]
+        bars = {1: [60, 440]}
+        self.assertEqual(without_annotation_arrows(self.layers, heads, bars), [])
+        self.assertEqual(bars[1], [60, 200, 440])
+        self.layers['ink'][245:265] = 0
+        self.assertEqual(without_annotation_arrows(self.layers, heads, bars), heads)
+        self.layers['ink'] = grey < 90
+        grey[188:216, 50:235] = 255
+        self.assertEqual(without_annotation_arrows(self.layers, heads, bars), heads)
+
     def test_different_rhythm_or_system(self):
         self.layers['staves'][0]['system'] = 1
         self.assertIn(self.arrow, self.read())
