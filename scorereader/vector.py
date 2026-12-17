@@ -2648,21 +2648,23 @@ class _Pause(NamedTuple):
     end: Fraction
     next_x: float | None
     centered: bool
+    voice_entry: bool
 
 
 def _alternate_rests(a: _Pause, b: _Pause, gap: float) -> bool:
     """Check a rest at the start of one part and at the end of the other."""
-    if not a.centered or not b.centered:
-        return False
     first, last = (a, b) if a.onset == 0 else (b, a)
-    if first.onset or last.next_x is not None:
+    if first.onset or last.next_x is not None or not last.centered:
+        return False
+    if not (first.centered or first.voice_entry):
         return False
     return (any(not n['onset'] and abs(n['x'] - first.x) < 0.75 * gap for n in last.bar['notes'])
             and any(n['onset'] + first.length == last.onset and abs(n['x'] - last.x) < 0.75 * gap
                     for n in first.bar['notes']))
 
 
-def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed: dict) -> None:
+def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed: dict,
+                   voice_leading: dict | None = None) -> None:
     """Check aligned rests when both staves need the same total duration."""
     candidates = []
     for staff, bar, edges in parts:
@@ -2683,7 +2685,10 @@ def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed
             end = max(n['onset'] + n['length'] for n in notes) + length
             central = centered.get(index, {}).get(x) == length
             next_x = min((n['x'] for n in after), default=None)
-            current = _Pause(bar, x, length, onset, end, next_x, central)
+            # A whole rest in the silent voice confirms an offset rest before a solo entry.
+            entry = ((voice_leading or {}).get(index, {}).get(x) == length
+                     and len({n['voice'] for n in notes}) == 1)
+            current = _Pause(bar, x, length, onset, end, next_x, central, entry)
             for other in candidates:
                 if bar is other.bar or other.bar.get('rests') or not (central or other.centered) or end != other.end:
                     continue
@@ -3778,7 +3783,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         for bi in range(sys_nbars):
             if uniform_active and printed_rests:
                 _paired_pauses([(s, slot_bars[s['number']][bi], bars[s['index']]) for s in sys_st],
-                               centered, printed_rests)
+                               centered, printed_rests, voice_leading)
             active_durs = []
             measure_rests = []
             for bs in slot_bars.values():
