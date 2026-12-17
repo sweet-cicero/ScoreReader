@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+import numpy as np
+
 from bench.audit_markings import check_exports
 from bench.test_abc_roundtrip import _note
 from scorereader import byz_repeats, byz_tempo, cli
@@ -21,6 +23,19 @@ def _header(speed='150'):
 
 
 class ByzantineTempoTest(unittest.TestCase):
+    def test_scan_over_a_different_tempo(self):
+        old = byz_tempo.words(_header())
+        grey = np.full((140, 150), 255, np.uint8)
+        grey[32:42, 60:67] = 0
+        grey[31:38, 73:77] = 0
+        grey[31:38, 79:83] = 0
+        # Without a stroke above the chi, the scan gives no tempo.
+        self.assertEqual(byz_tempo.visible_words(grey, old, 1, 1), [])
+        grey[27:30, 61:65] = 0
+        with patch('scorereader.metronome._speed', return_value='84'):
+            mark, = byz_tempo.visible_words(grey, old, 1, 1)
+        self.assertEqual((mark['text'], mark['top']), ('♩ = 84', 27))
+
     def test_staffless_page_keeps_original_image(self):
         original, flat = object(), object()
         with patch.object(cli, 'load', return_value=(original, 'test')), \

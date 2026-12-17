@@ -522,7 +522,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     pg = pdf.pages[page - 1]
                     sx = grey.shape[1] / float(pg.width)
                     sy = grey.shape[0] / float(pg.height)
-                    from .vector import extract_decoded_pdf_words  # noqa: PLC0415
+                    from .vector import covered_score, extract_decoded_pdf_words  # noqa: PLC0415
                     raw_words, _ = extract_decoded_pdf_words(pg)
                     skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
                                   'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
@@ -536,7 +536,10 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     page_text = ' '.join(w['text'] for w in kept[:40])
                     if kept:
                         from . import byz_tempo  # noqa: PLC0415
-                        kept.extend(byz_tempo.words(pg.chars))
+                        tempos = byz_tempo.words(pg.chars)
+                        if tempos and covered_score(pg):
+                            tempos = byz_tempo.visible_words(grey, tempos, sx, sy)
+                        kept.extend(tempos)
                         pdf_words = [{
                             'text': w['text'],
                             'fontname': w.get('fontname', ''),

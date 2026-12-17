@@ -48,6 +48,47 @@ def words(chars: list[dict]) -> list[dict]:
     return result
 
 
+def visible_words(grey, headers: list[dict], sx: float, sy: float) -> list[dict]:
+    """Read the visible sign and digits when a new scan covers an earlier PDF header."""
+    import cv2
+
+    from .metronome import _speed
+
+    result = []
+    for word in headers:
+        # A new scan can move the header to another row. Search the entire column.
+        size = (word['bottom'] - word['top']) * sy
+        start = max(0, int(word['x0'] * sx - 1.5 * size))
+        stop = min(grey.shape[1], int(word['x1'] * sx + 1.5 * size))
+        if start >= stop:
+            continue
+        ink = (grey[:, start:stop] < 190).astype('uint8')
+        rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+        for x, y, w, h, _ in rects:
+            if not (0.35 * size < h < 0.7 * size and 0.5 * h < w < h):
+                continue
+            # The tempo sign has one or two short strokes above the Greek chi.
+            ticks = [(a, b) for a, b, u, v, _ in rects if abs(a + u / 2 - x - w / 2) < 0.75 * w
+                     and y - 0.7 * h <= b < y and abs(b + v - y) < 0.27 * h
+                     and 0.3 * w <= u <= 0.95 * w and 0.15 * h <= v <= 0.5 * h]
+            if len(ticks) not in (1, 2):
+                continue
+            digits = sorted((a, b, u, v) for a, b, u, v, _ in rects if 0.5 * h < v < 0.85 * h
+                            and 0.12 * h < u < 0.65 * h and x + w + 0.2 * h <= a < x + w + 2.2 * h
+                            and abs(b - y) < 0.4 * h)
+            if len(digits) not in (2, 3):
+                continue
+            left = digits[0][0]
+            right = digits[-1][0] + digits[-1][2]
+            top = min(b for _, b, _, _ in digits)
+            bottom = max(b + v for _, b, _, v in digits)
+            speed = _speed(ink[top:bottom, left:right])
+            if speed:
+                result.append(dict(text=f'♩ = {speed}', x0=(min(a for a, _ in ticks) + start) / sx,
+                                   x1=(right + start) / sx, top=min(b for _, b in ticks) / sy, bottom=(y + h) / sy))
+    return result
+
+
 def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> list[dict]:
     """Use the first melody row below each tempo sign. Skip rows with only a mode signature."""
     tempos = {}
