@@ -1,0 +1,45 @@
+"""Check the beat, tempo, voice, and time of metronome marks."""
+import unittest
+from xml.etree import ElementTree as ET
+
+from bench.audit_markings import check_exports
+from bench.compare_markings import _has_assignment, compare
+from bench.test_abc_roundtrip import _note
+from scorereader import markings
+from scorereader.abc_export import to_abc
+from scorereader.music import musicxml
+
+
+class MetronomeTest(unittest.TestCase):
+    def test_tempo_change(self):
+        staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]
+        bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=x) for t, x in enumerate((60, 120, 180, 240))],
+                   key=0, clef='G')
+        symbols = [dict(mark='metronome', x=x, y=72, text=text)
+                   for x, text in [(42, '♩ = 76'), (176, '𝅗𝅥. = 43'), (240, '♪ = 95')]]
+        result = markings.attach(staves, {0: [bar]}, symbols)
+        self.assertEqual([m['onset'] for m in result], [0, 2, 3])
+        self.assertTrue(_has_assignment(result[0]))
+        self.assertFalse(_has_assignment(dict(result[0], text=None)))
+        self.assertEqual(compare(result, [dict(m, text='♩ = 99') for m in result])[0], result)
+        parts = [[bar]]
+        xml = ET.fromstring(musicxml(parts))
+        self.assertEqual([e.text for e in xml.findall('.//beat-unit')], ['quarter', 'half', 'eighth'])
+        self.assertEqual([e.text for e in xml.findall('.//per-minute')], ['76', '43', '95'])
+        self.assertEqual(len(xml.findall('.//metronome/beat-unit-dot')), 1)
+        self.assertEqual([e.get('tempo') for e in xml.findall('.//sound')], ['76', '129', '47.5'])
+        for field in ['[Q:1/4=76]', '[Q:3/4=43]', '[Q:1/8=95]']:
+            self.assertIn(field, to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
+    def test_invalid_tempo(self):
+        for text in ['♩ = 0', '♩ = 80]A', 'unknown = 90', '']:
+            mark = dict(mark='metronome', onset=0, text=text)
+            bar = dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[mark], key=0, clef='G')
+            for export in (musicxml, to_abc):
+                with self.assertRaisesRegex(ValueError, 'metronome'):
+                    export([[bar]])
+
+
+if __name__ == '__main__':
+    unittest.main()

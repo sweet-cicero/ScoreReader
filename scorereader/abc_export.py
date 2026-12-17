@@ -427,6 +427,10 @@ _ABC_SYMBOLS = {
 
 def _marking_abc(item: dict) -> str:
     mark = item['mark']
+    if mark == 'metronome':
+        from .metronome import tempo
+        _, _, beat, speed = tempo(item.get('text', ''))
+        return f'[Q:{beat.numerator}/{beat.denominator}={speed}]'
     if mark not in DIRECTIONS:
         raise ValueError(f'Unknown direction {mark!r}.')
     text = direction_text(item)

@@ -2045,10 +2045,19 @@ def direction_text(item: dict) -> str:
 def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     """Measure the offset from the MusicXML cursor, in divisions."""
     mark = item['mark']
-    default = 'above' if mark in DIRECTIONS else 'below'
+    sound = ''
+    default = 'above' if mark in DIRECTIONS or mark == 'metronome' else 'below'
     placement = 'above' if item.get('placement', default) == 'above' else 'below'
     if mark in ('segno', 'coda'):
         symbol = f'<{mark}/>'
+    elif mark == 'metronome':
+        from .metronome import tempo
+        name, dotted, beat, speed = tempo(item.get('text', ''))
+        dot = '<beat-unit-dot/>' if dotted else ''
+        symbol = (f'<metronome><beat-unit>{name}</beat-unit>{dot}'
+                  f'<per-minute>{speed}</per-minute></metronome>')
+        # MusicXML playback uses quarter notes per minute, regardless of the printed beat.
+        sound = f'<sound tempo="{float(4 * beat * speed):g}"/>'
     elif mark in DIRECTIONS:
         symbol = f'<words>{escape(_clean_xml_text(direction_text(item)))}</words>'
     elif mark in LEVELS:
@@ -2064,7 +2073,7 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     offset = int((item['onset'] - position) * ticks)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
-            f'<offset sound="yes">{offset}</offset><voice>{voice}</voice></direction>')
+            f'<offset sound="yes">{offset}</offset><voice>{voice}</voice>{sound}</direction>')
 
 
 def _xml_divisions(bars: list[dict]) -> int:

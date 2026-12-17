@@ -507,8 +507,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     if ch.isspace():
                         i += 1
                         continue
-                    # Inline field [K:...] or [M:...]
-                    if ch == '[' and i + 2 < n and b_content[i + 2] == ':' and b_content[i + 1] in 'KM':
+                    # Inline key, meter, or tempo.
+                    if ch == '[' and i + 2 < n and b_content[i + 2] == ':' and b_content[i + 1] in 'KMQ':
                         end = b_content.find(']', i + 1)
                         if end == -1:
                             raise AssertionError(f'Unclosed inline field in {b_content!r}')
@@ -531,6 +531,17 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                     key_map = key_alters(cur_key)
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
+                        elif field.startswith('Q:'):
+                            match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})', field)
+                            assert match, f'Invalid tempo field {field!r}.'
+                            dotted = match[1] == '3'
+                            denom = int(match[2])
+                            if dotted:
+                                assert denom % 2 == 0
+                                denom //= 2
+                            glyph = {1: '𝅝', 2: '𝅗𝅥', 4: '♩', 8: '♪'}[denom]
+                            text = glyph + ('.' if dotted else '') + ' = ' + match[3]
+                            markings.append(dict(mark='metronome', onset=pos, text=text))
                         i = end + 1
                         continue
                     if ch == '.':
@@ -991,7 +1002,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         text = item.get('text') or DIRECTIONS[mark]
         symbol = mark in ('segno', 'coda') or (mark in _DIRECTIONS.values() and text == DIRECTIONS[mark])
         expected.append((_frac(item['onset']), mark, '' if symbol else text,
-                         '' if symbol else item.get('placement', 'above')))
+                         '' if symbol or mark == 'metronome' else item.get('placement', 'above')))
     actual = [(m['onset'], m['mark'], m.get('text', ''), m.get('placement', '')) for m in parsed['markings']]
     assert sorted(actual) == sorted(expected), f'{label} directions {actual} != {expected}'
 
@@ -1695,6 +1706,14 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                                 item['mark'] = wedges[number] = kind
                             else:
                                 continue
+                        elif symbol.tag == 'metronome':
+                            # Ignore metric modulation. Only a numeric tempo specifies beats per minute.
+                            rate = symbol.findtext('per-minute', '')
+                            if rate.isdigit() and symbol.findtext('beat-unit') in ('whole', 'half', 'quarter', 'eighth'):
+                                glyph = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}[symbol.findtext('beat-unit')]
+                                text = glyph + '.' * len(symbol.findall('beat-unit-dot')) + ' = ' + rate
+                                markings.append(dict(item, mark='metronome', text=text))
+                            continue
                         elif symbol.tag == 'dynamics' and len(symbol):
                             item['mark'] = symbol[0].tag
                         elif symbol.tag == 'words' and word_mark(symbol.text or ''):

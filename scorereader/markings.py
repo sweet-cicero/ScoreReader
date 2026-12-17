@@ -17,6 +17,7 @@ DIRECTIONS = {
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
+_DIRECTION_MARKS = frozenset(DIRECTIONS) | {'metronome'}
 ARTICULATIONS = frozenset({'staccato', 'accent', 'tenuto', 'breath-mark', 'caesura'})
 ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
@@ -31,7 +32,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
     mark = symbol['mark']
     x = symbol.get('target_x', symbol['x'])
     after = mark in ('breath-mark', 'caesura', 'fine', 'to-coda') or mark.startswith(('da-capo', 'dal-segno'))
-    allow_rest = mark in DIRECTIONS or mark in ('fermata', 'caesura', 'breath-mark')
+    allow_rest = mark in _DIRECTION_MARKS or mark in ('fermata', 'caesura', 'breath-mark')
     candidates = []
     preferred = 1 if side == 'above' else 2
     for bi, bar in enumerate(bars):
@@ -42,7 +43,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if 'x' not in event or event['length'] <= 0 or (event.get('rest') and not allow_rest):
                 continue
             dx = (event['x'] - x) / space
-            if mark not in DIRECTIONS and not after and abs(dx) > 2.2:
+            if mark not in _DIRECTION_MARKS and not after and abs(dx) > 2.2:
                 continue
             # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
             follows = after and dx > 0.45
@@ -51,7 +52,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             candidates.append((rank, bi, event))
     if candidates:
         _, bi, event = min(candidates, key=lambda c: c[0])
-        if not after and mark not in DIRECTIONS and not event.get('rest'):
+        if not after and mark not in _DIRECTION_MARKS and not event.get('rest'):
             # Shifted heads in a chord can put the wrong voice closer to a mark.
             for note in bars[bi]['notes']:
                 if note.get('rest') or note.get('voice', 1) != preferred or 'x' not in note:
@@ -73,7 +74,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
     signs = [m for m in symbols if m['mark'] in ('coda', 'segno') and not m.get('text')]
     for symbol in symbols:
         mark = symbol['mark']
-        if mark not in DIRECTIONS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
+        if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
         owner = _staff(staves, symbol)
         if owner is None:
@@ -137,7 +138,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         seen[key] = symbol
         record = dict(mark=mark, staff=i, bar=bi, onset=float(onset), voice=voice, placement=side,
                       x=float(symbol['x']), y=float(symbol['y']))
-        if mark in DIRECTIONS:
+        if mark in _DIRECTION_MARKS:
             direction = dict(mark=mark, onset=onset, voice=voice, placement=side)
             if 'box' in symbol:
                 record['box'] = list(map(float, symbol['box']))

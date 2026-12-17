@@ -40,6 +40,8 @@ def _has_assignment(mark: dict) -> bool:
     fields = ['staff', 'bar', 'voice', 'onset']
     if mark['mark'] not in ACCIDENTAL_ALTERS:
         fields.append('placement')
+    if mark['mark'] == 'metronome':
+        fields.append('text')
     if mark['mark'] in HAIRPINS:
         fields.extend(('x2', 'end_bar', 'end_onset'))
     return all(mark.get(key) is not None for key in fields)
