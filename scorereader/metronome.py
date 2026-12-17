@@ -272,6 +272,11 @@ def _scan_beat(ink, rect):
     if hierarchy is not None and any(cv2.contourArea(c) >= 0.05 * w * w
                                      for c, row in zip(contours, hierarchy[0]) if row[3] >= 0):
         return '𝅗𝅥'
+    # A gap at the lower edge can open a hollow head. Count white pixels between the two sides.
+    head = glyph[-min(w, h // 2):]
+    gaps = w - head.argmax(axis=1) - head[:, ::-1].argmax(axis=1) - head.sum(axis=1)
+    if (head.any(axis=1) & (gaps > 0.28 * w)).sum() > 0.25 * w:
+        return '𝅗𝅥'
     return '♩'
 
 

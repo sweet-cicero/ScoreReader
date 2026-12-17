@@ -376,6 +376,11 @@ class MetronomeTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('108', 2, 85, 90)]):
             mark, = metronome.scan(dict(ink=ink, space=20), [staff])
             self.assertEqual(mark['text'], '♩ = c. 108')
+            # A damaged half note can have a gap that reaches the bottom of the head.
+            ink[70:79, 34:42] = 0
+            mark, = metronome.scan(dict(ink=ink, space=20), [staff])
+            self.assertEqual(mark['text'], '𝅗𝅥 = c. 108')
+            ink[70:79, 34:42] = 1
         ink[:, 94:] = 0
         ink[63:82, 94:112] = 1
         ink[78:82, 114:118] = 1
