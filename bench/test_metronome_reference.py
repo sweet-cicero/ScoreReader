@@ -30,6 +30,15 @@ class MetronomeReferenceTest(unittest.TestCase):
         mark, = tempo_marks([_span('EngraverTextT', '{q = c 108}', 8)])
         self.assertEqual(mark['text'], '♩ = c. 108')
 
+    def test_music_font_equals_sign(self):
+        beat = _span('Petrucci', 'h »', 8)
+        rate = _span('Times', 'ca. 44', 24)
+        mark, = tempo_marks([beat, rate])
+        self.assertEqual(mark['text'], '𝅗𝅥 = ca. 44')
+        mark, = tempo_marks([_span('Maestro', 'q»96', 8)])
+        self.assertEqual(mark['text'], '♩ = 96')
+        self.assertEqual(tempo_marks([_span('Times', 'q»96', 8)]), [])
+
     def test_limit_after_beat(self):
         note = _span('Petrucci', 'h', 8)
         rate = _span('Times', 'no faster than 60', 15)

@@ -9,7 +9,7 @@ _BEATS = {'𝅝': ('whole', 1), '𝅗𝅥': ('half', 2), '♩': ('quarter', 4), '♪
 
 def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     """Return the beat name, dot, duration in whole notes, and beats per minute."""
-    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:c\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
+    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
     if not match:
         match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
     if not match:
@@ -103,11 +103,19 @@ def _limits(chars: list[dict], fonts: set, staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _baseline(char: dict) -> float:
+    if 'matrix' in char and 'y1' in char and char['matrix'][1] == 0:
+        return char['top'] + char['y1'] - char['matrix'][5]
+    return char['bottom']
+
+
 def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict]:
     """Join a music glyph with digits from a separate text font."""
     marks = _limits(chars, music_fonts, staves)
     for eq in chars:
-        if eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']:
+        # Petrucci and Maestro use the code for a closing guillemet for the equals sign.
+        music_eq = _unpack(eq['text']) == '»' and re.search(r'Maestro|Petrucci', eq['fontname'])
+        if not music_eq and (eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']):
             continue
         x, y, size = eq['x0'], eq['bottom'], eq['size']
         if size < 1:
@@ -126,20 +134,29 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             beat += '.'
         private = eq['text'] != '='
         # The digits can use a different private font from the equals sign.
-        digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and abs(c['bottom'] - y) <= 0.5 * size
-                         and (c['text'] != _unpack(c['text']) if private else c['fontname'] not in music_fonts)
-                         and _unpack(c['text']).strip()), key=lambda c: c['x0'])
+        if music_eq:
+            baseline = _baseline(eq)
+            digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and _unpack(c['text']).strip()
+                             and abs(_baseline(c) - baseline) < 0.22 * size), key=lambda c: c['x0'])
+        else:
+            digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and abs(c['bottom'] - y) <= 0.5 * size
+                             and (c['text'] != _unpack(c['text']) if private else c['fontname'] not in music_fonts)
+                             and _unpack(c['text']).strip()), key=lambda c: c['x0'])
         right = eq['x1']
         rate = ''
         # EngraverTextT uses a single glyph for the abbreviation c. before an approximate speed.
-        approximate = False
+        approximate = ''
+        prefix = ''.join(_unpack(c['text']) for c in digits[:3])
+        if prefix.startswith(('ca.', 'c.')) and all(len(c['text']) == 1 for c in digits[:3]):
+            approximate = 'ca.' if prefix.startswith('ca.') else 'c.'
+            right = digits[len(approximate) - 1]['x1']
+            digits = digits[len(approximate):]
+        elif prefix.startswith('c') and 'EngraverText' in digits[0]['fontname'] and digits[0]['x0'] - right <= 0.9 * size:
+            approximate = 'c.'
+            right = digits[0]['x1']
+            digits = digits[1:]
         for c in digits:
             digit = _unpack(c['text'])
-            if (not rate and not approximate and digit == 'c' and 'EngraverText' in c['fontname']
-                    and c['x0'] - right <= 0.9 * size):
-                approximate = True
-                right = c['x1']
-                continue
             if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–-]', digit):
                 break
             rate += digit
@@ -147,12 +164,11 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
             continue
         if approximate:
-            rate = 'c. ' + rate
+            rate = approximate + ' ' + rate
         # The font box can extend into a different staff. Measure from the beat glyph baseline.
         offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
         if 'matrix' in note and 'y1' in note and note['matrix'][1] == 0:
-            baseline = note['top'] + note['y1'] - note['matrix'][5]
-            center = baseline - note['size'] / 4
+            center = _baseline(note) - note['size'] / 4
             offset = (eq['top'] + y) / 2 - center
         # A combined glyph can extend over an instruction above the tempo. Use the smaller digit height.
         center = (eq['top'] + y) / 2 - offset
@@ -162,7 +178,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             if not mark['opening']:
                 # The preceding words share the text font baseline of the equals sign.
                 target = _phrase_left(chars, music_fonts, [left, eq['top'], right, y])
-                if target == left and approximate:
+                if target == left and (approximate or music_eq):
                     target = _phrase_left(chars, music_fonts, [left, center - half, right, center + half])
                 if (target == left and eq['text'] == '\uf0f2'
                         and left - staves[mark['staff']]['x0'] < 5 * size):

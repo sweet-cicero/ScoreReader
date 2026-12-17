@@ -231,6 +231,23 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn('[Q:"♩ = c. 108"]', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_music_font_equals_sign(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        for font in ('Petrucci', 'Maestro'):
+            chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname=font)
+                     for i, c in enumerate('h»ca. 44', 11)]
+            self.assertEqual(metronome.vector([dict(c, fontname='Times') for c in chars], set(), staves), [])
+            for char in chars[2:]:
+                char.update(fontname='Times', top=62, bottom=72, y1=720, matrix=(1, 0, 0, 1, 0, 701))
+            mark, = metronome.vector(chars, {font}, staves)
+            self.assertEqual(mark['text'], '𝅗𝅥 = ca. 44')
+            parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[dict(mark, onset=0)], key=0, clef='G')]]
+            xml = ET.fromstring(musicxml(parts))
+            self.assertEqual(xml.findtext('.//per-minute'), 'ca. 44')
+            self.assertIsNone(xml.find('.//sound'))
+            self.assertIn('[Q:"𝅗𝅥 = ca. 44"]', to_abc(parts))
+            self.assertEqual(check_exports(parts, {}), {})
+
     def test_limit_after_beat(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Times')

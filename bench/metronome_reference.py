@@ -8,7 +8,7 @@ _BEATS = {'♩': '♩', '𝅘𝅥': '♩', '♪': '♪', '𝅘𝅥𝅮': '♪', '𝅝': '�
           '\ueca7': '♪', '\ueca8': '♪', '\uf0f2': '♩='}
 _LETTERS = {'h': '𝅗𝅥', 'q': '♩', 'w': '𝅝', 'e': '♪'}
 _FONTS = ('Maestro', 'Petrucci', 'EngraverText', 'Vivo', 'Anastasia')
-_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=(c?[1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
+_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=((?:ca?\.?)?)([1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
 
 
 def tempo_marks(spans: list[dict]) -> list[dict]:
@@ -21,7 +21,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         text = ''.join(chr(c[0]) for c in glyphs).strip()
         if re.fullmatch(r'no (?:faster|slower) than [1-9]\d{1,2}', text):
             limits.append((*glyphs[0][2], glyphs[-1][3][2], text))
-    if not limits and not any(code in (61, 0xf03d, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
+    if not limits and not any(code in (61, 187, 0xf03d, 0xf0bb, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
         return []
     chars, beats = [], []
     for span in spans:
@@ -35,9 +35,9 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 beat = _LETTERS.get(ch)
             if beat:
                 beats.append((x, y, span['size'], beat))
-            elif ch == 'c' and 'EngraverText' in span['font']:
-                chars.append((x, y, box[2], ch))
-            elif ch in '=.-–0123456789\uecb7':
+            elif ch == '»' and span['font'].startswith(('Maestro', 'Petrucci')):
+                chars.append((x, y, box[2], '='))
+            elif ch in 'ca=.-–0123456789\uecb7':
                 chars.append((x, y, box[2], '.' if ch == '\uecb7' else ch))
     entries = {}
     for x, y, size, beat in beats:
@@ -58,7 +58,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         match = _TEMPO.match(text)
         if match:
             center = (x + ends[match.end() - 1]) / 2
-            rate = match[2].replace('c', 'c. ')
+            rate = (match[2].rstrip('.') + '. ' if match[2] else '') + match[3]
             label = f'{match[1]} = {rate}'
             entries[round(x, 1), round(y, 1), label] = dict(
                 mark='metronome', text=label, x=round(center, 2), y=round(y - 0.24 * size, 2), size=round(size, 2))
