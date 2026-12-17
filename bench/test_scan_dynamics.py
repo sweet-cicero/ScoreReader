@@ -91,6 +91,25 @@ def test_repeated_dynamics() -> None:
         assert sorted(int(m['x'] // 200) for m in found) == [0, 1, 2]
 
 
+def test_obscured_repeat() -> None:
+    upper = {'rows': [25, 45, 65, 85, 105], 'x0': 0, 'x1': 640}
+    lower = {'rows': [240, 260, 280, 300, 320], 'x0': 0, 'x1': 640}
+    short = {'rows': [143, 163, 183, 203, 223], 'x0': 340, 'x1': 490}
+    for mark in ('p', 'pp'):
+        image = np.zeros((350, 650), np.uint8)
+        for x in (50, 450):
+            cv2.putText(image, mark, (x, 190), FONT, 1.4, 255, 2, cv2.LINE_AA)
+        if mark == 'p':
+            cv2.line(image, (400, 190), (560, 205), 255, 1)
+        else:
+            cv2.rectangle(image, (421, 163), (458, 198), 255, -1)
+        ink = (image > 108).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20}, [upper, short, lower])
+        assert [m['mark'] for m in found] == [mark, mark], found
+        repeat = max(found, key=lambda m: m['x'])
+        assert repeat['x'] > 450 and repeat['staff'] == 2, repeat
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -137,6 +156,7 @@ if __name__ == '__main__':
     test_pencil()
     test_margin_forte()
     test_repeated_dynamics()
+    test_obscured_repeat()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()

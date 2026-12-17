@@ -340,21 +340,33 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
         yield x, y, w, mark
 
 
+def _adjacent_staff(x: int, y: int, space: float, staves: list[dict]) -> int:
+    for i in range(1, len(staves) - 1):
+        short = staves[i]
+        if abs(y - short['rows'][2]) > 2.35 * space or not short['x0'] <= x <= short['x1']:
+            continue
+        neighbors = (i - 1, i + 1)
+        width = short['x1'] - short['x0']
+        if all(staves[j]['x1'] - staves[j]['x0'] > 2 * width and staves[j]['x0'] <= x <= staves[j]['x1']
+               and 2.35 * space <= abs(staves[j]['rows'][2] - y) <= 10 * space for j in neighbors):
+            return min(neighbors, key=lambda j: abs(staves[j]['rows'][2] - y))
+    return -1
+
+
 def _repeat_letters(ink: np.ndarray, space: float, staves: list[dict], seeds: list[tuple], found: list[dict]):
     """Find repeated printed dynamics when a tie or another symbol touches the letters."""
     groups = {}
     for x, y, w, h, mark, score in seeds:
         if score >= 0.79 and mark in LEVELS:
             groups.setdefault(mark, []).append((score, x, y, w, h))
-    if not any(len(group) >= 2 for group in groups.values()):
+    groups = {name: group for name, group in groups.items() if len(group) >= 2 or group[0][0] > 0.90}
+    if not groups:
         return
     scale = min(1.0, 10 / space)
     page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     page = cv2.GaussianBlur(page, (3, 3), 0.55)
     candidates = []
     for mark, group in groups.items():
-        if len(group) < 2:
-            continue
         for _, x, y, w, h in sorted(group, key=lambda sample: -sample[0])[:2]:
             left, top = round((x - w / 2) * scale), round((y - h / 2) * scale)
             width, height = round(w * scale), round(h * scale)
@@ -364,15 +376,33 @@ def _repeat_letters(ink: np.ndarray, space: float, staves: list[dict], seeds: li
             scores = cv2.matchTemplate(page, tile, cv2.TM_CCOEFF_NORMED)
             # Two p letters can match only part of a longer run of p letters.
             limit = 0.85 if mark.startswith('p') else 0.81
-            peaks = (scores > limit) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8)))
+            if len(group) == 1:
+                limit = 0.93
+            minimum = 0.73 if len(mark) > 1 else limit
+            peaks = (scores > minimum) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8)))
             for py, px in np.argwhere(peaks):
+                score = scores[py, px]
+                if score <= limit:
+                    # A time signature can cover the left edge of the first letter.
+                    edge = round(0.15 * width)
+                    part = page[py:py + height, px + edge:px + width]
+                    score = cv2.matchTemplate(part, tile[:, edge:], cv2.TM_CCOEFF_NORMED)[0, 0]
+                    if score < 0.94:
+                        continue
                 cx, cy = round((px + width / 2) / scale), round((py + height / 2) / scale)
-                if _near_staff(cx, cy, space, staves):
-                    candidates.append((scores[py, px], cx, cy, w, mark))
+                owner = -1
+                if not _near_staff(cx, cy, space, staves):
+                    # A group of ties and wedges can look like a short staff between two long staves.
+                    owner = _adjacent_staff(cx, cy, space, staves)
+                    if owner < 0:
+                        continue
+                candidates.append((score, cx, cy, w, mark, owner))
     # The final p of an mp can also match the single-letter template.
-    for _, x, y, w, mark in sorted(candidates, reverse=True):
+    for _, x, y, w, mark, owner in sorted(candidates, reverse=True):
         if not any(abs(m['x'] - x) < max(1.8 * space, 0.75 * w) and abs(m['y'] - y) < 1.2 * space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
+            if owner >= 0:
+                found[-1]['staff'] = owner
 
 
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
