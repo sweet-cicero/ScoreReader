@@ -634,6 +634,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 if opening:
                     target = staves[0]['x0']
+                if (mark == 'moderato' and i and marks and marks[-1]['staff'] == index
+                        and marks[-1]['mark'] in ('allegro', 'allegretto', 'andante', 'andantino')
+                        and marks[-1]['box'][2] == row[i - 1]['x1']
+                        and 0 <= x0 - row[i - 1]['x1'] < height and abs(marks[-1]['y'] - y) < 0.35 * height):
+                    # In "Allegro moderato", the second word qualifies the first tempo.
+                    target = marks[-1]['target_x']
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
                     target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
@@ -1296,6 +1302,31 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
             cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
 
 
+def _tempo_targets(staves: list[dict], directions: list[dict], levels: list[dict]) -> None:
+    """An opening dynamic can shift a tempo phrase over the second syllable."""
+    from .dynamics import LEVELS
+
+    for i, direction in enumerate(directions):
+        modifier = directions[i + 1] if i + 1 < len(directions) else None
+        pair = (modifier and modifier['mark'] == 'moderato' and modifier['staff'] == direction['staff']
+                and direction['mark'] in ('allegro', 'allegretto', 'andante', 'andantino')
+                and modifier['target_x'] == direction['target_x'])
+        if not pair and direction['mark'] != 'a-tempo':
+            continue
+        staff = staves[direction['staff']]
+        rows = staff['rows']
+        space = (rows[4] - rows[0]) / 4
+        left = direction['box'][0]
+        nearby = [m for m in levels if m['mark'] in LEVELS and staff['x0'] <= m['x'] <= staff['x0'] + 10 * space
+                  and 0 < left - m['x'] <= 6 * space and m['y'] < rows[0]
+                  and abs(m['y'] - direction['y']) < 2 * space
+                  and not any(m['x'] < bar < left for bar in staff.get('barlines', ()))]
+        if nearby:
+            direction['target_x'] = max(m['x'] for m in nearby)
+            if pair:
+                modifier['target_x'] = direction['target_x']
+
+
 def _bracketed_changes(ink, grey, staves: list[dict], space: float):
     """Read tempo changes in angle brackets that touch the upper staff line."""
     import cv2
@@ -1452,6 +1483,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                        and abs(m['x'] - mark['x']) < layers['space'] for m in directions):
                 directions.append(mark)
     _singer_cues(ink, staves, directions, dynamic_marks or [])
+    _tempo_targets(staves, directions, dynamic_marks or [])
     _repeat_titles(ink, words, staves, directions)
     if exe:
         beats = metronome.scan(layers, staves, words)

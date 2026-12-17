@@ -36,6 +36,32 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(found[-1]['text'], 'D. S. al Fine')
         self.assertEqual(expression.without_markings(words, found), [])
 
+    def test_tempo_modifier_and_return_at_the_opening_dynamic(self):
+        from bench.audit_markings import check_exports, check_split
+
+        staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
+        words = [_word('Allegro', 121, width=64), _word('moderato', 190, width=78)]
+        fast, modifier = expression.vector(words, [staff])
+        self.assertEqual(modifier['target_x'], fast['target_x'])
+        words[1]['x0'] += 20
+        separate = expression.vector(words, [staff])
+        self.assertNotEqual(separate[0]['target_x'], separate[1]['target_x'])
+        resume, = expression.vector([_word('a', 140, width=9), _word('tempo', 154, width=50)], [staff])
+        level = dict(x=90, y=88, mark='mf')
+        original = resume['target_x']
+        expression._tempo_targets([dict(staff, barlines=[118])], [resume], [level])
+        self.assertEqual(resume['target_x'], original)
+        expression._tempo_targets([staff], [fast, modifier, resume], [level])
+        self.assertEqual([d['target_x'] for d in (fast, modifier, resume)], [90, 90, 90])
+        notes = [dict(x=x, onset=i, length=1, voice=1, midi=60, step='C', alter=0, octave=4)
+                 for i, x in enumerate((100, 180))]
+        for directions in ([fast, modifier], [resume]):
+            bars = [dict(notes=notes, key=0, clef='G', system=0)]
+            result = markings.attach([staff], {0: bars}, directions)
+            self.assertEqual([(m['voice'], m['onset']) for m in result], [(1, 0)] * len(directions))
+            self.assertEqual(check_exports([bars], {}), {})
+            self.assertEqual(check_split([bars], {}), {})
+
     def test_subset_font_keeps_the_word_separator(self):
         from types import SimpleNamespace
         from scorereader import vector
