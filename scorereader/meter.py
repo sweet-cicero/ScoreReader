@@ -783,7 +783,72 @@ def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
             if (at_start or at_bar) and _apart(sign, kept[index]):
                 kept[index] = sorted(kept[index] + [sign], key=lambda found_: found_['x0'])
     _add_paired_post_bar_time_signs(layers, ends, bars, kept)
+    _add_shared_time_signs(layers, ends, bars, kept)
     return kept
+
+
+def _shared_digit(ink: np.ndarray, bold: np.ndarray) -> tuple[int, float]:
+    """Read a single large digit between two staves."""
+    scores = _digit_scores(ink, ('2', '3', '4', '5', '6', '8', '9', 'other'))
+    digit = max(scores, key=scores.get, default='other')
+    if digit == 'other':
+        return 0, 0.0
+    # A large 5 can look like a 3. Check for a flat top and an open upper right corner.
+    if digit == '3' and scores.get('5', 0) >= 0.70:
+        h, w = bold.shape
+        if bold[:h // 5].mean(axis=1).max() > 0.82 and bold[h // 5:h // 3, 3 * w // 5:].mean() < 0.4:
+            return 5, scores[digit]
+    return int(digit), scores[digit]
+
+
+def _add_shared_time_signs(layers: dict, ends: list[float], bars: dict, kept: dict) -> None:
+    """Read a large time signature that spans two adjacent staves of one system."""
+    staves = layers['staves']
+    pairs = [(i, a, b) for i, (a, b) in enumerate(zip(staves, staves[1:]))
+             if a['system'] == b['system'] and b['rows'][2] - a['rows'][2] >= 8 * a['space']]
+    if not pairs or layers.get('grey') is None:
+        return
+    # The blot filter can remove the thick parts of a large digit. Use the original scan.
+    ink = (layers['grey'] < 128).astype(np.uint8)
+    space = layers['space']
+    size = int(0.31 * space) | 1
+    bold = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    size = int(0.57 * space) | 1
+    bold = cv2.morphologyEx(bold, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
+    contours, _ = cv2.findContours(bold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) > 7 * space * space]
+
+    def digit(x, y, w, h):
+        cut = np.s_[y:y + h, x:x + w]
+        return _shared_digit(ink[cut] & (1 - layers['lines'][cut]), bold[cut])
+
+    for i, upper, lower in pairs:
+        sp = 0.5 * (upper['space'] + lower['space'])
+        middle = 0.5 * (upper['rows'][2] + lower['rows'][2])
+        # The digits must share a column in the gap between the two staves.
+        large = [(x, y, w, h) for x, y, w, h in boxes
+                 if 3.2 * sp < w < 7 * sp and 4.5 * sp < h < 9 * sp
+                 and abs(y + h / 2 - middle) < 7 * sp and x >= max(ends[i:i + 2])
+                 and x + w <= min(upper['x1'], lower['x1'])]
+        for x, y, w, h in large:
+            if y + h / 2 >= middle:
+                continue
+            for u, v, r, s in large:
+                if not (0 < v - (y + h) < 2 * sp and abs(h - s) < 0.9 * sp
+                        and abs(x + w / 2 - u - r / 2) < 0.65 * sp and abs((y + v + s) / 2 - middle) < 3 * sp):
+                    continue
+                left, right = min(x, u), max(x + w, u + r) - 1
+                if not all(left - ends[k] <= 5.0 * sp or any(0 < left - bar <= TIME_AFTER * sp
+                           for bar in bars.get(k, [])) for k in (i, i + 1)):
+                    continue
+                num, n_score = digit(x, y, w, h)
+                den, d_score = digit(u, v, r, s)
+                confidence = min(n_score, d_score, 1.0)
+                if confidence < 0.85 or (num, den) not in VALID_METERS:
+                    continue
+                for k in (i, i + 1):
+                    sign = dict(x0=left, x1=right, paired_mid=True, parsed_meter=(num, den, None), parsed_conf=confidence)
+                    kept[k] = sorted([old for old in kept[k] if _apart(old, [sign])] + [sign], key=lambda sg: sg['x0'])
 
 
 def _has_system_barline(columns, x: int, radius: int, minimum: float) -> bool:
