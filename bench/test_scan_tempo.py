@@ -34,6 +34,21 @@ class TempoTest(unittest.TestCase):
             self.assertEqual([w['text'] for w in words], ['stay', 'fast'])
             self.assertEqual(words[0]['bottom'], words[1]['bottom'])
 
+    def test_italic_expression(self):
+        from scorereader.expression import vector
+
+        ink = np.zeros((120, 260), np.uint8)
+        staves = [dict(x0=10, x1=255, rows=[80, 90, 100, 110, 120])]
+        for damaged, label in [('leggtera con moto', 'leggiera con moto'), ('Sostenulo', 'sostenuto'),
+                               ('Very quietly', 'Very quietly'), ('Flowingly', 'Flowingly')]:
+            words = [dict(text=t, top=40, bottom=56, x0=20 + 65 * i, x1=80 + 65 * i)
+                     for i, t in enumerate(damaged.split())]
+            retry = [(t, 0, 0, 80) for t in label.split()]
+            with patch('scorereader.ocr._line', return_value=retry):
+                restore_words(ink, words)
+            mark, = vector(words, staves)
+            self.assertEqual(mark['text'], label)
+
     def test_tempo_spacing(self):
         ink = np.zeros((32, 180), np.uint8)
         words = [dict(text='atempo', top=0, bottom=24, x0=0, x1=100)]

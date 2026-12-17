@@ -75,12 +75,45 @@ def _rising_phrase(ink, words, last):
                 return
 
 
+def _retry_italics(ink, words, first):
+    """Check a damaged italic letter against a second reading of the complete phrase."""
+    from .ocr import _line
+
+    text = first['text'].lower()
+    if text.startswith('legg'):
+        row = sorted((w for w in words if w['x0'] >= first['x1'] and w['top'] == first['top']
+                      and w['bottom'] == first['bottom']), key=lambda w: w['x0'])
+        if [w['text'].lower() for w in row[:2]] != ['con', 'moto']:
+            return
+        last = row[1]
+        names = ('leggiera', 'leggiero')
+    else:
+        last = first
+        names = ('sostenuto',)
+    if not any(len(name) == len(text) and sum(a != b for a, b in zip(name, text)) == 1 for name in names):
+        return
+    crop = ink[first['top']:first['bottom'], max(0, round(first['x0'])):round(last['x1'])]
+    if not crop.size:
+        return
+    h, w = crop.shape
+    matrix = np.float32([[1, 0.2, 12 - 0.1 * h], [0, 1, 8]])
+    upright = cv2.warpAffine(255 - 255 * crop, matrix, (w + 24, h + 16), borderValue=255)
+    try:
+        retry = _line(upright, lang='eng', psm='7')
+    except OSError:
+        return
+    if retry and retry[0][0].lower() in names and retry[0][3] >= 50:
+        first['text'] = retry[0][0]
+
+
 def restore_words(ink, words: list[dict]) -> None:
     """Check the spaces around single letters that OCR can join to a tempo or omit."""
     for word in words.copy():
         text = word['text']
         if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,') and _final_period(ink, word):
             word['text'] = text.rstrip(',') + '.'
+        if text.lower().startswith(('legg', 'sost')):
+            _retry_italics(ink, words, word)
         if text.lower() == 'fast':
             _rising_phrase(ink, words, word)
         if text.lower() == 'atempo':
