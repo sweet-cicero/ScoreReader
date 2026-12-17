@@ -1,5 +1,6 @@
 """Read two synthetic score images and check both exports against the printed marks."""
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -16,6 +17,17 @@ class ScanMarkingsTest(unittest.TestCase):
         self.assertEqual(len(result['notes']), 16)
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         return page_marks(result)
+
+    def test_stroke_left_of_sharp(self):
+        from scorereader.symbols import _glued_whole
+
+        mask = np.ones((33, 70), dtype=np.uint8)
+        layers = dict(space=28, head=(34.5, 24), thick=mask, holes=np.zeros_like(mask))
+        mark = dict(x0=0, x1=69, y0=0, y1=32, blob=1)
+        strokes = [dict(mid=-3, past=17, slim=17), dict(mid=-8, past=15, slim=15),
+                   dict(mid=63, past=63, slim=63, length=79, inked=63), None]
+        with patch('scorereader.symbols._way', side_effect=strokes):
+            self.assertIsNone(_glued_whole(layers, mark))
 
     def test_unmarked_score(self):
         self.assertEqual(self.read(drawn_check.draw()), [])

@@ -3262,7 +3262,9 @@ def _glued_whole(layers: dict, mark: dict) -> list[dict] | None:
         clear = cut + int(round(0.45 * space))
         way = 'down'
     elif fits['up'] and not is_stem(stems['down'], space) and stems['up']['mid'] >= mark['x1'] - at[2] * space:
-        first, last = int(up['mid']) - mark['x0'] + 2, int(stems['up']['mid'] - mark['x0'] - 0.6 * wide)
+        # A leaning stroke can start left of the mask. A negative slice index would start at the right edge.
+        first = max(0, int(up['mid']) - mark['x0'] + 2)
+        last = min(mask.shape[1] - 1, int(stems['up']['mid'] - mark['x0'] - 0.6 * wide))
         if last <= first:
             return None
         cut = clear = first + int(np.argmin(mask[:, first:last + 1].sum(axis=0)))
