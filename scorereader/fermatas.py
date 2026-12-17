@@ -10,7 +10,7 @@ its middle; both arms come down nearly to its open side. The dot is a small soli
 in the hollow or just past the open side. A slur with a dot under it is longer and flatter, a bracket by hand
 drops at once at its ends, and a letter by hand is no single stroke.
 
-On a hand copy, the dome can tilt and the dot can be tall. Check for these shapes only above a staff.
+On a hand copy, the dome can tilt and the dot can be tall. A shallow cup needs a matching dome.
 """
 from __future__ import annotations
 
@@ -39,6 +39,42 @@ REACH = 0.2                          # a head whose middle lies in a fermata, or
 #                                      no note
 
 
+def _split_dots(stats: np.ndarray, dots: list[int], staves: list[dict], space: float) -> list[int]:
+    """Keep the top of a dot when a system break splits the dot across two strips."""
+    bottoms = sorted({s['bottom'] for s in staves if 'bottom' in s})
+    pieces = []
+    for top in {s['top'] for s in staves if 'top' in s}:
+        edge = max((b for b in bottoms if b < top), default=None)
+        if edge is None:
+            continue
+        lower = [i for i in dots if 0 <= stats[i, 1] - top <= 0.1 * space]
+        if not lower:
+            continue
+        for i in np.flatnonzero(stats[:, 1] + stats[:, 3] == edge):
+            x, _, w, h, area = stats[i]
+            if not (0.2 * space <= w < 0.75 * space and 0.05 * space <= h < DOT[0] * space
+                    and area >= DOT[2] * w * h):
+                continue
+            if any(abs(x + w / 2 - stats[j, 0] - stats[j, 2] / 2) < 0.15 * space
+                   and abs(w - stats[j, 2]) < 0.2 * space and h + stats[j, 3] <= 0.8 * space for j in lower):
+                pieces.append(int(i))
+    return pieces
+
+
+def _paired_cup(cup: dict, holds: list[dict], staves: list[dict], space: float) -> bool:
+    """Accept a shallow cup only if a dome marks the same column above the system."""
+    for staff in staves:
+        if 'system' not in staff or not 0 <= cup['top'] - staff['rows'][4] <= 3 * space:
+            continue
+        pair = [s for s in staves if s.get('system') == staff['system']]
+        if len(pair) != 2 or pair[1] is not staff:
+            continue
+        first = pair[0]['rows'][0]
+        return any(h['dome'] and abs(h['x'] - cup['x']) < 0.8 * space
+                   and 0 <= first - h['bottom'] <= 6 * space for h in holds)
+    return False
+
+
 def fermatas(layers: dict) -> list[dict]:
     """The fermatas of a page: [{'x', 'x0', 'x1', 'top', 'bottom', 'dome', 'dot'}], where 'dome' says whether the arc
     is open at its bottom, and 'top' and 'bottom' hold the arc and its dot ('dot': the dot's own box)."""
@@ -50,10 +86,14 @@ def fermatas(layers: dict) -> list[dict]:
     dots = [number for number in range(1, count)
             if DOT[0] * space <= stats[number][2] <= DOT[1] * space and DOT[0] * space <= stats[number][3] <= 0.95 * space
             and stats[number][4] >= DOT[2] * stats[number][2] * stats[number][3]]
+    staves = layers.get('staves', ())
+    dome_dots = dots + _split_dots(stats, dots, staves, space)
     out = []
+    cups = []
     for number in range(1, count):
         x, y, wide, high, area = (int(value) for value in stats[number][:5])
-        if not (ARC[0] * space <= wide <= ARC[1] * space and ARC[2] * space <= high <= 2.5 * space
+        shallow = high < ARC[2] * space
+        if not (ARC[0] * space <= wide <= ARC[1] * space and 0.70 * space <= high <= 2.5 * space
                 and 1.1 <= wide / high <= ARC[5] and area <= 0.60 * wide * high):
             continue
         regular = high <= ARC[3] * space and wide / high >= ARC[4] and area <= ARC[6] * wide * high
@@ -62,7 +102,9 @@ def fermatas(layers: dict) -> list[dict]:
         if not len(rows):
             continue
         dome = bool(rows.mean() < high / 2)
-        inner = _arc_shape(piece if dome else piece[::-1]) if regular else None
+        if shallow and (dome or not regular):
+            continue
+        inner = _arc_shape(piece if dome else piece[::-1], hand=shallow, paired=shallow) if regular else None
         # A hand-drawn arc can tilt. A pencil stroke can cross the dome.
         # Require a centered dot and a staff directly below these less regular arcs.
         hand = dome and any(st['x0'] <= x + wide / 2 <= st['x1']
@@ -70,7 +112,7 @@ def fermatas(layers: dict) -> list[dict]:
                             for st in layers.get('staves', ()))
         if inner is None and (not hand or _arc_shape(piece, hand=True) is None):
             continue
-        for dot in dots:
+        for dot in dome_dots if dome else dots:
             beside = (middles[dot][0] - (x + wide / 2)) / wide
             under = ((middles[dot][1] - y) if dome else (y + high - 1 - middles[dot][1])) / high
             printed = (inner is not None and stats[dot][3] <= DOT[1] * space
@@ -78,13 +120,15 @@ def fermatas(layers: dict) -> list[dict]:
             if printed or (hand and abs(beside) <= 0.10 and 0.65 <= under <= 1.3
                            and 0.4 <= stats[dot][2] / stats[dot][3] <= 1.35):
                 box = [int(stats[dot][0]), int(stats[dot][1]), int(stats[dot][0] + stats[dot][2] - 1), int(stats[dot][1] + stats[dot][3] - 1)]
-                out.append({'x': x + wide / 2, 'x0': x, 'x1': x + wide, 'top': min(y, box[1]), 'bottom': max(y + high, box[3] + 1),
-                            'dome': dome, 'dot': box})
+                target = cups if shallow else out
+                target.append({'x': x + wide / 2, 'x0': x, 'x1': x + wide, 'top': min(y, box[1]),
+                               'bottom': max(y + high, box[3] + 1), 'dome': dome, 'dot': box})
                 break
+    out.extend(c for c in cups if _paired_cup(c, out, staves, space))
     return out
 
 
-def _arc_shape(piece: np.ndarray, hand: bool = False) -> float | None:
+def _arc_shape(piece: np.ndarray, hand: bool = False, paired: bool = False) -> float | None:
     """Whether a piece of ink, set as a dome, has the shape of the arc of a fermata (see ARC): the inner edge of its
     middle as a share of its height, or None where it is no such arc."""
     high, wide = piece.shape
@@ -119,7 +163,7 @@ def _arc_shape(piece: np.ndarray, hand: bool = False) -> float | None:
     if min(drops[:2]) < minimum or abs(drops[0] - drops[1]) > difference or max(drops[2:]) > QUARTERS[1]:
         return None
     for columns in (part(0.0, ARMS[0]), part(1 - ARMS[0], 1.0)):
-        if not columns.any() or (lows[columns].max() + 1) / high < ARMS[1]:
+        if not columns.any() or (lows[columns].max() + 1) / high < (0.55 if paired else ARMS[1]):
             return None
     columns = part(0.3, 0.7)
     if not columns.any():
