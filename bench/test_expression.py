@@ -663,6 +663,7 @@ class ScanTest(unittest.TestCase):
         with patch('scorereader.ocr.program', return_value=None):
             expression.scan(dict(ink=ink, space=20), staves, marks)
         self.assertEqual([m['mark'] for m in marks], ['dim.'])
+        self.assertEqual(marks[0]['text'], 'dim')
         self.assertAlmostEqual(marks[0]['x'], 99, delta=2)
 
     def test_instruction_above_a_lyric(self):

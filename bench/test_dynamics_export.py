@@ -75,6 +75,22 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"_più cres."C', abc)
         self.assertEqual([n.text for n in root.findall('.//words')], ['più cres.', 'diminuendo'])
 
+    def test_dynamic_punctuation(self):
+        from scorereader.vector_dynamics import text_marks
+
+        printed = ['(cresc)', '[dim.]', 'dim']
+        words = [dict(text=t, x0=x, x1=x + 35, top=80, bottom=90)
+                 for x, t in zip((10, 120, 230), printed)]
+        changes, lyrics = text_marks(words)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([m['text'] for m in changes], printed)
+        bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'C', 4) for i in range(3)],
+                   dynamics=[_mark(m['mark'], i, text=m['text']) for i, m in enumerate(changes)])
+        abc, root = self.check_score([[bar]])
+        self.assertEqual([n.text for n in root.findall('.//words')], printed)
+        for text in printed:
+            self.assertIn(f'"_{text}"C', abc)
+
     def test_dynamic_modifier_after_the_mark(self):
         from scorereader.vector_dynamics import text_marks
 

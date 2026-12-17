@@ -925,7 +925,7 @@ def _dim_words(ink, space: float, staves: list[dict]):
         stops = [a for a, b in centers if end - 0.05 * h <= a <= end + 1.1 * h
                  and y + 0.62 * h <= b <= y + 1.15 * h]
         if stops or (dot and wide):
-            yield dict(text='dim.', x0=x, x1=min(stops, default=end), top=y, bottom=y + h)
+            yield dict(text='dim.' if stops else 'dim', x0=x, x1=min(stops, default=end), top=y, bottom=y + h)
 
 
 def _lower_loop(letter) -> bool:

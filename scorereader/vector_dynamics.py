@@ -112,6 +112,8 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
                             break
                         if len(tail) == 3:
                             break
+                if word_mark(w['text']) == mark and start == w['x0'] and end == w['x1']:
+                    raw = w['text']
                 item.update(text=raw, box=[start, w['top'], end, bottom])
             marks.append(item)
         else:
