@@ -34,6 +34,13 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times', 'Title', x=170, y=155)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=85, y=73.4, size=20)])
 
+    def test_repeat_cues_and_inline_words(self):
+        row = _page([_run('Times', 'alone. '), _run('Times-BoldItalic', '(repeat)', x=35),
+                     _run('Times-Bold', 'us', y=100), _run('Times-Bold', 'repeat', x=22, y=100),
+                     _run('Times', 'Clergy repeat: “We magnify”', y=140),
+                     _run('Helvetica', 'REPEAT: “We magnify...”', y=180)])
+        self.assertEqual([m['y'] for m in row['marks']], [133.4, 173.4])
+
     def test_printed_ison_position(self):
         row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
                      _run('Times', 'Ab', x=65), _run('TimesNewRoman,Bold', 'F♮', y=90)])

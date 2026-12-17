@@ -80,6 +80,7 @@ _REPEAT = re.compile(
     r'the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
 )
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
+_REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:\s*[“"][^”"]+[”"]', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -208,6 +209,22 @@ def _text_marks(span: dict, spans: list[dict]):
     yield from _line_marks(run, span['size'], span['font'], spans)
 
 
+def _inline_repeat(x: float, y: float, size: float, spans: list[dict]) -> bool:
+    """Exclude a verb in the lyrics and a repeat at the end of a spoken verse."""
+    for span in spans:
+        if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
+                or abs(span['size'] - size) > 0.05 * size):
+            continue
+        for code, _, (_, baseline), box in reversed(span['chars']):
+            if chr(code).isspace():
+                continue
+            if (abs(y - baseline) < 0.1 * size and -0.05 * size <= x - box[2] < size
+                    and (chr(code).isalpha() or chr(code) in '.!?')):
+                return True
+            break
+    return False
+
+
 def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> float:
     """Include the title and any other text after a font change in a repeat instruction."""
     continuations = []
@@ -246,13 +263,14 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     if (size >= 16 and font.startswith('TimesNewRoman') and 'Bold' in font and text.strip() == ','):
         _, _, (x, y), box = chars[text.index(',')]
         yield _entry('breath-mark', (x + box[2]) / 2, y, size)
-    if (_REPEAT.fullmatch(text.strip())
+    if (_REPEAT.fullmatch(text.strip()) or _REPEAT_QUOTE.fullmatch(text.strip())
             or (_REPEAT_TITLE.fullmatch(text.strip()) and re.search('bold|italic|oblique', font, re.I))):
         start = len(text) - len(text.lstrip())
         x0, y = chars[start][2]
         end = chars[len(text.rstrip()) - 1][3][2]
-        x1 = _instruction_end(end, y, size, spans)
-        yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
+        if text.strip().lower() not in ('repeat', '(repeat)') or not _inline_repeat(x0, y, size, spans):
+            x1 = _instruction_end(end, y, size, spans)
+            yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
         if key not in _TERMS:
