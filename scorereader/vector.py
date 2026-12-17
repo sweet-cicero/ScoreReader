@@ -2412,6 +2412,27 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
     return events
 
 
+def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[float],
+                  space: float, starts: list[float]) -> bool:
+    """Use a rest before the first note if the rest fills the missing beats."""
+    if not centered or not bar['notes'] or bar.get('rests'):
+        return False
+    first = min(n['x'] for n in bar['notes'])
+    for x, length in centered.items():
+        if length != missing or x >= first - 0.75 * space:
+            continue
+        # A note on another staff must start the same bar at the rest position.
+        if not any(abs(x - start) < 0.75 * space for start in starts):
+            continue
+        pauses = _held_rests(bar['notes'], edges, {x: length}, space)
+        if pauses:
+            bar['rests'] = pauses
+            for grace in bar.get('graces', ()):
+                grace['onset'] += length
+            return True
+    return False
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -3059,7 +3080,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         if d_cur == 0:
                             b_entry['pad_length'] = ref_dur
                         elif d_cur < ref_dur:
-                            b_entry['pad_to'] = ref_dur
+                            staff = next(s for s in sys_st if s['number'] == slot)
+                            index = staff['index']
+                            starts = [n['x'] for other, bs in slot_bars.items() if other != slot
+                                      for n in bs[bi]['notes'] if n['onset'] == 0]
+                            if not _leading_rest(b_entry, ref_dur - d_cur, centered.get(index, {}),
+                                                 bars[index], staff['gap'], starts):
+                                b_entry['pad_to'] = ref_dur
                     parts[slot].append(b_entry)
                 else:
                     pad_clef = parts[slot][-1]['clef'] if parts[slot] else (ref_clefs[slot] or 'G')
@@ -3082,6 +3109,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     for slot in range(width):
         _reconcile_part_ties(parts[slot])
     for pn, rn in note_pairs:
+        rn['onset'] = float(pn['onset'])
         rn['tie_start'] = pn.get('tie_start', False)
         rn['tie_stop'] = pn.get('tie_stop', False)
     names = {width: 'Ison'}

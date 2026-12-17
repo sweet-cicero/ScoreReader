@@ -7,6 +7,39 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_centered_rest_before_lower_voices(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        signs = [
+            dict(kind='head whole', x=80, y=92, wide=8, size=24),
+            dict(kind='rest 1', x=80, y=182, wide=6, size=24),
+            dict(kind='dynamic f', x=130, y=158, wide=6, size=24),
+        ]
+        lines = [dict(x=30, top=80, bottom=194)]
+        for x in (130, 180, 230):
+            for y in (176, 188):
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+            lines.append(dict(x=x + 6, top=155, bottom=176))
+            lines.append(dict(x=x, top=188, bottom=209))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        bar = result['parts'][1][0]
+        self.assertNotIn('pad_to', bar)
+        self.assertEqual([(r['onset'], r['length']) for r in bar['rests']], [(0, 1)])
+        for voice in (1, 2):
+            self.assertEqual([n['onset'] for n in bar['notes'] if n['voice'] == voice], [1, 2, 3])
+            self.assertEqual([n['onset'] for n in result['notes'] if n['staff'] == 1 and n['voice'] == voice],
+                             [1, 2, 3])
+        self.assertEqual([(m['staff'], m['onset']) for m in result['dynamics']], [(1, 1)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_unconfirmed_leading_rest(self):
+        for rest, starts in [({80: 2}, [80]), ({80: 1}, [100]), ({50: 1}, [50]), ({118: 1}, [118])]:
+            bar = dict(notes=[dict(x=120, voice=1, onset=0, length=3)])
+            self.assertFalse(vector._leading_rest(bar, Fraction(1), rest, [60], 6, starts))
+            self.assertEqual(bar['notes'][0]['onset'], 0)
+            self.assertNotIn('rests', bar)
+
     def test_whole_rest_before_choir_entry(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]
