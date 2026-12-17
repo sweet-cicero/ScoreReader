@@ -2288,6 +2288,80 @@ def _sharp_crossbars(layers: dict, heads: list[dict], bars: dict[int, list[float
     return [h for h in heads if id(h) not in rejected] if rejected else heads
 
 
+def _curved_arrow_stroke(ink: np.ndarray, staff: dict, stem: dict) -> bool:
+    """Check for a narrow curve below the staff that returns to its original column."""
+    space = staff['space']
+    x, end = round(stem['x']), round(stem['end'])
+    top = round(staff['rows'][-1] + 0.2 * space)
+    pad = round(0.7 * space)
+    if (pad < 3 or not 2 * space < end - top < 4 * space or top < 0 or end >= ink.shape[0]
+            or x < pad or x + pad >= ink.shape[1]):
+        return False
+    line = ink[top:end+1, x-pad:x+pad+1] != 0
+    widths = line.sum(axis=1)
+    if (widths == 0).mean() > 0.12 or (widths > 0.28 * space).mean() > 0.12:
+        return False
+    rows, cols = np.nonzero(line)
+    mid = len(line) // 2
+    # Both ends of the arrow turn to the right. A tilted note stem has only one slope.
+    sections = (cols[rows < 0.1 * mid], cols[abs(rows - mid) < 0.3 * mid], cols[rows > 1.9 * mid])
+    if any(not len(s) for s in sections):
+        return False
+    first, center, last = map(np.median, sections)
+    return first - center >= 0.15 * space and last - center >= 0.25 * space
+
+
+def _matching_chords(row: list[dict], other: list[dict], space: float) -> bool:
+    """Require the same two voices and rhythm at each printed column."""
+    if len(row) < 6 or len(row) % 2 or len(row) != len(other):
+        return False
+    for i in range(0, len(row), 2):
+        group = row[i:i+2] + other[i:i+2]
+        if (any(h.get('hollow') or len(h['stems']) != 1 for h in group)
+                or len({(h.get('dot'), h['tails'].get(h['stems'][0]['direction'], 0)) for h in group}) != 1):
+            return False
+        for pair in (group[:2], group[2:]):
+            if pair[1]['cx'] - pair[0]['cx'] > space or {h['stems'][0]['direction'] for h in pair} != {'up', 'down'}:
+                return False
+        if abs(sum(h['cx'] for h in group[:2]) - sum(h['cx'] for h in group[2:])) > 2.5 * space:
+            return False
+    return True
+
+
+def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
+    """Reject a curved handwritten arrow before a bar of matching chords."""
+    if not layers.get('_handwritten_page') or layers.get('ink') is None:
+        return heads
+    staves = layers['staves']
+    rejected = set()
+    for head in heads:
+        if (not head.get('hollow') or head.get('dot') or head.get('sign') is not None
+                or len(head['stems']) != 1 or (head.get('hole') or 0) < 0.30):
+            continue
+        stem = head['stems'][0]
+        i, x = head['staff'], head['cx']
+        staff = staves[i]
+        space = staff['space']
+        if (stem['direction'] != 'down' or abs(stem.get('turn', 0)) < 0.18
+                or stem.get('end') is None or not _curved_arrow_stroke(layers['ink'], staff, stem)):
+            continue
+        edges = bars.get(i, ())
+        for left, right in zip(edges, edges[1:]):
+            if not left < x < right:
+                continue
+            row = sorted((h for h in heads if h['staff'] == i and left < h['cx'] < right), key=lambda h: h['cx'])
+            if len(row) < 7 or row[0] is not head or not 1.4 * space < row[1]['cx'] - x < 3 * space:
+                continue
+            for j, peer in enumerate(staves):
+                if j == i or peer['system'] != staff['system']:
+                    continue
+                other = sorted((h for h in heads if h['staff'] == j and left < h['cx'] < right), key=lambda h: h['cx'])
+                if _matching_chords(row[1:], other, space):
+                    rejected.add(id(head))
+                    break
+    return [h for h in heads if id(h) not in rejected] if rejected else heads
+
+
 def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
     """Remove a false note when a short stroke belongs to the accidental of the next note."""
     heads = _sharp_crossbars(layers, heads, bars)
