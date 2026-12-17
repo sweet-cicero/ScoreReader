@@ -2592,6 +2592,15 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
         first = min(n['x'] for n in notes)
         rests = {**rests, **{x: d for x, d in centered.items()
                             if x + space < first or (d <= 1 and x > first + space)}}
+    elif centered and notes:
+        # Opposite stems on one opening head confirm that both voices enter together.
+        entry = [n for n in notes if not n['onset']]
+        if len(entry) == 2 and {n['voice'] for n in entry} == {1, 2}:
+            head = entry[0].get('head')
+            if (head and head is entry[1].get('head')
+                    and {s['direction'] for s in head.get('stems', ())} == {'up', 'down'}):
+                first = entry[0]['x']
+                rests = {**rests, **{x: d for x, d in centered.items() if x + space < first and d <= 1}}
     return _held_rests(notes, edges, rests, space)
 
 

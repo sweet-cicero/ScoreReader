@@ -26,6 +26,19 @@ class VectorRestTest(unittest.TestCase):
         self.assertEqual(level['onset'], 2)
         self.assertEqual(check_exports([bars, [dict(notes=drone, key=0, clef='G')]], {1: 'Ison'}), {})
 
+    def test_shared_rest_before_a_unison_entry(self):
+        head = dict(stems=[dict(direction='up'), dict(direction='down')])
+        notes = [_note(i, 1, v, 'G', 4, x=100 + i * 30, head=head if i == 0 else {})
+                 for i in range(2) for v in (1, 2)]
+        rests = _melody_rests(notes, [20, 45, 320], {}, {30: 1, 60: 1, 115: 1}, 10)
+        self.assertEqual(rests, [dict(x=60, voice=1, length=1, onset=0)])
+        self.assertEqual([n['onset'] for n in notes], [1, 1, 2, 2])
+
+    def test_separate_heads_at_a_unison_entry(self):
+        notes = [_note(0, 1, v, 'G', 4, x=100, head=dict(stems=[dict(direction=d)]))
+                 for v, d in [(1, 'up'), (2, 'down')]]
+        self.assertEqual(_melody_rests(notes, [20, 320], {}, {50: 1}, 10), [])
+
     def test_ambiguous_rest_before_two_voices(self):
         notes = [_note(0, 1, v, 'G', 4, x=100) for v in (1, 2)]
         self.assertEqual(_melody_rests(notes, [20, 320], {}, {50: 1}, 10), [])
