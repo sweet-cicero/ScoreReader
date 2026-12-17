@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from .metronome import beat_tops
+from .scan_counts import keep_margin
 from .staves import _line_ys, ink_mask, line_y
 
 MARGIN_X = 150       # white at the left and right of the clean page, px
@@ -468,5 +469,8 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                        'lines': [[round(y + row, 1) for row in rows[5 * k:5 * k + 5]] for k in range(len(system))],
                        'x': [[int(x + staves[index]['left'] - left), int(x + staves[index]['right'] - left)]
                              for index in system]})
+        place = places[-1]
+        keep_margin(grey, staves[system[0]], page, place['x'][0][0], round(place['lines'][0][0]),
+                    places[-2]['bottom'] if len(places) > 1 else 0)
         y += strip.shape[0] + BETWEEN
     return page, places

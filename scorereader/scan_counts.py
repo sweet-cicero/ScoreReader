@@ -1,0 +1,191 @@
+"""Read a penciled 3X next to a highlighted repeat count."""
+from __future__ import annotations
+
+from difflib import SequenceMatcher
+from functools import lru_cache
+
+import cv2
+import numpy as np
+
+
+# A penciled numeral can touch the circle around the count. Match the strokes inside the circle.
+_THREE = (((0, .18), (.15, .08), (.39, 0), (.62, 0), (.67, .06), (.58, .19), (.29, .49),
+           (.60, .43), (.83, .44), (.91, .55), (.84, .68), (.67, .82), (.20, 1)),)
+_CROSS = (((.73, 0), (.43, .45), (.40, 1)), ((0, .13), (.50, .42), (1, .66)))
+
+
+@lru_cache(maxsize=2)
+def _samples(paths):
+    """Allow different stroke heights, widths, and slants at nine pixels per staff space."""
+    samples = []
+    for aspect in (0.5, 0.75, 1.):
+        for slant in (-0.25, 0., 0.25):
+            for height in (14, 18, 23, 29):
+                strokes = [np.rint([((x * aspect + y * slant) * height, y * height)
+                                    for x, y in path]).astype(np.int32) for path in paths]
+                a, b, w, h = cv2.boundingRect(np.vstack(strokes))
+                mask = np.zeros((h + 4, w + 4), np.uint8)
+                cv2.polylines(mask, [s - (a - 2, b - 2) for s in strokes], False, 255, 1 if height < 20 else 2)
+                samples.append(cv2.GaussianBlur(mask, (5, 5), 1))
+    return samples
+
+
+def _matches(image, paths):
+    for sample in _samples(paths):
+        h, w = sample.shape
+        if h > image.shape[0] or w > image.shape[1]:
+            continue
+        scores = cv2.matchTemplate(image, sample, cv2.TM_CCORR_NORMED)
+        for _ in range(4):
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score < 0.68:
+                break
+            yield score, x, y, w, h
+            scores[max(0, y - 3):y + 4, max(0, x - 3):x + 4] = 0
+
+
+def _count(grey, x: int, y: int, space: float):
+    """Find a three and a multiplication sign of similar sizes beside the upper staff line."""
+    left = max(0, x - round(5 * space))
+    top = max(0, y - round(5 * space))
+    band = grey[top:y + round(.7 * space), left:x + round(1.5 * space)]
+    scale = 9 / space
+    if not band.size or min(band.shape) * scale < 14:
+        return None
+    image = cv2.resize((band < 190).astype(np.uint8) * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    image = cv2.GaussianBlur(image, (5, 5), .9)
+    crosses = list(_matches(image, _CROSS))
+    best, box = .71, None
+    for first, a, b, w, h in _matches(image, _THREE):
+        if left + (a + 2) / scale > x - .85 * space:
+            continue
+        for second, c, d, u, v in crosses:
+            if not (-.26 * w < c - a - w < .55 * w and -.6 * h < d - b < .14 * h and .55 * h < v < 1.35 * h):
+                continue
+            score = (2 * min(first, second) + first + second) / 4
+            if score > best:
+                best = score
+                box = [left + round((a + 2) / scale), top + round((min(b, d) + 2) / scale),
+                       left + round((c + u - 2) / scale), top + round((max(b + h, d + v) - 2) / scale)]
+    return box
+
+
+def _highlight(grey, x: int, y: int, space: float) -> bool:
+    band = grey[max(0, y - round(2.5 * space)):y, x:x + round(18 * space)]
+    return bool(band.size and np.mean((band >= 50) & (band < 200)) >= 0.2)
+
+
+def keep_margin(grey, staff: dict, page, x: int, y: int, limit: int) -> None:
+    """Keep pencil strokes beyond the left and upper cuts. Do not change the preceding system."""
+    from .staves import line_y
+
+    space = staff['space']
+    if not _highlight(page, x, y, space):
+        return
+    left = int(staff['left'])
+    top = round(line_y(staff['lines'][0], left))
+    box = _count(grey, left, top, space)
+    if not box:
+        return
+    a, b, c, d = box
+    pad = round(space / 2)
+    a, b = max(0, a - pad, left - x), max(0, b - pad, top + limit - y)
+    c = min(grey.shape[1], c + pad, left + page.shape[1] - x)
+    d = min(grey.shape[0], d + pad, top + page.shape[0] - y)
+    if b < d and a < c:
+        rows, cols = np.nonzero(grey[b:d, a:c] < 190)
+        # Only the left margin is flat. Do not duplicate sloped staff lines.
+        keep = (cols + a < left) | (rows + b < top - .5 * space)
+        rows, cols = rows[keep], cols[keep]
+        page[rows + b + y - top, cols + a + x - left] = grey[rows + b, cols + a]
+
+
+def _words(grey, x: int, y: int, space: float):
+    from .ocr import _line
+
+    top = max(0, y - round(2.4 * space))
+    left = x + round(0.9 * space)
+    strip = grey[top:y - round(.16 * space), left:x + round(36 * space)]
+    if not strip.size:
+        return []
+    # The highlight can miss the tops or bottoms of the letters. Use the full height of the strip.
+    gray = (strip >= 50) & (strip < 210)
+    width = max(1, round(space))
+    cols = np.convolve(gray.mean(axis=0), np.ones(width) / width, mode='same') > .19
+    kernel = np.ones((1, round(1.7 * space) | 1), np.uint8)
+    cols = cv2.morphologyEx(cols.astype(np.uint8), cv2.MORPH_CLOSE, kernel).ravel()
+    edges = np.flatnonzero(np.diff(np.r_[0, cols, 0]))
+    if not edges.size:
+        return []
+    a, b = max(zip(edges[::2], edges[1::2]), key=lambda edge: edge[1] - edge[0])
+    if b - a < 8 * space:
+        return []
+    start = max(0, int(a - round(.48 * space)))
+    crop = strip[:, start:b + round(1.5 * space)]
+    shade = np.percentile(crop, 12)
+    dark = (crop < min(125, max(22, shade + (16 if shade < 30 else 30)))).astype(np.uint8)
+    ink = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    n, labels, parts, _ = cv2.connectedComponentsWithStats(ink)
+    keep = np.zeros(n, np.uint8)
+    for i, (_, v, w, h, area) in enumerate(parts[1:].tolist(), 1):
+        if (h >= 0.48 * space and w < 2 * space and area > 0.03 * space ** 2
+                or h > 0.16 * space and v < 0.6 * len(crop) and area > .022 * space ** 2 and w < .5 * space):
+            keep[i] = 1
+    raw = cv2.copyMakeBorder(255 - 255 * keep[labels], 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        words = _line(raw, lang='eng', psm='7')
+    except OSError:
+        return []
+    # If the last two letters touch the end of the highlight, the height of a thin stem
+    # distinguishes an l from an e in tempo words such as "Quickly" and "Quicker".
+    if words:
+        text, a, b, conf = words[-1]
+        if text.startswith(('(', '{', '[')) and len(text) >= 6:
+            stem = raw[:, a + round((b - a) * .66):a + round((b - a) * .79)]
+            if stem.size and np.max(np.count_nonzero(stem == 0, axis=0)) > .96 * space:
+                text = text[:1] + ''.join(c for c in text[1:] if c.isalnum())
+                if len(text) >= 7 and text[-2] in ('1', 'i'):
+                    words[-1] = (text[:-2] + 'l' + text[-1], a, b, conf)
+                elif text.endswith('1'):
+                    words[-1] = (text[:-1] + 'l', a, b, conf)
+    return [dict(text=t, x0=left + start + a - 12, x1=left + start + b - 12, top=top, bottom=top + len(crop))
+            for t, a, b, _ in words if b - a > 1.5 * space]
+
+
+def _confirmed(words: list[dict], tempos: set[str]) -> list[dict]:
+    """Require the printed count to agree with the numeral. Reject ambiguous tempo words."""
+    if len(words) not in (3, 4):
+        return []
+    clean = []
+    for word, expect in zip(words, ('SING', 'THREE', 'TIMES')):
+        if SequenceMatcher(None, word['text'].upper(), expect).ratio() < .75:
+            return []
+        if word['text'].upper() == expect:
+            # Preserve the case of a complete word. The OCR can mix cases inside a capitalized line.
+            text = word['text']
+            if not (text.isupper() or text.islower() or text.istitle()):
+                text = expect
+        else:
+            text = 'SUNG' if expect == 'SING' and word['text'].upper() == 'SUNG' else expect
+        clean.append(dict(word, text=text))
+    if len(words) == 4 and len(tempos) > 1 and words[3]['text'].startswith(('(', '{', '[')):
+        tempo = ''.join(c for c in words[3]['text'] if c.isalpha()).lower()
+        ranks = sorted((SequenceMatcher(None, tempo, n.lower()).ratio(), n) for n in tempos)
+        score, label = ranks[-1]
+        if score >= 0.7 and score > ranks[-2][0]:
+            clean.append(dict(words[3], text=f'({label})'))
+    return clean
+
+
+def reminders(grey, staves: list[dict], median: float, tempos: set[str]):
+    """Confirm both forms of the count before adding a reminder."""
+    for staff in staves:
+        x, y, space = int(staff['x0']), round(staff['rows'][0]), staff.get('space', median)
+        if not _highlight(grey, x, y, space):
+            continue
+        box = _count(grey, x, y, median) or _count(grey, x, y, space)
+        if not box:
+            continue
+        words = _confirmed(_words(grey, x, y, space), tempos)
+        if words:
+            yield words, box

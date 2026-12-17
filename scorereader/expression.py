@@ -1347,6 +1347,15 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
     import numpy as np
 
     from .ocr import _line
+    from .scan_counts import reminders
+
+    tempos = {DIRECTIONS[k] for k in _TEMPOS if k in DIRECTIONS and DIRECTIONS[k].isalpha()}
+    for words, box in reminders(grey, staves, space, tempos):
+        marks = vector(words, staves)
+        if marks and marks[0]['mark'] == 'repeat':
+            yield from marks
+            a, b, c, d = box
+            yield dict(marks[0], text='3X', x=(a + c) / 2, y=(b + d) / 2, box=box)
 
     width = max(1, round(4 * space))
     height = max(1, round(0.6 * space))
