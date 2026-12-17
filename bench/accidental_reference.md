@@ -21,6 +21,8 @@ Check the page errors and the four counts in each `pitch_check`.
 For a complete match, the counts for `xml`, `abc`, and `both` must each equal `labels`.
 Compare the total label count with the total number of confirmed signs in the reference.
 A page without a pitch check cannot confirm any labels.
+If the reader skips a selected page with pitch labels, the audit reports a page error.
+The `skipped` count includes these labels in the pitch total.
 
 The PDF determines the sign, the pitch, the alteration, and the target notehead.
 The reader supplies the position of the exported event in the score.

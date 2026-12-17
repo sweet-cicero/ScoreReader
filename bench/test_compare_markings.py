@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import patch
 
-from bench.audit_markings import _jobs, page_marks
+from bench.audit_markings import _audit, _jobs, page_marks
 from bench.compare_markings import compare, evaluate
 
 
@@ -31,6 +32,18 @@ class ReferenceTest(unittest.TestCase):
             for source in (score, Path(d)):
                 for inputs in ([source, labels], [labels, source]):
                     self.assertEqual(_jobs(inputs, 'auto'), [(score, [], 'auto')])
+
+    def test_skipped_page_cannot_hide_a_pitch_reference(self):
+        labels = {1: [dict(mark='sharp'), dict(mark='flat')]}
+        with patch('bench.audit_markings.cli.drawn', return_value=None), \
+                patch('bench.audit_markings.cli.drawn_byzantine', return_value=None), \
+                patch('bench.audit_markings.cli._is_digital_prose_page', return_value=True):
+            checked, blank = _audit((Path('score.png'), [1, 2], 'auto', labels))['pages']
+        self.assertEqual(checked['mode'], 'prose')
+        self.assertEqual(checked['pitch_check'], dict(labels=2, skipped=2))
+        self.assertIn('pitch_reference', checked['errors'])
+        self.assertEqual(blank['errors'], {})
+        self.assertNotIn('pitch_check', blank)
 
     def test_single_match(self):
         p = dict(mark='p', x=100, y=125)

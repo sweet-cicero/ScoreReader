@@ -285,6 +285,12 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
             groups[group].append({k: result[k] for k in ('parts', 'names', 'key') if k in result})
         except Exception as exc:
             row['errors']['read'] = repr(exc)
+        finally:
+            # A classification error can hide every printed sign on a page.
+            if pitch_pages.get(number) and 'pitch_check' not in row:
+                count = len(pitch_pages[number])
+                row['pitch_check'] = dict(labels=count, skipped=count)
+                row['errors']['pitch_reference'] = f"Cannot check the printed pitches in mode {row['mode']}."
     for group, results in groups.items():
         if len(results) < 2:
             continue
