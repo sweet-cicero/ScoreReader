@@ -1,6 +1,10 @@
 """Check inferred barlines before the reader removes time signatures from the notes."""
+from unittest.mock import patch
+
+import cv2
 import numpy as np
 
+from scorereader import meter
 from scorereader.meter import _has_system_barline
 
 
@@ -28,3 +32,20 @@ def test_remove_only_the_digit_stroke_after_a_separate_barline():
     times = {0: [sign], 1: [sign], 2: [dict(sign, parsed_conf=0.42)], 3: [sign]}
     remove_digit_barlines([dict(space=20)] * 4, times, bars)
     assert bars == {0: [100, 200], 1: [145, 200], 2: [100, 145, 200], 3: [100, 125, 160]}
+
+
+def test_stacked_whole_notes_do_not_set_a_new_meter():
+    ink = np.zeros((510, 590), np.uint8)
+    staves = []
+    for top in (80, 320):
+        staves.append(dict(system=0, x0=20, x1=550, space=20, thick=2, rows=[top + n * 20 for n in range(5)]))
+        cv2.line(ink, (280, top), (280, top + 80), 1, 2)
+        for y in (top + 10, top + 80):
+            cv2.ellipse(ink, (320, y), (13, 9), 0, 0, 360, 1, 4)
+    layers = dict(space=20, ink=ink, lines=np.zeros_like(ink), staves=staves)
+    kept = {0: [], 1: []}
+    with patch('scorereader.headnet.weights', return_value=True), \
+            patch('scorereader.classify.load_time_weights', return_value=True), \
+            patch.object(meter, '_digit_scores', return_value={'6': 0.92, '8': 0.88}):
+        meter._add_paired_post_bar_time_signs(layers, [100, 100], {0: [280], 1: [280]}, kept)
+    assert kept == {0: [], 1: []}

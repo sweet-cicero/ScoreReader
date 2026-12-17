@@ -1156,6 +1156,9 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                     thick = cv2.erode(sub.astype(np.uint8), ekern).sum() / (sp * sp)
                     if thick > 1.15:
                         break
+                    # Two whole notes an octave apart leave an empty band around the middle line.
+                    if not sub[max(0, int(mid - y0 - 0.60 * sp)):int(mid - y0 + 0.60 * sp) + 1].any():
+                        continue
                     prof = sub[ys[0]:ys[-1] + 1].sum(axis=1)
                     if len(prof) < 10:
                         break
