@@ -1,12 +1,14 @@
 """Check Byzantine tempo signs, row timing, and export."""
 import unittest
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from bench.audit_markings import check_exports
 from bench.test_abc_roundtrip import _note
-from scorereader import byz_repeats, byz_tempo
+from scorereader import byz_repeats, byz_tempo, cli
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
 
@@ -19,6 +21,15 @@ def _header(speed='150'):
 
 
 class ByzantineTempoTest(unittest.TestCase):
+    def test_staffless_page_keeps_original_image(self):
+        original, flat = object(), object()
+        with patch.object(cli, 'load', return_value=(original, 'test')), \
+                patch.object(cli, 'flat_paper', return_value=flat), \
+                patch.object(cli, 'find_staves', return_value=[]) as find:
+            ready = cli.prepare(Path('test.pdf'), 1)
+        find.assert_called_once_with(flat)
+        self.assertIs(ready['grey'], original)
+
     def test_signs_and_overprinted_digits(self):
         sign, *digits = _header('84')
         for code in ('\uf061', '\uf073', '\uf078', '\uf07a'):

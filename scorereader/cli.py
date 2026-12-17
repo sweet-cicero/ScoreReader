@@ -214,10 +214,10 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
 def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None) -> dict | None:
     """The first steps on the image of a page: {'grey', 'stem' (a name for its files), 'staves', 'systems', 'clean',
     'places'}; None when the file cannot be opened. A page with no staff has no 'clean'."""
-    grey, stem = load(source, page, page_sizes=page_sizes)
-    if grey is None:
+    original, stem = load(source, page, page_sizes=page_sizes)
+    if original is None:
         return None
-    grey = flat_paper(grey)
+    grey = flat_paper(original)
     staves = find_staves(grey)
     if staves and _is_pdf_cover_illustration_noise(source, page, grey, staves):
         staves = []
@@ -226,6 +226,10 @@ def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] 
         systems = find_systems(grey, staves)
         ready['staves'], ready['systems'] = lost_staves(grey, staves, systems)
         ready['clean'], ready['places'] = clean_page(grey, ready['staves'], ready['systems'])
+    if not ready['staves']:
+        # The Byzantine reader flattens the paper for its own staff check.
+        # A second pass can turn a decorative border into a false staff.
+        ready['grey'] = original
     return ready
 
 
