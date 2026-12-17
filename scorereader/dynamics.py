@@ -250,6 +250,13 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and 'rows' in upper and upper['rows'][2] < symbol['y'] and anchors.get(i - 1)):
             gap = lower['rows'][2] - upper['rows'][2]
             offset = (symbol['y'] - upper['rows'][2]) / gap
+            # A piano reduction can form a separate two-staff system below the choir.
+            if (lower.get('number') == 1 and i >= 2 and offset <= 0.55
+                    and staves[i - 2].get('space', 0) >= 1.1 * space and gap >= 8 * space
+                    and (i + 1 == len(staves) or staves[i + 1].get('system') != lower['system'])
+                    and any(not p.rest and p.onset == 0 and abs(p.x - symbol['x']) < space
+                            for p in anchors[i - 1])):
+                return _staff(staves, dict(symbol, staff=i - 1)) or owner
             # A shared opening level between two staves belongs to the upper staff.
             if (lower.get('number') == 1 and offset <= 0.55
                     and (i + 1 == len(staves) or staves[i + 1].get('system') != lower['system'])
