@@ -38,6 +38,29 @@ class TiltedBarsTest(unittest.TestCase):
         _add_sloping_bars(self.ink, self.staves, bars)
         self.assertEqual(bars, {0: [205], 1: [208]})
 
+    def test_hairpins_and_level_at_successive_downbeats(self):
+        from bisect import bisect_right
+
+        from bench.audit_markings import check_exports
+        from scorereader.dynamics import attach
+
+        for i in range(2):
+            self.draw(i, 205 - 18 * i)
+            self.draw(i, 405 - 18 * i)
+        edges = bar_lines(self.layers, [])[0]
+        self.staves[0]['barlines'] = edges
+        bars = [dict(clef='G', key=0, notes=[]) for _ in range(len(edges) + 1)]
+        for x in (100, 250, 450):
+            notes = bars[bisect_right(edges, x)]['notes']
+            notes.append(dict(x=x, onset=4 * len(notes), length=4, voice=1, step='C', octave=4, midi=60, alter=0))
+        marks = [dict(x=100, x2=174, y=158, mark='crescendo'),
+                 dict(x=250, x2=375, y=158, mark='diminuendo'), dict(x=450, y=158, mark='p')]
+        result = attach(self.staves, {0: bars}, marks)
+        self.assertEqual([(m['mark'], m['bar'], m['onset']) for m in result],
+                         [('crescendo', 0, 0), ('diminuendo', 1, 0), ('p', 2, 0)])
+        self.assertEqual([(m['end_bar'], m['end_onset']) for m in result[:2]], [(1, 0), (2, 0)])
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_wide_middle_between_thin_ends(self):
         cv2.line(self.ink, (205, 40), (199, 120), 1, 4)
         cv2.line(self.ink, (187, 280), (181, 360), 1, 4)
