@@ -125,6 +125,7 @@ ScoreReader checks for these instructions even when lyric recognition is off.
 | Marking | Examples |
 |---|---|
 | Dynamics | p, mf, ff, sfz, written changes, crescendo and diminuendo hairpins |
+| Metronome marks | Note value, dots, numeric tempo, approximate tempo, tempo range |
 | Tempo and expression | Allegro, Andante, Moderato, ritardando, accelerando, a tempo, dolce, espressivo, cantabile |
 | Articulations and ornaments | Staccato, accent, tenuto, trill, mordent, turn |
 | Holds and pauses | Fermata, breath mark, caesura |
@@ -138,7 +139,15 @@ The fields `end_bar` and `end_onset` give the end of a hairpin.
 
 Check faint marks, handwriting, and marks between staves against the printed score.
 The reader estimates the peak time of a swell on a single sustained note.
-For a shared direction on a scan, the reader prefers the first voice when the noteheads align at the same time.
+For a shared direction, the reader prefers the first voice when the noteheads align at the same time.
+A matching level on two other staves can locate a dynamic change during a held note.
+
+Check notes with `from_fragment` in the note data. The reader limits the confidence of these notes to 0.5.
+For a damaged final bass note, the reader checks the visible fragment against repeated chords under the same clefs and key.
+
+MusicXML and ABC use the printed beat for a metronome mark.
+If the score gives a range or an approximate tempo, the reader preserves the text and omits a fixed playback speed.
+MusicXML preserves dashed barlines. ABC uses ordinary barlines at the same positions.
 
 MusicXML preserves the placement of directions and the arrow signs on notes and in key signatures.
 ABC uses text for some marks, including arrow accidentals. Both formats use the base pitch for an arrow accidental.
