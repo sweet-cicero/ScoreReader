@@ -398,9 +398,17 @@ def _at_barline(own: list[_Anchor], point: _Anchor, x: float, edges: list[float]
 
 def _chord_tip(points: list[_Anchor], note: _Anchor, x: float, space: float) -> bool:
     """A tip on a shared chord can precede a separate level on the next downbeat."""
-    return (not note.rest and abs(x - note.x) <= space
-            and any(p.voice != note.voice and p.time == note.time and not p.rest
-                    and abs(p.x - note.x) < 0.35 * space for p in points))
+    if note.rest or abs(x - note.x) > space:
+        return False
+    for p in points:
+        if p.voice == note.voice or p.rest or p.bar != note.bar:
+            continue
+        if p.onset == note.onset and abs(p.x - note.x) < 0.35 * space:
+            return True
+        # The last quarter can end with a sustained whole note in the other voice.
+        if p.onset == 0 and p.length == 4 and note.length == 1 and note.onset + note.length == p.length:
+            return True
+    return False
 
 
 def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:

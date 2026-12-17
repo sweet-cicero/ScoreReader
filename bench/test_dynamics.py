@@ -261,6 +261,15 @@ class DynamicsTest(unittest.TestCase):
         wedge, level = attach(self.staves, bars, marks)
         self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 1, 1))
 
+    def test_scan_tip_over_last_quarter_above_held_whole(self):
+        self.staves[0]['barlines'] = [210]
+        notes = [dict(x=90, onset=0, length=2), dict(x=150, onset=2, length=1),
+                 dict(x=188, onset=3, length=1), dict(x=92, onset=0, length=4, voice=2)]
+        bars = {0: [dict(notes=notes), dict(notes=[dict(x=245, onset=0, length=4)])]}
+        marks = [dict(x=85, x2=194, y=80, mark='diminuendo'), dict(x=208, y=154, mark='pp')]
+        wedge, level = attach(self.staves, bars, marks)
+        self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 3, 1))
+
     def test_prefix_on_downbeat(self):
         mark = dict(x=130, y=220, mark='cresc.', text='piu cres.', box=[78, 215, 150, 225])
         first, = attach(self.staves, self.bars, [mark])
