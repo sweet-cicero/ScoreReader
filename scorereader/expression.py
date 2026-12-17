@@ -1514,8 +1514,12 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         scan_modifiers.extend(words, changes, ink)
         dynamic_marks.extend(m for m in changes if m['mark'] in WORDS)
         for word in _dim_words(ink, layers['space'], staves):
-            if any(word['x0'] <= m['x'] <= word['x1'] and word['top'] <= m['y'] <= word['bottom']
-                   for m in dynamic_marks):
+            existing = next((m for m in dynamic_marks if word['x0'] <= m['x'] <= word['x1']
+                             and word['top'] <= m['y'] <= word['bottom']), None)
+            if existing:
+                # Keep the symbol center for timing. Only the word crop shows the period.
+                if existing['mark'] == 'dim.' and 'text' not in existing:
+                    existing['text'] = word['text']
                 continue
             dynamic_marks.extend(text_marks([word])[0])
     phrases = []

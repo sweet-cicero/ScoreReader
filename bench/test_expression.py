@@ -665,6 +665,10 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in marks], ['dim.'])
         self.assertEqual(marks[0]['text'], 'dim')
         self.assertAlmostEqual(marks[0]['x'], 99, delta=2)
+        existing = [dict(x=95, y=49, mark='dim.')]
+        with patch('scorereader.ocr.program', return_value=None):
+            expression.scan(dict(ink=ink, space=20), staves, existing)
+        self.assertEqual(existing, [dict(x=95, y=49, mark='dim.', text='dim')])
 
     def test_instruction_above_a_lyric(self):
         ink = np.zeros((210, 320), np.uint8)
