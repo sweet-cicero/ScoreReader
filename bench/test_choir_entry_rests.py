@@ -7,6 +7,42 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_opening_eighth_rest_opposite_a_silent_measure(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 230)]
+        signs = [dict(kind='rest 2', x=80, y=92, wide=6, size=24),
+                 dict(kind='rest 1/2', x=80, y=182, wide=6, size=24)]
+        for x in (110, 140, 170):
+            signs.append(dict(kind='head black', x=x, y=182, wide=6, size=24))
+            signs.append(dict(kind='flag up 1', x=x + 6, y=161, wide=6, size=24))
+            lines.append(dict(x=x + 6, top=161, bottom=182))
+        for y in (92, 182):
+            signs.append(dict(kind='head half', x=270, y=y, wide=6, size=24))
+            lines.append(dict(x=276, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        lower = result['parts'][1][0]
+        self.assertEqual([n['onset'] for n in lower['notes']], [Fraction(1, 2), 1, Fraction(3, 2)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_upper_entry_before_the_last_bass_note(self):
+        held = dict(length=3, voice=2, head=dict(stems=[dict(direction='down')]))
+        bar = [[held], [dict(length=1, voice=1)], [dict(length=2, voice=1)], [dict(length=1, voice=2)]]
+        self.assertTrue(vector._entry_under_chord(bar, 1, 1))
+        bar[-1][0]['length'] = 2
+        self.assertFalse(vector._entry_under_chord(bar, 1, 1))
+
+    def test_separate_rest_sequences_must_end_together(self):
+        bar = [[dict(x=80, length=1, voice=v) for v in (1, 2)]]
+        rests = {(120, 2): {1}, (120, 1): {2}, (160, 2): {2}}
+        vector._closing_rests(bar, rests, [], 6)
+        self.assertEqual(len(bar), 1)
+        rests[200, 1] = {1}
+        vector._closing_rests(bar, rests, [], 6)
+        self.assertEqual([[e['length'] for e in col] for col in bar], [[1, 1], [1, 2], [2], [1]])
+        self.assertEqual([col[0]['x'] for col in bar], [80, 120, 160, 200])
+
     def test_alternating_rests_need_matching_attacks_on_both_staves(self):
         upper = dict(notes=[dict(x=x, onset=i, length=1, voice=1) for i, x in enumerate((110, 140, 170))])
         lower = dict(notes=[dict(x=80, onset=0, length=2, voice=1)])
