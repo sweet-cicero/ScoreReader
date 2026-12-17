@@ -65,9 +65,11 @@ _TEMPOS = frozenset({
 _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.I)
 _SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
 _RUBRIC = re.compile(
-    r'\[repeat (?:the above|[\w ]+…|\w+ times for a total of \w+\.)\]'
+    r'\[repeat (?:the above|[\w ]+…|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
     r'|\(twice, without a verse in between\)'
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
+    r'|then,? repeat the above\.'
+    r'|\(at this point the \w+ of the [\w ]+ is chanted \w+ times with its verse after the \w+ time\.\)'
     r'|\(repeat the \w+ above\)\.'
     r'|\(on [\w -]+, the above is repeated\.\)'
     r'|repeat (?:twice, then the third time|“[^”]+”) with the (?:following )?final ending:'

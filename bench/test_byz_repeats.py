@@ -88,6 +88,8 @@ class ByzantineRepeatTest(unittest.TestCase):
         events = [dict(row=0), dict(row=1)]
         for first, second in [('[Repeat four times for a', 'total of forty.]'),
                               ('(Repeat the Kathisma', 'above).'),
+                              ('(At this point the prokeimenon of the feast day is',
+                               'chanted three times with its verse after the second time.)'),
                               ('Repeat, but instead of “by the intercessions of the Forerunner...” we end with',
                                '“through the intercessions of (the Patron Saint of the Parish), have mercy on us.”'),
                               ('Repeat, but end with “through the intercessions,”', 'have mercy on us.')]:
@@ -115,7 +117,8 @@ class ByzantineRepeatTest(unittest.TestCase):
                          [(0, 0, heading), (1, 2, assignment)])
 
     def test_condition_and_count_near_the_notes(self):
-        for text in ('(three times)', '[twice]', '(Then, repeat the above.)',
+        for text in ('(three times)', '[twice]', '(Then, repeat the above.)', 'Then repeat the above.',
+                     '[Repeat Thou hast shown forth... with the refrain]',
                      '(On the Sunday before Theophany, the above is repeated.)'):
             words = [_word(t, 22 * i, 98) for i, t in enumerate(text.split())]
             lyrics, marks = byz_repeats.read(words, [dict(y=100, top=80)], [dict(row=0)])

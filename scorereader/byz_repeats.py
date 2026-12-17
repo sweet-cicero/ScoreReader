@@ -84,7 +84,7 @@ def _instructions(words, rows, events):
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
         if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then')
-                or word['text'].lower().startswith(('(on', 'and repeat:'))):
+                or word['text'].lower().startswith(('(on', '(at', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
@@ -95,7 +95,7 @@ def _instructions(words, rows, events):
         phrase = line[start:]
         for wrap in (False, True):
             if wrap:
-                if key != 'repeat':
+                if key not in ('repeat', 'at'):
                     break
                 phrase += sorted((w for w in words if 0.6 * height < w['bottom'] - word['bottom'] < 1.55 * height),
                                  key=lambda w: w['x0'])
