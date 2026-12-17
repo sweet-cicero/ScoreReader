@@ -391,7 +391,7 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
         x, y, w, h = boxes[i]
         text = fields[11].strip()
         if (width >= 0.8 * widths[i] and not word_mark(text)
-                and re.fullmatch(r'(?:de)?cre[a-z]{1,5}', text, re.I)):
+                and re.fullmatch(r'(?:de)?c(?:re[a-z]{1,5}|[a-z]res[a-z]?)', text, re.I)):
             text = _retry_change(ink, boxes[i], program, text)
         # Italic r can look like an f. Require a second reading before changing the word.
         if re.fullmatch(r'[fFtTnN]it\.', text) and width >= 0.8 * widths[i]:
