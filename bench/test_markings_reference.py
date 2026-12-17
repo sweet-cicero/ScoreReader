@@ -26,6 +26,10 @@ class ReferenceTest(unittest.TestCase):
         self.assertIsNone(_glyph('Anastasia', ord('-'), 0.30))
         self.assertIsNone(_glyph('Maestro', ord('.'), 0.15))
 
+    def test_glyph_positions(self):
+        row = _page([_run('Maestro', 'Uu>', width=8), _run('Leland', '\ue4ce')])
+        self.assertEqual([m['y'] for m in row['marks']], [76.4, 83.6, 77.0, 77.2])
+
     def test_duplicate_and_invisible_glyphs(self):
         s = _run('Leland', '\ue4a0\ue4a2\ue4a4\ue4ce\ue4d1\ue566\ue567\ue56d\ue047\ue048')
         row = _page([s, s, dict(_run('Maestro', 'U'), type=3), dict(_run('Maestro', 'u'), opacity=0)])

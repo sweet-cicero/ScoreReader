@@ -119,6 +119,40 @@ def _entry(mark: str, x: float, y: float, size: float) -> dict:
     return {'mark': mark, 'x': round(x, 2), 'y': round(y, 2), 'size': round(size, 2)}
 
 
+def _offset(font: str, code: int, mark: str) -> float:
+    """Estimate the vertical center in em units from rendered glyph samples.
+
+    Keep the pitch line as the anchor for a note or accidental.
+    """
+    if mark == 'fermata':
+        if font == 'NWC2STDA':
+            return 0.10 if (code & 255) == ord('t') else -0.10
+        if font in _SMUFL_FONTS:
+            below = code % 2 == 1
+        else:
+            below = (code & 255) == ord('u') or (font == 'Petrucci' and code == ord(','))
+            below = below or (font == 'Aloisen' and code == 0xB3)
+        height = 0.20 if font == 'Petrucci' else 0.18
+        return height if below else -height
+    if mark == 'accent':
+        if code == 0xE4A1:
+            return 0.12
+        return {'Petrucci': -0.08, 'Maestro': -0.15, 'EngraverFontSet': -0.09}.get(font, -0.12)
+    if mark == 'breath-mark':
+        return -0.14 if font in _SMUFL_FONTS else 0.08
+    if mark == 'tenuto':
+        return 0.02 if code == 0xE4A5 else -0.03
+    if mark == 'caesura' and font in _LEGACY_FONTS:
+        return -0.25
+    if mark == 'inverted-mordent':
+        return -0.12
+    if mark == 'segno' and font == 'Maestro':
+        return -0.35
+    if mark == 'coda' and font == 'Maestro':
+        return -0.25
+    return 0.0
+
+
 def _text_marks(span: dict):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         return
@@ -199,11 +233,7 @@ def _page(spans: list[dict]) -> dict:
             if key in seen:
                 continue
             seen.add(key)
-            if mark == 'fermata' and font in _LEGACY_FONTS:
-                below = (code & 255) == ord('u') or (font == 'Petrucci' and code == ord(','))
-                y += size * (0.16 if below else -0.16)
-            if mark == 'caesura' and font in _LEGACY_FONTS:
-                y -= size * 0.22
+            y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
             target.append(_entry(mark, x + width / 2, y, size))
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
