@@ -59,6 +59,17 @@ class NavigationPositionTest(unittest.TestCase):
         event, = markings.attach([_staff()], {0: bars}, signs)
         self.assertEqual((event['bar'], event['onset']), (0, 4))
 
+    def test_lowercase_fine_after_a_shared_final_barline(self):
+        staves = [_staff(), _staff(220)]
+        word = dict(_words('fine', 520, 180)[0], fontname='Times-Italic')
+        sign, = expression.vector([word], staves)
+        self.assertEqual((sign['staff'], sign['target_x']), (0, 500))
+        event, = markings.attach(staves, {0: [dict(notes=[_note(410, length=2)])]}, [sign])
+        self.assertEqual((event['mark'], event['placement'], event['onset']), ('fine', 'below', 2))
+        self.assertEqual(expression.vector([dict(word, x0=420, x1=448)], staves), [])
+        self.assertEqual(expression.vector([word], [_staff(), _staff(220, 1)]), [])
+        self.assertEqual(expression.vector([word, *_words('linen', 555, 180)], staves), [])
+
     def test_fine_above_a_closing_repeat(self):
         staves = [_staff(), dict(_staff(220, 1), repeat_edges=[(465, 'repeat_backward')])]
         sign, = expression.vector(_words('Fine', 450, 179), staves)

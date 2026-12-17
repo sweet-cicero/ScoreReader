@@ -424,8 +424,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         mark = symbol['mark']
         if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
-        # A direction to proceed or a handwritten breath mark can sit beyond the final barline.
-        use_target = mark == 'proceed' or (mark == 'breath-mark' and 'staff' in symbol)
+        # A direction or a handwritten breath mark can sit beyond the final barline.
+        use_target = mark == 'proceed' or (mark in ('breath-mark', 'fine') and 'staff' in symbol)
         anchor = dict(symbol, x=symbol['target_x']) if use_target and 'target_x' in symbol else symbol
         owner = _staff(staves, anchor)
         if owner is None:
@@ -443,7 +443,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             # A caption next to a navigation sign identifies the same destination.
             continue
         bars = staff_bars.get(i, [])
-        if mark in ('repeat', 'attacca', 'proceed') and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
+        if ((mark in ('repeat', 'attacca', 'proceed') or mark == 'fine' and 'target_x' in symbol)
+                and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']):
             # The instruction and its dynamic level apply after the last voice releases the note.
             end = _end(bars)
             if end is None:

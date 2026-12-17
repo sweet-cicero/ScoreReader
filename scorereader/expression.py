@@ -634,6 +634,23 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _margin_fine(word: dict, staves: list[dict]) -> dict | None:
+    """Check for a lowercase Fine in the margin between two choral staves."""
+    if word['text'] != 'fine' or not re.search('italic|oblique', word.get('fontname', ''), re.I):
+        return None
+    left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if ('lines' not in upper or 'lines' not in lower or 'system' not in upper
+                or upper['system'] != lower.get('system')):
+            continue
+        space = (upper['lines'][4] - upper['lines'][0]) / 4
+        if (0 < left - upper['x1'] <= 4 * space and abs(upper['x1'] - lower['x1']) < space
+                and upper['lines'][4] < top < bottom < lower['lines'][0]):
+            return dict(mark='fine', text=word['text'], x=(left + right) / 2, y=(top + bottom) / 2,
+                        target_x=upper['x1'], staff=i, box=[left, top, right, bottom])
+    return None
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -730,6 +747,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if (next_word['x0'] - x1 < 1.5 * height and next_word['text'].startswith('(')
                         and next_word['text'].endswith(')') and normalize(next_word['text']) in _TEMPOS):
                     tempo = next_word
+            if mark == 'fine' and len(row) == 1 and (fine := _margin_fine(word, staves)):
+                marks.append(fine)
+                continue
             if not quoted_repeat and _in_lyrics(row[:end] if tempo else row, start, end, mark, height):
                 continue
             x, y = (x0 + x1) / 2, (top + bottom) / 2
