@@ -9,7 +9,7 @@ usage: python -m scorereader read <page.png | score.pdf> --out <folder> [--page 
 
 read    finds the staves and the systems, builds the clean page, reads it, and writes:
           <name>.musicxml     the notes
-          <name>.notes.json   each note with its place on the clean page and what it was read from
+          <name>.notes.json   notes and dynamics with their positions on the page
           <name>.layout.json  the staves and systems that were found
           <name>.clean.png    the clean page that was read
           <name>.staves.png   the scan with the staves drawn on it (small), as a check
@@ -1076,7 +1076,8 @@ def write_page(out: Path, name: str, result: dict, write_abc: bool = False,
     """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
     _write_score_exports(out, name, result, write_abc=write_abc, split_voices=split_voices)
     (out / f'{name}.notes.json').write_text(json.dumps(
-        {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
+        {'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+         'staves': result['staves'], 'systems': result['systems'],
          'key': result['key'], 'clefs': result['clefs'], 'space': result['layers']['space']},
         ensure_ascii=False), encoding='utf-8')
 
@@ -1125,7 +1126,8 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             attach_ocr_lyrics_to_vector(source, page, result, lex=lex, page_idx=page_idx, language=language)
         exp_count = _write_score_exports(out, name, result, write_abc=write_abc, split_voices=split_voices)
         is_vec = bool(result.get('vector', True))
-        notes_payload = {'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
+        notes_payload = {'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+                         'staves': result['staves'], 'systems': result['systems'],
                          'key': result['key'], 'clefs': result['clefs'], 'drawing': is_vec}
         summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
                    'symbols': 'byzantine' if result.get('byzantine') else 'drawing',
@@ -1520,7 +1522,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                                                page_idx=idx_p, language=language):
                     _write_score_exports(out, stem, result, write_abc=write_abc, split_voices=split_voices)
                     notes_payload = {
-                        'notes': result['notes'], 'staves': result['staves'], 'systems': result['systems'],
+                        'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+                        'staves': result['staves'], 'systems': result['systems'],
                         'key': result['key'], 'clefs': result['clefs'], 'drawing': True,
                     }
                     (out / f'{stem}.notes.json').write_text(
