@@ -837,12 +837,63 @@ def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, sp
     return first, last
 
 
+def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
+                levels: list, points: list[_Anchor], staff: dict) -> _Anchor | None:
+    """Check for a printed attack or release before extending a wedge to a later level."""
+    x = symbol['x2']
+    delta = (x - last.x) / space
+    shared = any(p.voice != last.voice and p.time == last.time and not p.rest for p in points)
+    if first.bar == last.bar:
+        # At the margin a wedge can cover the full final note.
+        if (last.length <= 1 and x >= staff['x1'] - 2 * space and delta > 3 * last.length
+                and not any(p.time > last.time for p in points)):
+            return replace(last, onset=last.onset + last.length, x=x, length=Fraction(0))
+        # The level on the next syllable can be separate from the wedge over two quarters.
+        if first.length == last.length == 1 and last.onset == first.onset + 1:
+            if shared and 0 <= delta <= 2:
+                return last
+            if abs(delta) < 1.5 and any(
+                    level['x'] - x >= 5 * space and event.bar == last.bar + 1 and event.onset == 0
+                    for level, event, placement in levels if placement == side):
+                return last
+        # The next level can sit between the tip and the next attack.
+        if (symbol['mark'] == 'crescendo' and shared and last.length == 1 and 0 < delta < 3
+                and any(placement == side and event.bar == last.bar and event.onset == last.onset + 1
+                        and 0 < level['x'] - x < event.x - x and event.x - x > x - last.x
+                        for level, event, placement in levels)):
+            return last
+        if last.length == 2 and delta > 4:
+            downbeat = _at_barline([p for p in points if p.voice == first.voice], last, x,
+                                    staff.get('barlines', ()), space, clearance=3)
+            if not downbeat.rest and 0 < downbeat.x - x <= x - last.x + 0.5 * space:
+                return downbeat
+    if first.bar < last.bar and shared and 0 < delta <= 3 and last.length >= 2:
+        return last
+    if first.bar + 1 == last.bar and x < last.x:
+        for p in points:
+            if p.voice != first.voice or p.rest:
+                continue
+            # Near the midpoint between attacks, prefer the downbeat.
+            if (p.bar == last.bar and not p.onset and p.length == last.onset
+                    and 0 < x - p.x <= last.x - x + 0.25 * space):
+                return p
+            # A wedge over a dotted rhythm can end on its last quarter before the barline.
+            if (last.onset == 0 and last.x - x > 3 * space and p.bar == first.bar
+                    and p.onset > first.onset and p.length == 1 and 0 < x - p.x < 2 * space
+                    and first.length in (0.5, 3)):
+                return p
+    return None
+
+
 def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
                   levels: list, points: list[_Anchor], staff: dict) -> _Anchor:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
     x = symbol['x2']
     if first.bar == last.bar and _chord_tip(points, last, x, space):
         return last
+    if 'rows' not in staff:
+        if tip := _vector_end(symbol, first, last, side, space, levels, points, staff):
+            return tip
     # A lower eighth note can mark the exact tip during a sustained upper note.
     if ('rows' not in staff and side == 'above' and first.voice == 2 and first.bar == last.bar
             and not first.rest and not last.rest and last.length == 0.5 and abs(x - last.x) <= 0.5 * space
@@ -1131,6 +1182,63 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
             if len(sources) >= 2:
                 aligned = replace(first, onset=onset, x=symbol['x'], length=first.length - (onset - first.onset))
                 events[j] = i, symbol, aligned, None, side, space
+
+
+def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """Use parallel attacks to locate shared hairpin tips in a printed system."""
+    groups = {}
+    for index, (i, symbol, first, last, _, space) in enumerate(events):
+        system = staves[i].get('system')
+        if last is not None and system is not None and 'rows' not in staves[i]:
+            key = system, symbol['mark'], first.time
+            groups.setdefault(key, []).append((index, i, symbol, first, last, space))
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        for index, i, symbol, first, last, space in group:
+            tip = symbol['x2']
+            peers = {}
+            attacks = {}
+            for _, k, other, _, end, gap in group:
+                if (k == i or abs(other['x2'] - tip) > 2 * space
+                        or abs(other['x'] - symbol['x']) > 2 * space):
+                    continue
+                peers.setdefault(end.time, {})[k] = abs(end.x - other['x2']) / gap
+                for p in anchors[k]:
+                    if (not p.rest and p.time > first.time and abs(p.x - other['x2']) <= gap
+                            and abs(other['x2'] - tip) <= space):
+                        attacks.setdefault(p.time, set()).add(k)
+            voices = {p.voice for p in anchors[i] if p.time == first.time and not p.rest}
+            # Resolve a near tie between two columns when another part has an unambiguous attack.
+            candidates = []
+            for p in anchors[i]:
+                if p.time == last.time or p.voice not in voices or p.time not in peers or p.rest:
+                    continue
+                support = peers[p.time]
+                distance = abs(p.x - tip) / space
+                if (len(support) >= 3 or (len(peers) == 1 and first.bar == last.bar == p.bar
+                        and last in anchors[i] and distance < 3.5 and distance <= abs(last.x - tip) / space + 0.5
+                        and min(support.values()) + 0.5 < distance)):
+                    candidates.append(p)
+            if candidates:
+                if len({p.time for p in candidates}) != 1:
+                    continue
+                new = min(candidates, key=lambda p: p.voice)
+            else:
+                # A sustained note can have no attack at the end of the shared wedge.
+                times = {time for time, parts in attacks.items() if time[1].denominator == 1
+                         and (len(parts) >= 3 or time[0] == first.bar and (time[0] == last.bar or len(parts) >= 2))}
+                if not times:
+                    times = {time for time, parts in peers.items() if len(parts) >= 2}
+                if len(times) != 1 or (last in anchors[i] and abs(last.x - tip) <= 3.5 * space):
+                    continue
+                beat = times.pop()
+                if beat == last.time or not any(
+                        p.voice == first.voice and p.bar == beat[0] and p.onset < beat[1] < p.onset + p.length
+                        and not p.rest and abs(p.x - tip) > 3 * space for p in anchors[i]):
+                    continue
+                new = replace(last, bar=beat[0], onset=beat[1], x=tip, length=Fraction(0))
+            events[index] = i, symbol, replace(first, voice=new.voice), new, events[index][4], space
 
 
 def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
@@ -1576,6 +1684,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
+    _vector_tips(events, staves, anchors)
     _release_levels(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
     for i, symbol, first, last, side, space in events:

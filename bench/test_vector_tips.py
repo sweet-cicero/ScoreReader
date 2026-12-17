@@ -1,0 +1,63 @@
+"""Check the endpoints of printed hairpins in vocal scores."""
+from scorereader.dynamics import attach
+
+
+def _staves(n):
+    return [dict(x0=10, x1=300, lines=[100 + 130 * i + 10 * j for j in range(5)],
+                 system=0, number=i) for i in range(n)]
+
+
+def _bar(*notes):
+    return dict(notes=[dict(x=x, onset=t, length=d, voice=v) for x, t, d, v in notes])
+
+
+def _rise(i, start, stop):
+    return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
+
+
+def test_parallel_hairpins_over_dotted_whole_notes():
+    bars = {i: [_bar((100, 0, 6, 1))] for i in range(3)}
+    bars[3] = [_bar((100, 0, 2, 1), (160, 2, 2, 1), (201, 4, 2, 1))]
+    rises = [_rise(i, 85, 200) for i in range(4)]
+    result = attach(_staves(4), bars, rises)
+    assert [m['end_onset'] for m in result] == [4] * 4
+    alone = _staves(4)
+    alone[3]['system'] = 1
+    assert [m['end_onset'] for m in attach(alone, bars, rises)] == [6, 6, 6, 4]
+
+
+def test_parallel_eighth_before_a_shared_quarter():
+    normal = [(70, 0, 1, 1), (120, 1, 1, 1), (180, 2, 1, 1), (230, 3, 1, 1)]
+    bars = {i: [_bar(*normal)] for i in range(4)}
+    bars[2] = [_bar(normal[0], (120, 1, 0.5, 1), (155, 1.5, 0.5, 1), *normal[2:])]
+    rises = [_rise(i, 70, 166) for i in range(4)]
+    assert [m['end_onset'] for m in attach(_staves(4), bars, rises)] == [2] * 4
+    assert attach(_staves(4), bars, [rises[2]])[0]['end_onset'] == 1.5
+
+
+def test_final_eighth_releases_at_the_margin():
+    bars = {0: [_bar((80, 0, 3, 1), (220, 3, 0.5, 1), (265, 3.5, 0.5, 1))]}
+    assert attach(_staves(1), bars, [_rise(0, 80, 282)])[0]['end_onset'] == 4
+    assert attach(_staves(1), bars, [_rise(0, 80, 267)])[0]['end_onset'] == 3.5
+
+
+def test_downbeat_between_attacks_after_barline():
+    bars = {0: [_bar((100, 0, 1, 1)), _bar((150, 0, 1, 1), (200, 1, 1, 1))]}
+    result = attach(_staves(1), bars, [_rise(0, 100, 176)])
+    assert (result[0]['end_bar'], result[0]['end_onset']) == (1, 0)
+    assert attach(_staves(1), bars, [_rise(0, 100, 184)])[0]['end_onset'] == 1
+
+
+def test_diminuendo_ends_before_a_new_phrase():
+    bars = {0: [_bar((50, 0, 4, 1)), _bar((120, 0, 4, 1), (120, 0, 4, 2)), _bar((200, 0, 2, 1))]}
+    fall = dict(mark='diminuendo', x=50, x2=140, y=75)
+    level = dict(mark='p', x=195, y=75)
+    result = attach(_staves(1), bars, [fall, level])
+    assert [m.get('end_bar', m['bar']) for m in result] == [1, 2]
+
+
+def test_short_crescendo_before_a_new_section():
+    bars = {0: [_bar((50, 0, 1, 1), (110, 1, 1, 1)), _bar((200, 0, 1, 1))]}
+    level = dict(mark='mf', x=185, y=75)
+    result = attach(_staves(1), bars, [_rise(0, 50, 120), level])
+    assert (result[0]['end_bar'], result[0]['end_onset']) == (0, 1)
