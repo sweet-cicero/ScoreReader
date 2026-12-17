@@ -37,13 +37,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if 'x' not in event or event['length'] <= 0 or (event.get('rest') and not allow_rest):
                 continue
             dx = (event['x'] - x) / space
-            if mark not in DIRECTIONS and abs(dx) > (5 if after else 2.2):
+            if mark not in DIRECTIONS and not after and abs(dx) > 2.2:
                 continue
-            # A breath mark normally stands between the affected note and the next note.
-            distance = abs(dx) + (4 if after and dx > 0.45 else 0)
+            # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
+            follows = after and dx > 0.45
             voice = int(event.get('voice', 1))
             preferred = 1 if side == 'above' else 2
-            rank = (round(distance, 2), voice != preferred, voice, -event.get('midi', 0))
+            rank = (follows, round(abs(dx), 2), voice != preferred, voice, -event.get('midi', 0))
             candidates.append((rank, bi, event))
     if candidates:
         _, bi, event = min(candidates, key=lambda c: c[0])

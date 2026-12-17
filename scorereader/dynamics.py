@@ -51,7 +51,7 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
             continue
         distance = abs(y - lines[2]) / space
         limit = 18 if 'staff' in symbol and symbol.get('text') else 12
-        if distance <= limit:
+        if distance <= limit or (symbol.get('opening') and symbol.get('staff') == 0):
             choices.append((distance, i, side, space))
     if choices:
         _, i, side, space = min(choices)

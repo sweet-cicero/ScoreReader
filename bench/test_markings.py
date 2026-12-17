@@ -27,6 +27,18 @@ class MarkingsTest(unittest.TestCase):
         update_notes([(self.notes[1], report)])
         self.assertEqual(report, {'articulations': ['accent']})
 
+    def test_breath_after_a_long_note(self):
+        bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
+        result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])
+        self.assertEqual(result[0]['onset'], 0)
+        self.assertEqual(bar['notes'][0]['articulations'], ['breath-mark'])
+
+    def test_opening_tempo_above_a_large_gap(self):
+        mark = dict(x=56, y=-120, text='Andante', mark='andante', staff=0)
+        self.assertEqual(attach(self.staves, {0: [self.bar]}, [mark]), [])
+        result = attach(self.staves, {0: [self.bar]}, [dict(mark, opening=True)])
+        self.assertEqual(result[0]['onset'], 0)
+
     def test_directions(self):
         records = attach(self.staves, {0: [self.bar]}, [
             dict(x=97, y=82, mark='ritardando', text='rit.'), dict(x=302, y=80, mark='fine'),
