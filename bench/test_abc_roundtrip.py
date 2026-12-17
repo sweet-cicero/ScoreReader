@@ -870,6 +870,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 # A Byzantine tempo sign can follow the last note before a page break.
                 if articulations or ornaments or any(
                     m['onset'] == pos and m['mark'] not in ('repeat', 'fine', 'to-coda')
+                    # Attacca starts the next movement when the last note or rest ends.
+                    and not (events and m['mark'] == 'attacca')
                     and not (pitched_evs and m.get('text') in _BYZANTINE_TEMPOS)
                     and not m['mark'].startswith(('da-capo', 'dal-segno')) for m in markings
                 ):

@@ -262,6 +262,32 @@ class ExpressionTest(unittest.TestCase):
         count, = markings.attach(_STAVES, bars, expression.vector(words, _STAVES))
         self.assertEqual((count['bar'], count['onset']), (0, 1))
 
+    def test_attacca_at_the_end_of_a_movement(self):
+        from bench.audit_markings import check_exports
+
+        for numeral in ('II', '11', 'IV'):
+            words = [_word(t, 425 + i * 25) for i, t in enumerate(('attacca', 'Mvt.', numeral))]
+            mark, = expression.vector(words, _STAVES)
+            notes = [dict(x=125, onset=0, voice=1, length=2, step='G', alter=0, octave=4, midi=67),
+                     dict(x=445, onset=2, voice=1, length=2, step='A', alter=0, octave=4, midi=69)]
+            bars = {0: [dict(notes=notes, key=0, clef='G')]}
+            event, = markings.attach(_STAVES, bars, [mark])
+            self.assertEqual((event['text'], event['onset']), ('attacca Mvt. ' + numeral, 4))
+            self.assertEqual(check_exports([bars[0]], {}), {})
+
+    def test_roman_numeral_serifs(self):
+        ink = np.zeros((34, 34), np.uint8)
+        for x in (4, 20):
+            ink[2:32, x + 4:x + 8] = 1
+            ink[30:32, x:x + 12] = 1
+        number = _word('11', 0, width=34)
+        number.update(top=0, bottom=34)
+        expression._movement_number(ink, number)
+        self.assertEqual(number['text'], '11')
+        ink[2:4] = ink[30:32]
+        expression._movement_number(ink, number)
+        self.assertEqual(number['text'], 'II')
+
     def test_counted_repeat(self):
         words = [_word(t, 350 + i * 25) for i, t in enumerate(('(', 'Repeat', '3', 'times', ')'))]
         mark, = expression.vector(words, _STAVES)

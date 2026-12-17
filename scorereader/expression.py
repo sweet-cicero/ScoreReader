@@ -91,6 +91,8 @@ def normalize(text: str) -> str | None:
     if re.search(r'[^a-zA-ZùÙ0-9 .(),*&:]', text):
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
+    if re.fullmatch(r'attacca (?:mvt|movement) (?:[ivxl]+|[1-9]\d{0,2})', key):
+        return 'attacca'
     # Two separate pitch letters above consecutive notes can specify an ison.
     if key == 'd c' and '.' not in text:
         return None
@@ -144,6 +146,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
+                           and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
                            and token != '&'
                            and not (token == '-' and words[0].lower() == 'jubilantly')
@@ -448,6 +451,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 box = [x0, top, x1, bottom]
                 if opening:
                     target = staves[0]['x0']
+                if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
+                    target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
     return marks
@@ -765,6 +770,28 @@ def _italic_rit(crop, text: str) -> str:
     return retry[0][0] if len(retry) == 1 and retry[0][0].lower() == 'rit.' else text
 
 
+def _movement_number(ink, word: dict) -> None:
+    """Distinguish the Roman numeral I from the digit 1 by its two wide serifs."""
+    import cv2
+
+    text = word['text']
+    if not re.fullmatch('[Il1]{1,3}', text):
+        return
+    crop = ink[word['top']:word['bottom'], max(0, round(word['x0'])):round(word['x1'])]
+    if not crop.size:
+        return
+    strokes = cv2.connectedComponentsWithStats(crop)[2][1:]
+    strokes = [s for s in strokes if s[3] > 0.75 * crop.shape[0]]
+    if len(strokes) != len(text):
+        return
+    for x, y, w, h, _ in strokes:
+        rows = crop[y:y + h, x:x + w].sum(axis=1)
+        if (rows[:3].max() < 0.9 * w or rows[-3:].max() < 0.9 * w
+                or rows[h // 2] > 0.85 * w):
+            return
+    word['text'] = 'I' * len(text)
+
+
 def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool = True) -> list[dict]:
     import os
     import subprocess
@@ -969,6 +996,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     for i in range(0, len(boxes), 100):
         words.extend(_scan_words(ink, boxes[i:i + 100], exe))
     _read_stacked(ink, stacked, words)
+    for instruction, movement, number in zip(words, words[1:], words[2:]):
+        if _key(instruction['text']) == 'attacca' and _key(movement['text']) in ('movement', 'mvt'):
+            _movement_number(ink, number)
     if dynamic_marks is not None:
         # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
         changes, _ = text_marks(words)

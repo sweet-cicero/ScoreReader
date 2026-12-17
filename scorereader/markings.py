@@ -61,7 +61,7 @@ DIRECTIONS = {
     'ritenuto': 'ritenuto', 'tempo-primo': 'Tempo primo', 'piu-mosso': 'più mosso',
     'meno-mosso': 'meno mosso', 'dolce': 'dolce', 'espressivo': 'espressivo',
     'cantabile': 'cantabile', 'marcato': 'marcato', 'legato': 'legato',
-    'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto',
+    'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
     'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
@@ -142,7 +142,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             # A caption next to a navigation sign identifies the same destination.
             continue
         bars = staff_bars.get(i, [])
-        if mark == 'repeat' and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
+        if mark in ('repeat', 'attacca') and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
             # The instruction and its dynamic level apply after the last voice releases the note.
             end = _end(bars)
             if end is None:
