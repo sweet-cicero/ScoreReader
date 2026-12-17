@@ -230,3 +230,45 @@ def test_flat_touching_a_whole_note_has_no_lower_right_stroke():
     cv2.line(ink, (330, 90), (330, 130), 1, 4)
     recover(layers, notes)
     assert [n['sign'] for n in notes] == [-1, 0]
+
+
+def test_meter_against_a_barline_is_not_a_flat():
+    for shaft, edge in ((False, True), (True, True), (False, False)):
+        layers = _scene()
+        ink = layers['bare']
+        note = dict(_note(layers, 200, 48, 'up'), sign=-1)
+        cv2.line(ink, (128, 0), (128, 194), 1, 5)
+        cv2.ellipse(ink, (137, 67), (9, 11), 0, 0, 360, 1, 3)
+        if shaft:
+            cv2.line(ink, (152, 8), (152, 60), 1, 3)
+            cv2.ellipse(ink, (162, 48), (10, 12), 0, 0, 360, 1, 3)
+        recover(layers, [note], {0: [128] if edge else []})
+        assert note['sign'] == (-1 if shaft or not edge else None)
+
+
+def test_natural_and_sharp_on_a_staff_line():
+    for sharp in (False, True):
+        layers = _scene()
+        ink = layers['bare']
+        note = dict(_note(layers, 200, 64, 'down'), sign=1)
+        _natural(ink, 144, 64, slant=0)
+        if sharp:
+            for x in (131, 157):
+                cv2.line(ink, (x, 26), (x, 102), 1, 5)
+        recover(layers, [note])
+        assert note['sign'] == int(sharp)
+
+
+def test_natural_with_a_detached_lower_stroke():
+    for tip in (False, True):
+        layers = _scene()
+        ink = layers['bare']
+        note = dict(_note(layers, 200, 128, 'up'), sign=-1)
+        cv2.line(ink, (134, 88), (134, 141), 1, 4)
+        cv2.line(ink, (154, 95), (154, 144), 1, 4)
+        for y in (93, 109, 128, 140):
+            cv2.line(ink, (134, y), (154, y), 1, 3)
+        if tip:
+            cv2.line(ink, (151, 153), (151, 161), 1, 3)
+        recover(layers, [note])
+        assert note['sign'] == (0 if tip else -1)

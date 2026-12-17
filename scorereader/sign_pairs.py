@@ -66,6 +66,20 @@ def _flat_below(bare, staff, upper, right, heads):
     right.update(sign=None, stems=[dict(stem, length=right['cy'] - stem['end'])], tails=dict(upper['tails']))
 
 
+def _sharp_rows(bare, upper, x, y, space, dx):
+    """Locate the openings between the two uprights of one or two sharps."""
+    from .scan_chords import _openings
+
+    rows = set()
+    for u, v, width, height, fill in _openings(bare, upper, space):
+        row = round((v - y) / space)
+        if (row in (0, 1) and abs((v - y) / space - row) < 0.27
+                and abs((x - u) / space - dx) < 0.16
+                and 0.2 < width < 0.58 and 0.4 < height < 0.9 and fill > 0.6):
+            rows.add(row)
+    return rows
+
+
 def _separate(bare, staff, upper, lower, gap, heads):
     """Keep separate signs if the paper has ink at both pitches."""
     space = staff['space']
@@ -94,7 +108,10 @@ def _separate(bare, staff, upper, lower, gap, heads):
             extra = down[0] if len(down) == 1 else right
             extra['sign'] = None
     elif gap == 1 and 0.30 < dy < 0.75:
-        # A single component midway between the pitches can contain two joined signs.
+        # A ledger line can extend a single sharp above its opening.
+        if (sign == 1 and len(marks) == 1 and 3.2 < marks[0][3] < 4.1 and marks[0][2] < 1.4
+                and _sharp_rows(bare, upper, x, y, space, dx) == {1}):
+            upper['sign'] = None
         return
     elif dy > gap / 2 + 0.04:
         upper['sign'] = None
@@ -312,6 +329,13 @@ def _transfer(bare, staff, note, heads, all_heads):
     if len(marks) != 1:
         return
     dx, dy, width, height = marks[0]
+    if (note['sign'] == 1 and note.get('crisp_page') and 3.35 < height < 4.1 and width < 1.36
+            and abs(dy - 2.5) < 0.18 and dx < 2.3 and len(near) == 1
+            and round(near[0]['place']) == place - 2 and near[0].get('sign') is None
+            and _sharp_rows(bare, note, x, y + 2 * space, space, dx) == {0, 1}):
+        # Two printed sharps can share the middle crossbar.
+        near[0]['sign'] = 1
+        return
     if width >= 1.6 or height > 3.3 or dx >= 2.4:
         return
     tolerance = 0.3 if len(near) == 1 and note['sign'] != 0 else 0.25
@@ -389,6 +413,89 @@ def _natural_above(bare, staff, note, heads):
     note.update(sign=None, paired_attack=x, y0=round(note['cy'] - 0.5 * space), stems=[], tails={})
 
 
+def _move_head(note, staff, x, place):
+    space = staff['space']
+    y = staff['rows'][2] - place * space / 2
+    note.update(place=place, cx=x, cy=y,
+                x0=round(x - 0.6 * space), x1=round(x + 0.6 * space),
+                y0=round(y - 0.46 * space), y1=round(y + 0.46 * space))
+    note['stems'] = [dict(s, length=abs(y - s['end'])) for s in note['stems']]
+
+
+def _printed_natural(bare, staff, note, heads):
+    """Use the center of a printed natural to separate notes in a chord."""
+    from .scan_chords import _openings
+
+    space = staff['space']
+    place = round(note['place'])
+    x = note['cx']
+    y = staff['rows'][2] - place * space / 2
+    if not note.get('crisp_page') or not note.get('stems') or 'y0' not in note:
+        return
+    # If the scanner finds both stems on one head, measure from the center of the chord.
+    stems = {s['direction']: s for s in note['stems']}
+    if len(stems) == 2 and not note['hollow']:
+        if not 0.86 * space < stems['up']['x'] - stems['down']['x'] < 1.36 * space:
+            return
+        x = (stems['up']['x'] + stems['down']['x']) / 2
+    marks = _marks(bare, x, y - 2 * space, space, 0, 4, 0.8)
+    if len(marks) != 1:
+        return
+    dx, dy, width, height = marks[0]
+    if not (0.95 < dx < 1.85 and 0.5 < width < 1.18 and 2.2 < height < 3.22):
+        return
+    # A natural one step below the detected pitch can touch a staff line.
+    column = [h for h in heads if h is not note and h['staff'] == note['staff']
+              and abs(h['cx'] - x) < 0.55 * space]
+    if note['hollow']:
+        if (not 2.34 < dy < 2.67 or place % 2 == 0 or len(stems) != 1
+                or not any(round(h['place']) in (place - 3, place + 1) for h in column)
+                or any(round(h['place']) == place - 1 for h in column)):
+            return
+        # The staff line divides the central opening of the natural in two.
+        holes = [(v - y) / space for u, v, w, h, _ in _openings(bare, note, space)
+                 if abs((x - u) / space - dx) < 0.34 and 0.1 < w < 0.62 and 0.09 < h < 0.39]
+        if not (any(0.18 < v < 0.45 for v in holes) and any(0.56 < v < 0.84 for v in holes)):
+            return
+        # A quarter note below two whole notes has its own down stem.
+        if ('down' in stems and note['y1'] - note['y0'] > 1.55 * space
+                and any(h['hollow'] and not h['stems'] and round(h['place']) == place + 1 for h in column)
+                and any(not h['hollow'] and round(h['place']) == place - 3 and any(
+                    abs(s['x'] - stems['down']['x']) < 0.15 * space for s in h['stems']) for h in column)):
+            note.update(stems=[], tails={})
+        _move_head(note, staff, x, place - 1)
+        return
+    if note['y1'] - note['y0'] < 1.45 * space:
+        return
+    if len(stems) == 1 and not column and 'down' in stems and 1.25 < dy < 1.8:
+        # A filled third can merge into one tall component at the middle pitch.
+        if not all(_filled(bare, x, y + side * space / 2, space) for side in (-1, 1)):
+            return
+        if not any(abs((x - u) / space - dx) < 0.12 and -0.64 < (v - y) / space < -0.36
+                   and 0.23 < w < 0.66 and 0.33 < h < 0.78 for u, v, w, h, _ in _openings(bare, note, space)):
+            return
+        if any(_filled(bare, x, y + side * 1.25 * space, space) for side in (-1, 1)):
+            return
+        other = dict(note, sign=None, paired_attack=x)
+        _move_head(other, staff, x, place - 1)
+        heads.append(other)
+        note['paired_attack'] = x
+        _move_head(note, staff, x, place + 1)
+    elif (len(stems) == 2 and len(column) == 1 and 2.35 < dy < 2.67 and not column[0]['hollow']
+          and column[0].get('sign') is None and round(column[0]['place']) == place - 2
+          and all(_filled(bare, x, y + step * space / 2, space) for step in (-1, 1, 3))):
+        # The upper two notes share the up stem. The lower note takes the down stem.
+        low = column[0]
+        high = dict(low, paired_attack=x)
+        _move_head(high, staff, x, place + 1)
+        heads.append(high)
+        tails = note.get('tails') or {}
+        low.update(stems=[stems['down']], tails={'down': tails.get('down', 0)}, paired_attack=x)
+        note.update(stems=[stems['up']], tails={'up': tails.get('up', 0)}, paired_attack=x)
+        _move_head(note, staff, x, place - 1)
+        _move_head(low, staff, x, place - 3)
+
+
 def resolve(layers: dict, heads: list[dict]) -> None:
     """Resolve copied signs and misplaced signs before pitch calculation."""
     for index, staff in enumerate(layers['staves']):
@@ -416,4 +523,5 @@ def resolve(layers: dict, heads: list[dict]) -> None:
             if note['sign'] is not None:
                 _transfer(layers['bare'], staff, note, own, heads)
                 if note['sign'] == 0:
+                    _printed_natural(layers['bare'], staff, note, heads)
                     _natural_above(layers['bare'], staff, note, heads)

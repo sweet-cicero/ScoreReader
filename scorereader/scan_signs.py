@@ -288,6 +288,10 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         space = staff['space']
         if space < 10 or not np.isfinite(space):
             continue
+        if (note.get('sign') in (-1, 1) and not note.get('parentheses')
+                and _staff_line_natural(bare, note, staff)):
+            note['sign'] = 0
+            continue
         if (note.get('sign') == 1 and note['hollow'] and not note.get('crisp_page')
                 and _tapered_flat(bare, note, staff)):
             note['sign'] = -1
@@ -302,6 +306,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             note['sign'] = None
             continue
         if note.get('sign') == -1:
+            if _meter_flat(bare, note, space, (bars or {}).get(note['staff'], ())):
+                note['sign'] = None
+                continue
             _check_flat(layers, note, space)
             if note['sign'] is None:
                 continue
@@ -471,6 +478,68 @@ def _tapered_flat(bare, note, staff):
         if (len(ink) > 0.12 * space and ink[-1] - ink[0] < 0.45 * space
                 and u - 0.4 * space < ink[0] + left < u - 0.12 * space
                 and ink[-1] + left < u + 0.08 * space):
+            return True
+    return False
+
+
+def _staff_line_natural(bare, note, staff):
+    """Check the opposite ends of a handwritten natural on a staff line."""
+    place = round(note['place'])
+    if note.get('crisp_page') or place % 2 or abs(place) > 4:
+        return False
+    space, x = staff['space'], note['cx']
+    y = staff['rows'][2] - place * space / 2
+    marks = sign_pairs._marks(bare, x, y - 2 * space, space, 0, 4, 0.8)
+    if len(marks) != 1:
+        return False
+    dx, dy, width, height = marks[0]
+    if not (1.1 < dx < 2.3 and 0.72 < width < 1.35):
+        return False
+    cx = x - dx * space
+    if note['sign'] == -1:
+        # A gap can separate the lower right stroke from the rest of the sign.
+        if not (1.4 < dy < 1.8 and 1.7 < height < 2.25):
+            return False
+        holes = [(v - y) / space for u, v, w, h, fill in _openings(bare, note, space)
+                 if abs(u - cx) < 0.2 * space and 0.26 < w < 0.7 and fill > 0.58]
+        if not all(any(abs(v - expected) < 0.18 for v in holes) for expected in (-0.85, -0.34, 0.15)):
+            return False
+        tip = bare[round(y + 0.74 * space):round(y + 1.15 * space),
+                   round(cx - 0.38 * space):round(cx + 0.38 * space)]
+        return bool(tip.size and tip[:, tip.shape[1] // 2:].any() and not tip[:, :tip.shape[1] // 3].any())
+    if not (1.85 < dy < 2.27 and 2.3 < height < 3.3):
+        return False
+    # Two uprights continue past both crossbars on a sharp. A natural has only one at each end.
+    top = round(y + (dy - 2 - height / 2) * space)
+    left = round(cx - width * space / 2)
+    tile = bare[top:top + round(height * space), left:left + round(width * space)]
+    if not tile.size:
+        return False
+    h, w = tile.shape
+    for end in (tile, tile[::-1, ::-1]):
+        tip = end[:round(0.13 * h)]
+        if (not tip.size or np.count_nonzero(tip[:, :w // 2]) < 0.12 * tip.size
+                or np.count_nonzero(tip[:, round(0.72 * w):]) > 0.02 * tip.size):
+            return False
+    return True
+
+
+def _meter_flat(bare, note, space, edges):
+    """Reject a meter digit against a barline when the flat has no shaft."""
+    if note['place'] < 4 or note.get('crisp_page'):
+        return False
+    x, y = note['cx'], note['cy']
+    for edge in edges:
+        if not 1.75 * space < x - edge < 3.4 * space:
+            continue
+        # The ink of the barline continues above the staff and through the meter.
+        top = max(0, round(y - 1.5 * space))
+        bar = bare[top:round(y + 4 * space), max(0, round(edge - 0.2 * space)):round(edge + 0.2 * space)]
+        if not bar.size or np.count_nonzero(bar, axis=0).max() < 5 * space:
+            continue
+        # A real flat must have a stroke between the barline and the notehead.
+        band = bare[top:round(y - 0.5 * space), round(edge + 0.28 * space):round(x - 0.55 * space)]
+        if band.size and np.count_nonzero(band) < 0.04 * space ** 2:
             return True
     return False
 

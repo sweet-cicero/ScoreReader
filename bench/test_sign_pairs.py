@@ -240,3 +240,102 @@ def test_long_lower_stroke_does_not_change_the_pitch_of_a_natural():
     notes = [_head(120, 0), _head(140, None)]
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [0, None]
+
+
+def _printed_natural(ink, y, divided=False):
+    cv2.line(ink, (145, y - 26), (145, y + 8), 1, 2)
+    cv2.line(ink, (155, y - 8), (155, y + 26), 1, 2)
+    for offset in (-8, 8):
+        cv2.line(ink, (145, y + offset), (155, y + offset), 1, 3)
+    if divided:
+        cv2.line(ink, (145, y), (155, y), 1, 2)
+
+
+@pytest.mark.parametrize('divided', [False, True])
+def test_natural_and_half_note_on_a_staff_line(divided):
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 120, divided)
+    stem = dict(direction='up', x=190, end=40)
+    notes = [dict(_head(y, sign), crisp_page=True, y0=y - 9, y1=y + 9,
+                  hollow=True, stems=[stem], tails={'up': 0})
+             for y, sign in ((110, 0), (140, None), (160, None))]
+    for y in (120, 140, 160):
+        cv2.ellipse(ink, (180, y), (11, 8), -25, 0, 360, 1, 3)
+    resolve(layers, notes)
+    assert [n['place'] for n in notes] == [0 if divided else 1, -2, -4]
+    assert [n['sign'] for n in notes] == [0, None, None]
+    if divided:
+        assert notes[0]['stems'][0]['length'] == 80
+
+
+def test_natural_on_a_whole_note_above_a_quarter_note():
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 120, divided=True)
+    stem = dict(direction='down', x=168, end=210)
+    notes = [dict(_head(100, None), hollow=True, stems=[]),
+             dict(_head(110, 0), crisp_page=True, y0=92, y1=128, hollow=True, stems=[stem], tails={'down': 0}),
+             dict(_head(140, None), hollow=False, stems=[stem])]
+    for y in (100, 120):
+        cv2.ellipse(ink, (180, y), (11, 8), 0, 0, 360, 1, 3)
+    cv2.ellipse(ink, (180, 140), (11, 9), 0, 0, 360, 1, -1)
+    resolve(layers, notes)
+    assert [n['place'] for n in notes] == [2, 0, -2]
+    assert [n['sign'] for n in notes] == [None, 0, None]
+    assert [len(n['stems']) for n in notes] == [0, 0, 1]
+
+
+@pytest.mark.parametrize('filled', [True, False])
+def test_natural_above_a_merged_third(filled):
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 110)
+    notes = [dict(_head(120, 0), crisp_page=True, y0=101, y1=139, hollow=False,
+                  stems=[dict(direction='down', x=170, end=210)], tails={'down': 0})]
+    for y in ([110, 130] if filled else [110]):
+        cv2.ellipse(ink, (180, y), (12, 10), 0, 0, 360, 1, -1)
+    resolve(layers, notes)
+    resolve(layers, notes)
+    if filled:
+        assert [(n['place'], n['sign']) for n in notes] == [(1, 0), (-1, None)]
+        assert all(n['paired_attack'] == 180 for n in notes)
+    else:
+        assert len(notes) == 1
+
+
+@pytest.mark.parametrize('filled', [True, False])
+@pytest.mark.parametrize('flags', [0, 1])
+def test_natural_in_a_three_note_chord_with_opposite_stems(filled, flags):
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 120, divided=True)
+    up = dict(direction='up', x=190, end=40)
+    down = dict(direction='down', x=170, end=205)
+    notes = [dict(_head(110, 0, 170), crisp_page=True, y0=91, y1=128, hollow=False,
+                  stems=[up, down], tails={'up': flags, 'down': flags} if flags else {}),
+             dict(_head(130, None), hollow=False, stems=[up], tails={'up': 1})]
+    for y in ([100, 120, 140] if filled else [100, 140]):
+        cv2.ellipse(ink, (180, y), (12, 10), 0, 0, 360, 1, -1)
+    resolve(layers, notes)
+    resolve(layers, notes)
+    if filled:
+        assert [(n['place'], n['sign']) for n in notes] == [(0, 0), (-2, None), (2, None)]
+        assert [n['tails'] for n in notes] == [{'up': flags}, {'down': flags}, {'up': 1}]
+        assert all(n['paired_attack'] == 180 for n in notes)
+    else:
+        assert len(notes) == 2
+
+
+@pytest.mark.parametrize('both, second', [(False, 1), (True, None), (True, 1)])
+def test_sharps_that_share_a_crossbar(both, second):
+    layers = _scene()
+    ink = layers['bare']
+    for x in (145, 155):
+        cv2.line(ink, (x, 95 if both else 99), (x, 165 if both else 168), 1, 2)
+    for y in ([110, 130, 150] if both else [130, 150]):
+        cv2.line(ink, (140, y + 2), (160, y - 2), 1, 4)
+    notes = [dict(_head(120, 1), crisp_page=True), _head(140, second)]
+    resolve(layers, notes)
+    resolve(layers, notes)
+    assert [n['sign'] for n in notes] == [1 if both else None, 1]
