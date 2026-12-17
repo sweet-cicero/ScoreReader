@@ -17,6 +17,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_ison_with_smaller_flat(self):
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]
+        words = [dict(text='b', x0=83, x1=88, top=91, bottom=99.4, fontname='Optima-Bold'),
+                 dict(text='B', x0=76, x1=83, top=89, bottom=100, fontname='Optima-Bold')]
+        result = vector._read([staff], signs, [], [], [], words, 'Test')
+        cue, = [n for n in result['notes'] if n['ison']]
+        self.assertEqual((cue['step'], cue['alter'], cue['accidental'], cue['ison_x']), ('B', -1, 'flat', 82))
+        self.assertEqual(result['musicxml'].count('<accidental>flat</accidental>'), 1)
+
     def test_ison_beside_italic_instruction(self):
         staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
         signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]

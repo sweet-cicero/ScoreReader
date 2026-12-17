@@ -2041,6 +2041,27 @@ def _detect_unmapped_lyric_rows(
     return out
 
 
+def _join_ison_signs(words: list[dict]) -> list[dict]:
+    """Join a smaller accidental to a bold pitch letter when the PDF separates the two font sizes."""
+    signs = [w for w in words if w['text'] in ('b', '♭', '#', '♯') and 'bold' in (w.get('fontname') or '').lower()]
+    if not signs:
+        return words
+    merged = {}
+    for letter in words:
+        if len(letter['text']) != 1 or letter['text'] not in 'ABCDEFG':
+            continue
+        height = letter['bottom'] - letter['top']
+        for sign in signs:
+            if (id(sign) not in merged and letter.get('fontname') == sign['fontname']
+                    and 0.55 * height <= sign['bottom'] - sign['top'] < 0.95 * height
+                    and abs(letter['bottom'] - sign['bottom']) < 0.15 * height
+                    and abs(letter['x1'] - sign['x0']) < 0.08 * height):
+                merged[id(letter)] = dict(letter, text=letter['text'] + sign['text'], x1=sign['x1'])
+                merged[id(sign)] = None
+                break
+    return [word for w in words if (word := merged.get(id(w), w)) is not None]
+
+
 def _accidental_position(head: dict, voice: int) -> dict:
     """Two voices can share one head and one sign, or each voice can have a separate sign."""
     signs = head.get('local_signs', ())
@@ -2507,6 +2528,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     # rather than as a second verse of lyrics under the staff above.
     ison_word_ids: set[int] = set()
     if width == 1 and LETTERS:
+        words = _join_ison_signs(words)
         for staff in staves:
             gap = staff['gap']
             clef = clefs[staff['index']] if clefs[staff['index']] in ('G', 'G8vb', 'F', 'C') else 'G'
