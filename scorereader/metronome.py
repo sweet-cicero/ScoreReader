@@ -111,13 +111,18 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             right = c['x1']
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
             continue
-        # The music font places its symbol at the top of the PDF character box.
+        # The font box can extend into a different staff. Measure from the beat glyph baseline.
         offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
+        if 'matrix' in note and 'y1' in note and note['matrix'][1] == 0:
+            baseline = note['top'] + note['y1'] - note['matrix'][5]
+            center = baseline - note['size'] / 4
+            offset = (eq['top'] + y) / 2 - center
         mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
         if mark:
             if not mark['opening']:
                 target = _phrase_left(chars, music_fonts, mark['box'])
-                if target == left and eq['text'] == '\uf0f2':
+                if (target == left and eq['text'] == '\uf0f2'
+                        and left - staves[mark['staff']]['x0'] < 5 * size):
                     # A tempo instruction can occupy the row above the combined music glyph.
                     target = _phrase_left(chars, music_fonts, [left, y - 2 * size, right, y - 1.4 * size])
                 mark['target_x'] = target

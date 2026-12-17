@@ -62,6 +62,15 @@ class MetronomeTest(unittest.TestCase):
         record, = markings.attach(staves, {0: [bar]}, [symbol])
         self.assertEqual(record['voice'], 1)
 
+    def test_embedded_font_baseline(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 6, x1=i * 6 + 6, size=16, top=92, bottom=108,
+                      y1=700, matrix=(1, 0, 0, 1, 0, 710), fontname='EngraverTextT')
+                 for i, c in enumerate('q=72', 6)]
+        mark, = metronome.vector(chars, set(), staves)
+        self.assertEqual(mark['y'], 78)
+        self.assertEqual(mark['text'], '♩ = 72')
+
     def test_scanned_tempo(self):
         import cv2
         import numpy as np
