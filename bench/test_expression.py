@@ -263,6 +263,19 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(mark['target_x'], 440)
             self.assertEqual(mark['y'], 58)
 
+    def test_wrapped_title_in_a_scan(self):
+        ink = np.zeros((220, 600), np.uint8)
+        staves = [dict(x0=10, x1=440, rows=[120, 140, 160, 180, 200])]
+        words = [_word('Repeat.', 370, 58, 48), _word('“We', 422, 58), _word('sing.', 388, 81, 38)]
+        results = [[('Repeat:', 14, 62, 90), ('“We', 66, 86, 86)], [('sing...”', 14, 62, 85)]]
+        marks = expression.vector(words, staves)
+        with patch('scorereader.ocr._line', side_effect=results):
+            expression._repeat_titles(ink, words, staves, marks)
+        mark, = marks
+        self.assertEqual(mark['text'], 'Repeat: “We sing...”')
+        self.assertEqual((mark['x'], mark['y'], mark['target_x']), (406, 58, 440))
+        self.assertEqual(mark['box'][3], 88)
+
     def test_hyphen_before_rit(self):
         ink = np.zeros((140, 230), np.uint8)
         staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]

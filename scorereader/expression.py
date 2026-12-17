@@ -685,16 +685,25 @@ def _repeat_titles(ink, words: list[dict], staves: list[dict], marks: list[dict]
                 title.append(w)
         below = first['top'] >= word['bottom']
         text = _quotes(read([word]) + ' ' + read(title) if below else read([word, *title]))
-        if ' “' not in text or normalize(text) != 'repeat':
-            continue
         last = word if below else title[-1]
         anchor = [x, y, last['x1'], last['bottom']]
+        if not below and ' “' in text and '”' not in text:
+            # The title can wrap below the command. Keep the first row as the anchor.
+            tail = [w for w in words if h <= w['top'] - y <= 2 * h
+                    and x - h <= w['x0'] <= last['x1'] + h]
+            if tail:
+                tail.sort(key=lambda w: w['x0'])
+                text += ' ' + read(tail)
+                title.extend(tail)
+        if ' “' not in text or normalize(text) != 'repeat':
+            continue
         location = _repeat_target(staves, text, anchor)
         if not location:
             continue
         if previous:
             marks.remove(previous)
-        box = [min(x, first['x0']), y, max(word['x1'], title[-1]['x1']), title[-1]['bottom']]
+        phrase = [word, *title]
+        box = [min(w['x0'] for w in phrase), y, max(w['x1'] for w in phrase), max(w['bottom'] for w in phrase)]
         marks.append(dict(mark='repeat', text=text, x=(x + anchor[2]) / 2, y=(y + anchor[3]) / 2,
                           box=box, **location))
 
