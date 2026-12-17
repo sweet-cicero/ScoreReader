@@ -7,6 +7,19 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_diminuendo_before_a_tied_note_on_the_next_system(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=i, number=0)
+                  for i, y in enumerate((100, 240))]
+        marks = [dict(mark='diminuendo', x=55, x2=110, y=220), dict(mark='p', x=120, y=220)]
+        for pitch, expected in [(65, (0, 8, 9)), (67, (1, 0, 4))]:
+            bars = {0: [dict(notes=[dict(x=370, onset=8, length=1, midi=65, tie_start=True)])],
+                    1: [dict(notes=[dict(x=120, onset=0, length=4, midi=pitch, tie_stop=True)])]}
+            result = attach(staves, bars, marks)
+            fall = next(m for m in result if m['mark'] == 'diminuendo')
+            self.assertEqual((fall['staff'], fall['onset'], fall['end_onset']), expected)
+            self.assertEqual((fall['x'], fall['y']), (55, 220))
+            self.assertIn('p', [d['mark'] for d in bars[1][0]['dynamics']])
+
     def test_wedge_starts_late_in_a_held_whole_note(self):
         staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 210, 400])
         for rest, expected in [(False, (0, 3, 1, 0)), (True, (1, 0, 1, 2))]:

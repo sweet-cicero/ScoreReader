@@ -927,6 +927,36 @@ def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
             events[j] = i, symbol, end, None, events[j][4], space
 
 
+def _before_tie(events: list, staves: list[dict], staff_bars: dict[int, list[dict]]) -> None:
+    """A wedge before a tied continuation can end at the start of a new system."""
+    for j, (i, wedge, first, _, side, space) in enumerate(events):
+        staff = staves[i]
+        if (wedge['mark'] != 'diminuendo' or first.time != (0, 0) or first.rest or 'rows' not in staff
+                or staff.get('number') is None or not staff.get('system')
+                or not 0 < first.x - wedge['x2'] < 2 * space):
+            continue
+        if not any(k == i and position == side and m['mark'] in LEVELS and point.time == first.time
+                   and point.voice == first.voice and abs(m['x'] - first.x) < space
+                   and abs(m['y'] - wedge['y']) < space for k, m, point, _, position, _ in events):
+            continue
+        pitches = {n['midi'] for n in staff_bars[i][0]['notes'] if n.get('tie_stop') and 'midi' in n
+                   and n['onset'] == 0 and n.get('voice', 1) == first.voice}
+        if not pitches:
+            continue
+        k = next((k for k in range(i - 1, -1, -1) if staves[k].get('number') == staff['number']), None)
+        if k is None or staves[k].get('system') != staff['system'] - 1 or not staff_bars.get(k):
+            continue
+        end = _end(staff_bars[k])
+        if end is None:
+            continue
+        for note in staff_bars[k][end.bar]['notes']:
+            if (note.get('tie_start') and note.get('midi') in pitches and note.get('voice', 1) == first.voice
+                    and note['onset'] + note['length'] == end.onset and note['length'] > 0):
+                start = replace(end, onset=note['onset'], voice=first.voice, length=note['length'])
+                events[j] = k, wedge, start, replace(end, voice=first.voice), side, space
+                break
+
+
 def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """A diminuendo can reach piano at the release of a held chord before a barline."""
     for j, (i, level, point, _, side, space) in enumerate(events):
@@ -1339,6 +1369,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
     _release_levels(events, staves, anchors)
+    _before_tie(events, staves, staff_bars)
     for i, symbol, first, last, side, space in events:
         bars = staff_bars[i]
         mark = symbol['mark']
