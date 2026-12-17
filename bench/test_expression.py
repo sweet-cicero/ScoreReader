@@ -295,6 +295,19 @@ class ExpressionTest(unittest.TestCase):
             mark, = expression.vector(words, _STAVES)
             self.assertEqual(mark['text'], text)
 
+    def test_scanned_verse_tempo_starts_on_the_first_note(self):
+        staves = [dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])]
+        for title in ('Verse 2 -', 'Verse 3', 'Stichos 1', 'Stichos'):
+            words = [_word(t, 75 + i * 25) for i, t in enumerate(title.split())]
+            words.extend([_word('Fast', 150), _word('Slow', 330)])
+            start, change = expression.vector(words, staves)
+            self.assertEqual((start['mark'], start['target_x'], start['x']), ('fast', 20, 160))
+            self.assertEqual((change['mark'], change['target_x']), ('slow', 340))
+        later, = expression.vector([_word('Verse', 210), _word('1', 235), _word('Fast', 260)], staves)
+        self.assertEqual(later['target_x'], 270)
+        distant, = expression.vector([_word('Verse', 50), _word('1', 75), _word('Slow', 330)], staves)
+        self.assertEqual(distant['target_x'], 340)
+
     def test_tempo_after_tone_and_before_metronome(self):
         words = [_word(t, 25 + i * 25) for i, t in enumerate(('Tone', '6', '-', 'Slow'))]
         mark, = expression.vector(words, _STAVES)
