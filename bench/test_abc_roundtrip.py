@@ -1178,6 +1178,8 @@ def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
             assert len(bars) == total, f'Wrong bar count in {vid}.'
             for j, parsed in enumerate(bars):
                 source = part[j] if j < len(part) else {'notes': []}
+                for key in ('repeat_forward', 'repeat_backward'):
+                    assert bool(source.get(key)) == bool(parsed.get(key)), f'{vid} bar {j} changed {key}.'
                 _check_double_bar(part, j, parsed, f'{vid} bar {j}')
                 _check_markings(source, parsed, voice, f'{vid} bar {j}')
     assert checked == set(voices), f'Unexpected ABC voices {set(voices) - checked}.'
@@ -1190,6 +1192,9 @@ def _xml_marks(bar: dict) -> Counter:
     marks = Counter()
     if bar.get('bar_style') and not bar.get('repeat_backward'):
         marks[('barline', bar['bar_style'])] += 1
+    for key in ('repeat_forward', 'repeat_backward'):
+        if bar.get(key):
+            marks[('barline', key)] += 1
     for step, mark in bar.get('key_accidentals', {}).items():
         marks[('key', step, mark, bar['key'])] += 1
     for field in ('markings', 'dynamics'):

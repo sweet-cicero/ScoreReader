@@ -3,7 +3,9 @@ import io
 import unittest
 from xml.etree import ElementTree
 
-from bench.test_abc_roundtrip import assert_roundtrip, musicxml_to_parts, parse_abc
+from bench.test_abc_roundtrip import (
+    assert_abc_markings, assert_marking_roundtrip, assert_roundtrip, musicxml_to_parts, parse_abc,
+)
 from scorereader import vector_repeats
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
@@ -58,3 +60,13 @@ class RepeatBarlinesTest(unittest.TestCase):
         bars[2]['ending_stop'] = True
         root = ElementTree.fromstring(musicxml([bars]))
         self.assertEqual([e.get('times') for e in root.iter('repeat')], ['3', None, None])
+
+    def test_reject_missing_repeat_barlines(self):
+        note = dict(x=80, midi=60, onset=0, length=4, step='C', alter=0, octave=4, voice=1)
+        parts = [[dict(notes=[note], clef='G', key=0, system=0, repeat_forward=True, repeat_backward=True)]]
+        for direction, token in [('forward', '|:'), ('backward', ':|')]:
+            damaged = musicxml(parts).replace(f'<repeat direction="{direction}"/>', '')
+            with self.assertRaises(AssertionError):
+                assert_marking_roundtrip(parts, musicxml_to_parts(io.StringIO(damaged))[0])
+            with self.assertRaises(AssertionError):
+                assert_abc_markings(parts, parse_abc(to_abc(parts).replace(token, '|')))
