@@ -11,7 +11,7 @@ from fractions import Fraction
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
 from .markings import ACCIDENTAL_ALTERS, DIRECTIONS
-from .music import STEPS, direction_text, key_alters
+from .music import STEPS, direction_text, key_alters, key_signs
 
 KEY_NAMES: dict[int, str] = {
     -7: 'Cb', -6: 'Gb', -5: 'Db', -4: 'Ab', -3: 'Eb', -2: 'Bb', -1: 'F',
@@ -478,7 +478,10 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     bar_clef = str(bar.get('clef', state['clef']))
     bar_time = synced_time if synced_time is not None else bar.get('time')
     prefix_fields: list[str] = []
-    key_changed = bar_key != state['key']
+    arrows = bar.get('key_accidentals', {})
+    # Restate the base key when an ordinary sign replaces an arrow on the same pitch.
+    key_changed = bar_key != state['key'] or arrows != state.get('key_accidentals', {})
+    state['key_accidentals'] = arrows
     clef_changed = bar_clef != state['clef']
     if key_changed and not clef_changed and _clef_str(bar_clef) != 'treble':
         prefix_fields.append(f'[K:{_key_str(bar_key)} clef={_clef_str(bar_clef)}]')
@@ -573,6 +576,10 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         pos = target_dur
 
     directions: dict[Fraction, str] = {}
+    if arrows and key_changed:
+        labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
+                         if sign in _ARROW_SIGNS)
+        directions[Fraction(0)] = labels
     for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc)):
         for item in bar.get(group, ()):
             if int(item.get('voice', 1)) == voice:

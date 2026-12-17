@@ -172,6 +172,15 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"^(E♭↑4)""^B♭↑4"[_B_d]', abc)
         self.assertEqual([n.text for n in root.findall('.//accidental')], ['flat-up', 'flat', 'flat-up'])
 
+    def test_arrow_in_a_key_signature(self):
+        plain = dict(key=-2, clef='G', notes=[_note(0, 1, 1, 'B', 4, -1)])
+        marked = dict(plain, key_accidentals={'B': 'flat-up'})
+        abc, root = self.check_score([[marked, marked, plain, marked]])
+        self.assertEqual(abc.count('"^Key B♭↑"'), 2)
+        self.assertEqual([el.text for el in root.findall('.//key-accidental')], ['flat-up', 'flat'] * 2)
+        self.assertEqual(root.findtext('.//fifths'), '-2')
+        self.assertIsNone(root.find('.//note/accidental'))
+
     def test_downward_arrow_sharp(self):
         note = _note(0, 1, 1, 'F', 4, 1, accidental='sharp-down')
         abc, root = self.check_score([[dict(key=1, clef='G', notes=[note])]])

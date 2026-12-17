@@ -1904,6 +1904,24 @@ def _clean_xml_text(val: object) -> str:
     return _XML_STRIP_RE.sub('', str(val or ''))
 
 
+def key_signs(bar: dict) -> dict[str, str]:
+    """Replace only the affected signs in a key with arrow accidentals."""
+    signs = {STEPS[i]: ACCIDENTALS[alter] for i, alter in key_alters(bar['key']).items()}
+    for step, sign in bar.get('key_accidentals', {}).items():
+        if step not in signs or ACCIDENTAL_ALTERS.get(sign) != ACCIDENTAL_ALTERS[signs[step]]:
+            raise ValueError(f'The accidental {sign!r} on {step} does not agree with the key signature.')
+        signs[step] = sign
+    return signs
+
+
+def _key_xml(bar: dict) -> str:
+    if not bar.get('key_accidentals'):
+        return f'<key><fifths>{bar["key"]}</fifths></key>'
+    signs = ''.join(f'<key-step>{step}</key-step><key-alter>{ACCIDENTAL_ALTERS[sign]}</key-alter>'
+                    f'<key-accidental>{sign}</key-accidental>' for step, sign in key_signs(bar).items())
+    return f'<key>{signs}</key>'
+
+
 def _accidental_xml(note: dict) -> str:
     # The pitch alone cannot distinguish a printed natural from an implied natural.
     name = note.get('accidental')
@@ -2063,7 +2081,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
         for index, bar in enumerate(bars or [{'notes': [], 'clef': 'G', 'key': 0}]):
             out.append(f'<measure number="{index + 1}">')
             bar_time = bar.get('time')
-            state = (bar['clef'], bar['key'], bar_time)
+            state = (bar['clef'], bar['key'], bar_time, bar.get('key_accidentals'))
             if state != shown:
                 if bar['clef'] == 'F':
                     sign, line = 'F', 4
@@ -2078,7 +2096,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     beats, beat_type, sym = bar_time
                     sym_attr = f' symbol="{sym}"' if sym else ''
                     time_xml = f'<time{sym_attr}><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>'
-                out.append(f'<attributes>{divisions}<key><fifths>{bar["key"]}</fifths></key>'
+                out.append(f'<attributes>{divisions}{_key_xml(bar)}'
                            f'{time_xml}<clef><sign>{sign}</sign><line>{line}</line>{octave}</clef></attributes>')
                 shown = state
             if bar.get('repeat_forward') or bar.get('ending_start'):
@@ -2755,6 +2773,8 @@ def _split_staff_bars(
                 new_bar['time'] = src_bar['time']
             if 'system' in src_bar:
                 new_bar['system'] = src_bar['system']
+            if src_bar.get('key_accidentals'):
+                new_bar['key_accidentals'] = dict(src_bar['key_accidentals'])
             if 'page' in src_bar:
                 new_bar['page'] = src_bar['page']
             new_bar.update(part_directions[ps])

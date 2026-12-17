@@ -454,6 +454,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
     for vid in voices_order:
         meta = voice_meta[vid]
         cur_key = init_key
+        key_arrows = {}
         cur_clef = meta['clef']
         cur_time = init_time
         slur_depth = 0
@@ -526,6 +527,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                     if tok_k not in _KEY_TO_FIFTHS:
                                         raise AssertionError(f'Unknown inline key {field!r}')
                                     cur_key = _KEY_TO_FIFTHS[tok_k]
+                                    key_arrows = {}
                                     key_map = key_alters(cur_key)
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
@@ -541,7 +543,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
                         text = annotation[2]
                         arrow = re.fullmatch(r'(\()?([A-G])(♭↑|♯↓)(-?\d+)(?(1)\))', text)
-                        if arrow and annotation[1] == '^':
+                        signature = re.fullmatch(r'Key ([A-G])(♭↑|♯↓)', text)
+                        if signature and annotation[1] == '^':
+                            assert pos == 0 and signature[1] not in key_arrows
+                            key_arrows[signature[1]] = 'flat-up' if signature[2] == '♭↑' else 'sharp-down'
+                        elif arrow and annotation[1] == '^':
                             base = 'flat' if arrow[3] == '♭↑' else 'sharp'
                             arrows[(pos, 'graces' if arrow[1] else 'notes', arrow[2], int(arrow[4]), base)] += 1
                         elif text == '//':
@@ -856,7 +862,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 line_pitched_counts.append(len(pitched_evs))
                 line_pitched_events.append(pitched_evs)
                 bars_out.append({
-                    'key': cur_key, 'clef': cur_clef, 'time': cur_time,
+                    'key': cur_key, 'clef': cur_clef, 'time': cur_time, 'key_accidentals': dict(key_arrows),
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
                     'markings': markings,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd,
@@ -967,6 +973,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     """Compare markings against the source bar before the exporter groups chords or splits rests."""
     from scorereader.markings import DIRECTIONS
 
+    assert parsed['key_accidentals'] == bar.get('key_accidentals', {}), f'{label} key accidentals changed.'
     expected_marks = sorted(
         (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '',
          d.get('text', d['mark']))
@@ -1064,6 +1071,8 @@ def _xml_marks(bar: dict) -> Counter:
     from scorereader.markings import DIRECTIONS
 
     marks = Counter()
+    for step, mark in bar.get('key_accidentals', {}).items():
+        marks[('key', step, mark, bar['key'])] += 1
     for field in ('markings', 'dynamics'):
         for item in bar.get(field, ()):
             mark = item['mark']
@@ -1611,6 +1620,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
         wedges: dict[int, str] = {}
         cur_clef = 'G'
         cur_key = 0
+        key_arrows = {}
         bars_out: list[dict] = []
         for m_el in p_el.findall('measure'):
             bar_time = None
@@ -1633,6 +1643,19 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     fifths_txt = el.findtext('key/fifths')
                     if fifths_txt is not None:
                         cur_key = int(fifths_txt)
+                        key_arrows = {}
+                    elif el.find('key/key-step') is not None:
+                        steps = [node.text for node in el.findall('key/key-step')]
+                        alters = [int(node.text) for node in el.findall('key/key-alter')]
+                        signs = [node.text for node in el.findall('key/key-accidental')]
+                        cur_key = sum(alters)
+                        assert list(zip(steps, alters, strict=True)) == [
+                            (STEPS[i], alter) for i, alter in key_alters(cur_key).items()]
+                        key_arrows = {}
+                        for step, sign, alter in zip(steps, signs, alters, strict=True):
+                            assert sign in (('flat', 'flat-up') if alter == -1 else ('sharp', 'sharp-down'))
+                            if sign in ('flat-up', 'sharp-down'):
+                                key_arrows[step] = sign
                     t_el = el.find('time')
                     if t_el is not None:
                         sym = t_el.get('symbol')
@@ -1769,6 +1792,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     notes.append(n_dict)
 
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key}
+            if key_arrows:
+                b_dict['key_accidentals'] = dict(key_arrows)
             if markings:
                 b_dict['markings'] = markings
             if dynamics:
