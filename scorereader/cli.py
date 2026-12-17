@@ -513,6 +513,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     return None
     page_text = ''
     pdf_words: list[dict] | None = None
+    excerpt = None
     if drawing == 'auto' and source.suffix.lower() == '.pdf' and source.is_file():
         try:
             import logging
@@ -537,7 +538,9 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     ]
                     page_text = ' '.join(w['text'] for w in kept[:40])
                     if kept:
-                        from . import byz_tempo  # noqa: PLC0415
+                        from . import byz_excerpt, byz_tempo  # noqa: PLC0415
+                        if 'alternat' in page_text.lower() and _is_pure_bz_pg(pg, pg.chars):
+                            excerpt = byz_excerpt.read(pg.chars, kept, grey, sx, sy)
                         tempos = byz_tempo.words(pg.chars)
                         if tempos and covered_score(pg):
                             tempos = byz_tempo.visible_words(grey, tempos, sx, sy)
@@ -555,7 +558,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
     from .byz_scan import read_byzantine_image  # noqa: PLC0415
     bres = read_byzantine_image(grey, title=name or '', state_before=state_before,
                                 page_text=page_text, pdf_words=pdf_words, ocr=ocr,
-                                language=language)
+                                language=language, excerpt=excerpt)
     if staves and bres is not None:
         n_mel = sum(1 for n in (bres.get('notes') or ()) if not n.get('ison'))
         if n_mel < 6:

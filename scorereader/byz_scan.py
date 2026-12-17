@@ -26,7 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import byz_repeats
+from . import byz_excerpt, byz_repeats
 from .byzantine import (
     SCALES,
     STEP_TO_BYZ,
@@ -586,6 +586,8 @@ def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
     if seg is None:
         seg = segment_byzantine_image(grey, deskew=False)
     rows = seg['rows']
+    if len(rows) == 1 and seg.get('excerpt') is not None:
+        return seg['excerpt'].matches(rows[0])
     if len(rows) < 2:
         return False
     tot_cols = sum(len(r['cols']) for r in rows)
@@ -1593,13 +1595,15 @@ def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
 
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
-                         ocr: bool = False, language: str | None = None) -> dict | None:
+                         ocr: bool = False, language: str | None = None,
+                         excerpt: byz_excerpt.Excerpt | None = None) -> dict | None:
     """Reads a scanned, photographed, or outlined Byzantine notation image into MusicXML.
 
     Returns the exact same score dict schema as `scorereader.byzantine.read_byzantine_page()`,
     or None when no Byzantine notation rows are detected.
     """
     seg = segment_byzantine_image(grey, deskew=True)
+    seg['excerpt'] = excerpt
     if not is_byzantine_image(grey, seg):
         return None
 
@@ -1921,6 +1925,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         for ev in events:
             ev['x0'], ev['x1'], ev['cx'] = ev.pop('_px_x0'), ev.pop('_px_x1'), ev.pop('_px_cx')
 
+    if excerpt is not None and len(rows) == 1 and excerpt.matches(rows[0]):
+        excerpt.attach(events)
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
     xml = musicxml(parts, title, names)
