@@ -493,7 +493,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                     x2 < edge <= x2 + 3 * space for edge in staff.get('dashed_barlines', ()))):
                 right = _at_barline(own, right, x2, edges, space, clearance=3)
             else:
-                right = _at_barline(own, right, x2, edges, space)
+                # A wedge that covers both chords can stop halfway to the barline.
+                paired = ('rows' in staff and x <= left.x and left.bar == right.bar and left.length == right.length == 1
+                          and right.onset == left.onset + 1 and x2 - right.x >= 1.5 * space
+                          and all(_chord_tip(points, p, p.x, space) for p in (left, right)))
+                right = _at_barline(own, right, x2, edges, space, clearance=2.5 if paired else 2)
                 # A large meter change can move the downbeat far from the preceding barline.
                 if 'rows' in staff and right.x + 0.5 * space < x2:
                     distant = _at_barline(own, right, x2, edges, space, clearance=2.5)
@@ -960,6 +964,14 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
                 if len(votes) != 1 or point.onset in votes:
                     continue
                 onset, parts = next(iter(votes.items()))
+                # If two parallel hairpins cross a full bar, check the pickup before this bar.
+                if (key == 'x' and last.bar >= first.bar + 2 and last.onset == 0
+                        and onset == first.onset + first.length and min(parts.values()) <= 2 * space):
+                    pickup = max((p for p in anchors[i] if p.bar == first.bar and p.voice == first.voice),
+                                 key=lambda p: p.onset, default=first)
+                    if pickup.onset == onset and not pickup.rest and 0 < pickup.x - x <= delta + space:
+                        first = pickup
+                        continue
                 if len(parts) == 1 and min(parts.values()) > space:
                     continue
                 margin = (1 if len(parts) >= 2 else 0.3) * space

@@ -7,6 +7,28 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_wedge_covers_both_chords_before_a_barline(self):
+        self.staves[0]['barlines'] = [160]
+        for x, target in [(70, (1, 0)), (95, (0, 1))]:
+            notes = [dict(x=pos, onset=t, length=1, voice=v)
+                     for t, pos in enumerate((80, 120)) for v in (1, 2)]
+            bars = [dict(notes=notes), dict(notes=[dict(x=190, onset=0, length=1, voice=1)])]
+            mark = dict(x=x, x2=138, y=80, mark='crescendo')
+            rise, = attach(self.staves, {0: bars}, [mark])
+            self.assertEqual((rise['end_bar'], rise['end_onset']), target)
+
+    def test_parallel_openings_before_a_complete_measure(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240))]
+        bars = {i: [dict(notes=[dict(x=x, onset=t, length=1, voice=1)
+                                for t, x in enumerate((80, 120))]),
+                    dict(notes=[dict(x=180, onset=0, length=4, voice=1)]),
+                    dict(notes=[dict(x=280, onset=0, length=4, voice=1)])] for i in range(2)}
+        marks = [dict(x=x, x2=280, y=y, mark='diminuendo') for x, y in [(102, 80), (97, 300)]]
+        result = attach(staves, bars, marks)
+        self.assertEqual(sorted((m['staff'], m['onset']) for m in result), [(0, 1), (1, 1)])
+
+
     def test_upper_diminuendo_approaches_a_fermata_above_moving_quarters(self):
         for held, expected in [(True, 2), (False, 1)]:
             notes = [dict(x=80, onset=0, voice=1, length=2),
