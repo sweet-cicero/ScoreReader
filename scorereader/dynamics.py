@@ -535,6 +535,33 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
                 events[j] = i, symbol, aligned, None, side, space
 
 
+def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
+               wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor:
+    """Check the last moving note in a short shared wedge before the next downbeat."""
+    system = staves[i].get('system')
+    if (system is None or 'rows' not in staves[i] or first.onset == 0
+            or last.bar != first.bar + 1 or last.onset != 0):
+        return last
+    attacks = {}
+    for k, group in wedges.items():
+        if staves[k].get('system') != system:
+            continue
+        for other, start, _, _, gap in group:
+            if (other['mark'] != symbol['mark'] or start.time != first.time
+                    or abs(other['x2'] - symbol['x2']) > 3 * space):
+                continue
+            for p in anchors[k]:
+                if (p.bar == first.bar and p.onset > first.onset and not p.rest
+                        and abs(p.x - other['x2']) <= gap):
+                    attacks.setdefault(p.onset, set()).add(k)
+    # A sustained voice can lack a note at the shared tip.
+    times = [t for t, parts in attacks.items() if len(parts) >= 3]
+    if len(times) == 1 and any(p.bar == first.bar and p.voice == first.voice and not p.rest
+                               and p.onset <= times[0] < p.onset + p.length for p in anchors[i]):
+        return replace(first, onset=times[0], x=symbol['x2'], length=Fraction(0))
+    return last
+
+
 def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel hairpins to resolve a tip between adjacent notes."""
     original = [(i, *item) for i, group in wedges.items() for item in group]
@@ -638,6 +665,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
+            end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))

@@ -106,6 +106,23 @@ class DynamicsTest(unittest.TestCase):
         staves[1]['system'] = 1
         self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks)], [2, 1])
 
+    def test_shared_tip_on_last_eighth_before_barline(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0, barlines=[215])
+                  for y in (100, 220, 340, 460)]
+        bars = {}
+        for i in range(4):
+            notes = [dict(x=125, onset=2, length=2)]
+            if i < 3:
+                notes[0]['length'] = 1.5
+                notes.append(dict(x=192, onset=3.5, length=0.5))
+            bars[i] = [dict(notes=notes), dict(notes=[dict(x=260, onset=0, length=4)])]
+        marks = [dict(x=125, x2=200, y=y, mark='crescendo') for y in (75, 195, 315, 435)]
+        result = attach(staves, bars, marks)
+        self.assertEqual([(m['end_bar'], m['end_onset']) for m in result], [(0, 3.5)] * 4)
+        # Two moving parts give insufficient evidence for an onset inside a held note.
+        result = attach(staves, bars, marks[1:])
+        self.assertEqual(result[-1]['end_bar'], 1)
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]
