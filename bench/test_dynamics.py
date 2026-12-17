@@ -169,6 +169,27 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual((record['end_bar'], record['end_onset']), (1, 2))
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_level_between_silent_and_active_staves(self):
+        self.staves[0]['system'] = 0
+        self.staves[1].update(system=0, rows=self.staves[1].pop('lines'))
+        self.bars[0] = [dict(notes=[dict(x=125, onset=0, length=4, rest=True)])]
+        marks = [dict(x=80, y=188, mark='ppp')]
+        level, = attach(self.staves, self.bars, marks)
+        self.assertEqual((level['staff'], level['placement']), (1, 'above'))
+        self.staves[1]['system'] = 1
+        level, = attach(self.staves, self.bars, marks)
+        self.assertEqual(level['staff'], 0)
+
+    def test_level_over_rest_before_entry(self):
+        self.staves[0].update(barlines=[240], rest_x=[220])
+        bars = self.bars[0]
+        bars[0]['rests'] = [dict(x=220, onset=2, length=1)]
+        level, = attach(self.staves, self.bars, [dict(x=221, y=84, mark='pp')])
+        self.assertEqual((level['bar'], level['onset']), (1, 0))
+        bars[0]['notes'].append(dict(x=230, onset=3, length=1))
+        level, = attach(self.staves, self.bars, [dict(x=229, y=84, mark='pp')])
+        self.assertEqual((level['bar'], level['onset']), (0, 3))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

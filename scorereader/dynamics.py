@@ -39,6 +39,7 @@ class _Anchor:
     voice: int
     x: float
     length: Fraction
+    rest: bool = False
 
     @property
     def time(self) -> tuple[int, Fraction]:
@@ -48,10 +49,12 @@ class _Anchor:
 def _anchors(bars: list[dict]) -> list[_Anchor]:
     points = []
     for i, bar in enumerate(bars):
-        for event in (*bar['notes'], *bar.get('rests', ())):
+        events = [(event, event.get('rest', False)) for event in bar['notes']]
+        events.extend((event, True) for event in bar.get('rests', ()))
+        for event, rest in events:
             if 'x' in event and event.get('length', 0) > 0:
                 points.append(_Anchor(i, Fraction(event['onset']), int(event.get('voice', 1)),
-                                      float(event['x']), Fraction(event['length'])))
+                                      float(event['x']), Fraction(event['length']), rest))
     return points
 
 
@@ -118,6 +121,18 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
     i, side, space = owner
+    if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
+        # A level above an entry can be closer to the staff with a full bar of rest.
+        other = i + (1 if side == 'below' else -1)
+        x, y = symbol['x'], symbol['y']
+        own = anchors.get(i, ())
+        nearest = min(own, key=lambda p: abs(p.x - x), default=None)
+        if (nearest and nearest.rest and abs(nearest.x - x) < 7 * space
+                and 0 <= other < len(staves) and staves[other]['system'] == staves[i]['system']
+                and abs(y - staves[other]['rows'][2]) <= abs(y - staves[i]['rows'][2]) + space
+                and not any(not p.rest and p.bar == nearest.bar for p in own)
+                and any(not p.rest and abs(p.x - x) <= 2 * space for p in anchors.get(other, ()))):
+            return _staff(staves, dict(symbol, staff=other)) or owner
     if side == 'above' and i >= 2 and 'rows' in staves[i]:
         # A smaller pair of staves below the choir shares one row of piano dynamics.
         choir, upper, lower = staves[i - 2:i + 1]
@@ -170,6 +185,16 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     # A rest can separate a level from the nearest note on the far side of a barline.
     edges = staff.get('barlines', ())
     rests = staff.get('rest_x', ())
+    if 'rows' in staff and symbol['mark'] in LEVELS:
+        # A level over the final rest can anticipate the entry just beyond the barline.
+        for edge in edges:
+            if x - space <= edge <= x + 2.5 * space:
+                after = [p for p in points if not p.rest and edge + 0.5 * space < p.x <= edge + 5 * space]
+                if (after and min(p.onset for p in after) == 0
+                        and any(p.rest and edge - 10 * space <= p.x < edge for p in points)
+                        and not any(not p.rest and x - space <= p.x <= edge - 0.5 * space for p in points)):
+                    points = after
+                    break
     if edges and any(abs(rx - x) <= 3 * space for rx in rests):
         local = [p for p in points if not any(min(p.x, x) < bx < max(p.x, x) for bx in edges)]
         if local:
@@ -184,6 +209,7 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     points = following
                     break
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
+
     def column(point):
         # Simultaneous voices can have adjacent heads when their note lengths differ.
         return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
