@@ -155,6 +155,20 @@ class DynamicsTest(unittest.TestCase):
                 records = attach(self.staves, bars, [dict(marks[0], x2=x2), dict(marks[1], y=y)])
                 self.assertEqual((records[0]['end_bar'], records[0]['end_onset']), (0, 2))
 
+    def test_final_hairpin_across_a_voice_split(self):
+        from bench.audit_markings import check_exports
+
+        def note(x, voice, onset):
+            return dict(x=x, voice=voice, onset=onset, length=1, step='C', octave=4, alter=0, midi=60)
+
+        bars = [dict(clef='G', key=0, notes=[note(140, 1, 1)],
+                     rests=[dict(x=100, voice=1, onset=0, length=1)]),
+                dict(clef='G', key=0, notes=[note(210, 1, 0), note(210, 2, 0), note(360, 2, 1)])]
+        record, = attach(self.staves, {0: bars}, [dict(x=102, x2=380, y=80, mark='crescendo')])
+        self.assertEqual((record['bar'], record['onset'], record['voice']), (0, 0, 1))
+        self.assertEqual((record['end_bar'], record['end_onset']), (1, 2))
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

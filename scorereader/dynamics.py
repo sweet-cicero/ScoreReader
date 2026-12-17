@@ -222,6 +222,14 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
             pairs.append((distance, left, right))
     if pairs:
         distance, first, last = min(pairs, key=lambda pair: pair[0])
+        # A second voice can enter a bar after a shared hairpin starts.
+        # At the right margin, use the full bar duration in the starting voice.
+        if ('rows' in staff and first.x > x + 3 * space and x2 >= staff['x1'] - 2.5 * space
+                and x2 > max(p.x for p in points) + space):
+            start = min(points, key=lambda p: (abs(p.x - x), p.voice))
+            if start.bar < first.bar and abs(start.x - x) <= space:
+                end = max(points, key=lambda p: (p.bar, p.onset + p.length))
+                return start, replace(end, voice=start.voice, onset=end.onset + end.length, x=x2)
         # Scanned noteheads can shift slightly within the same column at either end.
         if 'rows' in staff:
             for score, start, end in pairs:
