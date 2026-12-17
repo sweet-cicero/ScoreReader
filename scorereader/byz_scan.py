@@ -361,7 +361,9 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                 if len(seg) >= win:
                     cs = np.convolve(seg, np.ones(win, dtype=np.int32), mode='valid')
                     best = int(np.argmax(cs))
-                    if cs[best] >= win * 100 * scale:
+                    # A final syllable under a short row has less ink than a full line of text.
+                    short = len(rows) == 1 and r['yc'] < 0.3 * h and r['n_wide'] >= 5 and r['x_span'] < 0.5 * w
+                    if cs[best] >= win * (35 if short else 100) * scale:
                         r['lyr_y0'] = lo + best
                         r['lyr_y1'] = lo + best + win
                         break
