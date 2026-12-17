@@ -153,7 +153,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             for note in bars[bi]['notes']:
                 if (not note.get('rest') and note.get('voice', 1) == preferred and 'x' in note
                         and note['onset'] == event['onset'] and note['length'] == event['length']
-                        and abs(note['x'] - event['x']) <= 0.25 * space):
+                        and abs(note['x'] - event['x']) <= 0.6 * space):
                     return bi, note
         if not after and mark not in _DIRECTION_MARKS and not event.get('rest'):
             # Shifted heads in a chord can put the wrong voice closer to a mark.

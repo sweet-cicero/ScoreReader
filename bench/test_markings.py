@@ -28,7 +28,7 @@ class MarkingsTest(unittest.TestCase):
         self.assertEqual(report, {'articulations': ['accent'], 'mark_placement': {'accent': 'below'}})
 
     def test_pause_after_a_displaced_chord(self):
-        for mark, side, shift, voice in [('breath-mark', 80, 1, 1), ('caesura', 155, -1, 2)]:
+        for mark, side, shift, voice in [('breath-mark', 80, 5, 1), ('caesura', 155, -5, 2)]:
             notes = [dict(x=55, onset=0, length=3, voice=1), dict(x=55 + shift, onset=0, length=3, voice=2)]
             pause = dict(mark=mark, x=85, y=side)
             record, = attach(self.staves, {0: [dict(notes=notes)]}, [pause])
