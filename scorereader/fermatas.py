@@ -61,6 +61,42 @@ def _split_dots(stats: np.ndarray, dots: list[int], staves: list[dict], space: f
     return pieces
 
 
+def _split_dome(bare, piece, x, y, dots, stats, staves, space):
+    """Check both ends of an arc and the dot in the next system strip."""
+    from .page import CUT_MARGIN
+
+    high, wide = piece.shape
+    if not any(s.get('bottom') == y + high for s in staves):
+        return None
+    start = min((s['top'] for s in staves if s.get('top', 0) > y + high), default=None)
+    if start is None or _arc_shape(piece) is None:
+        return None
+    # Both strips retain a few rows of the same ink at the cut.
+    joint = bare[start:start + 2 * CUT_MARGIN, x:x + wide]
+    if not joint.size:
+        return None
+    overlap = piece[-len(joint):].any(axis=0) & joint.any(axis=0)
+    if not (overlap[:wide // 4].any() and overlap[-wide // 4:].any()):
+        return None
+    for dot in dots:
+        a, b, w, h, _ = map(int, stats[dot])
+        if (start <= b < start + 0.6 * space and abs(a + w / 2 - x - wide / 2) <= 0.1 * wide
+                and 0.6 <= w / h <= 1.5 and h <= DOT[1] * space):
+            return dict(x=x + wide / 2, x0=x, x1=x + wide, top=start + len(joint) - high,
+                        bottom=b + h, dome=True, dot=[a, b, a + w - 1, b + h - 1])
+    return None
+
+
+def _line_dot(labels, stats, dot, staves, space):
+    """Check a dot with a thin extension across the top staff line."""
+    x, y, w, h, _ = map(int, stats[dot])
+    if not (h > DOT[1] * space and w < 0.5 * h and any(
+            s['x0'] <= x <= s['x1'] and abs(y + h - s['rows'][0]) <= 0.25 * space for s in staves)):
+        return False
+    widths = (labels[y:y + h, x:x + w] == dot).sum(axis=1)
+    return widths[:h // 2].mean() > 0.65 * w and widths[-max(1, h // 3):].max() < 0.5 * w
+
+
 def _paired_cup(cup: dict, holds: list[dict], staves: list[dict], space: float) -> bool:
     """Accept a shallow cup only if a dome marks the same column above the system."""
     for staff in staves:
@@ -102,6 +138,9 @@ def fermatas(layers: dict) -> list[dict]:
         if not len(rows):
             continue
         dome = bool(rows.mean() < high / 2)
+        if dome and (split := _split_dome(bare, piece, x, y, dots, stats, staves, space)):
+            out.append(split)
+            continue
         if shallow and (dome or not regular):
             continue
         inner = _arc_shape(piece if dome else piece[::-1], hand=shallow, paired=shallow) if regular else None
@@ -118,7 +157,8 @@ def fermatas(layers: dict) -> list[dict]:
             printed = (inner is not None and stats[dot][3] <= DOT[1] * space
                        and abs(beside) <= DOT[3] and inner - DOT[4] <= under <= 1.0 + DOT[5] * space / high)
             if printed or (hand and abs(beside) <= 0.10 and 0.65 <= under <= 1.3
-                           and 0.4 <= stats[dot][2] / stats[dot][3] <= 1.35):
+                           and (0.4 <= stats[dot][2] / stats[dot][3] <= 1.35
+                                or _line_dot(labels, stats, dot, staves, space))):
                 box = [int(stats[dot][0]), int(stats[dot][1]), int(stats[dot][0] + stats[dot][2] - 1), int(stats[dot][1] + stats[dot][3] - 1)]
                 target = cups if shallow else out
                 target.append({'x': x + wide / 2, 'x0': x, 'x1': x + wide, 'top': min(y, box[1]),

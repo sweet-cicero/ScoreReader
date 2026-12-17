@@ -24,6 +24,19 @@ class SplitFermataTest(unittest.TestCase):
         self.assertEqual([h['dome'] for h in holds], [True, False])
         self.assertEqual(holds[0]['bottom'], 156)
 
+    def test_cut_across_both_arms_of_the_dome(self):
+        self.ink.fill(0)
+        cv2.ellipse(self.ink, (100, 159), (26, 21), 0, 180, 360, 1, 4)
+        self.ink[200:213] = self.ink[150:163].copy()
+        self.ink[156:200] = 0
+        cv2.circle(self.ink, (100, 211), 4, 1, -1)
+        hold, = fermatas(self.layers)
+        self.assertTrue(hold['dome'])
+        self.assertAlmostEqual(hold['x'], 100, delta=1)
+        self.assertEqual(hold['bottom'], 216)
+        self.ink[200:213, 111:] = 0
+        self.assertEqual(fermatas(self.layers), [])
+
     def test_dot_must_continue_across_the_gap(self):
         self.ink[200:210, :] = 0
         self.assertEqual(fermatas(self.layers), [])

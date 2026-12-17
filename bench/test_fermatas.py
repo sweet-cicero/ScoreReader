@@ -8,6 +8,18 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_dot_with_a_thin_extension_across_the_top_line(self):
+        ink = np.zeros((180, 200), np.uint8)
+        cv2.ellipse(ink, (100, 66), (26, 20), 0, 180, 360, 1, 4)
+        cv2.ellipse(ink, (100, 66), (3, 4), 0, 0, 360, 1, -1)
+        ink[68:80, 99:102] = 1
+        staff = dict(x0=0, x1=200, rows=[77, 97, 117, 137, 157])
+        layers = dict(space=20, bare=ink, staves=[staff])
+        hold, = fermatas(layers)
+        self.assertAlmostEqual(hold['x'], 100, delta=1)
+        ink[62:80, 97:104] = 1
+        self.assertEqual(fermatas(layers), [])
+
     def test_tall_dot_under_hand_drawn_dome(self):
         ink = np.zeros((180, 200), np.uint8)
         cv2.ellipse(ink, (100, 70), (28, 31), 0, 180, 360, 1, 4)
