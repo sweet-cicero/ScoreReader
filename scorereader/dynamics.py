@@ -559,7 +559,8 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
         gradual = symbol.get('text', '').lower().startswith('poco a poco ') and not lead.rest
         if ((lead.bar == first.bar or gradual) and lead.onset == 0 and abs(lead.x - left) <= 1.5 * space
-                and (' ' in symbol.get('text', '') or abs(first.x - x) > space)):
+                and (' ' in symbol.get('text', '') or abs(first.x - x) > space
+                     or (first.onset == 1 and first.length >= 2 and abs(left - lead.x) < space))):
             first = lead
 
     def column(point):
@@ -1737,8 +1738,35 @@ def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str
     return first
 
 
+def _sung_level(first: _Anchor, points: list[_Anchor], bars: list[dict], symbol: dict,
+                staff: dict, space: float) -> _Anchor:
+    """Check for a new syllable after a group of notes on one syllable."""
+    x = symbol['x']
+    if first.rest or not first.onset or first.length > 1 or abs(x - first.x) > 1.5 * space:
+        return first
+    notes = bars[first.bar]['notes']
+    if not any(n.get('lyric') and n['onset'] < first.onset for n in notes):
+        return first
+    if any(n.get('lyric') and n['onset'] == first.onset for n in notes):
+        return first
+    after = min((p for p in points if p.time > first.time), key=lambda p: (p.time, p.voice), default=None)
+    if (not after or after.rest or not any(n.get('lyric') and n['onset'] == after.onset
+                                           for n in bars[after.bar]['notes'])):
+        return first
+    if not any(p.voice != after.voice and not p.rest and p.time == after.time for p in points):
+        return first
+    if after.bar != first.bar:
+        if (not after.onset and 0 < after.x - x <= 6 * space
+                and any(x <= e <= x + 2.5 * space for e in staff.get('barlines', ()))
+                and not any(p.voice == 2 and p.time == first.time for p in points)):
+            return after
+    elif after.length >= 2 and first.x + space < x < after.x and after.x - x <= 2.5 * space:
+        return after
+    return first
+
+
 def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, points: list[_Anchor],
-                          staff: dict, bar: dict) -> _Anchor:
+                          staff: dict, bar: dict, changing: bool = False) -> _Anchor:
     """Use voice 1 for a shared attack or one line with downward stems."""
     current = [p for p in points if p.bar == first.bar]
     if first.rest or not current:
@@ -1752,6 +1780,13 @@ def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, point
             if tied or (side == 'below' and any(p.length >= 2 * first.length for p in shared)):
                 return first
         return replace(first, voice=1)
+    # A lower attack can give the beat of a change over a sustained upper line.
+    if changing and side == 'above' and first.onset:
+        for p in upper:
+            if (not p.rest and not p.onset and p.length >= 3 and p.length > first.onset
+                    and any(q.voice == 2 and not q.rest and not q.onset for q in current)
+                    and not any(n.get('tie_stop') and not n['onset'] for n in bar['notes'])):
+                return replace(first, voice=1)
     if any(p.onset <= first.onset < p.onset + p.length for p in upper):
         return first
 
@@ -1818,6 +1853,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 events.append((i, symbol, first, None, side, space))
         else:
             first = _nearest(points, symbol, staves[i], space)
+            if mark in LEVELS and side == 'below' and 'rows' not in staves[i]:
+                first = _sung_level(first, points, staff_bars[i], symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
     _align_levels(events, staves, anchors)
     _align_wedges(wedges, staves, anchors)
@@ -1896,7 +1933,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             continue
         seen.add(identity)
         if 'rows' not in staves[i] and first.voice == 2:
-            first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar])
+            first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar],
+                                          changing=last is not None or mark in WORDS)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
         if 'pass_number' in symbol:
