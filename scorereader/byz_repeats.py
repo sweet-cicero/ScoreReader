@@ -90,6 +90,13 @@ def _line_right(item, line):
     return None
 
 
+def _annotation_text(line):
+    text = line.strip()
+    if expression.normalize(text) == 'repeat':
+        return text
+    return expression._quotes(' '.join(text.split()))
+
+
 def annotations(page) -> list[dict]:
     """Read tempo signs and visible FreeText instructions."""
     words = byz_tempo.words(getattr(page, 'chars', []))
@@ -107,9 +114,9 @@ def annotations(page) -> list[dict]:
         lines = text.splitlines()
         height = (item['bottom'] - item['top']) / len(lines)
         for i, line in enumerate(lines):
-            single = command = expression._quotes(' '.join(line.split()))
+            single = command = _annotation_text(line)
             if i + 1 < len(lines) and command:
-                joined = expression._quotes(line.strip() + ' ' + lines[i + 1].strip())
+                joined = _annotation_text(line.strip() + ' ' + lines[i + 1].strip())
                 if expression.normalize(joined) == 'repeat':
                     command = joined
             if expression.normalize(command) == 'repeat':
@@ -163,6 +170,13 @@ def _sung_count(word, words, rows, events):
                     x=(left + right) / 2, y=y, box=[left, top, right, bottom], **({'_event': 0} if heading else {}))
 
 
+def _printed_title(text, words):
+    """Keep straight quotes when the PDF uses them around a title."""
+    if text.count('“') == text.count('”') == 1 and sum(w['text'].count('"') for w in words) == 2:
+        return text.replace('“', '"').replace('”', '"')
+    return text
+
+
 def _instructions(words, rows, events):
     """Read a complete repeat instruction, including a second line with a title or alternate ending."""
     if not events:
@@ -191,8 +205,9 @@ def _instructions(words, rows, events):
             if text.lower() in ('(repeat)', '(repeat).'):
                 if not start or expression._key(line[start - 1]['text']) != 'now':
                     continue
-            elif not expression.repeat_rubric(text):
+            elif not expression.repeat_rubric(re.sub(' +', ' ', text)):
                 continue
+            text = _printed_title(text, phrase)
             left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
             top, bottom = min(w['top'] for w in phrase), max(w['bottom'] for w in phrase)
             y = (top + bottom) / 2
@@ -241,6 +256,7 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if not phrase or phrase[1] != 'repeat':
             continue
         end, _, text = phrase
+        text = _printed_title(text, line[start:end])
         if start and line[start - 1]['text'] == '(' and text.endswith(')'):
             start -= 1
             text = '(' + text

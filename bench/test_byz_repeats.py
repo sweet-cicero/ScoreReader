@@ -165,7 +165,22 @@ class ByzantineRepeatTest(unittest.TestCase):
         words = byz_repeats.annotations(SimpleNamespace(annots=[item]))
         lyrics, marks = byz_repeats.read(words, [dict(y=75)], [dict(row=0)])
         self.assertEqual(lyrics, [])
-        self.assertEqual([m['text'] for m in marks], ['And Repeat: “For in Thee...”'])
+        self.assertEqual([m['text'] for m in marks], ['And Repeat:  "For in Thee..."'])
+
+    def test_repeat_with_straight_quotes_in_printed_words(self):
+        for tokens, expected in [
+            (['(repeat', '"Sing', 'now"', 'above)'], '(repeat "Sing now" above)'),
+            (['(', 'Repeat', 'Troparion', 'E', 'on', 'previous', 'page', ':', '"O', 'Lord', '"', ')'],
+             '(Repeat Troparion E on previous page: "O Lord")'),
+        ]:
+            words = [_word(t, 22 * i, 88) for i, t in enumerate(tokens)]
+            lyrics, marks = byz_repeats.read(words, [dict(y=70)], [dict(row=0)])
+            self.assertEqual(lyrics, [])
+            self.assertEqual([m['text'] for m in marks], [expected])
+            note = dict(x=24, onset=0, length=1, step='A', alter=0, octave=4, midi=69, voice=1)
+            parts = [[dict(notes=[note], key=0, clef='G')]]
+            byz_repeats.attach(parts, [dict(staff=0, bar=0)], marks)
+            self.assertEqual(check_exports(parts, {}), {})
 
     def test_repeat_in_a_shorter_annotation_line(self):
         from pdfminer.pdftypes import PDFStream
@@ -204,7 +219,7 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [])
         mark, = marks
         self.assertEqual((mark['staff'], mark['x'], mark['y']), (0, 138.5, 130))
-        self.assertEqual(mark['text'], '(Repeat the preceding sticheron, “We sing...” '
+        self.assertEqual(mark['text'], '(Repeat the preceding sticheron, "We sing..." '
                                        'and then continue with the following.)')
 
 
