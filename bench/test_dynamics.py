@@ -7,6 +7,17 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_parallel_hairpin_ends_inside_a_sustained_chord(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240))]
+        upper = [dict(x=x, onset=t, length=1, voice=v)
+                 for t, x in enumerate((80, 130, 180)) for v in (1, 2)]
+        lower = [dict(x=x, onset=t, length=2, voice=v) for t, x in [(0, 80), (2, 180)] for v in (1, 2)]
+        marks = [dict(x=76, x2=138, y=y, mark='diminuendo') for y in (80, 300)]
+        result = attach(staves, {0: [dict(notes=upper)], 1: [dict(notes=lower)]}, marks)
+        self.assertEqual(sorted((m['staff'], m['end_onset']) for m in result), [(0, 1), (1, 1)])
+
+
     def test_tip_between_a_slurred_pair_and_the_next_syllable(self):
         for slur, expected in [(True, 1), (False, 2)]:
             notes = [dict(x=80, onset=0, voice=1, length=1, slur_start=slur),

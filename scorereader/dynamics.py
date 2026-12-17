@@ -910,6 +910,27 @@ def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float
     return last
 
 
+def _held_tip(i: int, symbol: dict, first: _Anchor, space: float, original: list,
+              staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor | None:
+    """Check for a shared attack on another staff while both voices hold a chord."""
+    x = symbol['x2']
+    tips = set()
+    for k, other, start, end, _, _ in original:
+        if (k == i or staves[k].get('system') != staves[i]['system'] or end.rest
+                or other['mark'] != symbol['mark'] or start.time != first.time
+                or end.bar != first.bar or abs(other['x2'] - x) >= space
+                or abs(end.x - x) > space or abs(other['x'] - symbol['x']) >= 2 * space):
+            continue
+        moving = {p.voice for p in anchors[k] if p.time == end.time and not p.rest}
+        held = {p.voice for p in anchors[i] if p.time == first.time and not p.rest
+                and p.length == first.length and p.onset < end.onset < p.onset + p.length}
+        if len(moving) >= 2 and len(held) >= 2 and first.voice in held:
+            tips.add(end.onset)
+    if len(tips) == 1:
+        return replace(first, onset=tips.pop(), x=x, length=Fraction(0))
+    return None
+
+
 def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel hairpins to resolve a tip between adjacent notes."""
     original = [(i, *item) for i, group in wedges.items() for item in group]
@@ -921,6 +942,11 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
             for key, point in [('x', first), ('x2', last)]:
                 x = symbol[key]
                 delta = abs(x - point.x)
+                if key == 'x2' and delta > 2 * space and first.bar == last.bar and first.voice == last.voice:
+                    tip = _held_tip(i, symbol, first, space, original, staves, anchors)
+                    if tip is not None:
+                        last = tip
+                        continue
                 if not 0.75 * space <= delta <= 3 * space:
                     continue
                 votes = {}
