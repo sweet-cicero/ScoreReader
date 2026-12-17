@@ -199,6 +199,15 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (505, 75), (26, 40), 0, 180, 360, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_repeated_staccato_dots_beyond_the_stems(self):
+        for x in (90, 210, 330):
+            cv2.ellipse(self.bare, (x, 232), (3, 3), 0, 0, 360, 1, -1)
+        cv2.ellipse(self.bare, (690, 232), (3, 3), 0, 0, 360, 1, -1)
+        layer = dict(bare=self.bare, words=[dict(x0=260, x1=740, top=220, bottom=260)])
+        marks = detect(layer, [self.staff], self.heads)
+        self.assertCountEqual([(m['mark'], m['target_x']) for m in marks],
+                              [('staccato', 100), ('staccato', 220), ('staccato', 340)])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 

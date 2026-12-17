@@ -250,6 +250,33 @@ def _joined_stroke(piece: np.ndarray, sp: float) -> tuple[int, int, int, int] | 
     return None
 
 
+def _stem_dots(stats: np.ndarray, heads: list[dict], sp: float) -> dict:
+    """Consecutive staccato dots can sit beyond the ends of the stems."""
+    dots = []
+    _, _, width, height, area = stats.T
+    fill = area / (width * height)
+    compact = ((width >= 0.29 * sp) & (width <= 0.49 * sp) & (np.abs(width - height) <= 0.07 * sp)
+               & (fill >= 0.69) & (fill <= 0.9))
+    for x, y, w, h, _ in stats[compact]:
+        cx, cy = x + w / 2, y + h / 2
+        for head in heads:
+            dx = cx - head['cx']
+            if abs(dx) > 0.6 * sp:
+                continue
+            for stem in head.get('stems', ()):
+                direction = 1 if stem['end'] < head['cy'] else -1
+                if dx * direction < -0.1 * sp or not 0.5 * sp <= (stem['end'] - cy) * direction <= 2 * sp:
+                    continue
+                dots.append((cx, cy, w, direction, head))
+    selected = {}
+    for cx, cy, w, direction, head in dots:
+        if any(side == direction and 1.5 * sp < abs(nx - cx) <= 7 * sp
+               and abs(ny - cy) <= 1.4 * sp and abs(nw - w) < 0.07 * sp
+               for nx, ny, nw, side, _ in dots):
+            selected[cx, cy] = head
+    return selected
+
+
 def _between_heads(bare: np.ndarray, heads: list[dict], sp: float) -> list[tuple[float, float, float]]:
     """A tenuto can touch the opposite notehead of a two-voice chord."""
     out = []
@@ -367,6 +394,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             line = bare[round(head['cy']), max(0, round(cx - sp)):round(cx + sp)]
             if 0.35 * sp <= line.sum() <= 0.68 * sp and not in_words(cx, cy, 'tenuto'):
                 out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=float(head['cx'])))
+        dots = _stem_dots(stats[keep], own, sp)
         for k in np.flatnonzero(keep):
             x, y, w, h, count = map(int, stats[k])
             cx, cy = x + w / 2, y + h / 2
@@ -399,8 +427,9 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 mark = 'staccato'
             else:
                 continue
-            target = _near_head(own, cx, cy, sp, mark)
-            if target is None or (mark != 'accent' and in_words(cx, cy, mark, fill)):
+            stem_dot = dots.get((cx, cy)) if mark == 'staccato' else None
+            target = stem_dot or _near_head(own, cx, cy, sp, mark)
+            if target is None or (not stem_dot and mark != 'accent' and in_words(cx, cy, mark, fill)):
                 continue
             if mark in ('staccato', 'tenuto'):
                 if mark == 'tenuto' and abs(target['cx'] - cx) > 0.4 * sp and abs(target['cy'] - cy) < 2.1 * sp:
