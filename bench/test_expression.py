@@ -220,6 +220,17 @@ class ScanTest(unittest.TestCase):
             words = expression._scan_words(ink, boxes, 'ocr')
         self.assertEqual([w['text'] for w in words], ['DC', 'D.S.'])
 
+    def test_hyphen_before_rit(self):
+        ink = np.zeros((140, 230), np.uint8)
+        staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]
+        layers = dict(ink=ink, space=10)
+        cv2.putText(ink, 'RIT', (90, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        with (patch('scorereader.ocr.program', return_value='ocr'),
+              patch.object(expression, '_scan_words', return_value=[_word('RIT', 90, 40, 40)])):
+            self.assertEqual(expression.scan(layers, staves)[0]['mark'], 'ritardando')
+            ink[41:43, 76:82] = 1
+            self.assertEqual(expression.scan(layers, staves), [])
+
     def test_crescendo_retry_requires_confirmation(self):
         ink = np.zeros((50, 240), np.uint8)
         with patch('subprocess.run') as run:

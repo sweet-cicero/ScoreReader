@@ -612,6 +612,22 @@ def _read_stacked(ink, boxes: list, words: list[dict]) -> None:
             words.append(dict(x0=x, x1=x + w, top=y, bottom=y + h, text=text))
 
 
+def _preceding_hyphen(ink, word: dict) -> bool:
+    """OCR can omit the short hyphen before the last syllable of spirit."""
+    import cv2
+
+    x = max(0, round(word['x0']))
+    top, bottom = word['top'], word['bottom']
+    h = bottom - top
+    gap = ink[top:bottom, max(0, x - 2 * h):x]
+    if not gap.size:
+        return False
+    parts = cv2.connectedComponentsWithStats(gap)[2][1:]
+    return any(0 < dx and dx + w < gap.shape[1] and 0.2 * h <= w <= 0.8 * h
+               and 0.4 * h <= y + height / 2 <= 0.75 * h and w >= 2 * height
+               and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
+
+
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
     from .dynamics import WORDS
@@ -637,4 +653,4 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                    for m in dynamic_marks):
                 continue
             dynamic_marks.extend(text_marks([word])[0])
-    return vector(words, staves)
+    return vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
