@@ -1164,10 +1164,10 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     def grace_style(g, onset):
         return onset, g['step'], g['octave'], g.get('slash', True)
 
-    want = sorted(grace_style(g, _frac(g['onset'])) for g in bar.get('graces', ())
-                  if int(g.get('voice', 1)) == voice)
-    got = sorted(grace_style(g, e['onset']) for e in _grace_events(parsed['events']) for g in e['graces'])
-    assert got == want, f'{label} grace note slashes {got} != {want}'
+    ordered = sorted(bar.get('graces', ()), key=lambda g: (_frac(g['onset']), g.get('x', 0)))
+    want = [grace_style(g, _frac(g['onset'])) for g in ordered if int(g.get('voice', 1)) == voice]
+    got = [grace_style(g, e['onset']) for e in _grace_events(parsed['events']) for g in e['graces']]
+    assert got == want, f'{label} grace note slashes or order {got} != {want}'
 
     explicit = Counter()
     for key, items in (('notes', source), ('graces', bar.get('graces', ()))):

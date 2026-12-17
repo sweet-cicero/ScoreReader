@@ -196,10 +196,12 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
         list(raw_notes) + [dict(r, rest=True) for r in quiet],
         key=lambda n: (_frac(n.get('onset', 0)), 0 if n.get('rest') else -int(n.get('midi', 0))),
     )
-    graces = sorted(
-        (g for g in bar.get('graces', []) if int(g.get('voice', 1)) == voice and not g.get('after')),
+    # PDF draw order can reverse the two grace notes at a release.
+    ordered = sorted(
+        (g for g in bar.get('graces', ()) if int(g.get('voice', 1)) == voice),
         key=lambda g: (_frac(g.get('onset', 0)), float(g.get('x', 0.0))),
     )
+    graces = [g for g in ordered if not g.get('after')]
 
     # In a split score a hairpin can end during a sustained note. Tie the note across the mark.
     anchors = sorted({_frac(d['onset']) for d in (*bar.get('dynamics', ()), *bar.get('markings', ()))
@@ -314,8 +316,8 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'notes': chord_notes,
                 'graces': attached_graces,
             })
-    for grace in bar.get('graces', ()):
-        if grace.get('after') and int(grace.get('voice', 1)) == voice:
+    for grace in ordered:
+        if grace.get('after'):
             event = next((e for e in reversed(events) if not e['rest']
                           and e['onset'] + e['length'] == grace['onset']), None)
             if event:

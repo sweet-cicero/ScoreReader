@@ -23,6 +23,14 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_two_release_notes_in_reverse_draw_order(self):
+        first = dict(_note(2, 0, 1, 'C', 4), after=True, fermata=True, x=110)
+        last = dict(_note(2, 0, 1, 'B', 3, accidental='natural'), after=True, fermata=True, x=125)
+        bar = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'D', 4)], graces=[last, first])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('!fermata!{/C}!fermata!{/=B,}', abc)
+        self.assertEqual([n.findtext('pitch/step') for n in root.findall('.//note[grace]')], ['C', 'B'])
+
     def test_marked_rest_below_a_sustained_note(self):
         from bench.audit_markings import check_split
         from scorereader.music import explode_voices
