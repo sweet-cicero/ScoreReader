@@ -334,6 +334,47 @@ def _slur_over_barline(notes: list[dict]) -> bool:
     return bool(left.get('slur_start') and right.get('slur_stop'))
 
 
+def _down_melody(bar: list[dict], beats: Fraction) -> bool:
+    current = 0
+    for n in bar:
+        stems = (n.get('head') or {}).get('stems', ())
+        if (len(stems) != 1 or stems[0]['direction'] != 'down' or n.get('rest') or n.get('tie_start') or n.get('tie_stop')
+                or n['onset'] != current or n['voice'] != 2 or n.get('place', -1) < 0):
+            return False
+        current += n['length']
+    return current == beats and len(bar) >= 2
+
+
+def _choral_passages(bars: list[list[dict]]) -> None:
+    """Keep a single choral melody in voice 1 between divided passages."""
+    # Both voices rest. They return to the same pitch after a single line of repeated notes.
+    for before, bar, after in zip(bars, bars[1:], bars[2:]):
+        if len(before) < 2 or len(after) < 2:
+            continue
+        rests = before[-2:]
+        if not (all(n.get('rest') for n in rests) and {n['voice'] for n in rests} == {1, 2}
+                and rests[0]['onset'] == rests[1]['onset'] and rests[0]['length'] == rests[1]['length']):
+            continue
+        if not _down_melody(bar, rests[0]['onset'] + rests[0]['length']):
+            continue
+        unison = [n for n in after if n['onset'] == 0]
+        if (bar[0].get('midi') is not None and {n['voice'] for n in unison} == {1, 2} and len(unison) == 2
+                and all(n.get('midi') == bar[0]['midi'] for n in bar + unison)):
+            for n in bar:
+                n['voice'] = 1
+    # A single melody can also connect a whole chord to a final whole note or chord.
+    if len(bars) < 3 or len(bars[0]) != 2 or len(bars[-1]) not in (1, 2):
+        return
+    if ({n['voice'] for n in bars[0]} != {1, 2}
+            or any(n.get('rest') or n.get('tie_start') or n.get('tie_stop') or n['length'] != 4 or n['onset']
+                   for n in bars[0] + bars[-1])):
+        return
+    if all(_down_melody(bar, 4) for bar in bars[1:-1]):
+        for bar in bars[1:-1]:
+            for n in bar:
+                n['voice'] = 1
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
     """Keep paired voices and single melodies consistent on choral staves."""
     if width >= 3 and slot == 0:
@@ -342,6 +383,7 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
     # Later systems can contain divisi even when this staff has one melody.
     if width < 4 or slot >= 4:
         return
+    _choral_passages(bars)
     notes = []
     lower_only = True
     lower_rest = False
