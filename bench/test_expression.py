@@ -433,6 +433,7 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual((mark['text'], mark['target_x']), (text, 500))
         self.assertEqual(expression.vector([_word('twice', 470)], _STAVES), [])
         self.assertEqual(expression.vector([_word('THRICE', 120), _word('-', 158)], _STAVES), [])
+        self.assertEqual(expression.vector([_word('Thrice', 120), _word('holy', 145)], _STAVES), [])
         words = [_word('A', 440), _word('(Twice)', 465)]
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(expression.without_markings(words, [mark]), words[:1])

@@ -44,7 +44,8 @@ class RepeatBarlinesTest(unittest.TestCase):
             self.assertTrue(all(s['kind'] == 'dot' for s in dots))
 
     def test_musicxml_count_on_all_parts(self):
-        for label, at_start, count in [('3x', False, '3'), ('(x5)', False, '5'), ('Sing 3 times', True, '3')]:
+        for label, at_start, count in [('3x', False, '3'), ('(x5)', False, '5'), ('Sing 3 times', True, '3'),
+                                       ('Thrice', False, '3'), ('4 times:', False, '4')]:
             parts = [[dict(notes=[], clef=clef, key=0, pad_length=4, repeat_forward=True),
                       dict(notes=[], clef=clef, key=0, pad_length=4, repeat_backward=True)] for clef in ('G', 'F')]
             parts[0][0 if at_start else 1]['markings'] = [
@@ -52,6 +53,23 @@ class RepeatBarlinesTest(unittest.TestCase):
             root = ElementTree.fromstring(musicxml(parts))
             self.assertEqual([e.get('times') for e in root.iter('repeat')], [None, count, None, count])
             self.assertEqual(root.findtext('.//words'), label)
+
+    def test_printed_repeat_above_and_below_the_closing_barline(self):
+        from bench.audit_markings import check_exports
+        from scorereader import expression, markings
+
+        staff = dict(x0=25, x1=600, rows=[100, 110, 120, 130, 140])
+        for label, x, y, side in [('Thrice', 285, 82, 'above'), ('3 times:', 545, 161, 'below')]:
+            words = [dict(x0=x + 25 * i, x1=x + 25 * i + 22, top=y - 7, bottom=y + 7, text=text)
+                     for i, text in enumerate(label.split())]
+            notes = [dict(x=215, onset=0, length=4, midi=60, step='C', alter=0, octave=4, voice=1)]
+            bars = [dict(notes=notes, key=0, clef='G', repeat_backward=True)]
+            if side == 'above':
+                # The next attack is closer to the count than the preceding whole note.
+                bars.append(dict(notes=[dict(notes[0], x=320)], key=0, clef='G'))
+            count, = markings.attach([staff], {0: bars}, expression.vector(words, [staff]))
+            self.assertEqual((count['text'], count['bar'], count['onset'], count['placement']), (label, 0, 4, side))
+            self.assertEqual(check_exports([bars], {}), {})
 
     def test_musicxml_count_does_not_extend_to_the_next_repeat(self):
         bars = [dict(notes=[], clef='G', key=0, repeat_backward=True, pad_length=4) for _ in range(3)]

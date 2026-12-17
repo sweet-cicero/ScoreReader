@@ -27,7 +27,7 @@ _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SIN
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
 _COUNT = re.compile(
     rf'{_MULTIPLIER}|\({_MULTIPLIER}\)|'
-    r'(?:TWICE|THRICE|(?i:(?:twice|thrice):'
+    r'(?:TWICE|THRICE|Thrice|(?i:(?:twice|thrice|[1-9][0-9]? times):'
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
 )
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')

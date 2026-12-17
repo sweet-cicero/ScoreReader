@@ -2499,7 +2499,10 @@ def _repeat_counts(parts: list[list[dict]]) -> dict[int, int]:
                     at_repeat = opening if mark['onset'] == 0 else closing
                     if mark['mark'] != 'repeat' or not at_repeat:
                         continue
-                    text = (mark.get('text') or '').strip('() ')
+                    text = (mark.get('text') or '').strip('() :')
+                    if text.lower() == 'thrice':
+                        pending.add(3)
+                        continue
                     match = re.fullmatch(r'(?:[x×] ?[1-9]\d?|[1-9]\d? ?[x×]|'
                                          r'(?:(?:sing|sung|repeat) )?[1-9]\d? times)', text, re.I)
                     if match:
