@@ -36,6 +36,15 @@ class ReferenceTest(unittest.TestCase):
             n.update(accidental_x=x, accidental_y=95)
         self.assertEqual(len(page_marks(page)), 3)
 
+    def test_ison_cue_position(self):
+        note = dict(ison=True, ison_x=124, ison_y=18, x=140, staff=0, place=-7, bar=1, voice=1,
+                    onset=2, accidental='sharp')
+        page = dict(vec_staves=[dict(rows=[40, 50, 60, 70, 80])], notes=[note, dict(note, onset=3, x=180)])
+        mark, = page_marks(page)
+        ref = dict(mark='sharp', x=124, y=18, ison=True)
+        self.assertEqual(compare([ref], [mark]), ([], []))
+        self.assertEqual(compare([ref], [dict(mark, ison=False)])[0], [ref])
+
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:
             ref, report = Path(d) / 'labels', Path(d) / 'report'

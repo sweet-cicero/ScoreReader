@@ -89,14 +89,21 @@ def page_marks(result: dict) -> list[dict]:
             continue
         key = (kind, note['staff'], note['x'], note.get('place'))
         # Two voices can share a notehead with either one printed sign or two separate signs.
-        if 'accidental_x' in note:
+        cue = note.get('ison') and 'ison_x' in note and 'ison_y' in note
+        if cue:
+            key = (kind, note['staff'], note['ison_x'], note['ison_y'])
+        elif 'accidental_x' in note:
             key = (kind, note['staff'], note['accidental_x'], note['accidental_y'])
         if key in seen:
             continue
         seen.add(key)
         y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
-        marks.append(dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
-                          voice=note['voice'], onset=float(note['onset'])))
+        mark = dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
+                    voice=note['voice'], onset=float(note['onset']))
+        if cue:
+            # A printed ison letter can generate a sustained note below the staff.
+            mark.update(ison=True, x=float(note['ison_x']), y=float(note['ison_y']))
+        marks.append(mark)
     return marks
 
 
