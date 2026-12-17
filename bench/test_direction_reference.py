@@ -48,6 +48,15 @@ class DirectionReferenceTest(unittest.TestCase):
         lower, = assignments([accent], spans + [_symbol('w', 80, 85)], self.lines, notes=True)
         self.assertEqual((lower['voice'], lower['placement']), (2, 'below'))
 
+    def test_gradual_change_starts_at_the_first_word(self):
+        mark = dict(mark='cresc.', x=140, y=60)
+        chars = [(ord(c), 0, (80 + 4*i, 62), (80 + 4*i, 54, 84 + 4*i, 62))
+                 for i, c in enumerate('poco a poco cresc.')]
+        for run, onset in [(chars, 0), (chars[12:], 3)]:
+            phrase = dict(font='Times-Italic', size=10, chars=run)
+            result, = assignments([mark], self.spans + [phrase], self.paths)
+            self.assertEqual((result['x'], result['bar'], result['onset']), (140, 0, onset))
+
     def test_original_geometry_replaces_assignments(self):
         labels = [dict(self.tempo, voice=2, onset=12, bar=7, staff=8), self.level]
         tempo, level = assignments(labels, self.spans, self.paths)

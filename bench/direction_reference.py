@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -461,6 +462,21 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
     return labels
 
 
+def _phrase_start(name, x, y, visible):
+    """Keep the position of the abbreviation and time the direction from the first word."""
+    if name in ('cresc.', 'dim.'):
+        for span in visible:
+            chars, size = span['chars'], span['size']
+            text = ''.join(chr(c[0]) for c in chars)
+            for match in re.finditer(r'\bpoco\s+a\s+poco\s+((?:cresc|dim)\.)', text, re.I):
+                left, baseline = chars[match.start(1)][2]
+                right = chars[match.end() - 1][3][2]
+                if (match[1].lower() == name and abs((left + right) / 2 - x) <= 0.1 * size
+                        and abs(baseline - 0.2 * size - y) <= 0.1 * size):
+                    return chars[match.start()][2][0]
+    return x
+
+
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
@@ -490,6 +506,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 continue
             if events is None:
                 events = list(_events(spans, geometry, staff, short[staff]))
+            x = _phrase_start(name, x, y, visible)
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
