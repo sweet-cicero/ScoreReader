@@ -128,6 +128,16 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual([m['staff'] for m in marks], [0, 1])
         self.assertEqual(marks[1]['target_x'], 160)
 
+    def test_tempo_with_translation(self):
+        words = [_word('Maestoso', 280, 54, 60), _word('(broad', 260, 72, 40),
+                 _word('&', 305, 72, 10), _word('majestic)', 320, 72, 40)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Maestoso (broad & majestic)')
+        self.assertEqual((mark['mark'], mark['target_x'], mark['x'], mark['y']), ('maestoso', 290, 310, 54))
+        self.assertEqual(expression.without_markings(words, [mark]), [])
+        words[-1] = _word('majestic)', 440, 72, 50)
+        self.assertEqual(expression.vector(words, _STAVES)[0]['text'], 'Maestoso')
+
     def test_english_tempo(self):
         for text, kind in [('Gently/Slower', 'gently-slower'), ('Not fast.', 'not-fast'),
                            ('Calmly, but not too slowly', 'calmly-but-not-too-slowly'),
@@ -135,6 +145,7 @@ class ExpressionTest(unittest.TestCase):
                            ('Majestic, with marked rhythm', 'majestic'),
                            ('Calmly flowing', 'calmly-flowing'), ('Chant-like', 'chant-like'),
                            ('With more movement', 'with-more-movement'),
+                           ('with expression', 'with-expression'), ('Freely and boldly', 'freely-and-boldly'),
                            ('Serene and spacious', 'serene-and-spacious'),
                            ('Gently flowing (in 2)', 'gently-flowing'), ('A little faster.', 'a-little-faster')]:
             words = [_word(t, 25 + i * 25) for i, t in enumerate(text.split())]

@@ -62,6 +62,8 @@ def normalize(text: str) -> str | None:
         return None
     if text.lower() == '(echo)':
         return 'echo'
+    if re.fullmatch(r'maestoso \(broad (?:&|and) majestic\)', text, re.I):
+        return 'maestoso'
     if _NAMES.get(text) in BYZANTINE_TEMPOS:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
@@ -377,6 +379,30 @@ def _repeat_suffix(text: str, box: list, tail: list[dict]) -> tuple[str, list]:
     return text + ' ' + suffix, [box[0], box[1], tail[-1]['x1'], max(box[3], *(w['bottom'] for w in tail))]
 
 
+def _tempo_translation(text: str, box: list, rows: list[list[dict]]) -> str:
+    """Keep a centered translation with the tempo. Use the first line for the musical time."""
+    left, top, right, bottom = box
+    height = bottom - top
+    for row in rows:
+        row.sort(key=lambda w: w['x0'])
+        for i, start in enumerate(row):
+            if not start['text'].startswith('(') or not 0 < start['bottom'] - bottom < 2 * height:
+                continue
+            for j in range(i, min(i + 6, len(row))):
+                last = row[j]
+                if not last['text'].endswith(')'):
+                    continue
+                if abs(start['x0'] + last['x1'] - left - right) > 2 * height:
+                    break
+                full = ' '.join([text, *(w['text'] for w in row[i:j + 1])])
+                if normalize(full) == normalize(text):
+                    box[:] = [min(left, start['x0']), top, max(right, last['x1']), last['bottom']]
+                    del row[i:j + 1]
+                    return full
+                break
+    return text
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -485,6 +511,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 box = [x0, top, x1, bottom]
+                if mark == 'maestoso':
+                    text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 if opening:
                     target = staves[0]['x0']
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
