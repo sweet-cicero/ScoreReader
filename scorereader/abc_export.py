@@ -846,11 +846,11 @@ def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
         return '::'
     if back:
         return ':|'
-    if is_last:
-        return '|]'
     if fwd_next:
         return '|:'
-    return '|'
+    if bar.get('bar_style') == 'light-light':
+        return '||'
+    return '|]' if is_last else '|'
 
 
 def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:

@@ -11265,14 +11265,18 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
 
 def apply_bar_styles(staff: dict, edges: list[float], slots: list[int], bars: list[dict]) -> None:
     """Identify the right barline after the reader removes empty bars and false stems."""
-    dashed = staff.get('dashed_barlines')
-    if not dashed:
+    dashed = staff.get('dashed_barlines', ())
+    doubles = staff.get('double_barlines', ())
+    if not dashed and not doubles:
         return
-    for slot, bar in zip(slots, bars):
+    for i, (slot, bar) in enumerate(zip(slots, bars)):
         if slot < 0 or slot >= len(edges) or bar.get('repeat_backward'):
             continue
         if any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in dashed):
             bar['bar_style'] = 'dashed'
+        elif (not (i + 1 < len(bars) and bars[i + 1].get('repeat_forward'))
+              and any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in doubles)):
+            bar['bar_style'] = 'light-light'
 
 
 BAR_STEM = (0.2, 0.6, 0.5, 1.1, 0.5, 0.95)   # a bar line that is the stem of a half note: the inside of a head (this many

@@ -63,8 +63,8 @@ _DYNAMIC_TEXT = frozenset({
 })
 _DIRECTIONS = {'segno': 'segno', 'coda': 'coda', 'D.C.': 'da-capo', 'D.S.': 'dal-segno', 'fine': 'fine'}
 _BYZANTINE_TEMPOS = frozenset('𝂚𝂛𝂜𝂝𝂟𝂠')
-_BARLINE_SET = {'|', '|:', ':|', '::', '|]', '[|'}
-_BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|)')
+_BARLINE_SET = {'|', '||', '|:', ':|', '::', '|]', '[|'}
+_BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|\||\|)')
 _VEROVIO_TK = None
 
 
@@ -277,7 +277,7 @@ def _split_bar_chunks(music_line: str) -> tuple[bool, list[tuple[str, str]]]:
                 i = end + 1
                 continue
         matched = None
-        for bl in ('::', '|]', '[|', '|:', ':|', '|'):
+        for bl in ('::', '|]', '[|', '|:', ':|', '||', '|'):
             if s.startswith(bl, i):
                 matched = bl
                 break
@@ -924,6 +924,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
                     'markings': markings,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd,
+                    'bar_style': 'light-light' if barline == '||' else None,
                     'w_lines': [],
                 })
 
@@ -1149,6 +1150,14 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     assert not missing, f'{label} missing accidentals {missing}'
 
 
+def _check_double_bar(part: list[dict], index: int, parsed: dict, label: str) -> None:
+    # A repeat uses the same ABC token as the barline.
+    bar = part[index] if index < len(part) else {}
+    forward = index + 1 < len(part) and part[index + 1].get('repeat_forward')
+    expected = bar.get('bar_style') == 'light-light' and not bar.get('repeat_backward') and not forward
+    assert (parsed.get('bar_style') == 'light-light') == expected, f'{label} double barline changed.'
+
+
 def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
     """Check the markings in each ABC voice, including bars with no source marks."""
     # Both score writers emit one empty bar for a part with no measures.
@@ -1169,6 +1178,7 @@ def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
             assert len(bars) == total, f'Wrong bar count in {vid}.'
             for j, parsed in enumerate(bars):
                 source = part[j] if j < len(part) else {'notes': []}
+                _check_double_bar(part, j, parsed, f'{vid} bar {j}')
                 _check_markings(source, parsed, voice, f'{vid} bar {j}')
     assert checked == set(voices), f'Unexpected ABC voices {set(voices) - checked}.'
 
@@ -1178,7 +1188,7 @@ def _xml_marks(bar: dict) -> Counter:
     from scorereader.markings import DIRECTIONS
 
     marks = Counter()
-    if bar.get('bar_style'):
+    if bar.get('bar_style') and not bar.get('repeat_backward'):
         marks[('barline', bar['bar_style'])] += 1
     for step, mark in bar.get('key_accidentals', {}).items():
         marks[('key', step, mark, bar['key'])] += 1
@@ -1316,6 +1326,7 @@ def assert_roundtrip(parts: list[list[dict]], parsed_abc: dict, title: str = '')
                 assert pb['key'] == int(bar.get('key', pb['key'])), f'{vid} bar {b_idx} key mismatch'
                 assert pb['clef'] == str(bar.get('clef', pb['clef'])), f'{vid} bar {b_idx} clef mismatch'
 
+                _check_double_bar(bars, b_idx, pb, f'{vid} bar {b_idx}')
                 _check_markings(bar, pb, v, f'{vid} bar {b_idx}')
                 events = _bar_voice_events(bar, v)
                 timeline: list[dict] = []
@@ -1742,7 +1753,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
             bar_time = None
             rep_fwd = False
             rep_bwd = False
-            dashed = False
+            bar_style = None
             pos = Fraction(0)
             last_onset = Fraction(0)
             notes: list[dict] = []
@@ -1846,8 +1857,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             continue
                         dynamics.append(item)
                 elif el.tag == 'barline':
-                    if el.get('location', 'right') == 'right' and el.findtext('bar-style') == 'dashed':
-                        dashed = True
+                    if (el.get('location', 'right') == 'right'
+                            and el.findtext('bar-style') in ('dashed', 'light-light')):
+                        bar_style = el.findtext('bar-style')
                     rep = el.find('repeat')
                     if rep is not None:
                         d = (rep.get('direction') or '').strip().lower()
@@ -1965,8 +1977,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                 b_dict['repeat_forward'] = True
             if rep_bwd:
                 b_dict['repeat_backward'] = True
-            if dashed:
-                b_dict['bar_style'] = 'dashed'
+            if bar_style:
+                b_dict['bar_style'] = bar_style
             bars_out.append(b_dict)
         assert not wedges, f'Open wedges at the end of the part: {wedges}.'
         parts.append(bars_out)

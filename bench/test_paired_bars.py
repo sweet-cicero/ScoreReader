@@ -60,3 +60,54 @@ class PairedBarsTest(unittest.TestCase):
         self.draw_short(365)
         self.staves[1]['system'] = 1
         self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+
+    def test_double_bar_exports(self):
+        from xml.etree import ElementTree
+
+        from bench.audit_markings import check_exports, check_split
+        from bench.test_abc_roundtrip import assert_abc_markings, parse_abc
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+        from scorereader.symbols import apply_bar_styles
+
+        for y in (40, 240):
+            self.ink[y:y+81, 160:163] = 1
+            self.ink[y:y+81, 170:173] = 1
+        edges = bar_lines(self.layers, [])
+        notes = [dict(step='C', octave=4, midi=60, alter=0, onset=0, length=4, voice=1),
+                 dict(step='G', octave=3, midi=55, alter=0, onset=0, length=4, voice=2)]
+        bars = [dict(clef='G', key=0, notes=notes) for _ in range(3)]
+        apply_bar_styles(self.staves[0], edges[0], [0, 1, 2], bars)
+        self.assertEqual(bars[0]['bar_style'], 'light-light')
+        xml = musicxml([bars])
+        root = ElementTree.fromstring(xml)
+        self.assertEqual(root.findtext(".//barline[@location='right']/bar-style"), 'light-light')
+        abc = to_abc([bars])
+        self.assertEqual(abc.count('||'), 2)
+        self.assertEqual(check_exports([bars], {}, xml), {})
+        self.assertEqual(check_split([bars], {}), {})
+        self.assertIn('musicxml', check_exports([bars], {}, xml.replace('light-light', 'regular')))
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([bars], parse_abc(abc.replace('||', '|')))
+
+    def test_repeat_priority(self):
+        from bench.audit_markings import check_exports
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+        from scorereader.symbols import apply_bar_styles
+
+        notes = [dict(step='C', octave=4, midi=60, alter=0, onset=0, length=4, voice=1)]
+        bars = [dict(clef='G', key=0, notes=notes) for _ in range(3)]
+        bars[0]['repeat_backward'] = True
+        bars[2]['repeat_forward'] = True
+        self.staves[0]['double_barlines'] = [160, 340]
+        apply_bar_styles(self.staves[0], [160, 340], [0, 1, 2], bars)
+        self.assertFalse(any('bar_style' in bar for bar in bars))
+        bars[0]['bar_style'] = bars[1]['bar_style'] = 'light-light'
+        xml = musicxml([bars])
+        self.assertIn('<bar-style>light-heavy</bar-style>', xml)
+        abc = to_abc([bars])
+        self.assertIn(':|', abc)
+        self.assertIn('|:', abc)
+        self.assertNotIn('||', abc)
+        self.assertEqual(check_exports([bars], {}, xml), {})
