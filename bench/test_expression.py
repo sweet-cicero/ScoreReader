@@ -92,6 +92,35 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(mark['target_x'], _STAVES[0]['x0'])
             self.assertEqual(mark['x'], x + 35)
 
+    def test_singer_cues(self):
+        from bench.audit_markings import check_exports
+
+        for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo')]:
+            mark, = expression.vector([_word(text, 123)], _STAVES)
+            notes = [dict(x=155, onset=1, voice=1, length=1, step='A', alter=0, octave=4, midi=69)]
+            rests = [dict(x=130, onset=0, voice=1, length=1, rest=True)]
+            bars = [dict(notes=notes, rests=rests, clef='G', key=0)]
+            event, = markings.attach(_STAVES, {0: bars}, [mark])
+            self.assertEqual((event['mark'], event['text'], event['onset']), (name, text, 1))
+            self.assertEqual(check_exports([bars], {}), {})
+
+    def test_singer_cues_exclude_part_names_and_lyrics(self):
+        for line in ('Soprano solo', 'Solo violin', 'T. solo', 'The solo ends', 'echo', 'Solo:'):
+            words = [_word(t, 30 + 25 * i) for i, t in enumerate(line.split())]
+            self.assertEqual(expression.vector(words, _STAVES), [])
+        words = [_word('solo', 20, 180), _word('tutti', 40, 0), _word('solo', -10, 76)]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+
+    def test_cue_with_a_dynamic_on_another_staff(self):
+        ink = np.zeros((260, 310), np.uint8)
+        staves = [dict(rows=[y + j * 10 for j in range(5)], x0=20, x1=280) for y in (85, 205)]
+        for y in (65, 185):
+            cv2.putText(ink, 'solo', (100, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1, 1)
+        marks = expression.vector([dict(text='solo', x0=99, x1=144, top=48, bottom=67)], staves)
+        expression._singer_cues(ink, staves, marks, [dict(mark='mf', x=160, y=178)])
+        self.assertEqual([m['staff'] for m in marks], [0, 1])
+        self.assertEqual(marks[1]['target_x'], 160)
+
     def test_english_tempo(self):
         for text, kind in [('Gently/Slower', 'gently-slower'), ('Not fast.', 'not-fast'),
                            ('Calmly, but not too slowly', 'calmly-but-not-too-slowly'),

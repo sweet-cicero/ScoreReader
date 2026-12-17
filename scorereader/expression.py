@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import BYZANTINE_TEMPOS, DIRECTIONS, ENGLISH_DIRECTIONS
+from .markings import BYZANTINE_TEMPOS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
@@ -20,7 +20,7 @@ _NAMES.update({
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
-_STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | {
+_STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual',
 }
 _COUNT = re.compile(
@@ -58,6 +58,8 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    if text.lower() == '(echo)':
+        return 'echo'
     if _NAMES.get(text) in BYZANTINE_TEMPOS:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
@@ -171,6 +173,18 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    if mark in SINGER_CUES:
+        # A staff name such as "Soprano solo" or a verse heading can include a cue word.
+        if word['text'].endswith(':'):
+            return True
+        for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
+                              (after, after['x0'] - word['x1'] if after else 0)):
+            if not neighbor or gap > 2 * height or neighbor['text'].lower() == 'div.':
+                continue
+            if re.fullmatch(r'[mpfsz]+', neighbor['text'].strip('’'), re.I):
+                continue
+            if neighbor['text'] in ('-', '–', 'S.', 'A.', 'T.', 'B.') or re.search('[A-Za-z]{2}', neighbor['text']):
+                return True
     if mark in ENGLISH_DIRECTIONS:
         # A title or an arranger credit can share the baseline and font of the tempo phrase.
         if word.get('metronome_phrase'):
@@ -427,6 +441,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 opening = index == 0 and mark in _TEMPOS and _opening(x0, x1, y, staff, space)
                 if space <= 0:
                     continue
+                # The piano can repeat the echo instruction between the two staves.
+                if mark in SINGER_CUES and not (staff['x0'] + space < x < staff['x1'] and (
+                        0.5 * space <= lines[0] - y <= 5.5 * space
+                        or mark == 'echo' and 0.5 * space <= y - lines[4] <= 5.5 * space)):
+                    continue
                 # A singer can repeat "fast" as part of a lyric under the notes.
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
@@ -449,6 +468,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 box = [x0, top, x1, bottom]
+                if mark in SINGER_CUES:
+                    target = x
                 if opening:
                     target = staves[0]['x0']
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
@@ -982,6 +1003,88 @@ def _preceding_hyphen(ink, word: dict) -> bool:
                and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
 
 
+def _cue_words(ink, words: list[dict]) -> None:
+    """Read a short singer cue separately when OCR groups it with a dynamic."""
+    import cv2
+
+    from .ocr import _line
+
+    for word in words:
+        text = word['text']
+        if text.lower() == '(echo),':
+            word['text'] = text[:-1]
+        if not re.fullmatch(r'tut+i', text, re.I) or text.lower() == 'tutti':
+            continue
+        crop = ink[word['top']:word['bottom'], max(0, round(word['x0'])):round(word['x1'])]
+        if not crop.size:
+            continue
+        raw = cv2.copyMakeBorder(255 - 255 * crop, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        try:
+            retry = _line(raw, lang='eng')
+        except OSError:
+            continue
+        if len(retry) == 1 and retry[0][0].lower() == 'tutti':
+            word['text'] = retry[0][0]
+
+
+def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[dict]) -> None:
+    """Find a repeated cue when a slur, stem, or dynamic touches the word on another staff."""
+    import cv2
+
+    from .dynamics import LEVELS
+
+    cues = [m for m in directions if m['mark'] in SINGER_CUES]
+    if not cues:
+        return
+    samples = {}
+    for cue in cues:
+        x, y, right, bottom = map(round, cue['box'])
+        crop = ink[max(0, y):bottom, max(0, x):right]
+        if not crop.size:
+            continue
+        a, b, w, h = cv2.boundingRect(crop)
+        if h >= 4 and 1.7 < w / h < 3.6 and not crop[b:b + h, a:a + w].all():
+            kind = cue['mark']
+            if kind not in samples or w / h > samples[kind][0]:
+                samples[kind] = (w / h, crop[b:b + h, a:a + w], cue)
+    for kind, (_, crop, cue) in samples.items():
+        source = staves[cue['staff']]['rows']
+        for index, staff in enumerate(staves):
+            rows = staff['rows']
+            space = (rows[4] - rows[0]) / 4
+            scale = (rows[4] - rows[0]) / (source[4] - source[0])
+            if not 0.5 <= scale <= 2:
+                continue
+            sample = crop if abs(scale - 1) < 0.05 else cv2.resize(crop, None, fx=scale, fy=scale)
+            h, w = sample.shape
+            for line, offset in [(rows[0], -6)] + ([(rows[4], 0)] if kind == 'echo' else []):
+                a = max(0, round(line + offset * space))
+                b = round(line + (offset + 6) * space)
+                band = ink[a:b]
+                if band.shape[0] < h or band.shape[1] < w:
+                    continue
+                _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(band, sample, cv2.TM_CCOEFF_NORMED))
+                if score < 0.75:
+                    continue
+                y += a
+                cx, cy = x + w / 2, y + h / 2
+                if not staff['x0'] + space < cx < staff['x1'] or any(
+                        abs(c['x'] - cx) <= w and abs(c['y'] - cy) <= h for c in cues):
+                    continue
+                copy = dict(mark=kind, text=cue['text'], x=cx, y=cy, staff=index,
+                            box=[x, y, x + w, y + h], target_x=cx, opening=False)
+                directions.append(copy)
+                cues.append(copy)
+    for cue in cues:
+        rows = staves[cue['staff']]['rows']
+        space = (rows[4] - rows[0]) / 4
+        # A cue can sit beside the printed dynamic of the affected note.
+        nearby = [m for m in levels if m['mark'] in LEVELS and abs(m['x'] - cue['x']) < 7 * space
+                  and abs(m['y'] - cue['y']) < 1.5 * space]
+        if nearby:
+            cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
+
+
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
     from . import metronome
@@ -1021,7 +1124,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             if word['text'] == 'twice':
                 word = dict(word, text='- twice')
         phrases.append(word)
+    _cue_words(ink, phrases)
     directions = vector(phrases, staves)
+    _singer_cues(ink, staves, directions, dynamic_marks or [])
     _repeat_titles(ink, words, staves, directions)
     if exe:
         beats = metronome.scan(layers, staves, words)

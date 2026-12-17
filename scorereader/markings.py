@@ -50,7 +50,9 @@ BYZANTINE_TEMPOS = {
     'agogi-poli-argi': '𝂚', 'agogi-argoteri': '𝂛', 'agogi-argi': '𝂜',
     'agogi-metria': '𝂝', 'agogi-gorgi': '𝂟', 'agogi-gorgoteri': '𝂠',
 }
+SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)'}
 DIRECTIONS = {
+    **SINGER_CUES,
     **BYZANTINE_TEMPOS,
     **ENGLISH_DIRECTIONS,
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
@@ -82,7 +84,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
     x = symbol.get('target_x', symbol['x'])
     after = (symbol.get('after_note') or mark in ('breath-mark', 'caesura', 'fine', 'to-coda')
              or mark.startswith(('da-capo', 'dal-segno')))
-    allow_rest = mark in _DIRECTION_MARKS or mark in ('fermata', 'caesura', 'breath-mark')
+    allow_rest = ((mark in _DIRECTION_MARKS and mark not in SINGER_CUES)
+                  or mark in ('fermata', 'caesura', 'breath-mark'))
     candidates = []
     preferred = 1 if side == 'above' else 2
     # An accent can sit over the start of a slur, to the right of the first notehead.
