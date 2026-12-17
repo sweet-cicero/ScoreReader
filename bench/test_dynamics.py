@@ -7,6 +7,14 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_poco_a_poco_before_two_barlines(self):
+        self.staves[0]['barlines'] = [100, 260]
+        bars = [dict(notes=[dict(x=x, onset=0, length=3, voice=1)]) for x in (60, 125, 280)]
+        word = dict(mark='cresc.', text='poco a poco cresc.', x=280, y=80, box=[78, 74, 310, 86])
+        change, = attach(self.staves, {0: bars}, [word])
+        self.assertEqual((change['bar'], change['onset'], change['x']), (1, 0, 280))
+        self.assertEqual(bars[1]['dynamics'][0]['text'], word['text'])
+
     def test_single_level_above_a_held_choir_note(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 220, 340))]

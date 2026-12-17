@@ -296,6 +296,14 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     # A rest can separate a level from the nearest note on the far side of a barline.
     edges = staff.get('barlines', ())
     rests = staff.get('rest_x', ())
+    # A long modifier can start a full bar before the abbreviation.
+    if ('rows' in staff and symbol['mark'] in WORDS and 'box' in symbol
+            and symbol.get('text', '').lower().startswith('poco a poco ')):
+        left = symbol['box'][0]
+        if sum(left < edge < x for edge in edges) >= 2:
+            entries = [p for p in points if not p.rest and left <= p.x <= x]
+            if entries:
+                return min(entries, key=lambda p: (p.time, p.voice))
     if symbol['mark'] in LEVELS:
         # The singer can see the dynamic over a rest just before the first sung syllable.
         nearest = min(points, key=lambda p: abs(p.x - x))
