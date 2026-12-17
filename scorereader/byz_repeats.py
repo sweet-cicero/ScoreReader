@@ -45,12 +45,46 @@ def _single_print(word: dict) -> dict:
     return word
 
 
+def _sung_count(word, words, rows, events):
+    """A heading can precede the first row. A count beside the neumes can occupy two lines."""
+    height = word['bottom'] - word['top']
+    candidates = [w for w in words if w is not word and word['bottom'] - 0.25 * height <= w['bottom']
+                  <= word['bottom'] + 1.8 * height and word['x0'] - height <= w['x0'] <= word['x1'] + 10 * height]
+    for offset in (0, 1):
+        line = [w for w in candidates if (w['bottom'] - word['bottom'] > 0.5 * height) == offset]
+        phrase = [word, *sorted(line, key=lambda w: w['x0'])]
+        text = ' '.join(w['text'] for w in phrase)
+        if not expression._TIMES.fullmatch(text.strip('()')) or expression.normalize(text) != 'repeat':
+            continue
+        left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
+        top, bottom = word['top'], max(w['bottom'] for w in phrase)
+        y = (top + bottom) / 2
+        if not events:
+            continue
+        first = events[0]['row']
+        heading = y < rows[first].get('top', rows[first]['y'])
+        if heading:
+            if rows[first]['y'] - y > 8 * height:
+                continue
+            row = first
+        else:
+            row = min((e['row'] for e in events), key=lambda r: abs(rows[r]['y'] - y))
+            if abs(rows[row]['y'] - y) > 2 * height:
+                continue
+        return dict(mark='repeat', text=text, staff=row, placement='above' if heading else 'below',
+                    x=(left + right) / 2, y=y, box=[left, top, right, bottom], **({'_event': 0} if heading else {}))
+
+
 def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[dict], list[dict]]:
     """Remove directions from the lyrics and identify their melody rows."""
     repeats = byz_tempo.directions(words, rows, events)
     seen = set()
     printed = [_single_print(w) for w in words]
     for word in printed:
+        if expression._key(word['text']) in ('sung', 'sing'):
+            if mark := _sung_count(word, printed, rows, events):
+                repeats.append(mark)
+            continue
         if (expression._key(word['text']).split(' ')[0] not in expression._REPEAT_STARTS
                 and not expression._COUNT.fullmatch(word['text'])):
             continue

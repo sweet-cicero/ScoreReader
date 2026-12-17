@@ -39,7 +39,7 @@ _REPEAT = re.compile(
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
-_TIMES = re.compile(r'(?:(?:sing|sung)(?: first part)? )?[1-9][0-9]? times', re.I)
+_TIMES = re.compile(r'(?:(?:sing|sung)(?: first part)? )?[1-9][0-9]? times(?: on the feast)?', re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)

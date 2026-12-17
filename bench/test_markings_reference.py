@@ -66,6 +66,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(row['marks'], [dict(mark='repeat', x=17.5, y=113.4, size=20),
                                         dict(mark='repeat', x=5, y=73.4, size=20)])
 
+    def test_type3_repeat_on_two_lines(self):
+        spans = [_run('Type3 (5 0 R)', 'Sung', x=8), _run('Type3 (7 0 R)', '3', y=110),
+                 _run('Type3 (5 0 R)', ' times', x=5, y=110)]
+        self.assertEqual(_page(spans)['marks'], [dict(mark='repeat', x=17.5, y=88.4, size=20)])
+        spans[1]['opacity'] = 0
+        self.assertEqual(_page(spans)['marks'], [])
+
     def test_repeat_after_a_heading(self):
         row = _page([_run('Times', 'Tone 1, Sing 3 times'), _run('Arial', 'Verse 11Sing 3 times', y=120),
                      _run('Times', 'Read the verse 3 times', y=160),

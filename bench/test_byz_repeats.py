@@ -52,6 +52,16 @@ class ByzantineRepeatTest(unittest.TestCase):
             self.assertEqual(lyrics, words[:1])
             self.assertEqual([(m['text'], m['staff']) for m in marks], [(text, 1)])
 
+    def test_sung_counts_in_a_heading_and_on_two_lines(self):
+        rows = [dict(y=100, top=80), dict(y=160, top=140)]
+        events = [dict(row=0), dict(row=1)]
+        words = [_word(t, 20 + 23 * i, 50) for i, t in enumerate('(sung 3 times on the Feast)'.split())]
+        words.extend([_word('Sung', 220, 155), _word('3', 217, 168), _word('times', 240, 168)])
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([(m['text'], m['staff'], m.get('_event')) for m in marks],
+                         [('(sung 3 times on the Feast)', 0, 0), ('Sung 3 times', 1, None)])
+
     def test_count_beside_the_neumes(self):
         rows = [dict(y=50, top=30), dict(y=100, top=80)]
         events = [dict(row=0), dict(row=1)]

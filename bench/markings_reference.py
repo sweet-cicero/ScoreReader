@@ -831,6 +831,28 @@ def _staccato_rows(dots: list[dict], heads: list[dict]):
             yield dot
 
 
+def _type3_count(spans: list[dict], index: int):
+    """The printer can use separate Type 3 fonts for words, digits and parentheses."""
+    size = spans[index]['size']
+    run = []
+    words = []
+    for span in spans[index:index + 5]:
+        if (not span['font'].startswith('Type3') or span['size'] != size or span.get('type') == 3
+                or span.get('opacity') == 0):
+            return
+        run.extend(span['chars'])
+        words.extend(''.join(chr(c[0]) for c in span['chars']).split())
+        text = ' '.join(words)
+        if not re.fullmatch(r'Sung \d+ times(?: on the Feast)?', text, re.I):
+            continue
+        ink = [c for c in run if not chr(c[0]).isspace()]
+        left, right = min(c[2][0] for c in ink), max(c[3][2] for c in ink)
+        top, bottom = min(c[2][1] for c in ink), max(c[2][1] for c in ink)
+        if bottom - top <= 2 * size and right - left <= 12 * size:
+            yield _entry('repeat', (left + right) / 2, (top + bottom) / 2 - size * 0.33, size)
+        return
+
+
 def _letter_tempos(spans: list[dict], tempos: list[dict]):
     """Some PDF writers draw each character of a direction separately."""
     run = []
@@ -879,6 +901,9 @@ def _page(spans: list[dict], page=None) -> dict:
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
+            if (font.startswith('Type3') and 4 <= len(span['chars']) <= 10
+                    and ''.join(chr(c[0]) for c in span['chars']).strip().lower() == 'sung'):
+                marks.extend(_type3_count(spans, index))
             # A PDF can print the words on either side of a nonbreaking space separately.
             if index + 2 < len(spans) and len(span['chars']) in (1, 2, 4):
                 space, following = spans[index + 1:index + 3]
