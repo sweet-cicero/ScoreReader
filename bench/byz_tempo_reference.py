@@ -20,6 +20,8 @@ _SIGNS = {
     46: ('agogi-gorgoteri', '𝂠'),
 }
 _SUBSET = re.compile(r'X[0-9A-Fa-f]{8}')
+# The EZ Psaltica pitch letters in a martyria can appear on a line above the melody.
+_MARTYRIA = {77, 79, 81, 82, 84, 86, 88, 97}
 
 
 def _font(name: str) -> str:
@@ -27,16 +29,19 @@ def _font(name: str) -> str:
 
 
 def _opening_tempo(mark: dict, neumes: list[tuple]) -> bool:
-    """Check for a numeric header above the first printed melody row."""
-    if mark['mark'] != 'metronome' or not neumes:
+    """Check for a sign above the first melody row or before the first neume."""
+    if not neumes:
         return False
     size = mark['size']
     top = min(box[1] for box in neumes)
-    if not size <= top - mark['y'] <= 8 * size:
-        return False
     # A mode indication can contain a single neume. Require a row of separate symbols.
     row = {box[0] for box in neumes if box[1] <= top + size / 4}
-    return len(row) >= 4 and mark['x'] > (min(row) + max(row)) / 2
+    if len(row) < 4:
+        return False
+    if size <= top - mark['y'] <= 8 * size:
+        return mark['x'] > (min(row) + max(row)) / 2
+    return (mark['mark'] != 'metronome' and top <= mark['y'] <= top + size
+            and mark['x'] < min(row))
 
 
 def tempo_marks(spans: list[dict]) -> list[dict]:
@@ -48,8 +53,9 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         font = _font(span['font'])
         chars = span['chars']
         if font == 'EZPsaltica':
-            neumes.extend(box for code, _, _, box in chars
-                          if code not in (32, 0xf020) and box[2] - box[0] > (box[3] - box[1]) / 2)
+            neumes.extend(box for code, gid, _, box in chars
+                          if gid not in _MARTYRIA and code not in (32, 0xf020)
+                          and box[2] - box[0] > (box[3] - box[1]) / 2)
             continue
         if font == 'EZSpecialI' or _SUBSET.fullmatch(font):
             for code, gid, _, box in chars:

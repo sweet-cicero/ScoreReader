@@ -95,7 +95,8 @@ python -m bench.compare_markings out/byz-tempo-labels.jsonl out/score-audit.json
 ```
 
 These partial labels check the sign, printed position, and tempo value or Unicode symbol.
-For a single numeric header above the first EZ Psaltica melody row, the generator also checks the opening event.
+The generator checks the opening event for one tempo header above the first EZ Psaltica melody row.
+The same check applies to a single agogi sign before the first neume of that row.
 The first row must contain at least four separate symbols.
 The generator excludes hidden text, covered text, and marks that appear only in images.
 It marks pages without a supported sign as `unsupported`.

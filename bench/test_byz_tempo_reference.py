@@ -15,10 +15,10 @@ def _number(text='150', top=17):
         for c, x in zip(text, range(26, 26 + len(text) * 5, 5))])
 
 
-def _neumes(top, count=4):
+def _neumes(top, count=4, left=0):
     return dict(font='ABCDEF+EZPsaltica', chars=[
         (0xf033, 11, (x, top + 10), (x, top, x + 9, top + 10))
-        for x in range(0, 10 * count, 10)])
+        for x in range(left, left + 10 * count, 10)])
 
 
 class ByzantineTempoReferenceTest(unittest.TestCase):
@@ -37,11 +37,20 @@ class ByzantineTempoReferenceTest(unittest.TestCase):
         self.assertEqual((mark['staff'], mark['bar'], mark['voice'], mark['onset'], mark['placement']),
                          (0, 0, 1, 0, 'above'))
 
+    def test_opening_sign_next_to_a_martyria(self):
+        pitch = dict(font='EZPsaltica', chars=[(0xf076, 77, (24, 35), (24, 25, 34, 35))])
+        mark, = tempo_marks([_sign(), pitch, _neumes(60)])
+        self.assertEqual((mark['mark'], mark['onset']), ('agogi-metria', 0))
+
+    def test_sign_before_the_first_neume(self):
+        mark, = tempo_marks([_sign(), _neumes(20, left=25)])
+        self.assertEqual(mark['onset'], 0)
+
     def test_uncertain_opening_keeps_only_the_position_and_text(self):
         for music in ([], [_neumes(10), _neumes(60)], [_neumes(20)], [_neumes(60, 1)] * 4):
             mark, = tempo_marks([_sign(), _number(), *music])
             self.assertNotIn('onset', mark)
-        mark, = tempo_marks([_sign(), _neumes(60)])
+        mark, = tempo_marks([_sign(), _neumes(20)])
         self.assertNotIn('onset', mark)
 
     def test_number_on_another_line_and_year(self):
