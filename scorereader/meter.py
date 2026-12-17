@@ -851,6 +851,19 @@ def _add_shared_time_signs(layers: dict, ends: list[float], bars: dict, kept: di
                     kept[k] = sorted([old for old in kept[k] if _apart(old, [sign])] + [sign], key=lambda sg: sg['x0'])
 
 
+def remove_digit_barlines(staves: list[dict], times: dict, bars: dict) -> None:
+    """Remove a false barline through a time signature that follows a separate barline."""
+    for i, signs in times.items():
+        space = staves[i]['space']
+        for sign in signs:
+            if not sign.get('paired_mid') or 'meter_x' not in sign or sign.get('parsed_conf', 0) < 0.85:
+                continue
+            left, right = sign['x0'], sign['x1']
+            if any(0.4 * space < left - x < TIME_AFTER * space and abs(sign['meter_x'] - x) < 0.4 * space
+                   for x in bars.get(i, ())):
+                bars[i] = [x for x in bars[i] if not left + 0.15 * space <= x <= right - 0.15 * space]
+
+
 def _has_system_barline(columns, x: int, radius: int, minimum: float) -> bool:
     # Aligned stems can cross a full staff in one section of a choir.
     # Require ink on at least half the staves if the barline detector found no barline.
