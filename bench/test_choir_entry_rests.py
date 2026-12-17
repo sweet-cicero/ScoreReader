@@ -36,6 +36,32 @@ class ChoirEntryRestTest(unittest.TestCase):
             self.assertEqual(bar['notes'][0]['onset'], 0)
             self.assertNotIn('rests', bar)
 
+    def test_two_voices_enter_after_a_sustained_note_in_another_part(self):
+        bar = dict(notes=[dict(x=200, onset=0, length=1, voice=v) for v in (1, 2)])
+        peer = dict(notes=[dict(x=80, onset=0, length=2), dict(x=200, onset=3, length=1)])
+        rests = {80: 2, 160: 1}
+        self.assertFalse(vector._entry_rests(bar, 3, rests, [], 6, [peer]))
+        peer['notes'][0]['length'] = 3
+        self.assertTrue(vector._entry_rests(bar, 3, rests, [], 6, [peer]))
+        self.assertEqual([n['onset'] for n in bar['notes']], [3, 3])
+        self.assertEqual([(r['onset'], r['length']) for r in bar['rests']], [(0, 2), (2, 1)])
+
+    def test_internal_rest_requires_the_next_entry_at_the_correct_beat(self):
+        bar = dict(notes=[dict(x=x, onset=t, length=1, voice=1) for t, x in enumerate((80, 160, 200))])
+        peer = dict(notes=[dict(x=120, onset=1), dict(x=160, onset=1)])
+        self.assertFalse(vector._entry_rests(bar, 1, {120: 1}, [], 6, [peer]))
+        peer['notes'][1]['onset'] = 2
+        self.assertTrue(vector._entry_rests(bar, 1, {120: 1}, [], 6, [peer]))
+        self.assertEqual([n['onset'] for n in bar['notes']], [0, 2, 3])
+
+    def test_shorter_rest_after_an_existing_rest(self):
+        bar = dict(notes=[dict(x=80, onset=0, length=1, voice=1), dict(x=230, onset=2, length=1, voice=1)],
+                   rests=[dict(x=130, onset=1, length=1, voice=1)])
+        peers = [dict(rests=[dict(x=x, onset=2, length=2)]) for x in (179, 181)]
+        self.assertTrue(vector._entry_rests(bar, 1, {130: 1, 180: 1}, [], 6, peers))
+        self.assertEqual([r['onset'] for r in bar['rests']], [1, 2])
+        self.assertEqual(bar['notes'][1]['onset'], 3)
+
     def test_quarter_rest_before_last_note_during_two_half_rests(self):
         bar = dict(notes=[dict(x=x, voice=1, onset=t, length=1) for t, x in enumerate((80, 130, 230))])
         peers = [dict(rests=[dict(x=x, onset=2, length=2)]) for x in (179, 181)]

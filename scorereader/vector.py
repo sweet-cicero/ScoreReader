@@ -2527,42 +2527,54 @@ def _entry_rests(bar: dict, missing: Fraction, centered: dict, edges: list[float
                  space: float, peers: list[dict]) -> bool:
     """Use aligned rest columns to locate the last entry of a short measure."""
     notes = bar['notes']
-    if (not notes or not centered or bar.get('rests') or bar.get('graces')
-            or len({n['voice'] for n in notes}) != 1):
+    if not notes or not centered or bar.get('graces'):
         return False
+    existing = bar.get('rests', ())
     first = min(n['x'] for n in notes)
     last = max(n['x'] for n in notes)
     rests = {x: length for x, length in sorted(centered.items()) if x < last - 0.75 * space
+             and not any(abs(r['x'] - x) < 0.75 * space for r in existing)
              and not any(min(x, first) < edge < max(x, first) for edge in edges)}
     if not rests or sum(rests.values()) != missing:
         return False
+    peer_notes = [n for peer in peers for n in peer.get('notes', ())]
+
+    def aligned(x, onset):
+        return any(n['onset'] == onset and abs(n['x'] - x) < 0.75 * space for n in peer_notes)
+
     if len(rests) >= 2 and max(rests) < first - 0.75 * space:
-        # Another part must confirm every rest and the first note at the expected beat.
+        # A sustained note can confirm an intermediate rest between two aligned attacks.
+        if existing or not aligned(first, missing):
+            return False
         onset = Fraction(0)
-        for x, length in [*rests.items(), (first, 0)]:
-            if not any(n['onset'] == onset and abs(n['x'] - x) < 0.75 * space
-                       for other in peers for n in other['notes']):
+        for x, length in rests.items():
+            if not aligned(x, onset) and not any(
+                    n['x'] < x and n['onset'] < onset < n['onset'] + n.get('length', 0) for n in peer_notes):
                 return False
             onset += length
     elif len(rests) == 1:
-        # A shorter rest in one part can end before the other singers resume.
         x, length = next(iter(rests.items()))
-        before = [n for n in notes if n['x'] < x]
+        before = [n for n in (*notes, *existing) if n['x'] < x]
         after = [n for n in notes if n['x'] > x]
-        if not before or len(after) != 1 or any(abs(n['x'] - x) < 0.75 * space for n in notes):
+        if not before or any(r['x'] > x for r in existing) or any(abs(n['x'] - x) < 0.75 * space for n in notes):
             return False
         onset = max(n['onset'] + n['length'] for n in before)
-        span = length + after[0]['length']
-        matches = sum(any(r['onset'] == onset and r['length'] == span and abs(r['x'] - x) < 0.75 * space
-                          for r in other.get('rests', ())) for other in peers)
-        if after[0]['onset'] != onset or matches < 2:
+        entry = min(after, key=lambda n: n['x'])
+        if entry['onset'] != onset:
             return False
+        if not (aligned(x, onset) and aligned(entry['x'], onset + length)):
+            # A shorter rest in one part can end before the other singers resume.
+            span = length + entry['length']
+            matches = sum(any(r['onset'] == onset and r['length'] == span and abs(r['x'] - x) < 0.75 * space
+                              for r in other.get('rests', ())) for other in peers)
+            if len(after) != 1 or matches < 2:
+                return False
     else:
         return False
-    pauses = _held_rests(notes, edges, rests, space)
+    pauses = _held_rests([*notes, *existing], edges, rests, space)
     if not pauses:
         return False
-    bar['rests'] = pauses
+    bar['rests'] = [*existing, *pauses]
     return True
 
 
