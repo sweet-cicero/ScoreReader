@@ -61,12 +61,13 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertTrue(result[second['top']:row, col:col + 160].all())
 
     def test_direction_across_the_right_edge_of_the_previous_strip(self):
-        staves = [_staff(self.grey, 80, 500), _staff(self.grey, 240)]
-        self.grey[183:211, 510:620] = 0
-        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        staves = [_staff(self.grey, 80, 500), _staff(self.grey, 240, 500), _staff(self.grey, 400)]
+        for x in range(510, 610, 21):
+            self.grey[343:371, x:x + 15] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0, 1], [2]])
         col = second['x'][0][0] + 450
         row = round(second['lines'][0][0])
-        self.assertFalse(result[row - 57:row - 29, col:col + 110].any())
+        np.testing.assert_array_equal(result[row - 57:row - 29, col:col + 110], self.grey[343:371, 510:620])
         self.assertTrue(result[first['top']:first['bottom'], col:col + 110].all())
 
     def test_hairpin_beyond_the_barline(self):
@@ -88,6 +89,18 @@ class MarkingMarginsTest(unittest.TestCase):
         col = place['x'][0][1]
         row = round(place['lines'][0][0])
         np.testing.assert_array_equal(result[row + 130:row + 157, col:col + 300], self.grey[230:257, 460:760])
+
+    def test_punctuation_below_the_final_staff(self):
+        staves = [_staff(self.grey, 100, 280), _staff(self.grey, 340, 280)]
+        for x in range(265, 660, 22):
+            self.grey[450:477, x:x + 14] = 0
+        for x in (665, 678, 691):
+            self.grey[473:477, x:x + 4] = 0
+        self.grey[450:460, 706:710] = 0
+        result, (place,) = clean_page(self.grey, staves, [[0, 1]])
+        col = place['x'][1][1]
+        row = round(place['lines'][1][-1])
+        np.testing.assert_array_equal(result[row + 30:row + 57, col:col + 440], self.grey[450:477, 280:720])
 
     def test_mark_after_the_final_barline(self):
         staff = _staff(self.grey, 200)

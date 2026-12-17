@@ -41,7 +41,7 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     bottom = staves[-1]['lines'][-1][-1][1]
     start = max(0, int(top - over))
     left = int(end + 0.2 * space)
-    patch = grey[start:int(bottom + under), left:int(end + 18 * space)]
+    patch = grey[start:int(bottom + under), left:]
     if not patch.size or not np.any(patch[:, :right - left] < 190):
         return right
     stats = cv2.connectedComponentsWithStats((patch < 190).astype(np.uint8))[2]
@@ -49,10 +49,11 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     if len(arms) >= 2:
         right = int(left + max(arms) + 0.5 * space)
     if len(staves) > 1:
-        # A repeat direction can stand between the staves beyond the last barline.
+        # A repeat direction can stand below the last staff. Keep the punctuation after the last word.
+        # Letters that cross the bottom edge can belong to the next system.
         letters = sorted((x, w) for x, y, w, h, area in stats[1:]
-                         if top < start + y < bottom and 0.2 * space < h < 2.5 * space
-                         and w < 2.5 * space and area > 0.04 * space * space)
+                         if top < start + y and y + h < patch.shape[0] and 0.12 * space < h < 2.5 * space
+                         and w < 2.5 * space and area > 0.02 * space * space)
         edge = right
         for count, (x, w) in enumerate(letters, 1):
             if left + x > edge + space:
