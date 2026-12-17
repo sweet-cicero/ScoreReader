@@ -599,7 +599,11 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         gradual = symbol.get('text', '').lower().startswith('poco a poco ') and not lead.rest
         # A level can precede the first word above a pickup.
         limit = 3.25 if gradual and lead.bar == 0 and lead.length <= 1 else 1.5
-        if ((lead.bar == first.bar or gradual) and lead.onset == 0 and abs(lead.x - left) <= limit * space
+        # Keep the attack under a short word after a sustained downbeat.
+        covered = (lead.length > 1 and lead.x + space < left <= first.x <= symbol['box'][2]
+                   and not first.rest and ' ' not in symbol.get('text', ''))
+        if (not covered and (lead.bar == first.bar or gradual) and lead.onset == 0
+                and abs(lead.x - left) <= limit * space
                 and (' ' in symbol.get('text', '') or abs(first.x - x) > space
                      or (first.onset == 1 and first.length >= 2 and abs(left - lead.x) < space))):
             first = lead
@@ -1356,6 +1360,25 @@ def _choir_targets(events: list, staves: list[dict], anchors: dict[int, list[_An
                 events[j] = i, wedge, start, target, side, space
 
 
+def _levels_before_rest(events: list, staves: list[dict]) -> None:
+    """Keep paired levels at the ends of parallel diminuendos before a rest."""
+    candidates = []
+    for j, (i, level, point, _, side, space) in enumerate(events):
+        if ('rows' in staves[i] or 'system' not in staves[i] or level['mark'] not in LEVELS
+                or level.get('repeat') or side != 'above' or not (point.rest or point.voice == 2)):
+            continue
+        for k, wedge, _, end, position, _ in events:
+            if (k == i and wedge['mark'] == 'diminuendo' and position == side and not end.rest
+                    and end.bar == point.bar and end.onset + end.length == point.onset
+                    and abs(end.x - wedge['x2']) <= space and wedge['x2'] < level['x'] < point.x):
+                candidates.append((j, i, level, point, end, space))
+    for j, i, level, point, end, space in candidates:
+        if any(k != i and staves[k]['system'] == staves[i]['system'] and (point.rest or near.rest)
+               and near.time == point.time and target.time == end.time and other['mark'] == level['mark']
+               and abs(level['x'] - other['x']) <= space for _, k, other, near, target, _ in candidates):
+            events[j] = i, level, end, None, 'above', space
+
+
 def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Keep the level at the end of a diminuendo before a double barline."""
     for j, (i, level, point, _, side, space) in enumerate(events):
@@ -1364,16 +1387,21 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
             continue
         x = level['x']
         edges = [e for e in staves[i].get('barlines', ()) if x < e < point.x]
-        if len(edges) != 2 or not 0.2 * space < edges[1] - edges[0] < space:
+        # A vector printer can draw each stroke of a double barline several times.
+        if (sum(b - a > 0.2 * space for a, b in zip(edges, edges[1:])) != 1
+                or edges[-1] - edges[0] >= space):
             continue
         for k, wedge, _, end, position, _ in events:
             if (k == i and side == position and wedge['mark'] == 'diminuendo'
                     and abs(level['y'] - wedge['y']) <= space and 0 < x - wedge['x2'] < 5 * space
-                    and end.time == (point.bar - 1, 0) and end.voice == point.voice
-                    and not end.rest and end.length >= 3 and end.x <= wedge['x2']
-                    and not any(p.bar == end.bar and p.onset for p in anchors[i])):
-                events[j] = i, level, end, None, side, space
-                break
+                    and end.time == (point.bar - 1, 0) and not end.rest and end.length >= 3
+                    and end.x <= wedge['x2'] and not any(p.bar == end.bar and p.onset for p in anchors[i])):
+                # The moving voice can finish the wedge on a shared chord.
+                target = next((p for p in anchors[i] if p.time == end.time and not p.rest
+                               and p.voice == point.voice and p.length == end.length), None)
+                if target is not None:
+                    events[j] = i, level, target, None, side, space
+                    break
 
 
 def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
@@ -1475,6 +1503,53 @@ def _paired_entry(i: int, symbol: dict, first: _Anchor, space: float,
     return None
 
 
+def _held_word(i: int, symbol: dict, first: _Anchor, space: float, events: list,
+               staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor | None:
+    """Use a note on another staff to time a word during a held chord."""
+    left, _, right, _ = symbol['box']
+    if any(left <= p.x <= right and not p.rest for p in anchors[i]):
+        return None
+    system = staves[i]['system']
+    beats = {p.onset for k, points in anchors.items() if k != i and staves[k].get('system') == system
+             for p in points if p.bar == first.bar and not p.rest and abs(p.x - symbol['x']) <= space / 2}
+    # Two copies of the same word can overlap at the shared notehead.
+    for k, other, attack, *_ in events:
+        if (k == i or staves[k].get('system') != system or other['mark'] != symbol['mark']
+                or 'box' not in other or attack.rest or attack.bar != first.bar):
+            continue
+        lo, hi = max(left, other['box'][0]), min(right, other['box'][2])
+        if lo <= hi and lo - space / 2 <= attack.x <= hi + space / 2:
+            beats.add(attack.onset)
+    if len(beats) == 1:
+        onset, = beats
+        for p in anchors[i]:
+            if (p.bar == first.bar and not p.rest and p.voice == 1 and p.x < left
+                    and p.onset < onset < p.onset + p.length):
+                return replace(p, onset=onset, x=symbol['x'], length=p.onset + p.length - onset)
+    return None
+
+
+def _held_level(i: int, symbol: dict, first: _Anchor, space: float, events: list,
+                staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor | None:
+    """Time paired levels when one voice moves and the other three hold their notes."""
+    for k, other, second, *_ in events:
+        if (k == i or staves[k].get('system') != staves[i]['system'] or other['mark'] != symbol['mark']
+                or other.get('repeat') or second.rest or second.bar != first.bar or second.time == first.time):
+            continue
+        center = (symbol['x'] + other['x']) / 2
+        for beat in (first, second):
+            if (abs(beat.x - center) > space / 2
+                    or max(abs(beat.x - m['x']) for m in (symbol, other)) > 2 * space):
+                continue
+            held = {(staff, p.voice): p for staff in (i, k) for p in anchors[staff]
+                    if p.bar == beat.bar and p.voice in (1, 2) and not p.rest
+                    and p.onset < beat.onset < p.onset + p.length}
+            if len(held) == 3 and (i, 1) in held:
+                p = held[i, 1]
+                return replace(p, onset=beat.onset, x=beat.x, length=p.onset + p.length - beat.onset)
+    return None
+
+
 def _parallel_beat(i: int, symbol: dict, first: _Anchor, space: float,
                    events: list, staves: list[dict], points: list[_Anchor]) -> _Anchor | None:
     """Use a repeated marking to resolve a beat between two notes or within a sustained note."""
@@ -1508,12 +1583,39 @@ def _parallel_beat(i: int, symbol: dict, first: _Anchor, space: float,
     return None
 
 
+def _shared_attack(i: int, first: _Anchor, space: float, events: list, staves: list[dict],
+                   anchors: dict[int, list[_Anchor]]) -> bool:
+    """Check for a shared level above a sustained upper voice."""
+    upper = next((p for p in anchors[i] if p.bar == first.bar and p.voice == 1 and not p.rest
+                  and p.onset < first.onset < p.onset + p.length), None)
+    if upper is None:
+        return False
+    for k in (i - 1, i + 1):
+        if k not in anchors or staves[k].get('system') != staves[i]['system']:
+            continue
+        attack = {p.voice for p in anchors[k] if p.time == first.time and not p.rest
+                  and abs(p.x - first.x) <= space}
+        # Three voices move together and release with the held voice.
+        if len(attack) >= 2 and upper.onset + upper.length == first.onset + first.length:
+            return True
+        # One level over both staves can time two lower parts under matching sustained notes.
+        if (k > i and attack == {2} and any(p.time == upper.time and p.voice == 1 and not p.rest
+                                           and p.length == upper.length for p in anchors[k])
+                and not any(h == k and m['mark'] in LEVELS and a.time == first.time for h, m, a, *_ in events)):
+            return True
+    return False
+
+
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Align repeated dynamics across the staves of a system."""
     original = events.copy()
     for j, (i, symbol, first, _, side, space) in enumerate(original):
         if 'rows' not in staves[i] and 'system' in staves[i] and not symbol.get('repeat'):
             shared = _parallel_beat(i, symbol, first, space, original, staves, anchors[i])
+            if shared is None and symbol['mark'] in WORDS and 'box' in symbol:
+                shared = _held_word(i, symbol, first, space, original, staves, anchors)
+            if shared is None and symbol['mark'] in LEVELS and not first.rest:
+                shared = _held_level(i, symbol, first, space, original, staves, anchors)
             if shared is not None:
                 events[j] = i, symbol, shared, None, side, space
                 continue
@@ -1537,14 +1639,8 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
             if paired is not None:
                 events[j] = i, symbol, paired, None, side, space
                 continue
-            # A level above a held soprano note can mark an attack in the other three voices.
-            if (side == 'above' and first.voice == 2 and i + 1 in anchors and not symbol.get('repeat')
-                    and staves[i + 1].get('system') == staves[i]['system']
-                    and any(p.bar == first.bar and p.voice == 1 and not p.rest and p.onset < first.onset
-                            and p.length == 2 * first.length and p.onset + p.length == first.onset + first.length
-                            for p in anchors[i])
-                    and len({p.voice for p in anchors[i + 1] if p.time == first.time and not p.rest
-                             and abs(p.x - first.x) <= space}) >= 2):
+            if (side == 'above' and first.voice == 2 and not symbol.get('repeat')
+                    and _shared_attack(i, first, space, original, staves, anchors)):
                 events[j] = i, symbol, replace(first, voice=1), None, side, space
                 continue
         # Piano dynamics can sit before a shared entrance after a dotted half note.
@@ -2343,10 +2439,48 @@ def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str
     return first
 
 
-def _phrase_level(first: _Anchor, points: list[_Anchor], bars: list[dict], x: float, space: float) -> _Anchor:
+def _pickup_level(first: _Anchor, points: list[_Anchor], bars: list[dict], edges: list,
+                  x: float, space: float) -> _Anchor | None:
+    """Check for a level between the first two syllables of a phrase."""
+    if first.voice != 1 or first.x <= x:
+        return None
+    previous = {p.time: p for p in points if p.voice == first.voice and p.time < first.time}
+    if len(previous) < 2:
+        return None
+    before, pickup = (previous[t] for t in sorted(previous)[-2:])
+    if (pickup.rest or before.rest or pickup.bar != before.bar or pickup.x >= x
+            or before.onset + before.length != pickup.onset):
+        return None
+
+    def syllable(p):
+        return next((n['lyric'].strip() for n in bars[p.bar]['notes'] if n.get('lyric')
+                     and n.get('voice', 1) == p.voice and n['onset'] == p.onset), '')
+
+    ending, start, continuation = map(syllable, (before, pickup, first))
+    if not (ending and start and continuation):
+        return None
+    # A capital after punctuation can start a word that continues over the barline.
+    if (first.bar == pickup.bar + 1 and not first.onset and any(x < e < first.x for e in edges)
+            and x - pickup.x < first.x - x and ending[-1] in '.!?:;)' and start[0].isupper()
+            and continuation[0].islower()):
+        return pickup
+    # A level between the two notes of a pickup can start the pair after a longer syllable.
+    if (first.bar == pickup.bar and pickup.onset + pickup.length == first.onset
+            and before.length > pickup.length == first.length and abs(pickup.x + first.x - 2 * x) <= space
+            and any(e > first.x for e in edges)
+            and not any(p.bar == first.bar and p.onset > first.onset for p in points)):
+        return pickup
+    return None
+
+
+def _phrase_level(first: _Anchor, points: list[_Anchor], bars: list[dict], staff: dict,
+                  x: float, space: float) -> _Anchor:
     """Use the printed syllables to separate a phrase ending from the next entry."""
     if first.rest:
         return first
+    pickup = _pickup_level(first, points, bars, staff.get('barlines', ()), x, space)
+    if pickup is not None:
+        return pickup
     if first.length >= 3 and x - first.x > 3 * space and any(
             n['onset'] == first.onset and (n.get('lyric') or '').rstrip().endswith((':', '!', '.'))
             for n in bars[first.bar]['notes']):
@@ -2512,7 +2646,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         else:
             first = _nearest(points, symbol, staves[i], space)
             if mark in LEVELS and 'rows' not in staves[i]:
-                first = _phrase_level(first, points, staff_bars[i], x, space)
+                first = _phrase_level(first, points, staff_bars[i], staves[i], x, space)
                 if side == 'below':
                     first = _sung_level(first, points, staff_bars[i], symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
@@ -2593,6 +2727,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _vector_tips(events, staves, anchors)
     _continued_wedges(events, staves, staff_bars)
     _choir_targets(events, staves, anchors)
+    _levels_before_rest(events, staves)
     _cadence_levels(events, staves, anchors)
     _release_levels(events, staves, anchors)
     _choir_releases(events, staves, anchors)
