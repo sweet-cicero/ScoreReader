@@ -236,6 +236,12 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], '(Repeat the refrain, then continue below)')
         self.assertEqual(expression.without_markings(words, [mark]), [])
 
+    def test_separate_quotation_marks(self):
+        for title in [('"', 'O', 'Lord..."'), ('“', 'O', 'Lord...', '”')]:
+            words = [_word(t, 45 + i * 25) for i, t in enumerate(('Repeat', *title))]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual(mark['text'], 'Repeat “O Lord...”')
+
     def test_repeat_with_quoted_title(self):
         from bench.audit_markings import check_exports
 

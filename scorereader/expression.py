@@ -97,8 +97,8 @@ def _quotes(text: str) -> str:
     """Use visible quotation marks because a straight double quote ends an ABC annotation."""
     text = text.replace('\x93', '“').replace('\x94', '”').replace('ʺ', '"')
     if text.count('"') == 2:
-        return text.replace('"', '“', 1).replace('"', '”', 1)
-    return text
+        text = text.replace('"', '“', 1).replace('"', '”', 1)
+    return text.replace('“ ', '“').replace(' ”', '”')
 
 
 def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
@@ -125,6 +125,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
+                           and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
                            and token != '&'
                            and not (token == '-' and words[0].lower() == 'jubilantly')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
