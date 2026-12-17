@@ -46,7 +46,8 @@ class DirectionReferenceTest(unittest.TestCase):
         for blocker in ('Œ', 'J', '.', 'w'):
             with self.subTest(blocker=blocker):
                 self.assertEqual(assignments([self.level], self.spans + [_symbol(blocker, 88)], self.paths), [])
-        self.assertEqual(assignments([self.level], self.spans, self.paths + [_line(97, 70, 97, 90)]), [])
+        mark, = assignments([self.level], self.spans, self.paths + [_line(97, 70, 97, 90)])
+        self.assertEqual((mark['bar'], mark['onset']), (1, 2))
         beam = dict(type='f', rect=(83, 61, 113, 64), items=[])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [beam]), [])
 
@@ -56,6 +57,64 @@ class DirectionReferenceTest(unittest.TestCase):
         for change in (dict(mark='crescendo'), dict(x=124), dict(y=80), dict(y=115)):
             with self.subTest(change=change):
                 self.assertEqual(assignments([dict(self.level, **change)], self.spans, self.paths), [])
+
+    def test_joined_staves_and_repeated_strokes(self):
+        lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
+        paths = self.paths + lower + [_line(97, 70, 97, 160), _line(100, 70, 100, 160)]
+        for n in (80, 110, 140):
+            paths += [_line(n + 3, 132, n + 3, 150), _line(n - 3, 155, n - 3, 170)]
+        # Each printed line consists of multiple PDF strokes.
+        for path in paths[:]:
+            x, y, end, bottom = path['rect']
+            if x == end:
+                paths.append(_line(x + 0.2, y, end + 0.2, bottom))
+            else:
+                paths.append(_line(x, y + 0.2, end, bottom + 0.2))
+        spans = self.spans + [_symbol('?', 28, 145)]
+        for x in (80, 110, 140):
+            spans += [_symbol('œ', x, 150), _symbol('œ', x, 155)]
+        level = dict(self.level, y=129, bar=3, staff=7, onset=4)
+        top, bass = assignments([self.level, level], spans, paths)
+        self.assertEqual((top['staff'], top['bar'], top['onset']), (0, 1, 2))
+        self.assertEqual((bass['staff'], bass['bar'], bass['onset'], bass['placement']), (1, 1, 1, 'above'))
+
+    def test_missing_staff_and_unverified_lower_voice(self):
+        extra_clef = _symbol('?', 28, 25)
+        self.assertEqual(assignments([self.level], self.spans + [extra_clef], self.paths), [])
+        spans = self.spans + [_symbol('œ', 80, 85)]
+        paths = self.paths[:-1] + [_line(77, 85, 77, 102), _line(137, 80, 137, 97)]
+        self.assertEqual(assignments([self.level], spans, paths), [])
+
+    def test_hairpin_needs_both_attacks(self):
+        wedge = dict(mark='crescendo', x=80, y=55, x2=140, end_onset=12, end_bar=5)
+        paths = self.paths + [_line(97, 70, 97, 90)]
+        mark, = assignments([wedge], self.spans, paths)
+        self.assertEqual((mark['bar'], mark['onset'], mark['end_bar'], mark['end_onset']), (0, 0, 1, 2))
+        for end in (80, 126, 200):
+            self.assertEqual(assignments([dict(wedge, x2=end)], self.spans, paths), [])
+
+    def test_bar_after_opening_repeat_and_dotted_ledger_note(self):
+        spans = self.spans + [_symbol('.', 56, 77.5), _symbol('.', 56, 82.5)]
+        paths = self.paths + [_line(50, 70, 50, 90), _line(53, 70, 53, 90), _line(97, 70, 97, 90)]
+        mark, = assignments([self.level], spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (1, 2))
+        spans[2] = _symbol('˙', 110, 100)
+        paths[6] = _line(113, 82, 113, 100)
+        mark, = assignments([self.level], spans, paths)
+        self.assertEqual(mark['onset'], 2)
+        self.assertEqual(assignments([self.level], spans + [_symbol('.', 117, 98)], paths), [])
+
+    def test_tempo_heading_with_metronome(self):
+        words = dict(mark='allegro', x=45, y=48)
+        equation = dict(self.tempo, x=110)
+        labels = assignments([words, equation], self.spans, self.paths)
+        self.assertEqual([m['mark'] for m in labels], ['allegro'])
+
+    def test_whole_note_and_empty_bars(self):
+        spans = [self.spans[0], _symbol('w', 140)]
+        paths = self.lines + [_line(x, 70, x, 90) for x in (65, 100)]
+        mark, = assignments([self.level], spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (2, 0))
 
 
 if __name__ == '__main__':
