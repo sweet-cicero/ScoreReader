@@ -191,6 +191,14 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
             x, y, w, h, _ = boxes[i]
             matches.append((x, y, w, h, str(names[j]), scores[i, j]))
     for x, y, w, h, mark, score in sorted(matches, key=lambda m: (-len(m[4]), -m[5])):
+        if mark == 'f' and score > 0.71 and h > 1.90 * space and w > 1.4 * space:
+            # The italic f can extend under a small m without touching the m.
+            edge = round(x - 0.2 * w)
+            prefix = _small_m(clean, edge, round(y - h / 2), space)
+            if prefix:
+                left, right = edge - prefix, x + w / 2
+                yield (left + right) / 2, y, right - left, 'mf'
+                continue
         if score < 0.75:
             continue
         # A fermata or a barline can touch the final letter of a pp symbol.
@@ -499,6 +507,16 @@ def _repeat_letters(ink: np.ndarray, space: float, staves: list[dict], seeds: li
                 found[-1]['staff'] = owner
 
 
+def _terminal_period(ink: np.ndarray, box: tuple) -> bool:
+    """A period can confirm a small abbreviation when the letters lose detail."""
+    x, y, width, height, _ = box
+    left, top = round(x - width / 2), round(y - height / 2)
+    crop = ink[top:top + height, left:left + width]
+    contours, _ = cv2.findContours(crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return any(a + w == width and b > 0.48 * height and 0.10 * height < h < 0.46 * height
+               and 0.55 < w / h < 1.8 for a, b, w, h in map(cv2.boundingRect, contours))
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
@@ -517,7 +535,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
         for i, j in enumerate(scores.argmax(axis=1)):
             if scores[i, j] < limits[j]:
-                continue
+                if not (names[j] in WORDS and scores[i, j] > 0.70 and heights[i] < 1.2 * space
+                        and _terminal_period(ink, boxes[i])):
+                    continue
             if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)
                                     or (scores[i, j] <= 0.92 and _word_start(ink, xs[i], ys[i], widths[i], space))):
                 continue

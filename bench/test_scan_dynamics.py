@@ -135,6 +135,18 @@ def test_piano_on_line() -> None:
         assert [m['mark'] for m in found] == expected, (text, found)
 
 
+def test_small_abbreviations() -> None:
+    staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
+    for text, scale in (('dim.', 0.61), ('cresc.', 0.81), ('come.', 0.81), ('him.', 0.61)):
+        image = np.zeros((290, 560), np.uint8)
+        cv2.putText(image, text, (62, 89), FONT, scale, 255, 1, cv2.LINE_AA)
+        cv2.line(image, (68, 80), (68, 90), 255, 1)
+        ink = (image > 100).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        expected = [text] if text in ('dim.', 'cresc.') else []
+        assert [m['mark'] for m in found] == expected, (text, found)
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -184,6 +196,7 @@ if __name__ == '__main__':
     test_repeated_dynamics()
     test_obscured_repeat()
     test_piano_on_line()
+    test_small_abbreviations()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()
