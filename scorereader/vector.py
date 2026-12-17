@@ -1952,6 +1952,14 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
         wedges = vector_dynamics.hairpins(page)
         chars = page.chars
+        opening_layout = None
+        if number > 1:
+            # A choir score can print the part names only on its first system.
+            clefs = [s for s in signs if s['kind'].startswith('clef ')]
+            order = ''.join(s['kind'][-1] for s in sorted(clefs, key=lambda s: s['y']))
+            if 'GGF' in order:
+                first = pdf.pages[0]
+                opening_layout = _treble_layout(_staves(_strokes(first)[0], [])[:3], first.extract_words())
         pw = float(getattr(page, 'width', 0) or 0)
         ph = float(getattr(page, 'height', 0) or 0)
         page_size = (pw, ph) if (pw > 0 and ph > 0) else None
@@ -1971,7 +1979,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     other_marks.extend(tempos)
     words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
-                 unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks)
+                 unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks,
+                 opening_layout=opening_layout)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -2447,10 +2456,63 @@ def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[floa
     return False
 
 
+def _voice_labels(staff: dict, words: list[dict]) -> set[str]:
+    """Read only names to the left of this staff."""
+    gap = staff['gap']
+    labels = set()
+    for word in words:
+        text = word.get('text', '').strip().lower()
+        if text not in _VOICE_MARGIN_LABELS:
+            continue
+        if not staff['x0'] - 15 * gap <= word['x1'] <= staff['x0'] + 0.5 * gap:
+            continue
+        center = (word['top'] + word['bottom']) / 2
+        if abs(center - staff['lines'][2]) <= 2.5 * gap:
+            labels.add(text[0])
+    return labels
+
+
+def _staff_distances(group: list[dict]) -> tuple[float, float]:
+    top, middle, bottom = (s['lines'][2] for s in group)
+    return middle - top, bottom - middle
+
+
+def _treble_layout(group: list[dict], words: list[dict]) -> tuple[float, float] | None:
+    """Identify a three-staff system with an alto or soprano part in the middle."""
+    if len(group) == 3:
+        upper, middle, lower = (_voice_labels(s, words) for s in group)
+        if 's' in upper and middle.intersection(('s', 'a')) and 'b' in lower:
+            return _staff_distances(group)
+    return None
+
+
+def _choir_clefs(staves, clefs, words, width, opening_layout):
+    """Use the tenor octave above a bass staff unless a printed voice name specifies the written octave."""
+    systems = {}
+    for staff in staves:
+        systems.setdefault(staff['system'], []).append(staff)
+    for group in systems.values():
+        if len(group) != width or clefs[group[-1]['index']] != 'F':
+            continue
+        staff = group[-2]
+        if clefs[staff['index']] != 'G':
+            continue
+        names = _voice_labels(staff, words)
+        # A shared soprano and tenor staff uses the written treble pitch.
+        if names.intersection(('s', 'a')):
+            opening_layout = _treble_layout(group, words) or opening_layout
+            continue
+        if width == 3 and not names and opening_layout:
+            gaps = _staff_distances(group)
+            if all(abs(a - b) <= 0.5 * staff['gap'] for a, b in zip(gaps, opening_layout)):
+                continue
+        clefs[staff['index']] = 'G8vb'
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
-          other_marks: list[dict] | None = None) -> dict:
+          other_marks: list[dict] | None = None, opening_layout: tuple[float, float] | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -2816,14 +2878,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             kept_heads.append(head)
     heads = kept_heads
     _ties(staves, heads, shapes)
-    # Choir rule, as in the reader of scans: in a system of three or more staves, a treble staff over the bass
-    # staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
     if width >= 3:
-        low = {staff['system']: clefs[staff['index']] for staff in staves if staff['number'] == width - 1}
-        for staff in staves:
-            if staff['number'] == width - 2 and clefs[staff['index']] == 'G' and low.get(staff['system']) == 'F':
-                clefs[staff['index']] = 'G8vb'
+        _choir_clefs(staves, clefs, words, width, opening_layout)
     text_dynamics, words = vector_dynamics.text_marks(words)
     for staff in staves:
         if repeats[staff['index']]:
