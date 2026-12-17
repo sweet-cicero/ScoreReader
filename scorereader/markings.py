@@ -29,6 +29,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
     after = mark in ('breath-mark', 'caesura', 'fine', 'to-coda') or mark.startswith(('da-capo', 'dal-segno'))
     allow_rest = mark in DIRECTIONS or mark in ('fermata', 'caesura', 'breath-mark')
     candidates = []
+    preferred = 1 if side == 'above' else 2
     for bi, bar in enumerate(bars):
         events = list(bar['notes'])
         if allow_rest:
@@ -42,11 +43,21 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
             follows = after and dx > 0.45
             voice = int(event.get('voice', 1))
-            preferred = 1 if side == 'above' else 2
             rank = (follows, round(abs(dx), 2), voice != preferred, voice, -event.get('midi', 0))
             candidates.append((rank, bi, event))
     if candidates:
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if not after and mark not in DIRECTIONS and not event.get('rest'):
+            # Shifted heads in a chord can put the wrong voice closer to a mark.
+            for note in bars[bi]['notes']:
+                if note.get('rest') or note.get('voice', 1) != preferred or 'x' not in note:
+                    continue
+                if note['onset'] == event['onset'] and abs(note['x'] - x) <= 2.2 * space:
+                    return bi, note
+                # The upper voice can hold a whole note over the lower voice's final half note.
+                if (mark == 'fermata' and note['onset'] < event['onset']
+                        and note['onset'] + note['length'] == event['onset'] + event['length']):
+                    return bi, note
         return bi, event
     return None
 
@@ -54,7 +65,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> list[dict]:
     """Keep the printed location for review and the musical time for export."""
     records = []
-    seen = set()
+    seen = {}
+    signs = [m for m in symbols if m['mark'] in ('coda', 'segno') and not m.get('text')]
     for symbol in symbols:
         mark = symbol['mark']
         if mark not in DIRECTIONS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
@@ -63,6 +75,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if owner is None:
             continue
         i, side, space = owner
+        if mark in ('coda', 'segno') and symbol.get('text') and any(
+                m['mark'] == mark and abs(m['x'] - symbol['x']) <= 8 * space
+                and abs(m['y'] - symbol['y']) <= 1.5 * space for m in signs):
+            # A caption next to a navigation sign identifies the same destination.
+            continue
         bars = staff_bars.get(i, [])
         if mark == 'repeat':
             # The instruction and its dynamic level apply after the last voice releases the note.
@@ -72,6 +89,23 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
             match = _target(bars, symbol, side, space)
+            if 'staff' not in symbol and mark in ('accent', 'staccato', 'tenuto'):
+                prior = None
+                if match:
+                    bi, event = match
+                    prior = seen.get((i, bi, event['onset'], event.get('voice', 1), mark))
+                # Between systems, the closest staff can lack a note under the symbol.
+                # Two rows of accents can also straddle the midpoint between the staves.
+                if not match or (prior and abs(prior['y'] - symbol['y']) > space):
+                    adjacent = i + (1 if side == 'below' else -1)
+                    if 0 <= adjacent < len(staves):
+                        nearby = _staff(staves, dict(symbol, staff=adjacent))
+                        if nearby and nearby[1] != side:
+                            _, other_side, gap = nearby
+                            other = staff_bars.get(adjacent, [])
+                            alternative = _target(other, symbol, other_side, gap)
+                            if alternative and abs(alternative[1]['x'] - symbol['x']) <= gap:
+                                i, side, bars, match = adjacent, other_side, other, alternative
             if match is None:
                 continue
             bi, event = match
@@ -79,7 +113,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         key = (i, bi, onset, voice, mark)
         if key in seen:
             continue
-        seen.add(key)
+        seen[key] = symbol
         record = dict(mark=mark, staff=i, bar=bi, onset=float(onset), voice=voice, placement=side,
                       x=float(symbol['x']), y=float(symbol['y']))
         if mark in DIRECTIONS:

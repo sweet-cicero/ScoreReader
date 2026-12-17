@@ -42,6 +42,24 @@ class MarkingsTest(unittest.TestCase):
         self.assertTrue(rests[0]['fermata'])
         self.assertEqual(check_exports([[bar]], {}), {})
 
+    def test_separate_voices_and_staves(self):
+        staves = self.staves + [dict(x0=10, x1=300, rows=[240, 250, 260, 270, 280])]
+        bass = dict(notes=[dict(x=155, onset=0, length=1, voice=1), dict(x=260, onset=1, length=1, voice=1)])
+        self.notes[1]['x'] = 69
+        records = attach(staves, {0: [self.bar], 1: [bass]}, [
+            dict(x=55, y=85, mark='fermata'), dict(x=55, y=160, mark='fermata'),
+            dict(x=155, y=90, mark='accent'), dict(x=155, y=187, mark='accent'),
+            dict(x=260, y=180, mark='accent'),
+        ])
+        self.assertTrue(all(n['fermata'] for n in self.notes[:2]))
+        self.assertEqual([r['staff'] for r in records if r['mark'] == 'accent'], [0, 1, 1])
+
+    def test_navigation_caption(self):
+        marks = [dict(x=99, y=84, mark='coda', text='Coda'), dict(x=55, y=84, mark='coda')]
+        record, = attach(self.staves, {0: [self.bar]}, marks)
+        self.assertEqual(record['x'], 55)
+        self.assertEqual(len(self.bar['markings']), 1)
+
     def test_breath_after_a_long_note(self):
         bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
         result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])
