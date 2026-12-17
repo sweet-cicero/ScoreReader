@@ -36,9 +36,33 @@ def _anchors(bars: list[dict]) -> list[_Anchor]:
     return points
 
 
+def _end(bars: list[dict]) -> _Anchor | None:
+    """Locate the release of the last note or rest before a repeat."""
+    point = max(_anchors(bars), key=lambda p: (p.bar, p.onset + p.length, -p.voice), default=None)
+    if point is not None:
+        return replace(point, onset=point.onset + point.length, length=Fraction(0))
+    return None
+
+
+def link_repeats(marks: list[dict], directions: list[dict]) -> None:
+    """Assign a dynamic that follows a repeat instruction to the same barline."""
+    for direction in directions:
+        if (direction['mark'] != 'repeat' or 'box' not in direction
+                or 'staff' not in direction or 'target_x' not in direction):
+            continue
+        _, top, right, bottom = direction['box']
+        # The music font can place a dynamic beyond the end of a short system.
+        candidates = [m for m in marks if m['mark'] in LEVELS and 'staff' not in m
+                      and right < m['x'] <= right + 1.5 * (bottom - top) and top <= m['y'] <= bottom]
+        if candidates:
+            level = min(candidates, key=lambda m: m['x'])
+            level.update(staff=direction['staff'], target_x=direction['target_x'], repeat=True)
+
+
 def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
     opening = symbol.get('opening') and symbol.get('staff') == 0
-    x = symbol.get('target_x', symbol['x']) if opening else symbol['x']
+    repeat = 'staff' in symbol and (symbol['mark'] == 'repeat' or symbol.get('repeat'))
+    x = symbol.get('target_x', symbol['x']) if opening or repeat else symbol['x']
     y = symbol['y']
     choices = []
     for i, staff in enumerate(staves):
@@ -52,7 +76,7 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
         if symbol.get('placement', side) != side:
             continue
         distance = abs(y - lines[2]) / space
-        limit = 18 if 'staff' in symbol and symbol.get('text') else 12
+        limit = 18 if repeat or ('staff' in symbol and symbol.get('text')) else 12
         if distance <= limit or opening:
             choices.append((distance, i, side, space))
     if choices:
@@ -184,6 +208,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             pair = _span(points, x, x2, space, staves[i]) if x2 > x else None
             if pair is not None:
                 wedges.setdefault(i, []).append((symbol, *pair, side, space))
+        elif symbol.get('repeat'):
+            first = _end(staff_bars[i])
+            if first is not None:
+                events.append((i, symbol, first, None, side, space))
         else:
             first = _nearest(points, x, staves[i], space)
             events.append((i, symbol, first, None, side, space))

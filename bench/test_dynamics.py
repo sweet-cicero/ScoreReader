@@ -3,7 +3,7 @@ import json
 import unittest
 from fractions import Fraction
 
-from scorereader.dynamics import _staff, attach
+from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
@@ -87,6 +87,18 @@ class DynamicsTest(unittest.TestCase):
         self.assertIsNone(_staff(self.staves, dict(symbol, target_x=-35)))
         self.assertIsNone(_staff(self.staves, dict(symbol, opening=False, y=60)))
         self.assertIsNone(_staff(self.staves, dict(symbol, staff=1, y=200)))
+
+    def test_dynamic_after_repeat_instruction(self):
+        repeat = dict(x=475, y=177, mark='repeat', staff=0, target_x=400,
+                      text='Repeat the hymn,', box=[410, 170, 540, 184])
+        marks = [dict(x=550, y=176, mark='f'), dict(x=552, y=189, mark='mp'),
+                 dict(x=570, y=178, mark='p'), dict(x=551, y=176, mark='ff')]
+        link_repeats(marks, [repeat])
+        self.assertEqual(_staff(self.staves, repeat), (0, 'below', 10))
+        record, = attach(self.staves, self.bars, marks)
+        self.assertEqual((record['mark'], record['x'], record['y']), ('f', 550, 176))
+        self.assertEqual((record['staff'], record['bar'], record['voice'], record['onset']), (0, 1, 2, 2))
+        self.assertEqual(self.bars[0][1]['dynamics'][0]['onset'], 2)
 
     def test_invalid_marks(self):
         self.assertEqual(attach(self.staves, self.bars, [
