@@ -65,6 +65,20 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times-Italic', cue, y=180)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=len(cue) * 2.5, y=173.4, size=20)])
 
+    def test_numbered_repeat_without_a_quotation(self):
+        prefix = 'After singing Verse 6,  '
+        command = 'repeat Prosomion 5.'
+        row = _page([_run('Times-Italic', prefix + command + ' '),
+                     _run('Times', 'The choir can repeat Idiomelon 2.', y=130)])
+        x = 5 * len(prefix) + 2.5 * len(command)
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=x, y=73.4, size=20)])
+
+    def test_ritardando_in_a_definition(self):
+        row = _page([_run('Times', 'means ('), _run('Times-Italic', 'ritardando', x=35),
+                     _run('Times', ', slow down)', x=85), _run('Times', 'ritardando', y=160),
+                     _run('Times-Italic', 'poco ritardando', y=210)])
+        self.assertEqual([m['y'] for m in row['marks']], [153.4, 203.4])
+
     def test_repeat_counts_above_and_below_neumes(self):
         row = _page([_run('EZOmega', '(twice)', y=50), _run('EZPsaltica', 'a', y=80),
                      _run('EZOmega', '(thrice)', y=135), _run('EZOmega', '(twice)', y=168)])

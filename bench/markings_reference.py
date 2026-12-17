@@ -97,7 +97,8 @@ _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?',
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_CUE = re.compile(
     r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the preceding sticheron,|the refrain)?'
-    r'\s*[“"][^”"]+[”"](?:\s+above\))?', re.I,
+    r'\s*[“"][^”"]+[”"](?:\s+above\))?'
+    r'|\brepeat\s+(?:idiomelon|prosomion)\s+\d+\.?(?=\s*$)', re.I,
 )
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
@@ -493,6 +494,10 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         if text[end:end + 1] == '*' and chars[end][2][0] - chars[end - 1][3][2] < 0.2 * size:
             end += 1
         x1 = chars[end - 1][3][2]
+        # A lesson can define ritardando in a different font inside a sentence.
+        if (key == 'ritardando' and not any(s['font'] in _FONTS for s in spans)
+                and _in_sentence(x0, x1, y, size, font, spans)):
+            continue
         yield _entry(_TERMS[key], (x0 + x1) / 2, y - size * 0.33, size)
 
 
