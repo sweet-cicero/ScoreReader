@@ -30,6 +30,27 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual((fall['bar'], fall['onset'], fall['end_bar'], fall['end_onset']), expected)
             self.assertEqual(fall['voice'], 1)
 
+    def test_short_diminuendo_at_a_shared_entrance(self):
+        staves = [dict(x0=10, x1=400, rows=[100 + i * 120 + 10 * n for n in range(5)], system=0, number=i)
+                  for i in range(4)]
+        marks = [dict(mark='diminuendo', x=65, x2=94, y=80), dict(mark='p', x=115, y=80)]
+        for count, expected in [(2, 4), (3, 1)]:
+            bars = {0: [dict(notes=[dict(x=90, onset=0, length=4)])]}
+            for i in range(1, count + 1):
+                bars[i] = [dict(notes=[dict(x=90, onset=0, length=1), dict(x=120, onset=1, length=3)])]
+            result = attach(staves, bars, marks)
+            fall = next(m for m in result if m['mark'] == 'diminuendo')
+            self.assertEqual((fall['onset'], fall['end_onset']), (0, expected))
+
+    def test_level_between_quarters_after_a_crescendo(self):
+        staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], system=0)
+        for x, expected in [(207, 2), (220, 3)]:
+            bars = [dict(notes=[dict(x=80 + 50 * t, onset=t, length=1) for t in range(6)])]
+            marks = [dict(x=80, x2=170, y=80, mark='crescendo'), dict(x=x, y=80, mark='mf'),
+                     dict(x=280, x2=330, y=80, mark='diminuendo')]
+            rise, level, fall = attach([staff], {0: bars}, marks)
+            self.assertEqual((rise['end_onset'], level['onset'], fall['onset']), (expected, expected, 4))
+
     def test_piano_at_a_whole_note_release(self):
         staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 130, 260, 400])
         marks = [dict(mark='diminuendo', x=90, x2=225, y=80), dict(mark='p', x=245, y=80)]

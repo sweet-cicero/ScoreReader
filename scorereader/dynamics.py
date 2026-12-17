@@ -900,15 +900,18 @@ def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
     for j, (i, symbol, first, _, side, space) in enumerate(events):
         if 'rows' not in staves[i] or 'system' not in staves[i]:
             continue
-        # A level between two notes can mark the peak before the diminuendo starts on a held note.
+        # A level between two notes can mark the peak before a diminuendo.
         group = wedges.get(i, ())
-        if symbol['mark'] in LEVELS and not first.rest and first.length > 1 and first.x > symbol['x'] + space:
+        if symbol['mark'] in LEVELS and not first.rest and first.x > symbol['x'] + space:
             for (rise, _, peak, rise_side, _), (fall, start, _, fall_side, _) in zip(group, group[1:]):
+                held = first.length > 1 and start.time == first.time
+                quarters = (first.length == peak.length == 1 and start.bar == first.bar
+                            and start.onset == first.onset + first.length and start.voice == first.voice)
                 if (rise['mark'] == 'crescendo' and fall['mark'] == 'diminuendo' and rise_side == fall_side == side
                         and peak.bar == first.bar and peak.onset + peak.length == first.onset and not peak.rest
-                        and peak.voice == first.voice and start.time == first.time
-                        and rise['x2'] <= peak.x < symbol['x'] < fall['x'] and abs(fall['x'] - first.x) < space
-                        and abs(first.x + peak.x - 2 * symbol['x']) < space):
+                        and peak.voice == first.voice and (held or quarters)
+                        and rise['x2'] <= peak.x < symbol['x'] < fall['x'] and abs(fall['x'] - start.x) < space
+                        and abs(first.x + peak.x - 2 * symbol['x']) < 1.1 * space):
                     events[j] = i, symbol, peak, None, side, space
                     break
         if symbol['mark'] not in ('p', 'pp', 'mp') or events[j][2] is not first:
@@ -1051,6 +1054,21 @@ def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float
             if ((len(peers) >= 3 and tip >= last.x - 0.5 * space)
                     or (last.length == 4 and tip > last.x + 8 * space)):
                 return replace(last, onset=last.onset + last.length, x=tip)
+    # A short tip over the first whole note can end at a shared entrance in the other parts.
+    if (system is not None and 'rows' in staves[i] and symbol['mark'] == 'diminuendo'
+            and first.time == (0, 0) and first.length == 4 and not first.rest
+            and symbol['x'] < first.x <= symbol['x2'] < first.x + space
+            and last.time == (0, 4)):
+        beats = {}
+        for k, points in anchors.items():
+            if k != i and staves[k].get('system') == system:
+                for p in points:
+                    if p.bar == 0 and 0 < p.onset < 4 and not p.rest and 0 < p.x - symbol['x2'] < 3.5 * space:
+                        beats.setdefault(p.onset, set()).add(k)
+        if len(beats) == 1:
+            onset, parts = next(iter(beats.items()))
+            if len(parts) >= 3:
+                return replace(last, onset=onset, length=Fraction(0))
     # A large meter change can separate a shared tip on an eighth from the next downbeat.
     if (system is not None and 'rows' in staves[i] and symbol['mark'] == 'crescendo'
             and first.bar + 1 == last.bar and last.onset == 0 and last.x - symbol['x2'] > 8 * space):
