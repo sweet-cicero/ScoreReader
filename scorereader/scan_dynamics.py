@@ -363,6 +363,77 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
         yield x, y, w, mark
 
 
+@lru_cache(maxsize=1)
+def _piano_templates():
+    """Compare the part of a piano mark that remains above the first staff line."""
+    names, ratios, features, limits = _templates()
+    samples = []
+    for mark, aspect, vector, limit in zip(names, ratios, features, limits):
+        if mark not in ('p', 'pp', 'ppp', 'mp') or limit > 0.83:
+            continue
+        # The foot extends to the left. A line through the foot reduces both dimensions.
+        for fraction in (0.55, 0.62, 0.70, 0.80, 0.92, 1.0):
+            offsets = (0, 0.09, 0.16) if mark == 'p' else (0, 0.05, 0.10, 0.145, 0.18)
+            for offset in offsets if fraction < 0.86 else (0,):
+                crop = vector.reshape(20, 32)[:round(20 * fraction), round(32 * offset):]
+                samples.append((str(mark), aspect * (1 - offset) / fraction, _feature(crop)))
+    return tuple(np.array(a) for a in zip(*samples))
+
+
+def _small_m(ink: np.ndarray, x: int, t: int, space: float) -> int:
+    """Some fonts print a small m before the full-size p."""
+    left = max(0, round(x - 2.5 * space))
+    band = ink[t:round(t + 1.45 * space), left:x]
+    if not band.size:
+        return 0
+    joined = cv2.dilate(band, np.ones((1, 3), np.uint8))
+    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for a, b, w, h in map(cv2.boundingRect, contours):
+        if (0.28 * space < b < 0.74 * space and x - left - a - w < 0.36 * space
+                and 0.7 * space < w < 1.55 * space and 0.52 * space < h < 1.0 * space
+                and 0.38 < band[b:b + h, a:a + w].mean() < 0.78):
+            return x - left - a
+    return 0
+
+
+def _piano_on_line(ink: np.ndarray, staves: list[dict]):
+    """Separate the bowls of piano letters from a staff line through their feet."""
+    boxes = []
+    for staff in staves:
+        top = staff['rows'][0]
+        space = (staff['rows'][4] - top) / 4
+        start, stop = max(0, round(top - 2.55 * space)), round(top - 0.14 * space)
+        if stop <= start:
+            continue
+        radius = max(1, round(0.09 * space))
+        joined = cv2.dilate(ink[start:stop], np.ones((1, 2 * radius + 1), np.uint8))
+        contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for x, y, w, h in map(cv2.boundingRect, contours):
+            x, y, w = x + radius, y + start, w - 2 * radius
+            if not (staff['x0'] <= x + w / 2 <= staff['x1'] and top - y - h < 0.39 * space
+                    and 1.20 * space < w < 5.4 * space and 0.92 * space < h < 2.3 * space):
+                continue
+            boxes.append((x, y, w, h, space, _feature(ink[y:y + h, x:x + w])))
+    if not boxes:
+        return
+    labels, ratios, vectors = _piano_templates()
+    scores = cv2.gemm(np.stack([b[-1] for b in boxes]), vectors, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([b[2] / b[3] for b in boxes])
+    scores -= 0.29 * np.abs(np.log(aspects[:, None] / ratios))
+    limits = {'p': (0.79, 1.20), 'pp': (0.73, 2.45), 'ppp': (0.73, 3.70), 'mp': (0.75, 2.20)}
+    for (x, y, w, h, space, _), row in zip(boxes, scores):
+        j = row.argmax()
+        mark = str(labels[j])
+        limit, width = limits[mark]
+        if row[j] < limit or w < width * space:
+            continue
+        if mark == 'p':
+            prefix = _small_m(ink, x, y, space)
+            if prefix:
+                x, w, mark = x - prefix, w + prefix, 'mp'
+        yield x + w / 2, y + h / 2, w, mark
+
+
 def _adjacent_staff(x: int, y: int, space: float, staves: list[dict]) -> int:
     for i in range(1, len(staves) - 1):
         short = staves[i]
@@ -460,5 +531,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         for x, y, w, mark in _pen_marks(layers['grey'], space, staves):
             if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
                 found.append({'x': x, 'y': y, 'mark': mark})
+    for x, y, w, mark in _piano_on_line(ink, staves):
+        if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
+            found.append({'x': x, 'y': y, 'mark': mark})
     _repeat_letters(ink, space, staves, printed, found)
     return found

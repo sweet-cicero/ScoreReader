@@ -122,6 +122,19 @@ def test_obscured_repeat() -> None:
         assert repeat['x'] > 450 and repeat['staff'] == 2, repeat
 
 
+def test_piano_on_line() -> None:
+    staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
+    for text in ('pp', 'ppp', 'up', 'pop', 'of'):
+        image = np.zeros((290, 560), np.uint8)
+        cv2.putText(image, text, (62, 115), FONT, 1.5, 255, 3, cv2.LINE_AA)
+        for y in staff['rows']:
+            cv2.line(image, (0, y), (555, y), 255, 2)
+        ink = (image > 100).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        expected = [text] if text in ('pp', 'ppp') else []
+        assert [m['mark'] for m in found] == expected, (text, found)
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -170,6 +183,7 @@ if __name__ == '__main__':
     test_margin_forte()
     test_repeated_dynamics()
     test_obscured_repeat()
+    test_piano_on_line()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()
