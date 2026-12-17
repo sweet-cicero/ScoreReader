@@ -68,7 +68,23 @@ class ExportPitchTest(unittest.TestCase):
 
     def test_single_staff_with_separate_ison_part(self):
         self.page['parts'].insert(0, [])
-        self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0))])
+        self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0), None, None)])
+
+    def test_two_signs_on_one_head(self):
+        self.bar['notes'].append(dict(self.head, voice=2))
+        self.page.update(part_notes=self.bar['notes'], notes=[dict(accidental_x=x, accidental_y=109)
+                                                            for x in (91.2, 90.7)])
+        self.page['musicxml'] = _xml(_note('F', 4, 0, 'natural') + '<backup><duration>1</duration></backup>'
+                                     + _note('F', 4, 1, 'sharp', voice=2))
+        abc = parse_abc('X:1\nT:Test\nM:none\nL:1/4\n%%score (P1V1 P1V2)\nV:P1V1 clef=treble\n'
+                        'V:P1V2 clef=treble\nK:C\n[V:P1V1]\n=F |\n[V:P1V2]\n^F |\n',
+                        strict_meter=False, strict_note_durs=False)
+        labels = [dict(self.label, x=90.7, y=109), dict(self.label, x=91.2, y=109, mark='natural', alter=0)]
+        counts, errors = compare(labels, self.page, abc)
+        self.assertEqual((counts['both'], errors), (2, []))
+        self.page['notes'].reverse()
+        counts, errors = compare(labels, self.page, abc)
+        self.assertEqual((counts['xml'], counts['abc'], len(errors)), (0, 0, 2))
 
     def test_scan_uses_the_original_staff_and_pdf_scale(self):
         from scorereader.page import MARGIN_X
@@ -96,7 +112,7 @@ class ExportPitchTest(unittest.TestCase):
         self.page.pop('vec_staves')
         self.page.update(part_notes=[], notes=[], layers=dict(staves=[dict(rows=[88, 94, 100, 106, 112])]))
         self.bar.update(notes=[], graces=[dict(self.head, staff=0)])
-        self.assertEqual(list(_routes(self.page, lambda point: point)), [(100, 109, (0, 0, 1, 0, 1))])
+        self.assertEqual(list(_routes(self.page, lambda point: point)), [(100, 109, (0, 0, 1, 0, 1), None, None)])
 
     def test_order_of_grace_notes_at_the_same_onset(self):
         self.bar['notes'] = [dict(self.head, x=110, accidental=None)]

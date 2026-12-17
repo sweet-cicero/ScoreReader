@@ -85,11 +85,8 @@ def _routes(page, source_position=None):
     systems = defaultdict(dict)
     for staff in page.get('vec_staves', ()):
         systems[staff['system']][staff['number']] = staff['lines']
-    # A scanned bar has no system number. The scan reader pairs each part note
-    # with a page note that identifies its staff in the flattened image.
-    scanned = {}
-    if source_position is not None:
-        scanned = {id(note): item['staff'] for note, item in zip(page['part_notes'], page['notes'], strict=True)}
+    # The page note identifies the original sign position or the staff in the scan.
+    original = {id(note): item for note, item in zip(page.get('part_notes', ()), page.get('notes', ()), strict=True)}
     for i, part in enumerate(page['parts']):
         for j, bar in enumerate(part):
             staves = systems[bar.get('system')]
@@ -103,9 +100,10 @@ def _routes(page, source_position=None):
                         route = _grace_route(route, order)
                     if not note.get('accidental') or 'place' not in note or 'x' not in note:
                         continue
+                    source = note if grace else original.get(id(note), {})
                     lines = vector_rows
                     if source_position is not None:
-                        index = note.get('staff') if grace else scanned.get(id(note))
+                        index = source.get('staff')
                         if index is None:
                             continue
                         lines = page['layers']['staves'][index]['rows']
@@ -114,9 +112,9 @@ def _routes(page, source_position=None):
                     y = lines[2] - note['place'] * (lines[-1] - lines[0]) / 8
                     if source_position is not None:
                         point = source_position(dict(x=note['x'], y=y))
-                        yield point['x'], point['y'], route
+                        yield point['x'], point['y'], route, None, None
                     else:
-                        yield note['x'], y, route
+                        yield note['x'], y, route, source.get('accidental_x'), source.get('accidental_y')
 
 
 def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None) -> tuple[Counter, list]:
@@ -128,13 +126,21 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
     for label in labels:
         x, y, size = label['target_x'], label['target_y'], label['size']
         # Adjacent line and space pitches differ by one eighth of the staff height.
-        near = [(abs(left - x) + abs(top - y), k, key) for k, (left, top, key) in enumerate(locations)
-                if abs(left - x) <= 0.2 * size and abs(top - y) < 0.0625 * size]
+        near = []
+        for k, (left, top, key, sign_x, sign_y) in enumerate(locations):
+            dx, dy = abs(left - x), abs(top - y)
+            if dx > 0.2 * size or dy >= 0.0625 * size:
+                continue
+            # Two voices can share a notehead. Use the sign position to separate them.
+            distance = float('inf')
+            if sign_x is not None and sign_y is not None and 'x' in label and 'y' in label:
+                distance = abs(sign_x - label['x']) + abs(sign_y - label['y'])
+            near.append((dx + dy, distance, k, key))
         if not near:
             counts['unrouted'] += 1
             errors.append(dict(label=label, error='No marked note at the printed position.'))
             continue
-        _, index, route = min(near)
+        _, _, index, route = min(near)
         locations.pop(index)
         expected = label['mark'], label['step'], label['octave'], label['alter']
         part, bar, voice, onset, *grace_order = route
