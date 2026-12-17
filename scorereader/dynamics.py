@@ -1169,6 +1169,30 @@ def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                 break
 
 
+def _paired_entry(i: int, symbol: dict, first: _Anchor, space: float,
+                  events: list, staves: list[dict], points: list[_Anchor]) -> _Anchor | None:
+    """Use the other parts to identify a shared entry before a phrase."""
+    x = symbol['x']
+    if first.x >= x:
+        return None
+    peers = [a for k, m, a, *_ in events if k != i and staves[k].get('system') == staves[i]['system']
+            and m['mark'] == symbol['mark'] and abs(m['x'] - x) <= 2 * space and not a.rest]
+    if not peers:
+        return None
+    after = [p for p in points if not p.rest and p.time > first.time and x < p.x <= x + 6 * space]
+    if not after:
+        return None
+    entry = min(after, key=lambda p: (p.time, p.voice))
+    if ((entry.bar == first.bar + 1 and x - first.x > 1.25 * space or first.voice == 2 and entry.voice == 1)
+            and any(a.time == entry.time for a in peers)):
+        return entry
+    if (first.onset and entry.bar == first.bar + 1 and entry.onset == 0 and x - first.x >= 3 * space
+            and any(x < edge <= x + 3.5 * space for edge in staves[i].get('barlines', ()))
+            and any(a.time == first.time for a in peers)):
+        return entry
+    return None
+
+
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Align repeated dynamics across the staves of a system."""
     original = events.copy()
@@ -1188,6 +1212,11 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
                     events[j] = i, symbol, min(starts, key=lambda a: a.voice), None, side, space
         if symbol['mark'] not in LEVELS or 'system' not in staves[i] or first.rest:
             continue
+        if 'rows' not in staves[i]:
+            paired = _paired_entry(i, symbol, first, space, original, staves, anchors[i])
+            if paired is not None:
+                events[j] = i, symbol, paired, None, side, space
+                continue
         # Piano dynamics can sit before a shared entrance after a dotted half note.
         if (side == 'below' and 'rows' in staves[i] and i + 1 in anchors and first.length == Fraction(1, 2)
                 and staves[i + 1].get('system') == staves[i]['system'] and staves[i].get('number', 0) >= 4

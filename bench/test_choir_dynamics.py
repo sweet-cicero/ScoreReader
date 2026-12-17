@@ -5,6 +5,19 @@ from scorereader.dynamics import attach
 
 
 class ChoralDynamicsTest(unittest.TestCase):
+    def test_paired_levels_before_the_next_phrase(self):
+        staves = [dict(x0=10, x1=400, lines=[y + 10 * n for n in range(5)], system=0, barlines=[230])
+                  for y in (100, 230)]
+        marks = [dict(x=200, y=y, mark='mp') for y in (80, 300)]
+
+        def read(count):
+            bars = {i: [dict(notes=[dict(x=165, onset=2, length=2)]),
+                        dict(notes=[dict(x=252, onset=0, length=1)])] for i in range(2)}
+            return [m['bar'] for m in attach(staves, bars, marks[:count])]
+
+        self.assertEqual(read(1), [0])
+        self.assertEqual(read(2), [1, 1])
+
     def test_one_voice_enters_after_a_rest(self):
         staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10)
         for voice, y in ((1, 80), (2, 160)):
