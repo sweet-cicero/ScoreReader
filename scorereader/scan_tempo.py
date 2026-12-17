@@ -37,7 +37,37 @@ def _initial(parts: list, cross: list):
     return None
 
 
-def changes(ink, staves: list[dict]):
+def _joined_initial(crop) -> bool:
+    """The i touches the bowl of the R. Three strokes remain below the join."""
+    h, w = crop.shape
+    for fraction, count in ((0.35, 2), (0.75, 3)):
+        row = crop[round(fraction * h)] > 0
+        starts = np.flatnonzero(row & ~np.r_[False, row[:-1]])
+        if len(starts) != count or starts[0] > 0.25 * w or starts[-1] < 0.5 * w:
+            return False
+    return True
+
+
+def _before_dim(strip, parts, space, left, top, staff, dim):
+    """Check for a handwritten Rit without a period before a diminuendo."""
+    for a, b, width, height, _ in parts:
+        if not (0.65 * space < width < 1.4 * space and 0.8 * space < height < 1.6 * space
+                and 2 * space < dim['x'] - left - a < 14 * space
+                and abs(dim['y'] - top - b - height / 2) < 1.1 * space
+                and _cross(strip[b:b + height, a:a + width])):
+            continue
+        for x, y, w, h, _ in parts:
+            if (0 <= a - x - w < 0.4 * space and 1.1 * height < h < 1.8 * height
+                    and 0.85 * h < w < 1.45 * h and abs(y + h - b - height) < 0.26 * h
+                    and _joined_initial(strip[y:y + h, x:x + w])):
+                x0, x1 = x + left, a + width + left
+                y0, y1 = min(b, y) + top, max(b + height, y + h) + top
+                return dict(mark='ritardando', text='Rit', staff=staff, target_x=x0 + space,
+                            x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+    return None
+
+
+def changes(ink, staves: list[dict], dynamics=()):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
         rows = staff.get('rows') or staff['lines']
@@ -50,6 +80,10 @@ def changes(ink, staves: list[dict]):
         if not strip.size:
             continue
         parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+        for dim in dynamics:
+            if dim['mark'] == 'dim.' and top <= dim['y'] <= edge:
+                if mark := _before_dim(strip, parts, space, left, top, i, dim):
+                    yield mark
         for x, y, w, h, area in parts:
             if not (0.16 * space <= min(w, h) <= max(w, h) <= 0.48 * space and area >= 0.5 * w * h):
                 continue

@@ -26,6 +26,20 @@ class TempoTest(unittest.TestCase):
         ink[:, 111:] = 0
         self.assertFalse(list(changes(ink, [staff])))
 
+    def test_joined_ri_before_dim(self):
+        ink = np.zeros((100, 300), np.uint8)
+        staff = dict(x0=10, x1=290, rows=[90, 110, 130, 150, 170])
+        dim = dict(mark='dim.', x=245, y=60)
+        for a, b in [((50, 42), (50, 70)), ((50, 42), (74, 42)), ((74, 42), (74, 70)),
+                     ((50, 56), (74, 56)), ((58, 56), (65, 70)), ((90, 46), (90, 66)),
+                     ((82, 56), (98, 56))]:
+            cv2.line(ink, a, b, 1, 3)
+        self.assertFalse(list(changes(ink, [staff])))
+        mark, = changes(ink, [staff], [dim])
+        self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'Rit'))
+        ink[60:, 71:78] = 0
+        self.assertFalse(list(changes(ink, [staff], [dim])))
+
     def test_tempo_words_touch_the_metronome_crop(self):
         ink = np.zeros((120, 350), np.uint8)
         for x in range(35, 180, 16):
