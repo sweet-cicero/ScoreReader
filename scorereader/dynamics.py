@@ -389,10 +389,44 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         # Prefer two pitched endpoints. For equal spans, prefer the first voice.
         choices = [(start, end) for score, start, end in pairs
                    if start.time == first.time and end.time == last.time
-                   and (abs(start.x - first.x) + abs(end.x - last.x) <= 0.35 * space
+                   and (max(abs(start.x - first.x), abs(end.x - last.x)) <= 0.35 * space
                         or score <= distance + 0.35 * space)]
-        return min(choices, key=lambda pair: (pair[0].rest or pair[1].rest, pair[0].voice))
+        first, last = min(choices, key=lambda pair: (pair[0].rest or pair[1].rest, pair[0].voice))
+        if 'rows' in staff:
+            return _scan_span(first, last, points, x, x2, space, staff['x1'])
+        return first, last
     return None
+
+
+def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x2: float,
+               space: float, margin: float) -> tuple[_Anchor, _Anchor]:
+    # At the end of a system, the tip can be closer to the barline than to the last note.
+    if (first.bar < last.bar and last.onset > 0 and x2 >= margin - 2.5 * space
+            and x2 - last.x > 2.5 * space and not any(p.time > last.time for p in points)):
+        last = replace(last, onset=last.onset + last.length, x=x2)
+    # A shared wedge can start to the right of a chord when one part holds the whole bar.
+    if first.onset > 0 and first.x - x >= space and last.bar == first.bar + 1 and last.onset == 0:
+        opening = [p for p in points if p.bar == first.bar and p.onset == 0 and not p.rest]
+        length = max(p.onset + p.length for p in points if p.bar == first.bar)
+        for p in opening:
+            if (p.voice == first.voice and p.length == first.onset and 0 < x - p.x <= 3 * space
+                    and any(q.voice != first.voice and abs(q.x - p.x) < space and q.length == length
+                            for q in opening)):
+                first = p
+                break
+    # A short wedge can cover only the last note although its start is near the preceding note.
+    if x > first.x + 1.5 * space and not first.rest:
+        covered = [p for p in points if p.voice == first.voice and not p.rest and x <= p.x < x2]
+        if len(covered) == 1:
+            note = covered[0]
+            if (note.x - x <= x - first.x + 0.8 * space and x2 - note.x <= note.x - first.x
+                    and first.bar == note.bar and note.onset == first.onset + first.length
+                    and not any(p.voice == note.voice and p.bar == note.bar and p.onset > note.onset
+                                for p in points)):
+                first = note
+                if last.time == first.time:
+                    last = replace(first, onset=first.onset + first.length, x=x2)
+    return first, last
 
 
 def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,

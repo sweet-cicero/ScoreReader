@@ -373,6 +373,26 @@ class DynamicsTest(unittest.TestCase):
         _, record = attach(staves, self.bars, [marks[0], wedge])
         self.assertEqual((record['staff'], record['placement']), (1, 'above'))
 
+    def test_wedge_over_last_note(self):
+        bar = dict(notes=[dict(x=100, onset=1, length=1), dict(x=160, onset=2, length=2)])
+        mark = dict(x=128, x2=191, y=85, mark='crescendo')
+        result, = attach(self.staves, {0: [bar]}, [mark])
+        self.assertEqual((result['onset'], result['end_onset']), (2, 4))
+
+    def test_long_wedge_to_final_release(self):
+        bars = [dict(notes=[dict(x=60, onset=0, length=4)]),
+                dict(notes=[dict(x=210, onset=0, length=3), dict(x=328, onset=3, length=1)])]
+        mark = dict(x=60, x2=376, y=85, mark='diminuendo')
+        result, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((result['end_bar'], result['end_onset']), (1, 4))
+
+    def test_wedge_above_a_held_lower_voice(self):
+        notes = [dict(x=60, voice=1, onset=0, length=1), dict(x=102, voice=1, onset=1, length=3),
+                 dict(x=60, voice=2, onset=0, length=4)]
+        bars = [dict(notes=notes), dict(notes=[dict(x=205, voice=1, onset=0, length=1)])]
+        result, = attach(self.staves, {0: bars}, [dict(x=84, x2=205, y=85, mark='diminuendo')])
+        self.assertEqual((result['onset'], result['end_bar'], result['end_onset']), (0, 1, 0))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)
