@@ -7,6 +7,28 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_level_between_a_crescendo_and_a_held_diminuendo(self):
+        self.staves[0].update(system=0, barlines=[155])
+        for x, expected in [(248, 0), (263, 1)]:
+            bars = [dict(notes=[dict(x=80, onset=0, length=2)]),
+                    dict(notes=[dict(x=200, onset=0, length=1), dict(x=290, onset=1, length=3)])]
+            marks = [dict(x=80, x2=150, y=80, mark='crescendo'), dict(x=x, y=80, mark='mf'),
+                     dict(x=291, x2=390, y=80, mark='diminuendo')]
+            rise, level, fall = attach(self.staves[:1], {0: bars}, marks)
+            self.assertEqual((rise['end_onset'], level['onset'], fall['onset']), (0, expected, 1))
+
+    def test_choir_entries_confirm_a_displaced_piano_wedge(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240, 380, 520))]
+        notes = [dict(x=x, onset=t, length=1) for t, x in enumerate((120, 160, 240))]
+        marks = [dict(x=170, x2=240, y=y, mark='diminuendo') for y in (80, 220, 360)]
+        piano = dict(x=135, x2=223, y=580, mark='diminuendo')
+        for count, expected in [(2, 0), (3, 1)]:
+            bars = {i: [dict(notes=list(notes))] for i in range(4)}
+            bars[3][0]['notes'].append(dict(x=161, onset=1, length=1))
+            result = attach(staves, bars, marks[:count] + [piano])
+            self.assertEqual((result[-1]['staff'], result[-1]['onset']), (3, expected))
+
     def test_upper_vector_wedge_over_a_moving_lower_voice(self):
         notes = [dict(x=x, onset=t, length=d, voice=v) for x, t, d, v in (
             (80, 0, 2, 1), (170, 2, 1, 1), (80, 0, 1, 2), (125, 1, 1, 2),

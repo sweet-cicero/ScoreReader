@@ -868,10 +868,23 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
 
 
 def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
-    """Use parallel diminuendos to align two soft levels at the same downbeat."""
+    """Align levels with nearby wedges and parallel diminuendos."""
     targets = []
     for j, (i, symbol, first, _, side, space) in enumerate(events):
-        if symbol['mark'] not in ('p', 'pp', 'mp') or 'rows' not in staves[i] or 'system' not in staves[i]:
+        if 'rows' not in staves[i] or 'system' not in staves[i]:
+            continue
+        # A level between two notes can mark the peak before the diminuendo starts on a held note.
+        group = wedges.get(i, ())
+        if symbol['mark'] in LEVELS and not first.rest and first.length > 1 and first.x > symbol['x'] + space:
+            for (rise, _, peak, rise_side, _), (fall, start, _, fall_side, _) in zip(group, group[1:]):
+                if (rise['mark'] == 'crescendo' and fall['mark'] == 'diminuendo' and rise_side == fall_side == side
+                        and peak.bar == first.bar and peak.onset + peak.length == first.onset and not peak.rest
+                        and peak.voice == first.voice and start.time == first.time
+                        and rise['x2'] <= peak.x < symbol['x'] < fall['x'] and abs(fall['x'] - first.x) < space
+                        and abs(first.x + peak.x - 2 * symbol['x']) < space):
+                    events[j] = i, symbol, peak, None, side, space
+                    break
+        if symbol['mark'] not in ('p', 'pp', 'mp') or events[j][2] is not first:
             continue
         for wedge, start, end, placement, _ in wedges.get(i, ()):
             if (wedge['mark'] == 'diminuendo' and placement == side and start.bar < end.bar == first.bar
@@ -1038,6 +1051,19 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
                     onset, parts = next(iter(starts.items()))
                     if len(parts) >= 2:
                         first = replace(first, x=symbol['x'], onset=onset, length=first.onset + first.length - onset)
+            # The piano wedge can start earlier on the page than the choir wedges over the same chord.
+            if (side == 'below' and first.bar == last.bar and symbol['x'] > first.x + space
+                    and first.onset + first.length < last.onset):
+                chord = [p for p in anchors[i] if p.voice == first.voice and p.bar == first.bar and not p.rest
+                         and p.onset == first.onset + first.length and p.onset + p.length == last.onset
+                         and 0 < p.x - symbol['x'] <= 3 * space]
+                if len(chord) >= 2:
+                    peers = {k for k, other, start, end, _, _ in original
+                             if k != i and staves[k].get('system') == system and other['mark'] == symbol['mark']
+                             and not start.rest and not end.rest and start.time == chord[0].time and end.time == last.time
+                             and abs(other['x2'] - symbol['x2']) <= 4 * space}
+                    if len(peers) >= 3:
+                        first = chord[0]
             for key, point in [('x', first), ('x2', last)]:
                 x = symbol[key]
                 delta = abs(x - point.x)
