@@ -163,6 +163,35 @@ def _between_staves(staves: list[dict], symbol: dict, marks: list[dict], anchors
         x, y = symbol['x'], symbol['y']
         near = staves[other]
         delta = abs(y - near['lines'][2]) - abs(y - staff['lines'][2])
+        if side == 'below' and staff['system'] == near.get('system'):
+            # A rest in the upper part can place a lower entry directly below the mark.
+            own = anchors.get(i, ())
+            moving = [a for a in anchors[other] if not a.rest]
+            if symbol['mark'] in HAIRPINS:
+                right = symbol['x2']
+                if (not any(not a.rest and x - space < a.x < right + space for a in own)
+                        and any(x < r < right for r in staff.get('rest_x', ()))
+                        and all(any(abs(a.x - end) < 1.5 * space for a in moving) for end in (x, right))):
+                    return _staff(staves, dict(symbol, staff=other)) or owner
+            if (symbol['mark'] in LEVELS and any(a.rest and not a.onset and abs(a.x - x) < space for a in own)
+                    and not any(not a.rest and abs(a.x - x) < 3 * space for a in own)
+                    and any(not a.onset and a.voice == 2 and abs(a.x - x) < space for a in moving)):
+                return _staff(staves, dict(symbol, staff=other)) or owner
+        if side == 'below' and staff['system'] != near.get('system') and symbol['mark'] in HAIRPINS:
+            # Keep opposing wedges in separate systems when each has its own following level.
+            right = symbol['x2']
+            if (any(m['mark'] in HAIRPINS and m['mark'] != symbol['mark']
+                    and y + 2 * space < m['y'] < near['lines'][0]
+                    and max(x, m['x']) < min(right, m['x2']) for m in marks)
+                    and any(m['mark'] in LEVELS and abs(m['y'] - y) < space
+                            and 0 <= m['x'] - right < 6 * space for m in marks)):
+                return owner
+            # A heading can push the wedge above a double bar on the next system.
+            edges = [e for e in near.get('barlines', ()) if abs(e - x) < space]
+            if (edges and max(edges) - min(edges) >= 0.4 * space and near['lines'][2] - y <= 10 * space
+                    and any(not a.onset and not a.rest and x < a.x < x + 3 * space for a in anchors[other])
+                    and sum(m['mark'] in HAIRPINS and y < m['y'] < near['lines'][0] for m in marks) >= 2):
+                return _staff(staves, dict(symbol, staff=other)) or owner
         if staff['system'] != near.get('system') and side == 'below' and delta <= 2 * space:
             # A mark between systems can belong to the melody on the next staff.
             top = [s['lines'][2] for s in staves if s.get('number') == 0 and 'lines' in s]
@@ -1324,6 +1353,19 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
             # A change of stem direction can put the downbeat in a different voice.
             # A lower line can also move while the upper line holds the downbeat.
             downbeat = (first.bar + 1, 0)
+            # Parallel wedges over held whole notes can end at a lower attack before the barline.
+            if (not first.onset and voices == {1, 2} and peers
+                    and any(p.voice == 1 and not p.rest and p.time == first.time and p.length >= 4
+                            for p in anchors[i])):
+                matching = [p for p in anchors[i] if p.bar == first.bar and not p.rest and first.time < p.time
+                            and abs(p.x - tip) < 1.5 * space and any(
+                                k != i and abs(tip - other['x2']) < 2 * space
+                                and any(q.time == p.time and not q.rest and abs(q.x - other['x2']) < 1.5 * gap
+                                        for q in anchors[k]) for _, k, other, _, _, gap in group)]
+                if matching and len({p.time for p in matching}) == 1:
+                    new = replace(matching[0], voice=1)
+                    events[index] = i, symbol, replace(first, voice=1), new, events[index][4], space
+                    continue
             if len(peers) == 1 and downbeat in peers and last.time != downbeat:
                 next_bar = [p for p in anchors[i] if p.time == downbeat]
                 switched = last.bar == first.bar and not any(p.voice in voices for p in next_bar)
@@ -1742,6 +1784,15 @@ def _sung_level(first: _Anchor, points: list[_Anchor], bars: list[dict], symbol:
                 staff: dict, space: float) -> _Anchor:
     """Check for a new syllable after a group of notes on one syllable."""
     x = symbol['x']
+    # A lower passing note under a whole note can precede a new syllable after the barline.
+    if (not first.rest and first.voice == 2 and first.length == 2 and first.onset and first.x + 2 * space < x
+            and any(x < e < x + 3 * space for e in staff.get('barlines', ()))
+            and any(p.voice == 1 and p.bar == first.bar and not p.onset and p.length == 4 for p in points)
+            and not any(n.get('lyric') and n['onset'] == first.onset for n in bars[first.bar]['notes'])):
+        opening = [p for p in points if p.bar == first.bar + 1 and not p.rest and not p.onset]
+        if (len({p.voice for p in opening}) == 2 and any(
+                n.get('lyric') and not n['onset'] for n in bars[first.bar + 1]['notes'])):
+            return min(opening, key=lambda p: p.voice)
     if first.rest or not first.onset or first.length > 1 or abs(x - first.x) > 1.5 * space:
         return first
     notes = bars[first.bar]['notes']
@@ -1782,6 +1833,16 @@ def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, point
         return replace(first, voice=1)
     # A lower attack can give the beat of a change over a sustained upper line.
     if changing and side == 'above' and first.onset:
+        # A new syllable can identify a separate entry under a held upper note.
+        if any(not p.rest and p.onset < first.onset < p.onset + p.length for p in upper) and any(
+                n.get('voice') == 2 and n['onset'] == first.onset and n.get('lyric')
+                and any(c.isalpha() for c in n['lyric']) for n in bar['notes']):
+            return first
+        if last and any(p.onset == last.onset and p.bar == last.bar and not p.rest and p.voice == 1
+                        for p in points) and last.bar > first.bar and first.length >= 2:
+            return replace(first, voice=1)
+        if last and last.bar == first.bar and any(first.onset < p.onset < last.onset for p in upper):
+            return replace(first, voice=1)
         for p in upper:
             if (not p.rest and not p.onset and p.length >= 3 and p.length > first.onset
                     and any(q.voice == 2 and not q.rest and not q.onset for q in current)
@@ -1932,9 +1993,24 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if identity in seen:
             continue
         seen.add(identity)
-        if 'rows' not in staves[i] and first.voice == 2:
-            first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar],
-                                          changing=last is not None or mark in WORDS)
+        if 'rows' not in staves[i]:
+            # A second wedge below a separate upper wedge identifies the lower voice.
+            if (last and side == 'below' and any(p.voice == 2 and p.time == first.time and not p.rest
+                                                 for p in anchors[i])
+                    and any(place == 'above' and m['mark'] == mark
+                            and max(m['x'], symbol['x']) < min(m['x2'], symbol['x2'])
+                            for m, _, _, place, _ in wedges[i])):
+                first = replace(first, voice=2)
+            elif first.voice == 2:
+                solo = (not last and side == 'above' and not first.onset and i > 0
+                        and staves[i - 1].get('system') == staves[i].get('system')
+                        and not any(p.voice == 1 and p.bar == first.bar for p in anchors[i])
+                        and any(p.voice == 1 and not p.rest for p in anchors[i])
+                        and any(p.rest and p.time == first.time and abs(p.x - first.x) < space
+                                for p in anchors.get(i - 1, ())))
+                if not solo:
+                    first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar],
+                                                  changing=last is not None or mark in WORDS)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
         if 'pass_number' in symbol:
