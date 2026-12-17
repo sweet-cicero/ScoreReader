@@ -347,9 +347,15 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             entries = [p for p in points if not p.rest and left <= p.x <= x]
             if entries:
                 return min(entries, key=lambda p: (p.time, p.voice))
+    nearest = min(points, key=lambda p: abs(p.x - x))
+    if (nearest.rest and 'rows' not in staff and 0.5 * space < x - nearest.x <= 5 * space):
+        # A change between the opening rests and the first note applies to the vocal entry.
+        end = nearest.onset + nearest.length
+        sounding = [p for p in points if p.bar == nearest.bar and not p.rest]
+        entries = [p for p in sounding if p.onset == end and x < p.x <= x + 7 * space]
+        if entries and not any(p.onset < end for p in sounding):
+            return min(entries, key=lambda p: (p.voice, p.x))
     if symbol['mark'] in LEVELS:
-        # The singer can see the dynamic over a rest just before the first sung syllable.
-        nearest = min(points, key=lambda p: abs(p.x - x))
         # A level under a held upper note can precede the first moving chord.
         if ('rows' in staff and symbol['y'] > staff['rows'][-1] and nearest.voice == 1 and not nearest.rest
                 and nearest.length >= 4 and x - nearest.x > 1.5 * space):

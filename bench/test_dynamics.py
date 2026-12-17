@@ -645,6 +645,15 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, [mark])
         self.assertEqual((level['bar'], level['onset']), (0, 1))
 
+    def test_change_between_an_opening_rest_and_the_first_sung_note(self):
+        bars = {1: [dict(notes=[dict(x=185, onset=2, length=1)], rests=[dict(x=100, onset=0, length=2)])]}
+        for mark in ('ff', 'cresc.'):
+            change, = attach(self.staves, bars, [dict(mark=mark, x=136, y=220)])
+            self.assertEqual(change['onset'], 2)
+        bars[1][0]['notes'].append(dict(x=100, onset=0, length=2, voice=2))
+        change, = attach(self.staves, bars, [dict(mark='ff', x=136, y=220)])
+        self.assertEqual(change['onset'], 0)
+
     def test_level_between_a_held_chord_and_a_shared_entry(self):
         bar = dict(notes=[dict(x=x, onset=t, length=2, voice=v) for x, t in [(100, 0), (160, 2)] for v in (1, 2)])
         level = dict(x=129, y=220, mark='pp')
