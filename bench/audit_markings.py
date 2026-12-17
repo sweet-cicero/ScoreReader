@@ -175,21 +175,24 @@ def _audit(job: tuple) -> dict:
 
 
 def _jobs(inputs: list[Path], mode: str) -> list:
-    scores = defaultdict(set)
+    scores: dict[Path, set[int] | None] = {}
     for source in inputs:
         if source.is_file() and source.suffix == '.jsonl':
             for line in source.read_text().splitlines():
                 item = json.loads(line)
-                scores[Path(item['pdf'])].add(int(item['page']))
+                # A page list must never restrict a request for the entire score.
+                pages = scores.setdefault(Path(item['pdf']), set())
+                if pages is not None:
+                    pages.add(int(item['page']))
         elif source.is_dir():
             for path in source.rglob('*'):
-                if path.suffix.lower() == '.pdf':
-                    scores[path] = set()
+                if path.suffix.lower() == '.pdf' and path.is_file():
+                    scores[path] = None
         elif source.is_file():
-            scores[source] = set()
+            scores[source] = None
         else:
             raise FileNotFoundError(source)
-    return sorted(((p, sorted(nums), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
+    return sorted(((p, sorted(nums or ()), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
 
 
 def main() -> int:

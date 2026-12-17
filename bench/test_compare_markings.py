@@ -6,11 +6,21 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-from bench.audit_markings import page_marks
+from bench.audit_markings import _jobs, page_marks
 from bench.compare_markings import compare, evaluate
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_whole_score_includes_pages_outside_the_reference(self):
+        with tempfile.TemporaryDirectory() as d:
+            score, labels = Path(d) / 'test.PDF', Path(d) / 'labels.jsonl'
+            score.touch()
+            labels.write_text('\n'.join(json.dumps(dict(pdf=str(score), page=i)) for i in (3, 1, 3)))
+            self.assertEqual(_jobs([labels], 'scan'), [(score, [1, 3], 'scan')])
+            for source in (score, Path(d)):
+                for inputs in ([source, labels], [labels, source]):
+                    self.assertEqual(_jobs(inputs, 'auto'), [(score, [], 'auto')])
+
     def test_single_match(self):
         p = dict(mark='p', x=100, y=125)
         self.assertEqual(compare([p, p], [p]), ([p], []))
