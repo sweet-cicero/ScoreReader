@@ -279,8 +279,12 @@ def _speed(crop):
     import cv2
     from scorereader.ocr import _line
 
+    # A handwritten one can have only a vertical stroke. Check the stroke before accepting an OCR bar.
+    columns = crop.any(axis=0)
+    split = int(columns.argmin())
+    narrow = 0 < split < 0.25 * crop.shape[0] and crop[:, :split].any(axis=1).mean() > 0.9
     # An ornate 7 can disappear at one raster size. Retry a rejected reading at a second size.
-    for height in (40, 32):
+    for height in ((40, 32, 64) if narrow else (40, 32)):
         image = 255 - cv2.resize(crop * 255, (round(height * crop.shape[1] / crop.shape[0]), height))
         image = cv2.copyMakeBorder(image, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
         try:
@@ -290,6 +294,8 @@ def _speed(crop):
         if len(result) != 1:
             continue
         rate, _, _, confidence = result[0]
+        if narrow and re.fullmatch(r'[|Il][0-9]{1,2}', rate):
+            rate = '1' + rate[1:]
         if confidence >= 35 and re.fullmatch(r'[1-9][0-9]{1,2}', rate):
             break
     else:
@@ -329,7 +335,7 @@ def _after_equals(ink, rects, x, y, w, space):
 
 
 def _digit_boxes(rects, left, y, space):
-    candidates = sorted(tuple(row) for row in rects if 0.25 * space < row[2] < 3 * space
+    candidates = sorted(tuple(row) for row in rects if 0.13 * space < row[2] < 3 * space
                         and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.56 * space)
     digits = []
     right = left
@@ -338,10 +344,11 @@ def _digit_boxes(rects, left, y, space):
         if len(digits) >= 2 and h < 0.65 * digits[0][3] and top >= y:
             break
         if digits and x - right > 0.6 * space:
-            if not any(right <= px < x and abs(py - y) < 0.4 * space and pw >= 2 * ph
+            if x - right > 2.2 * space or not any(right <= px < x and abs(py - y) < 0.4 * space
+                       and pw >= 1.2 * ph and ph < 0.5 * space
                        for px, py, pw, ph, _ in rects):
                 break
-        if x - right > 1.75 * space:
+        elif x - right > 1.75 * space:
             break
         digits.append((x, top, w, h))
         right = x + w
@@ -379,7 +386,7 @@ def _scan_rate(ink, rects, left, y, space):
             if not (0.24 * h < b - a < 1.6 * h and a >= 0.75 * h and w - b >= 0.75 * h):
                 continue
             band = crop[round(0.25 * h):round(0.82 * h), a:b]
-            if band.sum(axis=1).max() >= 0.34 * (b - a):
+            if band.sum(axis=1).max() >= 0.25 * (b - a):
                 # A slanted digit can extend beyond the dense columns.
                 a = max((x + width - left for x, _, width, _ in digits if x + width - left <= (a + b) / 2), default=a)
                 b = min((x - left for x, _, _, _ in digits if (a + b) / 2 <= x - left <= b), default=b)
@@ -418,24 +425,46 @@ def _equals(space, rects):
     import numpy as np
 
     xs, ys, ws, hs, areas = rects.T
-    bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs < 0.33 * space)
-                 & (hs < ws * 0.32) & (areas > 0.55 * ws * hs)]
+    bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs < 0.4 * space)
+                 & (hs < ws * 0.4) & (areas > 0.55 * ws * hs)]
     for x, top, w, h, _ in bars:
-        lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.15 * space)
+        lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.22 * space)
                      & (bars[:, 1] > top + h) & (bars[:, 1] - top <= 0.68 * space)]
         if not len(lower):
             continue
         yield x, (top + lower[0, 1] + lower[0, 3]) / 2, w
 
 
+def _joined_equals(ink, space, rects):
+    """Detect two thick bars that touch at a few pixels."""
+    _, _, ws, hs, areas = rects.T
+    joined = rects[(ws > 0.65 * space) & (ws < 1.6 * space) & (hs > 0.36 * space) & (hs >= 3)
+                   & (hs < 0.8 * ws) & (areas > 0.55 * ws * hs)]
+    for x, top, w, h, _ in joined:
+        rows = ink[top:top + h, x:x + w].mean(axis=1)
+        if (rows[h // 3:2 * h // 3].min() < 0.25
+                and rows[:h // 3].max() > 0.8 and rows[2 * h // 3:].max() > 0.8):
+            yield x, top + h / 2, w
+
+
 def _scan_beats(ink, space, rects):
+    from itertools import chain
+
     xs, _, ws, _, _ = rects.T
-    for x, y, w in _equals(space, rects):
+    for x, y, w in chain(_equals(space, rects), _joined_equals(ink, space, rects)):
         before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
         for rect in before:
             left, btop, width, height, _ = rect
+            # A handwritten head can end just below and to the left of a separate stem.
+            if 0.7 * space < width < 1.4 * space and 0.5 * width < height < width:
+                for sx, sy, sw, sh, _ in before:
+                    if (abs(sx - left - width) < 0.2 * space and sw < 0.4 * space and sh > 1.2 * space
+                            and abs(sy + sh - btop) < 0.2 * space):
+                        width, height, btop = sx + sw - left, btop + height - sy, sy
+                        rect = (left, btop, width, height, 0)
+                        break
             if not (0.35 * space <= width <= 1.6 * space and 1.2 * space <= height <= 4 * space
-                    and 1.8 * width <= height <= 5 * width and y < btop + height < y + 1.3 * space):
+                    and 1.8 * width <= height <= 5 * width and y < btop + height < y + 1.75 * space):
                 continue
             beat = _scan_beat(ink, rect)
             if not beat:

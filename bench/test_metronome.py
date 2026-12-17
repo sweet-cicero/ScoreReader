@@ -207,6 +207,67 @@ class MetronomeTest(unittest.TestCase):
             ink[56:59, 80:98] = 0
             self.assertEqual(metronome.scan(layers, staves), [])
 
+    def test_handwritten_one_before_two_digits_and_a_parenthesis(self):
+        import numpy as np
+
+        ink = np.zeros((260, 350), np.uint8)
+        ink[20:99, 61:66] = 1
+        ink[76:99, 32:66] = 1
+        ink[57:62, 90:111] = 1
+        ink[72:77, 90:111] = 1
+        ink[47:94, 133:139] = 1
+        ink[52:87, 153:173] = 1
+        ink[52:86, 183:204] = 1
+        ink[20:100, 205:230] = 1
+        staff = dict(x0=10, x1=340, rows=[130, 160, 190, 220, 250])
+        with patch('scorereader.ocr._line', side_effect=[[], [], [('|00', 12, 109, 64)]]):
+            mark, = metronome.scan(dict(ink=ink, space=30), [staff])
+            self.assertEqual(mark['text'], '♩ = 100')
+            self.assertEqual(mark['box'][2], 204)
+        ink[47:94, 133:149] = 1
+        with patch('scorereader.ocr._line', return_value=[('|00', 12, 109, 64)]):
+            self.assertEqual(metronome.scan(dict(ink=ink, space=30), [staff]), [])
+
+    def test_handwritten_quarter_with_a_separate_stem(self):
+        import numpy as np
+
+        ink = np.zeros((290, 350), np.uint8)
+        ink[25:92, 70:81] = 1
+        ink[93:121, 34:69] = 1
+        ink[59:68, 116:139] = 1
+        ink[72:80, 114:143] = 1
+        ink[48:93, 166:176] = 1
+        ink[45:93, 191:222] = 1
+        ink[46:90, 236:270] = 1
+        staff = dict(x0=10, x1=340, rows=[158, 189, 220, 251, 282])
+        with patch('scorereader.ocr._line', return_value=[('120', 12, 99, 95)]):
+            mark, = metronome.scan(dict(ink=ink, space=31), [staff])
+            self.assertEqual(mark['text'], '♩ = 120')
+            ink[25:92, 70:81] = 0
+            self.assertEqual(metronome.scan(dict(ink=ink, space=31), [staff]), [])
+
+    def test_tempo_range_with_touching_bars_and_a_short_dash(self):
+        import numpy as np
+
+        ink = np.zeros((250, 450), np.uint8)
+        for x in [31, 58, 85]:
+            ink[62:98, x:x + 20] = 1
+        ink[20:98, 147:152] = 1
+        ink[79:98, 133:152] = 1
+        ink[74:93, 168:194] = 1
+        ink[82:86, 170:194] = 0
+        ink[60:98, 208:231] = 1
+        ink[61:99, 235:255] = 1
+        ink[79:89, 270:283] = 1
+        ink[58:100, 298:320] = 1
+        ink[60:98, 324:346] = 1
+        staff = dict(x0=10, x1=440, rows=[148, 172, 196, 220, 244])
+        with patch('scorereader.ocr._line', side_effect=[[('72', 12, 60, 96)], [('80', 12, 58, 95)]]):
+            mark, = metronome.scan(dict(ink=ink, space=24), [staff])
+            self.assertEqual((mark['text'], mark['target_x']), ('♩ = 72-80', 31))
+            ink[82:86, 170:194] = 1
+            self.assertEqual(metronome.scan(dict(ink=ink, space=24), [staff]), [])
+
     def test_detached_stem_and_joined_equals_sign(self):
         import numpy as np
 
