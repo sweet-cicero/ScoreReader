@@ -64,6 +64,15 @@ def _boxes(ink: np.ndarray, staves: list[dict], space: float):
             yield cx, cy, width, height, gap, _feature(crop)
 
 
+def _coda(ink: np.ndarray, x: float, y: float, width: int, height: int) -> bool:
+    # A cross divides the ring into four openings. A damaged scan can lose one opening.
+    left, top = round(x - width / 2), round(y - height / 2)
+    crop = ink[top:top + height, left:left + width]
+    _, _, stats, _ = cv2.connectedComponentsWithStats((crop == 0).astype(np.uint8), connectivity=4)
+    return sum(1 for u, v, w, h, area in stats[1:] if u and v and u + w < width and v + h < height
+               and area >= 0.005 * crop.size) >= 3
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return the mark name and the center of each mark in clean page coordinates."""
     if not staves:
@@ -95,5 +104,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         # One pixel of extra ink can close the loops of a small turn.
         small_turn = gap < 12 and aspects[i] > 1.6 and mark in ('turn', 'inverted-turn')
         if scores[i, j] >= (0.73 if navigation or small_turn else 0.815):
+            if mark == 'coda' and not _coda(ink, xs[i], ys[i], widths[i], heights[i]):
+                continue
             result.append({'x': xs[i], 'y': ys[i], 'mark': mark})
     return sorted(result, key=lambda m: m['x'])

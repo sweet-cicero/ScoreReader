@@ -52,6 +52,16 @@ class OrnamentTest(unittest.TestCase):
         self.assertEqual(_read(grey), [])
         self.assertEqual(detect({}, []), [])
 
+    def test_filled_heads_on_ledger_lines_do_not_form_a_coda(self):
+        staff = dict(rows=[150, 170, 190, 210, 230], x0=20, x1=690, space=20)
+        ink = np.zeros((320, 720), np.uint8)
+        for y in staff['rows']:
+            cv2.line(ink, (20, y), (690, y), 1, 2)
+        for x in (90, 180, 260):
+            cv2.ellipse(ink, (x, 98), (12, 20), 25, 0, 360, 1, -1)
+            cv2.line(ink, (x - 21, 98), (x + 21, 98), 1, 3)
+        self.assertEqual(detect({'space': 20, 'ink': ink}, [staff]), [])
+
     @unittest.skipUnless(shutil.which('rsvg-convert'), 'Install rsvg-convert for the engraving test.')
     def test_engraved_score(self):
         try:
