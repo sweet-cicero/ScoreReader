@@ -635,6 +635,35 @@ def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x
     return first, last
 
 
+def _slurred_fall(bars: list[dict], points: list[_Anchor], first: _Anchor, end: _Anchor,
+                  symbol: dict, space: float, edges: list[float]) -> tuple[_Anchor, _Anchor]:
+    """Distinguish a diminuendo over a slur from one after the slur."""
+    x, tip = symbol['x'], symbol['x2']
+    if first.rest or first.length != 1 or not any(tip < edge < tip + 1.5 * space for edge in edges):
+        return first, end
+    notes = [n for n in bars[first.bar]['notes'] if n.get('voice', 1) == first.voice]
+    starts = {n['onset'] for n in notes if n.get('slur_start')}
+    stops = {n['onset'] for n in notes if n.get('slur_stop')}
+    if not starts or not stops:
+        return first, end
+    own = [p for p in points if p.voice == first.voice and p.bar == first.bar and not p.rest]
+    last = max(own, key=lambda p: p.onset, default=first)
+    if last.length != 1 or last.onset - 1 not in stops or not space < tip - last.x < 3 * space:
+        return first, end
+    if first.onset + 1 == last.onset and end.time == last.time and min(starts) < first.onset:
+        # A short fall after the slur covers the final syllable up to the barline.
+        downbeat = next((p for p in points if p.time == (last.bar + 1, 0) and p.x > tip), None)
+        if downbeat is not None:
+            return first, replace(downbeat, voice=first.voice)
+    if end.time == (first.bar + 1, 0) and first.onset < last.onset - 1:
+        # A slur can displace the opening. The next syllable follows the slur.
+        for p in own:
+            if (p.onset in starts and p.onset + p.length == first.onset and p.length == 1
+                    and 0 < x - p.x < 3 * space and first.x - x > space):
+                return p, last
+    return first, end
+
+
 def _phrase_tip(bars: list[dict], points: list[_Anchor], first: _Anchor, end: _Anchor,
                 x: float, space: float) -> _Anchor:
     """Check the end of a tie or slur when the printed tip falls between two notes."""
@@ -922,16 +951,20 @@ def _held_tip(i: int, symbol: dict, first: _Anchor, space: float, original: list
     for k, other, start, end, _, _ in original:
         if (k == i or staves[k].get('system') != staves[i]['system'] or end.rest
                 or other['mark'] != symbol['mark'] or start.time != first.time
-                or end.bar != first.bar or abs(other['x2'] - x) >= space
+                or end.bar not in (first.bar, first.bar + 1) or abs(other['x2'] - x) >= space
                 or abs(end.x - x) > space or abs(other['x'] - symbol['x']) >= 2 * space):
             continue
         moving = {p.voice for p in anchors[k] if p.time == end.time and not p.rest}
-        held = {p.voice for p in anchors[i] if p.time == first.time and not p.rest
-                and p.length == first.length and p.onset < end.onset < p.onset + p.length}
+        # The sustained chord can start on the next downbeat. Its voices can release at different times.
+        opening = first.time if end.bar == first.bar else (end.bar, 0)
+        held = {p.voice for p in anchors[i] if p.time == opening and not p.rest
+                and p.onset < end.onset < p.onset + p.length}
         if len(moving) >= 2 and len(held) >= 2 and first.voice in held:
-            tips.add(end.onset)
+            tips.add(end.time)
     if len(tips) == 1:
-        return replace(first, onset=tips.pop(), x=x, length=Fraction(0))
+        bar, onset = tips.pop()
+        voice = 1 if any(p.time == first.time and p.voice == 1 and not p.rest for p in anchors[i]) else first.voice
+        return replace(first, bar=bar, onset=onset, voice=voice, x=x, length=Fraction(0))
     return None
 
 
@@ -946,7 +979,8 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
             for key, point in [('x', first), ('x2', last)]:
                 x = symbol[key]
                 delta = abs(x - point.x)
-                if key == 'x2' and delta > 2 * space and first.bar == last.bar and first.voice == last.voice:
+                if (key == 'x2' and delta > 2 * space and first.voice == last.voice
+                        and last.bar <= first.bar + 1):
                     tip = _held_tip(i, symbol, first, space, original, staves, anchors)
                     if tip is not None:
                         last = tip
@@ -977,6 +1011,11 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
                 margin = (1 if len(parts) >= 2 else 0.3) * space
                 candidate = next((p for p in anchors[i] if p.voice == point.voice and p.bar == point.bar
                                   and p.onset == onset and not p.rest and abs(p.x - x) <= delta + margin), None)
+                # A parallel wedge can reach the release at the right margin.
+                if (candidate is None and key == 'x2' and not point.rest and point.onset + point.length == onset
+                        and point.x < x and abs(x - staves[i]['x1']) < space
+                        and not any(p.time > point.time for p in anchors[i])):
+                    last = replace(point, onset=onset, x=x, length=Fraction(0))
                 if candidate is not None:
                     if key == 'x' and candidate.time < last.time:
                         first = candidate
@@ -1131,6 +1170,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
             if 'rows' in staves[i]:
+                if symbol['mark'] == 'diminuendo':
+                    first, end = _slurred_fall(staff_bars[i], anchors[i], first, end, symbol, space,
+                                               staves[i].get('barlines', ()))
                 end = _phrase_tip(staff_bars[i], anchors[i], first, end, symbol['x2'], space)
             # An upper wedge can start on a chord and end during a held soprano note.
             if (side == 'above' and first.voice != 1 and first.bar == end.bar

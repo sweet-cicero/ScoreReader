@@ -7,6 +7,52 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_parallel_wedge_reaches_an_attack_inside_unequal_held_notes(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240))]
+        moving = [dict(x=x, onset=t, length=d, voice=v) for v in (1, 2)
+                  for x, t, d in [(160, 0, 1), (200, 1, 0.5), (220, 1.5, 0.5), (242, 2, 1)]]
+        held = [dict(x=160, onset=0, length=4, voice=1), dict(x=160, onset=0, length=2, voice=2),
+                dict(x=242, onset=2, length=1, voice=2)]
+        for pickup in (False, True):
+            bars = {i: [dict(notes=row)] for i, row in enumerate((moving, held))}
+            if pickup:
+                for row in bars.values():
+                    row.insert(0, dict(notes=[dict(x=90, voice=v, onset=0, length=1) for v in (1, 2)]))
+            marks = [dict(x=90 if pickup else 157, x2=204, y=y, mark='crescendo') for y in (80, 220)]
+            result = attach(staves, bars, marks)
+            self.assertEqual([(m['voice'], m['end_bar'], m['end_onset']) for m in result],
+                             [(1, int(pickup), 1)] * 2)
+            isolated, = attach(staves, bars, marks[1:])
+            self.assertNotEqual(isolated['end_onset'], 1)
+
+    def test_parallel_wedge_at_the_system_break(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240))]
+        marks = [dict(x=335, x2=x, y=y, mark='crescendo') for x, y in ((392, 80), (400, 220))]
+        for count, expected in [(1, [1]), (2, [2, 2])]:
+            bars = {i: [dict(notes=[dict(x=x, onset=t, length=1) for t, x in enumerate((335, 383))])]
+                    for i in range(2)}
+            self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks[:count])], expected)
+
+    def test_diminuendo_on_or_after_a_slur_before_a_barline(self):
+        self.staves[0]['barlines'] = [228]
+        for slur in (True, False):
+            for x, expected in [(106, (0, 0, 3) if slur else (1, 1, 0)),
+                                (173, (2, 1, 0) if slur else (2, 0, 3))]:
+                notes = [dict(x=pos, onset=t, length=1, voice=v, slur_start=slur and t == 0,
+                              slur_stop=slur and t == 2) for t, pos in enumerate((80, 120, 160, 192))
+                         for v in (1, 2)]
+                next_bar = [dict(x=260, onset=0, length=4, voice=v) for v in (1, 2)]
+                # Only the lower voice has a downbeat after the short wedge.
+                if x == 173:
+                    next_bar = next_bar[1:]
+                bars = {0: [dict(notes=notes), dict(notes=next_bar)]}
+                mark = dict(x=x, x2=215, y=80, mark='diminuendo')
+                fall, = attach(self.staves, bars, [mark])
+                self.assertEqual((fall['onset'], fall['end_bar'], fall['end_onset']), expected)
+
+
     def test_wedge_covers_both_chords_before_a_barline(self):
         self.staves[0]['barlines'] = [160]
         for x, target in [(70, (1, 0)), (95, (0, 1))]:
