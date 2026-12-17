@@ -21,7 +21,8 @@ _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
     r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|stichera|troparion|kathisma|antiphon|apolytikion|above)'
-    r'|once|twice|(?:two|three|four) times|as (?:needed|necessary))'
+    r'|once|twice|(?:two|three|four|five|six|\d{1,2})(?: more)? times|as (?:needed|necessary)'
+    r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _TITLE = re.compile(r'“[\w .,…’\'-]+”\)?')
@@ -41,7 +42,7 @@ def normalize(text: str) -> str | None:
         if _TITLE.fullmatch('“' + title) and normalize(instruction) == 'repeat':
             return 'repeat'
         return None
-    if re.search(r'[^a-zA-ZùÙ .(),*&:]', text):
+    if re.search(r'[^a-zA-ZùÙ0-9 .(),*&:]', text):
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
     # Two separate pitch letters above consecutive notes can specify an ison.
@@ -78,7 +79,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             token = token.rstrip(':;')
         if repeat and words and token in ('.', ',', ')', ':'):
             words[-1] += token
-        elif not token or (j > start and not any(c.isalpha() for c in token)):
+        elif not token or (j > start and not any(c.isalpha() for c in token) and not (repeat and token.isdigit())):
             break
         else:
             words.append(token)
@@ -129,6 +130,11 @@ def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
     return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
 
 
+def _final_repeat(text: str, x1: float, right: float, space: float) -> bool:
+    # A short label can sit over the last note, several spaces before the barline.
+    return x1 >= right - (5 if text.lower() == '(repeat)' else 2) * space
+
+
 def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
     """Join a second line or a quoted title. Keep the first line as the musical anchor."""
     left, top, right, bottom = box
@@ -168,6 +174,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if not phrase:
                 continue
             end, mark, text = phrase
+            if mark == 'repeat' and i and row[i - 1]['text'] == '(' and text.endswith(')'):
+                # A PDF can put each parenthesis in a separate word.
+                i -= 1
+                word = row[i]
+                text = '(' + text
             x0, x1 = word['x0'], row[end - 1]['x1']
             top, bottom = min(w['top'] for w in row[i:end]), max(w['bottom'] for w in row[i:end])
             height = bottom - top
@@ -176,7 +187,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             x, y = (x0 + x1) / 2, (top + bottom) / 2
             if end == i + 1:
                 y = word.get('ink_y', y)
-            refers_back = mark == 'repeat' and 'above' in text.lower().split(':')[0].split()
+            refers_back = mark == 'repeat' and ('above' in text.lower().split(':')[0].split()
+                                                or text.lstrip('(').lower().startswith('repeat after '))
             choices = []
             for index, staff in enumerate(staves):
                 lines = staff['lines'] if 'lines' in staff else staff['rows']
@@ -189,7 +201,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     # A short system can leave the entire instruction beyond the final barline.
                     if refers_back and y < lines[0]:
                         continue
-                    at_end = x1 >= staff['x1'] - 2 * space
+                    at_end = _final_repeat(text, x1, staff['x1'], space)
                     if (x0 <= staff['x1'] + 9 * space and x1 >= staff['x0']
                             and (at_end or ' ' in text) and distance <= (18 if refers_back else 12)
                             and 0.38 * space <= height <= 4.5 * space):
@@ -211,7 +223,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     target = staves[0]['x0']
                 elif mark == 'repeat':
                     right = staves[index]['x1']
-                    if x1 >= right - 2 * space or refers_back:
+                    if _final_repeat(text, x1, right, space) or refers_back:
                         target = right
                     else:
                         target = max(target, staves[index]['x0'])

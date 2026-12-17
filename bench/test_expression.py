@@ -104,6 +104,22 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
         self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
 
+    def test_counted_repeat(self):
+        words = [_word(t, 350 + i * 25) for i, t in enumerate(('(', 'Repeat', '3', 'times', ')'))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], '(Repeat 3 times)')
+        self.assertEqual(expression.without_markings(words, [mark]), [])
+        self.assertEqual(expression.normalize('Repeat two more times'), 'repeat')
+        short, = expression.vector([_word('(Repeat)', 440)], _STAVES)
+        self.assertEqual(short['target_x'], 500)
+
+    def test_repeat_after_verses(self):
+        line = 'Repeat after each of the following verses:'
+        words = [_word(t, 20 + i * 25, 270) for i, t in enumerate(line.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual((mark['text'], mark['target_x']), (line, 500))
+        self.assertEqual(expression.normalize('Repeat after the next two petitions'), 'repeat')
+
     def test_two_line_repeat_instruction(self):
         words = [_word('(Repeat', 510, 120), _word('the', 535, 120), _word('refrain,', 560, 120),
                  _word('then', 510, 136), _word('continue', 535, 136), _word('below)', 560, 136)]
