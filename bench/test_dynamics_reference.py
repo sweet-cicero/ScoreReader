@@ -33,6 +33,14 @@ class TestReference(unittest.TestCase):
                 self.assertEqual([m['mark'] for m in _labels([_span(font, text)])], expected)
 
     def test_subset_conflicts(self):
+        self.assertEqual(_glyph('Maestro', 0x039F, 46, 0.859), 'mp')
+        self.assertIsNone(_glyph('Maestro', 0x039F, 46, 0.30))
+
+    def test_separate_italic_letters(self):
+        spans = [_span('Times-Italic', c, x=5 * i) for i, c in enumerate('crescendo')]
+        self.assertEqual(_labels(spans)[0]['mark'], 'cresc.')
+        spans[-1] = _span('Times-Italic', 'o', x=40, y=70)
+        self.assertEqual(_labels(spans), [])
         self.assertEqual(_glyph('Petrucci', 36, 9, 0.437), 'p')
         self.assertIsNone(_glyph('Petrucci', 36, 9, 0.292))
         self.assertEqual(_glyph('Petrucci', 33, 1, 0.82), 'pp')

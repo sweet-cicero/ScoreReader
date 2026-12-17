@@ -1507,6 +1507,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                                or (name in glyph_maps and kind is None)):
             ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
             family = name.split('+')[-1]
+            # A Maestro subset can map the combined mp to Greek capital omicron.
+            if family == 'Maestro' and ch == '\u039f' and abs(sign['wide'] - 0.859 * sign['size']) < 0.002 * sign['size']:
+                kind = 'dynamic mp'
             if family == 'Maestro' and ch == 'O' and abs(sign['wide'] - 0.30 * sign['size']) < 0.005 * sign['size']:
                 kind = 'ison diamond'
             # A PDF can omit the Maestro name. Check the full advance of the sign and its parentheses.

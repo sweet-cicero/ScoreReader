@@ -30,6 +30,13 @@ def test_music_fonts() -> None:
     assert marks[-1]['x2'] - marks[-1]['x'] == 8
 
 
+def test_maestro_omicron() -> None:
+    chars = [dict(fontname='ABCDEF+Maestro', text='\u039f', matrix=(1, 0, 0, 1, 0, 0),
+                  y0=0, bottom=60, x0=x, x1=x + width, size=20) for x, width in [(0, 17.18), (30, 6)]]
+    signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+    assert [(m['mark'], m['x']) for m in vector_dynamics.glyphs(signs)] == [('mp', 8.59)]
+
+
 def test_separate_letters() -> None:
     signs = [dict(kind='dynamic ' + ch, x=x, y=y, wide=8, size=20)
              for x, y, ch in [(30, 55, 'm'), (30, 125, 's'), (38, 55, 'p'), (38, 125, 'f'), (46, 125, 'z')]]

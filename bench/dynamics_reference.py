@@ -46,6 +46,8 @@ def _glyph(font: str, code: int, gid: int, width: float) -> str | None:
         if code in (33, 0xFFFD) and gid == 1 and 0.81 < width < 0.83:
             return 'pp'
     if font == 'Maestro':
+        if code == 0x039F and gid == 46 and 0.85 < width < 0.87:
+            return 'mp'
         if code == 0xCF and gid == 185 and 0.73 < width < 0.75:
             return 'fff'
         if code in (0xDF, 0xF0A7):
@@ -55,9 +57,35 @@ def _glyph(font: str, code: int, gid: int, width: float) -> str | None:
     return None
 
 
+def _italic_runs(spans: list[dict]):
+    """Join adjacent italic letters when the PDF paints each letter separately."""
+    run = None
+    for span in spans:
+        chars = span['chars']
+        if (len(chars) != 1 or 'italic' not in span['font'].lower()
+                or span['type'] == 3 or span.get('opacity') == 0):
+            if run:
+                yield run
+                run = None
+            yield span
+            continue
+        if run:
+            previous = run['chars'][-1]
+            x, y = chars[0][2]
+            if (span['font'] == run['font'] and span['size'] == run['size']
+                    and abs(x - previous[3][2]) <= 0.15 * span['size']
+                    and abs(y - previous[2][1]) <= 0.05 * span['size']):
+                run['chars'].append(chars[0])
+                continue
+            yield run
+        run = dict(span, chars=list(chars))
+    if run:
+        yield run
+
+
 def _labels(spans: list[dict]) -> list[dict]:
     marks = []
-    for span in spans:
+    for span in _italic_runs(spans):
         font, size, chars = span['font'], span['size'], span['chars']
         if not chars or size <= 0 or span['type'] == 3 or span.get('opacity') == 0:
             continue
@@ -72,6 +100,9 @@ def _labels(spans: list[dict]) -> list[dict]:
         if len(chars) < 3:
             continue
         text = ''.join(chr(c[0]) for c in chars)
+        if text.lower() == 'crescendo' and 'italic' in font.lower():
+            marks.append(dict(mark='cresc.', x=(chars[0][2][0] + chars[-1][3][2]) / 2,
+                              y=chars[0][2][1] - 0.2 * size, size=size))
         if text == 'dim' and 'Italic' in font:
             marks.append(dict(mark='dim.', x=(chars[0][2][0] + chars[-1][3][2]) / 2,
                               y=chars[0][2][1] - 0.2 * size, size=size))
