@@ -54,6 +54,40 @@ OUTSIDE = 1.45                       # its middle lies in the staff or at most t
 REACH = 0.2                          # a head whose middle lies in the rest, or this many staff spaces outside it, is no note
 
 
+def triplet_rests(staves: list[dict], plans: dict, brackets: list[dict], rests: list[dict]) -> None:
+    """Complete a printed triplet when two rests share a bracket with one note."""
+    for bracket in brackets:
+        if bracket.get('heads') != 0:
+            continue
+        above = bracket['points'] == 'down'
+        for i, staff in enumerate(staves):
+            space = staff['space']
+            gap = staff['rows'][0] - bracket['y'] if above else bracket['y'] - staff['rows'][4]
+            if not 0 < gap < 4 * space:
+                continue
+            left, right = bracket['x0'], bracket['x1']
+            pauses = [r for r in rests if r['staff'] == i and left < r['x'] < right]
+            if len(pauses) != 2 or any(r.get('kind') != 'quarter' or r['length'] != 1 for r in pauses):
+                continue
+            notes = [n for bar in plans.get(i, ()) for col in bar for n in col if left < n['x'] < right]
+            if len(notes) != 1 or notes[0].get('rest') or notes[0]['length'] != 1:
+                continue
+            note = notes[0]
+            stems = note['head'].get('stems', ())
+            if len(stems) != 1 or note['head'].get('triplet'):
+                continue
+            # The printed hooks clear the two outer events by less than a staff space.
+            a, b, c = sorted(n['x'] for n in pauses + notes)
+            if (a - left > space or right - c > space or c - a < 3 * space
+                    or abs(b - (a + c) / 2) > 0.5 * space):
+                continue
+            for n in pauses + notes:
+                n['length'] = Fraction(2, 3)
+            note['head']['triplet'] = [stems[0]['direction']]
+            bracket.update(heads=1, rests=2)
+            break
+
+
 def _above_eighth(ink: np.ndarray, staff: dict, x: float) -> dict | None:
     """Look for an eighth rest that touches the top line above a low chord."""
     space, row = staff['space'], staff['rows'][0]
