@@ -2257,6 +2257,121 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
+def _rim_in_gap(ink: np.ndarray, staff: dict, x: float, place: int) -> tuple[int, int, int, int] | None:
+    """Find the visible rim of a notehead where damage interrupted two staff lines."""
+    rows, space = staff['rows'], staff['space']
+    if place not in (-2, 0, 2) or len(rows) != 5 or space <= 0 or not np.isfinite(rows).all():
+        return None
+    row = 2 - place // 2
+    cx, cy = int(round(x)), int(round(rows[row]))
+    dx, dy = round(1.35 * space), round(0.72 * space)
+    if cx - dx < 0 or cx + dx > ink.shape[1] or cy - dy < 0 or cy + dy > ink.shape[0]:
+        return None
+    radius = round(0.2 * space)
+    left, right = cx - round(1.3 * space), cx + round(0.15 * space)
+    if radius < 1 or left >= right:
+        return None
+    # A gap must cross two lines. One intact line must continue through the column.
+    lines = []
+    for y in rows:
+        top, bottom = int(y) - radius, int(y) + radius
+        if top < 0 or bottom > ink.shape[0]:
+            return None
+        lines.append(ink[top:bottom, left:right].any(axis=0).mean())
+    if lines[row] > 0.08 or min(lines[row - 1], lines[row + 1]) > 0.08 or max(lines) < 0.9:
+        return None
+    patch = ink[cy - dy:cy + dy, cx - dx:cx + dx].astype(np.uint8)
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(patch)
+    matches = []
+    for k in range(1, count):
+        x0, y0, w, h, area = map(int, stats[k])
+        px, py = centers[k]
+        if not (0.08 <= area / space ** 2 <= 0.36 and 0.32 <= w / space <= 0.95
+                and 0.4 <= h / space <= 1.2 and 0.3 <= (px - dx) / space <= 0.95
+                and abs(py - dy) <= 0.2 * space and x0 > dx + 0.1 * space):
+            continue
+        # The right rim rises toward the end of the staff.
+        ys, xs = np.nonzero(labels == k)
+        if w < 2 or h < 2:
+            continue
+        slope = np.corrcoef(xs, ys)[0, 1]
+        if np.isfinite(slope) and slope <= -0.5:
+            matches.append((cx - dx + x0, cy - dy + y0, w, h))
+    return matches[0] if len(matches) == 1 else None
+
+
+def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
+                        clefs: list[str], keys: list[int], signs: list[dict]) -> list[dict]:
+    """Read a damaged bass note only when a printed rim and a repeated chord agree."""
+    if not holds:
+        return []
+    staves = layers['staves']
+    systems = {}
+    for i, staff in enumerate(staves):
+        systems.setdefault(staff['system'], []).append(i)
+    groups = list(systems.values())
+    if len(groups) < 3 or any(len(group) != 2 for group in groups):
+        return []
+    up, low = groups[-1]
+    staff = staves[low]
+    space = staff['space']
+    if space <= 0 or any(len(staves[i]['rows']) != 5 for i in (up, low)):
+        return []
+
+    def column(i, x):
+        return [h for h in heads if h['staff'] == i and abs(h['cx'] - x) <= 1.2 * space]
+
+    bottom = [h for h in heads if h['staff'] == low]
+    if not bottom:
+        return []
+    anchor = max(bottom, key=lambda h: h['cx'])
+    x = anchor['cx']
+    paired = [h for h in holds if abs(h['x'] - x) <= 1.2 * space]
+    if not (any(h['dome'] and 0 <= staves[up]['rows'][0] - h['bottom'] <= 4 * space for h in paired)
+            and any(not h['dome'] and 0 <= h['top'] - staff['rows'][4] <= 4 * space for h in paired)):
+        return []
+    high = column(up, x)
+    if len(high) != 2 or len(column(low, x)) != 1:
+        return []
+    if any(not h['hollow'] or h.get('stems') or h.get('dot') or h.get('half_stemless')
+           or h.get('sign') is not None or h.get('accidental') for h in [*high, anchor]):
+        return []
+    if any(s.get('staff', (s.get('head') or {}).get('staff')) in (up, low)
+           and x - 2.5 * space <= s['x1'] <= x + space for s in signs):
+        return []
+    # The same three visible pitches must have the same bass in two earlier systems.
+    upper = sorted(round(h['place']) for h in high)
+    tenor = round(anchor['place'])
+    votes = {}
+    for a, b in groups[:-1]:
+        if clefs[a] != clefs[up] or clefs[b] != clefs[low] or keys[a] != keys[up] or keys[b] != keys[low]:
+            continue
+        for held in heads:
+            if held['staff'] != b or round(held['place']) != tenor:
+                continue
+            prev = column(b, held['cx'])
+            other = column(a, held['cx'])
+            if len(prev) != 2 or sorted(round(h['place']) for h in other) != upper:
+                continue
+            if any(h.get('sign') is not None or h.get('accidental') for h in prev + other):
+                continue
+            bass = min(round(h['place']) for h in prev)
+            if bass < tenor:
+                votes.setdefault(bass, set()).add(b)
+    if len(votes) != 1:
+        return []
+    place, seen = next(iter(votes.items()))
+    if len(seen) < 2:
+        return []
+    rim = _rim_in_gap(layers['ink'], staff, x, place)
+    if not rim:
+        return []
+    x0, y0, w, h = rim
+    return [dict(staff=low, cx=x, cy=staff['rows'][2 - place // 2], place=place,
+                 x0=x0, y0=y0, x1=x0 + w - 1, y1=y0 + h - 1, hollow=True, hole=0.0,
+                 stems=[], tails={}, ledgers=[], sign=None, dot=False, from_fragment=True)]
+
+
 def ledger_fragment(head: dict, heads: list[dict], space: float) -> bool:
     """Check for a ledger line between two notes with opposite stems."""
     place = abs(float(head['place']))
