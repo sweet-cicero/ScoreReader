@@ -117,6 +117,14 @@ class ScanTest(unittest.TestCase):
             cv2.circle(ink, (230, 30), 4, 1, -1)
             self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'cresc.')
 
+    def test_period_beyond_ocr_box(self):
+        ink = np.zeros((100, 240), np.uint8)
+        cv2.putText(ink, 'cresc', (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        self.assertFalse(expression._period(ink, 112, 39, 24))
+        cv2.circle(ink, (118, 58), 3, 1, -1)
+        self.assertTrue(expression._period(ink, 112, 39, 24))
+        self.assertFalse(expression._period(ink, 112, 54, 24))
+
     def test_printed_instructions(self):
         from scorereader import ocr
 

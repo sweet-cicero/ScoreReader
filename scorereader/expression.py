@@ -231,6 +231,21 @@ def _crops(ink, space: float, staves: list[dict]):
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 
 
+def _period(ink, right: int, y: int, h: int) -> bool:
+    """A period can stand just beyond the word box that OCR reports."""
+    import cv2
+
+    start = max(0, right - h)
+    tail = ink[y:y + h, start:right + round(0.55 * h)]
+    if not tail.size:
+        return False
+    dots = cv2.connectedComponentsWithStats(tail)[2][1:]
+    return any(0.1 * h <= w <= 0.37 * h and 0.1 * h <= height <= 0.37 * h
+               and dy > 0.4 * h and start + dx + w >= right - 0.12 * h
+               and 0.55 <= w / height <= 1.8 and area > 0.4 * w * height
+               for dx, dy, w, height, area in dots.tolist())
+
+
 def _retry_change(ink, box: tuple, program: str, text: str) -> str:
     """Confirm a damaged crescendo abbreviation with a separate, wider OCR crop."""
     import os
@@ -244,17 +259,18 @@ def _retry_change(ink, box: tuple, program: str, text: str) -> str:
 
     x, y, w, h = box
     # A period often stands apart from the last handwritten letter.
-    crop = ink[y:y + h, x:x + w + round(h * 1.15)]
+    short = text.lower().startswith('d') and not text.lower().startswith('dec')
+    crop = ink[y:y + h, x:x + w + (0 if short else round(h * 1.15))]
     raw = np.where(crop, 0, 255).astype(np.uint8)
     # A distant period can fall outside the OCR box. Verify its size and alignment separately.
     tail = ink[y:y + h, x + w:x + w + round(1.8 * h)]
     detached = False
-    if tail.size:
+    if tail.size and not short:
         dots = cv2.connectedComponentsWithStats(tail)[2][1:]
         detached = any(dx >= h and dy >= 0.35 * h and 0.12 * h <= dw <= 0.4 * h
                        and 0.12 * h <= dh <= 0.4 * h for dx, dy, dw, dh, _ in dots.tolist())
     if not detached:
-        raw = cv2.resize(raw, None, fx=1.4, fy=1)
+        raw = cv2.resize(raw, None, fx=1.2 if short else 1.4, fy=1)
     raw = cv2.copyMakeBorder(raw, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
     try:
         proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '7', '-l', 'eng',
@@ -264,6 +280,8 @@ def _retry_change(ink, box: tuple, program: str, text: str) -> str:
     except (OSError, subprocess.TimeoutExpired):
         return text
     result = proc.stdout.decode('utf-8', errors='replace').strip()
+    if short:
+        return result if result == 'dim.' else text
     expected = 'decresc.' if text.lower().startswith('de') else 'cresc.'
     if detached and result + '.' == expected:
         return expected
@@ -390,9 +408,16 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
             continue
         x, y, w, h = boxes[i]
         text = fields[11].strip()
-        if (width >= 0.8 * widths[i] and not word_mark(text)
-                and re.fullmatch(r'(?:de)?c(?:re[a-z]{1,5}|[a-z]res[a-z]?)', text, re.I)):
-            text = _retry_change(ink, boxes[i], program, text)
+        if word_mark(text):
+            right = round(x + (left + width - pad) * w / widths[i])
+            if not text.endswith('.') and _period(ink, right, y, h):
+                text += '.'
+        elif width >= 0.8 * widths[i]:
+            # A crop through the top of an italic d can hide the dot of the i as well.
+            short = (2 <= w / h <= 4.5 and re.fullmatch(r'd[a-z]{1,3}\.', text, re.I)
+                     and _period(ink, x + w, y, h))
+            if short or re.fullmatch(r'(?:de)?c(?:re[a-z]{1,5}|[a-z]res[a-z]?)', text, re.I):
+                text = _retry_change(ink, boxes[i], program, text)
         # Italic r can look like an f. Require a second reading before changing the word.
         if re.fullmatch(r'[fFtTnN]it\.', text) and width >= 0.8 * widths[i]:
             raw = np.where(ink[y:y + h, x:x + w], 0, 255).astype(np.uint8)
