@@ -1,6 +1,7 @@
 """Check printed accidentals and their note positions in digital scores."""
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 from scorereader import vector
@@ -17,6 +18,23 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_incomplete_maestro_glyph_map(self):
+        font = 'ABCDEF+Maestro'
+        char = dict(text='A', fontname=font, x0=70, x1=78.72, size=20, y0=0, bottom=110,
+                    matrix=(1, 0, 0, 1, 0, 0))
+        with patch.object(vector, '_font_glyph_maps', return_value={font: ({78: 'natural'}, None)}):
+            signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+        self.assertEqual([(s['kind'], s.get('parentheses')) for s in signs], [('flat', True)])
+
+    def test_anonymous_maestro_sign_width(self):
+        chars = [dict(text=ch, fontname='TTFont', x0=x, x1=x + width, size=20, y0=0, bottom=110,
+                      matrix=(1, 0, 0, 1, 0, 0))
+                 for x, ch, width in [(50, '&', 14.18), (70, 'a', 9.6), (81, 'œ', 6.38),
+                                      (111, 'a', 5), (120, 'œ', 6.38), (130, '˙', 6.56)]
+                 + [(150 + 10 * i, 'œ', 6.38) for i in range(15)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        self.assertEqual([(s['kind'], s['x']) for s in signs if s.get('parentheses')], [('sharp', 70)])
+
     def test_repeated_ison_flat_keeps_tie(self):
         staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
         signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]

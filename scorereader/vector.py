@@ -1497,9 +1497,16 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if text.strip() and not _is_byzantine(name):
                 plain.append(char)
             continue
-        if (name in codecs or 'EngraverFontExtras' in name) and len(text) == 1:
+        if len(text) == 1 and (name in codecs or name in auto_pua_sonata or 'EngraverFontExtras' in name
+                               or (name in glyph_maps and kind is None)):
             ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
-            accidental = PARENTHESIZED.get(name.split('+')[-1], {}).get(ch)
+            family = name.split('+')[-1]
+            # A PDF can omit the Maestro name. Check the full advance of the sign and its parentheses.
+            if (name in codecs or name in auto_pua_sonata) and not _is_sonata(name) and ch in ('a', 'A', 'N'):
+                width = {'a': 0.480, 'A': 0.436, 'N': 0.435}[ch]
+                if abs(sign['wide'] - width * sign['size']) <= 0.002 * sign['size']:
+                    family = 'Maestro'
+            accidental = PARENTHESIZED.get(family, {}).get(ch)
             if accidental:
                 kind = accidental
                 sign['parentheses'] = True
