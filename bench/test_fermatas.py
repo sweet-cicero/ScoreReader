@@ -8,6 +8,60 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_dome_crossed_by_a_slur_on_a_parallel_staff(self):
+        ink = np.zeros((340, 360), np.uint8)
+        staves = [dict(x0=0, x1=360, rows=list(range(top, top + 81, 20))) for top in (76, 236)]
+        for y in (60, 220):
+            cv2.ellipse(ink, (180, y), (24, 21), 0, 180, 360, 1, 5)
+            cv2.circle(ink, (180, y - 3), 4, 1, -1)
+        cv2.line(ink, (45, 161), (165, 207), 1, 2)
+        layers = dict(space=20, staves=staves, bare=ink)
+        self.assertEqual(len(fermatas(layers)), 2)
+        cv2.circle(ink, (180, 217), 4, 0, -1)
+        self.assertEqual(len(fermatas(layers)), 1)
+
+    def test_shallow_dome_on_a_hand_copy(self):
+        ink = np.zeros((230, 360), np.uint8)
+        staff = dict(x0=0, x1=360, rows=[100, 120, 140, 160, 180])
+        for x, h in [(75, 20), (240, 11)]:
+            cv2.ellipse(ink, (x, 73), (19, h), 0, 180, 360, 1, 3)
+            cv2.circle(ink, (x, 76), 3, 1, -1)
+        layers = dict(space=20, staves=[staff], bare=ink)
+        self.assertEqual(len(fermatas(layers)), 2)
+        cv2.circle(ink, (240, 76), 3, 0, -1)
+        cv2.circle(ink, (253, 76), 3, 1, -1)
+        self.assertEqual(len(fermatas(layers)), 1)
+
+    def test_highlight_across_a_dome(self):
+        grey = np.full((240, 360), 255, np.uint8)
+        staff = dict(x0=0, x1=360, rows=[110, 130, 150, 170, 190])
+        grey[24:112, 210:259] = 100
+        for x in (80, 235):
+            cv2.ellipse(grey, (x, 78), (20, 17), 0, 180, 360, 0, 4)
+            cv2.circle(grey, (x, 78), 4, 0, -1)
+
+        def read():
+            return fermatas(dict(space=20, staves=[staff], bare=grey < 128, grey=grey))
+
+        self.assertEqual(len(read()), 2)
+        cv2.circle(grey, (235, 78), 4, 100, -1)
+        self.assertEqual(len(read()), 1)
+
+    def test_faint_dome_above_an_inverted_fermata(self):
+        grey = np.full((265, 360), 255, np.uint8)
+        staff = dict(x0=0, x1=360, rows=[105, 125, 145, 165, 185])
+        cv2.ellipse(grey, (80, 68), (20, 22), 0, 180, 360, 156, 4)
+        cv2.circle(grey, (80, 68), 4, 0, -1)
+        cv2.ellipse(grey, (80, 208), (24, 20), 0, 0, 180, 0, 4)
+        cv2.circle(grey, (80, 208), 4, 0, -1)
+
+        def read():
+            return fermatas(dict(space=20, staves=[staff], bare=grey < 128, grey=grey))
+
+        self.assertEqual(len(read()), 2)
+        cv2.circle(grey, (80, 68), 4, 255, -1)
+        self.assertEqual(len(read()), 1)
+
     def test_dot_with_a_thin_extension_across_the_top_line(self):
         ink = np.zeros((180, 200), np.uint8)
         cv2.ellipse(ink, (100, 66), (26, 20), 0, 180, 360, 1, 4)

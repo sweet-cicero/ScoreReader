@@ -10,7 +10,8 @@ its middle; both arms come down nearly to its open side. The dot is a small soli
 in the hollow or just past the open side. A slur with a dot under it is longer and flatter, a bracket by hand
 drops at once at its ends, and a letter by hand is no single stroke.
 
-On a hand copy, the dome can tilt and the dot can be tall. A shallow cup needs a matching dome.
+On a hand copy, the dome can tilt and the dot can be tall.
+Use other fermatas on the page to check faint marks and arcs that touch other signs.
 """
 from __future__ import annotations
 
@@ -111,6 +112,169 @@ def _paired_cup(cup: dict, holds: list[dict], staves: list[dict], space: float) 
     return False
 
 
+def _repeated_holds(bare: np.ndarray, staves: list[dict], space: float, holds: list[dict]) -> list[dict]:
+    """Recover an arc that touches a slur, a stem, or text on another staff."""
+    if not holds or not staves:
+        return []
+    # Use ten pixels per staff space to compare the two arcs at the same resolution.
+    scale = 10 / space
+    ink = cv2.resize(bare * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    matches = []
+    for dome in (True, False):
+        # The size of a fermata can change between a vocal staff and the accompaniment.
+        same = sorted((h for h in holds if h['dome'] == dome), key=lambda h: h['x1'] - h['x0'])
+        if not same:
+            continue
+        mid = same[len(same) // 2]
+        samples = [mid]
+        if same[0]['x1'] - same[0]['x0'] < 0.8 * (mid['x1'] - mid['x0']):
+            samples.append(same[0])
+        for sample in samples:
+            # A strip boundary can separate the two parts of a sign.
+            if not sample['top'] <= sample['dot'][1] < sample['bottom']:
+                continue
+            shape = bare[sample['top']:sample['bottom'], sample['x0']:sample['x1']]
+            h, w = (round(n * scale) for n in shape.shape)
+            if min(h, w) < 4:
+                continue
+            template = cv2.resize(shape * 255, (w, h), interpolation=cv2.INTER_AREA)
+            template = np.pad(template, 2)
+            for staff in staves:
+                edge = round(staff['rows'][0 if dome else 4] * scale)
+                top, bottom = (edge - 70, edge + 10) if dome else (edge - 10, edge + 70)
+                top = max(0, top)
+                strip = ink[top:bottom]
+                if strip.shape[0] < h + 4 or strip.shape[1] < w + 4:
+                    continue
+                scores = cv2.matchTemplate(strip, template, cv2.TM_CCOEFF_NORMED)
+                ys, xs = np.where((scores > 0.62) & (scores == cv2.dilate(scores, np.ones((13, 19), np.uint8))))
+                for v, u in zip(ys, xs):
+                    x = float((u + w / 2 + 2) / scale)
+                    y = float((v + top + h / 2 + 2) / scale)
+                    if not staff['x0'] < x < staff['x1']:
+                        continue
+                    aligned = any(abs(s['x'] - x) <= space for s in holds)
+                    # A similar letter in the lyrics can lie far above the staff.
+                    if scores[v, u] < 0.75 and (not aligned or abs(y * scale - edge) > 40):
+                        continue
+                    dx = round(x - sample['x'])
+                    dy = round(y - (sample['top'] + sample['bottom']) / 2)
+                    a, b, c, d = sample['dot']
+                    dot = [a + dx, b + dy, c + dx, d + dy]
+                    # A staff line can erase the dot. Require an aligned mark and an arc at the line.
+                    if (not bare[b + dy:d + dy + 1, a + dx:c + dx + 1].any()
+                            and (not aligned or abs(y * scale - edge) > 8 or scores[v, u] < 0.75)):
+                        continue
+                    hold = dict(x=x, x0=sample['x0'] + dx, x1=sample['x1'] + dx,
+                                top=sample['top'] + dy, bottom=sample['bottom'] + dy, dome=dome, dot=dot)
+                    matches.append((scores[v, u], hold))
+    extra = []
+    for _, hold in sorted(matches, key=lambda pair: -pair[0]):
+        if not any(abs(h['x'] - hold['x']) < space and abs(h['top'] - hold['top']) < 1.2 * space
+                   for h in (*holds, *extra)):
+            extra.append(hold)
+    return extra
+
+
+def _hand_holds(stats, labels, staves, space, holds, dots):
+    """Check tilted arcs and shallow cups on pages that already have a fermata."""
+    if not holds or not staves or not dots:
+        return []
+    x, y, w, h, area = stats.T
+    check = np.flatnonzero((w >= 5) & (w >= 1.25 * space) & (w <= 3.6 * space) &
+                           (h >= 0.62 * space) & (h <= 2.2 * space) &
+                           (w >= 1.15 * h) & (w < 3.0 * h) & (area <= 0.60 * w * h))
+    dots = np.asarray(dots)
+    cx, cy = x[dots] + w[dots] / 2, y[dots] + h[dots] / 2
+    extra = []
+    for i in check:
+        a, b, width, high, _ = map(int, stats[i])
+        center = a + width / 2
+        if any(abs(s['x'] - center) <= space and abs(s['top'] - b) < space for s in holds):
+            continue
+        near = dots[(abs(cx - center) <= 0.16 * width) & (abs(cy - b - high / 2) <= high)]
+        if not len(near):
+            continue
+        piece = labels[b:b + high, a:a + width] == i
+        middle = np.nonzero(piece[:, width * 2 // 5:width * 3 // 5])[0]
+        if not len(middle):
+            continue
+        dome = bool(middle.mean() < high / 2)
+        if not any(s['x0'] < center < s['x1'] and
+                   0 <= (s['rows'][0] - b if dome else b + high - s['rows'][4]) <= 6 * space for s in staves):
+            continue
+        # A tilted arc can have one short arm. Both ends must turn toward the dot.
+        runs = (np.diff(np.vstack([np.zeros((1, width), bool), piece]).astype(np.int8), axis=0) == 1).sum(axis=0)
+        if (runs == 1).mean() < WHOLE[1]:
+            continue
+        top = np.argmax(piece if dome else piece[::-1], axis=0)
+        arm = max(1, width // 5)
+        crown = top[2 * arm:3 * arm].mean()
+        left, right = top[:arm].mean() - crown, top[-arm:].mean() - crown
+        if (min(left, right) < 0.03 * high or left + right < 0.35 * high
+                or not 0.2 * width <= top.argmin() <= 0.8 * width or crown > 0.18 * high):
+            continue
+        for j in near:
+            dx, dy, dw, dh, pixels = map(int, stats[j])
+            delta = dy + dh / 2 - b if dome else b + high - dy - dh / 2
+            if (0.56 * high <= delta <= high + 0.46 * space and 0.5 <= dw / dh <= 1.5
+                    and pixels >= 0.55 * dw * dh and 0.1 * width <= dw <= 0.4 * width and dh <= 0.7 * space):
+                extra.append(dict(x=center, x0=a, x1=a + width, top=min(b, dy), bottom=max(b + high, dy + dh),
+                                  dome=dome, dot=[dx, dy, dx + dw - 1, dy + dh - 1]))
+                break
+    return extra
+
+
+def _faint_domes(grey, stats, dots, staves, space, holds):
+    """Check a faint dome above a staff that has an inverted fermata below it."""
+    extra = []
+    for cup in holds:
+        if cup['dome']:
+            continue
+        for staff in staves:
+            edge = staff['rows'][0]
+            if not 0 <= cup['top'] - staff['rows'][4] <= 5 * space:
+                continue
+            if any(h['dome'] and abs(h['x'] - cup['x']) < space
+                   and 0 <= edge - h['top'] <= 8 * space for h in (*holds, *extra)):
+                continue
+            for i in dots:
+                a, b, w, h, area = map(int, stats[i])
+                cx, cy = a + w // 2, b + h // 2
+                if (abs(cx - cup['x']) > 0.7 * space or not 0 <= edge - cy <= 5 * space
+                        or area < 0.6 * w * h or not 0.6 <= w / h <= 1.4):
+                    continue
+                left, top = max(0, cx - round(2 * space)), max(0, cy - round(2 * space))
+                # A stem can touch one arm. Stop the crop at the middle of the dot.
+                patch = grey[top:cy + 1, left:cx + round(2 * space)]
+                count, labels, boxes, _ = cv2.connectedComponentsWithStats((patch < 180).astype(np.uint8))
+                for j in range(1, count):
+                    x, y, width, high, mass = map(int, boxes[j])
+                    center = left + x + width / 2
+                    if (abs(center - cx) > 0.1 * width or not 1.5 * space <= width <= 3.5 * space
+                            or not 0.9 * space < high < 1.8 * space or mass > 0.5 * width * high):
+                        continue
+                    if _arc_shape(labels[y:y + high, x:x + width] == j, hand=True, paired=True) is None:
+                        continue
+                    if any(abs(r['x'] - center) < space and abs(r['top'] - top - y) < space for r in extra):
+                        continue
+                    extra.append(dict(x=center, x0=left + x, x1=left + x + width, top=top + y, bottom=b + h,
+                                      dome=True, dot=[a, b, a + w - 1, b + h - 1]))
+    return extra
+
+
+def _highlight_holds(grey, bare, stats, staves, space, holds):
+    """Separate black ink from a dark vertical highlight that covers the staff."""
+    _, _, w, h, area = stats.T
+    if not np.any((w > 1.25 * space) & (w < 3 * space) & (h > 2 * space) & (area > 0.6 * w * h)):
+        return []
+    black = bare & (grey < 40)
+    count, labels, boxes, _ = cv2.connectedComponentsWithStats(black)
+    dots = [i for i in range(1, count) if 0.2 * space <= boxes[i, 2] <= 0.7 * space
+            and 0.2 * space <= boxes[i, 3] <= 0.7 * space]
+    return _hand_holds(boxes, labels, staves, space, holds, dots)
+
+
 def fermatas(layers: dict) -> list[dict]:
     """The fermatas of a page: [{'x', 'x0', 'x1', 'top', 'bottom', 'dome', 'dot'}], where 'dome' says whether the arc
     is open at its bottom, and 'top' and 'bottom' hold the arc and its dot ('dot': the dot's own box)."""
@@ -165,6 +329,11 @@ def fermatas(layers: dict) -> list[dict]:
                                'bottom': max(y + high, box[3] + 1), 'dome': dome, 'dot': box})
                 break
     out.extend(c for c in cups if _paired_cup(c, out, staves, space))
+    out.extend(_repeated_holds(bare, staves, space, out))
+    out.extend(_hand_holds(stats, labels, staves, space, out, dots))
+    if out and staves and 'grey' in layers:
+        out.extend(_highlight_holds(layers['grey'], bare, stats, staves, space, out))
+        out.extend(_faint_domes(layers['grey'], stats, dots, staves, space, out))
     return out
 
 
