@@ -171,7 +171,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
                     and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
                 token = token[1:]
-        if repeat and words and (token in ('.', '...', '…', ',', ')', ']', ':') or _TITLE_END.fullmatch(token)):
+        if repeat and words and (token in ('.', '...', '…', ',', ')', ']', ':', '")', '”)', 'ʺ)', '\x94)')
+                                 or _TITLE_END.fullmatch(token)):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,)').isdigit())
@@ -328,7 +329,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
-    section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the (?:previous|preceding) )|with the refrain\]', text, re.I))
+    section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the (?:previous|preceding) '
+                             r'|(?:the )?(?:first|second|third|fourth) (?:sticheron|idiomelon)\b)'
+                             r'|with the refrain\]', text, re.I))
     refers_back = section or 'above' in text.lower().split(':')[0].split() or text.lstrip('(').lower().startswith(
         ('repeat after ', 'after '))
     choices = []

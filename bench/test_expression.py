@@ -298,6 +298,15 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
         self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
 
+    def test_repeat_of_an_earlier_sticheron_between_two_verses(self):
+        staves = _STAVES + [dict(x0=20, x1=500, lines=[500, 510, 520, 530, 540])]
+        for ordinal in ('first', 'second', 'third', 'fourth'):
+            text = f'(Repeat {ordinal} Sticheron: "Thy grace hath risen, O Lord . . . ")'
+            words = [_word(t, 25 + i * 25, 360) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, staves)
+            self.assertEqual(mark['text'], f'(Repeat {ordinal} Sticheron: “Thy grace hath risen, O Lord...”)')
+            self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
+
     def test_quoted_repeat_below_a_block_of_verses(self):
         staves = _STAVES + [dict(x0=20, x1=500, lines=[230, 240, 250, 260, 270])]
         for adjective in ('previous', 'preceding'):
