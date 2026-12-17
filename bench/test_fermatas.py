@@ -8,6 +8,29 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_separate_a_note_and_cup_from_a_gray_highlight(self):
+        from scorereader.layers import read_layers
+
+        grey = np.full((500, 450), 255, np.uint8)
+        grey[25:448, 289:322] = 40
+        lines = [list(range(y, y + 81, 20)) for y in (80, 300)]
+        for staff in lines:
+            for y in staff:
+                grey[y-2:y+3, 20:430] = 0
+        cv2.ellipse(grey, (305, 330), (13, 9), 0, 0, 360, 0, 5)
+        cv2.ellipse(grey, (305, 403), (20, 16), 0, 0, 180, 0, 4)
+        cv2.circle(grey, (305, 402), 4, 0, -1)
+        places = [dict(top=0, bottom=500, lines=lines, x=[(20, 430)] * 2)]
+        ink = read_layers(grey, places)['ink']
+        self.assertEqual(ink[330, 305], 0)
+        self.assertEqual(ink[330, 292], 1)
+        self.assertEqual(ink[402, 305], 1)
+        self.assertEqual(ink[411, 305], 0)
+        self.assertEqual(ink[419, 305], 1)
+        # A black barline must keep its full width.
+        grey[:, 289:322] = 0
+        self.assertEqual(read_layers(grey, places)['ink'][330, 305], 1)
+
     def test_tall_pencil_dome_on_a_hand_copy(self):
         grey = np.full((290, 430), 255, np.uint8)
         staff = dict(x0=0, x1=410, rows=[130, 150, 170, 190, 210])

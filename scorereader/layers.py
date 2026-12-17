@@ -888,6 +888,31 @@ def upright(ink: np.ndarray, length: int) -> np.ndarray:
     return out
 
 
+def _clear_highlighter(ink: np.ndarray, grey: np.ndarray, staves: list[dict], space: float) -> None:
+    """Separate black ink from a wide gray stripe that crosses two staves."""
+    for upper, lower in zip(staves, staves[1:]):
+        if upper['system'] != lower['system']:
+            continue
+        top, bottom = round(upper['rows'][4] + space), round(lower['rows'][0] - space)
+        if bottom - top < 4 * space:
+            continue
+        # A stripe covers most of the gap. A stem or barline has black ink in this gap.
+        between = grey[top:bottom:4]
+        stripe = ((between > 25) & (between < 110)).mean(axis=0) > 0.78
+        for a, b in np.flatnonzero(np.diff(np.r_[False, stripe, False])).reshape(-1, 2):
+            if not 0.85 * space <= b - a <= 2.8 * space:
+                continue
+            if b < max(upper['x0'], lower['x0']) or a > min(upper['x1'], lower['x1']):
+                continue
+            y0 = max(0, round(upper['rows'][0] - 3 * space))
+            y1 = round(lower['rows'][4] + 3 * space)
+            x0, x1 = max(0, a - round(0.9 * space)), b + round(0.9 * space)
+            column = grey[y0:y1, x0:x1]
+            if (column < 10).mean() < 0.04:
+                continue
+            ink[y0:y1, x0:x1] = column < 20
+
+
 def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | None = None) -> dict:
     """The layers of a clean page. `places` is what clean_page() returns. The result holds the masks 'ink', 'holes',
     'solid' (ink and holes), 'lines', 'free' (solid without the staff lines), 'joined' (free with the dashes of thin
@@ -909,6 +934,7 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     if 'tempo_heading' in places[0]:
         staves[0]['tempo_heading'] = places[0]['tempo_heading']
     space = float(np.median([staff['space'] for staff in staves]))
+    _clear_highlighter(ink, grey, staves, space)
     blot_mask = blots(ink, space)
     if blot_mask.any():
         # Trim any right-margin 3-hole-punch blot that dragged a staff's x1 past its system sibling(s).
