@@ -3142,7 +3142,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                 and abs(other['x0'] - head['x0']) <= 0.2 * gap and 0 < other['cy'] - head['cy'] <= 1.15 * gap \
                                 and not any(p['kind'] == opp and abs(p['x'] - other['x0']) <= 0.2 * gap and abs(p['y'] - other['cy']) <= 0.3 * gap for p in pieces):
                             low = max(low, other['cy'])
-                    stems.append({'x': head['x1'], 'top': end, 'bottom': low})
+                    stems.append({'x': head['x1'], 'top': end, 'bottom': low, 'pieces': True})
                 else:
                     end = max(piece['y'] for piece in own) + gap
                     high = head['cy']
@@ -3151,7 +3151,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                 and abs(other['x0'] - head['x0']) <= 0.2 * gap and 0 < head['cy'] - other['cy'] <= 1.15 * gap \
                                 and not any(p['kind'] == opp and abs(p['x'] - other['x0']) <= 0.2 * gap and abs(p['y'] - other['cy']) <= 0.3 * gap for p in pieces):
                             high = min(high, other['cy'])
-                    stems.append({'x': head['x0'], 'top': high, 'bottom': end})
+                    stems.append({'x': head['x0'], 'top': high, 'bottom': end, 'pieces': True})
     # Encore (Anastasia) and Mosaic (Vivo) emit flag glyphs at the exact notehead origin (head.x0, head.cy)
     # rather than at the free end of the stem; bind head-origin flags directly so they are never orphaned or stolen.
     head_flag_anchors: dict[int, dict] = {}
@@ -3193,6 +3193,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         # Flags at the free end (or anchored at a chord head's origin in Encore/Mosaic), and beams near it.
         tails = 0
         flag_prefix = 'flag ' + direction
+        shift = gap if direction == 'down' else -gap
         for sign in signs:
             if not sign['kind'].startswith(flag_prefix):
                 continue
@@ -3200,6 +3201,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if anchored_head is not None:
                 if any(h is anchored_head for h in own):
                     tails = max(tails, int(sign['kind'][-1]))
+            elif (stem.get('pieces') and sign['kind'].endswith(' 1')
+                  and abs(sign['y'] + shift * 3.5 - end) < 0.15 * gap
+                  and any(abs(sign['x'] - h['x0']) < 0.18 * gap and abs(sign['y'] + shift - h['cy']) < 0.15 * gap
+                          for h in own if not h['hollow'])):
+                # Encore moves the flag origin by one staff space on a short stem.
+                tails = max(tails, 1)
             elif abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap and abs(sign['y'] - end) <= FLAG_NEAR[1] * gap:
                 tails = max(tails, int(sign['kind'][-1]))
         reaches: list[float] = []
