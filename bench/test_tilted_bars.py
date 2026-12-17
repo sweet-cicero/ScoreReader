@@ -31,6 +31,30 @@ class TiltedBarsTest(unittest.TestCase):
             self.assertAlmostEqual(bars[i][0], 202 - 18 * i, delta=1)
             self.assertAlmostEqual(bars[i][1], 404 - 18 * i, delta=1)
 
+    def test_tilted_barline_has_a_ragged_edge(self):
+        for i in range(2):
+            self.draw(i, 205 - 18 * i)
+        # The fitted center crosses a white patch, but ink continues beside the patch.
+        self.ink[61:67, 203] = 0
+        bars = {0: [], 1: []}
+        _add_sloping_bars(self.ink, self.staves, bars)
+        for i in (0, 1):
+            self.assertEqual(len(bars[i]), 1)
+            self.assertAlmostEqual(bars[i][0], 202 - 18 * i, delta=1)
+        self.ink[61:67, 198:208] = 0
+        bars = {0: [], 1: []}
+        _add_sloping_bars(self.ink, self.staves, bars)
+        self.assertEqual(bars, {0: [], 1: []})
+
+    def test_damaged_stroke_beside_a_hollow_head(self):
+        for i in range(2):
+            self.draw(i, 205 - 18 * i)
+        self.ink[61:67, 203] = 0
+        cv2.ellipse(self.ink, (216, 49), (8, 6), 0, 0, 360, 1, 2)
+        bars = {0: [], 1: []}
+        _add_sloping_bars(self.ink, self.staves, bars)
+        self.assertEqual(bars, {0: [], 1: []})
+
     def test_small_tilt_on_one_staff(self):
         cv2.line(self.ink, (205, 40), (205, 120), 1, 4)
         cv2.line(self.ink, (207, 280), (209, 360), 1, 4)

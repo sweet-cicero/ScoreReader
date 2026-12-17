@@ -11329,8 +11329,19 @@ def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
         if np.max(abs(points - mid - (np.arange(4) - 1.5) * space * slope)) > 0.085 * space:
             continue
         xs = np.rint(mid + (ys - rows[2]) * slope).astype(int)
-        if ink[ys, xs].mean() < 0.96:
-            continue
+        coverage = ink[ys, xs].mean()
+        if coverage < 0.96:
+            # A ragged edge can cross the fitted center. Check both sides of a tilted stroke.
+            if coverage < 0.9 or abs(slope) < 0.015:
+                continue
+            # A hollow note can have a full-height stem. Both outer spaces must have clear sides.
+            if any(ink[round(y + 0.26 * space):round(y + 0.74 * space),
+                       round(mid + a * space):round(mid + b * space)].mean() > 0.12
+                   for y in (rows[0], rows[3]) for a, b in ((-0.75, -0.25), (0.25, 0.75))):
+                continue
+            radius = max(1, round(0.08 * space))
+            if ink[ys[:, None], xs[:, None] + np.arange(-radius, radius + 1)].any(axis=1).mean() < 0.96:
+                continue
         # A note stem can continue past an outer line.
         cols = np.rint(mid + (outside - rows[2]) * slope).astype(int)
         if len(cols) and ink[outside, cols].mean() > 0.3:
