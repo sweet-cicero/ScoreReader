@@ -587,6 +587,25 @@ def reach_key(start: dict, staff: dict, clef: str, kind: str, count: int) -> lis
     return [found] if len(found) == count else []
 
 
+def _after_quarter_rest(ink: np.ndarray, staff: dict, x: float) -> bool:
+    """Check for a handwritten quarter rest close to a barline on a thick scan."""
+    from .rests import _hand_zig_shape
+
+    space = staff['space']
+    if space < 10 or not staff['x0'] + 5 * space < x < staff['x1'] - 2 * space:
+        return False
+    # A thick staff line can connect the rest to the barline. Sample only the spaces.
+    spans = [slice(round(y + 0.25 * space), round(y + 0.72 * space)) for y in staff['rows'][:4]]
+    left = [ink[span, round(x - 1.5 * space):round(x - 0.35 * space)] for span in spans]
+    if not all(s.size for s in left) or left[0].any():
+        return False
+    # Paper must separate both sides of the line from the rest and the next note.
+    if any(ink[span, round(x + 0.35 * space):round(x + 0.7 * space)].any() for span in spans):
+        return False
+    rest = np.vstack(left[1:])
+    return not rest[:, -max(1, round(0.08 * space)):].any() and _hand_zig_shape(rest, space)
+
+
 def bare_lines(layers: dict, staff: dict, first: float, last: float) -> list[tuple[float, int, int]]:
     """The bare upright lines that cross a staff from its top line to its bottom line, in the columns first..last:
     the line that opens a system, and bar lines. Each: (its middle column, its first column, its last column). The
@@ -614,8 +633,10 @@ def bare_lines(layers: dict, staff: dict, first: float, last: float) -> list[tup
             continue
         left = work[:, max(0, begin - 2 - side):max(0, begin - 2)]
         right = work[:, end + 3:end + 3 + side]
-        if (left.size == 0 or left.mean() < 0.1) and (right.size == 0 or right.mean() < 0.1):
-            found.append(((begin + end) / 2 + x0, begin + x0, end + x0))
+        x = (begin + end) / 2 + x0
+        if ((left.size == 0 or left.mean() < 0.1) and (right.size == 0 or right.mean() < 0.1)
+                or _after_quarter_rest(ink, staff, x)):
+            found.append((x, begin + x0, end + x0))
     return found
 
 
