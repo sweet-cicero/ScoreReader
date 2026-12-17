@@ -1492,6 +1492,11 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if 'Maestro' in name and (text == '\uf0a7' or _raw_code(text, codecs[name]) == 0xA7):
                 kind = 'dynamic sfz'
         if kind:
+            # Finale can draw each voice separately. Two adjacent heads on one line can have different signs.
+            if music and kind in ('sharp', 'flat', 'natural') and music[-1]['kind'] in HEADS:
+                previous = music[-1]
+                if abs(previous['y'] - sign['y']) < 0.05 * sign['size'] and 0 < previous['x'] - sign['x'] <= 1.25 * sign['size']:
+                    sign['paired_head'] = previous['x']
             music.append(dict(sign, kind=kind))
     # Upgrade NoteWorthy Composer treble clefs paired with a small '8' below them (`clef 8vb`) to `clef G8` (G8vb).
     oct8 = [s for s in music if s['kind'] == 'clef 8vb']
@@ -2007,6 +2012,15 @@ def _detect_unmapped_lyric_rows(
     return out
 
 
+def _accidental_position(head: dict, voice: int) -> dict:
+    """Two voices can share one head and one sign, or each voice can have a separate sign."""
+    signs = head.get('local_signs', ())
+    if not signs:
+        return {}
+    sign = signs[min(voice, len(signs)) - 1]
+    return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -2287,9 +2301,24 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
                 if not between:
-                    head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
-                    if sign.get('parentheses'):
-                        head['parentheses'] = True
+                    head.setdefault('local_signs', []).append(sign)
+    for head in heads:
+        local = head.get('local_signs', [])
+        if len(local) == 2 and all('paired_head' in s for s in local):
+            # Use drawing order only when both signs identify distinct heads on the same pitch line.
+            positions = {s['paired_head'] for s in local}
+            pairs = [h for h in heads if h['staff'] == head['staff'] and h['place'] == head['place']
+                     and h['x0'] in positions]
+            if len(pairs) == 2 and head in pairs and all(h is head or not h.get('local_signs') for h in pairs):
+                for h in pairs:
+                    h['local_signs'] = [s for s in local if s['paired_head'] == h['x0']]
+    for head in heads:
+        if head.get('local_signs'):
+            head['local_signs'].sort(key=lambda s: s['x'], reverse=True)
+            sign = head['local_signs'][0]
+            head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+            if sign.get('parentheses'):
+                head['parentheses'] = True
     # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
     grace_heads: list[dict] = []
     staff_norm_sz: dict[int, float] = {}
@@ -2421,7 +2450,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         if head.get('lyric'):
                             note['lyric'] = head['lyric']
                     notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
-                                      ison=False))
+                                      ison=False, **_accidental_position(head, note['voice'])))
                     note_pairs.append((note, notes[-1]))
             for g in (gh for gh in grace_heads if gh['staff'] == index):
                 later = [
@@ -2450,6 +2479,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     'onset': note['onset'], 'voice': note['voice'],
                     'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
                     'staff': index, 'bar': number, 'place': g['place'], 'x': float(g['cx']), 'y': float(g['cy']),
+                    **_accidental_position(g, note['voice']),
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                     **({'parentheses': True} if g.get('parentheses') else {}),
                 })
@@ -2459,9 +2489,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
                     for note in bar:
-                        note.pop('head', None)
+                        head = note.pop('head', {})
+                        if note.get('tie_stop'):
+                            # An ison held across a barline has no new printed sign at the continuation.
+                            note.pop('accidental', None)
+                            note.pop('parentheses', None)
                         notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
-                                          ison=True))
+                                          ison=True, **(_accidental_position(head, note['voice']) if 'accidental' in note else {})))
                         note_pairs.append((note, notes[-1]))
 
         sys_nbars = max((len(bs) for bs in slot_bars.values()), default=0)

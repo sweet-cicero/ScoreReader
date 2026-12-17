@@ -16,6 +16,21 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_separate_signs_on_shared_head(self):
+        result = _page([
+            _sign('flat', 88, 112.5, 4), _sign('flat', 94, 112.5, 4), _sign('head black', 100, 112.5),
+        ], [dict(x=100, top=112.5, bottom=128), dict(x=106, top=95, bottom=112.5)])
+        self.assertEqual(sorted((n['accidental'], n['accidental_x']) for n in result['notes']),
+                         [('flat', 90), ('flat', 96)])
+
+    def test_signs_on_two_adjacent_heads(self):
+        result = _page([
+            _sign('head half', 108, 110), _sign('natural', 88, 110, 4, paired_head=108),
+            _sign('head half', 100, 110), _sign('sharp', 94, 110, 4, paired_head=100),
+        ], [dict(x=100, top=110, bottom=128), dict(x=114, top=92, bottom=110)])
+        self.assertEqual(sorted((n['x'], n['alter'], n['accidental_x']) for n in result['notes']),
+                         [(103, 1, 96), (111, 0, 90)])
+
     def test_local_sharps_after_key(self):
         result = _page([
             _sign('sharp', 61, 100, 5), _sign('sharp', 73, 105, 5), _sign('sharp', 79, 97.5, 5),
@@ -65,6 +80,7 @@ class VectorAccidentalsTest(unittest.TestCase):
         grace, = result['parts'][0][0]['graces']
         self.assertEqual((grace['staff'], grace['bar'], grace['place'], grace['x'], grace['y']), (0, 0, 1, 101, 107.5))
         self.assertEqual((grace['step'], grace['alter'], grace['accidental']), ('C', -1, 'flat'))
+        self.assertEqual((grace['accidental_x'], grace['accidental_y']), (96.25, 107.5))
         xml = ElementTree.fromstring(result['musicxml'])
         self.assertEqual(xml.findtext('.//note[grace]/accidental'), 'flat')
         self.assertEqual(len(xml.findall('.//accidental')), 1)
