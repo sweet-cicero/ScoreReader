@@ -706,10 +706,12 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                         right = distant
         # If the tip reaches the downbeat, keep the preceding attack near the other end.
         pickup = ('rows' not in staff and left.time == (0, 0) and left.length == 1
-                  and x - left.x <= space and abs(x2 - start.x) <= 1.5 * space)
-        if ((pickup or ('rows' in staff and abs(x2 - start.x) <= space))
+                  and abs(x2 - start.x) <= 1.5 * space
+                  and (x - left.x <= space or (x - left.x <= 3 * space and abs(x2 - start.x) <= space
+                                               and any(x < e < start.x - 3 * space for e in edges))))
+        if ((pickup or ('rows' in staff and x - left.x <= 2 * space and abs(x2 - start.x) <= space))
                 and start.time == right.time and start.bar == left.bar + 1
-                and not left.rest and not start.rest and x - left.x <= 2 * space and x2 - x > 2.5 * space):
+                and not left.rest and not start.rest and x2 - x > 2.5 * space):
             start = left
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
@@ -1417,6 +1419,13 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                     new = replace(last, bar=beat[0], onset=beat[1], x=tip, length=Fraction(0))
                     events[index] = i, symbol, first, new, events[index][4], space
                     continue
+            # A quarter can continue through a tip on the second eighth in two other parts.
+            if (last in anchors[i] and not last.rest and last.bar == first.bar and last.length == 1
+                    and tip > last.x + space
+                    and len(attacks.get((last.bar, last.onset + Fraction(1, 2)), ())) >= 2):
+                new = replace(last, onset=last.onset + Fraction(1, 2), x=tip, length=Fraction(0))
+                events[index] = i, symbol, first, new, events[index][4], space
+                continue
             # Resolve a near tie between two columns when another part has an unambiguous attack.
             candidates = []
             for p in anchors[i]:
@@ -1783,14 +1792,60 @@ def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool)
         wedges[j + 1] = other, middle, end, placement, gap
 
 
+def _sung_rise(first: _Anchor, last: _Anchor, symbol: dict, space: float, points: list,
+               bar: dict, levels: list, group: list) -> tuple[_Anchor, _Anchor]:
+    """Use a new syllable or a printed level to locate a crescendo between notes."""
+    x, tip = symbol['x'], symbol['x2']
+    if first.bar != last.bar or first.rest or first.length != 1 or x <= first.x + space:
+        return first, last
+    sung = {n['onset'] for n in bar['notes'] if n.get('lyric')}
+    own = [p for p in points if p.voice == first.voice and p.bar == first.bar and not p.rest]
+    entry = next((p for p in own if p.onset == first.onset + 1 and x < p.x < tip
+                  and p.x - x <= x - first.x + 1.5 * space), None)
+    if not entry:
+        return first, last
+    # A level can precede a short swell. Place the peak on the attack between the wedges.
+    if any(a.time == first.time and abs(a.x - level['x']) < space
+           and abs(level['y'] - symbol['y']) < space for level, a, _ in levels):
+        for fall, peak, _, _, _ in group:
+            if (fall['mark'] == 'diminuendo' and peak.bar == first.bar and peak.voice == first.voice
+                    and not peak.rest and peak.onset == entry.onset + 1 and tip < peak.x < fall['x']
+                    and abs(fall['y'] - symbol['y']) < space and fall['x'] - tip < 6 * space):
+                return entry, peak
+    if entry.onset not in sung:
+        return first, last
+    if first.onset not in sung and entry.length == 0.5 and last.onset == entry.onset + entry.length:
+        return entry, last
+    # The right end can fall between the final syllable and a new word.
+    if last.onset >= entry.onset and last.onset in sung and last.length == 1 and tip > last.x + space:
+        for p in own:
+            if (p.onset == last.onset + 1 and p.onset in sung and 0 < p.x - tip <= 3.5 * space
+                    and (first.onset not in sung or p.length >= 2)):
+                return entry, p
+    return first, last
+
+
 def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
-                  levels: list, anchors: dict, staves: list, bar: dict) -> _Anchor:
+                  levels: list, anchors: dict, staves: list, bar: dict, wedges: dict) -> _Anchor:
     """Use the vocal attack when a printed wedge starts between voices."""
     x = symbol['x']
     own = [p for p in anchors[i] if p.bar == first.bar and not p.rest and p.time < last.time]
     if first.rest:
         entry = [p for p in own if p.onset == first.onset + first.length and first.x < x < p.x <= x + 3 * space]
         return min(entry, key=lambda p: p.voice, default=first)
+    # A moving part can mark the start of a hairpin during a sustained note.
+    system = staves[i].get('system')
+    if system is not None and abs(x - first.x) > 3 * space and last.bar <= first.bar + 1:
+        peers = {k for k, group in wedges.items() if i != k and staves[k].get('system') == system
+                 for other, *_ in group if other['mark'] == symbol['mark']
+                 and abs(other['x'] - x) <= 3 * space and abs(other['x2'] - symbol['x2']) <= space}
+        beats = {p.onset for k in peers for p in anchors[k] if p.bar == first.bar and p.time < last.time
+                 and not p.rest and abs(p.x - x) < space}
+        if len(beats) == 1:
+            beat = beats.pop()
+            for p in own:
+                if p.voice == first.voice and p.onset < beat < p.onset + p.length:
+                    return replace(p, x=x, onset=beat, length=p.onset + p.length - beat)
     # A stem change can put the pickup chord in the other voice before a shared downbeat.
     if last.bar > first.bar and x - first.x > 2 * space:
         chord = [p for p in own if p.voice != first.voice and abs(p.x - x) < space]
@@ -1805,6 +1860,14 @@ def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str
                 and 0 <= x - level['x'] <= 4 * space and abs(level['y'] - symbol['y']) < space):
             return attack
     if first.length == 0.5:
+        # Prefer the pickup when the opening is midway between two sung eighths.
+        if last.bar == first.bar + 1 and not last.onset and first.x + space < x:
+            sung = {n['onset'] for n in bar['notes'] if n.get('lyric')}
+            for p in own:
+                if (p.voice == first.voice and p.length == first.length and p.onset == first.onset + first.length
+                        and first.onset in sung and p.onset in sung and 0 < p.x - x < x - first.x + 0.5 * space
+                        and p.onset == max(q.onset for q in own)):
+                    return p
         # A passing eighth in the lower voice can precede the next shared attack.
         if first.voice == 2 and x > first.x and any(
                 p.voice == 1 and p.onset < first.onset < p.onset + p.length for p in own):
@@ -2030,8 +2093,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                             break
                 end = replace(end, voice=1)
             if 'rows' not in staves[i]:
+                if symbol['mark'] == 'crescendo':
+                    first, end = _sung_rise(first, end, symbol, space, anchors[i],
+                                            staff_bars[i][first.bar], levels, group)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
-                                      staff_bars[i][first.bar])
+                                      staff_bars[i][first.bar], wedges)
                 if start != first:
                     first = start
                     end = replace(end, voice=first.voice)
