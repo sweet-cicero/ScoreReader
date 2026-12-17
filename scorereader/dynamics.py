@@ -440,6 +440,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                     distant = _at_barline(own, right, x2, edges, space, clearance=2.5)
                     if distant.x - x2 > 8 * space:
                         right = distant
+        # If the tip reaches the downbeat, keep the preceding attack near the other end.
+        if ('rows' in staff and start.time == right.time and start.bar == left.bar + 1
+                and not left.rest and not start.rest and x - left.x <= 2 * space
+                and abs(x2 - start.x) <= space and x2 - x > 2.5 * space):
+            start = left
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
             left = start
@@ -779,6 +784,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         for symbol, first, last, side, space in group:
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
             if 'rows' in staves[i]:
+                # A later level cannot extend a wedge past the start of the opposite wedge.
+                if end.time > last.time and any(
+                        m['mark'] != symbol['mark'] and start.time == last.time and start.voice == first.voice
+                        and position == side and 0 < m['x'] - symbol['x2'] < 4 * space
+                        and abs(m['y'] - symbol['y']) < space
+                        for m, start, _, position, _ in group):
+                    end = last
                 end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
             # An upper wedge can start on a chord and end during a held soprano note.

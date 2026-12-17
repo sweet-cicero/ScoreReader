@@ -265,6 +265,23 @@ class DynamicsTest(unittest.TestCase):
         wedge, level = attach(self.staves, {0: [dict(notes=notes)]}, marks)
         self.assertEqual((wedge['end_onset'], level['onset']), (1, 1.5))
 
+    def test_scan_wedge_across_a_close_barline(self):
+        self.staves[0]['barlines'] = [150]
+        bars = {0: [dict(notes=[dict(x=134, onset=1, length=1)]),
+                    dict(notes=[dict(x=175, onset=0, length=2)])]}
+        mark = dict(mark='crescendo', x=150, x2=181, y=80)
+        wedge, = attach(self.staves, bars, [mark])
+        self.assertEqual((wedge['bar'], wedge['onset'], wedge['end_bar'], wedge['end_onset']), (0, 1, 1, 0))
+
+    def test_level_after_opposite_wedges(self):
+        bars = {0: [dict(notes=[dict(x=100, onset=0, length=2), dict(x=135, onset=2, length=2)]),
+                    dict(notes=[dict(x=180, onset=0, length=4)])]}
+        marks = [dict(mark='crescendo', x=80, x2=115, y=80),
+                 dict(mark='diminuendo', x=135, x2=182, y=80), dict(mark='p', x=195, y=85)]
+        rise, fall, level = attach(self.staves, bars, marks)
+        self.assertEqual((rise['end_bar'], rise['end_onset']), (0, 2))
+        self.assertEqual((fall['onset'], fall['end_bar'], level['bar']), (2, 1, 1))
+
     def test_shared_tip_before_a_separate_level(self):
         notes = [dict(x=x, onset=t, length=1, voice=v) for x, t in [(140, 0), (190, 1)] for v in (1, 2)]
         bars = {1: [dict(notes=notes), dict(notes=[dict(x=235, onset=0, length=2)])]}
