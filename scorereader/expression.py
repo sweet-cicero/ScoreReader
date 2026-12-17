@@ -260,7 +260,7 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
-    section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the previous )|with the refrain\]', text, re.I))
+    section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the (?:previous|preceding) )|with the refrain\]', text, re.I))
     refers_back = section or 'above' in text.lower().split(':')[0].split() or text.lstrip('(').lower().startswith(
         ('repeat after ', 'after '))
     choices = []

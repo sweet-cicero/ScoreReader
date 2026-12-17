@@ -211,6 +211,15 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
         self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
 
+    def test_quoted_repeat_below_a_block_of_verses(self):
+        staves = _STAVES + [dict(x0=20, x1=500, lines=[230, 240, 250, 260, 270])]
+        for adjective in ('previous', 'preceding'):
+            text = f'(Repeat the {adjective} sticheron, “We sing,” and then continue with the following.)'
+            words = [_word(t, 45 + i * 25, 490) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, staves)
+            self.assertEqual((mark['text'], mark['staff'], mark['target_x']), (text, 1, 500))
+            self.assertEqual(dynamics._staff(staves, mark), (1, 'below', 10))
+
     def test_centered_repeat_and_inline_repeat(self):
         staves = _STAVES + [dict(x0=20, x1=500, lines=[280, 290, 300, 310, 320])]
         for x, y, staff, target in [(210, 220, 0, 500), (210, 260, 1, 220), (40, 220, 1, 50)]:
