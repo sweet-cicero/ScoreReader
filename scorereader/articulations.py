@@ -42,6 +42,30 @@ def _comma(piece: np.ndarray) -> bool:
     return bool(mid > 0.56 and mid - centers[-max(1, h // 7):].mean() > 0.15)
 
 
+def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
+    """Check both sides of a curved fermata above or below the dot."""
+    r = round(1.6 * sp)
+    cx, cy = round(x), round(y)
+    if min(cx, cy) < r or cx + r >= bare.shape[1] or cy + r >= bare.shape[0]:
+        return False
+    patch = bare[cy - r:cy + r + 1, cx - r:cx + r + 1]
+    for side in (patch, patch[::-1]):
+        # A neighboring notehead does not wrap around the dot.
+        wings = side[r - round(0.28 * sp):r + round(0.18 * sp)]
+        margin = round(0.47 * sp)
+        if not wings[:, :r - margin].any() or not wings[:, r + margin:].any():
+            continue
+        center = max(1, round(0.28 * sp))
+        # The two ends and the center of the arc must belong to the same stroke.
+        _, groups = cv2.connectedComponents(side[:r + round(0.18 * sp)])
+        ends = groups[-len(wings):]
+        arc = groups[:r - round(0.32 * sp), r - center:r + center]
+        for group in set(np.unique(ends[:, :r - margin])) & set(np.unique(ends[:, r + margin:])):
+            if group and (arc == group).any(axis=0).mean() >= 0.85:
+                return True
+    return False
+
+
 def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
     """Reject a semicolon, an exclamation point, or the curved end of a letter."""
     def area(x0, x1, y0, y1):
@@ -49,6 +73,8 @@ def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float)
                       max(0, round(x + x0 * sp)):max(0, round(x + x1 * sp))]
         return sample.sum() / sp ** 2
 
+    if _inside_arc(bare, x, y, sp):
+        return False
     if max(area(-0.45, 0.45, -1.1, -0.74), area(-0.45, 0.45, 0.74, 1.1)) > 0.065:
         return False
     if area(0.46, 1.05, -0.65, 0.3) > 0.12:
@@ -154,6 +180,9 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
 
 
 def _near_head(heads: list[dict], x: float, y: float, sp: float, mark: str) -> dict | None:
+    if mark in ('breath-mark', 'staccato') and any(
+            abs(h['cx'] - x) < 0.4 * sp and abs(h['cy'] - y) < 0.4 * sp for h in heads):
+        return None
     if mark in ('breath-mark', 'caesura'):
         # A slash can produce a false notehead inside the caesura.
         earlier = [h for h in heads if 0.25 * sp <= x - h['cx'] <= 22 * sp
@@ -275,8 +304,14 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
     left, row, width, height, _ = stats.T
     words = layers.get('words') or ()
 
-    def in_words(cx: float, cy: float) -> bool:
-        return any(row['x0'] <= cx <= row['x1'] and row['top'] <= cy <= row['bottom'] for row in words)
+    def in_words(cx: float, cy: float, mark: str, fill: float = 1.0) -> bool:
+        # A group of tenuto marks can produce a sparse text row without a single letter.
+        for row in words:
+            if row.get('few') and (mark == 'breath-mark' or (mark == 'tenuto' and fill >= 0.75)):
+                continue
+            if row['x0'] <= cx <= row['x1'] and row['top'] <= cy <= row['bottom']:
+                return True
+        return False
 
     out = []
     for i, staff in enumerate(staves):
@@ -294,9 +329,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             target = _near_head(own, cx, cy, sp, mark)
             if mark == 'breath-mark' and not _isolated_comma(bare, cx, cy, sp, top):
                 continue
-            if target is not None and not in_words(cx, cy):
+            if target is not None and not in_words(cx, cy, mark):
                 out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         for cx, cy, target_x in _between_heads(bare, own, sp):
+            # The two edges of a printed staff line can survive the removal of its center.
+            if min(abs(line - cy) for line in staff['rows']) <= max(1, staff.get('thick', 0.1 * sp) / 2):
+                continue
             out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=target_x))
         joined = ((left >= staff['x0']) & (left <= staff['x1']) & (row > top - 5 * sp)
                   & (row < bottom + 4 * sp) & (width > 1.45 * sp) & (width < 4.5 * sp)
@@ -309,7 +347,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             dx, dy, sw, sh = stroke
             cx, cy = x + dx + sw / 2, y + dy + sh / 2
             target = _near_head(own, cx, cy, sp, 'tenuto')
-            if target is None or abs(target['cx'] - cx) > 0.6 * sp or in_words(cx, cy):
+            if target is None or abs(target['cx'] - cx) > 0.6 * sp or in_words(cx, cy, 'tenuto'):
                 continue
             out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         # A cue uses a small head and a short tenuto in a full-size staff.
@@ -327,7 +365,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             if not 0 <= round(head['cy']) < len(bare):
                 continue
             line = bare[round(head['cy']), max(0, round(cx - sp)):round(cx + sp)]
-            if 0.35 * sp <= line.sum() <= 0.68 * sp and not in_words(cx, cy):
+            if 0.35 * sp <= line.sum() <= 0.68 * sp and not in_words(cx, cy, 'tenuto'):
                 out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=float(head['cx'])))
         for k in np.flatnonzero(keep):
             x, y, w, h, count = map(int, stats[k])
@@ -349,6 +387,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     continue
                 mark = 'breath-mark'
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:
+                if sw > 1.54 and sh < 0.13:
+                    continue
                 if fill < 0.77:
                     # A slur can add a short spur to a horizontal stroke.
                     if sh > 0.2 or sw > 1.25 or (labels[y:y + h, x:x + w] == k).mean(axis=1).max() < 0.95:
@@ -360,7 +400,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             else:
                 continue
             target = _near_head(own, cx, cy, sp, mark)
-            if target is None or (mark != 'accent' and in_words(cx, cy)):
+            if target is None or (mark != 'accent' and in_words(cx, cy, mark, fill)):
                 continue
             if mark in ('staccato', 'tenuto'):
                 if mark == 'tenuto' and abs(target['cx'] - cx) > 0.4 * sp and abs(target['cy'] - cy) < 2.1 * sp:
@@ -368,10 +408,11 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'tenuto' and sw > 1.54 and (abs(rel + 1) < 0.18 or abs(rel - 5) < 0.18):
                     continue
                 if mark == 'staccato':
+                    if _inside_arc(bare, cx, cy, sp):
+                        continue
                     # A slur can leave a short fragment along one edge of a staff line.
-                    if abs(target['cy'] - cy) > 2.1 * sp and any(
-                            abs(line - cy) < 0.18 * sp and min(abs(line - y), abs(line - y - h)) < 0.1 * sp
-                            for line in staff['rows']):
+                    shifted = abs(target['cx'] - cx) > 0.18 * sp or abs(target['cy'] - cy) > 1.8 * sp
+                    if shifted and any(abs(line - cy) < 0.18 * sp for line in staff['rows']):
                         continue
                     # A letter i has a dot above a vertical stroke in the lyrics.
                     radius = round(0.14 * sp)

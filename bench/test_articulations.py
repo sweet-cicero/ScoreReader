@@ -160,6 +160,39 @@ class ArticulationTest(unittest.TestCase):
         marks = detect({'bare': self.bare}, [self.staff], self.heads)
         self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
 
+    def test_separate_lyrics_from_sparse_rows_of_marks(self):
+        cv2.rectangle(self.bare, (209, 70), (231, 72), 1, -1)
+        cv2.circle(self.bare, (505, 65), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 65), (510, 74), (507, 79), (501, 83)])], False, 1, 2)
+        row = dict(x0=60, x1=580, top=55, bottom=86)
+        self.heads[1]['stems'] = [dict(end=60, direction='up')]
+        for few, expected in [(True, ['breath-mark', 'tenuto']), (False, [])]:
+            layers = dict(bare=self.bare, words=[dict(row, few=few)])
+            marks = detect(layers, [self.staff], self.heads)
+            self.assertCountEqual([m['mark'] for m in marks], expected)
+
+    def test_no_staccato_inside_a_small_inverted_fermata(self):
+        cv2.circle(self.bare, (340, 207), 4, 1, -1)
+        cv2.ellipse(self.bare, (340, 207), (12, 11), 0, 0, 180, 1, 2)
+        self.assertEqual(self.read(), [])
+
+    def test_no_tenuto_at_the_peak_of_a_slur(self):
+        cv2.rectangle(self.bare, (202, 109), (238, 110), 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_no_staccato_in_a_notehead(self):
+        self.heads.append(dict(cx=460, cy=110, staff=0, stems=[]))
+        cv2.circle(self.bare, (460, 110), 4, 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_breath_mark_between_separate_strokes(self):
+        cv2.circle(self.bare, (505, 65), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 65), (510, 74), (507, 79), (501, 83)])], False, 1, 2)
+        cv2.line(self.bare, (497, 44), (513, 44), 1, 1)
+        cv2.line(self.bare, (477, 59), (477, 75), 1, 2)
+        cv2.line(self.bare, (533, 59), (533, 75), 1, 2)
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 
