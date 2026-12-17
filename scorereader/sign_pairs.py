@@ -34,6 +34,9 @@ def _separate(bare, staff, upper, lower, gap):
     """Keep separate signs if the paper has ink at both pitches."""
     space = staff['space']
     sign = upper['sign']
+    # An orphan stem can cause two sharp readings on one flat. Preserve both for the stem check.
+    if sign == 1 and upper.get('from_orphan_stem') and lower.get('from_orphan_stem'):
+        return
     x = min(upper['cx'], lower['cx'])
     y = staff['rows'][2] - round(upper['place']) * space / 2
     marks = _marks(bare, x, y, space, sign, gap)
