@@ -44,6 +44,10 @@ def _shape(piece: np.ndarray, space: float) -> tuple[str, float] | None:
     middle = (basis @ ends).mean(axis=1).round().astype(int).clip(0, height - 1)
     if np.mean(piece[middle[opened], np.flatnonzero(opened)]) > 0.17:
         return None
+    # A short slur and a lyric hyphen can join near the narrow end.
+    edge = x > 0.90 if left < right else x < 0.10
+    if width < 5 * space and not np.any((runs == 2) & edge) and error[keep].mean() > 0.04 * space:
+        return None
     if width < 3.6 * space and (keep.mean() < 0.81 or width < 2.1 * height):
         return None
     if np.median(piece.sum(axis=0)[opened]) > 0.91 * space:

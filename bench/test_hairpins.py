@@ -157,6 +157,15 @@ def test_nested_slurs() -> None:
     assert detect(layers, [dict(rows=[40, 60, 80, 100, 120])]) == []
 
 
+def test_hyphen_below_slur() -> None:
+    for width in (70, 82):
+        grey = np.full((320, 320), 255, np.uint8)
+        cv2.line(grey, (90, 221), (90 + width, 209), 0, 2, cv2.LINE_AA)
+        cv2.line(grey, (108, 227), (78 + width, 227), 0, 2, cv2.LINE_AA)
+        layers = dict(ink=(grey < 140).astype(np.uint8), space=24, grey=grey)
+        assert detect(layers, [dict(rows=[40, 60, 80, 100, 120])]) == []
+
+
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
@@ -168,4 +177,5 @@ if __name__ == '__main__':
     test_open_tip_and_slurs()
     test_slur_over_lyric_extension()
     test_nested_slurs()
+    test_hyphen_below_slur()
     print('Hairpin tests passed.')
