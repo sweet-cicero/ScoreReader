@@ -20,9 +20,9 @@ def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     if not match:
         match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
     if not match:
-        match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ([𝅝𝅗𝅥♩♪]\.?)', text)
+        match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ([𝅝𝅗𝅥♩♪]\.?|pulse)', text)
     if not match:
-        raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo or a second beat.')
+        raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo, a second beat, or pulse.')
     name, denominator = _BEATS[match[1]]
     dotted = bool(match[2])
     beat = Fraction(3, 2 * denominator) if dotted else Fraction(1, denominator)
@@ -222,7 +222,15 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
                 break
             rate += digit
             right = c['x1']
-        if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–~][1-9][0-9]{1,2})?', rate):
+        # A pulse equation gives a beat unit without a numeric playback rate.
+        if (not rate and not approximate and ''.join(c['text'] for c in digits[:5]) == 'pulse'
+                and len(digits) >= 5 and digits[0]['x0'] - right < size
+                and all(b['x0'] - a['x1'] < 0.25 * size for a, b in zip(digits[:4], digits[1:5]))
+                and (len(digits) == 5 or not digits[5]['text'].isalpha()
+                     or digits[5]['x0'] - digits[4]['x1'] > 0.2 * size)):
+            rate = 'pulse'
+            right = digits[4]['x1']
+        elif not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–~][1-9][0-9]{1,2})?', rate):
             if not rate and not combined and _beat(note, set()):
                 if relation := _relation(chars, note, eq, beat, staves):
                     marks.append(relation)
@@ -234,7 +242,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
                          and abs(_baseline(c) - _baseline(eq)) < 0.4 * size and c['text'].strip()),
                         key=lambda c: c['x0'])
         words = ''.join(c['text'] for c in suffix[:8])
-        if words in ('orslower', 'orfaster') and suffix[0]['x0'] - right < size:
+        if rate != 'pulse' and words in ('orslower', 'orfaster') and suffix[0]['x0'] - right < size:
             rate += ' or ' + words[2:]
             right = suffix[min(7, len(suffix) - 1)]['x1']
         # The font box can extend into a different staff. Measure from the beat glyph baseline.

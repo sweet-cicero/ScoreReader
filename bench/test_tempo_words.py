@@ -22,6 +22,7 @@ def _export(symbols):
     parts = [bars[0]]
     assert not check_exports(parts, {})
     assert not check_split(parts, {})
+    return parts
 
 
 class TempoWordsTest(unittest.TestCase):
@@ -50,3 +51,24 @@ class TempoWordsTest(unittest.TestCase):
         symbol, = expression.vector(words, [_STAFF])
         self.assertEqual((symbol['text'], symbol['staff']), ('Largo*', 0))
         _export([symbol])
+
+    def test_pulse_equation_has_no_numeric_playback_rate(self):
+        from scorereader import metronome
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        def glyph(text, x):
+            return dict(text=text, x0=x, x1=x + 6, top=70, bottom=82, size=12, fontname='Text')
+
+        for unit in ('♩', '𝅗𝅥'):
+            with self.subTest(unit=unit):
+                chars = [glyph(unit, 40), glyph('=', 50)]
+                chars.extend(glyph(c, 60 + 6 * i) for i, c in enumerate('pulse'))
+                symbol, = metronome.vector(chars, set(), [_STAFF])
+                self.assertEqual(symbol['text'], unit + ' = pulse')
+                parts = _export([symbol])
+                xml = musicxml(parts)
+                self.assertIn('<per-minute>pulse</per-minute>', xml)
+                self.assertNotIn('<sound tempo=', xml)
+                self.assertIn('"^' + symbol['text'] + '"', to_abc(parts))
+                self.assertEqual(metronome.vector(chars + [glyph('s', 90)], set(), [_STAFF]), [])

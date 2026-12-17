@@ -437,7 +437,7 @@ def _marking_abc(item: dict) -> str:
     if mark == 'metronome':
         from .metronome import beat_name, tempo
         _, _, beat, speed = tempo(item.get('text', ''))
-        if beat_name(speed) or speed.startswith(('c. ', 'ca. ')):
+        if speed == 'pulse' or beat_name(speed) or speed.startswith(('c. ', 'ca. ')):
             # Verovio aborts if a quoted Q field has a nonnumeric value after the equals sign.
             side = '_' if item.get('placement') == 'below' else '^'
             return f'"{side}{item["text"]}"'

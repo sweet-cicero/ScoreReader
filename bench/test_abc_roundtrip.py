@@ -325,7 +325,7 @@ def _tempo_labels(text: str) -> list[str]:
     beat = r'[𝅝𝅗𝅥♩♪]\.?'
     rate = r'(?:ca?\. )?[1-9]\d{0,2}(?:[-–~][1-9]\d{0,2})?(?: or (?:slower|faster))?'
     limit = r'no (?:faster|slower) than [1-9]\d{0,2}'
-    match = re.fullmatch(rf'({beat} (?:= (?:{rate}|{beat})|{limit}))(?: \(({beat} = {beat})\))?', text)
+    match = re.fullmatch(rf'({beat} (?:= (?:{rate}|{beat}|pulse)|{limit}))(?: \(({beat} = {beat})\))?', text)
     assert match, f'Invalid tempo text {text!r}.'
     return [label for label in match.groups() if label]
 
@@ -1883,7 +1883,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             rate = symbol.findtext('per-minute', '')
                             limit = re.fullmatch(r'no (?:faster|slower) than \d+', rate)
                             numeric = re.fullmatch(r'(?:ca?\. )?\d+(?:[-–~]\d+)?(?: or (?:slower|faster))?', rate)
-                            if (limit or numeric) and symbol.findtext('beat-unit') in beat_names:
+                            if (limit or numeric or rate == 'pulse') and symbol.findtext('beat-unit') in beat_names:
                                 glyph = beat_names[symbol.findtext('beat-unit')]
                                 text = glyph + '.' * len(symbol.findall('beat-unit-dot')) + (' ' if limit else ' = ') + rate
                                 markings.append(dict(item, mark='metronome', text=text))
