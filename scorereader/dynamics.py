@@ -631,6 +631,28 @@ def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x
     return first, last
 
 
+def _phrase_tip(bars: list[dict], points: list[_Anchor], first: _Anchor, end: _Anchor,
+                x: float, space: float) -> _Anchor:
+    """Check the end of a tie or slur when the printed tip falls between two notes."""
+    for p in points:
+        if p.voice != first.voice or p.rest or not first.time < p.time < end.time or p.x >= x:
+            continue
+        notes = bars[p.bar]['notes']
+        closing = [n for n in notes if n.get('voice', 1) == p.voice and n.get('onset') == p.onset]
+        if (p.length == 4 and end.rest and end.bar == p.bar + 1 and x - p.x < 2.25 * space
+                and any(n.get('tie_stop') for n in closing)):
+            return p
+        if (first.bar != p.bar or end.bar != p.bar or p.onset != first.onset + first.length
+                or not any(n.get('slur_stop') for n in closing)
+                or not any(n.get('slur_start') and n.get('voice', 1) == first.voice
+                           and n.get('onset') == first.onset for n in notes)):
+            continue
+        if ((p.length == first.length == 1 and 0 < end.x - x and x - p.x < end.x - x + space)
+                or (p.length == first.length == 2 and end not in points and x - p.x < 2.5 * space)):
+            return p
+    return end
+
+
 def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
                       levels: list) -> tuple[_Anchor, _Anchor]:
     """A wide fortissimo on the downbeat can push a diminuendo over the next note."""
@@ -1070,6 +1092,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     end = last
                 end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
+            if 'rows' in staves[i]:
+                end = _phrase_tip(staff_bars[i], anchors[i], first, end, symbol['x2'], space)
             # An upper wedge can start on a chord and end during a held soprano note.
             if (side == 'above' and first.voice != 1 and first.bar == end.bar
                     and any(p.voice == 1 and not p.rest and p.time == first.time

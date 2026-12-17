@@ -7,6 +7,24 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_tip_between_a_slurred_pair_and_the_next_syllable(self):
+        for slur, expected in [(True, 1), (False, 2)]:
+            notes = [dict(x=80, onset=0, voice=1, length=1, slur_start=slur),
+                     dict(x=130, onset=1, voice=1, length=1, slur_stop=slur),
+                     dict(x=170, onset=2, voice=1, length=1)]
+            mark = dict(x=80, x2=154, y=80, mark='crescendo')
+            rise, = attach(self.staves, {0: [dict(notes=notes)]}, [mark])
+            self.assertEqual(rise['end_onset'], expected)
+
+    def test_tip_after_a_tied_whole_note_before_a_rest(self):
+        self.staves[0]['barlines'] = [120, 210]
+        bars = [dict(notes=[dict(x=80, onset=0, voice=1, length=4, tie_start=True)]),
+                dict(notes=[dict(x=175, onset=0, voice=1, length=4, tie_stop=True)]),
+                dict(notes=[], rests=[dict(x=235, onset=0, voice=1, length=1)])]
+        mark = dict(x=80, x2=195, y=80, mark='diminuendo')
+        fall, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((fall['end_bar'], fall['end_onset']), (1, 0))
+
     def test_parallel_diminuendos_lead_to_shared_piano(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 220))]
