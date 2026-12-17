@@ -1386,6 +1386,42 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
                 events[j] = i, symbol, aligned, None, side, space
 
 
+def _tied_target(end: _Anchor, symbol: dict, levels: list, bars: list[dict], space: float) -> _Anchor:
+    """Use the level on the tied downbeat when the taper ends between the tied notes."""
+    if (symbol['mark'] != 'diminuendo' or end.rest or end.length < 2
+            or symbol['x2'] - end.x < space or end.bar + 1 >= len(bars)):
+        return end
+    for level, point, _ in levels:
+        if (point.time != (end.bar + 1, 0) or level['mark'] not in ('p', 'pp', 'ppp')
+                or not 0 < point.x - symbol['x2'] <= 5 * space):
+            continue
+        tied = {n['midi'] for n in bars[end.bar]['notes'] if n.get('tie_start') and 'midi' in n
+                and n['onset'] == end.onset and n.get('voice', 1) == end.voice}
+        if any(n.get('tie_stop') and not n['onset'] and n.get('midi') in tied
+               and n.get('voice', 1) == end.voice for n in bars[point.bar]['notes']):
+            return replace(point, voice=end.voice)
+    return end
+
+
+def _continued_wedges(events: list, staves: list[dict], bars: dict[int, list[dict]]) -> None:
+    """Carry a printed wedge through the last note when the next system continues the change."""
+    for j, (i, mark, start, end, side, space) in enumerate(events):
+        staff = staves[i]
+        if (end is None or 'rows' in staff or staff.get('number') is None or staff.get('system') is None
+                or end.rest or not end.length or not 0 <= staff.get('x1', 0) - mark['x2'] < 2.5 * space
+                or mark['x2'] - end.x < 2 * space):
+            continue
+        release = _end(bars[i])
+        if not release or release.time != (end.bar, end.onset + end.length):
+            continue
+        for k, other, attack, tip, position, gap in events:
+            if (tip is not None and other['mark'] == mark['mark'] and position == side
+                    and staves[k].get('number') == staff['number'] and staves[k].get('system') == staff['system'] + 1
+                    and attack.time == (0, 0) and abs(other['x'] - attack.x) < 2 * gap):
+                events[j] = i, mark, start, replace(release, voice=end.voice), side, space
+                break
+
+
 def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel attacks to locate shared hairpin tips in a printed system."""
     groups = {}
@@ -2172,6 +2208,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 if symbol['mark'] == 'crescendo':
                     first, end = _sung_rise(first, end, symbol, space, anchors[i],
                                             staff_bars[i][first.bar], levels, group)
+                end = _tied_target(end, symbol, levels, staff_bars[i], space)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
                                       staff_bars[i][first.bar], wedges)
                 if start != first:
@@ -2181,6 +2218,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
     _vector_tips(events, staves, anchors)
+    _continued_wedges(events, staves, staff_bars)
     _release_levels(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
     for i, symbol, first, last, side, space in events:
