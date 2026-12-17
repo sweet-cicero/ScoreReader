@@ -11025,14 +11025,16 @@ def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
         return []
     # Sample each space away from the staff lines. A staff line can hide the true width of a stroke.
     centers = []
-    for y in rows[:4]:
+    for i, y in enumerate(rows[:4]):
+        # A sharp can touch the middle of the barline. Both ends must remain thin.
+        limit = 0.65 if i in (1, 2) else 0.45
         band = ink[round(y + 0.33 * space):round(y + 0.67 * space), first:last]
         if not band.size:
             return []
         dark = band.mean(axis=0) >= 0.7
         edges = np.flatnonzero(np.diff(np.r_[0, dark, 0]))
         middle = [first + (a + b - 1) / 2 for a, b in zip(edges[::2], edges[1::2])
-                  if 0.07 * space <= b - a <= 0.42 * space]
+                  if 0.07 * space <= b - a <= limit * space]
         if not middle:
             return []
         centers.append(np.array(middle))
@@ -11045,7 +11047,7 @@ def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
         points = np.array([x] + [cs[np.argmin(abs(cs - x))] for cs in centers[1:]])
         slope = (points[-1] - points[0]) / (3 * space)
         mid = float(points.mean())
-        if not 0.015 <= abs(slope) <= 0.1:
+        if abs(slope) > 0.1:
             continue
         if np.max(abs(points - mid - (np.arange(4) - 1.5) * space * slope)) > 0.085 * space:
             continue
@@ -11076,7 +11078,8 @@ def _add_sloping_bars(ink: np.ndarray, staves: list[dict], out: dict) -> None:
         gap = lower['rows'][2] - upper['rows'][2]
         for x, slope in strokes[i]:
             for other_x, other_slope in strokes[i + 1]:
-                if slope * other_slope <= 0 or abs(slope - other_slope) > 0.04:
+                # A small tilt can disappear on one staff after the scan is straightened.
+                if max(abs(slope), abs(other_slope)) < 0.015 or abs(slope - other_slope) > 0.04:
                     continue
                 if abs(x + gap * (slope + other_slope) / 2 - other_x) > 0.6 * space:
                     continue
