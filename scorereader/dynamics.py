@@ -841,6 +841,13 @@ def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x
     if (first.bar < last.bar and last.onset > 0 and x2 >= margin - 2.5 * space
             and x2 - last.x > 2.5 * space and not any(p.time > last.time for p in points)):
         last = replace(last, onset=last.onset + last.length, x=x2)
+    # A wedge over two final quarters can stop short of the right barline.
+    if (first.bar < last.bar and last in points and last.length == 1 and not last.rest
+            and 0 <= margin - x2 <= 4 * space and x2 - last.x > max(margin - x2, 3 * space)
+            and not any(p.time > last.time for p in points)
+            and any(p.voice != last.voice and p.time == last.time and p.length == last.length
+                    and not p.rest for p in points)):
+        last = replace(last, onset=last.onset + last.length, x=x2)
     # A shared wedge can start to the right of a chord when one part holds the whole bar.
     if first.onset > 0 and first.x - x >= space and last.bar == first.bar + 1 and last.onset == 0:
         opening = [p for p in points if p.bar == first.bar and p.onset == 0 and not p.rest]
@@ -1232,6 +1239,49 @@ def _before_tie(events: list, staves: list[dict], staff_bars: dict[int, list[dic
                 start = replace(end, onset=note['onset'], voice=first.voice, length=note['length'])
                 events[j] = k, wedge, start, replace(end, voice=first.voice), side, space
                 break
+
+
+def _choir_targets(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """Use a repeated choir level to check a short wedge on the same beat."""
+    levels = {}
+    for i, symbol, note, end, _, space in events:
+        if (symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]
+                and not note.rest and abs(symbol['x'] - note.x) <= 1.5 * space):
+            key = staves[i]['system'], symbol['mark'], note.time
+            levels.setdefault(key, {})[i] = (symbol, note)
+    original = tuple(events)
+    for (system, _, time), group in levels.items():
+        if len(group) < 3:
+            continue
+        center = median(level['x'] for level, _ in group.values())
+        # A short tip can stop before the shared attack to leave room for a level or a slur.
+        for j, (i, wedge, start, end, side, space) in enumerate(original):
+            if (end is None or staves[i].get('system') != system or end.bar != time[0]
+                    or end.time >= time or end.rest or not 0 < center - wedge['x2'] <= 6 * space):
+                continue
+            if time[1] == end.onset + end.length and end.length == 1:
+                peers = {k for k, other, a, z, _, _ in original if k in group and z is not None and k != i
+                         and other['mark'] == wedge['mark'] and a.time == start.time and z.time == time
+                         and abs(other['x'] - wedge['x']) <= 3 * space
+                         and abs(other['x2'] - wedge['x2']) <= 5 * space}
+                if len(peers) < 3:
+                    continue
+                target = next((p for p in anchors[i] if p.voice == start.voice and p.time == time
+                               and not p.rest and abs(p.x - center) <= 1.5 * space), None)
+            elif (side == 'below' and i + 1 in group and end.onset < time[1] < end.onset + end.length
+                  and staves[i].get('number', 0) >= 4):
+                # A level between the piano staves can align with an attack in the lower staff.
+                level, lower = group[i + 1]
+                if (abs(level['y'] - wedge['y']) > space or abs(lower.x - center) > space
+                        or not any(k < i and k in group and z is not None and z.time == time and a.time == start.time
+                                   and other['mark'] == wedge['mark'] and abs(other['x2'] - wedge['x2']) < 2 * space
+                                   for k, other, a, z, _, _ in original)):
+                    continue
+                target = replace(end, onset=time[1], x=lower.x, length=Fraction(0))
+            else:
+                continue
+            if target is not None:
+                events[j] = i, wedge, start, target, side, space
 
 
 def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
@@ -2219,6 +2269,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             events.append((i, symbol, first, end, side, space))
     _vector_tips(events, staves, anchors)
     _continued_wedges(events, staves, staff_bars)
+    _choir_targets(events, staves, anchors)
     _release_levels(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
     for i, symbol, first, last, side, space in events:

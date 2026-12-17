@@ -1135,6 +1135,44 @@ class DynamicsTest(unittest.TestCase):
         result, = attach(self.staves, {0: [bar]}, [mark])
         self.assertEqual((result['onset'], result['end_onset']), (2, 4))
 
+    def test_short_choir_wedge_before_a_shared_level(self):
+        staves = [dict(x0=10, x1=400, rows=[100 + 120 * i + 10 * j for j in range(5)],
+                       system=0, number=i) for i in range(4)]
+        bars = {i: [dict(notes=[dict(x=x, onset=t, length=1, voice=1)
+                                for t, x in enumerate((80, 114, 148, 182))])] for i in range(4)}
+        marks = [dict(x=148, y=80 + 120 * i, mark='f') for i in range(4)]
+        marks += [dict(x=53, x2=98, y=80, mark='crescendo')]
+        marks += [dict(x=55, x2=134, y=80 + 120 * i, mark='crescendo') for i in range(1, 4)]
+        for count, onset in ((7, 1), (8, 2)):
+            result = attach(staves, bars, marks[:count])
+            tip = next(m for m in result if m['staff'] == 0 and m['mark'] == 'crescendo')
+            self.assertEqual(tip['end_onset'], onset)
+
+    def test_choir_and_piano_wedges_end_on_the_lower_piano_attack(self):
+        staves = [dict(x0=10, x1=400, rows=[100 + 120 * i + 10 * j for j in range(5)],
+                       system=0, number=i) for i in range(6)]
+        bars = {i: [dict(notes=[dict(x=80, onset=0, length=4, voice=1)]),
+                    dict(notes=[dict(x=200, onset=0, length=2, voice=1),
+                                dict(x=290, onset=2, length=2, voice=1)])] for i in range(6)}
+        bars[4][1] = dict(notes=[dict(x=200, onset=0, length=4, voice=1)])
+        marks = [dict(x=80, x2=255, y=y, mark='diminuendo') for y in (80, 659)]
+        marks += [dict(x=290, y=y, mark='p') for y in (80, 200, 664)]
+        marks[1]['staff'] = 4
+        marks[-1]['staff'] = 5
+        for count, onset in ((4, 0), (5, 2)):
+            result = attach(staves, bars, marks[:count])
+            tip = next(m for m in result if m['staff'] == 4 and m['mark'] == 'diminuendo')
+            self.assertEqual((tip['end_bar'], tip['end_onset']), (1, onset))
+
+    def test_final_wedge_above_two_quarter_notes(self):
+        for voices, onset in (([1], 3), ([1, 2], 4)):
+            bars = [dict(notes=[dict(x=80, onset=0, length=4, voice=1)]),
+                    dict(notes=[dict(x=210, onset=0, length=3, voice=1)] +
+                               [dict(x=305, onset=3, length=1, voice=v) for v in voices])]
+            mark = dict(x=80, x2=365, y=80, mark='diminuendo')
+            tip, = attach(self.staves, {0: bars}, [mark])
+            self.assertEqual((tip['end_bar'], tip['end_onset']), (1, onset))
+
     def test_long_wedge_to_final_release(self):
         bars = [dict(notes=[dict(x=60, onset=0, length=4)]),
                 dict(notes=[dict(x=210, onset=0, length=3), dict(x=328, onset=3, length=1)])]
