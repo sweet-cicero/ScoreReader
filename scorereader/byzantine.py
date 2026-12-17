@@ -1171,8 +1171,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             elif family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_BARLINES:
                 pending_bar = True
             elif family == 'Neanes' and cd in NEANES_MARTYRIA:
+                pending_bar = True
                 cur_dia = _snap_to_pitch_class(cur_dia, NEANES_MARTYRIA[cd] % 7)
             elif family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_MARTYRIA:
+                pending_bar = True
                 cur_dia = _snap_to_pitch_class(cur_dia, EZ_MARTYRIA[cd] % 7)
 
         for qi in q_indices:

@@ -39,6 +39,34 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual((result['bar'], result['onset']), (0, 6))
         self.assertEqual(check_exports(parts, names), {})
 
+    @staticmethod
+    def _row_break(family, count, with_martyria):
+        font, note, martyria = (('Neanes', 0xE000, 0xE13C) if family == 'Neanes'
+                                else ('EZPsaltica', 0x30, 0x6D))
+
+        def row(y, codes):
+            return dict(y=y, items=[dict(font=font, code=code, size=16, x0=x * 24, cx=x * 24 + 8, x1=x * 24 + 16)
+                                    for x, code in enumerate(codes, 1)])
+
+        start = [martyria] if with_martyria else []
+        rows = [row(50, [note] * count), row(100, start + [note, note])]
+        events, *_ = byzantine._attach_modifiers_and_emit(rows, family, 32, 'diatonic_di')
+        parts, names, notes = byzantine._build_bars_and_ison(events, 0, {})
+        repeat = dict(mark='repeat', staff=1, text='(Twice)', placement='below')
+        result, = byz_repeats.attach(parts, notes, [repeat])
+        return result['bar'], result['onset'], check_exports(parts, names)
+
+    def test_martyria_at_start_of_row_starts_a_bar(self):
+        for family in ('EZ', 'Neanes'):
+            with self.subTest(family=family):
+                self.assertEqual(self._row_break(family, 3, True), (1, 2, {}))
+
+    def test_row_break_without_martyria_keeps_the_bar(self):
+        self.assertEqual(self._row_break('EZ', 3, False), (0, 5, {}))
+
+    def test_martyria_after_one_beat_keeps_the_bar(self):
+        self.assertEqual(self._row_break('Neanes', 1, True), (0, 3, {}))
+
     def test_missing_font_descent(self):
         for baseline, expected_y in [(300, 77.5), (302, 75)]:
             char = dict(fontname='Serif', text='T', top=70, y0=300, upright=True,
