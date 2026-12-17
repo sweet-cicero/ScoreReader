@@ -66,6 +66,48 @@ def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
     return False
 
 
+def _comma_profile(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
+    """Check the upper lobe and the start of the tail after staff line removal."""
+    patch = bare[max(0, round(y - 0.76 * sp)):round(y + 0.76 * sp),
+                 max(0, round(x - 0.45 * sp)):round(x + 0.45 * sp)]
+    ink = patch[patch.any(axis=1)]
+    h, w = ink.shape
+    if h < max(6, 0.6 * sp):
+        return False
+    mass = ink.sum(axis=1)
+    if mass.max() < 0.48 * sp:
+        return False
+    centers = (ink @ np.arange(w)) / mass
+    neck = centers[round(0.55 * h):round(0.8 * h)].mean()
+    if neck < 0.5 * w:
+        return False
+    if h <= sp:
+        if y > top or (y > top - 0.32 * sp and centers[-max(1, h // 6):].mean() >= neck):
+            return False
+        # Small dots and wedges have straight sides or a centered tip.
+        lobe = ink[mass >= 0.72 * mass.max()]
+        mid = np.median(lobe.argmax(axis=1) + w - 1 - lobe[:, ::-1].argmax(axis=1)) / 2
+        if neck - mid < 0.035 * w:
+            return False
+        # A short slur can end at a staff line with a stroke to the right.
+        tip = slice(-max(1, h // 5), None)
+        if mass.max() > 0.9 * h or (centers[tip].mean() > neck and mass[tip].mean() > 0.36 * mass.max()):
+            return False
+    return True
+
+
+def _lyric_comma(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
+    """A small handwritten breath mark can sit directly below a comma in the lyric."""
+    patch = bare[max(0, round(y - 4.4 * sp)):max(0, round(y - 1.25 * sp)),
+                 max(0, round(x - sp)):round(x + sp)]
+    if not patch.size:
+        return False
+    _, _, stats, _ = cv2.connectedComponentsWithStats(patch)
+    return any(0.22 * sp <= w <= 0.55 * sp and 0.4 * sp < h < 0.92 * sp
+               and 0.35 < w / h < 0.8 and area > 0.62 * w * h
+               for _, _, w, h, area in stats[1:])
+
+
 def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
     """Reject a semicolon, an exclamation point, or the curved end of a letter."""
     def area(x0, x1, y0, y1):
@@ -76,7 +118,7 @@ def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float)
     # The end of a slur can leave a short stroke below the top line.
     if y > top and not area(-0.4, 0.4, (top - y) / sp - 1, (top - y) / sp - 0.12):
         return False
-    if _inside_arc(bare, x, y, sp):
+    if not _comma_profile(bare, x, y, sp, top) or _inside_arc(bare, x, y, sp):
         return False
     if max(area(-0.45, 0.45, -1.1, -0.74), area(-0.45, 0.45, 0.74, 1.1)) > 0.065:
         return False
@@ -221,7 +263,7 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
     start, _, mid, neck, lower, end = [part.mean() for part in np.array_split(centers, 6)]
     if w > 0.86 * sp:
         return 1.2 * sp < h < 1.85 * sp and mid > 0.67 and start > 0.49 and end < 0.24 and neck - end > 0.42
-    if h > 1.6 * sp:
+    if h > 1.7 * sp:
         # A closing parenthesis has a matching stroke on the left.
         left = bare[y:y + h, max(0, x - round(3 * sp)):x]
         if left.shape[1] >= w:
@@ -231,6 +273,9 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
         # A note stem extends straight upward from a wide notehead.
         return (0.28 < fill and w / h < 0.42 and mass.max() < 0.8 * w and start < 0.75
                 and max(mid, neck) > 0.64 and max(mid, neck, lower) - end > 0.14)
+    if (fill > 0.3 and w / h < 0.4 and start < 0.45 and neck > 0.65
+            and _lyric_comma(bare, x + w / 2, y + h / 2, sp)):
+        return True
     # A faint tail can break away at the bottom of the bend.
     if fill < 0.35 and 0.28 < w / h < 0.72 and start < 0.32 and neck > 0.76 and end > 0.66:
         ys, xs = np.nonzero(bare[y + h + 1:y + h + round(0.75 * sp), x:x + w])
@@ -715,14 +760,14 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if not _accent(labels[y:y + h, x:x + w] == k):
                     continue
                 mark = 'accent'
-            elif -4 < rel < 0.8 and 0.38 <= sw <= 1.15 and sh >= 0.72:
+            elif -4.5 < rel < 0.8 and 0.33 <= sw <= 1.15 and sh >= 0.72:
                 if any(m['mark'] == 'breath-mark' and abs(m['x'] - cx) < sp * 0.65
                        and abs(m['y'] - cy) < sp * 0.65 for m in out):
                     continue
                 piece = labels[y:y + h, x:x + w] == k
-                printed = (0.39 <= sw <= 1 and sh <= 1.65 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
+                printed = (-4 < rel and 0.39 <= sw <= 1 and sh <= 1.65 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
                            and _comma(piece) and _isolated_comma(bare, cx, cy, sp, top))
-                if not printed and not (-3.4 < rel < -0.18 and _written_comma(bare, piece, x, y, sp)):
+                if not printed and not (rel < -0.18 and _written_comma(bare, piece, x, y, sp)):
                     continue
                 mark = 'breath-mark'
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:

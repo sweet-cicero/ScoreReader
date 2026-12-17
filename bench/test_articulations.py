@@ -128,6 +128,22 @@ class ArticulationTest(unittest.TestCase):
         cv2.line(self.bare, (506, 65), (502, 70), 1, 2)
         self.assertEqual(self.read(), [(100, 'breath-mark'), (460, 'breath-mark')])
 
+    def test_small_wedges_above_the_notes(self):
+        for x in (100, 220, 340):
+            cv2.fillConvexPoly(self.bare, np.int32([(x - 5, 70), (x + 5, 70), (x, 89)]), 1)
+        self.assertEqual(self.read(), [])
+
+    def test_no_breath_on_a_corner_of_a_slur(self):
+        cv2.ellipse(self.bare, (500, 88), (50, 14), 0, 290, 352, 1, 4)
+        self.assertEqual(self.read(), [])
+
+    def test_short_breath_under_a_lyric_comma(self):
+        self.staff['rows'] = [130, 150, 170, 190, 210]
+        cv2.polylines(self.bare, [np.int32([(492, 55), (497, 63), (498, 73), (495, 81)])], False, 1, 2)
+        self.assertEqual(self.read(), [])
+        cv2.ellipse(self.bare, (495, 22), (3, 6), 0, 0, 360, 1, -1)
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
