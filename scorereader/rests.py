@@ -54,6 +54,43 @@ OUTSIDE = 1.45                       # its middle lies in the staff or at most t
 REACH = 0.2                          # a head whose middle lies in the rest, or this many staff spaces outside it, is no note
 
 
+def pickup_length(edges: dict[int, list[float]], plans: dict, rests: list[dict],
+                  beats: Fraction | None) -> Fraction | None:
+    """Find the pickup duration for a silent staff beside a single active staff."""
+    if not beats or len(edges) != 2 or any(len(xs) < 2 for xs in edges.values()):
+        return None
+    active = [i for i in edges if any(plans.get(i, ()))]
+    if len(active) != 1:
+        return None
+    singer = active[0]
+    silent = next(i for i in edges if i != singer)
+    # Repeated whole rests indicate a silent part. A single block can be a half rest.
+    blocks = [r for r in rests if r['staff'] == silent]
+    if len(blocks) != len(edges[silent]) + 1:
+        return None
+    for slot, block in enumerate(sorted(blocks, key=lambda r: r['x'])):
+        if (block.get('kind') != 'block' or not block.get('hangs') or block.get('sits')
+                or sum(x < block['x'] for x in edges[silent]) != slot):
+            return None
+    first, second = edges[singer][:2]
+    if any(r['staff'] == singer and r['x'] < first for r in rests):
+        return None
+    columns = plans[singer][0]
+    if len(columns) < 2 or any(not col for col in columns):
+        return None
+    lengths = {n['length'] for col in columns for n in col}
+    if len(lengths) != 1 or any(n.get('rest') for col in columns for n in col):
+        return None
+    duration = len(columns) * next(iter(lengths))
+    xs = [col[0]['x'] for col in columns] + [first]
+    # A missing note can also shorten a bar. Require a narrow bar with regular spacing to the barline.
+    gaps = [b - a for a, b in zip(xs, xs[1:])]
+    if (0 < duration < beats and first - xs[0] < 0.7 * (second - first)
+            and 0 < max(gaps) <= 1.4 * min(gaps)):
+        return duration
+    return None
+
+
 def _symnet_weights(weights: dict | None = None) -> dict | None:
     """Returns SymNet weights when neural classification is enabled, or None when disabled."""
     if weights is not None:
