@@ -1001,6 +1001,16 @@ def _is_mid_martyria_row(row: dict, family: str) -> bool:
     )
 
 
+def _shorten_for_gorgon(note: dict) -> None:
+    # The gorgon divides only the last beat. Keep the extension from an apli or dipli.
+    if note.get('_antikenoma'):
+        return
+    if note.get('_dotted'):
+        note['length'] = Fraction(3, 2)
+    else:
+        note['length'] = max(Fraction(1, 2), note['length'] - Fraction(1, 2))
+
+
 def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, init_scale: str,
                                init_ison: int | str | None = None,
                                explicit_pitch: bool = True,
@@ -1358,18 +1368,11 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     events[ei_f]['length'] = Fraction(1, 2)
                 pending_gorgon_next = True
             if 'gorgon_first_pair' in times and first_i > 0:
-                prev_ev = events[first_i - 1]
-                if not prev_ev.get('_antikenoma'):
-                    if prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
-                        prev_ev['length'] = Fraction(3, 2)
-                    else:
-                        prev_ev['length'] = Fraction(1, 2)
+                _shorten_for_gorgon(events[first_i - 1])
                 events[first_i]['length'] = Fraction(1, 2)
             if 'argon_gorgon' in times:
                 if len(emitted_indices) == 2 and first_i > 0:
-                    prev_ev = events[first_i - 1]
-                    if not prev_ev.get('_antikenoma'):
-                        prev_ev['length'] = Fraction(3, 2) if (prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2)) else Fraction(1, 2)
+                    _shorten_for_gorgon(events[first_i - 1])
                     events[first_i]['length'] = Fraction(1, 2)
                     if not has_antikenoma:
                         events[last_i]['length'] += Fraction(1)
@@ -1422,26 +1425,14 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     first_half = (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)) or \
                                  (family == 'EZ' and ((fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F)) or (fn == 'EZSpecialI' and cd in (0x47, 0x4F))))
                     if first_half and first_i > 0:
-                        prev_ev = events[first_i - 1]
-                        if not prev_ev.get('_antikenoma'):
-                            if prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
-                                prev_ev['length'] = Fraction(3, 2)
-                            else:
-                                prev_ev['length'] = Fraction(1, 2)
+                        _shorten_for_gorgon(events[first_i - 1])
                         events[first_i]['length'] = Fraction(1, 2)
                     else:
                         events[first_i]['length'] = Fraction(1, 2)
                         events[last_i]['length'] = Fraction(1, 2)
                 elif first_i > 0:
-                    prev_ev = events[first_i - 1]
-                    if prev_ev.get('_antikenoma'):
-                        events[first_i]['length'] = Fraction(1, 2)
-                    elif prev_ev.get('_dotted') or prev_ev['length'] >= Fraction(2):
-                        prev_ev['length'] = Fraction(3, 2)
-                        events[first_i]['length'] = Fraction(1, 2)
-                    else:
-                        prev_ev['length'] = Fraction(1, 2)
-                        events[first_i]['length'] = Fraction(1, 2)
+                    _shorten_for_gorgon(events[first_i - 1])
+                    events[first_i]['length'] = Fraction(1, 2)
 
             if 'parestigmene' in times:
                 events[last_i]['_dotted'] = True
