@@ -392,9 +392,11 @@ def _scan_rate(ink, rects, left, y, space):
                 continue
             band = crop[round(0.25 * h):round(0.82 * h), a:b]
             if band.sum(axis=1).max() >= 0.25 * (b - a):
-                # A slanted digit can extend beyond the dense columns.
-                a = max((x + width - left for x, _, width, _ in digits if x + width - left <= (a + b) / 2), default=a)
-                b = min((x - left for x, _, _, _ in digits if (a + b) / 2 <= x - left <= b), default=b)
+                # Keep the slanted digit edges. A digit joined to the dash has no separate edge.
+                middle = (a + b) / 2
+                a = max((x + width - left for x, _, width, _ in digits
+                         if a <= x + width - left <= middle), default=a)
+                b = min((x - left for x, _, _, _ in digits if middle <= x - left <= b), default=b)
                 lo, hi = _speed(crop[:, :a]), _speed(crop[:, b:])
                 if lo and hi and int(lo) < int(hi):
                     return lo + '-' + hi, top, right, bottom
@@ -432,7 +434,7 @@ def _equals(space, rects):
     import numpy as np
 
     xs, ys, ws, hs, areas = rects.T
-    bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs < 0.4 * space)
+    bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs <= 0.42 * space)
                  & (hs < ws * 0.4) & (areas > 0.55 * ws * hs)]
     for x, top, w, h, _ in bars:
         lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.22 * space)

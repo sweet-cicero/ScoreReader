@@ -287,6 +287,29 @@ class MetronomeTest(unittest.TestCase):
             ink[:, 260:] = 0
             self.assertEqual(metronome.scan(dict(ink=ink, space=30), [staff]), [])
 
+    def test_range_dash_joined_to_last_digit_of_first_number(self):
+        import numpy as np
+
+        ink = np.zeros((240, 350), np.uint8)
+        ink[25:96, 64:68] = 1
+        ink[76:96, 46:68] = 1
+        ink[81:91, 51:63] = 0
+        ink[74:82, 82:106] = 1
+        ink[84:91, 82:106] = 1
+        for x in (120, 142, 164, 212, 234, 256):
+            ink[62:96, x:x + 20] = 1
+        ink[81:86, 184:211] = 1
+        staff = dict(x0=10, x1=330, rows=[140, 160, 180, 200, 220])
+
+        def read(crop):
+            self.assertEqual(crop.shape, (34, 64))
+            return '104' if crop[0, 0] else '112'
+
+        ink[62, 212] = 0
+        with patch('scorereader.metronome._speed', side_effect=read):
+            mark, = metronome.scan(dict(ink=ink, space=19.8), [staff])
+            self.assertEqual(mark['text'], '𝅗𝅥 = 104-112')
+
     def test_detached_stem_and_joined_equals_sign(self):
         import numpy as np
 
