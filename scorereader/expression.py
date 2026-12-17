@@ -44,7 +44,7 @@ _TITLE_END = re.compile(r'[.,…]+["”ʺ\x94],?\)?')
 _REPEAT_SUFFIX = re.compile(
     r'(?:after each (?:of the (?:next|following) \d+ )?verses?\.?\)?:?'
     r'|on the previous page\.?'
-    r'|(?:and )?then,? (?:sing |continue |(?=“))[\w .,‘’“”…\'-]+)', re.I,
+    r'|(?:and )?then,? (?:sing |continue |(?=“))[\w .,‘’“”…\'-]+\)?)', re.I,
 )
 _TEMPOS = frozenset({
     *ENGLISH_DIRECTIONS,
@@ -167,6 +167,9 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark in ENGLISH_DIRECTIONS:
+        # A title or an arranger credit can share the baseline and font of the tempo phrase.
+        if word.get('metronome_phrase'):
+            return False
         if word['text'].startswith('(') and row[end - 1]['text'].endswith(')'):
             return False
         if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):
@@ -449,6 +452,7 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
     boxes = [m['box'] for m in marks if 'box' in m]
     if not boxes:
         return words
+    tempos = [m for m in marks if m.get('mark') == 'metronome' and 'target_x' in m and 'box' in m]
     keep = []
     for word in words:
         loc = word
@@ -457,6 +461,10 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
         x = (word['x0'] + word['x1']) / 2
         y = (loc['top'] + loc['bottom']) / 2
         if not any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes):
+            # Keep the printed phrase start when the reader removes the beat and rate.
+            if any(abs(m['target_x'] - word['x0']) < 1 and loc['top'] <= m['y'] <= loc['bottom']
+                   and m['box'][0] >= word['x1'] for m in tempos):
+                word = dict(word, metronome_phrase=True)
             keep.append(word)
     return keep
 

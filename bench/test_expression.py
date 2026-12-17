@@ -170,6 +170,16 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(len(marks), count)
             self.assertEqual(marks[-1]['x'], 50)
 
+    def test_tempo_and_credit_on_the_same_baseline(self):
+        words = [_word('Joyfully.', 50, width=52), _word('88', 120),
+                 _word('Adapted', 320), _word('by', 345), _word('the', 370), _word('choir', 395)]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+        beat = dict(mark='metronome', target_x=50, y=76, box=[106, 69, 140, 83])
+        remaining = expression.without_markings(words, [beat])
+        tempo, = expression.vector(remaining, _STAVES)
+        self.assertEqual(tempo['text'], 'Joyfully.')
+        self.assertEqual(expression.without_markings(remaining, [tempo]), words[2:])
+
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
         marks = expression.vector(words, _STAVES)
@@ -327,6 +337,10 @@ class ExpressionTest(unittest.TestCase):
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(mark['text'], 'Repeat “Sing now,” then “Have mercy...” as below.')
         self.assertEqual(expression.normalize(mark['text']), 'repeat')
+        text = '(Repeat the preceding sticheron, “We sing,” and then continue with the following.)'
+        words = [_word(t, 20 + i * 25, 170) for i, t in enumerate(text.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], text)
 
     def test_wrapped_title_beside_repeat(self):
         words = [_word('Repeat:', 510, 120), _word('“The', 535, 120), _word('last', 560, 120),
