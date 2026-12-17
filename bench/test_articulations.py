@@ -145,6 +145,31 @@ class ArticulationTest(unittest.TestCase):
             cv2.line(self.bare, (x, 117), (x + 30, 79), 1, 3)
         self.assertEqual(self.read(), [(340, 'caesura'), (580, 'caesura')])
 
+    def test_lyric_dot_above_a_displaced_letter(self):
+        for x in (100, 220):
+            cv2.ellipse(self.bare, (x, 215), (4, 4), 0, 0, 360, 1, -1)
+        cv2.line(self.bare, (105, 235), (105, 260), 1, 4)
+        row = dict(x0=50, x1=500, top=233, bottom=262)
+        marks = detect(dict(bare=self.bare, words=[row]), [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
+
+    def test_dot_beside_the_stem(self):
+        cv2.circle(self.bare, (100, 159), 3, 1, -1)
+        cv2.circle(self.bare, (220, 107), 3, 1, -1)
+        self.assertEqual(self.read(), [(220, 'staccato')])
+
+    def test_small_speck_above_a_half_note(self):
+        for x, head in zip((100, 220), self.heads):
+            head.update(cy=140, hollow=True, stems=[dict(end=84, direction='up')])
+            self.bare[:, x - 20:x + 20] = 0
+            cv2.ellipse(self.bare, (x, 140), (11, 8), -20, 0, 360, 1, 2)
+            cv2.line(self.bare, (x + 10, 140), (x + 10, 84), 1, 2)
+            y = 69 if x == 100 else 161
+            cv2.rectangle(self.bare, (x - 2, y - 1), (x + 2, y + 1), 1, -1)
+            cv2.rectangle(self.bare, (x - 1, y - 2), (x + 1, y + 2), 1, -1)
+        marks = detect(dict(bare=self.bare), [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
+
     def test_no_staccato_in_lyrics(self):
         cv2.circle(self.bare, (340, 209), 4, 1, -1)
         cv2.line(self.bare, (340, 217), (340, 237), 1, 3)

@@ -298,6 +298,21 @@ def _joined_stroke(piece: np.ndarray, sp: float) -> tuple[int, int, int, int] | 
     return None
 
 
+def _lyric_dot(bare: np.ndarray, x: float, y: float, sp: float, words: list[dict] | tuple) -> bool:
+    """A handwritten i can have a large gap between the dot and its vertical stroke."""
+    for row in words:
+        if (row.get('few') or not row['x0'] <= x <= row['x1']
+                or not y < row['top'] <= y + 1.2 * sp):
+            continue
+        top = round(row['top'])
+        end = min(round(row['bottom']), round(top + 1.3 * sp))
+        stroke = bare[top:end, max(0, round(x - 0.36 * sp)):round(x + 0.36 * sp)]
+        if (stroke.size and len(stroke) >= 0.8 * sp and stroke.any(axis=1).mean() >= 0.65
+                and stroke.mean(axis=0).max() >= 0.5):
+            return True
+    return False
+
+
 def _stem_dots(stats: np.ndarray, heads: list[dict], sp: float) -> dict:
     """Consecutive staccato dots can sit beyond the ends of the stems."""
     dots = []
@@ -576,6 +591,18 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'tenuto' and sw > 1.54 and (abs(rel + 1) < 0.18 or abs(rel - 5) < 0.18):
                     continue
                 if mark == 'staccato':
+                    if cy > bottom and _lyric_dot(bare, cx, cy, sp, words):
+                        continue
+                    # A single small speck beyond the stem of a half note can resemble a dot.
+                    if (not stem_dot and target.get('hollow') and abs(target['cy'] - cy) > 3 * sp
+                            and max(sw, sh) < 0.3):
+                        continue
+                    # A dot on the stem side must lie beyond the end of the stem.
+                    stems = target.get('stems', ())
+                    if not stem_dot and len(stems) == 1:
+                        tip = stems[0]['end']
+                        if (tip - cy) * (target['cy'] - cy) < 0 and abs(tip - cy) > 0.5 * sp:
+                            continue
                     if _inside_arc(bare, cx, cy, sp):
                         continue
                     # A slur can leave a short fragment along one edge of a staff line.
