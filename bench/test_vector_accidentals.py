@@ -19,6 +19,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_ison_with_music_font_accidental(self):
+        for kind, alter in [('sharp', 1), ('flat', -1), ('natural', 0)]:
+            staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+            signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign(kind, 85, 90, 3, 15)]
+            words = [dict(text='B', x0=78, x1=84.5, top=84, bottom=96, fontname='Helvetica')]
+            result = vector._read([staff], signs, [], [], [], words, 'Test')
+            note, = [n for n in result['notes'] if n['ison']]
+            self.assertEqual((note['accidental'], note['alter'], note['ison_x']), (kind, alter, 83))
+            self.assertFalse(any(n.get('accidental_marks') for n in result['notes']))
+
     def test_editorial_signs_above_a_chord_and_below_a_note(self):
         result = _page([
             _sign('sharp', 90, 88, 4, 16), _sign('head black', 90, 110), _sign('head black', 90, 115),

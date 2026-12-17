@@ -2154,11 +2154,29 @@ def _accidental_position(head: dict, voice: int) -> dict:
     return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
 
 
+def _ison_pitch(word, clef, signs) -> dict | None:
+    """The letter of a pitch can use a text font and its sign can use a music font."""
+    x = (word['x0'] + word['x1']) / 2
+    cue = letter_mark(word['text'], x, clef)
+    if not cue or len(word['text']) != 1:
+        return cue
+    for sign in signs:
+        size = sign['size']
+        if (abs(word['x1'] - sign['x']) <= 0.1 * size
+                and 0 <= word['bottom'] - sign['y'] <= 0.5 * size
+                and 0.5 * size <= word['bottom'] - word['top'] <= 1.3 * size):
+            cue['x'] = cue['head']['cx'] = (word['x0'] + sign['x'] + sign['wide']) / 2
+            cue['head']['sign'] = {'flat': -1, 'natural': 0, 'sharp': 1}[sign['kind']]
+            sign['ison'] = True
+            break
+    return cue
+
+
 def _editorial_signs(signs, heads, staves, note_pairs) -> None:
     """Keep an accidental above or below a note separate from the prefix that sets its pitch."""
     used = {id(s) for h in heads for s in h.get('local_signs', ())}
     for sign in signs:
-        if sign['kind'] not in ('sharp', 'flat', 'natural') or sign.get('in_key') or id(sign) in used:
+        if sign['kind'] not in ('sharp', 'flat', 'natural') or sign.get('in_key') or sign.get('ison') or id(sign) in used:
             continue
         x, y = sign['x'] + sign['wide'] / 2, sign['y']
         candidates = []
@@ -2674,6 +2692,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
     ison_word_ids: set[int] = set()
     if width == 1 and LETTERS:
         words = _join_ison_signs(words)
+        used = {id(s) for h in heads + grace_heads for s in h.get('local_signs', ())}
+        ison_signs = [s for s in signs if s['kind'] in ('sharp', 'flat', 'natural') and not s.get('in_key')
+                      and not s.get('parentheses') and id(s) not in used]
         for staff in staves:
             gap = staff['gap']
             clef = clefs[staff['index']] if clefs[staff['index']] in ('G', 'G8vb', 'F', 'C') else 'G'
@@ -2778,7 +2799,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 for word in words:
                     if id(word) not in ison_word_ids:
                         continue
-                    mark = letter_mark(word['text'], (word['x0'] + word['x1']) / 2, clef)
+                    mark = _ison_pitch(word, clef, ison_signs)
                     if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
                             or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                         continue
