@@ -535,6 +535,12 @@ def _upper_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float, 
                 space: float) -> tuple[_Anchor, _Anchor]:
     """Keep an upper hairpin with the sustained voice over moving eighth notes."""
     first, last = pair
+    if first.voice != 1 and last.bar == first.bar + 1 and last.onset == 0:
+        # A short hairpin can move to a shared quarter note after the initial voice selection.
+        upper = [p for p in points if p.voice == 1 and not p.rest]
+        if (first.length == 1 and any(p.time == first.time and abs(p.x - first.x) < space for p in upper)
+                and any(p.time == last.time and abs(p.x - last.x) < space for p in upper)):
+            return replace(first, voice=1), replace(last, voice=1)
     if first.voice != 2 or first.length != 0.5 or first.rest:
         return pair
     upper = [p for p in points if p.voice == 1 and not p.rest]
@@ -562,6 +568,13 @@ def _upper_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float, 
 
 def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x2: float,
                space: float, margin: float) -> tuple[_Anchor, _Anchor]:
+    # The last beamed eighth can share a release with a quarter in the other voice.
+    if (first.bar == last.bar and last in points and last.length == 0.5
+            and margin - space <= x2 and last.x + 0.5 * space <= x2
+            and not any(p.time > last.time for p in points)
+            and any(p.bar == last.bar and p.voice != last.voice and p.length == 1 and not p.rest
+                    and p.onset + p.length == last.onset + last.length for p in points)):
+        last = replace(last, onset=last.onset + last.length, x=x2)
     # A wedge that spans most of a final dotted whole note ends at its release.
     if (first.bar < last.bar and last.length >= 6 and not last.rest and last in points
             and x2 - last.x > 6 * space and x2 - last.x >= 1.5 * (margin - x2)

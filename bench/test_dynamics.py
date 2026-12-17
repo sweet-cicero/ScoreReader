@@ -7,6 +7,22 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_final_eighth_shares_a_release_with_a_quarter(self):
+        notes = [dict(x=200, onset=0, voice=1, length=1), dict(x=335, onset=1, voice=2, length=1),
+                 dict(x=335, onset=1, voice=1, length=0.5), dict(x=386, onset=1.5, voice=1, length=0.5)]
+        mark = dict(x=200, x2=393, y=80, mark='crescendo')
+        rise, = attach(self.staves, {0: [dict(notes=notes)]}, [mark])
+        self.assertEqual(rise['end_onset'], 2)
+
+    def test_short_upper_wedge_on_a_shared_quarter(self):
+        notes = [dict(x=80, onset=2, length=1, voice=2), dict(x=125, onset=3, length=1, voice=2),
+                 dict(x=126, onset=3, length=1, voice=1)]
+        bars = [dict(notes=notes), dict(notes=[dict(x=190, onset=0, length=4, voice=v) for v in (1, 2)])]
+        self.staves[0]['barlines'] = [155]
+        mark = dict(x=101, x2=147, y=80, mark='diminuendo')
+        fall, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((fall['voice'], fall['onset'], fall['end_bar']), (1, 3, 1))
+
     def test_balanced_wedges_over_a_dotted_half_note(self):
         notes = [dict(x=80, onset=0, voice=1, length=3), dict(x=212, onset=3, voice=1, length=1),
                  dict(x=80, onset=0, voice=2, length=1), dict(x=125, onset=1, voice=2, length=2),
