@@ -1,0 +1,66 @@
+"""Check the independent PDF reference without the private score libraries."""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+
+from bench.dynamics_reference import _glyph, _labels, _wedges, reference
+
+
+def _span(font, text, x=10, y=50):
+    chars = [(ord(c), idx, (x + 5 * idx, y), (x + 5 * idx, y - 8, x + 5 * idx + 5, y + 2))
+             for idx, c in enumerate(text)]
+    return dict(font=font, chars=chars, size=10, type=0)
+
+
+def _path(*lines):
+    return dict(type='s', width=0.5, items=[('l', p, q) for p, q in lines])
+
+
+class TestReference(unittest.TestCase):
+    def test_font_specific_letters(self):
+        for font, text, expected in [('Petrucci', 'FPp', ['mf', 'mp', 'p']),
+                                     ('Maestro', 'ƒπß', ['ff', 'pp', 'sfz']),
+                                     ('Anastasia', 'ß', []), ('Aloisen', '•\uf090', ['f', 'p']),
+                                     ('NWC2STDA', 'fp', []), ('Bravura', '\ue520\ue522\ue52b', ['p', 'f', 'pp']),
+                                     ('TimesNewRoman', 'FPp', [])]:
+            with self.subTest(font=font):
+                self.assertEqual([m['mark'] for m in _labels([_span(font, text)])], expected)
+
+    def test_subset_conflicts(self):
+        self.assertEqual(_glyph('Petrucci', 36, 9, 0.437), 'p')
+        self.assertIsNone(_glyph('Petrucci', 36, 9, 0.292))
+        self.assertEqual(_glyph('Petrucci', 33, 1, 0.82), 'pp')
+        self.assertIsNone(_glyph('Petrucci', 33, 1, 0.29))
+        self.assertEqual(_glyph('Maestro', 207, 185, 0.74), 'fff')
+        self.assertIsNone(_glyph('Maestro', 207, 161, 0.32))
+
+    def test_text_runs(self):
+        spans = [_span('Times-Italic', 'poco cresc.'), _span('Times', 'dim'),
+                 _span('Times', 'Crescens'), _span('Times-Italic', 'dim.dim.'),
+                 dict(_span('Maestro', 'f'), type=3)]
+        marks = _labels(spans)
+        self.assertEqual([m['mark'] for m in marks], ['cresc.', 'dim.', 'dim.'])
+        self.assertEqual(marks[0]['x'], 50)
+
+    def test_overprints_and_uncertain_pages(self):
+        page = SimpleNamespace(get_texttrace=lambda: [_span('Maestro', 'p'), _span('Maestro', 'p', x=10.05)],
+                               get_cdrawings=lambda: [])
+        self.assertEqual(reference(page), {'coverage': 'partial', 'marks': [
+            {'mark': 'p', 'x': 12.5, 'y': 49, 'size': 10}]})
+        page.get_texttrace = lambda: []
+        self.assertEqual(reference(page), {'coverage': 'unsupported', 'marks': []})
+
+    def test_hairpins(self):
+        paths = [_path(((104.48, 46), (24.48, 50)), ((24.54, 50), (104.54, 54))),
+                 _path(((110, 46), (191, 49))), _path(((110, 54), (191, 51)))]
+        marks = _wedges(paths)
+        self.assertEqual([m['mark'] for m in marks], ['crescendo', 'diminuendo'])
+        self.assertAlmostEqual(marks[0]['x'], 24.51)
+        self.assertAlmostEqual(marks[0]['x2'], 104.51)
+        self.assertEqual(marks[0]['y'], 50)
+        self.assertEqual(_wedges([_path(((10, 20), (70, 28)), ((10, 22), (70, 30)))]), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
