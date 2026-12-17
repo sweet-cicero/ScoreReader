@@ -8,6 +8,8 @@ from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SING
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
+    'legato sempre': 'legato', 'più lento': 'lento', 'piu lento': 'lento',
+    'andante, ma con giubilo': 'andante', 'andante con moto': 'andante',
     'maestoso e jubiloso': 'maestoso', 'vivace e leggiero possibile': 'vivace',
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
@@ -268,6 +270,9 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    # A footnote can define a tempo that has an asterisk in the heading.
+    if mark in _TEMPOS and after and word['text'].startswith('*') and word['text'].endswith(':'):
+        return True
     if mark in SINGER_CUES:
         # A staff name such as "Soprano solo" or a verse heading can include a cue word.
         if word['text'].endswith(':'):
@@ -631,6 +636,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if not phrase:
                 continue
             end, mark, text = phrase
+            # A separate PDF glyph can supply the final period of a tempo.
+            if (mark in _TEMPOS and end < len(row) and row[end]['text'] == '.' and not text.endswith('.')
+                    and row[end]['x0'] - row[end - 1]['x1'] <= 0.15 * (word['bottom'] - word['top'])):
+                text += '.'
+                end += 1
             if mark == 'proceed' and ' ' not in text:
                 # A lyric can contain the verb without a musical destination.
                 continue
@@ -679,6 +689,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             x, y = (x0 + x1) / 2, (top + bottom) / 2
             if end == start + 1:
                 y = word.get('ink_y', y)
+            elif mark in ('andante', 'legato', 'lento'):
+                # Keep the time on the main word when the phrase extends over other beats.
+                core = next((w for w in row[start:end] if _key(w['text']) == mark), None)
+                if core:
+                    x = (core['x0'] + core['x1']) / 2
             if mark == 'repeat':
                 box = [row[start]['x0'], top, x1, bottom]
                 heading = start and (row[start - 1]['text'] in ('-', '–')
