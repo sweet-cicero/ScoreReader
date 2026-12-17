@@ -938,6 +938,23 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
     x = symbol['x2']
     delta = (x - last.x) / space
     shared = any(p.voice != last.voice and p.time == last.time and not p.rest for p in points)
+    # A double barline can mark the release of a final half or dotted half.
+    if (last in points and not last.rest and 2 <= last.length <= 3 and delta > 3
+            and x >= staff['x1'] - 3 * space and not any(p.time > last.time for p in points)
+            and sum(0 <= e - x <= 3 * space for e in staff.get('barlines', ())) >= 2):
+        return replace(last, onset=last.onset + last.length, x=x, length=Fraction(0))
+    # A new stem direction can hide the downbeat from the current voice.
+    if delta > 2 and not last.rest:
+        beat = _at_barline(points, last, x, staff.get('barlines', ()), space, clearance=2.5)
+        if (beat != last and not beat.rest and (first.bar < last.bar
+                or not any(p.time == beat.time and p.voice == first.voice for p in points))):
+            return replace(beat, voice=first.voice)
+    # A later level can start a separate phrase after the final attack of a long wedge.
+    if first.bar < last.bar and last.onset and not last.rest and abs(delta) <= 1.5:
+        if last.length >= 2 or (last.length == 0.5 and any(
+                placement == side and event.bar == last.bar + 1 and 4 * space < level['x'] - x <= 10 * space
+                for level, event, placement in levels)):
+            return last
     if first.bar == last.bar:
         # In a single melody an isolated down stem can fall between two up stems.
         # Keep the upper wedge on that melody when it reaches the next barline.
@@ -992,7 +1009,9 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
             # A wedge over a dotted rhythm can end on its last quarter before the barline.
             if (last.onset == 0 and last.x - x > 3 * space and p.bar == first.bar
                     and p.onset > first.onset and p.length == 1 and 0 < x - p.x < 2 * space
-                    and first.length in (0.5, 3)):
+                    and first.length in (0.5, 3) and not any(
+                            placement == side and event.time == last.time and 0 < level['x'] - x <= 3 * space
+                            for level, event, placement in levels)):
                 return p
     return None
 
@@ -1341,8 +1360,8 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
             peers = {}
             attacks = {}
             for _, k, other, _, end, gap in group:
-                if (k == i or abs(other['x2'] - tip) > 2 * space
-                        or abs(other['x'] - symbol['x']) > 2 * space):
+                if (k == i or abs(other['x2'] - tip) > 2.5 * space
+                        or abs(other['x'] - symbol['x']) > 2.5 * space):
                     continue
                 peers.setdefault(end.time, {})[k] = abs(end.x - other['x2']) / gap
                 for p in anchors[k]:
@@ -1379,6 +1398,16 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                         break
                 if events[index][3] != last:
                     continue
+            # Other voices can sustain the last quarter while this voice has two eighth notes.
+            votes = len(peers.get(downbeat, {})) + (last.time == downbeat)
+            if votes >= 2 and any(abs(edge - tip) <= space for edge in staves[i].get('barlines', ())):
+                if last.time == downbeat:
+                    continue
+                if last.length == 0.5 and last.time < downbeat:
+                    beat = next((p for p in anchors[i] if p.time == downbeat and not p.rest), None)
+                    if beat:
+                        events[index] = i, symbol, first, replace(beat, voice=first.voice), events[index][4], space
+                        continue
             # A parallel eighth can locate the tip within a sustained note before a barline.
             if len(peers) == 1 and last.time == downbeat and last.x - tip > 3 * space:
                 beat = next(iter(peers))
@@ -1395,8 +1424,15 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                     continue
                 support = peers[p.time]
                 distance = abs(p.x - tip) / space
-                if (len(support) >= 3 or (len(peers) == 1 and first.bar == last.bar == p.bar
-                        and last in anchors[i] and distance < 3.5 and distance <= abs(last.x - tip) / space + 0.5
+                # Two parts can confirm a half note before the next downbeat.
+                half = (len(support) >= 2 and distance <= 2 and last.time == downbeat
+                        and first.bar == p.bar and p.length == 2 and last.x - tip > 3 * space)
+                # Use the clearer part when two voices share an entrance near the midpoint.
+                chord = (p.bar == last.bar and p.onset > last.onset and p.length <= 1
+                         and distance <= 4 and len(voices) > 1 and distance < abs(last.x - tip) / space + 1.5)
+                close = (first.bar == last.bar == p.bar and last in anchors[i]
+                         and distance < 3.5 and distance <= abs(last.x - tip) / space + 0.5)
+                if (len(support) >= 3 or half or (len(peers) == 1 and (chord or close)
                         and min(support.values()) + 0.5 < distance)):
                     candidates.append(p)
             if candidates:
@@ -1418,6 +1454,26 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                     continue
                 new = replace(last, bar=beat[0], onset=beat[1], x=tip, length=Fraction(0))
             events[index] = i, symbol, replace(first, voice=new.voice), new, events[index][4], space
+
+
+def _sustained_peak(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                    staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor:
+    """Check for an attack in another part during a held note."""
+    system = staves[i].get('system')
+    x = symbol['x2']
+    if system is None or end.length not in (2, 3):
+        return end
+    for p in anchors[i]:
+        if (p.bar != end.bar or p.voice != first.voice or p.length != end.length or p.rest
+                or end.onset not in (p.onset, p.onset + p.length) or x - p.x < 4 * space):
+            continue
+        beats = {q.onset for k, points in anchors.items()
+                 if k != i and staves[k].get('system') == system for q in points
+                 if not q.rest and q.bar == p.bar and p.onset < q.onset < p.onset + p.length
+                 and abs(q.x - x) <= 1.5 * space}
+        if len(beats) == 1:
+            return replace(end, onset=beats.pop(), x=x, length=Fraction(0))
+    return end
 
 
 def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
@@ -1949,6 +2005,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     end = last
                 end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
+            if 'rows' not in staves[i] and symbol['mark'] == 'crescendo':
+                end = _sustained_peak(i, symbol, first, end, space, staves, anchors)
             if 'rows' in staves[i]:
                 if symbol['mark'] == 'diminuendo':
                     first, end = _slurred_fall(staff_bars[i], anchors[i], first, end, symbol, space,
