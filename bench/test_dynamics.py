@@ -118,6 +118,19 @@ class DynamicsTest(unittest.TestCase):
         staves[1]['system'] = 1
         self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks)], [2, 1])
 
+    def test_shared_wedge_above_a_held_soprano_note(self):
+        from bench.audit_markings import check_exports, check_split
+
+        for y, voice in [(80, 1), (162, 2)]:
+            notes = [dict(x=x, voice=v, onset=t, length=d, step='C', octave=octave, alter=0, midi=12 * (octave + 1))
+                     for x, v, t, d, octave in [(80, 1, 0, 2, 5), (80, 2, 0, 1, 4), (125, 2, 1, 1, 4)]]
+            bars = [dict(notes=notes, clef='G', key=0)]
+            wedge = dict(x=78, x2=124, y=y, mark='diminuendo')
+            result, = attach(self.staves, {0: bars}, [wedge])
+            self.assertEqual((result['voice'], result['onset'], result['end_onset']), (voice, 0, 1))
+            self.assertEqual(check_exports([bars], {}), {})
+            self.assertEqual(check_split([bars], {}), {})
+
     def test_shared_tip_on_last_eighth_before_barline(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0, barlines=[215])
                   for y in (100, 220, 340, 460)]

@@ -752,6 +752,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if 'rows' in staves[i]:
                 end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
+            # An upper wedge can start on a chord and end during a held soprano note.
+            if (side == 'above' and first.voice != 1 and first.bar == end.bar
+                    and any(p.voice == 1 and not p.rest and p.time == first.time
+                            and abs(p.x - first.x) < 0.35 * space and p.length == 2 * first.length
+                            and end.onset == first.onset + first.length
+                            for p in anchors[i])):
+                end = replace(end, voice=1)
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
