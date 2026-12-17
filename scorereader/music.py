@@ -2416,6 +2416,35 @@ def _xml_divisions(bars: list[dict]) -> int:
     return ticks
 
 
+def _repeat_counts(parts: list[list[dict]]) -> dict[int, int]:
+    """Apply a shared printed count at the backward repeat, even if the count precedes the first note."""
+    counts = {}
+    pending = set()
+    for index in range(max(map(len, parts), default=0)):
+        bars = [part[index] for part in parts if index < len(part)]
+        opening = any(bar.get('repeat_forward') for bar in bars)
+        closing = any(bar.get('repeat_backward') for bar in bars)
+        if opening:
+            pending.clear()
+        if opening or closing:
+            for bar in bars:
+                for mark in bar.get('markings', ()):
+                    at_repeat = opening if mark['onset'] == 0 else closing
+                    if mark['mark'] != 'repeat' or not at_repeat:
+                        continue
+                    text = (mark.get('text') or '').strip('() ')
+                    match = re.fullmatch(r'(?:[x×] ?[1-9]\d?|[1-9]\d? ?[x×]|'
+                                         r'(?:(?:sing|sung|repeat) )?[1-9]\d? times)', text, re.I)
+                    if match:
+                        pending.add(int(re.search(r'\d+', text)[0]))
+        if closing:
+            # Alternate endings specify their own pass numbers. A conflicting count is ambiguous.
+            if len(pending) == 1 and not any(b.get('ending_stop') or b.get('ending_start') for b in bars):
+                counts[index] = next(iter(pending))
+            pending.clear()
+    return counts
+
+
 def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | None = None) -> str:
     """MusicXML of a page. `parts` holds one list for each staff of a system from the top (the same staff of every
     system is one part); each entry is a bar: {'notes': [...], 'clef': 'G' | 'G8vb' | 'F', 'key': int}. `names`
@@ -2434,6 +2463,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
         name = (names or {}).get(number, f'Staff {number + 1}')
         out.append(f'<score-part id="P{number + 1}"><part-name>{escape(name)}</part-name></score-part>')
     out.append('</part-list>')
+    counts = _repeat_counts(parts)
     for number, bars in enumerate(parts):
         out.append(f'<part id="P{number + 1}">')
         shown = None
@@ -2559,7 +2589,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     end_num = escape(str(bar.get('ending_num') or bar.get('ending_start') or '1'))
                     b_parts.append(f'<ending number="{end_num}" type="stop"/>')
                 if bar.get('repeat_backward'):
-                    b_parts.append('<repeat direction="backward"/>')
+                    times = f' times="{counts[index]}"' if index in counts else ''
+                    b_parts.append(f'<repeat direction="backward"{times}/>')
                 b_parts.append('</barline>')
                 out.append(''.join(b_parts))
             out.append('</measure>')

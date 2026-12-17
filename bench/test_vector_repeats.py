@@ -1,6 +1,7 @@
 """Check repeat barlines and the duration of the adjacent note."""
 import io
 import unittest
+from xml.etree import ElementTree
 
 from bench.test_abc_roundtrip import assert_roundtrip, musicxml_to_parts, parse_abc
 from scorereader import vector_repeats
@@ -39,3 +40,21 @@ class RepeatBarlinesTest(unittest.TestCase):
                             ([100, 108], _pair(69)), ([100, 108], [_pair(92)[0], _pair(94)[1]])]:
             self.assertFalse(vector_repeats.edges(self.staves, {0: lines}, dots)[0])
             self.assertTrue(all(s['kind'] == 'dot' for s in dots))
+
+    def test_musicxml_count_on_all_parts(self):
+        for label, at_start, count in [('3x', False, '3'), ('(x5)', False, '5'), ('Sing 3 times', True, '3')]:
+            parts = [[dict(notes=[], clef=clef, key=0, pad_length=4, repeat_forward=True),
+                      dict(notes=[], clef=clef, key=0, pad_length=4, repeat_backward=True)] for clef in ('G', 'F')]
+            parts[0][0 if at_start else 1]['markings'] = [
+                dict(mark='repeat', text=label, placement='above', onset=0 if at_start else 4, voice=1)]
+            root = ElementTree.fromstring(musicxml(parts))
+            self.assertEqual([e.get('times') for e in root.iter('repeat')], [None, count, None, count])
+            self.assertEqual(root.findtext('.//words'), label)
+
+    def test_musicxml_count_does_not_extend_to_the_next_repeat(self):
+        bars = [dict(notes=[], clef='G', key=0, repeat_backward=True, pad_length=4) for _ in range(3)]
+        bars[0]['markings'] = [dict(mark='repeat', text='3x', placement='above', onset=4, voice=1)]
+        bars[2]['markings'] = bars[0]['markings']
+        bars[2]['ending_stop'] = True
+        root = ElementTree.fromstring(musicxml([bars]))
+        self.assertEqual([e.get('times') for e in root.iter('repeat')], ['3', None, None])
