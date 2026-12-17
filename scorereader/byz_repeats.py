@@ -134,7 +134,12 @@ def annotations(page, printed: list[dict] | None = None) -> list[dict]:
         for word in printed:
             if (word.get('fontname'), word['top']) in baselines:
                 word['_descent'] = descents.get(word['fontname'], 0.25)
-    words = byz_tempo.words(chars)
+    return byz_tempo.words(chars) + text_annotations(page)
+
+
+def text_annotations(page) -> list[dict]:
+    """Read visible repeat instructions from the annotation layer of a PDF page."""
+    words = []
     for item in page.annots:
         data = item.get('data', {})
         if getattr(data.get('Subtype'), 'name', '') != 'FreeText':
@@ -165,6 +170,12 @@ def annotations(page, printed: list[dict] | None = None) -> list[dict]:
                     right = item['x1']
                 words.append(dict(text=command, x0=item['x0'], x1=right, top=top, bottom=top + height))
     return words
+
+
+def merge_annotations(words: list[dict], annotations: list[dict]) -> list[dict]:
+    """Replace OCR text inside a printed annotation. Keep the other lyrics and tempo signs."""
+    boxes = [dict(box=[w['x0'], w['top'], w['x1'], w['bottom']]) for w in annotations]
+    return expression.without_markings(words, boxes) + annotations
 
 
 def _single_print(word: dict) -> dict:
@@ -229,7 +240,7 @@ def _instructions(words, rows, events):
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
         if not (key in expression._ENDING_STARTS
                 or key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
-                or word['text'].lower().startswith(('(on', '(at', 'and repeat:'))):
+                or word['text'].lower().startswith(('(on', '(at', '(with', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),

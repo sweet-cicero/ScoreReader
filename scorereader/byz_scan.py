@@ -1877,7 +1877,8 @@ def _vou_sections(events, roots, rows, words, cadence_dy, mode, scale, home):
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
                          ocr: bool = False, language: str | None = None,
-                         excerpt: byz_excerpt.Excerpt | None = None) -> dict | None:
+                         excerpt: byz_excerpt.Excerpt | None = None,
+                         annotation_words: list[dict] | None = None) -> dict | None:
     """Reads a scanned, photographed, or outlined Byzantine notation image into MusicXML.
 
     Returns the exact same score dict schema as `scorereader.byzantine.read_byzantine_page()`,
@@ -2216,6 +2217,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     if not pdf_words:
         ocr_words = byz_repeats.scan(grey, ocr_words)
     words = pdf_words if pdf_words else ocr_words + scan_tempos
+    if annotation_words:
+        words = byz_repeats.merge_annotations(words, annotation_words)
     repeats = []
     if words:
         # Build row dicts in pixel coordinates compatible with byzantine._attach_lyrics (scale tolerantly!)

@@ -323,6 +323,18 @@ class ByzantineRepeatTest(unittest.TestCase):
         # Courier has a width of six points per character at this size.
         self.assertEqual((word['x0'], word['x1']), (40, 70))
 
+    def test_ending_annotation_replaces_only_the_ocr_words_inside_it(self):
+        label = '(With final ending.)'
+        item = dict(contents=label, data=dict(Subtype=SimpleNamespace(name='FreeText')),
+                    x0=45, x1=180, top=112, bottom=124)
+        cues = byz_repeats.text_annotations(SimpleNamespace(annots=[item]))
+        lyric = _word('word.', 5, 120)
+        words = byz_repeats.merge_annotations([lyric, _word('ending', 100, 122)], cues)
+        self.assertEqual([w['text'] for w in words], ['word.', label])
+        lyrics, marks = byz_repeats.read(words, [dict(y=100)], [dict(row=0)])
+        self.assertEqual(lyrics, [lyric])
+        self.assertEqual([(m['text'], m['staff'], m['placement']) for m in marks], [(label, 0, 'below')])
+
     def test_visible_pdf_annotation(self):
         text = '(Repeat the Refrain after each verse, both on the next page.)'
         word = _word(text, 35, 85)

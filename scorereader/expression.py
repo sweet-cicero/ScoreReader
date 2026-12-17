@@ -109,6 +109,7 @@ _RUBRIC = re.compile(
     r'(?:below and continue with|on the following page, and) \w+ \d+\.'
     r"|following [\w .’'-]+ prayers?, sing the [\w .’'-]+, as on the (?:next|following) page, "
     r'(?:twice|(?:two|three|four|five) times)\.'
+    r'|[(]with final ending[.]?[)]'
     r'|then,? repeat the above\.'
     r'|when repeated immediately|last time|(?:intermediate|final) ending'
     r'|\((?:3rd|final) time\)|(?:1st|2nd|3rd|[4-9]th|third) time:'

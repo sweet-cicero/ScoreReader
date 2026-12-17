@@ -583,6 +583,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     return None
     page_text = ''
     pdf_words: list[dict] | None = None
+    annotation_words = []
     excerpt = None
     if drawing == 'auto' and source.suffix.lower() == '.pdf' and source.is_file():
         try:
@@ -596,6 +597,10 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
                     sx = grey.shape[1] / float(pg.width)
                     sy = grey.shape[0] / float(pg.height)
                     from .vector import covered_score, extract_decoded_pdf_words  # noqa: PLC0415
+                    from . import byz_repeats  # noqa: PLC0415
+                    annotation_words = [dict(w, x0=w['x0'] * sx, x1=w['x1'] * sx,
+                                             top=w['top'] * sy, bottom=w['bottom'] * sy)
+                                        for w in byz_repeats.text_annotations(pg)]
                     raw_words, _ = extract_decoded_pdf_words(pg)
                     skip_fonts = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
                                   'EZPsaltica', 'EZ-Psaltica', 'EZ Psaltica', 'EZSpecial', 'EZ-Special', 'EZ Special',
@@ -628,7 +633,7 @@ def scanned_byzantine(source: Path, page: int, name: str | None, grey=None,
     from .byz_scan import read_byzantine_image  # noqa: PLC0415
     bres = read_byzantine_image(grey, title=name or '', state_before=state_before,
                                 page_text=page_text, pdf_words=pdf_words, ocr=ocr,
-                                language=language, excerpt=excerpt)
+                                language=language, excerpt=excerpt, annotation_words=annotation_words)
     if staves and bres is not None:
         n_mel = sum(1 for n in (bres.get('notes') or ()) if not n.get('ison'))
         if n_mel < 6:

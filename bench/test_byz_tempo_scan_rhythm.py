@@ -19,7 +19,7 @@ class ScannedTempoRhythmTest(unittest.TestCase):
                 spans = byz_scan._neume_columns(np.repeat(full, scale) * scale, np.repeat(core, scale) * scale, scale)
                 self.assertEqual(spans, [[0, 3 * scale], [12 * scale, 16 * scale], [17 * scale, 20 * scale]])
 
-    def _opening(self, neighbor, start=0):
+    def _opening(self, neighbor, start=0, annotations=None):
         image = np.full((320 + start, 400), 255, np.uint8)
         rows = []
         for y in range(0, 320 + start, 160):
@@ -39,7 +39,16 @@ class ScannedTempoRhythmTest(unittest.TestCase):
                 patch.object(byz_scan, '_weights', return_value=None), \
                 patch.object(byz_scan, '_predict_geometric', return_value=preds), \
                 patch.object(byz_tempo, 'scanned_words', return_value=[sign]):
-            return byz_scan.read_byzantine_image(image)
+            return byz_scan.read_byzantine_image(image, annotation_words=annotations)
+
+    def test_pdf_annotation_keeps_the_scanned_tempo_sign(self):
+        label = dict(text='(with final ending)', top=244, bottom=280, x0=30, x1=186)
+        result = self._opening((0,), annotations=[label])
+        self.assertEqual(len(result['markings']), 2)
+        ending, = [m for m in result['markings'] if m['mark'] == 'repeat']
+        self.assertEqual((ending['text'], ending['staff'], ending['onset']), (label['text'], 1, 6))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
 
     def test_accented_isons_on_both_rows_precede_a_tempo_change(self):
         result = self._opening((0,))
