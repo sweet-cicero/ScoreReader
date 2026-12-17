@@ -781,6 +781,26 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
     return None
 
 
+def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
+    """Use parallel diminuendos to align two soft levels at the same downbeat."""
+    targets = []
+    for j, (i, symbol, first, _, side, space) in enumerate(events):
+        if symbol['mark'] not in ('p', 'pp', 'mp') or 'rows' not in staves[i] or 'system' not in staves[i]:
+            continue
+        for wedge, start, end, placement, _ in wedges.get(i, ()):
+            if (wedge['mark'] == 'diminuendo' and placement == side and start.bar < end.bar == first.bar
+                    and end.onset == 0 and not end.rest and first.voice == end.voice
+                    and 0 < symbol['x'] - wedge['x2'] <= 2 * space and abs(wedge['x2'] - end.x) <= space):
+                targets.append((j, i, symbol, first, end, space))
+    for j, i, symbol, first, end, space in targets:
+        if first.onset == 0 or first.onset != end.length:
+            continue
+        if any(k != i and staves[k]['system'] == staves[i]['system'] and level['mark'] == symbol['mark']
+               and attack.time == end.time and abs(level['x'] - symbol['x']) < 1.5 * space
+               for _, k, level, attack, _, _ in targets):
+            events[j] = i, symbol, end, None, events[j][4], space
+
+
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use repeated levels on moving parts to time a level inside a sustained note."""
     original = events.copy()
@@ -1020,6 +1040,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             events.append((i, symbol, first, None, side, space))
     _align_levels(events, staves, anchors)
     _align_wedges(wedges, staves, anchors)
+    _parallel_levels(events, wedges, staves)
     for i, group in wedges.items():
         if 'rows' in staves[i]:
             _upper_swells(group, anchors[i])

@@ -7,6 +7,17 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_parallel_diminuendos_lead_to_shared_piano(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 220))]
+        bars = {i: [dict(notes=[dict(x=80, onset=0, voice=1, length=2)]),
+                    dict(notes=[dict(x=180, onset=0, voice=1, length=2)])] for i in range(2)}
+        bars[1][1]['notes'].append(dict(x=205, onset=2, voice=1, length=1))
+        marks = [dict(x=80, x2=186, y=y, mark='diminuendo') for y in (80, 200)]
+        marks += [dict(x=195, y=80, mark='p'), dict(x=204, y=200, mark='p')]
+        result = attach(staves, bars, marks)
+        self.assertEqual([m.get('end_onset', m['onset']) for m in result], [0, 0, 0, 0])
+
     def test_level_below_a_held_note_and_a_moving_lower_part(self):
         notes = [dict(x=80, onset=0, voice=1, length=4), dict(x=79, onset=0, voice=2, length=1),
                  dict(x=121, onset=1, voice=2, length=1)]
