@@ -70,7 +70,7 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
         if target - c['x1'] > (2 * h if target == left else h):
             break
         # A ligature such as the fl in flowing can appear as a single PDF character.
-        if not c['text'].isalpha() and c['text'] not in '.,;/()2*[]':
+        if not c['text'].isalpha() and c['text'] not in '.,;/()2*[]!-':
             break
         letters += c['text'].isalpha()
         target = c['x0']
@@ -103,6 +103,23 @@ def _limits(chars: list[dict], fonts: set, staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _paired_beats(marks: list[dict]) -> list[dict]:
+    """Place adjacent equivalent equations at the same musical event."""
+    if len(marks) < 2:
+        return marks
+    ordered = sorted(marks, key=lambda m: (m['staff'], m['x']))
+    for a, b in zip(ordered, ordered[1:]):
+        height = a['box'][3] - a['box'][1]
+        if (a['staff'] != b['staff'] or abs(a['y'] - b['y']) > 0.5 * height
+                or not 0 <= b['box'][0] - a['box'][2] <= height):
+            continue
+        _, _, unit, rate = tempo(a['text'])
+        _, _, other, speed = tempo(b['text'])
+        if unit != other and rate.isdigit() and speed.isdigit() and unit * int(rate) == other * int(speed):
+            b['target_x'] = a['target_x']
+    return marks
+
+
 def _baseline(char: dict) -> float:
     if 'matrix' in char and 'y1' in char and char['matrix'][1] == 0:
         return char['top'] + char['y1'] - char['matrix'][5]
@@ -129,8 +146,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         if not beats:
             continue
         left, note, beat = max(beats, key=lambda b: b[0])
-        if any(left < c['x0'] < x and c['text'] in ('.', '\uf02e', '\uecb7')
-               and abs(c['bottom'] - note['bottom']) < 0.5 * size for c in chars):
+        if any(left < c['x0'] < x and abs(c['bottom'] - note['bottom']) < 0.5 * size
+               and (c['text'] in ('.', '\uf02e', '\uecb7')
+                    or (_unpack(c['text']) == 'k' and 'Petrucci' in c['fontname'])) for c in chars):
             beat += '.'
         private = eq['text'] != '='
         # The digits can use a different private font from the equals sign.
@@ -186,7 +204,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
                     target = _phrase_left(chars, music_fonts, [left, y - 2 * size, right, y - 1.4 * size])
                 mark['target_x'] = target
             marks.append(mark)
-    return marks
+    return _paired_beats(marks)
 
 
 def _scan_beat(ink, rect):
@@ -440,4 +458,4 @@ def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> l
                     mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
                 marks.append(mark)
                 seen.add((x, y))
-    return marks
+    return _paired_beats(marks)

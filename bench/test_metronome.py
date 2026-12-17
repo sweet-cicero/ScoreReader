@@ -248,6 +248,17 @@ class MetronomeTest(unittest.TestCase):
             self.assertIn('[Q:"𝅗𝅥 = ca. 44"]', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_paired_tempo_equations(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')
+                 for i, c in enumerate('h»48 (q»96) hk»60', 20)]
+        symbols = metronome.vector(chars, {'Petrucci'}, staves)
+        self.assertEqual([s['text'] for s in symbols], ['𝅗𝅥 = 48', '♩ = 96', '𝅗𝅥. = 60'])
+        bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=100 + t * 30) for t in range(3)], key=0, clef='G')
+        result = markings.attach(staves, {0: [bar]}, symbols + [symbols[0]])
+        self.assertEqual([s['onset'] for s in result], [0, 0, 2])
+        self.assertEqual(check_exports([[bar]], {}), {})
+
     def test_limit_after_beat(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Times')

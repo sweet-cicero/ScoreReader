@@ -178,6 +178,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             if symbol.get('after_note') and event['x'] <= symbol['target_x'] + 0.45 * space:
                 onset += event['length']
         key = (i, bi, onset, voice, mark)
+        if mark == 'metronome':
+            # A second printed equation can give the same tempo for a different beat.
+            key += (symbol.get('text'),)
         if key in seen:
             # Two adjacent breath commas or two stacked dashes can share an onset.
             prior = seen[key]

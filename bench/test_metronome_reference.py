@@ -39,6 +39,12 @@ class MetronomeReferenceTest(unittest.TestCase):
         self.assertEqual(mark['text'], '♩ = 96')
         self.assertEqual(tempo_marks([_span('Times', 'q»96', 8)]), [])
 
+    def test_note_dot_and_raised_digits(self):
+        result, = tempo_marks([_span('Petrucci', 'qk»48', 5)])
+        self.assertEqual(result['text'], '♩. = 48')
+        result, = tempo_marks([_span('Maestro', 'q»', 5), _span('Maestro', '84', 16, y=87.5)])
+        self.assertEqual(result['text'], '♩ = 84')
+
     def test_limit_after_beat(self):
         note = _span('Petrucci', 'h', 8)
         rate = _span('Times', 'no faster than 60', 15)
