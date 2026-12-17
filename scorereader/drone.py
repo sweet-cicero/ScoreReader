@@ -19,7 +19,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from .music import MIDDLE, STEPS
+from .music import MIDDLE, STEPS, _opposite_stems
 
 DRONE = True
 OVER = (7.0, 0.2, 2.2)  # a letter stands at most this many staff spaces over the top line of its staff; its foot at most
@@ -838,44 +838,86 @@ def is_diamond_breve(layers: dict, head: dict) -> bool:
 
 
 def stemless_isons(staves: list[dict], heads: list[dict],
-                bars: dict[int, list[float]]) -> tuple[list[dict], dict[int, list[dict]]]:
-    """Find stemless ison cues beside or below the melody in a printed chant."""
+                   bars: dict[int, list[float]], rests: list[dict] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
+    """Read ison changes on a chant page with repeated stemless cues."""
     groups = {i: [] for i in range(len(staves))}
     for head in heads:
         groups[head['staff']].append(head)
     marks = {i: [] for i in groups}
     beside = set()
+    ordered = []
     for i, staff in enumerate(staves):
         sp = staff['space']
         line = sorted(groups[i], key=lambda h: h['cx'])
+        ordered.extend(line)
         melody = [h for h in line if h.get('stems')]
-        # Opposing stems or a series of stacked notes indicate a written second voice.
-        if any(len(h['stems']) > 1 for h in melody):
-            return heads, {}
+        # Separate heads on stems at the same position indicate a written second voice.
         if sum(b['cx'] - a['cx'] < 0.7 * sp for a, b in zip(melody, melody[1:])) > 1:
             return heads, {}
         for h in line:
-            if not h['hollow'] or h.get('stems') or h.get('dot'):
+            if not h['hollow'] or h.get('dot'):
                 continue
             place = round(h['place'])
             for note in melody:
                 offset = (note['cx'] - h['cx']) / sp
                 steps = round(note['place']) - place
+                if h.get('stems'):
+                    # The lower half note can share the up stem of the melody.
+                    if (steps != 2 or abs(offset) > 0.3 or len(h['stems']) != 1 or len(note['stems']) != 1
+                            or h['stems'][0]['direction'] != 'up' or note['stems'][0]['direction'] != 'up'
+                            or h['stems'][0]['x'] != note['stems'][0]['x']):
+                        continue
+                    marks[i].append(dict(x=h['cx'], place=place, voice=1, length=Fraction(2), stem_x=None, head=h))
+                    break
                 unison = steps == 0 and 1.2 < offset < 2.4
                 below = 1 <= steps <= 7 and -0.5 < offset < 2.3
-                if not (unison or below):
+                # When the pitches differ by a second, the lower cue can move to the right.
+                second = steps == 1 and -1.6 < offset <= -0.5
+                # A small half note below a rest can precede the first sung quarter note.
+                pickup = (h is line[0] and note is melody[0] and h.get('half_stemless_multi')
+                          and steps == 0 and 2.4 <= offset < 5.5 and not note['hollow'])
+                rest_x = None
+                if pickup:
+                    rest_x = next((r['x'] for r in rests or () if r['staff'] == i and r.get('length') == 1
+                                   and abs(r['x'] - h['cx']) < 1.6 * sp), None)
+                if not (unison or below or second or rest_x is not None):
                     continue
                 if any(min(h['cx'], note['cx']) < x < max(h['cx'], note['cx']) for x in bars.get(i, ())):
                     continue
                 if unison:
                     beside.add(i)
-                marks[i].append(dict(x=h['cx'], place=place, voice=1, length=Fraction(4), stem_x=None, head=h))
+                x = note['cx'] if second else h['cx']
+                if rest_x is not None:
+                    x = rest_x
+                marks[i].append(dict(x=x, place=place, voice=1, length=Fraction(4), stem_x=None, head=h))
                 break
     # A single whole note can end a phrase. Require displaced unisons on separate staves.
     if len(beside) < 2:
         return heads, {}
     cues = {id(m['head']) for row in marks.values() for m in row}
-    return [h for h in heads if id(h) not in cues], marks
+    # A pair of stems on each head can tell the ison singers to follow the melody.
+    # A new ison cue must end each unison passage, even across a system break.
+    unison = {}
+    in_unison = False
+    for h in ordered:
+        if len(h.get('stems', ())) > 1:
+            if not _opposite_stems(h, staves[h['staff']]['space']):
+                return heads, {}
+            if not in_unison:
+                i = h['staff']
+                marks[i].append(dict(x=h['cx'], unison=True, head=h))
+            stem = next(s for s in h['stems'] if s['direction'] == 'up')
+            unison[id(h)] = dict(h, stems=[stem])
+            in_unison = True
+        elif in_unison:
+            if id(h) not in cues:
+                return heads, {}
+            in_unison = False
+    if in_unison:
+        return heads, {}
+    for row in marks.values():
+        row.sort(key=lambda mark: mark['x'])
+    return [unison.get(id(h), h) for h in heads if id(h) not in cues], marks
 
 
 def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],

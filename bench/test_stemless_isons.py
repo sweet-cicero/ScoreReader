@@ -41,3 +41,69 @@ class StemlessIsonTest(unittest.TestCase):
         melody, cues = stemless_isons(self.staves, self.heads, {})
         self.assertEqual(cues, {})
         self.assertEqual(melody, self.heads)
+
+    def double_stem(self, n):
+        h = self.heads[n]
+        h['stems'][0]['slim'] = 60
+        h['stems'].append(dict(x=h['cx'] - 10, direction='down', slim=60))
+
+    def test_ison_follows_the_unison_notes_until_the_next_cue(self):
+        self.double_stem(2)
+        self.double_stem(3)
+        self.heads[2]['place'] = -3
+        self.heads[5]['cx'] -= 10
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([(m['x'], m.get('unison', False)) for m in cues[0]],
+                         [(70, False), (190, True), (340, False)])
+        self.assertEqual(len(self.heads[2]['stems']), 2)
+        self.assertTrue(all(len(h['stems']) == 1 for h in melody))
+        staff = self.staves[0]
+        bars = build_staff(staff, [h for h in melody if h['staff'] == 0], [], 'G', 0, 20)
+
+        def pitch(mark):
+            return build_staff(staff, [], [], 'G', 0, 20, [[[mark]]])[0][0]
+
+        bar, = held(bars, [cues[0]], pitch, 20, {})
+        self.assertEqual([(n['onset'], n['length'], n['midi']) for n in bar],
+                         [(0, 1, 64), (1, 1, 65), (2, 1, 64), (3, 1, 62)])
+
+    def test_unison_passage_can_end_on_the_next_staff(self):
+        del self.heads[4:6]
+        self.double_stem(3)
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([m['x'] for m in cues[0]], [70, 270])
+        self.assertTrue(cues[0][-1]['unison'])
+        self.assertEqual(len(melody), 5)
+
+    def test_unison_passage_needs_a_return_to_a_held_note(self):
+        self.double_stem(-1)
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual(cues, {})
+        self.assertEqual(melody, self.heads)
+
+    def test_a_lower_second_can_move_right_of_the_sung_note(self):
+        self.heads[5].update(cx=377, place=-3)
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([m['x'] for m in cues[0]], [70, 350])
+        self.assertEqual(cues[0][1]['place'], -3)
+        self.assertNotIn(self.heads[5], melody)
+
+    def test_a_half_note_can_share_the_up_stem_of_the_melody(self):
+        self.heads[5].update(place=-4, stems=[dict(x=360, direction='up')])
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([m['x'] for m in cues[0]], [70, 350])
+        self.assertEqual(cues[0][1]['place'], -4)
+        self.assertIn(self.heads[4], melody)
+        self.assertNotIn(self.heads[5], melody)
+
+    def test_a_half_note_before_a_pickup_does_not_add_beats(self):
+        self.staves.append(self.staves[0])
+        cue = head(2, 70, stem=False)
+        cue['half_stemless_multi'] = True
+        self.heads.extend([cue, head(2, 150)])
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertIn(cue, melody)
+        self.assertEqual(cues[2], [])
+        melody, cues = stemless_isons(self.staves, self.heads, {}, [dict(staff=2, x=50, length=1)])
+        self.assertEqual([m['x'] for m in cues[2]], [50])
+        self.assertNotIn(cue, melody)

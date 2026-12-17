@@ -8068,11 +8068,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         layers['ocr_breves'].extend(dict(h, is_breve=True) for h in kept if id(h) not in _diam_kept_ids)
     # Drop any hollow false-positive heads spared solely for diamond_breves() that were NOT consumed as diamond cues.
     heads = [h for h in heads if not h.get('_nn_fp_diam_defer')]
-    if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
-        heads, cues = stemless_isons(staves, heads, bars)
-        if cues:
-            letters = cues
-            layers['ocr_breves'].extend(dict(m['head'], is_breve=True) for row in cues.values() for m in row)
     if width == 1 and not diamond_cues and not any(letters.values()):
         # On unlettered 1-staff chant pages (e.g. Kazan Pascha Canon), |o| drone breves stay as whole-note
         # ison cues; their short left vertical side-bar '|' touching lyrics below often gets traced as a
@@ -9443,6 +9438,13 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs
     scan_signs.recover(layers, heads, bars, graces)
+    # A natural can identify a quarter note that touches a stemless ison cue.
+    if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
+        heads, cues = stemless_isons(staves, heads, bars, all_rests)
+        if cues:
+            letters = cues
+            layers['ocr_breves'].extend(dict(m['head'], is_breve=True) for row in cues.values()
+                                         for m in row if not m.get('unison'))
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
