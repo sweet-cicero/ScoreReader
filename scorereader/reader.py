@@ -10664,12 +10664,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     for index, staff in enumerate(staves):
         staff['barlines'] = bars.get(index, ())
         staff['rest_x'] = [r['x'] for r in all_rests if r['staff'] == index]
-    dynamic_marks = scan_dynamics.detect(layers, staves)
-    dynamic_marks.extend(hairpins.detect(dict(layers, grey=grey), staves))
+    # The binary layers can omit light pencil strokes.
+    scan_layers = dict(layers, grey=grey)
+    dynamic_marks = scan_dynamics.detect(scan_layers, staves)
+    dynamic_marks.extend(hairpins.detect(scan_layers, staves))
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions = expression.scan(layers, staves)
     directions.extend(articulations.detect(layers, staves, heads))
-    directions.extend(ornaments.detect(dict(layers, grey=grey), staves))
+    directions.extend(ornaments.detect(scan_layers, staves))
     printed_marks = markings.attach(staves, staff_bars, directions)
     markings.update_notes(note_pairs)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
