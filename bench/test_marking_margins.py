@@ -199,6 +199,31 @@ class MarkingMarginsTest(unittest.TestCase):
         np.testing.assert_array_equal(result[row - 57:row - 29, col:col + 110], self.grey[343:371, 510:620])
         self.assertTrue(result[first['top']:first['bottom'], col:col + 110].all())
 
+    def test_curved_breath_mark_beyond_the_barline(self):
+        staves = [_staff(self.grey, 160, 600), _staff(self.grey, 380, 620)]
+        # The lower staff shifts the cut through the curve. A note below the curve belongs to the margin.
+        for x in (648, 668):
+            with self.subTest(x=x):
+                image = self.grey.copy()
+                for dy in range(40):
+                    col = x + round(23 * np.sin(dy * np.pi / 50))
+                    image[124 + dy, col:col + (8 if dy < 10 else 4)] = 72
+                image[176:206, 666:672] = 72
+                result, (place,) = clean_page(image, staves, [[0, 1]])
+                row = round(place['lines'][0][0])
+                end = place['x'][0][1]
+                np.testing.assert_array_equal(result[row - 36:row + 4, end + 48:end + 100],
+                                              image[124:164, 648:700])
+                self.assertTrue((result[row + 16:row + 46, end + 66:end + 72] == 255).all())
+
+    def test_straight_stroke_above_the_staff_does_not_extend_the_margin(self):
+        staff = _staff(self.grey, 200, 600)
+        for dy in range(40):
+            col = 650 + dy // 2
+            self.grey[160 + dy, col:col + 6] = 75
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        self.assertTrue((result[:, place['x'][0][1] + 50:] == 255).all())
+
     def test_hairpin_beyond_the_barline(self):
         staff = _staff(self.grey, 200, 600)
         for x in range(500, 700):

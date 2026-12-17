@@ -90,6 +90,41 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     return min(grey.shape[1], right)
 
 
+def _keep_breath(grey: np.ndarray, staff: dict, page: np.ndarray, place: dict, edge: int) -> None:
+    """Keep a curved breath mark beyond the barline without copying other marks in the margin."""
+    space = staff['space']
+    top = round(staff['lines'][0][-1][1])
+    end = int(staff['right'])
+    row = round(place['lines'][0][0])
+    col = place['x'][0][1]
+    left = end + round(space)
+    right = end + round(4.8 * space)
+    cut = end + edge - col
+    if cut >= right:
+        return
+    start = max(0, top - min(round(5 * space), row - place['top']))
+    band = grey[start:top + round(0.8 * space), left:right]
+    if not band.size or not np.any(band[:, max(0, cut - left):] < 190):
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((band < 190).astype(np.uint8))
+    for k, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        dest = col + left + x - end
+        if (dest + w <= edge or dest + w > page.shape[1] or not x or not y
+                or x + w >= band.shape[1] or y + h >= band.shape[0]
+                or not 0.4 * space < top - start - y - h / 2 < 4 * space
+                or not max(4, 0.8 * space) < h < 2.6 * space or not 0.35 * h < w < 0.9 * h
+                or not 0.15 * w * h < area < 0.6 * w * h):
+            continue
+        # The stroke bends to the right below the lobe. Its tip turns back to the left.
+        piece = labels[y:y + h, x:x + w] == k
+        center = (piece @ np.arange(w)) / piece.sum(axis=1) / w
+        lobe, neck, bend, tip = [part.mean() for part in np.array_split(center, 4)]
+        if lobe < 0.5 and neck > lobe and bend > 0.65 and bend - tip > 0.1:
+            line = row + start + y - top
+            skip = max(0, edge - dest)
+            page[line:line + h, dest + skip:dest + w] = band[y:y + h, x + skip:x + w]
+
+
 def _pencil_margin(grey: np.ndarray, staff: dict, over: float) -> float:
     """Keep a handwritten direction above a title that reaches the first cut."""
     space = staff['space']
@@ -486,6 +521,7 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
         if len(places) == 1 and tempo:
             place['tempo_heading'] = dict(tempo, x=tempo['x'] + x - left, y=y + rows[0] - distance,
                                           opening=True, staff=0, target_x=place['x'][0][0])
+        _keep_breath(grey, staves[system[0]], page, place, x + strip.shape[1])
         keep_margin(grey, staves[system[0]], page, place['x'][0][0], round(place['lines'][0][0]),
                     places[-2]['bottom'] if len(places) > 1 else 0)
         y += strip.shape[0] + BETWEEN
