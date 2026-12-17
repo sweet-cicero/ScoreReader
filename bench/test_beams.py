@@ -1,0 +1,111 @@
+"""Check engraved flags and secondary beams on paired vocal parts."""
+
+import unittest
+
+import cv2
+import numpy as np
+
+from scorereader import beams
+
+
+def head(x, place, up, flags=0, dot=False, marks=None):
+    direction = 'up' if up else 'down'
+    return {
+        'staff': 0,
+        'cx': x,
+        'cy': 140 - 10 * place,
+        'place': place,
+        'hollow': False,
+        'dot': dot,
+        'stems': [{'direction': direction, 'marks': marks or []}],
+        'tails': {direction: flags},
+    }
+
+
+class BeamTest(unittest.TestCase):
+    def setUp(self):
+        self.ink = np.zeros((300, 520), np.uint8)
+        self.staff = {'space': 20, 'rows': [100, 120, 140, 160, 180]}
+        self.layers = {'ink': self.ink, 'staves': [self.staff]}
+        self.heads = [head(48, 1, True), head(48, -3, False), head(108, 3, True), head(108, -1, False)]
+        self.rest = {'x': 460, 'staff': 0, 'length': 0.5}
+        for x, count in ((180, 1), (274, 2), (380, 1)):
+            for p in (-2, 0, 2):
+                y = 140 - 10 * p
+                cv2.ellipse(self.ink, (x, y), (11, 7), -29, 0, 360, 1, -1)
+                if x == 180:
+                    cv2.circle(self.ink, (x + 16, y - 8), 4, 1, -1)
+            self.ink[60:141, x + 11 : x + 13] = 1
+            self.ink[160:221, x - 11 : x - 9] = 1
+            for end, stem, sign in [(60, x + 11, 1), (220, x - 11, -1)]:
+                for offset in [8, 26] if count == 2 else [12]:
+                    start = end + sign * offset
+                    y1, y2 = sorted((start, start + sign * (8 if count == 2 else 12)))
+                    self.ink[y1 : y2 + 1, stem + 3 : stem + 11] = 1
+            self.heads.extend([head(x, 2, True, 1), head(x, -2, False, count)])
+
+    def read(self, beat=4):
+        beams.restore(self.layers, self.heads, {0: [10, 500]}, [self.rest], beat)
+        return sorted(
+            (h['place'], h['stems'][0]['direction'], next(iter(h['tails'].values())), h['dot'])
+            for h in self.heads
+            if h['cx'] > 130
+        )
+
+    def test_shared_rhythm_and_visible_middle_heads(self):
+        result = self.read()
+        self.assertEqual(
+            result,
+            sorted(
+                (p, 'down' if p < 0 else 'up', flags, dot)
+                for p in (-2, 0, 2)
+                for flags, dot in [(1, True), (2, False), (1, False)]
+            ),
+        )
+        self.assertEqual(self.read(), result)
+
+    def test_displaced_eighth_with_opposing_stems(self):
+        ink = self.ink
+        ink[150:230, 155:205] = 0
+        cv2.ellipse(ink, (218, 100), (11, 7), -29, 0, 360, 1, -1)
+        cv2.circle(ink, (234, 92), 4, 1, -1)
+        ink[100:161, 207:209] = 1
+        ink[136:149, 210:218] = 1
+        col = [head(218, 4, False, 1)]
+        result = beams._heads(ink, self.staff, col, 0, 1, dot=True, offset=True)
+        self.assertEqual(sorted(h['place'] for h in result), [0, 2, 4])
+        self.assertEqual({h['paired_attack'] for h in result}, {180})
+        ink[100:161, 207:209] = 0
+        self.assertEqual(beams._heads(ink, self.staff, col, 0, 1, dot=True, offset=True), [])
+
+    def test_missing_dot(self):
+        self.ink[127:138, 192:201] = 0
+        self.assertEqual(len(self.read()), 6)
+
+    def test_missing_upper_flag(self):
+        self.ink[86:96, 288:297] = 0
+        self.assertEqual(len(self.read()), 6)
+
+    def test_missing_stem(self):
+        self.ink[127:138, 190:194] = 0
+        self.assertEqual(len(self.read()), 6)
+
+    def test_meter_and_rest(self):
+        self.assertEqual(len(self.read(3)), 6)
+        self.rest['length'] = 1
+        self.assertEqual(len(self.read()), 6)
+
+    def test_secondary_beam(self):
+        thick = [{'row': 30, 'right': True, 'far': 1.5, 'thick': 0.68}]
+        thin = [{'row': r, 'right': False, 'far': 1.5, 'thick': 0.25} for r in (33, 43)]
+        columns = [
+            [head(20, 1, True, 1, True), head(20, -4, False)],
+            [head(85, p, True, 1, marks=thin) for p in (2, 4)],
+            [head(144, 1, True, 1), head(144, -5, False)],
+            [head(202, p, True, 1, marks=thick) for p in (1, 3)],
+            [head(254, p, True, 1, marks=thin) for p in (0, 2)],
+        ]
+        result = beams._prefix(columns, 20)
+        self.assertEqual([h['tails']['up'] for h in result if 'up' in h['tails']], [1, 2, 2, 1, 2, 2, 2, 2])
+        thick[0]['thick'] = 0.3
+        self.assertEqual(beams._prefix(columns, 20), [])
