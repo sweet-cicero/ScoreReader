@@ -15,6 +15,12 @@ def _number(text='150', top=17):
         for c, x in zip(text, range(26, 26 + len(text) * 5, 5))])
 
 
+def _neumes(top, count=4):
+    return dict(font='ABCDEF+EZPsaltica', chars=[
+        (0xf033, 11, (x, top + 10), (x, top, x + 9, top + 10))
+        for x in range(0, 10 * count, 10)])
+
+
 class ByzantineTempoReferenceTest(unittest.TestCase):
     def test_glyphs_without_digits(self):
         for gid, text in zip((47, 92, 45, 89, 44, 46), '𝂚𝂛𝂜𝂝𝂟𝂠'):
@@ -25,6 +31,18 @@ class ByzantineTempoReferenceTest(unittest.TestCase):
         marks = tempo_marks([_number(), _sign(), _sign(), _number()])
         expected = [dict(mark='metronome', text='♩ = 150', x=25.5, y=22)]
         self.assertEqual(compare(expected, marks), ([], []))
+
+    def test_opening_tempo_above_first_melody(self):
+        mark, = tempo_marks([_neumes(60), _sign(), _number()])
+        self.assertEqual((mark['staff'], mark['bar'], mark['voice'], mark['onset'], mark['placement']),
+                         (0, 0, 1, 0, 'above'))
+
+    def test_uncertain_opening_keeps_only_the_position_and_text(self):
+        for music in ([], [_neumes(10), _neumes(60)], [_neumes(20)], [_neumes(60, 1)] * 4):
+            mark, = tempo_marks([_sign(), _number(), *music])
+            self.assertNotIn('onset', mark)
+        mark, = tempo_marks([_sign(), _neumes(60)])
+        self.assertNotIn('onset', mark)
 
     def test_number_on_another_line_and_year(self):
         for number in (_number(top=38), _number('2024')):

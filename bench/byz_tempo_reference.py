@@ -26,14 +26,31 @@ def _font(name: str) -> str:
     return name.split('+')[-1].replace('-', '').replace(' ', '')
 
 
+def _opening_tempo(mark: dict, neumes: list[tuple]) -> bool:
+    """Check for a numeric header above the first printed melody row."""
+    if mark['mark'] != 'metronome' or not neumes:
+        return False
+    size = mark['size']
+    top = min(box[1] for box in neumes)
+    if not size <= top - mark['y'] <= 8 * size:
+        return False
+    # A mode indication can contain a single neume. Require a row of separate symbols.
+    row = {box[0] for box in neumes if box[1] <= top + size / 4}
+    return len(row) >= 4 and mark['x'] > (min(row) + max(row)) / 2
+
+
 def tempo_marks(spans: list[dict]) -> list[dict]:
     """Pair a printed sign with a nearby number in a separate text run."""
-    signs, rates = [], []
+    signs, rates, neumes = [], [], []
     for span in spans:
         if span.get('type') == 3 or not span.get('opacity', 1):
             continue
         font = _font(span['font'])
         chars = span['chars']
+        if font == 'EZPsaltica':
+            neumes.extend(box for code, _, _, box in chars
+                          if code not in (32, 0xf020) and box[2] - box[0] > (box[3] - box[1]) / 2)
+            continue
         if font == 'EZSpecialI' or _SUBSET.fullmatch(font):
             for code, gid, _, box in chars:
                 # A subset with no character map needs a number to confirm the sign.
@@ -68,6 +85,9 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         if any(m['text'] == label and abs(m['x'] - x) < 1 and abs(m['y'] - y) < 1 for m in marks):
             continue
         marks.append(dict(mark=mark, text=label, x=x, y=y, size=size))
+    headers = [mark for mark in marks if _opening_tempo(mark, neumes)]
+    if len(headers) == 1:
+        headers[0].update(staff=0, bar=0, voice=1, onset=0, placement='above')
     return marks
 
 

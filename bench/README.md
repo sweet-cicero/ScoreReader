@@ -95,9 +95,11 @@ python -m bench.compare_markings out/byz-tempo-labels.jsonl out/score-audit.json
 ```
 
 These partial labels check the sign, printed position, and tempo value or Unicode symbol.
+For a single numeric header above the first EZ Psaltica melody row, the generator also checks the opening event.
+The first row must contain at least four separate symbols.
 The generator excludes hidden text, covered text, and marks that appear only in images.
 It marks pages without a supported sign as `unsupported`.
-Check the printed page for the target note, voice, and onset.
+For other signs, check the printed page for the target note, voice, and onset.
 The comparison returns a nonzero exit code for partial or unsupported pages even if all labels match.
 
 ## The test kit
