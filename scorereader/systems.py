@@ -127,7 +127,7 @@ def _marks(ink: np.ndarray, staff: dict, reach: float, first: int, last: int) ->
     return band.sum(axis=0).astype(np.float32)
 
 
-def in_step(ink: np.ndarray, upper: dict, lower: dict) -> float | None:
+def in_step(ink: np.ndarray, upper: dict, lower: dict, *, align_left: bool = False) -> float | None:
     """How far the marks of two staves stand in the same columns: the correlation of their ink along the page, from
     -1 to 1, or None when they share too little of the page. The voices of one system sing together, so their notes
     stand one under the other; two systems do not line up. The clef and the key signature are left out: every staff
@@ -143,6 +143,14 @@ def in_step(ink: np.ndarray, upper: dict, lower: dict) -> float | None:
     size = max(3, int(round(space))) | 1
     a = cv2.blur(_marks(ink, upper, reach, first, last)[None, :], (size, 1))[0]
     b = cv2.blur(_marks(ink, lower, reach, first, last)[None, :], (size, 1))[0]
+    if align_left:
+        # A slanted scan can move the bottom staff to one side.
+        offset = round(lower['left'] - upper['left'])
+        if abs(offset) > space:
+            return None
+        if offset:
+            a = a[max(0, -offset):len(a) - max(0, offset)]
+            b = b[max(0, offset):len(b) - max(0, -offset)]
     if a.std() < 1e-6 or b.std() < 1e-6:
         return None
     return float(np.corrcoef(a, b)[0, 1])
@@ -381,7 +389,18 @@ def find_systems(grey: np.ndarray, staves: list[dict]) -> list[list[int]]:
             link['weak'], link['opening'] = link['opening'], 0.0
             link['weight'] = weigh(link)
             link['same'] = link['weight'] > 0
-    return group_staves(links, count)
+    systems = group_staves(links, count)
+    # Check two single staves before a sequence of pairs. Several verses can separate the upper and lower voices.
+    if (list(map(len, systems[:4])) == [1, 1, 2, 2] and links[0]['bars'] == 0
+            and links[1]['step'] is not None and links[1]['step'] < 0.3):
+        upper, lower = staves[:2]
+        left = upper['left'] - lower['left']
+        right = upper['right'] - lower['right']
+        if left * right > 0 and abs(right) <= upper['space']:
+            step = in_step(ink, upper, lower, align_left=True)
+            if step is not None and step >= 0.65:
+                return [[0, 1], *systems[2:]]
+    return systems
 
 
 def _mean_row(points: list, left: float, right: float) -> float:

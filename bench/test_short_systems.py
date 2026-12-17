@@ -51,5 +51,44 @@ class ShortSystemTest(unittest.TestCase):
         self.assertFalse(self.is_noise(count=1, right=460, closing=2))
 
 
+class OpeningSystemTest(unittest.TestCase):
+    def groups(self, offset, different=False, short=False):
+        grey = np.full((1050, 1100), 255, np.uint8)
+        staves = []
+        for j, y in enumerate((50, 280, 440, 570, 730, 860)):
+            x = 50 - offset if j == 1 else 50
+            end = x + (750 if j == 1 and short else 1000)
+            lines = [[(x, y + 20 * k), (end, y + 20 * k)] for k in range(5)]
+            for a, b in lines:
+                cv2.line(grey, a, b, 0, 2)
+            staves.append(dict(left=x, right=end, lines=lines, space=20.0))
+            columns = [210, 252, 329, 478, 559, 647, 727, 818, 894]
+            if j == 1 and different:
+                columns = [280, 373, 427, 541, 611, 754, 805, 943]
+            if j >= 2:
+                columns = columns[4:]
+            for u in columns:
+                if x + u <= end:
+                    cv2.ellipse(grey, (x + u, y + 38), (12, 8), -20, 0, 360, 0, -1)
+                    cv2.line(grey, (x + u + 11, y + 35), (x + u + 11, y - 14), 0, 3)
+            if j in (3, 5):
+                cv2.line(grey, (x, y - 130), (x, y + 80), 0, 3)
+        return [len(group) for group in cli.find_systems(grey, staves)]
+
+    def test_one_pair_across_several_verses(self):
+        for offset in (-15, 15):
+            with self.subTest(offset=offset):
+                self.assertEqual(self.groups(offset), [2, 2, 2])
+
+    def test_separate_verses_before_choir(self):
+        self.assertEqual(self.groups(15, different=True), [1, 1, 2, 2])
+
+    def test_short_second_verse(self):
+        self.assertEqual(self.groups(15, short=True), [1, 1, 2, 2])
+
+    def test_indented_second_verse(self):
+        self.assertEqual(self.groups(25), [1, 1, 2, 2])
+
+
 if __name__ == '__main__':
     unittest.main()
