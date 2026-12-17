@@ -235,13 +235,48 @@ def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] 
     return ready
 
 
+def _text_table(pg, chars: list[dict]) -> bool:
+    """Identify a text table with borders that resemble a staff."""
+    if pg.lines or pg.curves or len(chars) < 200 or len(pg.rects) < 40:
+        return False
+    rows = {}
+    columns = {}
+    for rect in pg.rects:
+        w, h = rect['width'], rect['height']
+        if w <= 1.5 and h <= 1.5:
+            continue
+        if w >= 10 and h <= 1.5:
+            rows.setdefault(round(rect['top']), set()).add(round(rect['x0']))
+        elif h >= 8 and w <= 1.5:
+            columns.setdefault(round(rect['x0']), set()).add(round(rect['top']))
+        elif w < 10 or h < 8:
+            return False
+    # Allow two rules for headings. Five separate rules can form a staff.
+    if (len(rows) < 7 or sum(len(xs) < 4 for xs in rows.values()) > 2
+            or sum(len(ys) >= 4 for ys in columns.values()) < 5):
+        return False
+    # Unknown fonts can encode notes as ordinary letters.
+    families = ('timesnewroman', 'copperplategothic', 'helvetica', 'arial', 'lucidacalligraphy')
+    for c in chars:
+        font = (c.get('fontname') or '').split('+')[-1].lower().replace(' ', '')
+        text = c.get('text') or ''
+        if font == 'symbol' and text == '\uf0b7':
+            continue
+        if (not font.startswith(families) or '(cid:' in text or any(
+                '\ue000' <= ch <= '\uf8ff' or '\u2669' <= ch <= '\u266f' for ch in text)):
+            return False
+    return True
+
+
 def _is_digital_prose_pg(pg, chars: list[dict]) -> bool:
     from .vector import (  # noqa: PLC0415
         _is_aloisen, _is_nwc, _is_smufl, _is_sonata, _is_special_music,
     )
 
-    if pg.images or (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 5:
+    if pg.images:
         return False
+    if (len(pg.lines) + len(pg.rects) + len(pg.curves)) >= 5:
+        return _text_table(pg, chars)
     if len(chars) < 20:
         return False
     byz_skip = ('BZByzantina', 'BZFthores', 'BZIson', 'BZLoipa', 'BZXronos', 'BZPalaia',
@@ -386,8 +421,7 @@ def _prescan_pdf_pages(source: Path, page_nums: list[int]) -> dict[int, dict]:
 
 
 def _is_digital_prose_page(source: Path, page: int) -> bool:
-    """Returns True only when a PDF page is provably pure digital prose (zero raster images, <5 vector strokes,
-    and zero music/Byzantine/TTE/CID/PUA glyphs), so `read_hymn` can skip 300-DPI `pdftoppm` rendering on it."""
+    """Check for digital prose and tables before the page render."""
     if source.suffix.lower() != '.pdf' or not source.is_file():
         return False
     try:
