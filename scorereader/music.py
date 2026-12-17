@@ -1222,8 +1222,22 @@ def agree_lengths(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
                     ):
                         change = True
             if change:
-                # On non-crisp handwritten pages, never let cross-voice bar voting overwrite a head's
-                # kind, flag/beam count, or dot state when NoteNet is >=97% certain of its visual reading.
+                # A ledger line can make the model change a thin slash to a dotted half.
+                # Require a full bar and a new attack in all four voices on the next beat.
+                if (length == 3 and total == 1 and len(events) == 1 and not pause
+                        and following == number + 1 and following < len(votes)
+                        and votes[number] == {1: 3, 3: 1} and votes[following] == {1: 4}
+                        and steady is not None and None not in sure and sum(sure) == steady):
+                    head = events[0]['head']
+                    if (head.get('thin') and head.get('ledgers') and head.get('net_flip')
+                            and head.get('hollow') and head.get('hole') == 0 and head.get('dot')
+                            and not head.get('dot_sure') and not head.get('dot_near')
+                            and len(head.get('stems', ())) == 1 and not head.get('crisp_page')):
+                        head.update(hollow=False, dot=False)
+                        events[0].update(length=total, agreed=True)
+                        changed += 1
+                        continue
+                # For other handwritten notes, keep high confidence readings of the notehead, flags and dot.
                 nn_veto = False
                 for event in events:
                     if event.get('rest'):

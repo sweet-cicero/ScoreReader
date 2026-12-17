@@ -3,7 +3,7 @@
 import unittest
 
 from scorereader.dynamics import attach
-from scorereader.music import has_unison_stems, normalize_choral_voice, staff_columns
+from scorereader.music import agree_lengths, has_unison_stems, normalize_choral_voice, staff_columns
 
 
 class ScanVoiceTest(unittest.TestCase):
@@ -70,3 +70,42 @@ class WholeChordTest(unittest.TestCase):
         self.assertEqual(self.read(held=(1, -2, -5)), [1, 1, 2])
         self.assertEqual(self.read(held=(3, -2, -4)), [1, 1, 2])
         self.assertEqual(self.read(tie=True), [1, 1, 2])
+
+
+class LedgerRhythmTest(unittest.TestCase):
+    def read(self, steady=4, skip_voice=False, **change):
+        plans = {}
+        for staff in range(2):
+            columns = []
+            for step in range(4):
+                col = []
+                for voice in [1, 2]:
+                    if skip_voice and (staff, step, voice) == (1, 1, 2):
+                        continue
+                    x = 40 + step * 40
+                    head = dict(staff=staff, hollow=False, stems=[dict(x=x)], tails={})
+                    col.append(dict(x=x, head=head, stem_x=x, length=1, voice=voice, place=1))
+                columns.append(col)
+            plans[staff] = [columns]
+        note = plans[0][0][0][1]
+        note.update(length=3, place=-7)
+        head = note['head']
+        head.update(thin=True, ledgers=[140], net_flip=True, hollow=True, hole=0, dot=True,
+                    notenet=dict(kind=[0.001, 0.999], dot=[0.001, 0.999]))
+        head.update(change)
+        agree_lengths(plans, {}, 10, full=4, steady=steady)
+        return note
+
+    def test_quarter_on_ledger(self):
+        note = self.read()
+        self.assertEqual(note['length'], 1)
+        self.assertTrue(note['agreed'])
+        self.assertFalse(note['head']['dot'])
+        self.assertFalse(note['head']['hollow'])
+
+    def test_keep_visible_or_uncertain_dotted_half(self):
+        for change in [dict(hole=0.2), dict(dot_sure=True), dict(dot_near=True), dict(steady=None),
+                       dict(skip_voice=True), dict(ledgers=[]), dict(net_flip=False)]:
+            with self.subTest(change=change):
+                self.assertEqual(self.read(**change)['length'], 3)
+        self.assertTrue(self.read(crisp_page=True)['head']['hollow'])
