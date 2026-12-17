@@ -587,18 +587,21 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         _append_rest_span(pos, target_dur - pos)
         pos = target_dur
 
-    fields: dict[Fraction, list[str]] = {}
+    directions: dict[Fraction, str] = {}
+    tempo_fields: dict[Fraction, list[str]] = {}
     tempos: dict[tuple[Fraction, Fraction], int] = {}
     if arrows and key_changed:
         labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
                          if sign in _ARROW_SIGNS)
-        fields[Fraction(0)] = [labels]
+        directions[Fraction(0)] = labels
     for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc)):
         for item in bar.get(group, ()):
             if int(item.get('voice', 1)) == voice:
                 onset = _frac(item['onset'])
-                row = fields.setdefault(onset, [])
                 if item['mark'] == 'metronome':
+                    # An inline Q field must precede note annotations, slurs, and grace notes.
+                    directions.setdefault(onset, '')
+                    row = tempo_fields.setdefault(onset, [])
                     from .metronome import tempo
                     _, _, unit, speed = tempo(item.get('text', ''))
                     if speed.isdigit():
@@ -609,8 +612,9 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                             row[i] = row[i][:-1] + f' " ({item["text"]})"]'
                             continue
                         tempos[key] = len(row)
-                row.append(render(item))
-    directions = {onset: ''.join(row) for onset, row in fields.items()}
+                    row.append(render(item))
+                else:
+                    directions[onset] = directions.get(onset, '') + render(item)
     if directions:
         # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
         original = timeline
@@ -661,19 +665,19 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                         if end_g != -1:
                             ins = end_g + 1
                     part = part[:ins] + tuplet_prefix + part[ins:]
-                group_parts.append(part)
+                group_parts.append(''.join(tempo_fields.pop(ev['onset'], ())) + part)
             tokens.append(''.join(group_parts))
             idx = run_end
             continue
 
         ev = timeline[idx]
         part = _render_single_event(ev, ev['length'], bar_alters, key_map, tied_in, state, verse_nums, verse_state, bar_lyrics)
-        tokens.append(part)
+        tokens.append(''.join(tempo_fields.pop(ev['onset'], ())) + part)
         idx += 1
 
     # A closing hairpin or a repeat instruction can follow the last event in the measure.
     if target_dur in directions:
-        tokens.append(directions.pop(target_dur))
+        tokens.append(''.join(tempo_fields.pop(target_dur, ())) + directions.pop(target_dur))
     state['tied_alters'] = tied_in
     return ' '.join(tokens), bar_lyrics
 

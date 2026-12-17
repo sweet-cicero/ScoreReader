@@ -281,6 +281,13 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn('[Q:"♩ = 60 or slower"]', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_tempo_before_expression_and_slur(self):
+        marks = [dict(mark='lively', onset=0), dict(mark='metronome', onset=0, text='♩ = 110')]
+        notes = [dict(_note(0, 1, 1, 'C', 4), slur_start=True), dict(_note(1, 1, 1, 'D', 4), slur_stop=True)]
+        parts = [[dict(notes=notes, markings=marks, key=0, clef='G')]]
+        self.assertIn('[Q:1/4=110]("^Lively"C', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_paired_tempo_equations(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')
