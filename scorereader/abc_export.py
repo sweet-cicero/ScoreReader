@@ -444,17 +444,21 @@ def _fermata_abc(events: list[dict]) -> str:
     return '!invertedfermata!' if any(e.get('fermata_inverted') for e in holds) else '!fermata!'
 
 
-def _arrow_flats(notes: list[dict], graces: list[dict]) -> str:
-    """Identify the marked pitch in a chord. ABC uses the ordinary flat for the base pitch."""
+_ARROW_SIGNS = {'flat-up': '♭↑', 'sharp-down': '♯↓'}
+
+
+def _arrow_accidentals(notes: list[dict], graces: list[dict]) -> str:
+    """Identify the marked pitch in a chord. ABC uses the ordinary sign for the base pitch."""
     labels = []
     for group, grace in ((graces, True), (notes, False)):
         for note in group:
-            if note.get('accidental') != 'flat-up':
+            name = note.get('accidental')
+            if name not in _ARROW_SIGNS:
                 continue
             step = note['step'].upper()
-            if step not in STEPS or len(step) != 1 or note['alter'] != -1:
-                raise ValueError('The upward arrow flat requires a flat pitch.')
-            pitch = f"{step}♭↑{int(note['octave'])}"
+            if step not in STEPS or len(step) != 1 or note['alter'] != ACCIDENTAL_ALTERS[name]:
+                raise ValueError(f'The accidental {name!r} does not agree with the pitch.')
+            pitch = f"{step}{_ARROW_SIGNS[name]}{int(note['octave'])}"
             labels.append(f'"^({pitch})"' if grace else f'"^{pitch}"')
     return ''.join(labels)
 
@@ -654,7 +658,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
         return f'{directions}{_symbols_abc([ev])}{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
-    directions += _arrow_flats(notes, ev['graces'])
+    directions += _arrow_accidentals(notes, ev['graces'])
     slur_start = any(n.get('slur_start') for n in notes)
     slur_stop = any(n.get('slur_stop') for n in notes)
     is_tied_cont = all(

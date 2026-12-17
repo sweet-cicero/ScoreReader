@@ -540,9 +540,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if not annotation:
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
                         text = annotation[2]
-                        arrow = re.fullmatch(r'(\()?([A-G])♭↑(-?\d+)(?(1)\))', text)
+                        arrow = re.fullmatch(r'(\()?([A-G])(♭↑|♯↓)(-?\d+)(?(1)\))', text)
                         if arrow and annotation[1] == '^':
-                            arrows[(pos, 'graces' if arrow[1] else 'notes', arrow[2], int(arrow[3]))] += 1
+                            base = 'flat' if arrow[3] == '♭↑' else 'sharp'
+                            arrows[(pos, 'graces' if arrow[1] else 'notes', arrow[2], int(arrow[4]), base)] += 1
                         elif text == '//':
                             articulations.append('caesura')
                         elif text == 'Tremblement':
@@ -846,11 +847,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 for event in events:
                     for field in ('graces', 'notes'):
                         for note in event[field]:
-                            key = (event['onset'], field, note['step'], note['octave'])
-                            if arrows[key] and note.get('accidental') == 'flat':
-                                note['accidental'] = 'flat-up'
+                            key = (event['onset'], field, note['step'], note['octave'], note.get('accidental'))
+                            if arrows[key]:
+                                note['accidental'] = 'flat-up' if note['accidental'] == 'flat' else 'sharp-down'
                                 arrows[key] -= 1
-                assert not +arrows, f'Unmatched upward arrow flat in {b_content!r}.'
+                assert not +arrows, f'Unmatched arrow accidental in {b_content!r}.'
                 tied_in = active_tied
                 line_pitched_counts.append(len(pitched_evs))
                 line_pitched_events.append(pitched_evs)
@@ -1024,7 +1025,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
                     explicit[sign] -= 1
                     continue
                 items = source if key == 'notes' else bar.get('graces', ())
-                required = n['accidental'] != 'flat-up' and previous != n['alter'] and any(
+                required = n['accidental'] not in ('flat-up', 'sharp-down') and previous != n['alter'] and any(
                     int(item.get('voice', 1)) == voice and not item.get('rest')
                     and (item['step'], item['octave']) == pitch and item.get('alter', 0) == n['alter']
                     and _frac(item['onset']) == event['onset'] for item in items

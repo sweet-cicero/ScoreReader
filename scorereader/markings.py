@@ -23,6 +23,7 @@ ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double
 ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
 # The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.
 ACCIDENTAL_ALTERS['flat-up'] = -1
+ACCIDENTAL_ALTERS['sharp-down'] = 1
 NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'fermata_inverted', 'accidental')
 
 

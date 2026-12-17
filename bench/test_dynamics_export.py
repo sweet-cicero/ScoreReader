@@ -172,6 +172,12 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"^(E♭↑4)""^B♭↑4"[_B_d]', abc)
         self.assertEqual([n.text for n in root.findall('.//accidental')], ['flat-up', 'flat', 'flat-up'])
 
+    def test_downward_arrow_sharp(self):
+        note = _note(0, 1, 1, 'F', 4, 1, accidental='sharp-down')
+        abc, root = self.check_score([[dict(key=1, clef='G', notes=[note])]])
+        self.assertIn('"^F♯↓4"^F', abc)
+        self.assertEqual(root.findtext('.//accidental'), 'sharp-down')
+
     def test_printed_accidentals(self):
         from bench.test_suite import _dummy_head, _dummy_staff
 
