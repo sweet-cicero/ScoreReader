@@ -28,7 +28,12 @@ def annotations(page) -> list[dict]:
                     command = joined
             if expression.normalize(command) == 'repeat':
                 top = item['top'] + i * height
-                words.append(dict(text=command, x0=item['x0'], x1=item['x1'], top=top, bottom=top + height))
+                # A trailing space extends the annotation by about one quarter of the line height.
+                spaces = len(line) - len(line.rstrip(' '))
+                right = item['x1'] - spaces * height / 4
+                if right <= item['x0']:
+                    right = item['x1']
+                words.append(dict(text=command, x0=item['x0'], x1=right, top=top, bottom=top + height))
     return words
 
 

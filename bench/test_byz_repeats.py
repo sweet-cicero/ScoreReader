@@ -81,7 +81,7 @@ class ByzantineRepeatTest(unittest.TestCase):
         lyrics, marks = byz_repeats.read(words, [dict(y=65), dict(y=180)], [dict(row=0), dict(row=1)])
         self.assertEqual(lyrics, [])
         mark, = marks
-        self.assertEqual((mark['staff'], mark['x'], mark['y']), (0, 140, 130))
+        self.assertEqual((mark['staff'], mark['x'], mark['y']), (0, 138.5, 130))
         self.assertEqual(mark['text'], '(Repeat the preceding sticheron, “We sing...” '
                                        'and then continue with the following.)')
 
