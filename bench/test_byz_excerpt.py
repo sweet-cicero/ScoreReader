@@ -107,3 +107,19 @@ class ByzantineExcerptTest(unittest.TestCase):
         self.assertIsNone(ending(note + dots[:1] + mark + letters))
         row = ending(note + dots + mark + letters)
         self.assertEqual((row['yc'], row['lyr_y0'], row['lyr_y1']), (545, 612, 644))
+
+    def test_short_ending_with_count_and_martyria_in_the_margin(self):
+        first = dict(yc=300, x_span=1600, n_wide=15)
+        note = [(225, 530, 50, 30), (242, 570, 12, 10), (261, 570, 12, 10)]
+        letters = [(210, 620, 15, 24), (230, 620, 18, 24), (252, 612, 21, 32)]
+        brackets = [(360, 610, 16, 41), (493, 610, 16, 41)]
+        sign = [(1750, 545, 20, 31), (1740, 593, 40, 32)]
+
+        def ending(boxes):
+            parts = [(i, x, y, w, h, w * h, w / h) for i, (x, y, w, h) in enumerate(boxes)]
+            return byz_scan._dipli_ending(parts, first, 1, 2000, margin=True)
+
+        self.assertIsNone(ending(note + letters + brackets))
+        self.assertIsNone(ending(note + letters + sign))
+        self.assertIsNone(ending(note + letters + brackets + sign[:1]))
+        self.assertEqual(ending(note + letters + brackets + sign)['yc'], 545)

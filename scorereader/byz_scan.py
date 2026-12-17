@@ -141,7 +141,7 @@ def _deskew_byz(clean: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(clean, mat, (w, h), flags=cv2.INTER_LINEAR, borderValue=255)
 
 
-def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int) -> dict | None:
+def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int, *, margin=False) -> dict | None:
     # One descending neume can fall below the row projection threshold.
     # Require two duration dots, a martyria to the right, and lyrics below.
     if first['x_span'] < 0.65 * width or first['n_wide'] < 10:
@@ -163,6 +163,22 @@ def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int) -> di
         letters = [(b, b + v) for a, b, u, v in pieces
                    if x - w <= a < x + 2 * w and 40 * scale <= b - y - h <= 95 * scale
                    and 11 * scale <= u <= 40 * scale and 16 * scale <= v <= 50 * scale]
+        if margin:
+            # A short ending between verses can have its martyria at the far right of the page.
+            # Check both parts of the sign. The classifier must also confirm the dipli and the martyria.
+            brackets = [(a, b, u, v) for a, b, u, v in pieces if a > x + 2 * w and 0.25 * v < u < 0.6 * v
+                        and 35 * scale < b - y - h < 95 * scale and 28 * scale < v < 58 * scale]
+            if not any(2.8 * v < c - a < 8 * v and abs(b - d) < 0.2 * v and abs(v - q) < 0.2 * v
+                       for a, b, _, v in brackets for c, d, _, q in brackets):
+                continue
+            right = [(a, b, u, v) for _, a, b, u, v, _, _ in ccs
+                     if a > 0.70 * width and y <= b < y + 95 * scale]
+            marks = [(a, u) for a, b, u, v in right
+                     if 12 * scale <= u <= 35 * scale and 18 * scale <= v <= 50 * scale
+                     and b - y <= 36 * scale and any(
+                         abs(c + p / 2 - a - u / 2) <= 12 * scale and 0 < d - b - v <= 30 * scale
+                         and 28 * scale <= p <= 60 * scale and 22 * scale <= q <= 52 * scale
+                         for c, d, p, q in right)]
         if len(marks) == 1 and len(letters) >= 2:
             a, u = marks[0]
             return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=2, x_span=a + u - x,
@@ -370,6 +386,16 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         ending = _dipli_ending(ccs, rows[0], scale, w)
         if ending:
             rows.append(ending)
+    elif len(rows) >= 2:
+        endings = []
+        for prior, following in zip(rows, rows[1:]):
+            if following['yc'] - prior['yc'] < 380 * scale:
+                continue
+            ending = _dipli_ending(ccs, prior, scale, w, margin=True)
+            if ending and ending['lyr_y1'] + 60 * scale < following['y0']:
+                endings.append(ending)
+        if endings:
+            rows = sorted(rows + endings, key=lambda r: r['yc'])
 
     # Estimate intrinsic page neume scale from canonical single horizontal Oligon/Ison bars (ref ~116px at 300 DPI).
     # This makes crop size & column splitting font-size invariant (e.g. BZByzantina 78-95px bars vs Neanes 121px bars).
