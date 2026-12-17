@@ -1,5 +1,8 @@
-"""Read quarter notes that touch the first ledger line below a paired staff."""
+"""Read notes near ledger lines on staves with paired voices."""
 
+from itertools import pairwise
+
+import cv2
 import numpy as np
 
 from . import notenet
@@ -139,3 +142,175 @@ def restore_quarters(layers: dict, heads: list[dict], bars: dict, rests: list[di
             if layers.get('_handwritten_page') and h['place'] == -6:
                 _align_lower_voice(layers['ink'], h['staff_ref'], group)
             heads.append(h)
+
+
+def _ledger_row(ink: np.ndarray, x: int, y: float, space: float) -> int | None:
+    """Locate the ledger line with ink on both sides of a stem."""
+    a, b = round(0.85 * space), round(0.5 * space)
+    top = round(y) - b
+    region = ink[top : top + 2 * b, x - a : x + a]
+    rows = np.flatnonzero((region != 0).mean(axis=1) > 0.95)
+    if len(rows) < 2 or rows[-1] - rows[0] > 0.55 * space:
+        return None
+    return round(top + np.median(rows))
+
+
+def _openings(ink: np.ndarray, x: int, y: int, space: float) -> list[tuple]:
+    a = round(space)
+    patch = ink[y - a : y + a, x - a : x + a]
+    _, _, stats, centers = cv2.connectedComponentsWithStats((patch == 0).astype(np.uint8))
+    return [
+        (x - a + cx, y - a + cy, area)
+        for (l, t, w, h, area), (cx, cy) in zip(stats[1:], centers[1:])
+        if min(l, t) > 0 and l + w < 2 * a and t + h < 2 * a and area > 0.02 * space * space
+    ]
+
+
+def _printed_sharp(ink: np.ndarray, strokes: list[dict], x: int, y: int, space: float) -> bool:
+    """Check for two short vertical strokes and a closed center before the head."""
+    pair = sorted(
+        (
+            s
+            for s in strokes
+            if 1.1 * space < x - s['x'] < 2.4 * space
+            and -0.35 * space < s['y1'] - y < 0.7 * space
+            and 1.1 * space < s['y1'] - s['y0'] < 2.3 * space
+        ),
+        key=lambda s: s['x'],
+    )
+    if len(pair) != 2 or not 0.3 * space < pair[1]['x'] - pair[0]['x'] < 0.85 * space:
+        return False
+    center = round((pair[0]['x'] + pair[1]['x']) / 2)
+    holes = _openings(ink, center, round(y - 0.65 * space), space)
+    return any(
+        abs(cx - center) < 0.2 * space and 0.35 * space < y - cy < 1.1 * space and area < 0.2 * space * space
+        for cx, cy, area in holes
+    )
+
+
+def restore_sharp_half(layers: dict, heads: list[dict], bars: dict, rests: list[dict]) -> None:
+    """Check for a sharp and a half note where a ledger line divides the opening."""
+    if not layers.get('_handwritten_page') or not layers.get('strokes'):
+        return
+    ink, strokes = layers['ink'], layers['strokes']
+    staves = layers['staves']
+    for i, staff in enumerate(staves):
+        # Require another half note on this ledger line with a printed sharp.
+        own = [h for h in heads if h['staff'] == i]
+        if not any(h['hollow'] and round(h['place']) == 6 and h.get('sign') == 1 for h in own):
+            continue
+        if len(staff['rows']) != 5:
+            continue
+        space = staff['space']
+        top = staff['rows'][0]
+        if not np.isfinite([space, top]).all() or space < 12 or top < 5 * space or top > ink.shape[0]:
+            continue
+        edges = bars.get(i, ())
+        for left, right in pairwise(edges):
+            group = [h for h in own if left < h['cx'] < right]
+            if len(group) != 1 or any(r['staff'] == i and left < r['x'] < right for r in rests):
+                continue
+            last = group[0]
+            if (
+                not last['hollow']
+                or last.get('hole', 0)
+                or last.get('dot')
+                or round(last['place']) != 8
+                or len(last['stems']) != 1
+                or last['stems'][0]['direction'] != 'down'
+                or any(last['tails'].values())
+                or last['cx'] < left + 0.55 * (right - left)
+            ):
+                continue
+            if not np.isfinite([last['cx'], last['cy']]).all() or abs(last['cy'] - top + 2 * space) > 0.5 * space:
+                continue
+            x = round(last['cx'])
+            if not 3.5 * space < x < ink.shape[1] - 3.5 * space:
+                continue
+            line = _ledger_row(ink, x, top - 2 * space, space)
+            if (
+                _ledger_row(ink, x, top - space, space) is None
+                or line is None
+                or _openings(ink, x, round(last['cy']), space)
+            ):
+                continue
+            # A filled head must extend above the second line, to the right of the stem.
+            tip = ink[round(line - 0.55 * space):round(line - 0.15 * space), x:x + round(0.5 * space)]
+            if not tip.size or np.count_nonzero(tip) < 0.35 * tip.size:
+                continue
+            candidates = [
+                s
+                for s in strokes
+                if left + 2 * space < s['x'] < left + 0.42 * (right - left)
+                and 1.4 * space < top - s['y0'] < 2.6 * space
+                and 1.4 * space < s['y1'] - top < 3.3 * space
+                and s.get('slim')
+            ]
+            if len(candidates) != 1:
+                continue
+            stem = candidates[0]
+            x = round(stem['x'])
+            if not 3.5 * space < x < ink.shape[1] - 3.5 * space:
+                continue
+            # A dotted half on another staff confirms both the attack and the three-beat duration.
+            if not any(
+                h['staff'] != i
+                and staves[h['staff']]['system'] == staff['system']
+                and h['hollow']
+                and h.get('dot')
+                and h['stems']
+                and abs(h['cx'] - x) < space
+                for h in heads
+            ):
+                continue
+            y = _ledger_row(ink, x, top - space, space)
+            if y is None or not _printed_sharp(ink, strokes, x, y, space):
+                continue
+            holes = sorted(_openings(ink, x, y, space), key=lambda h: h[1])
+            if (
+                len(holes) != 2
+                or not holes[0][1] < y < holes[1][1]
+                or any(
+                    abs(cx - x) > 0.3 * space
+                    or abs(cy - y) > 0.55 * space
+                    or not 0.05 * space**2 < area < 0.30 * space**2
+                    for cx, cy, area in holes
+                )
+            ):
+                continue
+            # An augmentation dot would make this note last three beats.
+            if ink[
+                round(y - 0.85 * space) : round(y - 0.26 * space), round(x + 0.85 * space) : round(x + 2.0 * space)
+            ].any():
+                continue
+            mark = {
+                'x': x,
+                'end': stem['y1'],
+                'direction': 'down',
+                'length': stem['y1'] - y,
+                'marks': [],
+                'beam_only': False,
+            }
+            heads.append(
+                {
+                    'staff': i,
+                    'staff_ref': staff,
+                    'cx': x,
+                    'cy': y,
+                    'x0': round(x - 0.65 * space),
+                    'x1': round(x + 0.65 * space),
+                    'y0': round(y - 0.7 * space),
+                    'y1': round(y + 0.55 * space),
+                    'place': 6,
+                    'hollow': True,
+                    'hole': float(sum(h[2] for h in holes) / (1.625 * space**2)),
+                    'stems': [mark],
+                    'tails': {'down': 0},
+                    'dot': False,
+                    'ledgers': [y],
+                    'flag_ink': [],
+                    'sign': 1,
+                    'from_fragment': True,
+                }
+            )
+            last.update(hollow=False, tails={'down': 0})
