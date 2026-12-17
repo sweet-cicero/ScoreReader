@@ -17,6 +17,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_repeated_ison_flat_keeps_tie(self):
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]
+        words = [dict(text='B♭', x0=x, x1=x + 12, top=72, bottom=82) for x in (76, 136)]
+        result = vector._read([staff], signs, [], [dict(x=115, top=100, bottom=120)], [], words, 'Test')
+        first, second = [n for n in result['notes'] if n['ison']]
+        self.assertTrue(first['tie_start'] and second['tie_stop'])
+        self.assertEqual((first['ison_x'], second['ison_x']), (82, 142))
+        self.assertEqual(result['musicxml'].count('<accidental>flat</accidental>'), 2)
+
     def test_ison_with_smaller_flat(self):
         staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
         signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]

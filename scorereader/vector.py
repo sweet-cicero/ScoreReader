@@ -2696,11 +2696,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         ison_bars[-1]['key_accidentals'] = staff['key_accidentals'].copy()
                     for note in bar:
                         head = note.pop('head', {})
-                        if note.get('tie_stop'):
-                            # An ison held across a barline has no new printed sign at the continuation.
-                            note.pop('accidental', None)
-                            note.pop('parentheses', None)
-                        elif 'ison_y' in head:
+                        if 'ison_y' in head and (not note.get('tie_stop') or 'accidental' in note):
                             # The cue is above the staff, separate from the inferred pitch of the ison.
                             note.update(ison_x=float(head['cx']), ison_y=head['ison_y'])
                         notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),

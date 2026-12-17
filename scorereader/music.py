@@ -223,6 +223,9 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                                 if key not in ('lyric', 'lyrics', 'syllabic')})
             elif onset > at and state.get('note') is not None:
                 piece = dict(state['note'], onset=at, length=onset - at, tie_stop=state.get('last') is not None, tie_start=False)
+                # A held pitch can cross several bars. Each printed cue supplies its sign only once.
+                state['note'].pop('accidental', None)
+                state['note'].pop('parentheses', None)
                 if state.get('last') is not None:
                     state['last']['tie_start'] = True
                 bar.append(piece)
@@ -239,6 +242,9 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                 state['unison'] = new_unison
                 if not same_pitch:
                     state['note'], state['last'] = new_note, None
+                elif 'accidental' in new_note:
+                    # Keep the tie when the next system repeats the sign at the same pitch.
+                    state['note'] = new_note
         out.append(bar)
     return out
 
