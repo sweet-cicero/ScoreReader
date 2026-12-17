@@ -363,11 +363,11 @@ EZ_TIME: dict[int, str] = {
     0x64: 'gorgon',       # 'd' gorgon variant on 2-note 'o'
     0x3A: 'hapli',        # ':' hapli (+1 beat alone; 1.5+0.5 before gorgon; 0.5+1.5 with gorgon on same note)
     0x78: 'gorgon',       # 'x' gorgon variant (0.5 + 0.5, or 1.5 + 0.5 after 2-beat note)
-    0x7D: 'antikenoma',   # '}' antikenoma below hapli/klasma (vocal turn consumes +1 beat bonus; main note stays 1.0)
+    0x7D: 'antikenoma',   # '}' antikenoma below a hapli or klasma
     0x7B: 'antikenoma',   # '{' antikenoma on oligon/kentemata + klasma
     0x3B: 'turn_gorgon_next',  # ';' gorgon on '"' upper-neighbor turn (host stays 1.0, following note becomes 0.5)
     0xF8: 'gorgon',       # 0xF0F8 gorgon companion to 0xF0D7
-    0x91: 'half_self',    # 0xF091 half-beat on 'Q' (0x51); klasma (+1) above tall ascending neumes (0x65/0x70/0x71/0x72/0x77)
+    0x91: 'half_self',    # A running elaphron after 'Q' activates the klasma below the petasti.
     0xD0: 'gorgon',       # 0xF0D0 gorgon on hyporrhoe
 }
 
@@ -1341,10 +1341,12 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[first_i]['length'] = Fraction(1, 4)
 
             # Apply temporal modifiers to the emitted note(s) and predecessor!
-            has_antikenoma = 'antikenoma' in times
+            # An antikenoma changes the ornament. Keep the written klasma or hapli.
+            has_antikenoma = 'antikenoma' in times and 'klasma' not in times and 'hapli' not in times
             if 'half_self' in times:
                 events[last_i]['length'] = Fraction(1, 2)
-            if 'klasma' in times and not has_antikenoma:
+                events[last_i]['_half_self'] = True
+            if 'klasma' in times:
                 events[last_i]['length'] += Fraction(1)
             if 'dipli' in times:
                 events[last_i]['length'] += Fraction(2)
@@ -1425,7 +1427,13 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     first_half = (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)) or \
                                  (family == 'EZ' and ((fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F)) or (fn == 'EZSpecialI' and cd in (0x47, 0x4F))))
                     if first_half and first_i > 0:
-                        _shorten_for_gorgon(events[first_i - 1])
+                        previous = events[first_i - 1]
+                        if (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x5F
+                                and previous.get('_half_self') and not events[first_i]['bar_before']):
+                            # The gorgon divides the last beat of the held petasti.
+                            previous['length'] = Fraction(3, 2)
+                        else:
+                            _shorten_for_gorgon(previous)
                         events[first_i]['length'] = Fraction(1, 2)
                     else:
                         events[first_i]['length'] = Fraction(1, 2)
@@ -1438,8 +1446,6 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['_dotted'] = True
             if has_antikenoma:
                 events[last_i]['_antikenoma'] = True
-                if 'hapli' in times:
-                    events[last_i]['_hapli'] = True
 
             # Handle barlines and inline martyriai immediately following this neume!
             slot_items = standalone.get(qi, [])
@@ -1462,14 +1468,6 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                             step_l, alt, oct_, midi = _dia_to_pitch(cur_dia, alter_map)
                             events[-1].update(dia=cur_dia, step=step_l, alter=alt, octave=oct_, midi=midi)
                     pending_bar = True
-
-            # A hapli before the gorgon at a held cadence gives the pair two beats.
-            if family == 'EZ' and pending_bar and 'klasma' in times and first_i >= 2:
-                lead, turn = events[first_i - 2:first_i]
-                if (lead.get('_hapli') and lead['length'] == 1 and turn['length'] == Fraction(1, 2)
-                        and turn['dia'] == events[first_i]['dia'] and not turn['bar_before']
-                        and not events[first_i]['bar_before']):
-                    lead['length'] = Fraction(3, 2)
 
     # Two-pass pitch re-anchoring:
     # 1) When the page lacked an explicit header base pitch, re-run from init_dia + shift so ALL notes

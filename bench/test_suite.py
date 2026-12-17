@@ -3187,7 +3187,7 @@ def test_ez_byzantine_accuracy_fixes() -> None:
     #    - 'Q' (0x51 -> -1) + 0x91 ('half_self', does NOT halve predecessor!)
     #    - 'P' (0, +1) + S1:'H' ('heteron_2note' -> 0.25, 0.75)
     #    - 'o' (+1, +1) + 'g' ('argon_gorgon' -> prev becomes 0.5 or stays, Wait: test after 1.0 note -> 0.5, 0.5, 2.0)
-    #    - '!' + ':' + '}' ('antikenoma' consumes hapli +1 and shields from following 'S' gorgon!)
+    #    - '!' + ':' + '}' holds the first beat before the next gorgon.
     #    - 1-note 'D' ('digorgon' -> prev=0.5, curr=0.25, next=0.25)
     #    - 'T' (0x54 -> -3, +1), '&' (0x26 -> -7), S1:'O' (0x4F -> -1, -1)
     r_dur = byzantine._cluster_rows([
@@ -3199,10 +3199,10 @@ def test_ez_byzantine_accuracy_fixes() -> None:
         _mk(0x30, 95.0, _ord=5),                                # 4: G4 (1.0 -> halved to 0.5 by argon 'g'!)
         _mk(0x6F, 120.0, _ord=6),                               # 5,6: 'o' (+1,+1 -> A4, B4) + 'g' -> (0.5, 2.0)
         _mk(0x67, 138.0, w=0.0, _ord=7),
-        _mk(0x21, 145.0, _ord=8),                               # 7: '!' (-1 -> A4) + ':' + '}' -> 1.0 (_antikenoma=True)
+        _mk(0x21, 145.0, _ord=8),                               # 7: '!' (-1 -> A4) + ':' + '}' gives two beats before the gorgon.
         _mk(0x3A, 163.0, w=0.0, _ord=9),
         _mk(0x7D, 163.1, w=0.0, _ord=10),
-        _mk(0x21, 170.0, _ord=11),                              # 8: '!' (-1 -> G4) + 'S' -> 0.5 (prev A4 shielded -> stays 1.0!)
+        _mk(0x21, 170.0, _ord=11),                              # 8: '!' (-1 -> G4) + 'S' gives 1.5 beats on A4 and 0.5 on G4.
         _mk(0x53, 188.0, w=0.0, _ord=12),
         _mk(0x33, 195.0, _ord=13),                              # 9: '3' (+3 -> C5, halved to 0.5 by following 1-note 'D'!)
         _mk(0x21, 220.0, _ord=14),                              # 10: '!' (-1 -> B4) + 'D' -> 0.25, next becomes 0.25!
@@ -3217,7 +3217,7 @@ def test_ez_byzantine_accuracy_fixes() -> None:
     assert [e['dia'] for e in evs_d] == [32, 31, 31, 32, 32, 33, 34, 33, 32, 35, 34, 35, 32, 33, 26, 33, 32, 31]
     assert [e['length'] for e in evs_d[:12]] == [
         Fraction(1), Fraction(1, 2), Fraction(1, 4), Fraction(3, 4),
-        Fraction(1, 2), Fraction(1, 2), Fraction(2), Fraction(1), Fraction(1, 2),
+        Fraction(1, 2), Fraction(1, 2), Fraction(2), Fraction(3, 2), Fraction(1, 2),
         Fraction(1, 2), Fraction(1, 4), Fraction(1, 4),
     ], f'bad EZ R4 durations: {[e["length"] for e in evs_d[:12]]}'
 
