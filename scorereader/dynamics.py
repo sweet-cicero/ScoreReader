@@ -168,14 +168,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     points = following
                     break
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
-    if 'rows' not in staff:
-        return first
-
     def column(point):
-        # Slight differences in the scanned centers must not change the voice of a shared direction.
-        return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 0.2 * space]
+        # Simultaneous voices can have adjacent heads when their note lengths differ.
+        return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
 
     shared = column(first)
+    if 'rows' not in staff:
+        return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
     if symbol['mark'] in LEVELS and x - first.x > space and len({p.voice for p in shared}) == 1:
         # Near the midpoint after a passing note, prefer the next shared entry in the same bar.
         after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)

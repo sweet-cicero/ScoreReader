@@ -362,7 +362,12 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 touching = SECOND_TOUCH is not None and event['stem_x'] is not None and event['voice'] == 1 \
                     and all(other['voice'] == 2 for other in column) \
                     and any(other['stem_x'] is not None and (
-                        (event['place'] - other['place'] == 1
+                        # A half note and a quarter note in unison can have stems on the outside.
+                        (event['place'] == other['place']
+                         and {event['length'], other['length']} == {1, 2}
+                         and 0.8 * space <= event['x'] - other['x'] <= 1.3 * space
+                         and event['head']['x0'] - other['head']['x1'] <= 0.1 * space)
+                        or (event['place'] - other['place'] == 1
                          and event['head']['x0'] - other['head']['x1'] <= SECOND_TOUCH[0] * space
                          and event['x'] - other['x'] >= SECOND_TOUCH[1] * space)
                         or (not event['head'].get('crisp_page') and not other['head'].get('crisp_page')

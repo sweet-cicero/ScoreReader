@@ -97,6 +97,27 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual([(r['mark'], r['bar'], r['onset']) for r in records],
                          [('dim.', 0, 1), ('cresc.', 1, 0)])
 
+    def test_unison_with_different_note_lengths(self):
+        from scorereader.music import staff_columns
+
+        staff = self.staves[1]
+
+        def head(x, stem, hollow):
+            return dict(cx=x, x0=x - 6, x1=x + 6, place=-3, hollow=hollow, tails={},
+                        stems=[dict(x=x + (6 if stem == 'up' else -6), direction=stem)])
+
+        heads = [head(80, 'down', False), head(91, 'up', True), head(126, 'down', False)]
+        bar, = staff_columns(staff, heads, [], 10)
+        self.assertEqual([[n['voice'] for n in col] for col in bar], [[2, 1], [2]])
+        notes = [dict(x=n['x'], onset=t, length=n['length'], voice=n['voice'])
+                 for t, col in enumerate(bar) for n in col]
+        level, = attach([staff], {0: [dict(notes=notes)]}, [dict(x=78, y=220, mark='mf')])
+        self.assertEqual((level['onset'], level['voice']), (0, 1))
+
+        heads[1] = head(97, 'up', True)
+        separate, = staff_columns(staff, heads, [], 10)
+        self.assertEqual(len(separate), 3)
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)
