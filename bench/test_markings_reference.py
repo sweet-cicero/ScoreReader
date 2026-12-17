@@ -27,6 +27,12 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['x'], m['ison']) for m in row['marks']],
                          [('sharp', 115, True), ('natural', 5, True)])
 
+    def test_pitches_in_prose_and_lyrics(self):
+        row = _page([_run('Times-Bold', 'Use F# here.'), _run('Times-Bold', 'Abíbus'),
+                     _run('Times-Bold', 'Ab', y=100), _run('Times-Bold', '-', x=14, y=100),
+                     _run('Times-Bold', 'Un.F#', y=150), _run('Times-Bold', 'Bb', y=220)])
+        self.assertEqual([(m['mark'], m['x']) for m in row['marks']], [('sharp', 20), ('flat', 5)])
+
     def test_subsets_with_anonymous_names(self):
         row = _page([_run('TT1', 'a', width=10.7), _run('TT1', 'e', x=42),
                      _run('TT1', 'k', x=48, width=4.88), _run('font012', '&', width=14.18, y=155),

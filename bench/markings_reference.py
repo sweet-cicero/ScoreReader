@@ -205,11 +205,18 @@ def _text_marks(span: dict, spans: list[dict]):
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
-    if 'bold' in font.lower():
+    if 'bold' in font.lower() and re.fullmatch(r'(?:Un\.|[A-G][#♯♮b♭]?|\s)+', text):
         # A printed ison cue has no notehead. Use the center of the pitch name.
-        for cue in re.finditer(r'(?<![a-zA-Z])[A-G]([#♯♮b♭])(?![a-zA-Z])', text):
+        for cue in re.finditer(r'[A-G]([#♯♮b♭])', text):
             letter, sign = chars[cue.start():cue.end()]
             x, y = letter[2]
+            # A separate hyphen can identify a lyric syllable such as "Ab-ra".
+            if cue[1] == 'b' and any(
+                    s['font'] == font and s.get('type') != 3 and s.get('opacity') != 0
+                    and s['chars'] and s['chars'][0][0] == ord('-')
+                    and abs(s['chars'][0][2][1] - y) < 0.1 * size
+                    and 0 <= s['chars'][0][2][0] - sign[3][2] < size for s in spans):
+                continue
             if abs(sign[2][0] - letter[3][2]) <= 0.15 * size:
                 position = _entry(_ISON_SIGNS[cue[1]], (x + sign[3][2]) / 2, y - 0.33 * size, size)
                 yield dict(position, ison=True)
