@@ -23,7 +23,9 @@ _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual',
 }
+_MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
 _COUNT = re.compile(
+    rf'{_MULTIPLIER}|\({_MULTIPLIER}\)|'
     r'(?:TWICE|THRICE|(?i:(?:twice|thrice):'
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
 )
@@ -113,6 +115,18 @@ def _key(text: str) -> str:
     return text.lower().strip('()[] ,*:;!').replace('.', '')
 
 
+def _numeric_start(text: str, row: list[dict], i: int) -> bool:
+    if _COUNT.fullmatch(text):
+        return True
+    if i + 1 == len(row):
+        return False
+    # The PDF can put the multiplier and the number in separate words.
+    first = _key(text)
+    if first.isdigit():
+        return _key(row[i + 1]['text']) in ('times', 'x', '×')
+    return first in ('x', '×') and _key(row[i + 1]['text']).isdigit()
+
+
 def _quotes(text: str) -> str:
     """Use visible quotation marks because a straight double quote ends an ABC annotation."""
     text = text.replace('\x93', '“').replace('\x94', '”').replace('ʺ', '"')
@@ -127,7 +141,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     match = None
     first = row[start]
     height = first['bottom'] - first['top']
-    repeat = _key(first['text']).split(' ')[0] in _REPEAT_STARTS
+    key = _key(first['text']).split(' ')[0]
+    repeat = key in _REPEAT_STARTS or _numeric_start(first['text'], row, start)
     limit = 20 if repeat or _key(first['text']) == 'sung' else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
@@ -147,7 +162,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         if repeat and words and (token in ('.', '...', '…', ',', ')', ']', ':') or _TITLE_END.fullmatch(token)):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
-                           and not (repeat and token.rstrip('.,').isdigit())
+                           and not (repeat and token.rstrip('.,)').isdigit())
+                           and not (repeat and token == '×')
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
                            and token != '&'
@@ -233,7 +249,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if after and after['text'].lower() in ('third', 'fourth') and word['text'].endswith(':'):
                 return False
             # A repeat count can follow the final lyric without a gap.
-            if before and before['text'].endswith(('.', '!', '?')) and not after:
+            if before and before['text'].endswith(('.', '!', '?')) and not after and not any(
+                    c.isdigit() for c in word['text']):
                 return False
             if after and after['text'].startswith(('-', '‐', '–')):
                 return True
@@ -306,7 +323,7 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         if not section and distance > (18 if refers_back else 12):
             continue
         # A short label can sit over the last note, several spaces before the barline.
-        reach = 5 if text.lower() == '(repeat)' else 2
+        reach = 5 if text.lower() == '(repeat)' or re.fullmatch(_MULTIPLIER, text.strip('()')) else 2
         if x1 >= staff['x1'] - reach * space or refers_back:
             target = staff['x1']
         elif _COUNT.fullmatch(text):
@@ -382,8 +399,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
         for i, word in enumerate(row):
             if i < end:
                 continue
-            if (_key(word['text']).split(' ')[0] not in _STARTS
-                    and not (word['text'].isdigit() and i + 1 < len(row) and row[i + 1]['text'].lower() == 'times')):
+            key = _key(word['text']).split(' ')[0]
+            if key not in _STARTS and not _numeric_start(word['text'], row, i):
                 continue
             phrase = _phrase(row, i)
             if not phrase:

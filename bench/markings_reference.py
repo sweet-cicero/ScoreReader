@@ -102,6 +102,7 @@ _REPEAT_CUE = re.compile(
     r'|\brepeat\s+(?:idiomelon|prosomion)\s+\d+\.?(?=\s*$)', re.I,
 )
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
+_REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
@@ -385,10 +386,11 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield direction
         return
     count = text.strip()
-    if _REPEAT_COUNT.fullmatch(count):
+    factor = _REPEAT_FACTOR.fullmatch(count)
+    if factor or _REPEAT_COUNT.fullmatch(count):
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
-        command = count.startswith('(') or count.isupper() or count.endswith(':')
+        command = bool(factor) or count.startswith('(') or count.isupper() or count.endswith(':')
         if not command:
             # A PDF can use separate font subsets for the two parentheses.
             edges = {chr(s['chars'][0][0]) for s in spans

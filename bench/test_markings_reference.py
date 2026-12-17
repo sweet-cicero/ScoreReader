@@ -35,6 +35,15 @@ class ReferenceTest(unittest.TestCase):
                     + [_run('Times', 'Some verses repeat.', y=360)])
         self.assertEqual([m['mark'] for m in row['marks']], ['repeat'] * len(words))
 
+    def test_numeric_repeat_factors(self):
+        labels = ['2x', '3X', '(x3)', 'x5', '× 4']
+        row = _page([_run('BookAntiqua', text, y=40 * i) for i, text in enumerate(labels)]
+                    + [_run('Times', 'Expel from him ... in his heart. (3x)', y=240),
+                       _run('Times', 'Lord, have mercy 3x at the end.', y=260),
+                       _run('Times', '3x5', y=280), _run('Times', '(2x', y=300)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=len(text) * 2.5, y=40 * i - 6.6, size=20)
+                                        for i, text in enumerate(labels)])
+
     def test_repeat_instruction_with_font_changes(self):
         row = _page([_run('Times-Bold', 'Repeat the above'), _run('Times-Italic', 'after', x=85),
                      _run('Times-Bold', 'each verse:', x=115), _run('Times-Bold', 'Text', x=260),

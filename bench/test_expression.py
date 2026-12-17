@@ -276,6 +276,27 @@ class ExpressionTest(unittest.TestCase):
             mark, = expression.vector(words, staves)
             self.assertEqual((mark['staff'], mark['target_x']), (staff, target))
 
+    def test_numeric_repeat_at_the_last_barline(self):
+        from bench.audit_markings import check_exports
+        for text in ('2x', '3X', '(x3)', '×4', '2 ×', 'x 5'):
+            with self.subTest(text=text):
+                words = [_word(t, 440 + 13 * i, width=10) for i, t in enumerate(text.split())]
+                mark, = expression.vector(words, _STAVES)
+                note = dict(x=400, midi=60, onset=0, length=4, voice=1, step='C', alter=0, octave=4)
+                bars = [dict(notes=[note], rests=[], key=0, clef='G')]
+                repeat, = markings.attach(_STAVES, {0: bars}, [mark])
+                self.assertEqual((repeat['text'], repeat['onset']), (text, 4))
+                self.assertEqual(check_exports([bars], {}), {})
+
+    def test_numeric_repeat_inside_the_system(self):
+        bars = [dict(notes=[dict(x=120, onset=1, length=3)]), dict(notes=[dict(x=185, onset=0, length=1)])]
+        marks = expression.vector([_word('x5', 160)], _STAVES)
+        repeat, = markings.attach(_STAVES, {0: bars}, marks)
+        self.assertEqual((repeat['bar'], repeat['onset']), (0, 4))
+        for text in ('3', 'x', 'x0', '0x', '2x4', '3x)', '(x5', 'heart. (3x)', 'mercy 3x at the end'):
+            words = [_word(t, 80 + 25 * i) for i, t in enumerate(text.split())]
+            self.assertEqual(expression.vector(words, _STAVES), [], text)
+
     def test_repeat_count_at_a_barline(self):
         for text in ('TWICE', 'TWICE:', '(twice)', '(Thrice)'):
             words = [_word('God.', 460), _word(text, 485)]
