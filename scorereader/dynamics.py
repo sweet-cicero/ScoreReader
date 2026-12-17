@@ -195,6 +195,20 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                                     and 2 * space < s[lines][2] - m['y'] < 6 * space for s in staves)
                             for m in marks)):
                 return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
+    if symbol['mark'] in LEVELS and 'lines' in staves[i] and staves[i].get('system') is not None:
+        # A shared level can be centered over two rests below a sounding chord.
+        other = i + (1 if side == 'below' else -1)
+        own = anchors.get(i, ())
+        x, y = symbol['x'], symbol['y']
+        rests = [p for p in own if p.rest and p.onset == 0 and abs(p.x - x) <= space]
+        if (len({p.voice for p in rests}) >= 2 and len({p.bar for p in rests}) == 1
+                and 0 <= other < len(staves) and staves[other].get('system') == staves[i]['system']
+                and 'lines' in staves[other]
+                and abs(y - staves[other]['lines'][2]) <= abs(y - staves[i]['lines'][2]) + space
+                and not any(not p.rest and p.time == rests[0].time for p in own)
+                and any(not p.rest and p.time == rests[0].time and abs(p.x - x) <= space
+                        for p in anchors.get(other, ()))):
+            return _staff(staves, dict(symbol, staff=other)) or owner
     if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
         # A level above an entry can be closer to the staff with a full bar of rest.
         other = i + (1 if side == 'below' else -1)

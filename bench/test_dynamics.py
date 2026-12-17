@@ -145,6 +145,18 @@ class DynamicsTest(unittest.TestCase):
         result, = attach(self.staves, {0: bars}, [mark])
         self.assertEqual((result['end_bar'], result['end_onset']), (0, 3))
 
+    def test_level_between_a_chord_and_paired_rests(self):
+        staves = [dict(x0=10, x1=400, lines=[top + 10 * j for j in range(5)], system=0)
+                  for top in (100, 240)]
+        rests = [dict(x=80, voice=v, onset=0, length=1) for v in (1, 2)]
+        self.bars[1] = [dict(notes=[dict(x=150, onset=1, length=1)], rests=rests)]
+        mark = dict(mark='ff', x=82, y=192)
+        level, = attach(staves, self.bars, [mark])
+        self.assertEqual((level['staff'], level['placement'], level['onset']), (0, 'below', 0))
+        self.bars[1][0]['notes'].append(rests.pop())
+        level, = attach(staves, self.bars, [mark])
+        self.assertEqual((level['staff'], level['placement']), (1, 'above'))
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]
