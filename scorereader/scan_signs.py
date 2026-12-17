@@ -134,6 +134,14 @@ def _joined_natural(bare, note, space):
     return False
 
 
+def _sharp_strokes(bare, sx, sy, space):
+    """Check both uprights above and below the opening in a sharp."""
+    strokes = bare[max(0, round(sy - 0.9 * space)):round(sy + 0.9 * space),
+                   max(0, round(sx - 0.55 * space)):round(sx + 0.55 * space)]
+    cols = np.flatnonzero(np.count_nonzero(strokes, axis=0) >= 1.65 * space)
+    return len(cols) > 1 and cols[-1] - cols[0] >= 0.39 * space
+
+
 def _accented_sharp(bare, note, staff, heads):
     """Restore a quarter note when the reader mistakes an accent for a notehead."""
     from .articulations import _accent
@@ -166,10 +174,7 @@ def _accented_sharp(bare, note, staff, heads):
         if not (1.05 * space < cx - sx < 2 * space and 3 * space < sy - end < 4.2 * space
                 and 0.22 < width < 0.65 and 0.26 < height < 0.85 and fill > 0.6):
             continue
-        strokes = bare[round(sy - 0.9 * space):round(sy + 0.9 * space),
-                       max(0, round(sx - 0.55 * space)):round(sx + 0.55 * space)]
-        cols = np.flatnonzero(np.count_nonzero(strokes, axis=0) >= 1.65 * space)
-        if not len(cols) or cols[-1] - cols[0] < 0.39 * space:
+        if not _sharp_strokes(bare, sx, sy, space):
             continue
         place = round(2 * (staff['rows'][2] - sy) / space)
         cy = staff['rows'][2] - place * space / 2
@@ -182,6 +187,80 @@ def _accented_sharp(bare, note, staff, heads):
                     place=place, sign=1, thin=False, ledgers=[], flag_ink=[], tails={'up': 0},
                     stems=[dict(direction='up', x=stem_x, end=end, length=cy - end)])
         return
+
+
+def _printed_sharp_quarters(layers, heads):
+    """Check other staves for the same printed sharp and quarter note."""
+    bare, staves = layers['bare'], layers['staves']
+    # A staff line can join the sharp to the note. The two openings can resemble a whole note.
+    sources = [(h['staff'], round(h['place'])) for h in heads
+               if h.get('crisp_page') and h.get('sign') == 1 and not h['hollow']
+               and len(h['stems']) == 1 and h['stems'][0]['direction'] == 'up'
+               and not any(h.get('tails', {}).values())]
+    if not sources or len(staves) < 2:
+        return
+    for i, staff in enumerate(staves):
+        pitches = {place for source, place in sources if source != i}
+        space = staff['space']
+        row = [h for h in heads if h['staff'] == i]
+        if not pitches or not np.isfinite(space) or space < 10:
+            continue
+        if len(row) < 3 or any(len(h['stems']) > 1 for h in row):
+            continue
+        left = max(0, round(min(h['cx'] for h in row)))
+        right = round(max(h['cx'] for h in row))
+        top = max(0, round(staff['rows'][0] - 2.5 * space))
+        band = bare[top:round(staff['rows'][-1] + 1.5 * space), left:right]
+        if not band.size:
+            continue
+        kernel = np.ones((round(2.9 * space) | 1, 1), np.uint8)
+        vertical = cv2.morphologyEx(band, cv2.MORPH_OPEN, kernel)
+        for a, b, w, h, _ in cv2.connectedComponentsWithStats(vertical)[2][1:]:
+            if not (0.07 * space <= w < 0.44 * space and 3.2 * space < h < 4.6 * space):
+                continue
+            stem_x = left + int(a + w / 2)
+            end = top + int(b)
+            x = stem_x - 0.6 * space
+            if x - left < 2.5 * space or right - x < 2.5 * space:
+                continue
+            nearby = [n for n in row if abs(n['cx'] - x) < 2 * space]
+            if nearby and (len(nearby) != 1 or nearby[0].get('sign') != 1 or nearby[0]['stems']
+                           or not nearby[0]['hollow'] or abs(nearby[0]['cx'] - x) > space):
+                continue
+            # A beam or a flag changes the duration. Require a clear stem tip.
+            tip = bare[max(0, round(end - 0.2 * space)):round(end + 1.3 * space)]
+            if any(np.count_nonzero(tip[:, round(stem_x + u * space):round(stem_x + v * space)]) > 0.1 * space**2
+                   for u, v in ((-1.2, -0.33), (0.33, 1.2))):
+                continue
+            region = dict(cx=stem_x - 2 * space, cy=end + 3.5 * space)
+            for sx, sy, width, height, fill in _openings(bare, region, space):
+                if not (1.75 * space < stem_x - sx < 2.35 * space and 3.2 * space < sy - end < 4 * space
+                        and 0.22 < width < 0.65 and 0.26 < height < 0.85 and fill > 0.6):
+                    continue
+                if not _sharp_strokes(bare, sx, sy, space):
+                    continue
+                place = round(2 * (staff['rows'][2] - sy) / space)
+                if place not in pitches or (nearby and round(nearby[0]['place']) != place):
+                    continue
+                y = staff['rows'][2] - place * space / 2
+                # The head must have a solid center on the left of the upstem.
+                core = bare[round(y - 0.26 * space):round(y + 0.26 * space),
+                            round(x - 0.32 * space):round(x + 0.32 * space)]
+                if not core.size or (core != 0).mean() < 0.9:
+                    continue
+                note = dict(staff=i, staff_ref=staff, place=place, cx=x, cy=y, sign=1,
+                            x0=round(x - 0.6 * space), x1=stem_x,
+                            y0=round(y - 0.45 * space), y1=round(y + 0.45 * space),
+                            hollow=False, hole=0., dot=False, flag_ink=[], ledgers=[],
+                            stems=[dict(direction='up', x=stem_x, end=end, length=y - end)],
+                            tails={'up': 0}, crisp_page=True)
+                if nearby:
+                    nearby[0].pop('chord_whole', None)
+                    nearby[0].update(note)
+                else:
+                    heads.append(note)
+                    row.append(note)
+                break
 
 
 def recover(layers: dict, heads: list[dict], bars: dict | None = None,
@@ -241,6 +320,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             note['sign'] = 0
         elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
             note['sign'] = 1
+
+    _printed_sharp_quarters(layers, heads)
 
 
 def _plain_breve(bare, x, y, space):
