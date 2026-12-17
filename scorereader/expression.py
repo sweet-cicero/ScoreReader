@@ -796,12 +796,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                             break
                 if mark == 'maestoso':
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
-                # The tempo at the end of a verse heading applies to the first note of the verse.
+                # The tempo at the end of a verse or tone heading applies to the first note.
                 if ('rows' in staves[index] and mark in _TEMPOS and y < staves[index]['rows'][0]
                         and row[0]['x0'] <= staves[index]['x0'] + 10 * space
                         and start and x0 - row[start - 1]['x1'] < 4 * height
-                        and re.fullmatch(r'(?:verse|stichos)\s*\d*\s*[-–—]?',
-                                         ' '.join(w['text'] for w in row[:start]), re.I)):
+                        and re.search(r'(?:^(?:verse|stichos)\s*\d*|\btone\s*\d+)\s*[-–—]?$',
+                                      ' '.join(w['text'] for w in row[:start]), re.I)):
                     target = staves[index]['x0']
                 if opening:
                     target = staves[0]['x0']

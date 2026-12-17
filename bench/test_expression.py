@@ -339,6 +339,16 @@ class ExpressionTest(unittest.TestCase):
         distant, = expression.vector([_word('Verse', 50), _word('1', 75), _word('Slow', 330)], staves)
         self.assertEqual(distant['target_x'], 340)
 
+    def test_scanned_tempo_after_a_tone_heading(self):
+        staves = [dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])]
+        for title in ('Tone 1 -', 'Glory, Both now Tone 6', 'Idiomelon 4 - Tone 2 -'):
+            words = [_word(t, 75 + i * 25) for i, t in enumerate(title.split())]
+            x = 75 + 25 * len(words)
+            change, = expression.vector(words + [_word('Slow', x)], staves)
+            self.assertEqual((change['mark'], change['target_x'], change['x']), ('slow', 20, x + 10))
+        remote, = expression.vector([_word('Tone', 45), _word('6', 70), _word('Slow', 350)], staves)
+        self.assertEqual(remote['target_x'], 360)
+
     def test_tempo_after_tone_and_before_metronome(self):
         words = [_word(t, 25 + i * 25) for i, t in enumerate(('Tone', '6', '-', 'Slow'))]
         mark, = expression.vector(words, _STAVES)
