@@ -13,7 +13,15 @@ _TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=(c?[1-9]\d{1,2}(?:[–-][1-9]\d{1,2}
 
 def tempo_marks(spans: list[dict]) -> list[dict]:
     """Use the baseline of the beat glyph to reconstruct a printed equation."""
-    if not any(code in (61, 0xf03d, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
+    limits = []
+    for span in spans:
+        glyphs = span['chars']
+        if len(glyphs) < 16 or glyphs[0][0] != ord('n') or span.get('type') == 3 or not span.get('opacity', 1):
+            continue
+        text = ''.join(chr(c[0]) for c in glyphs).strip()
+        if re.fullmatch(r'no (?:faster|slower) than [1-9]\d{1,2}', text):
+            limits.append((*glyphs[0][2], glyphs[-1][3][2], text))
+    if not limits and not any(code in (61, 0xf03d, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
         return []
     chars, beats = [], []
     for span in spans:
@@ -33,6 +41,12 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 chars.append((x, y, box[2], '.' if ch == '\uecb7' else ch))
     entries = {}
     for x, y, size, beat in beats:
+        for left, baseline, right, text in limits:
+            if 0 < left - x <= 1.5 * size and abs(baseline - y) <= 0.2 * size and beat != '♩=':
+                label = beat + ' ' + text
+                entries[round(x, 1), round(y, 1), label] = dict(
+                    mark='metronome', text=label, x=round((x + right) / 2, 2),
+                    y=round(y - 0.24 * size, 2), size=round(size, 2))
         row = sorted({c for c in chars if x < c[0] <= x + 8 * size and abs(c[1] - y) < 0.22 * size})
         text = beat
         ends = [x] * len(beat)

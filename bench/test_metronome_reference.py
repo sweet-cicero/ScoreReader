@@ -30,6 +30,13 @@ class MetronomeReferenceTest(unittest.TestCase):
         mark, = tempo_marks([_span('EngraverTextT', '{q = c 108}', 8)])
         self.assertEqual(mark['text'], '♩ = c. 108')
 
+    def test_limit_after_beat(self):
+        note = _span('Petrucci', 'h', 8)
+        rate = _span('Times', 'no faster than 60', 15)
+        mark, = tempo_marks([rate, note])
+        self.assertEqual(mark['text'], '𝅗𝅥 no faster than 60')
+        self.assertEqual(tempo_marks([rate]), [])
+
     def test_ignore_text_and_hidden_tempo(self):
         text = _span('Times', 'q = 60', 10)
         hidden = _span('Petrucci', 'q', 8, opacity=0)

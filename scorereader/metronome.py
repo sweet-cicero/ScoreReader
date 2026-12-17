@@ -11,6 +11,8 @@ def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     """Return the beat name, dot, duration in whole notes, and beats per minute."""
     match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:c\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
     if not match:
+        match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
+    if not match:
         raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo.')
     name, denominator = _BEATS[match[1]]
     dotted = bool(match[2])
@@ -75,9 +77,35 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
     return target if letters >= 3 else left
 
 
+def _limits(chars: list[dict], fonts: set, staves: list[dict]) -> list[dict]:
+    """A phrase can give a speed limit after a beat without an equals sign."""
+    marks = []
+    for i, first in enumerate(chars):
+        if first['text'] != 'n':
+            continue
+        phrase = ''.join(c['text'] for c in chars[i:i + 18])
+        match = re.match(r'no (?:faster|slower) than [1-9][0-9]{1,2}(?![0-9])', phrase)
+        if not match or any(len(c['text']) != 1 for c in chars[i:i + len(match[0])]):
+            continue
+        note = next((c for c in reversed(chars[max(0, i - 4):i]) if c['text'].strip()), None)
+        if not note or not (beat := _beat(note, fonts)):
+            continue
+        size = first['size']
+        last = chars[i + len(match[0]) - 1]
+        if (not 0 < first['x0'] - note['x0'] < 2 * size or abs(note['bottom'] - first['bottom']) > 2 * size
+                or abs(last['bottom'] - first['bottom']) > 0.5 * size):
+            continue
+        box = [note['x0'], first['top'], last['x1'], first['bottom']]
+        mark = _direction(staves, box, beat + ' ' + match[0])
+        if mark:
+            mark['target_x'] = _phrase_left(chars, fonts, box)
+            marks.append(mark)
+    return marks
+
+
 def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict]:
     """Join a music glyph with digits from a separate text font."""
-    marks = []
+    marks = _limits(chars, music_fonts, staves)
     for eq in chars:
         if eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']:
             continue

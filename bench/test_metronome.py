@@ -197,6 +197,22 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn('[Q:"♩ = c. 108"]', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_limit_after_beat(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Times')
+                 for i, c in enumerate('Broad and majestic h no faster than 60', 11)]
+        self.assertEqual(metronome.vector(chars, {'Petrucci'}, staves), [])
+        chars[19]['fontname'] = 'Petrucci'
+        mark, = metronome.vector(chars, {'Petrucci'}, staves)
+        self.assertEqual(mark['text'], '𝅗𝅥 no faster than 60')
+        self.assertEqual(mark['target_x'], 55)
+        parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[dict(mark, onset=0)], key=0, clef='G')]]
+        xml = ET.fromstring(musicxml(parts))
+        self.assertEqual(xml.findtext('.//per-minute'), 'no faster than 60')
+        self.assertIsNone(xml.find('.//sound'))
+        self.assertIn('[Q:"𝅗𝅥 no faster than 60"]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_invalid_tempo(self):
         for text in ['♩ = 0', '♩ = 80]A', 'unknown = 90', '']:
             mark = dict(mark='metronome', onset=0, text=text)
