@@ -270,6 +270,15 @@ def test_faint_print() -> None:
         assert [m['mark'] for m in found] == expected, (text, found)
 
 
+def test_margin_blot() -> None:
+    staff = {'rows': [270, 298, 326, 354, 382], 'x0': 50, 'x1': 270}
+    grey = np.full((420, 340), 255, np.uint8)
+    # A speck beside a blot widens its ink box. Its outline can then resemble a pair of letters.
+    cv2.fillPoly(grey, [np.int32([(223, 116), (295, 114), (258, 186), (191, 178), (198, 143)])], 75)
+    cv2.circle(grey, (185, 156), 2, 180, -1)
+    assert detect({'ink': (grey < 150).astype(np.uint8), 'space': 28, 'grey': grey}, [staff]) == []
+
+
 def test_margin_forte() -> None:
     staff = {'rows': [100, 120, 140, 160, 180], 'x0': 20, 'x1': 300}
     for x, expected in ((345, ['f']), (410, [])):
@@ -474,6 +483,7 @@ if __name__ == '__main__':
     test_large_forte()
     test_handwritten_words()
     test_faint_print()
+    test_margin_blot()
     test_margin_forte()
     test_repeated_dynamics()
     test_pp_with_a_missing_stem()

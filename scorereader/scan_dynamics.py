@@ -488,6 +488,9 @@ def _pen_shape(mark: str, crop: np.ndarray, space: float) -> bool:
         gap = crop[:, round(0.22 * w):round(0.43 * w)]
         return (len(loops) == 1 and loops[0] < 0.30 and w > 1.8 * h and height > 0.35 * h
                 and np.count_nonzero(~gap.any(axis=0)) >= 0.08 * space)
+    # A scan blot can have the outline of ff. Its solid center is wider than either crossbar.
+    if mark == 'ff' and cv2.distanceTransform(crop, cv2.DIST_L2, 3).max() > 0.8 * space:
+        return False
     if mark == 'mf' and (crop.mean() > 0.45 or crop.shape[1] > 4.4 * space):
         return False
     if mark == 'f':
