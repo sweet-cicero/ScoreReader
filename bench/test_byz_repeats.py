@@ -82,6 +82,18 @@ class ByzantineRepeatTest(unittest.TestCase):
             self.assertEqual(mark['box'], [80, expected_y - 5, 100, expected_y + 5])
             self.assertEqual((words[1]['top'], words[1]['bottom']), (70, 80))
 
+    def test_type3_descent_with_inverted_font_coordinates(self):
+        font = dict(Subtype=SimpleNamespace(name='Type3'), FontBBox=[0, 20, 920, -750],
+                    FontMatrix=[0.001, 0, 0, -0.001, 0, 0],
+                    FontDescriptor=dict(FontName=SimpleNamespace(name='Italic')))
+        char = dict(fontname='Italic', text='F', top=70, y0=300, upright=True,
+                    matrix=(1, 0, 0, 1, 0, 300))
+        page = SimpleNamespace(chars=[char], annots=[], page_obj=SimpleNamespace(resources={'Font': {'F': font}}))
+        words = [dict(_word('Final:', 10, 80), fontname='Italic')]
+        byz_repeats.annotations(page, words)
+        _, marks = byz_repeats.read(words, [dict(y=110)], [dict(row=0)])
+        self.assertAlmostEqual(marks[0]['y'], 75.2)
+
     def test_parenthesized_repeat_in_a_scan(self):
         grey = np.full((130, 1900), 255, np.uint8)
         cv2.ellipse(grey, (95, 75), (11, 17), 0, 90, 270, 0, 2)
@@ -216,6 +228,31 @@ class ByzantineRepeatTest(unittest.TestCase):
         for text in ('(three times)', 'Let us repeat the above', 'twice by the choir'):
             words = [_word(t, 22 * i, 190) for i, t in enumerate(text.split())]
             self.assertEqual(byz_repeats.read(words, [dict(y=100)], [dict(row=0)]), (words, []))
+
+    def test_ending_heading_before_the_first_neume(self):
+        rows = [dict(y=60), dict(y=135)]
+        events = [dict(row=0), dict(row=0), dict(row=1)]
+        for text in ('Final ending:', '* Finale:', 'For the ending:', 'Alternate ending:', 'Final time:',
+                     'At the third time, end with the following:'):
+            with self.subTest(text=text):
+                words = [_word(t, 22 * i, 94) for i, t in enumerate(text.split())]
+                lyrics, marks = byz_repeats.read(words, rows, events)
+                self.assertEqual(lyrics, [])
+                mark, = marks
+                self.assertEqual((mark['text'], mark['_event'], mark['staff'], mark['placement']),
+                                 (text, 2, 1, 'above'))
+                self.assertEqual(byz_repeats.read(words, rows, events[:2]), (words, []))
+
+    def test_inline_final_cue_and_prose(self):
+        rows = [dict(y=60), dict(y=135)]
+        events = [dict(row=0), dict(row=0), dict(row=1)]
+        lyric = _word('Alleluia', 70, 78)
+        lyrics, marks = byz_repeats.read([_word('Final:', 20, 78), lyric], rows, events)
+        self.assertEqual(lyrics, [lyric])
+        self.assertEqual([(m['staff'], m['_event'], m['placement']) for m in marks], [(0, 0, 'below')])
+        for text in ('For the ending: use the refrain', 'The final ending', 'Final Litany'):
+            words = [_word(t, 22 * i, 94) for i, t in enumerate(text.split())]
+            self.assertEqual(byz_repeats.read(words, rows, events), (words, []))
 
     def test_third_time_heading_after_a_verse(self):
         rows = [dict(y=50), dict(y=100), dict(y=180, top=160)]

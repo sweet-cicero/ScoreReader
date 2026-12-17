@@ -97,6 +97,32 @@ def _annotation_text(line):
     return expression._quotes(' '.join(text.split()))
 
 
+def _font_descents(page) -> dict[str, float]:
+    """Read the distance below the baseline from the bounds of each Type 3 font."""
+    from pdfminer.pdftypes import resolve1
+
+    resources = getattr(getattr(page, 'page_obj', None), 'resources', {})
+    fonts = resolve1(resources.get('Font'))
+    descents = {}
+    if isinstance(fonts, dict):
+        for ref in fonts.values():
+            font = resolve1(ref)
+            if not isinstance(font, dict) or getattr(font.get('Subtype'), 'name', '') != 'Type3':
+                continue
+            box, matrix = resolve1(font.get('FontBBox')), resolve1(font.get('FontMatrix'))
+            desc = resolve1(font.get('FontDescriptor'))
+            if not (isinstance(desc, dict) and isinstance(box, list) and len(box) == 4
+                    and isinstance(matrix, list) and len(matrix) == 6):
+                continue
+            name = getattr(desc.get('FontName'), 'name', None)
+            if name and all(isinstance(n, (float, int)) for n in (box[1], box[3], matrix[3])):
+                # A negative vertical scale reverses the upper and lower limits.
+                depth = -min(box[1] * matrix[3], box[3] * matrix[3])
+                if 0 < depth <= 0.5:
+                    descents[name] = depth
+    return descents
+
+
 def annotations(page, printed: list[dict] | None = None) -> list[dict]:
     """Record missing descents in PDF words. Read tempo signs and visible FreeText instructions."""
     chars = getattr(page, 'chars', [])
@@ -104,9 +130,10 @@ def annotations(page, printed: list[dict] | None = None) -> list[dict]:
         # Some Type 3 fonts report the baseline as the bottom of the character box.
         baselines = {(c['fontname'], c['top']) for c in chars
                      if c.get('matrix') and c['matrix'][5] == c.get('y0') and c.get('upright')}
+        descents = _font_descents(page) if baselines else {}
         for word in printed:
             if (word.get('fontname'), word['top']) in baselines:
-                word['_baseline'] = True
+                word['_descent'] = descents.get(word['fontname'], 0.25)
     words = byz_tempo.words(chars)
     for item in page.annots:
         data = item.get('data', {})
@@ -152,7 +179,7 @@ def _bounds(phrase):
     """Estimate the printed extent without changing the lyric positions or line grouping."""
     # Latin text usually extends about one quarter of the font size below the baseline.
     def descent(word):
-        return (word['bottom'] - word['top']) / 4 if word.get('_baseline') else 0
+        return (word['bottom'] - word['top']) * word.get('_descent', 0)
 
     return (min(w['top'] + descent(w) for w in phrase), max(w['bottom'] + descent(w) for w in phrase))
 
@@ -200,16 +227,22 @@ def _instructions(words, rows, events):
         return
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
-        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
+        if not (key in expression._ENDING_STARTS
+                or key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
                 or word['text'].lower().startswith(('(on', '(at', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
                       key=lambda w: w['x0'])
         start = line.index(word)
-        if start and line[start - 1]['text'] in ('(', '['):
+        if start and line[start - 1]['text'] in ('(', '[', '*'):
             start -= 1
         phrase = line[start:]
+        # A cue beside the first syllable applies to the neumes directly above it.
+        inline = (not start and len(line) > 1 and word['text'].endswith(':')
+                  and expression.ending_label(word['text']) and line[1]['x0'] - word['x1'] > height)
+        if inline:
+            phrase = [word]
         for wrap in (False, True):
             if wrap:
                 if key not in ('repeat', 'at'):
@@ -224,7 +257,10 @@ def _instructions(words, rows, events):
                     continue
             elif not expression.repeat_rubric(re.sub(' +', ' ', text)):
                 continue
-            if key == 'third' and (start or text.lower() != 'third time:'):
+            ending = expression.ending_label(text)
+            if ending and start:
+                continue
+            if key == 'third' and not ending and (start or text.lower() != 'third time:'):
                 continue
             text = _printed_title(text, phrase)
             left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
@@ -233,7 +269,12 @@ def _instructions(words, rows, events):
             # The count can sit beside the last neume. A role assignment precedes the new melody.
             prior = [e['row'] for e in events if rows[e['row']].get('top', rows[e['row']]['y']) <= y]
             target = None
-            if key == 'third' or expression._ASSIGNMENT.fullmatch(text) or not prior:
+            if inline:
+                if not prior or not 0 <= y - rows[prior[-1]]['y'] <= 2 * height:
+                    break
+                row = prior[-1]
+                target = next(i for i, e in enumerate(events) if e['row'] == row)
+            elif ending or key == 'third' or expression._ASSIGNMENT.fullmatch(text) or not prior:
                 target = next((i for i, e in enumerate(events) if rows[e['row']]['y'] > y), None)
                 if target is None or rows[events[target]['row']]['y'] - y > 10 * height:
                     break
@@ -281,6 +322,9 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if start and line[start - 1]['text'] == '(' and text.endswith(')'):
             start -= 1
             text = '(' + text
+        if expression.ending_label(text):
+            # Only a complete heading or a separate cue can introduce an ending.
+            continue
         count = expression._COUNT.fullmatch(text)
         # A second instruction can follow the count on the same line.
         adjacent = count and end < len(line) and line[end]['text'].startswith('(')
