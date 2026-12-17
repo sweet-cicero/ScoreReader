@@ -19,6 +19,25 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_editorial_signs_above_a_chord_and_below_a_note(self):
+        result = _page([
+            _sign('sharp', 90, 88, 4, 16), _sign('head black', 90, 110), _sign('head black', 90, 115),
+            _sign('flat', 120, 117.5, 4), _sign('head black', 126, 117.5),
+            _sign('natural', 125, 127.5, 8, 16, parentheses=True),
+        ])
+        marked = [(n['place'], n['alter'], m['mark'], m['placement'], m['parentheses'])
+                  for n in result['notes'] for m in n.get('accidental_marks', ())]
+        self.assertEqual(marked, [(0, 0, 'sharp', 'above', False), (-3, -1, 'natural', 'below', True)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
+    def test_prefix_and_editorial_sharp_on_same_note(self):
+        result = _page([_sign('sharp', 80, 110, 4), _sign('head black', 86, 110),
+                        _sign('sharp', 85, 90, 8, parentheses=True)])
+        note, = result['notes']
+        self.assertEqual((note['alter'], note['accidental']), (1, 'sharp'))
+        self.assertTrue(note['accidental_marks'][0]['parentheses'])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_editorial_accidentals_keep_the_pitch(self):
         result = _page([_sign('head black', 90, 110), _sign('head black', 90, 115),
                         _sign('head black', 125, 110)])

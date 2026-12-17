@@ -2154,6 +2154,41 @@ def _accidental_position(head: dict, voice: int) -> dict:
     return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
 
 
+def _editorial_signs(signs, heads, staves, note_pairs) -> None:
+    """Keep an accidental above or below a note separate from the prefix that sets its pitch."""
+    used = {id(s) for h in heads for s in h.get('local_signs', ())}
+    for sign in signs:
+        if sign['kind'] not in ('sharp', 'flat', 'natural') or sign.get('in_key') or id(sign) in used:
+            continue
+        x, y = sign['x'] + sign['wide'] / 2, sign['y']
+        candidates = []
+        for event, note in note_pairs:
+            if note.get('ison'):
+                continue
+            staff = staves[note['staff']]
+            gap = staff['gap']
+            dx = abs(note['x'] - x) / gap
+            if dx > 1.1:
+                continue
+            # An editorial sign has parentheses or a smaller type size than a full staff sign.
+            size = sign['size'] / gap
+            if not 2.8 <= size <= (4.3 if sign.get('parentheses') else 3.65):
+                continue
+            offset = (staff['middle'] - y) / gap
+            distance = abs(offset - note['place'] / 2)
+            if not (2.3 <= abs(offset) <= 6 and 1.5 <= distance <= 7.5):
+                continue
+            side = 'above' if offset > 0 else 'below'
+            # The nearest head in a chord faces the sign. A shared head can belong to two voices.
+            rank = (round(dx, 2), distance, note['voice'] != (1 if side == 'above' else 2))
+            candidates.append((rank, event, note, side))
+        if candidates:
+            _, event, note, side = min(candidates, key=lambda c: c[0])
+            item = dict(mark=sign['kind'], placement=side, parentheses=bool(sign.get('parentheses')), x=x, y=y)
+            event.setdefault('accidental_marks', []).append(item)
+            note['accidental_marks'] = event['accidental_marks']
+
+
 def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
     """Keep the pitch of an arrow sign even when the signature does not follow the circle of fifths."""
     arrows = [s for s in signs if s.get('accidental')]
@@ -2910,6 +2945,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
     markings.update_notes(note_pairs)
+    _editorial_signs(signs, heads + grace_heads, staves, note_pairs)
     res_out = {
         'dynamics': timed_marks, 'markings': printed_marks,
         'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names,
