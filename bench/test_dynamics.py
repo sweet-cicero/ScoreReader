@@ -247,6 +247,17 @@ class DynamicsTest(unittest.TestCase):
         wedge, level = attach(self.staves, bars, marks)
         self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 1, 1))
 
+    def test_scan_tip_short_of_margin_after_final_quarter(self):
+        first = dict(x=220, onset=0, length=1)
+        last = dict(x=350, onset=1, length=1)
+        for tip, expected in [(350, 1), (365, 1), (375, 2)]:
+            bar = dict(notes=[first, last])
+            wedge, = attach(self.staves, {0: [bar]}, [dict(x=220, x2=tip, y=80, mark='crescendo')])
+            self.assertEqual(wedge['end_onset'], expected)
+        bars = [dict(notes=[first]), dict(notes=[dict(last, onset=0)])]
+        wedge, = attach(self.staves, {0: bars}, [dict(x=220, x2=375, y=80, mark='crescendo')])
+        self.assertEqual((wedge['end_bar'], wedge['end_onset']), (1, 0))
+
     def test_scan_tip_centered_on_an_eighth_before_a_level(self):
         notes = [dict(x=90, onset=0, length=1), dict(x=180, onset=1, length=0.5),
                  dict(x=220, onset=1.5, length=1)]

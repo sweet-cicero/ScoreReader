@@ -448,7 +448,9 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         single = left.time == right.time
         # A courtesy meter can extend the staff beyond the final barline.
         at_line = ('rows' in staff and edges and abs(x2 - edges[-1]) <= space and right.x < edges[-1])
-        at_end = ((at_line or x2 >= staff['x1'] - 1.5 * space) and x2 > right.x + space
+        # A hairpin over the final quarter note can stop short of the right margin.
+        clearance = 3 if 'rows' in staff and left.bar == right.bar and right.length == 1 else 1.5
+        at_end = ((at_line or x2 >= staff['x1'] - clearance * space) and x2 > right.x + space
                   and not any(p.time > right.time for p in own))
         if single or at_end:
             if single and (left.x > x2 + 3 * space or left.x < x - max(12 * space, x2 - x)):
