@@ -1890,6 +1890,30 @@ def _number_staves(rows: list[dict], notes: list[dict], markings: list[dict]) ->
     return len(numbers)
 
 
+def _continues_ez_compound(page) -> bool:
+    """Check for an apostrophos and its gorgon at the start of the next page."""
+    from .vector import covered_score
+    if _detect_family(page.chars) != 'EZ' or covered_score(page, min_area=0.4):
+        return False
+    tables = _ez_gid_tables(page)
+    first = None
+    for char in page.chars:
+        raw = char.get('fontname', '')
+        text = char.get('text') or ''
+        if not text or text in (' ', '\uF020') or not _is_byz_font(raw, 'EZ'):
+            continue
+        if _norm_font(raw) != 'EZPsaltica':
+            return False
+        code = _ez_code(text, tables.get(raw))
+        if first is not None:
+            return (code == 0x53 and abs(char['bottom'] - first['bottom']) <= first['size']
+                    and abs(char['x0'] - first['x1']) <= first['size'] / 2)
+        if code != 0x21:
+            return False
+        first = char
+    return False
+
+
 def read_byzantine_page(path, number: int, title: str = '', state_before: dict | None = None) -> dict | None:
     """Reads page `number` (1-indexed) of a vector Byzantine PDF (Neanes or EZ family).
 
@@ -1948,6 +1972,10 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
                     'text': ch,
                     '_ord': len(byz_items),
                 })
+
+        split_compound = (family == 'EZ' and byz_items and number < len(pdf.pages)
+                          and byz_items[-1]['font'] == 'EZSpecialI' and byz_items[-1]['code'] == 0x6F
+                          and _continues_ez_compound(pdf.pages[number]))
 
         if text_gid_tables:
             import pdfplumber.utils
@@ -2096,6 +2124,9 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     )
     if not events:
         return None
+    # The next page already gives the descending note half a beat.
+    if split_compound and melody_rows[-1]['items'][-1] is byz_items[-1]:
+        _shorten_for_gorgon(events[-1])
     end_state['mode'] = mode_label
     end_state['stam_12tet'] = stam_12tet
     end_state['home_dia'] = home_dia
