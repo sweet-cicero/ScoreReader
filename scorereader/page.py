@@ -51,16 +51,23 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     if len(staves) > 1:
         # A repeat direction can stand below the last staff. Keep the punctuation after the last word.
         # Letters that cross the bottom edge can belong to the next system.
-        letters = sorted((x, w) for x, y, w, h, area in stats[1:]
+        letters = sorted((x, w, y + h, h) for x, y, w, h, area in stats[1:]
                          if top < start + y and y + h < patch.shape[0] and 0.12 * space < h < 2.5 * space
                          and w < 2.5 * space and area > 0.02 * space * space)
-        edge = right
-        for count, (x, w) in enumerate(letters, 1):
+        edge = padded = right
+        baselines = []
+        for count, (x, w, baseline, height) in enumerate(letters, 1):
             if left + x > edge + space:
                 break
             edge = max(edge, left + x + w)
-            if count >= 4 and edge > right:
-                right = int(edge + space)
+            if height >= 0.5 * space and w >= 0.15 * space:
+                baselines.append(baseline)
+            if count >= 4 and edge > padded:
+                padded = int(edge + space)
+        # Small marks around a binder hole do not form a row of letters.
+        baselines.sort()
+        if any(c - a <= 0.4 * space for a, c in zip(baselines, baselines[2:])):
+            right = padded
     return min(grey.shape[1], right)
 
 

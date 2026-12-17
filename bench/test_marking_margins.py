@@ -116,6 +116,15 @@ class MarkingMarginsTest(unittest.TestCase):
         row = round(place['lines'][1][-1])
         np.testing.assert_array_equal(result[row + 30:row + 57, col:col + 440], self.grey[450:477, 280:720])
 
+    def test_scattered_margin_marks_do_not_extend_the_strip(self):
+        staves = [_staff(self.grey, 100, 460), _staff(self.grey, 340, 460)]
+        for index, x in enumerate(range(472, 632, 20)):
+            y = 196 + 15 * index
+            self.grey[y:y + 12, x:x + 10] = 0
+        result, (place,) = clean_page(self.grey, staves, [[0, 1]])
+        col = place['x'][0][1]
+        self.assertTrue(result[:, col + 50:].all())
+
     def test_mark_after_the_final_barline(self):
         staff = _staff(self.grey, 200)
         self.grey[185:225, 746:751] = 0
