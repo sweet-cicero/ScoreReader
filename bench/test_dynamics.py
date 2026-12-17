@@ -284,6 +284,23 @@ class DynamicsTest(unittest.TestCase):
         levels = attach(self.staves, {0: [bar]}, [dict(x=117, y=80, mark='mf'), dict(x=90, y=80, mark='p')])
         self.assertEqual([(m['mark'], m['onset']) for m in levels], [('p', 0), ('mf', 2)])
 
+    def test_level_on_final_rest_of_a_sequence(self):
+        bar = dict(rests=[dict(x=55, onset=0, length=2), dict(x=100, onset=2, length=1)],
+                   notes=[dict(x=134, onset=3, length=1)])
+        level = dict(x=94, y=80, mark='f')
+        result, = attach(self.staves, {0: [bar]}, [level])
+        self.assertEqual(result['onset'], 3)
+        # Another voice can sound during the rest.
+        bar['notes'].append(dict(x=55, onset=0, length=4, voice=2))
+        result, = attach(self.staves, {0: [bar]}, [level])
+        self.assertEqual(result['onset'], 2)
+
+    def test_level_after_two_half_rests(self):
+        bar = dict(rests=[dict(x=50, onset=0, length=2), dict(x=105, onset=2, length=2)],
+                   notes=[dict(x=153, onset=4, length=2)])
+        level, = attach(self.staves, {0: [bar]}, [dict(x=128, y=80, mark='mf')])
+        self.assertEqual(level['onset'], 4)
+
     def test_level_over_rest_before_entry(self):
         self.staves[0].update(barlines=[240], rest_x=[220])
         bars = self.bars[0]
