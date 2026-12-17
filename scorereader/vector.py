@@ -2517,8 +2517,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
                         or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                     continue
+                # Italic instructions such as "(soft chromatic)" can flank a bold ison cue.
+                font = (word.get('fontname') or '').lower()
+                signed_cue = 'sign' in mark['head'] and 'bold' in font and 'italic' not in font
                 if any((has_lyric_letters(other['text']) or any(ch in _HYPHENS for ch in other['text']))
                        and letter_mark(other['text'], 0, clef) is None
+                       and not (signed_cue and 'italic' in (other.get('fontname') or '').lower())
                        and abs(other['top'] + other['bottom'] - word['top'] - word['bottom']) <= gap
                        and other['x0'] - word['x1'] <= LETTERS[2] * gap and word['x0'] - other['x1'] <= LETTERS[2] * gap for other in words):
                     continue      # a syllable of the words ("A - men")

@@ -17,6 +17,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_ison_beside_italic_instruction(self):
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]
+        words = [dict(text=text, x0=x, x1=x + width, top=83, bottom=93, fontname=font)
+                 for text, x, width, font in [('F#', 76, 12, 'Times-Bold'), ('(soft', 90, 14, 'Times-Italic'),
+                                               ('chromatic)', 106, 27, 'Times-Italic'), ('B♭', 138, 12, 'Edwin-Bold')]]
+        result = vector._read([staff], signs, [], [], [], words, 'Test')
+        self.assertEqual([(n['step'], n['accidental']) for n in result['notes'] if n['ison']],
+                         [('F', 'sharp'), ('B', 'flat')])
+
     def test_letter_ison_position(self):
         staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
         signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]
