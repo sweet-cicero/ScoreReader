@@ -39,3 +39,25 @@ class PianoTest(unittest.TestCase):
         notes = piano.whole_notes(self.layers, [], [(4, 5)])
         self.assertCountEqual([(n['staff'], n['place']) for n in notes], [(4, -3), (4, -5), (5, 0)])
         self.assertEqual(piano.whole_notes(self.layers, notes, [(4, 5)]), [])
+
+    def test_second_on_a_shared_stem(self):
+        for x, y in ((90, 120), (110, 110)):
+            cv2.ellipse(self.ink, (x, y), (12, 6), -30, 0, 360, 1, -1)
+            cv2.ellipse(self.ink, (x, y), (10, 3), -30, 0, 360, 0, -1)
+        for row in self.staves[4]['rows']:
+            cv2.line(self.ink, (0, row), (299, row), 1, 2)
+        cv2.line(self.ink, (100, 40), (100, 120), 1, 2)
+        bass = dict(staff=5, cx=94, hollow=True)
+
+        def read(heads):
+            return piano.paired_halves(self.layers, heads, [(4, 5)], {4: [50, 180]})
+
+        self.assertEqual(read([]), [])
+        notes = read([bass])
+        self.assertEqual([n['place'] for n in notes], [-4, -3])
+        self.assertEqual([n['stems'][0]['x'] for n in notes], [100, 100])
+        self.assertEqual(read([bass] + notes), [])
+        self.ink[:, 103:] = 0
+        for row in self.staves[4]["rows"]:
+            cv2.line(self.ink, (103, row), (299, row), 1, 2)
+        self.assertEqual(read([bass]), [])

@@ -7715,6 +7715,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
 
     piano_pairs = piano.reduced_pairs(staves, clefs)
     piano_heads = piano.whole_notes(layers, heads, piano_pairs)
+    if piano_pairs:
+        piano_heads.extend(piano.paired_halves(layers, heads + piano_heads, piano_pairs, bars))
     if piano_heads:
         dots(layers, piano_heads)
         if 'strokes' in SIGNS:
