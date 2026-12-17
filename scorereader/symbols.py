@@ -11479,7 +11479,7 @@ def _add_sloping_bars(ink: np.ndarray, staves: list[dict], out: dict) -> None:
 def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
-    from .scan_barlines import add_paired_bars
+    from .scan_barlines import add_paired_bars, add_ticks
     from .starts import bare_lines
     space = layers['space']
     out = {}
@@ -11494,6 +11494,7 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     staves = layers['staves']
     _add_sloping_bars(layers['ink'], staves, out)
     add_paired_bars(layers, out)
+    add_ticks(layers, heads, out)
     # Two staves must agree. Dots on a chord can form a column on one staff.
     dashed = [_dashed_bars(layers['ink'], staff) for staff in staves]
     for i, staff in enumerate(staves):
@@ -11522,12 +11523,15 @@ def apply_bar_styles(staff: dict, edges: list[float], slots: list[int], bars: li
     """Identify the right barline after the reader removes empty bars and false stems."""
     dashed = staff.get('dashed_barlines', ())
     doubles = staff.get('double_barlines', ())
-    if not dashed and not doubles:
+    ticks = staff.get('tick_barlines', ())
+    if not dashed and not doubles and not ticks:
         return
     for i, (slot, bar) in enumerate(zip(slots, bars)):
         if slot < 0 or slot >= len(edges) or bar.get('repeat_backward'):
             continue
-        if any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in dashed):
+        if any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in ticks):
+            bar['bar_style'] = 'tick'
+        elif any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in dashed):
             bar['bar_style'] = 'dashed'
         elif (not (i + 1 < len(bars) and bars[i + 1].get('repeat_forward'))
               and any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in doubles)):

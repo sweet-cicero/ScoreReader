@@ -2690,11 +2690,11 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 if delta_pad > 0:
                     out.append(f'<forward><duration>{int(delta_pad * ticks)}</duration></forward>')
             style = bar.get('bar_style')
-            if bar.get('repeat_backward') or bar.get('ending_stop') or style in ('dashed', 'light-light'):
+            if bar.get('repeat_backward') or bar.get('ending_stop') or style in ('dashed', 'light-light', 'tick'):
                 b_parts = ['<barline location="right">']
                 if bar.get('repeat_backward'):
                     b_parts.append('<bar-style>light-heavy</bar-style>')
-                elif style in ('dashed', 'light-light'):
+                elif style in ('dashed', 'light-light', 'tick'):
                     b_parts.append(f'<bar-style>{style}</bar-style>')
                 if bar.get('ending_stop'):
                     end_num = escape(str(bar.get('ending_num') or bar.get('ending_start') or '1'))

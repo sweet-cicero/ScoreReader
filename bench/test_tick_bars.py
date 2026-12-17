@@ -1,0 +1,55 @@
+"""Check short barlines that cross the top staff line."""
+import unittest
+
+import numpy as np
+
+from scorereader.symbols import apply_bar_styles, bar_lines
+
+
+class TickBarsTest(unittest.TestCase):
+    def setUp(self):
+        staves = [dict(system=0, space=20, rows=list(range(y, y + 81, 20)), x0=10, x1=550)
+                  for y in (35, 210)]
+        lines = np.zeros((340, 560), np.uint8)
+        for staff in staves:
+            lines[staff['rows'], 10:551] = 1
+        self.layers = dict(space=20, staves=staves, ink=lines.copy(), lines=lines, bare=np.zeros_like(lines))
+
+    def tick(self, i, x, offset=0):
+        y = self.layers['staves'][i]['rows'][0] + offset
+        for name in ('ink', 'bare'):
+            self.layers[name][y-10:y+11, x-1:x+2] = 1
+
+    def test_shared_ticks_and_style(self):
+        for i in (0, 1):
+            for x in (120, 245, 370, 495):
+                self.tick(i, x + i)
+        edges = bar_lines(self.layers, [])
+        self.assertEqual(edges, {0: [120, 245, 370, 495], 1: [121, 246, 371, 496]})
+        bars = [{}, {}, {}, {}, {}]
+        apply_bar_styles(self.layers['staves'][0], edges[0], range(5), bars)
+        self.assertEqual(bars, [dict(bar_style='tick')] * 4 + [{}])
+
+    def test_keep_stems_and_separate_marks_out_of_barlines(self):
+        self.tick(0, 120)
+        self.tick(1, 245)
+        for i in (0, 1):
+            self.tick(i, 370, offset=7)
+            self.tick(i, 495)
+        self.assertEqual(bar_lines(self.layers, [dict(staff=0, x0=482, x1=504)]), {0: [], 1: []})
+        self.layers['staves'][1]['system'] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+
+    def test_export_tick_and_next_measure(self):
+        from bench.audit_markings import check_exports
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        note = dict(step='C', octave=4, midi=60, alter=0, onset=0, length=1, voice=1)
+        parts = [[dict(clef='G', key=0, notes=[note], bar_style='tick'),
+                  dict(clef='G', key=0, notes=[note])]]
+        xml = musicxml(parts)
+        self.assertIn('<bar-style>tick</bar-style>', xml)
+        self.assertIn('C | C |]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertIn('musicxml', check_exports(parts, {}, xml.replace('tick', 'regular')))

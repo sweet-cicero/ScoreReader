@@ -5,6 +5,39 @@ import cv2
 import numpy as np
 
 
+def add_ticks(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
+    """Find matching short barlines across the top line of two or more staves."""
+    staves, bare = layers['staves'], layers.get('bare')
+    if bare is None or len(staves) < 2:
+        return
+    groups = {}
+    for i, staff in enumerate(staves):
+        staff['tick_barlines'] = []
+        top, space = staff['rows'][0], staff['space']
+        y0, y1 = round(top - space), round(top + space)
+        if space < 8 or y0 < 0 or y1 > len(bare):
+            continue
+        # Staff removal leaves the stroke that crosses the top line.
+        _, _, boxes, _ = cv2.connectedComponentsWithStats(bare[y0:y1].astype(np.uint8))
+        for a, b, w, h, area in boxes[1:]:
+            if not (0.8 * space <= h <= 1.2 * space and w <= 0.2 * space
+                    and area >= 0.7 * w * h and abs(y0 + b + (h - 1) / 2 - top) < 0.13 * space):
+                continue
+            x = float(a + (w - 1) / 2)
+            if not staff['x0'] + 3 * space < x <= staff['x1'] + 0.2 * space:
+                continue
+            if any(n['staff'] == i and n['x0'] - 0.2 * space < x < n['x1'] + 0.2 * space for n in heads):
+                continue
+            groups.setdefault(staff['system'], []).append((i, x))
+    for group in groups.values():
+        for i, x in group:
+            space = staves[i]['space']
+            if (any(j != i and abs(x - other) <= 0.2 * space for j, other in group)
+                    and all(abs(x - edge) >= 0.9 * space for edge in bars[i])):
+                bars[i].append(x)
+                staves[i]['tick_barlines'].append(x)
+
+
 def _light(grey: np.ndarray, staff: dict, upper: bool) -> list[tuple[float, float, bool]]:
     """Find strokes that the ink mask can lose on a faded page."""
     rows, space = staff['rows'], staff['space']

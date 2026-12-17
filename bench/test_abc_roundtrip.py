@@ -1906,7 +1906,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         dynamics.append(item)
                 elif el.tag == 'barline':
                     if (el.get('location', 'right') == 'right'
-                            and el.findtext('bar-style') in ('dashed', 'light-light')):
+                            and el.findtext('bar-style') in ('dashed', 'light-light', 'tick')):
                         bar_style = el.findtext('bar-style')
                     rep = el.find('repeat')
                     if rep is not None:
