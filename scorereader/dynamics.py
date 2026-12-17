@@ -974,6 +974,23 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
     x = symbol['x2']
     delta = (x - last.x) / space
     shared = any(p.voice != last.voice and p.time == last.time and not p.rest for p in points)
+    # A level between a note and its rest marks the release.
+    if not last.rest and delta > 1:
+        for level, event, placement in levels:
+            if (placement == side and event.rest and event.voice == first.voice and event.bar == last.bar
+                    and event.onset == last.onset + last.length and x < level['x'] < event.x
+                    and level['x'] - x < space):
+                return event
+    # An upper wedge can start on a lower attack and end on an upper attack across a barline.
+    if (side == 'above' and first.voice == 2 and first.bar < last.bar
+            and any(p.voice == 1 and p.bar == first.bar and not p.rest
+                    and p.onset < first.onset < p.onset + p.length for p in points)):
+        for p in points:
+            if (p.voice == 1 and p.bar == last.bar and not p.rest and abs(p.x - x) <= 1.5 * space
+                    and abs(p.x - x) < abs(last.x - x) and any(
+                        q.voice == first.voice and q.bar == p.bar and not q.rest
+                        and q.onset < p.onset < q.onset + q.length for q in points)):
+                return replace(p, voice=first.voice)
     # A double barline can mark the release of a final half or dotted half.
     if (last in points and not last.rest and 2 <= last.length <= 3 and delta > 3
             and x >= staff['x1'] - 3 * space and not any(p.time > last.time for p in points)
@@ -1010,6 +1027,13 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
         if (last.length <= 1 and x >= staff['x1'] - 2 * space and delta > 3 * last.length
                 and not any(p.time > last.time for p in points)):
             return replace(last, onset=last.onset + last.length, x=x, length=Fraction(0))
+        # The last quarter over a sustained chord can end a taper before a separate downbeat.
+        if (side == 'above' and symbol['mark'] == 'diminuendo' and last.length == 1 and x > last.x
+                and not shared and _chord_tip(points, last, last.x, space)
+                and any(x - last.x < edge - x and edge < level['x']
+                        for level, event, placement in levels if placement == side and event.time == (last.bar + 1, 0)
+                        for edge in staff.get('barlines', ()))):
+            return last
         # The level on the next syllable can be separate from the wedge over two quarters.
         if first.length == last.length == 1 and last.onset == first.onset + 1:
             if shared and 0 <= delta <= 2:
@@ -1595,7 +1619,7 @@ def _continued_wedges(events: list, staves: list[dict], bars: dict[int, list[dic
         for k, other, attack, tip, position, gap in events:
             if (tip is not None and other['mark'] == mark['mark'] and position == side
                     and staves[k].get('number') == staff['number'] and staves[k].get('system') == staff['system'] + 1
-                    and attack.time == (0, 0) and abs(other['x'] - attack.x) < 2 * gap):
+                    and attack.time == (0, 0) and other['x'] < attack.x + 2 * gap):
                 events[j] = i, mark, start, replace(release, voice=end.voice), side, space
                 break
 
@@ -1667,6 +1691,16 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
             # A parallel eighth can locate the tip within a sustained note before a barline.
             if len(peers) == 1 and last.time == downbeat and last.x - tip > 3 * space:
                 beat = next(iter(peers))
+                # In a pickup, the second eighth can be closer than the barline.
+                if (first.length == 0.5 and beat == (first.bar, first.onset + first.length)
+                        and min(peers[beat].values()) <= 1):
+                    match = next((p for p in anchors[i] if p.time == beat and p.voice == first.voice
+                                  and not p.rest and p.length == first.length and any(
+                                      0 < tip - p.x < edge - tip < last.x - tip
+                                      for edge in staves[i].get('barlines', ()))), None)
+                    if match:
+                        events[index] = i, symbol, first, match, events[index][4], space
+                        continue
                 if (beat in attacks and beat[0] == first.bar and beat[1].denominator == 2
                         and any(p.voice == first.voice and p.bar == beat[0] and not p.rest
                                 and p.onset < beat[1] < p.onset + p.length for p in anchors[i])):
@@ -1739,6 +1773,43 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                     continue
                 new = replace(last, bar=beat[0], onset=beat[1], x=tip, length=Fraction(0))
             events[index] = i, symbol, replace(first, voice=new.voice), new, events[index][4], space
+
+
+def _held_note_tip(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                   staves: list[dict], anchors: dict[int, list[_Anchor]], wedges: dict) -> _Anchor:
+    """Use an aligned attack in a moving part to locate a tip within a held note."""
+    system = staves[i].get('system')
+    x = symbol['x2']
+    if system is None or abs(end.x - x) <= 1.5 * space:
+        return end
+    beats = set()
+    for k, part in anchors.items():
+        if k == i or staves[k].get('system') != system:
+            continue
+        for q in part:
+            if q.rest or q.time <= first.time or abs(q.x - x) > 1.5 * space:
+                continue
+            held = {p.voice for p in anchors[i] if p.bar == q.bar and not p.rest and p.x < x
+                    and p.onset < q.onset < p.onset + p.length
+                    and end.time in (p.time, (p.bar, p.onset + p.length), (p.bar + 1, 0))}
+            if first.voice not in held:
+                continue
+            # The parts can start on different beats and still end together.
+            if len(held) > 1 and any(m['mark'] == symbol['mark'] and abs(m['x2'] - x) <= space
+                                     and tip.time == q.time for m, _, tip, _, _ in wedges.get(k, ())):
+                beats.add(q.time)
+                continue
+            # A lower part can supply both beats during a held note or the last eighth before a new attack.
+            if k <= i or symbol['mark'] != 'diminuendo' or q.length != 0.5:
+                continue
+            if ((first.bar < q.bar and end.time == (q.bar, q.onset + q.length))
+                    or any(p.bar == q.bar and p.voice == q.voice and not p.rest and first.time < p.time < q.time
+                           and abs(p.x - symbol['x']) <= space for p in part)):
+                beats.add(q.time)
+    if len(beats) == 1:
+        bar, onset = beats.pop()
+        return replace(end, bar=bar, onset=onset, x=x, length=Fraction(0))
+    return end
 
 
 def _sustained_peak(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: float,
@@ -2072,6 +2143,27 @@ def _sung_rise(first: _Anchor, last: _Anchor, symbol: dict, space: float, points
                bar: dict, levels: list, group: list) -> tuple[_Anchor, _Anchor]:
     """Use a new syllable or a printed level to locate a crescendo between notes."""
     x, tip = symbol['x'], symbol['x2']
+    # A recitation can spread several words across the space before the next attack.
+    if not first.rest and first.x > tip + space and first.bar == last.bar:
+        for p in points:
+            if (p.bar == first.bar and p.voice == first.voice and not p.rest and p.x < x
+                    and p.onset + p.length == first.onset and first.x - tip < tip - x
+                    and any(n['onset'] == p.onset and n.get('voice', 1) == first.voice
+                            and len(re.findall(r'[^\W\d_]+', n.get('lyric') or '')) > 1 for n in bar['notes'])):
+                return p, first
+    # A shared peak can fall on the only note between two wedges.
+    for fall, start, _, _, _ in group:
+        if (fall['mark'] != 'diminuendo' or start.voice != first.voice or last.rest or start.rest
+                or not first.bar == last.bar == start.bar or start.onset != last.onset + 2
+                or not last.x < tip < fall['x'] < start.x or abs(fall['y'] - symbol['y']) >= space):
+            continue
+        peak = [p for p in points if p.voice == first.voice and p.bar == first.bar
+                and not p.rest and tip < p.x < fall['x']]
+        if (len(peak) == 1 and peak[0].length == last.length == 1 and peak[0].onset == last.onset + 1
+                and peak[0].x - tip <= tip - last.x + space
+                and fall['x'] - peak[0].x <= start.x - fall['x'] + space
+                and abs(peak[0].x - (tip + fall['x']) / 2) <= space):
+            return first, peak[0]
     if first.bar != last.bar or first.rest or first.length != 1 or x <= first.x + space:
         return first, last
     sung = {n['onset'] for n in bar['notes'] if n.get('lyric')}
@@ -2485,6 +2577,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     first, end = _sung_rise(first, end, symbol, space, anchors[i],
                                             staff_bars[i][first.bar], levels, group)
                 end = _tied_target(end, symbol, levels, staff_bars[i], space)
+                end = _held_note_tip(i, symbol, first, end, space, staves, anchors, wedges)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
                                       staff_bars[i][first.bar], wedges)
                 if start == first:
