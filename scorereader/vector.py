@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 
-from . import dynamics, expression, markings, vector_dynamics
+from . import dynamics, expression, markings, vector_dynamics, vector_marks
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -50,6 +50,7 @@ SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: '
          0xE4E5: 'rest 1', 0xE4E4: 'rest 2', 0xE4E3: 'rest 4', 0xE4E6: 'rest 1/2', 0xE4E7: 'rest 1/4'}
 # Glyph names stored in PDF /Encoding /Differences tables (LilyPond Emmentaler and subsetted Type 1 Sonata/Maestro).
 GLYPH_NAMES = {
+    **vector_marks.GLYPH_NAMES,
     'noteheads.s2': 'head black', 'noteheads.s1': 'head half', 'noteheads.s0': 'head whole',
     'noteheads.sM1': 'head breve', 'noteheads.sM2': 'head breve',
     'clefs.G': 'clef G', 'clefs.G_change': 'clef G', 'clefs.F': 'clef F', 'clefs.F_change': 'clef F',
@@ -123,6 +124,7 @@ NWC2 = {
 # SHA-1 (first 12 hex chars) TrueType `glyf` contour fingerprints for sequentially re-encoded Petrucci & Maestro
 # subset fonts whose /ToUnicode maps glyphs to sequential ASCII/CID/PUA codes (0x01..0x4F / 0xF001..0xF04F).
 GLYF_HASH_MAP = {
+    **vector_marks.GLYF_HASH_MAP,
     '075bb0e440d9': 'clef F', '4de6b2388caf': 'clef F', '677a8b49b238': 'clef F', '8aaa41e78762': 'clef F',
     '27c794f72354': 'clef G', '8cf9531a7984': 'clef G', '914340492b9c': 'clef G', 'f939e6748245': 'clef G',
     '21b86c9ac427': 'dot', '61cab81a1572': 'dot', 'c01b846a300a': 'dot', 'e348c4e7c04d': 'dot',
@@ -148,12 +150,14 @@ GLYF_HASH_MAP = {
 # Fixed TrueType GID -> sign maps for Type0 Identity-H fonts whose /ToUnicode CMap was stripped (verified by
 # full-font TrueType `loca` table length: 828 bytes for Maestro.ttf, 864 bytes for Anastasia.ttf).
 MAESTRO_GID = {
+    **vector_marks.MAESTRO_GID,
     36: 'dynamic mf', 46: 'dynamic mp', 67: 'dynamic f', 77: 'dynamic p', 116: 'dynamic sfz',
     6: 'sharp', 9: 'clef G', 17: 'dot', 34: 'clef F', 44: 'flag down 1', 52: 'flag down 2',
     57: 'head breve', 68: 'flat', 75: 'flag up 1', 79: 'natural', 88: 'head whole',
     160: 'rest 1', 161: 'head black', 182: 'rest 1/2', 192: 'rest 2', 204: 'head half',
 }
 ANASTASIA_GID = {
+    **vector_marks.ANASTASIA_GID,
     5: 'sharp', 8: 'clef G', 16: 'dot', 31: 'staff', 33: 'clef F', 44: 'flag down 1',
     57: 'head breve', 65: 'ledger', 68: 'flat', 76: 'flag up 1', 78: 'bar', 80: 'natural',
     89: 'head whole', 145: 'rest 4', 161: 'stem up', 162: 'stem down', 168: 'rest 1',
@@ -1773,6 +1777,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
                      and any(sign['kind'].startswith('clef ') for sign in signs))
         if not (has_heads or has_tacet):
             return None
+        other_marks = vector_marks.detect(page, music_fonts, signs)
+        signs = [s for s in signs if not s['kind'].startswith('symbol ')]
         level, upright, shapes = _strokes(page)
         n_curves = len(getattr(page, 'curves', ()) or ())
         words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
@@ -1793,7 +1799,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
                 and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
             return None
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
-                 unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges)
+                 unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -1963,7 +1969,8 @@ def _detect_unmapped_lyric_rows(
 
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
-          page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None) -> dict:
+          page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
+          other_marks: list[dict] | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -2474,7 +2481,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         staff['barlines'] = bars[staff['index']]
         staff['rest_x'] = rests.get(staff['index'], ())
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
-    printed_marks = markings.attach(staves, staff_bars, directions)
+    printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
     markings.update_notes(note_pairs)
     res_out = {
         'dynamics': timed_marks, 'markings': printed_marks,
