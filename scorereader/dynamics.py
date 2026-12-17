@@ -752,6 +752,23 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
     for j, (i, symbol, first, _, side, space) in enumerate(original):
         if symbol['mark'] not in LEVELS or 'system' not in staves[i] or first.rest:
             continue
+        # Piano dynamics can sit before a shared entrance after a dotted half note.
+        if (side == 'below' and 'rows' in staves[i] and i + 1 in anchors and first.length == Fraction(1, 2)
+                and staves[i + 1].get('system') == staves[i]['system'] and staves[i].get('number', 0) >= 4
+                and (i + 2 == len(staves) or staves[i + 2].get('system') != staves[i]['system'])
+                and first.x < symbol['x'] < first.x + 2 * space):
+            onset = first.onset + first.length
+            for attack in anchors[i]:
+                if (attack.voice == first.voice and not attack.rest and attack.bar == first.bar
+                        and attack.onset == onset and 0 < attack.x - symbol['x'] <= 3 * space
+                        and all(any(p.bar == first.bar and not p.rest and p.length == 3
+                                    and p.onset + p.length == onset for p in anchors[k]) for k in (i, i + 1))
+                        and any(p.time == attack.time and not p.rest and abs(p.x - attack.x) < space
+                                for p in anchors[i + 1])):
+                    events[j] = i, symbol, attack, None, side, space
+                    break
+            if events[j][2] is not first:
+                continue
         if 'rows' in staves[i] and abs(first.x - symbol['x']) > space:
             aligned = _choir_level(i, symbol, first, space, original, staves, anchors)
             if aligned is not None:
