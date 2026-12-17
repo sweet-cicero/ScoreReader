@@ -38,6 +38,16 @@ class MarkingParserTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(damaged))[0])
 
+    def test_empty_part(self):
+        from bench.audit_markings import check_exports
+
+        self.assertEqual(check_exports([[]], {}), {})
+        xml = musicxml([[]]).replace('</measure>', '<direction><direction-type><dynamics><p/></dynamics>'
+                                     '</direction-type></direction></measure>', 1)
+        self.assertIn('musicxml', check_exports([[]], {}, xml))
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[]], parse_abc(to_abc([[]]).replace('z4', '!p!z4')))
+
     def test_directions(self):
         marks = [dict(mark=kind, onset=i, voice=1, placement='below' if i % 2 else 'above')
                  for i, kind in enumerate(DIRECTIONS)]

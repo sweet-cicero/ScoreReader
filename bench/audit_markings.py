@@ -147,6 +147,9 @@ def _audit(job: tuple) -> dict:
                 marks = [_source_position(mark, ready, size) for mark in marks]
             row['marks'] = marks
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'])
+            if not any(result['parts']):
+                row['mode'] = 'no-events'
+                continue
             group = 'byzantine' if result.get('byzantine') else 'western'
             groups[group].append({k: result[k] for k in ('parts', 'names', 'key') if k in result})
         except Exception as exc:
@@ -208,7 +211,8 @@ def main() -> int:
                 counts['marks'] += len(page['marks'])
             if not i % 100 or i == len(jobs):
                 print(f'{i}/{len(jobs)} scores. {dict(counts)}', flush=True)
-    return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback'] or counts['no-staff']))
+    return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback']
+                    or counts['no-staff'] or counts['no-events']))
 
 
 if __name__ == '__main__':

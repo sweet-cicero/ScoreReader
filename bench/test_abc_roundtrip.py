@@ -1019,7 +1019,8 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
 
 def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
     """Check the markings in each ABC voice, including bars with no source marks."""
-    total = max((len(part) for part in parts), default=0)
+    # Both score writers emit one empty bar for a part with no measures.
+    total = max((max(1, len(part)) for part in parts), default=0)
     voices = parsed_abc['voices']
     checked = set()
     for i, part in enumerate(parts, 1):
@@ -1072,6 +1073,7 @@ def assert_marking_roundtrip(parts: list[list[dict]], restored: list[list[dict]]
     """Compare the original marks with the marks read from MusicXML."""
     assert len(parts) == len(restored), 'MusicXML part count changed.'
     for i, (source, parsed) in enumerate(zip(parts, restored), 1):
+        source = source or [{'notes': []}]
         assert len(source) == len(parsed), f'P{i} MusicXML bar count changed.'
         for j, (left, right) in enumerate(zip(source, parsed)):
             expected, actual = _xml_marks(left), _xml_marks(right)
