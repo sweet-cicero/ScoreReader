@@ -77,6 +77,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     if font in _SMUFL_FONTS:
         return _SMUFL.get(code)
     ch = chr(code - 0xF000 if 0xF000 <= code <= 0xF0FF else code)
+    if font == 'Sonata' and code == 0xFFFD:
+        return {611: 'treble', 300: 'head', 417: 'accent', 182: 'breath-mark'}.get(round(width * 1000))
     if font in _OTHER:
         return _OTHER[font].get(chr(code)) or _OTHER[font].get(ch)
     if font not in _LEGACY_FONTS:
@@ -237,7 +239,8 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         same_pitch = [h for h in heads if abs(h['y'] - y) < size * 0.05 and 0 < h['x'] - x <= size]
         # A PDF can draw each voice separately. Its adjacent sign and head can
         # belong together even when the other voice has a closer head.
-        note = sign.pop('_paired', None) or min(same_pitch, key=lambda h: h['x'], default=None)
+        paired = sign.pop('_paired', None)
+        note = paired or min(same_pitch, key=lambda h: h['x'], default=None)
         if sign.pop('_signature', False):
             keys.append(sign)
             continue
@@ -251,10 +254,10 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
             k['mark'] == sign['mark'] and 0.1 * size < x - k['x'] <= 0.43 * size
             and abs(k['y'] - y) <= size * 0.65 for k in keys
         )
-        # A sign can belong to the first note. Require a small gap on the
-        # pitch line and space after the clef. Keep dense signatures separate.
-        first_note = (note and not after_key and note['x'] - x < size * 0.40
-                      and all(x - c['x'] > size * 0.65 for c in preceding_clefs))
+        # A sign can belong to the first note. An engraving can leave
+        # extra space for a second voice. Keep dense signatures separate.
+        first_note = (note and not after_key and note['x'] - x < size * 0.50
+                      and (paired or all(x - c['x'] > size * 0.65 for c in preceding_clefs)))
         if (preceding_clefs or after_key) and sign['mark'] != 'natural' and not first_note:
             if note and note['x'] - x < size * 0.50:
                 unclear.append(sign)

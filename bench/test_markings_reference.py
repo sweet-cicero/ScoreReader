@@ -57,6 +57,12 @@ class ReferenceTest(unittest.TestCase):
         span = _run('Petrucci', '\uf037\uf032\uf02d\uf037\uf036')
         self.assertEqual(_page([span])['marks'], [])
 
+    def test_sonata_replacement_glyphs(self):
+        row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),
+                     _run('Sonata', '\ufffd', x=40, width=8.34), _run('Sonata', '\ufffd', x=65, width=3.64)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['accent', 'breath-mark', 'sharp'])
+        self.assertEqual(row['marks'][-1]['target_x'], 29)
+
     def test_duplicate_and_invisible_glyphs(self):
         s = _run('Leland', '\ue4a0\ue4a2\ue4a4\ue4ce\ue4d1\ue566\ue567\ue56d\ue047\ue048')
         row = _page([s, s, dict(_run('Maestro', 'U'), type=3), dict(_run('Maestro', 'u'), opacity=0)])
@@ -82,6 +88,11 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(row['marks'][0]['target_x'], 40.5)
         self.assertEqual(row['key_accidentals'], [])
         self.assertEqual(row['unclear_accidentals'], [])
+
+    def test_first_chord_after_clef(self):
+        row = _page([_run('Maestro', '&', x=10, width=14), _run('Maestro', '#', x=34, y=82.5),
+                     _run('Maestro', 'œ', x=43, y=82.5), _run('Maestro', '˙', x=43, y=90)])
+        self.assertEqual(row['marks'][0]['target_x'], 45.5)
 
     def test_separate_voices_at_one_pitch(self):
         runs = []
