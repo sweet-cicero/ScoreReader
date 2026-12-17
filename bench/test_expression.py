@@ -840,6 +840,16 @@ class ScanTest(unittest.TestCase):
             read.return_value = [('it', 10, 85, 80)]
             self.assertEqual(expression._italic_rit(crop, 'it'), 'it')
 
+    def test_lyric_tempo(self):
+        rit = _word('rit', 250)
+        self.assertTrue(expression._lyric_tempo(rit, [_word('Spi', 40), rit]))
+        self.assertFalse(expression._lyric_tempo(rit, [_word('Spi', 40, 50), rit]))
+        self.assertTrue(expression._lyric_tempo(_word('RIT,', 40), []))
+        fast = _word('fast', 140)
+        row = [_word('for', 45), fast, _word('ver', 190)]
+        self.assertTrue(expression._lyric_tempo(fast, row))
+        self.assertFalse(expression._lyric_tempo(fast, row + [_word('too', 114)]))
+
     def test_hyphen_before_rit(self):
         ink = np.zeros((140, 230), np.uint8)
         staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]

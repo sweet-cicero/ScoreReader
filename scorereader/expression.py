@@ -1205,6 +1205,23 @@ def _repeat_titles(ink, words: list[dict], staves: list[dict], marks: list[dict]
                           box=box, **location))
 
 
+def _lyric_tempo(word: dict, words: list[dict]) -> bool:
+    """OCR can separate a final syllable or join a lyric to a slur."""
+    key = _key(word['text'])
+    if key == 'rit' and word['text'].endswith(','):
+        return True
+    h = word['bottom'] - word['top']
+    neighbors = [w for w in words if abs(w['top'] - word['top']) < 0.25 * h
+                 and 0.5 * h < w['bottom'] - w['top'] < 1.5 * h
+                 and w['text'].strip('.,;:').isalpha()]
+    if key == 'rit':
+        return any(_key(w['text']) == 'spi' and 0 < word['x0'] - w['x1'] < 18 * h for w in neighbors)
+    # In "thou hast", a slur can turn the h into an f. Keep phrases such as "not too fast".
+    return (word['text'] == 'fast' and any(2 * h < word['x0'] - w['x1'] < 8 * h for w in neighbors)
+            and any(h < w['x0'] - word['x1'] < 6 * h for w in neighbors)
+            and not any(0 <= word['x0'] - w['x1'] < 1.2 * h for w in neighbors))
+
+
 def _preceding_hyphen(ink, word: dict) -> bool:
     """OCR can omit the short hyphen before the last syllable of spirit."""
     import cv2
@@ -1217,7 +1234,8 @@ def _preceding_hyphen(ink, word: dict) -> bool:
     if not gap.size:
         return False
     parts = cv2.connectedComponentsWithStats(gap)[2][1:]
-    return any(0 < dx and 0 < gap.shape[1] - dx - w <= 2 * h and 0.2 * h <= w <= 0.8 * h
+    width = h if word['text'] == 'RIT' else 0.8 * h
+    return any(0 < dx and 0 < gap.shape[1] - dx - w <= 2 * h and 0.2 * h <= w <= width
                and 0.4 * h <= y + height / 2 <= 0.75 * h and w >= 2 * height
                and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
 
@@ -1467,6 +1485,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     phrases = []
     for word in words:
         key = _key(word['text'])
+        if key in ('rit', 'fast') and _lyric_tempo(word, words):
+            continue
         if key in ('rit', 'twice') and _preceding_hyphen(ink, word):
             if key == 'rit':
                 continue
