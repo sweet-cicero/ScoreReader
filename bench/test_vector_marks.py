@@ -71,6 +71,31 @@ class VectorMarksTest(unittest.TestCase):
         sign = dict(kind='symbol fermata-below', x=30, y=100, wide=8)
         self.assertEqual(_read([_glyph('>', .40)], [sign]), ['fermata'])
 
+    def test_anonymous_music_subset(self):
+        name = 'CIDFont+F9'
+        chars = [_glyph('\uf02c', .185, x=30, font=name),
+                 _glyph('\uf0cf', .291, x=50, font=name)]
+        page = SimpleNamespace(chars=chars)
+        symbol, = detect(page, {name})
+        self.assertEqual(symbol['mark'], 'breath-mark')
+        self.assertAlmostEqual(symbol['y'], 101.64)
+        self.assertEqual(detect(page, set()), [])
+        page.chars[1] = _glyph('\uf0cf', .55, x=50, font=name)
+        self.assertEqual(detect(page, {name}), [])
+
+    def test_metronome_range(self):
+        for offset in (0, 0xF000):
+            chars = [_glyph(chr(ord(c) + offset), .253, x=20 + i * 5.5) for i, c in enumerate('72-76')]
+            self.assertEqual(_read(chars), [])
+            self.assertEqual(_read(chars[:3]), ['tenuto'])
+
+    def test_staccato_above_flags(self):
+        dot = _glyph('.', .15)
+        for dx, dy in [(2.36, 22.7), (1.67, 24)]:
+            head = dict(kind='head black', x=28 - dx, y=100 + dy, wide=7)
+            self.assertEqual(_read([dot], [head]), ['staccato'])
+            self.assertEqual(_read([dot], [dict(head, x=23)]), [])
+
 
 if __name__ == '__main__':
     unittest.main()

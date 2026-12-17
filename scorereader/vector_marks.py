@@ -105,14 +105,18 @@ def _offset(font: str, mark: str) -> float:
     return _OFFSET.get(font, {}).get(mark, 0)
 
 
-def _tenuto(x: float, y: float, heads: list[dict], vowels: list[tuple]) -> bool:
+def _tenuto(x: float, y: float, size: float, heads: list[dict], vowels: list[tuple], digits: list[tuple]) -> bool:
     # A dash can cross a breve head or indicate a long vowel in the lyrics.
     for head in heads:
         if (head['kind'] == 'head breve' and head['x'] <= x <= head['x'] + head['wide']
                 and abs(y - head['y']) < .2 * head['wide']):
             return False
-    return not any(abs(x - cx) < .42 * size and .15 * size < cy - y < .96 * size
-                   for cx, cy, size in vowels)
+    # Some engravers print a tempo range such as 72-76 entirely in the music font.
+    sides = {cx < x for cx, cy in digits if abs(x - cx) < .45 * size and abs(cy - y) < .06 * size}
+    if len(sides) == 2:
+        return False
+    return not any(abs(x - cx) < .42 * height and .15 * height < cy - y < .96 * height
+                   for cx, cy, height in vowels)
 
 
 def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
@@ -124,7 +128,8 @@ def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
         dy = abs(y - head['y'])
         if 0.6 * space < dx < 2.5 * space and dy <= 0.85 * space:
             return False
-        if abs(dx) < 0.36 * space and 0.85 * space <= dy <= 4.8 * space:
+        # A dot on the stem side can stand above the flag, offset toward the stem.
+        if abs(dx) < 0.50 * space and 0.85 * space <= dy <= 5 * space:
             aligned = True
     return aligned
 
@@ -135,10 +140,11 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
     seen = set()
     heads = []
     vowels = []
+    digits = []
     symbols = {}
 
     def add(mark: str, x: float, y: float, font: str, size: float) -> None:
-        if mark == 'tenuto' and not _tenuto(x, y, heads, vowels):
+        if mark == 'tenuto' and not _tenuto(x, y, size, heads, vowels, digits):
             return
         y += size * _offset(font, mark)
         if mark == 'fermata-below':
@@ -156,6 +162,18 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
 
     fonts = {name: name.split('+')[-1] for name in music_fonts}
     for char in page.chars:
+        # Anonymous Sonata subsets retain private character codes and the notehead advance.
+        name = char['fontname']
+        if name in fonts and char['text'] in ('\uf0cf', '\uf0fa') and char['size'] > 0:
+            advance = (char['x1'] - char['x0']) / char['size']
+            if fonts[name] not in _LEGACY and fonts[name] not in _OTHER:
+                if .288 <= advance <= .294:
+                    fonts[name] = 'Petrucci'
+                elif .316 <= advance <= .320:
+                    fonts[name] = 'Maestro'
+        code = ord(char['text']) if len(char['text']) == 1 else 0
+        if 0x30 <= code <= 0x39 or 0xF030 <= code <= 0xF039:
+            digits.append(((char['x0'] + char['x1']) / 2, char['bottom'] - (char['matrix'][5] - char['y0'])))
         if char['fontname'] not in fonts and len(char['text']) == 1 and char['text'] in 'aeiouyAEIOUY':
             vowels.append(((char['x0'] + char['x1']) / 2, char['bottom'] - (char['matrix'][5] - char['y0']),
                            char['size']))
