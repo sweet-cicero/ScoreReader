@@ -41,6 +41,11 @@ _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when sing
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}(?:[a-z]+|\d+),|now|\(?then|clergy|choir|people|cantor) ', re.I)
 _TITLE_END = re.compile(r'[.,…]+["”ʺ\x94],?\)?')
+_REPEAT_SUFFIX = re.compile(
+    r'(?:after each (?:of the (?:next|following) \d+ )?verses?\.?\)?:?'
+    r'|on the previous page\.?'
+    r'|(?:and )?then,? (?:sing |continue |(?=“))[\w .,‘’“”…\'-]+)', re.I,
+)
 _TEMPOS = frozenset({
     *ENGLISH_DIRECTIONS,
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
@@ -74,8 +79,12 @@ def normalize(text: str) -> str | None:
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if ' “' in text:
         instruction, title = text.split(' “', 1)
-        if _TITLE.fullmatch('“' + title) and normalize(instruction) == 'repeat':
-            return 'repeat'
+        quoted = '“' + title
+        if (match := _TITLE.match(quoted)) and normalize(instruction) == 'repeat':
+            suffix = quoted[match.end():]
+            if not suffix or (suffix.startswith(' ') and _REPEAT_SUFFIX.fullmatch(suffix[1:])
+                              and suffix.count('“') == suffix.count('”')):
+                return 'repeat'
         return None
     if re.search(r'[^a-zA-ZùÙ0-9 .(),*&:]', text):
         return None
@@ -121,6 +130,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         if j > start and word['x0'] - row[j - 1]['x1'] > reach * height:
             break
         token = word['text'].strip()
+        if (repeat and match and '”' in match[2]
+                and _key(token) in ('and', 'then', 'after', 'on')):
+            break
         if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
             token = token.rstrip(':')
             if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
@@ -312,6 +324,16 @@ def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
                       max(w['bottom'] for w in following)]
 
 
+def _repeat_suffix(text: str, box: list, tail: list[dict]) -> tuple[str, list]:
+    """Keep the verse count or the next action after a quoted repeat title."""
+    if not tail or '”' not in text or tail[0]['x0'] - box[2] > box[3] - box[1]:
+        return text, box
+    suffix = _quotes(' '.join(w['text'] for w in tail))
+    if normalize(text + ' ' + suffix) != 'repeat':
+        return text, box
+    return text + ' ' + suffix, [box[0], box[1], tail[-1]['x1'], max(box[3], *(w['bottom'] for w in tail))]
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -382,6 +404,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                             text, box = combined, bounds
                             break
                     if normalize(text) == 'repeat':
+                        # Keep the musical anchor on the command and its title.
+                        text, box = _repeat_suffix(text, box, row[end:])
                         marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
                 continue
             choices = []

@@ -313,6 +313,21 @@ class ExpressionTest(unittest.TestCase):
         markings.attach(_STAVES, {0: bars}, [mark])
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_repeat_after_each_verse(self):
+        for tail in ('after each verse):', 'after each of the next 5 verses.)'):
+            text = '(Repeat “Sing now...” ' + tail
+            words = [_word(t, 20 + i * 25, 170) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual(mark['text'], text)
+            self.assertEqual(mark['x'], (words[0]['x0'] + words[2]['x1']) / 2)
+            self.assertEqual(expression.normalize(mark['text']), 'repeat')
+            self.assertEqual(expression.without_markings(words, [mark]), [])
+        text = 'Repeat "Sing now," then "Have mercy..." as below.'
+        words = [_word(t, 20 + i * 25, 170) for i, t in enumerate(text.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Repeat “Sing now,” then “Have mercy...” as below.')
+        self.assertEqual(expression.normalize(mark['text']), 'repeat')
+
     def test_wrapped_title_beside_repeat(self):
         words = [_word('Repeat:', 510, 120), _word('“The', 535, 120), _word('last', 560, 120),
                  _word('verse', 530, 134), _word('again…”', 555, 134)]
