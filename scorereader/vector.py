@@ -2435,6 +2435,30 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
     return events
 
 
+def _dotted_half_rest(bar: dict, staff: dict, dotted: dict) -> None:
+    """Keep a dotted half rest when the notes confirm a three-beat measure."""
+    pauses = bar.get('rests', ())
+    if not bar['notes']:
+        if len(pauses) == 1 and pauses[0]['length'] == 2 and pauses[0]['x'] in dotted:
+            pauses[0]['length'] = Fraction(3)
+            bar.pop('pad_to', None)
+        return
+    if pauses or len({n['voice'] for n in bar['notes']}) != 1:
+        return
+    first = min(bar['notes'], key=lambda n: n['onset'])
+    if first['onset'] != 0 or max(n['onset'] + n['length'] for n in bar['notes']) != 3:
+        return
+    for x, offset in dotted.items():
+        if abs(x - first['x']) >= 0.75 * staff['gap']:
+            continue
+        # The silent voice must be on the other side of the moving line.
+        distance = offset + first['place'] / 2
+        if ((first['voice'] == 1 and distance >= 1.25)
+                or (first['voice'] == 2 and distance <= -1.25)):
+            bar['rests'] = [dict(x=x, voice=3 - first['voice'], onset=Fraction(0), length=Fraction(3))]
+            return
+
+
 def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[float],
                   space: float, starts: list[float]) -> bool:
     """Use a rest before the first note if the rest fills the missing beats."""
@@ -2931,6 +2955,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
     held_rests = {}
     centered = {}
     whole_rests = {}
+    dotted_halves = {}
+    dotted_bars = []
+    dots = [s for s in signs if s['kind'] == 'dot']
     offsets = {}
     for sign in signs:
         if sign['kind'].startswith('rest'):
@@ -2942,6 +2969,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if abs(offset) <= 3.1 and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
+                    if (length == 2 and any(0.65 < (dot['x'] - x) / staff['gap'] < 1.5
+                                            and abs(dot['y'] - sign['y']) < 0.7 * staff['gap'] for dot in dots)):
+                        dotted_halves.setdefault(index, {})[x] = offset
                     # An offset rest can belong to only one voice. A whole rest can fill an entire bar.
                     if length < 4 and abs(offset) < 0.55:
                         centered.setdefault(index, {})[x] = length
@@ -3152,6 +3182,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
             ref_dur = max(active_durs) if active_durs else Fraction(4)
             for rest in measure_rests:
                 rest['length'] = ref_dur
+            if uniform_active and ref_dur == 3 and dotted_halves:
+                for staff in sys_st:
+                    dotted = dotted_halves.get(staff['index'])
+                    measures = slot_bars.get(staff['number'], ())
+                    if dotted and bi < len(measures):
+                        dotted_bars.append((measures[bi], staff, dotted))
             for slot in range(width):
                 if slot in slot_bars and bi < len(slot_bars[slot]):
                     b_entry = slot_bars[slot][bi]
@@ -3226,6 +3262,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
     dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
+    # A rest in the silent voice must not take the dynamic from a simultaneous note.
+    for bar, staff, dotted in dotted_bars:
+        _dotted_half_rest(bar, staff, dotted)
     markings.update_notes(note_pairs)
     _editorial_signs(signs, heads + grace_heads, staves, note_pairs)
     res_out = {
