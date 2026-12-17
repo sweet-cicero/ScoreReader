@@ -510,9 +510,11 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
 
     near_edge = any(abs(bx - x) <= 1.35 * space for bx in edges)
-    if 'rows' not in staff and not near_edge and x - first.x >= 3 * space:
-        near_edge = any(x < edge <= x + 2 * space for edge in edges)
-    if symbol['mark'] in LEVELS and first.x < x - 1.25 * space and near_edge:
+    if 'rows' not in staff and not near_edge and first.onset > 0:
+        near_edge = any(x < edge <= x + 2.5 * space and edge - x < x - first.x for edge in edges)
+    at_word = ('rows' not in staff and symbol['mark'] in WORDS and 'box' in symbol
+               and x - first.x > 2 * space and any(x < edge < symbol['box'][2] for edge in edges))
+    if ((symbol['mark'] in LEVELS and near_edge) or at_word) and first.x < x - 1.25 * space:
         # A level just above the barline can precede the next downbeat by several spaces.
         after = [p for p in points if p.bar == first.bar + 1 and p.onset == 0
                  and not p.rest and x < p.x <= x + 6 * space]
@@ -524,11 +526,11 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     if not scan and symbol['mark'] in LEVELS and not first.rest:
         shared = [p for p in shared if not p.rest]
     passing = scan and x - first.x > space and len({p.voice for p in shared}) == 1
-    held = not scan and first.length >= 2 and x - first.x > 2 * space
-    if symbol['mark'] in LEVELS and (passing or held):
-        # Near the midpoint, prefer a shared entry after a passing note or a held chord.
+    between = not scan and x - first.x > 2 * space
+    if symbol['mark'] in LEVELS and (passing or between):
+        # Near the midpoint, prefer a shared entry after the preceding note.
         after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)
-        if (after and after.x - x <= x - first.x + 0.25 * space
+        if (after and after.x - x <= x - first.x + (0.25 if scan or first.length > 2 else 1.25) * space
                 and (passing or after.onset == first.onset + first.length)):
             entry = column(after)
             if len({p.voice for p in entry}) > 1:

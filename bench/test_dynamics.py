@@ -640,6 +640,28 @@ class DynamicsTest(unittest.TestCase):
         change, = attach(self.staves, bars, [dict(mark='f', x=222, y=220)])
         self.assertEqual((change['bar'], change['onset']), (1, 0))
 
+    def test_level_before_a_downbeat_or_inside_a_held_chord(self):
+        self.staves[1]['barlines'] = [240]
+        prior = dict(x=206, onset=3, length=1)
+        bars = {1: [dict(notes=[prior]), dict(notes=[dict(x=257, onset=0, length=1)])]}
+        level = dict(mark='mf', x=225, y=220)
+        mark, = attach(self.staves, bars, [level])
+        self.assertEqual(mark['bar'], 1)
+        prior.update(onset=0, length=3)
+        mark, = attach(self.staves, bars, [level])
+        self.assertEqual(mark['bar'], 0)
+
+    def test_word_on_the_barline_after_a_quarter_note(self):
+        self.staves[1]['barlines'] = [240]
+        bars = {1: [dict(notes=[dict(x=200, onset=3, length=1)]),
+                    dict(notes=[dict(x=265, onset=0, length=2)])]}
+        word = dict(mark='cresc.', x=228, y=220, box=[204, 210, 252, 230])
+        change, = attach(self.staves, bars, [word])
+        self.assertEqual(change['bar'], 1)
+        bars[1][0]['notes'][0]['x'] = 213
+        change, = attach(self.staves, bars, [word])
+        self.assertEqual(change['bar'], 0)
+
     def test_paired_crescendos_across_a_barline(self):
         staves = [dict(x0=10, x1=400, lines=[y + i * 10 for i in range(5)], barlines=[215], system=0)
                   for y in (100, 240)]
