@@ -1,0 +1,263 @@
+"""Collect independent, partial PDF references with PyMuPDF.
+
+Run with a local copy of each library and the optional pymupdf package.
+Coordinates use PDF points from the upper left corner. Page numbers start at one.
+A partial reference can identify missed symbols. It cannot establish precision or
+prove that a page has no marks. Review ambiguous signs against the printed page.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+import multiprocessing as mp
+from pathlib import Path
+import re
+
+# SMuFL 1.4, tables for articulation, holds, common ornaments, repeats and accidentals.
+_SMUFL = {
+    0xE045: 'dal-segno', 0xE046: 'da-capo', 0xE047: 'segno', 0xE048: 'coda',
+    0xE049: 'coda', 0xE04A: 'segno', 0xE04B: 'segno',
+    0xE4A0: 'accent', 0xE4A1: 'accent', 0xE4A2: 'staccato', 0xE4A3: 'staccato',
+    0xE4A4: 'tenuto', 0xE4A5: 'tenuto',
+    **dict.fromkeys(range(0xE4C0, 0xE4CE), 'fermata'),
+    **dict.fromkeys(range(0xE4CE, 0xE4D1), 'breath-mark'),
+    **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'),
+    0xE4D5: 'breath-mark', 0xE4D7: 'caesura',
+    0xE566: 'trill-mark', 0xE567: 'turn', 0xE568: 'inverted-turn',
+    0xE56C: 'inverted-mordent', 0xE56D: 'mordent',
+    0xE260: 'flat', 0xE261: 'natural', 0xE262: 'sharp',
+    0xE050: 'treble', 0xE052: 'treble', 0xE062: 'bass',
+    **dict.fromkeys((0xE0A0, 0xE0A2, 0xE0A3, 0xE0A4, 0xF4BC, 0xF4BD, 0xF4BE), 'head'),
+}
+_SMUFL_FONTS = {'Bravura', 'Leland', 'FinaleMaestro', 'FinaleLegacy', 'MScore'}
+_LEGACY_FONTS = {'Maestro', 'Petrucci', 'Anastasia', 'EngraverFontSet', 'Vivo', 'Opus', 'OpusStd'}
+_LEGACY = {
+    '&': 'treble', 'V': 'treble', '?': 'bass', '#': 'sharp', 'b': 'flat', 'n': 'natural',
+    '∀': 'sharp', 'α': 'flat', 'µ': 'natural', 'U': 'fermata', 'u': 'fermata',
+    ',': 'breath-mark', '"': 'caesura', '-': 'tenuto', '>': 'accent',
+    **dict.fromkeys('œ˙wWϖ', 'head'),
+}
+_OTHER = {
+    'Aloisen': {'²': 'fermata', '³': 'fermata', '!': 'sharp', '&': 'sharp', '"': 'flat',
+                '#': 'natural', '(': 'natural', 't': 'head', '|': 'head', 'A': 'head',
+                '\uf080': 'treble', '\uf081': 'bass'},
+    'NWC2STDA': {'t': 'fermata', 'y': 'fermata', 'I': 'breath-mark', 'd': 'sharp', 'e': 'natural',
+                 'f': 'flat', 'a': 'treble', 'b': 'bass', 'i': 'head', 'j': 'head', 'k': 'head'},
+    'Sonata': {'♭': 'flat', '♯': 'sharp', '♮': 'natural'},
+}
+_FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys()
+_ACCIDENTALS = {'sharp', 'flat', 'natural'}
+_TERMS = {
+    'allegro': 'allegro', 'andante': 'andante', 'moderato': 'moderato',
+    'ritardando': 'ritardando', 'ritard': 'ritardando', 'rit': 'ritardando',
+    'accel': 'accelerando', 'accelerando': 'accelerando', 'atempo': 'a-tempo',
+    'dolce': 'dolce', 'espressivo': 'espressivo', 'espress': 'espressivo', 'espr': 'espressivo',
+    'cantabile': 'cantabile', 'segno': 'segno', 'coda': 'coda', 'tocoda': 'to-coda',
+    'dc': 'da-capo', 'ds': 'dal-segno', 'dacapo': 'da-capo', 'dalsegno': 'dal-segno',
+    'fine': 'fine', 'dcalfine': 'da-capo-al-fine', 'dsalfine': 'dal-segno-al-fine',
+    'dcalcoda': 'da-capo-al-coda', 'dsalcoda': 'dal-segno-al-coda',
+}
+_PHRASE = re.compile(
+    r'\b(?:d\s*\.\s*[cs]\.(?:\s*al\s*(?:fine|coda)\b)?|'
+    r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
+    r'dolce|espr(?:ess(?:ivo)?)?|cantabile|segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
+    re.I,
+)
+
+
+def _glyph(font: str, code: int, width: float) -> str | None:
+    """Check the advance in em units for subset fonts that reuse a code."""
+    if font in _SMUFL_FONTS:
+        return _SMUFL.get(code)
+    ch = chr(code - 0xF000 if 0xF000 <= code <= 0xF0FF else code)
+    if font in _OTHER:
+        return _OTHER[font].get(chr(code)) or _OTHER[font].get(ch)
+    if font not in _LEGACY_FONTS:
+        return None
+    if code in (0xF0CF, 0xF0FA, 0xF0F6):
+        return 'head'
+    if font == 'Maestro':
+        if ch == '%':
+            return 'segno' if 0.55 < width < 0.59 else 'treble'
+        if ch == '>' and width > 0.6:
+            return 'bass'
+        if code == 0xF0DE:
+            return 'coda'
+        if ch in ('[', 'a'):
+            return 'sharp'
+    if font == 'Petrucci':
+        if ch == '"' and width > 0.6:
+            return 'bass'
+        if ch in ('*', ',') and 0.66 < width < 0.7:
+            return 'fermata'
+        if (ch == ',' and width > 0.22) or (ch == '-' and width > 0.28):
+            return None
+        if ch == '&' and width < 0.6:
+            return None
+        if ch == '#' and width < 0.23:
+            return 'flat'
+        if ch == 'a':
+            return 'sharp'
+    if font in ('Maestro', 'Petrucci', 'EngraverFontSet'):
+        if ch == 'N':
+            return 'natural'
+        if ch == 'A':
+            return 'flat'
+    if font == 'Anastasia':
+        # In the Kazan engravings a dash marks a long vowel in the lyrics.
+        if ch == '-':
+            return None
+        if ch in ('«', 'ˆ'):
+            return 'head'
+        if ch == 'm':
+            return 'inverted-mordent'
+    return _LEGACY.get(ch)
+
+
+def _entry(mark: str, x: float, y: float, size: float) -> dict:
+    return {'mark': mark, 'x': round(x, 2), 'y': round(y, 2), 'size': round(size, 2)}
+
+
+def _text_marks(span: dict):
+    if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
+        return
+    chars = span['chars']
+    text = ''.join(chr(c[0]) for c in chars)
+    for match in _PHRASE.finditer(text):
+        key = re.sub(r'[\s.]', '', match[0]).lower()
+        if key not in _TERMS or (key == 'rit' and not re.search('italic|bold|oblique', span['font'], re.I)):
+            continue
+        # Short abbreviations and common words can be syllables in the lyrics.
+        if key in ('accel', 'espr', 'espress') and not match[0].endswith('.'):
+            continue
+        if key == 'rit' and match.start() and text[match.start() - 1] == '-':
+            continue
+        if key == 'fine' and (text.strip() != match[0] or not match[0][0].isupper()):
+            continue
+        x0, y = chars[match.start()][2]
+        x1 = chars[match.end() - 1][3][2]
+        size = span['size']
+        yield _entry(_TERMS[key], (x0 + x1) / 2, y - size * 0.33, size)
+
+
+def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> tuple[list, list, list]:
+    """Separate key signatures from signs on the same line or space as a note."""
+    keys = []
+    local = []
+    unclear = []
+    for sign in sorted(signs, key=lambda s: s['x']):
+        x, y, size = sign['x'], sign['y'], sign['size']
+        same_pitch = [h for h in heads if abs(h['y'] - y) < size * 0.05 and 0 < h['x'] - x <= size]
+        note = min(same_pitch, key=lambda h: h['x'], default=None)
+        # A signature starts after the clef and precedes the first chord.
+        after_clef = any(
+            0.30 * size <= x - c['x'] <= 1.15 * size and abs(c['y'] - y) <= size * 1.05
+            and not any(c['x'] < h['x'] < x and abs(h['y'] - c['y']) < size for h in heads)
+            for c in clefs
+        )
+        after_key = any(
+            k['mark'] == sign['mark'] and 0.1 * size < x - k['x'] <= 0.43 * size
+            and abs(k['y'] - y) <= size * 0.65 for k in keys
+        )
+        if (after_clef or after_key) and sign['mark'] != 'natural':
+            if note and note['x'] - x < size * 0.50:
+                unclear.append(sign)
+            else:
+                keys.append(sign)
+        elif note:
+            local.append(dict(sign, target_x=note['x'], target_y=note['y']))
+        else:
+            unclear.append(sign)
+    return local, keys, unclear
+
+
+def _page(spans: list[dict]) -> dict:
+    groups = {'head': [], 'treble': [], 'bass': []}
+    marks = []
+    signs = []
+    seen = set()
+    known = False
+    for span in spans:
+        font, size = span['font'], span['size']
+        if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
+            continue
+        if font not in _FONTS:
+            marks.extend(_text_marks(span))
+            continue
+        for code, _, (x, y), box in span['chars']:
+            width = box[2] - box[0]
+            mark = _glyph(font, code, width / size)
+            # Oversize dash glyphs can mask part of a breve in legacy files.
+            if mark == 'tenuto' and font == 'Petrucci' and size > 36:
+                continue
+            if not mark:
+                continue
+            known = True
+            # A second print operation can paint the same symbol twice.
+            key = (mark, round(x, 1), round(y, 1))
+            if key in seen:
+                continue
+            seen.add(key)
+            if mark == 'fermata' and font in _LEGACY_FONTS:
+                below = (code & 255) == ord('u') or (font == 'Petrucci' and code == ord(','))
+                y += size * (0.16 if below else -0.16)
+            if mark == 'caesura' and font in _LEGACY_FONTS:
+                y -= size * 0.22
+            target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
+            target.append(_entry(mark, x + width / 2, y, size))
+    local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
+    return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
+            'key_accidentals': keys, 'unclear_accidentals': unclear}
+
+
+def _document(path: str) -> list[dict]:
+    import pymupdf
+
+    rows = []
+    try:
+        with pymupdf.open(path) as doc:
+            for number in range(1, len(doc) + 1):
+                try:
+                    result = _page(doc[number - 1].get_texttrace())
+                except Exception as exc:
+                    result = {'coverage': 'error', 'error': repr(exc), 'marks': []}
+                rows.append(dict(pdf=path, page=number, **result))
+    except Exception as exc:
+        rows.append(dict(pdf=path, page=0, coverage='error', error=repr(exc), marks=[]))
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directories', type=Path, nargs='+')
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--workers', type=int, default=3)
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error('Specify at least one worker.')
+    files = sorted({str(p) for folder in args.directories for p in folder.rglob('*')
+                    if p.is_file() and p.suffix.lower() == '.pdf'})
+    if not files:
+        parser.error('No PDFs found. Check the input directories.')
+    counts = Counter()
+    labels = Counter()
+    keys = unclear = 0
+    if args.output.resolve() in {Path(name).resolve() for name in files}:
+        parser.error('Select an output path outside the input PDFs.')
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('w', encoding='utf-8') as stream, mp.Pool(args.workers) as pool:
+        for rows in pool.imap(_document, files):
+            for row in rows:
+                counts[row['coverage']] += 1
+                labels.update(m['mark'] for m in row['marks'])
+                keys += len(row.get('key_accidentals', ()))
+                unclear += len(row.get('unclear_accidentals', ()))
+                print(json.dumps(row, ensure_ascii=False), file=stream)
+    print(json.dumps({'pdfs': len(files), 'pages': counts, 'marks': labels,
+                      'key_accidentals': keys, 'unclear_accidentals': unclear}, indent=2))
+    return int(bool(counts['error']))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

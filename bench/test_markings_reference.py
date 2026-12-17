@@ -1,0 +1,56 @@
+"""Check independent PDF labels without loading the reader or a PDF library."""
+import unittest
+
+from bench.markings_reference import _glyph, _page
+
+
+def _run(font, text, x=0, y=80, width=5, size=20):
+    chars = []
+    for ch in text:
+        chars.append((ord(ch), 0, (x, y), (x, y - size, x + width, y)))
+        x += width
+    return dict(font=font, size=size, chars=chars)
+
+
+class ReferenceTest(unittest.TestCase):
+    def test_legacy_collisions(self):
+        self.assertEqual(_glyph('Maestro', ord('>'), 0.39), 'accent')
+        self.assertEqual(_glyph('Maestro', ord('>'), 0.72), 'bass')
+        self.assertEqual(_glyph('Maestro', ord('%'), 0.57), 'segno')
+        self.assertEqual(_glyph('Petrucci', ord('"'), 0.72), 'bass')
+        self.assertEqual(_glyph('Petrucci', ord('"'), 0.45), 'caesura')
+        self.assertEqual(_glyph('Petrucci', ord(','), 0.19), 'breath-mark')
+        self.assertEqual(_glyph('Petrucci', ord(','), 0.68), 'fermata')
+        self.assertIsNone(_glyph('Petrucci', ord(','), 0.33))
+        self.assertIsNone(_glyph('Anastasia', ord('-'), 0.30))
+        self.assertIsNone(_glyph('Maestro', ord('.'), 0.15))
+
+    def test_duplicate_and_invisible_glyphs(self):
+        s = _run('Leland', '\ue4a0\ue4a2\ue4a4\ue4ce\ue4d1\ue566\ue567\ue56d\ue047\ue048')
+        row = _page([s, s, dict(_run('Maestro', 'U'), type=3), dict(_run('Maestro', 'u'), opacity=0)])
+        self.assertEqual(row['coverage'], 'partial')
+        self.assertEqual([m['mark'] for m in row['marks']],
+                         ['accent', 'staccato', 'tenuto', 'breath-mark', 'caesura', 'trill-mark', 'turn',
+                          'mordent', 'segno', 'coda'])
+        self.assertEqual(_page([])['coverage'], 'unsupported')
+        self.assertEqual(_page([_run('Unknown', 'nU,b#')])['coverage'], 'unsupported')
+
+    def test_accidentals(self):
+        row = _page([
+            _run('Maestro', '&', x=10, width=14), _run('Maestro', 'b', x=30, y=75),
+            _run('Maestro', 'œ', x=60), _run('Maestro', 'nœ', x=90), _run('Maestro', '#', x=130, y=70),
+        ])
+        self.assertEqual([m['mark'] for m in row['key_accidentals']], ['flat'])
+        self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
+        self.assertEqual(row['marks'], [dict(mark='natural', x=92.5, y=80, size=20, target_x=97.5, target_y=80)])
+
+    def test_text(self):
+        row = _page([_run('Times-Italic', 'Spi-rit.'), _run('Times', 'a fine day'),
+                     _run('Times-Bold', 'D.S. al Fine'), _run('Times', 'Allegro'),
+                     _run('Times-Italic', 'poco rit.'), _run('Times-Italic', 'a tempo')])
+        self.assertEqual([m['mark'] for m in row['marks']],
+                         ['dal-segno-al-fine', 'allegro', 'ritardando', 'a-tempo'])
+
+
+if __name__ == '__main__':
+    unittest.main()
