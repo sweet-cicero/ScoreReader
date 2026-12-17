@@ -27,6 +27,16 @@ class MarkingsTest(unittest.TestCase):
         update_notes([(self.notes[1], report)])
         self.assertEqual(report, {'articulations': ['accent'], 'mark_placement': {'accent': 'below'}})
 
+    def test_accent_over_a_slur(self):
+        # The lower voice holds the chord while the upper voice sings two notes.
+        notes = [dict(x=55, onset=0, length=1, voice=1), dict(x=56, onset=0, length=2, voice=2),
+                 dict(x=110, onset=1, length=1, voice=1)]
+        marks = [dict(mark='accent', x=78, y=85), dict(mark='accent', x=140, y=85),
+                 dict(mark='staccato', x=79, y=85)]
+        record, = attach(self.staves, {0: [dict(notes=notes)]}, marks)
+        self.assertEqual((record['voice'], record['onset']), (1, 0))
+        self.assertEqual(notes[0]['articulations'], ['accent'])
+
     def test_fermata_on_a_rest_between_chords(self):
         from scorereader.vector import _held_rests
         from bench.audit_markings import check_exports

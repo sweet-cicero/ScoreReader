@@ -36,6 +36,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
     allow_rest = mark in _DIRECTION_MARKS or mark in ('fermata', 'caesura', 'breath-mark')
     candidates = []
     preferred = 1 if side == 'above' else 2
+    # An accent can sit over the start of a slur, to the right of the first notehead.
+    reach = 2.5 if mark == 'accent' else 2.2
     for bi, bar in enumerate(bars):
         events = list(bar['notes'])
         if allow_rest:
@@ -44,7 +46,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if 'x' not in event or event['length'] <= 0 or (event.get('rest') and not allow_rest):
                 continue
             dx = (event['x'] - x) / space
-            if mark not in _DIRECTION_MARKS and not after and abs(dx) > 2.2:
+            if mark not in _DIRECTION_MARKS and not after and abs(dx) > reach:
                 continue
             # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
             follows = after and dx > 0.45
@@ -62,7 +64,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             for note in bars[bi]['notes']:
                 if note.get('rest') or note.get('voice', 1) != preferred or 'x' not in note:
                     continue
-                if note['onset'] == event['onset'] and abs(note['x'] - x) <= 2.2 * space:
+                if note['onset'] == event['onset'] and abs(note['x'] - x) <= reach * space:
                     return bi, note
                 # The upper voice can hold a whole note over the lower voice's final half note.
                 if (mark == 'fermata' and note['onset'] < event['onset']
