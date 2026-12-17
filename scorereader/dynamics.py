@@ -734,6 +734,10 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         clearance = 3 if 'rows' in staff and left.bar == right.bar and right.length == 1 else 1.5
         at_end = ((at_line or x2 >= staff['x1'] - clearance * space) and x2 > right.x + space
                   and not any(p.time > right.time for p in own))
+        # A tip nearer the final shared quarter than the barline can mark the attack.
+        if (at_end and 'rows' not in staff and edges and left.time < right.time and right.length == 1
+                and x2 - right.x < edges[-1] - x2 and _chord_tip(points, right, right.x, space)):
+            at_end = False
         if single or at_end:
             if single and (left.x > x2 + 3 * space or left.x < x - max(12 * space, x2 - x)):
                 continue
@@ -1025,6 +1029,13 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
             # Near the midpoint between attacks, prefer the downbeat.
             if (p.bar == last.bar and not p.onset and p.length == last.onset
                     and 0 < x - p.x <= last.x - x + 0.25 * space):
+                return p
+            # A pair of half notes can move above a held whole note before a new phrase.
+            if (not first.onset and first.length == p.length == 2 and p.time == (first.bar, 2)
+                    and not last.onset and 0 < x - p.x < min(2.5 * space, last.x - x)
+                    and any(x + space < edge < last.x for edge in staff.get('barlines', ()))
+                    and any(q.voice != first.voice and q.time == first.time and q.length == 4
+                            and not q.rest for q in points)):
                 return p
             # A short crescendo can cover two eighths before a separate downbeat.
             if (symbol['mark'] == 'crescendo' and not last.onset and p.bar == first.bar

@@ -83,3 +83,25 @@ def test_diminuendo_before_double_barline():
     assert _cadence([188, 193], tip=None) == 2
     assert _cadence([188, 193], level=200) == 2
     assert _cadence([188, 193], moving=True) == 2
+
+
+def test_final_shared_quarter_before_the_margin():
+    staves = _staves(1)
+    staves[0]['barlines'] = [10, 300]
+    bars = {0: [_bar(*[(x, beat, length, v) for v in (1, 2)
+                       for x, beat, length in [(180, 0, 2), (225, 2, 1), (272, 3, 1)]])]}
+    fall = dict(mark='diminuendo', x=190, x2=285.5, y=75)
+    assert attach(staves, bars, [fall])[0]['end_onset'] == 3
+    fall['x2'] = 294
+    assert attach(staves, bars, [fall])[0]['end_onset'] == 4
+
+
+def test_two_half_notes_over_a_held_whole_note():
+    staves = _staves(1)
+    staves[0]['barlines'] = [10, 190, 300]
+    bars = {0: [_bar((104, 0, 2, 1), (105, 0, 4, 2), (150, 2, 2, 1)), _bar((211, 0, 1, 1))]}
+    rise = dict(mark='crescendo', x=92, x2=172, y=75)
+    mark = attach(staves, bars, [rise])[0]
+    assert (mark['end_bar'], mark['end_onset']) == (0, 2)
+    rise['x2'] = 179
+    assert attach(staves, bars, [rise])[0]['end_bar'] == 1
