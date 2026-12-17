@@ -15,6 +15,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
+from . import dynamics, scan_dynamics
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties
@@ -810,7 +811,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         # A page of words only, or of another notation (Byzantine neumes): it holds no staff, so no notes.
         return {'musicxml': musicxml([[]], title), 'parts': [[]], 'notes': [], 'part_notes': [], 'title': title, 'staves': 0, 'systems': 0, 'key': 0, 'clefs': [],
                 'layers': None, 'heads': [], 'note_signs': [], 'starts': [], 'ends': [], 'bars': {}, 'signs': [],
-                'keys': [], 'staff_keys': [], 'ties': [], 'slurs': [], 'repeats': {}, 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'times': []}
+                'keys': [], 'staff_keys': [], 'ties': [], 'slurs': [], 'repeats': {}, 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'dynamics': [], 'times': []}
     if layers is None:
         layers = read_layers(grey, places)
         # The rows of the words: a stem ends where they begin, and a letter under a head is no stem.
@@ -9929,6 +9930,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     best = (v_gap, st_idx)
             if best is not None:
                 staff_holds.setdefault(best[1], []).append(hold)
+    staff_bars: dict[int, list[dict]] = {}
     sys_bar_ranges: dict[int, list[tuple[int, int, int]]] = {}
     diamond_drone_state: dict | None = None
     # Precompute synchronized measure slots for multi-staff systems where every staff shares the exact same
@@ -10542,6 +10544,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx'])})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
+        staff_bars[index] = parts[staff['number']][first:]
         sys_bar_ranges.setdefault(int(staff['system']), []).append((int(staff['number']), first, len(built)))
     # Keep multi-staff systems rhythmically synchronized across measure boundaries when all staves
     # of a system have the same bar count so a single missed rest or short note never shifts later bars.
@@ -10655,6 +10658,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     words = layers['words'] = word_rows(layers)
     layers['ocr_heads'] = heads
     layers['ocr_bars'] = bars
+    timed_marks = dynamics.attach(staves, staff_bars, scan_dynamics.detect(layers, staves))
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
@@ -10667,5 +10671,5 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             ],
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
             'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'slurs': slurs, 'repeats': page_repeats, 'words': words, 'triplets': triplets,
-            'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
+            'dynamics': timed_marks, 'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
                       for index, start in enumerate(begin['starts'])]}
