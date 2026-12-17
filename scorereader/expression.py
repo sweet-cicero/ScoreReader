@@ -147,20 +147,34 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
     return keep
 
 
+def _text_ink(ink, space: float):
+    import cv2
+    import numpy as np
+
+    # A bracket or staff line can connect a direction to a complete system.
+    length = max(3, round(2.5 * space))
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, length * 2), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8))
+    return ink & ~(horizontal | vertical)
+
+
 def _crops(ink, space: float, staves: list[dict]):
     import cv2
     import numpy as np
 
     # Join adjacent letters. Small vertical gaps occur at the dots of i and in abbreviations.
     rx, ry = max(1, round(0.45 * space)), max(1, round(0.13 * space))
-    mask = cv2.dilate(ink, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
+    # Dots beside a letter belong to the word. A long dotted extension line does not.
+    bodies = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(2, round(0.35 * space)), 1), np.uint8))
+    near_text = cv2.dilate(bodies, np.ones((2 * rx + 1, 2 * rx + 1), np.uint8))
+    mask = cv2.dilate(ink & near_text, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     boxes = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
         x, y = x + rx, y + ry
         w, h = w - 2 * rx, h - 2 * ry
-        if not (0.50 * space <= h <= 3.5 * space and 1.2 * space <= w <= 28 * space and 1.05 <= w / h <= 18):
+        if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 28 * space and 0.95 <= w / h <= 18):
             continue
         cx, cy = x + w / 2, y + h / 2
         d = min((abs(s['rows'][2] - cy) for s in staves if s['x0'] - space <= cx <= s['x1'] + space),
@@ -180,7 +194,7 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
     import cv2
     import numpy as np
 
-    from .ocr import _encode_tesseract_input
+    from .ocr import _encode_tesseract_input, _line
 
     # A single column keeps Tesseract from joining different staff rows.
     height, pitch, pad = 36, 72, 16
@@ -207,8 +221,19 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
         if not 0 <= i < len(boxes):
             continue
         x, y, w, h = boxes[i]
+        text = fields[11].strip()
+        # Italic r can look like an f. Require a second reading before changing the word.
+        if re.fullmatch(r'[fFtTnN]it\.', text) and width >= 0.8 * widths[i]:
+            raw = np.where(ink[y:y + h, x:x + w], 0, 255).astype(np.uint8)
+            raw = cv2.copyMakeBorder(raw, 6, 6, 12, 12, cv2.BORDER_CONSTANT, value=255)
+            try:
+                retry = _line(cv2.resize(raw, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC), lang='eng')
+            except OSError:
+                retry = []
+            if len(retry) == 1 and normalize(retry[0][0]) == 'ritardando':
+                text = retry[0][0]
         words.append(dict(x0=x + (left - pad) * w / widths[i], x1=x + (left + width - pad) * w / widths[i],
-                          top=y, bottom=y + h, text=fields[11].strip(), confidence=float(fields[10])))
+                          top=y, bottom=y + h, text=text))
     return words
 
 
@@ -219,7 +244,7 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
     exe = program()
     if not staves or not exe:
         return []
-    ink = layers['ink']
+    ink = _text_ink(layers['ink'], layers['space'])
     boxes = _crops(ink, layers['space'], staves)
     words = []
     for i in range(0, len(boxes), 100):

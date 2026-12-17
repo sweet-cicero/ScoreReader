@@ -64,6 +64,11 @@ class ScanTest(unittest.TestCase):
         for i, text in enumerate(labels):
             pos = 40 + 380 * (i % 4), 75 + 250 * (i // 4)
             cv2.putText(ink, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        # A dotted extension after rit. and a repeat bracket must not join the letters.
+        for x in range(1240, 1560, 9):
+            cv2.circle(ink, (x, 75), 2, 1, -1)
+        cv2.line(ink, (390, 540), (645, 540), 1, 2)
+        cv2.line(ink, (645, 540), (645, 600), 1, 2)
         for staff in staves:
             for row in staff['rows']:
                 cv2.line(ink, (20, row), (1580, row), 1, 2)
