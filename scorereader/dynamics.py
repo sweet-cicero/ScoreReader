@@ -17,7 +17,7 @@ HAIRPINS = frozenset({'crescendo', 'diminuendo'})
 def word_mark(text: str) -> str | None:
     """Keep the original spelling of a dynamic change separate from the type of change."""
     match = re.fullmatch(r'(?:(?:pi[uù]|poco|molto|sempre|gradual|poco a poco) )?'
-                         r'(cres(?:c(?:endo)?)?|decres(?:c(?:endo)?)?|dim(?:in(?:uendo)?)?)\.?', text, re.I)
+                         r'(cres(?:c(?:endo)?)?|decres(?:c(?:endo)?)?|dim(?:in(?:uendo)?)?)\.?(?: poco a poco)?', text, re.I)
     if not match:
         return None
     word = match[1].lower()

@@ -92,7 +92,27 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
                         modifiers.update(prefix)
                         raw = text
                         start = left
-                item.update(text=raw, box=[start, w['top'], w['x1'], w['bottom']])
+                # With a trailing modifier, the p descenders can lower the OCR baseline.
+                end = w['x1']
+                bottom = w['bottom']
+                if ' ' not in raw:
+                    tail = []
+                    for candidate in sorted((p for p in words if p['x0'] >= end
+                                             and p['x0'] < end + 16 * height
+                                             and abs(p['top'] - w['top']) < 0.35 * height), key=lambda p: p['x0']):
+                        if candidate['x0'] - (tail[-1]['x1'] if tail else end) > 1.3 * height:
+                            break
+                        tail.append(candidate)
+                        phrase = ' '.join([raw] + [p['text'] for p in tail])
+                        if word_mark(phrase) == mark:
+                            raw = phrase
+                            modifiers.update(map(id, tail))
+                            end = candidate['x1']
+                            bottom = max(bottom, *(p['bottom'] for p in tail))
+                            break
+                        if len(tail) == 3:
+                            break
+                item.update(text=raw, box=[start, w['top'], end, bottom])
             marks.append(item)
         else:
             other.append(w)

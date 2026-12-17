@@ -75,6 +75,24 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"_più cres."C', abc)
         self.assertEqual([n.text for n in root.findall('.//words')], ['più cres.', 'diminuendo'])
 
+    def test_dynamic_modifier_after_the_mark(self):
+        from scorereader.vector_dynamics import text_marks
+
+        words = [dict(text=t, x0=x, x1=x + width, top=40, bottom=52)
+                 for x, width, t in [(10, 26, 'cresc.'), (50, 22, 'poco'), (77, 5, 'a'), (87, 22, 'poco')]]
+        words[0]['bottom'] = 51
+        changes, lyrics = text_marks(words)
+        change, = changes
+        self.assertEqual(lyrics, [])
+        self.assertEqual((change['x'], change['box']), (23, [10, 40, 109, 52]))
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'C', 4)],
+                   dynamics=[_mark(change['mark'], 0, text=change['text'])])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('"_cresc. poco a poco"C', abc)
+        self.assertEqual(root.findtext('.//words'), 'cresc. poco a poco')
+        words[-1]['top'] += 20
+        self.assertEqual(text_marks(words)[1], words[1:])
+
     def test_split_dynamic_modifier(self):
         from scorereader.vector_dynamics import text_marks
 
