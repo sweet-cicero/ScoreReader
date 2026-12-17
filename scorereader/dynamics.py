@@ -700,6 +700,16 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
                 return replace(first, onset=onset, x=symbol['x'], length=first.length - onset)
     if len(repeated) < 3:
         return None
+    # A level halfway between two notes can align with a shared attack in the other parts.
+    if len(repeated) >= 4:
+        for point in anchors[i]:
+            if (point.bar != first.bar or point.rest or point.voice != first.voice
+                    or point.onset != first.onset + first.length
+                    or not first.x < symbol['x'] < point.x
+                    or point.x - symbol['x'] > symbol['x'] - first.x + 0.35 * space):
+                continue
+            if sum(k != i and not q.rest and q.time == point.time for k, (_, q) in repeated.items()) >= 3:
+                return point
     # A level between two attacks can apply to the held downbeat in all parts.
     if first.onset >= 2 and first.x > symbol['x'] + 2 * space:
         for point in anchors[i]:
@@ -737,7 +747,7 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
     for j, (i, symbol, first, _, side, space) in enumerate(original):
         if symbol['mark'] not in LEVELS or 'system' not in staves[i] or first.rest:
             continue
-        if 'rows' in staves[i] and abs(first.x - symbol['x']) > 1.5 * space:
+        if 'rows' in staves[i] and abs(first.x - symbol['x']) > space:
             aligned = _choir_level(i, symbol, first, space, original, staves, anchors)
             if aligned is not None:
                 events[j] = i, symbol, aligned, None, side, space
