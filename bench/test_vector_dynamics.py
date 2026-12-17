@@ -47,6 +47,11 @@ def test_performance_text() -> None:
     assert vector_dynamics.text_marks(spaced) == ([], spaced)
     spaced[1]['fontname'] = 'Times-Italic'
     assert vector_dynamics.text_marks(spaced)[0][0]['mark'] == 'dim.'
+    syllables = [dict(x0=x, x1=x + 22, top=60, bottom=72, text=t)
+                 for x, t in [(95, 'Cres'), (137, 'cens,'), (179, 'and')]]
+    assert vector_dynamics.text_marks(syllables) == ([], syllables)
+    syllables[0]['text'] = 'Cres.'
+    assert vector_dynamics.text_marks(syllables)[0][0]['mark'] == 'cresc.'
 
 
 def test_hairpin_paths() -> None:
