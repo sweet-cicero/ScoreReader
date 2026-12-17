@@ -73,6 +73,9 @@ def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float)
                       max(0, round(x + x0 * sp)):max(0, round(x + x1 * sp))]
         return sample.sum() / sp ** 2
 
+    # The end of a slur can leave a short stroke below the top line.
+    if y > top and not area(-0.4, 0.4, (top - y) / sp - 1, (top - y) / sp - 0.12):
+        return False
     if _inside_arc(bare, x, y, sp):
         return False
     if max(area(-0.45, 0.45, -1.1, -0.74), area(-0.45, 0.45, 0.74, 1.1)) > 0.065:
@@ -174,6 +177,97 @@ def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], o
             if candidates:
                 _, i, target = min(candidates)
                 out.append(dict(mark='accent', x=x, y=y, staff=i, target_x=float(target['cx'])))
+
+
+def _bracketed(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
+    """Both parentheses must curve away from the comma."""
+    patch = bare[max(0, round(y - 0.7 * sp)):round(y + 0.65 * sp)]
+    for sign in (-1, 1):
+        a, b = sorted(round(x + sign * gap * sp) for gap in (0.4, 1.5))
+        side = patch[:, max(0, a):max(0, b)]
+        rows = side[side.any(axis=1)]
+        if side.any(axis=0).sum() > 0.55 * sp:
+            return False
+        if len(rows) < max(5, 0.7 * len(patch)) or rows.mean() > 0.4:
+            return False
+        middle = rows.argmax(axis=1) + rows.shape[1] - 1 - rows[:, ::-1].argmax(axis=1)
+        end = len(rows) // 4
+        if sign * (np.median(middle[end:-end]) - np.median(np.r_[middle[:end], middle[-end:]])) <= 0:
+            return False
+    return True
+
+
+def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: float) -> bool:
+    """Follow a thin pen stroke that curves to the right and then back to the left."""
+    h, w = piece.shape
+    if h < 12 or not (1.12 * sp < h < 2.75 * sp and 0.17 < w / h < 0.76):
+        return False
+    fill = piece.mean()
+    if (h < 1.7 * sp and w < 0.82 * sp and 0.5 < fill < 0.75 and piece[:h // 3].mean() > 0.55
+            and piece[-(h // 3):].mean() < fill and _bracketed(bare, x + w / 2, y + h / 2, sp)):
+        return True
+    if not 0.17 < fill < 0.5:
+        return False
+    # A nearby letter or the end of a slur can produce the same curve.
+    dx, dy = round(1.05 * sp), round(0.36 * sp)
+    area = bare[max(0, y - dy):y + h + dy, max(0, x - dx):x + w + dx]
+    if area.sum() - piece.sum() > 0.23 * sp ** 2:
+        return False
+    mass = piece.sum(axis=1)
+    centers = (piece @ (np.arange(w) + 0.5)) / np.maximum(1, mass) / w
+    start, _, mid, neck, lower, end = [part.mean() for part in np.array_split(centers, 6)]
+    if w > 0.86 * sp:
+        return 1.2 * sp < h < 1.85 * sp and mid > 0.67 and start > 0.49 and end < 0.24 and neck - end > 0.42
+    if h > 1.6 * sp:
+        # A closing parenthesis has a matching stroke on the left.
+        left = bare[y:y + h, max(0, x - round(3 * sp)):x]
+        if left.shape[1] >= w:
+            mirror = np.fliplr(piece).astype(np.uint8)
+            if cv2.matchTemplate(left, mirror, cv2.TM_CCORR_NORMED).max() > 0.82:
+                return False
+        # A note stem extends straight upward from a wide notehead.
+        return (0.28 < fill and w / h < 0.42 and mass.max() < 0.8 * w and start < 0.75
+                and max(mid, neck) > 0.64 and max(mid, neck, lower) - end > 0.14)
+    # A faint tail can break away at the bottom of the bend.
+    if fill < 0.35 and 0.28 < w / h < 0.72 and start < 0.32 and neck > 0.76 and end > 0.66:
+        ys, xs = np.nonzero(bare[y + h + 1:y + h + round(0.75 * sp), x:x + w])
+        return len(xs) > 0.02 * sp ** 2 and xs.mean() < 0.73 * w and np.ptp(ys) > 0.15 * sp
+    return False
+
+
+def _v_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
+    """Read a large handwritten V above the staff. The arms can have breaks near the tip."""
+    top, sp = staff['rows'][0], staff['space']
+    x0, y0 = max(0, round(staff['x0'] - sp)), max(0, round(top - 5.2 * sp))
+    strip = bare[y0:max(0, round(top - 0.35 * sp)), x0:round(staff['x1'] + sp)]
+    if strip.size == 0 or len(strip) < 2 * sp:
+        return []
+    link = np.ones((round(0.7 * sp) | 1, round(1.2 * sp) | 1), np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(strip, link))
+    found = []
+    for k, (x, y, w, h, _) in enumerate(stats[1:], 1):
+        if not (3.5 * sp <= w <= 7 * sp and h > 2.25 * sp):
+            continue
+        box = np.s_[y:y + h, x:x + w]
+        rows, cols = np.nonzero((labels[box] == k) & (strip[box] > 0))
+        if not len(rows):
+            continue
+        w, h = np.ptp(cols) + 1, np.ptp(rows) + 1
+        if (not (2.5 * sp < w < 5.7 * sp and 2 * sp < h and 0.72 < w / h < 1.95)
+                or y + rows.max() < len(strip) - 1.2 * sp or len(rows) > 0.22 * w * h):
+            continue
+        # Both arms start far apart and approach the center near the bottom.
+        u = (cols - cols.min()) / w
+        v = (rows - rows.min()) / h
+        upper, lower = u[v < 0.35], u[v >= 0.65]
+        if (not len(upper) or not len(lower) or np.mean(abs(upper - 0.5) < 0.22) > 0.08
+                or np.mean(abs(lower - 0.5) < 0.17) < 0.28):
+            continue
+        if any(np.mean(sign * (upper - 0.5) > 0.29) < 0.12 for sign in (-1, 1)):
+            continue
+        if np.mean(abs(abs(2 * u - 1) - (1 - v))) < 0.24:
+            found.append((float(x0 + x + cols.min() + w / 2), float(y0 + y + rows.min() + h / 2)))
+    return found
 
 
 def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
@@ -512,6 +606,10 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 continue
             if target is not None and not in_words(cx, cy, mark):
                 out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+        for cx, cy in _v_breaths(bare, staff):
+            target = _near_head(own, cx, cy, sp, 'breath-mark')
+            if target is not None and not in_words(cx, cy, 'breath-mark'):
+                out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         for cx, cy, target_x in _between_heads(bare, own, sp):
             # The two edges of a printed staff line can survive the removal of its center.
             if min(abs(line - cy) for line in staff['rows']) <= max(1, staff.get('thick', 0.1 * sp) / 2):
@@ -559,13 +657,14 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if not _accent(labels[y:y + h, x:x + w] == k):
                     continue
                 mark = 'accent'
-            elif (-4 < rel < 0.8 and 0.39 <= sw <= 1 and 0.72 <= sh <= 1.65
-                  and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77):
-                if not _comma(labels[y:y + h, x:x + w] == k):
+            elif -4 < rel < 0.8 and 0.38 <= sw <= 1.15 and sh >= 0.72:
+                if any(m['mark'] == 'breath-mark' and abs(m['x'] - cx) < sp * 0.65
+                       and abs(m['y'] - cy) < sp * 0.65 for m in out):
                     continue
-                if any(abs(px - cx) < sp * 0.65 and abs(py - cy) < sp * 0.65 for _, px, py in pauses):
-                    continue
-                if not _isolated_comma(bare, cx, cy, sp, top):
+                piece = labels[y:y + h, x:x + w] == k
+                printed = (0.39 <= sw <= 1 and sh <= 1.65 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
+                           and _comma(piece) and _isolated_comma(bare, cx, cy, sp, top))
+                if not printed and not (-3.4 < rel < -0.18 and _written_comma(bare, piece, x, y, sp)):
                     continue
                 mark = 'breath-mark'
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:

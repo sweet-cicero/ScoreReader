@@ -88,6 +88,39 @@ class ArticulationTest(unittest.TestCase):
         cv2.polylines(self.bare, [np.int32([(475, 43), (595, 73), (475, 103)])], False, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_handwritten_breaths(self):
+        cv2.polylines(self.bare, [np.int32([(114, 23), (149, 86), (184, 23)])], False, 1, 2)
+        cv2.polylines(self.bare, [np.int32([(497, 35), (502, 44), (505, 61), (504, 74), (500, 79)])],
+                      False, 1, 3)
+        for scale in (1, 2):
+            with self.subTest(scale=scale):
+                self.assertEqual(self.read(scale), [(100, 'breath-mark'), (460, 'breath-mark')])
+
+    def test_breath_in_parentheses(self):
+        for start in (130, -50):
+            cv2.ellipse(self.bare, (505, 65), (20, 20), 0, start, start + 100, 1, 2)
+        cv2.circle(self.bare, (505, 59), 5, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(509, 59), (509, 68), (503, 76)])], False, 1, 2)
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+        self.bare[:, 498:513] = 0
+        self.assertEqual(self.read(), [])
+
+    def test_no_breath_on_an_inverted_v(self):
+        cv2.polylines(self.bare, [np.int32([(114, 86), (149, 23), (184, 86)])], False, 1, 2)
+        self.assertEqual(self.read(), [])
+
+    def test_slur_tip_below_the_top_line(self):
+        cv2.rectangle(self.bare, (502, 98), (506, 103), 1, -1)
+        cv2.rectangle(self.bare, (504, 103), (507, 108), 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_breaths_with_broken_strokes(self):
+        cv2.line(self.bare, (114, 23), (146, 83), 1, 2)
+        cv2.line(self.bare, (156, 80), (184, 23), 1, 2)
+        cv2.polylines(self.bare, [np.int32([(497, 35), (505, 43), (507, 49), (507, 58)])], False, 1, 2)
+        cv2.line(self.bare, (506, 65), (502, 70), 1, 2)
+        self.assertEqual(self.read(), [(100, 'breath-mark'), (460, 'breath-mark')])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
