@@ -416,13 +416,23 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             if entries:
                 return min(entries, key=lambda p: (p.time, p.voice))
     nearest = min(points, key=lambda p: abs(p.x - x))
-    if (nearest.rest and 'rows' not in staff and 0.5 * space < x - nearest.x <= 5 * space):
+    opening = (nearest.bar == 0 and nearest.onset == 0 and -4 * space < x - nearest.x <= 0
+               and (nearest.length < 1 or x < nearest.x - 0.5 * space))
+    if nearest.rest and 'rows' not in staff and (opening or 0.5 * space < x - nearest.x <= 5 * space):
         # A change between the opening rests and the first note applies to the vocal entry.
         end = nearest.onset + nearest.length
         sounding = [p for p in points if p.bar == nearest.bar and not p.rest]
-        entries = [p for p in sounding if p.onset == end and x < p.x <= x + 7 * space]
+        entries = [p for p in sounding if p.onset == end and x < p.x <= x + (12 if opening else 7) * space]
         if entries and not any(p.onset < end for p in sounding):
             return min(entries, key=lambda p: (p.voice, p.x))
+    if ('rows' not in staff and symbol['mark'] in LEVELS and symbol['y'] > staff['lines'][-1]
+            and nearest.voice == 2 and not nearest.rest and x - nearest.x > 1.5 * space
+            and any(p.voice == 1 and p.time == nearest.time and not p.rest
+                    and p.length > nearest.length for p in points)):
+        entry = next((p for p in points if p.voice == 2 and not p.rest and p.bar == nearest.bar
+                      and p.onset == nearest.onset + nearest.length and x < p.x <= x + 4 * space), None)
+        if entry is not None:
+            return entry
     if symbol['mark'] in LEVELS:
         # A level under a held upper note can precede the first moving chord.
         if ('rows' in staff and symbol['y'] > staff['rows'][-1] and nearest.voice == 1 and not nearest.rest
@@ -528,14 +538,15 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     if not scan and symbol['mark'] in LEVELS and not first.rest:
         shared = [p for p in shared if not p.rest]
     passing = scan and x - first.x > space and len({p.voice for p in shared}) == 1
-    between = not scan and x - first.x > 2 * space
+    between = not scan and x - first.x > (1.25 if first.length < 1 else 2) * space
     if symbol['mark'] in LEVELS and (passing or between):
         # Near the midpoint, prefer a shared entry after the preceding note.
         after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)
         if (after and after.x - x <= x - first.x + (0.25 if scan or first.length > 2 else 1.25) * space
                 and (passing or after.onset == first.onset + first.length)):
             entry = column(after)
-            if len({p.voice for p in entry}) > 1:
+            if (len({p.voice for p in entry}) > 1 or (not scan and first.length == 2
+                    and after.length == 1 and after.x - x <= x - first.x + 0.25 * space)):
                 shared = entry
     return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
 

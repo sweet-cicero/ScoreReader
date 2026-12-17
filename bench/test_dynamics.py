@@ -724,6 +724,24 @@ class DynamicsTest(unittest.TestCase):
         change, = attach(self.staves, bars, [dict(mark='ff', x=136, y=220)])
         self.assertEqual(change['onset'], 0)
 
+    def test_level_before_an_opening_eighth_rest(self):
+        staff = self.staves[1]
+        rest = dict(x=145, length=Fraction(1, 2), onset=0)
+        notes = [dict(x=187, onset=Fraction(1, 2), length=1, voice=v) for v in (1, 2)]
+        bars = {0: [dict(notes=notes, rests=[rest])]}
+        change, = attach([staff], bars, [dict(x=112, y=220, mark='mf')])
+        self.assertEqual(change['onset'], 0.5)
+
+    def test_lower_entry_during_a_held_whole_note(self):
+        notes = [dict(x=100, onset=0, length=4, voice=1),
+                 dict(x=113, onset=0, length=2, voice=2),
+                 dict(x=175, onset=2, length=2, voice=2)]
+        bars = {1: [dict(notes=notes)]}
+        change, = attach(self.staves, bars, [dict(x=137, y=310, mark='mf')])
+        self.assertEqual((change['voice'], change['onset']), (2, 2))
+        change, = attach(self.staves, bars, [dict(x=137, y=220, mark='mf')])
+        self.assertEqual((change['voice'], change['onset']), (1, 0))
+
     def test_level_between_a_held_chord_and_a_shared_entry(self):
         bar = dict(notes=[dict(x=x, onset=t, length=2, voice=v) for x, t in [(100, 0), (160, 2)] for v in (1, 2)])
         level = dict(x=129, y=220, mark='pp')
