@@ -8,6 +8,7 @@ from .markings import BYZANTINE_TEMPOS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_C
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
+    'maestoso e jubiloso': 'maestoso', 'vivace e leggiero possibile': 'vivace',
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
     'joyfully (in one)': 'joyfully', 'majestic, with marked rhythm': 'majestic',
@@ -93,7 +94,7 @@ def normalize(text: str) -> str | None:
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if text.startswith('[') and text.endswith(']'):
         command = text[1:-1].strip()
-        if _NAMES.get(command.lower().rstrip('.')) in ENGLISH_DIRECTIONS:
+        if _NAMES.get(command.lower().rstrip('.')) in _TEMPOS:
             return normalize(command)
         if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain(?: but the following ending)?', command, re.I):
             return 'repeat'
@@ -173,8 +174,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             break
         if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
             token = token.rstrip(':')
-            if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
-                    and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
+            if (token.startswith('[') and normalize(token[1:]) in _TEMPOS
+                    and not any(w['text'].endswith(']') and any(c.isalpha() for c in w['text'])
+                                for w in row[j:j + 6])):
                 token = token[1:]
         if repeat and words and (token in ('.', '...', '…', ',', ')', ']', ':', '")', '”)', 'ʺ)', '\x94)')
                                  or _TITLE_END.fullmatch(token)):

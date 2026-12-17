@@ -12,6 +12,7 @@ ENGLISH_DIRECTIONS = {
     'reverently': 'Reverently', 'with-reverence': 'With reverence', 'majestically': 'Majestically',
     'joyfully': 'Joyfully', 'joyously': 'Joyously', 'lively': 'Lively',
     'with-motion': 'With motion', 'with-stately-motion': 'With stately motion',
+    'thoughtfully': 'Thoughtfully',
     'with-expression': 'With expression', 'freely-and-boldly': 'Freely and boldly',
     'slowly': 'Slowly', 'not-too-slowly': 'Not too slowly', 'not-fast': 'Not fast',
     'not-too-slow': 'Not too slow', 'broader': 'Broader',

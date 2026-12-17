@@ -199,6 +199,15 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual([m['staff'] for m in marks], [0, 1])
         self.assertEqual(marks[1]['target_x'], 160)
 
+    def test_italian_tempo_qualifiers(self):
+        for phrase, mark in [('Vivace e leggiero possibile', 'vivace'), ('[Maestoso e jubiloso.', 'maestoso'),
+                             ('Thoughtfully', 'thoughtfully')]:
+            words = [_word(t, 25 + i * 23) for i, t in enumerate(phrase.split())]
+            if phrase.startswith('['):
+                words.append(_word('92-100]', 120))
+            found, = expression.vector(words, _STAVES)
+            self.assertEqual((found['mark'], found['text']), (mark, phrase.lstrip('[')))
+
     def test_tempo_with_translation(self):
         words = [_word('Maestoso', 280, 54, 60), _word('(broad', 260, 72, 40),
                  _word('&', 305, 72, 10), _word('majestic)', 320, 72, 40)]
