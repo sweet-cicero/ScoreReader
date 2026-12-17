@@ -249,6 +249,29 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
     return out
 
 
+def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
+    """Use voice 1 for a single high melody on an open choral staff."""
+    # Later systems can contain divisi even when this staff has one melody.
+    if width < 4 or slot >= 4:
+        return
+    notes = []
+    for bar in bars:
+        end = 0
+        for event in bar:
+            if event['voice'] != 2 or event['onset'] != end:
+                return
+            end += event['length']
+            if event.get('rest'):
+                continue
+            if event['place'] < 0 or event.get('tie_start') or event.get('tie_stop'):
+                return
+            notes.append(event)
+    if len(notes) < 2 or notes[0].get('slur_stop') or notes[-1].get('slur_start'):
+        return
+    for bar in bars:
+        for event in bar:
+            event['voice'] = 1
+
 
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
                   rests: list[dict] | None = None, bar_beats: Fraction | None = None) -> list[list[list[dict]]]:
