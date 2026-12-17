@@ -24,9 +24,10 @@ def _sharp(ink, x, y):
 
 @pytest.mark.parametrize('copied', [None, 1])
 @pytest.mark.parametrize('offset', [0, 5])
-def test_sharp_on_lower_note(copied, offset):
+@pytest.mark.parametrize('x', [135, 150])
+def test_sharp_on_lower_note(copied, offset, x):
     layers = _scene()
-    _sharp(layers['bare'], 150, 140 + offset)
+    _sharp(layers['bare'], x, 140 + offset)
     notes = [_head(120, 1), _head(140, copied)]
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [None, 1]
@@ -52,13 +53,17 @@ def test_flat_pitch_uses_bowl():
     assert [h['sign'] for h in notes] == [-1, None]
 
 
-def test_natural_on_upper_note():
+@pytest.mark.parametrize('touching', [True, False])
+def test_natural_on_upper_note(touching):
     layers = _scene()
     ink = layers['bare']
     cv2.line(ink, (144, 92), (144, 128), 1, 3)
     cv2.line(ink, (155, 112), (155, 148), 1, 3)
     for y in (112, 128):
         cv2.line(ink, (144, y), (155, y), 1, 4)
+    if touching:
+        cv2.line(ink, (155, 120), (180, 120), 1, 3)
+        cv2.line(ink, (163, 116), (163, 196), 1, 2)
     notes = [_head(120, None), _head(140, 0)]
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [0, None]

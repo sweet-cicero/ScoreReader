@@ -115,6 +115,9 @@ def _transfer(bare, staff, note, heads):
     x = note['cx']
     y = staff['rows'][2] - (place / 2 + 2) * space
     marks = _marks(bare, x, y, space, note['sign'], 4, 0.8)
+    if not marks and note['sign'] == 0:
+        # Exclude the stem when it touches the right stroke of a natural.
+        marks = _marks(bare, x, y, space, 0, 4, 1.0)
     if not marks and note['sign'] == 1:
         # A ledger line can join the sharp to a barline.
         marks = _marks(bare, x, y, space, 1, 4, 0.8, 2.25)
@@ -122,7 +125,7 @@ def _transfer(bare, staff, note, heads):
     if len(marks) != 1:
         return
     dx, dy, width, height = marks[0]
-    if width >= 1.6 or height > 3.3 or dx >= 2.1:
+    if width >= 1.6 or height > 3.3 or dx >= 2.4:
         return
     tolerance = 0.3 if len(near) == 1 else 0.25
     candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < tolerance]
