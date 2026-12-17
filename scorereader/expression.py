@@ -637,7 +637,7 @@ def _text_ink(ink, space: float):
 
 
 def _stacked_boxes(crop, space: float, x: int, y: int):
-    """Find a short instruction above a lyric when the two text rows share one crop."""
+    """Find an instruction above a lyric or a note stem in the same crop."""
     import cv2
     import numpy as np
 
@@ -682,9 +682,12 @@ def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
         if stacked is not None and 1.7 * space < h <= 5 * space and 2 * space <= w <= 18 * space:
             d = min((abs(s['rows'][2] - y - h / 2) for s in staves if s['x0'] <= x <= s['x1']),
                     default=float('inf'))
-            if 3 * space <= d <= 12 * space:
-                # The dot can extend past the mask of the letter bodies.
-                stacked.extend(_stacked_boxes(ink[y:y + h, x:x + w + rx], space, x, y))
+            if 2 * space <= d <= 12 * space:
+                # A stem below a period can pull the center of the crop into the staff.
+                for part in _stacked_boxes(ink[y:y + h, x:x + w + rx], space, x, y):
+                    if d >= 3 * space or any(s['x0'] <= x <= s['x1'] and part[1] + part[3] < s['rows'][0]
+                                            and y + h >= s['rows'][0] for s in staves):
+                        stacked.append(part)
         # The digits and a complete tempo phrase can form one wide text row.
         if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 36 * space and 0.95 <= w / h <= 18):
             continue
@@ -1052,7 +1055,8 @@ def _read_stacked(ink, boxes: list, words: list[dict]) -> None:
             continue
         # A short italic instruction often has wide letters.
         crop = ink[y:y + h, x:x + w] * 255
-        raw = 255 - cv2.resize(crop, (round(w * 36 / h * 0.7), 36))
+        scale = 0.7 if w >= 2 * h else 1
+        raw = 255 - cv2.resize(crop, (round(w * 36 / h * scale), 36))
         raw = cv2.copyMakeBorder(raw, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
         try:
             result = _line(raw, lang='eng')

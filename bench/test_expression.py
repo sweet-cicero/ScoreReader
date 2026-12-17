@@ -672,6 +672,21 @@ class ScanTest(unittest.TestCase):
         earlier, = expression.vector([_word('Rit.', 50, 77)], staves)
         self.assertEqual(earlier['staff'], 0)
 
+    def test_rit_and_a_stem_in_one_crop(self):
+        ink = np.zeros((180, 220), np.uint8)
+        staves = [dict(x0=20, x1=200, rows=[80, 100, 120, 140, 160])]
+        for x, w, h in [(100, 12, 19), (117, 8, 19), (130, 10, 25), (141, 5, 5)]:
+            ink[62 - h:62, x:x + w] = 1
+        ink[66:122, 133:137] = 1
+        stacked = []
+        expression._crops(ink, 20, staves, stacked)
+        self.assertEqual(stacked, [(100, 37, 46, 25)])
+        with patch('scorereader.ocr._line', return_value=[('rit.', 12, 78, 86)]) as read:
+            words = []
+            expression._read_stacked(ink, stacked, words)
+            self.assertEqual(read.call_args.args[0].shape, (60, 90))
+            self.assertEqual(words[0]['text'], 'rit.')
+
     def test_short_rit_above_a_stem(self):
         crop = np.zeros((60, 96), np.uint8)
         cv2.putText(crop, 'Rit', (0, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 4)
