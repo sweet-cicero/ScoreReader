@@ -126,6 +126,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                   or mark in ('fermata', 'caesura', 'breath-mark'))
     candidates = []
     preferred = 1 if side == 'above' else 2
+    printed_pause = not scanned and mark in ('breath-mark', 'caesura') and 'target_x' not in symbol
+    # A typesetter can center a comma over the first syllable of the next phrase.
+    after_limit = -0.2 if printed_pause else 0.45
+    if printed_pause and mark == 'caesura':
+        # A rest can separate the final sung note from the slashes, even across a barline.
+        allow_rest = not any(n.get('x', x) < x + after_limit * space and n['length'] > 0
+                             for bar in bars for n in bar['notes'] if not n.get('rest'))
     # An accent can sit over the start of a slur, to the right of the first notehead.
     reach = 2.5 if mark == 'accent' else 2.2
     for bi, bar in enumerate(bars):
@@ -148,7 +155,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             if mark not in _DIRECTION_MARKS and not after and abs(dx) > reach:
                 continue
             # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
-            follows = after and dx > 0.45
+            follows = after and dx > after_limit
             voice = int(event.get('voice', 1))
             rank = (follows, round(abs(dx), 2), voice != preferred, voice, -event.get('midi', 0))
             candidates.append((rank, bi, event))
@@ -178,6 +185,12 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             return bi, min(shared, key=lambda e: e.get('voice', 1))
         if mark in ('breath-mark', 'caesura') and not event.get('rest'):
+            if printed_pause and event.get('voice', 1) != preferred:
+                # Both voices can finish together after different numbers of notes.
+                for note in bars[bi]['notes']:
+                    if (not note.get('rest') and note.get('voice', 1) == preferred
+                            and note['onset'] + note['length'] == event['onset'] + event['length']):
+                        return bi, note
             # A small shift between chord heads must not move a pause to the other voice.
             for note in bars[bi]['notes']:
                 if (note.get('rest') or note.get('voice', 1) != preferred or 'x' not in note
