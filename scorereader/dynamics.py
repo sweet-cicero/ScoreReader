@@ -154,7 +154,7 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and any(2 * space < lower['lines'][2] - m['y'] < 7 * space
                         and m['mark'] in LEVELS for m in marks)):
             return _staff(staves, dict(symbol, staff=i + 1)) or owner
-    if side == 'below' and i + 1 < len(staves) and len(row) >= 2:
+    if side == 'below' and i + 1 < len(staves) and (len(row) >= 2 or symbol['mark'] in HAIRPINS):
         # A row of dynamics above the next system can be closer to the preceding bass staff.
         upper, lower = staves[i:i+2]
         lines = 'rows' if 'rows' in upper else 'lines'
@@ -164,9 +164,19 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
             # The scan places a white strip between systems. Compare the original distances.
             padding = lower.get('top', 0) - upper.get('bottom', 0) if lines == 'rows' else 0
             top = staves[0][lines][2]
-            if ((lines == 'lines' or (padding > 0 and y < upper['bottom']))
+            if (len(row) >= 2 and (lines == 'lines' or (padding > 0 and y < upper['bottom']))
                     and lower[lines][2] - y - padding <= y - upper[lines][2] + 1.5 * space
                     and sum(2 * space < top - m['y'] < 6 * space for m in marks) >= 2):
+                return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
+            # A single wedge can follow the placement of dynamics above other systems.
+            distance = lower[lines][2] - y - padding
+            if (symbol['mark'] in HAIRPINS and padding > 0 and y < upper['bottom']
+                    and 2.5 * space <= distance <= 6 * space
+                    and distance <= y - upper[lines][2] + 0.75 * space
+                    and any(m is not symbol and m['mark'] in LEVELS | HAIRPINS
+                            and any(s.get('number') == 0 and lines in s
+                                    and 2 * space < s[lines][2] - m['y'] < 6 * space for s in staves)
+                            for m in marks)):
                 return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
     if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
         # A level above an entry can be closer to the staff with a full bar of rest.

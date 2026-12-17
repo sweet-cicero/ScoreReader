@@ -367,6 +367,11 @@ class DynamicsTest(unittest.TestCase):
                          [(0, 'above'), (0, 'above'), (1, 'above'), (1, 'above')])
         records = attach(staves, self.bars, marks[2:])
         self.assertEqual([m['staff'] for m in records], [0, 0])
+        wedge = dict(x=80, x2=180, y=175, mark='crescendo')
+        record, = attach(staves, self.bars, [wedge])
+        self.assertEqual((record['staff'], record['placement']), (0, 'below'))
+        _, record = attach(staves, self.bars, [marks[0], wedge])
+        self.assertEqual((record['staff'], record['placement']), (1, 'above'))
 
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
