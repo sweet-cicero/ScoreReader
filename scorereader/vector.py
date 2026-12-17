@@ -18,7 +18,8 @@ from collections import Counter
 from fractions import Fraction
 from typing import NamedTuple
 
-from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks, vector_repeats, vector_voices
+from . import dynamics, expression, markings, metronome, vector_dynamics, vector_endings
+from . import vector_marks, vector_repeats, vector_voices
 from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -1972,6 +1973,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         n_curves = len(getattr(page, 'curves', ()) or ())
         words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
         wedges = vector_dynamics.hairpins(page)
+        endings = vector_endings.brackets(page)
         chars = page.chars
         opening_layout = None
         if number > 1:
@@ -2004,7 +2006,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
                  unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks,
-                 opening_layout=opening_layout)
+                 opening_layout=opening_layout, endings=endings)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -3067,7 +3069,8 @@ def _flag_head(sign: dict, anchor: dict, heads: list[dict], pieces: list[dict], 
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
-          other_marks: list[dict] | None = None, opening_layout: tuple[float, float] | None = None) -> dict:
+          other_marks: list[dict] | None = None, opening_layout: tuple[float, float] | None = None,
+          endings: list[vector_endings.Bracket] | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -3897,6 +3900,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     # A rest in the silent voice must not take the dynamic from a simultaneous note.
     for bar, staff, dotted in dotted_bars:
         _dotted_half_rest(bar, staff, dotted)
+    vector_endings.attach(parts, staves, heading_words, endings or [])
     markings.update_notes(note_pairs)
     _editorial_signs(signs, heads + grace_heads, staves, note_pairs)
     res_out = {
