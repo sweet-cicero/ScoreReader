@@ -301,6 +301,17 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, {0: [bar]}, [dict(x=128, y=80, mark='mf')])
         self.assertEqual(level['onset'], 4)
 
+    def test_level_above_barline_before_a_downbeat(self):
+        self.staves[0]['barlines'] = [160]
+        bars = [dict(notes=[dict(x=110, onset=2, length=2)]),
+                dict(notes=[dict(x=207, onset=0, length=2)])]
+        level, = attach(self.staves, {0: bars}, [dict(x=154, y=80, mark='f')])
+        self.assertEqual((level['bar'], level['onset']), (1, 0))
+        # Keep a level over the last note in the first bar.
+        bars[0]['notes'][0]['x'] = 149
+        level, = attach(self.staves, {0: bars}, [dict(x=154, y=80, mark='f')])
+        self.assertEqual((level['bar'], level['onset']), (0, 2))
+
     def test_level_over_rest_before_entry(self):
         self.staves[0].update(barlines=[240], rest_x=[220])
         bars = self.bars[0]

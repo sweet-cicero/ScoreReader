@@ -268,6 +268,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         # Simultaneous voices can have adjacent heads when their note lengths differ.
         return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
 
+    if ('rows' in staff and symbol['mark'] in LEVELS and first.x < x - 1.5 * space
+            and any(abs(bx - x) <= space for bx in edges)):
+        # A level just above the barline can precede the next downbeat by several spaces.
+        after = [p for p in points if p.bar == first.bar + 1 and p.onset == 0
+                 and not p.rest and x < p.x <= x + 6 * space]
+        if after and not any(p.bar == first.bar and p.onset > first.onset for p in points):
+            first = min(after, key=lambda p: (p.voice, abs(p.x - x)))
     shared = column(first)
     if 'rows' not in staff:
         return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
