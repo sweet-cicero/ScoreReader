@@ -406,6 +406,19 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, {0: [bar]}, [dict(x=101, y=80, mark='p')])
         self.assertEqual(level['onset'], 0)
 
+    def test_level_before_opening_quarter_rest(self):
+        for i, y in enumerate([80, 220]):
+            bar = dict(rests=[dict(x=100, onset=0, length=1)], notes=[dict(x=147, onset=1, length=1)])
+            level, = attach(self.staves, {i: [bar]}, [dict(x=83, y=y, mark='mp')])
+            self.assertEqual(level['onset'], 1)
+
+    def test_vector_level_before_meter_change(self):
+        self.staves[1]['barlines'] = [160]
+        bars = [dict(notes=[dict(x=140, onset=3, length=1)]),
+                dict(notes=[dict(x=206, onset=0, length=2)])]
+        level, = attach(self.staves, {1: bars}, [dict(x=166, y=220, mark='f')])
+        self.assertEqual((level['bar'], level['onset']), (1, 0))
+
     def test_level_on_final_rest_of_a_sequence(self):
         bar = dict(rests=[dict(x=55, onset=0, length=2), dict(x=100, onset=2, length=1)],
                    notes=[dict(x=134, onset=3, length=1)])

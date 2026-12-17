@@ -287,21 +287,21 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     # A rest can separate a level from the nearest note on the far side of a barline.
     edges = staff.get('barlines', ())
     rests = staff.get('rest_x', ())
-    if 'rows' in staff and symbol['mark'] in LEVELS:
+    if symbol['mark'] in LEVELS:
         # The singer can see the dynamic over a rest just before the first sung syllable.
         nearest = min(points, key=lambda p: abs(p.x - x))
         # A level centered on the opening half rest applies from the start of the part.
         if (nearest.rest and nearest.bar == 0 and nearest.onset == 0 and nearest.length >= 2
                 and abs(x - nearest.x) <= 0.25 * space):
             return nearest
-        if nearest.rest and -space <= x - nearest.x <= 2.5 * space:
+        if nearest.rest and -2 * space <= x - nearest.x <= 2.5 * space:
             # An entry can follow several rests in the same bar.
             end = nearest.onset + nearest.length
             entries = [p for p in points if p.bar == nearest.bar and not p.rest]
             opening = nearest.onset == 0
-            if ((not opening or nearest.x <= x <= nearest.x + 2 * space)
+            if ((not opening or nearest.length == 1 or nearest.x <= x <= nearest.x + 2 * space)
                     and not any(p.onset < end and p.onset + p.length > nearest.onset for p in entries)
-                    and any(p.onset == end and x < p.x <= x + 5 * space for p in entries)):
+                    and any(p.onset == end and x < p.x <= x + 7 * space for p in entries)):
                 points = [p for p in entries if p.onset == end]
         # A level over the final rest can anticipate the entry just beyond the barline.
         for edge in edges:
@@ -354,8 +354,8 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         # Simultaneous voices can have adjacent heads when their note lengths differ.
         return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
 
-    if ('rows' in staff and symbol['mark'] in LEVELS and first.x < x - 1.5 * space
-            and any(abs(bx - x) <= space for bx in edges)):
+    if (symbol['mark'] in LEVELS and first.x < x - 1.25 * space
+            and any(abs(bx - x) <= 1.35 * space for bx in edges)):
         # A level just above the barline can precede the next downbeat by several spaces.
         after = [p for p in points if p.bar == first.bar + 1 and p.onset == 0
                  and not p.rest and x < p.x <= x + 6 * space]
