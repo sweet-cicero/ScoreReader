@@ -18,7 +18,7 @@ from collections import Counter
 from fractions import Fraction
 
 from . import dynamics, expression, markings, vector_dynamics, vector_marks
-from .music import build_staff, held, letter_mark, musicxml, staff_columns
+from .music import FLATS, MIDDLE, SHARPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
     decode_legacy_romanian,
@@ -2235,6 +2235,15 @@ def _read(staves, signs, level, upright, shapes, words, title,
         for sign in sorted((sign for sign in near if sign['kind'] in ('sharp', 'flat', 'natural')), key=lambda sign: sign['x']):
             if sign.get('parentheses'):
                 break
+            # A local sign can follow the key without a gap. The opening chord can include a displaced head.
+            target = next((h for h in first_heads if h['x0'] <= first + 1.5 * gap
+                           and 0 <= h['x0'] - sign['x'] <= SIGN_AT[0] * gap
+                           and abs(sign['y'] - h['cy']) <= SIGN_AT[1] * gap), None)
+            if target is not None:
+                order = SHARPS if sign['kind'] == 'sharp' else FLATS
+                if sign['kind'] == 'natural' or (clef and (abs(count) >= len(order)
+                        or (MIDDLE[clef] + target['place']) % 7 != order[abs(count)])):
+                    break
             step_lim = KEY_STEP * gap
             if count == 0 and clef is not None and first - sign['x'] > SIGN_AT[0] * gap \
                     and sign['x'] + sign['wide'] <= first - 2.0 * gap:

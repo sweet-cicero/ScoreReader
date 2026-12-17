@@ -16,6 +16,22 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_local_sharps_after_key(self):
+        result = _page([
+            _sign('sharp', 61, 100, 5), _sign('sharp', 73, 105, 5), _sign('sharp', 79, 97.5, 5),
+            _sign('head half', 86, 105), _sign('head half', 86, 97.5), _sign('head black', 115, 107.5),
+        ])
+        self.assertEqual(result['keys'], [1])
+        self.assertEqual(sorted((n['step'], n['alter']) for n in result['notes']), [('C', 0), ('D', 1), ('G', 1)])
+        self.assertEqual(result['musicxml'].count('<accidental>sharp</accidental>'), 2)
+
+    def test_first_natural_beside_displaced_head(self):
+        result = _page([
+            _sign('natural', 64, 112.5, 4), _sign('head whole', 65, 122.5, 8), _sign('head black', 70, 112.5),
+        ])
+        self.assertEqual(result['keys'], [0])
+        self.assertEqual([n['step'] for n in result['notes'] if n.get('accidental') == 'natural'], ['A'])
+
     def test_parentheses_by_font(self):
         for font, text, expected in [
             ('ABCDEF+Maestro', 'a', 'sharp'), ('Maestro', '[', 'sharp'), ('Maestro', 'A', 'flat'),
