@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
 from bench.audit_markings import page_marks
@@ -24,11 +25,16 @@ class ReferenceTest(unittest.TestCase):
 
     def test_accidentals_on_shared_heads_ison_and_graces(self):
         note = dict(x=140, staff=0, place=-7, bar=1, voice=1, onset=2, accidental='natural')
-        grace = dict(note, x=120, place=0, accidental='sharp')
+        grace = dict(note, x=120, place=0, accidental='sharp', onset=Fraction(2))
         page = dict(vector=True, vec_staves=[dict(rows=[40, 50, 60, 70, 80])],
                     parts=[[dict(graces=[grace])]], notes=[dict(note, ison=True), dict(note, ison=True, voice=2)])
         self.assertEqual([(m['mark'], m['x'], m['y']) for m in page_marks(page)],
                          [('natural', 140, 95), ('sharp', 120, 60)])
+
+        json.dumps(page_marks(page))
+        for n, x in zip(page['notes'], [110, 120]):
+            n.update(accidental_x=x, accidental_y=95)
+        self.assertEqual(len(page_marks(page)), 3)
 
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:

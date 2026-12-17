@@ -88,12 +88,15 @@ def page_marks(result: dict) -> list[dict]:
             if not kind:
                 continue
             key = (kind, note['staff'], note['x'], note.get('place'))
+            # Two voices can share a notehead with either one printed sign or two separate signs.
+            if kind == note.get('accidental') and 'accidental_x' in note:
+                key = (kind, note['staff'], note['accidental_x'], note['accidental_y'])
             if key in seen:
                 continue
             seen.add(key)
             y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
             marks.append(dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
-                              voice=note['voice'], onset=note['onset']))
+                              voice=note['voice'], onset=float(note['onset'])))
     return marks
 
 
