@@ -1339,6 +1339,67 @@ def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
             events[j] = i, symbol, end, None, events[j][4], space
 
 
+def _opening_tips(events: list, staves: list[dict]) -> set[int]:
+    """Identify a diminuendo that ends on the first chord of the page."""
+    tips = {}
+    for j, (i, wedge, start, _, side, space) in enumerate(events):
+        if (wedge['mark'] != 'diminuendo' or 'rows' not in staves[i] or staves[i].get('system') != 0
+                or start.time != (0, 0) or start.rest or start.length < 2
+                or not wedge['x'] < start.x <= wedge['x2'] <= start.x + space
+                or wedge['x2'] - wedge['x'] > 4 * space):
+            continue
+        for k, level, point, _, position, _ in events:
+            if (k == i and side == position and level['mark'] in ('p', 'pp', 'ppp', 'mp')
+                    and point.time == start.time and point.voice == start.voice
+                    and 0 < level['x'] - wedge['x2'] < 4 * space and abs(level['y'] - wedge['y']) < space):
+                tips[j] = i, wedge['x2'], space, level['mark']
+                break
+    # A second choir part must show the same tip and level.
+    return {j for j, (i, x, space, level) in tips.items() if any(
+        k != i and other == level and abs(tip - x) < space for k, tip, _, other in tips.values())}
+
+
+def _choir_piano_wedges(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]],
+                        bars: dict[int, list[dict]]) -> None:
+    """Use the choir and the lower piano staff to check a displaced piano wedge."""
+    for j, (i, wedge, first, end, side, space) in enumerate(events):
+        system = staves[i].get('system')
+        if (system is None or 'rows' not in staves[i] or i + 1 not in anchors
+                or staves[i + 1].get('system') != system or side != 'below'
+                or wedge['mark'] != 'diminuendo' or first.rest or end.rest):
+            continue
+        # A box under the first chord can move the opening past the first short note.
+        if first.bar == end.bar and 0 < first.onset == first.length <= Fraction(1, 2):
+            chord = [p for p in anchors[i] if not p.rest and p.voice == first.voice and p.bar == first.bar
+                     and p.onset == 0 and p.length == first.onset and 0 < wedge['x'] - p.x < 7 * space]
+            if (len(chord) < 2 or not any(p.time == chord[0].time and p.length == end.onset and not p.rest
+                                         for p in anchors[i + 1])):
+                continue
+            voices = {k for k, other, start, stop, _, gap in events
+                      if k < i and staves[k].get('system') == system and other['mark'] == wedge['mark']
+                      and start.time == chord[0].time and stop.time == end.time and not start.rest
+                      and abs(other['x'] - chord[0].x) < 2 * gap and abs(other['x2'] - wedge['x2']) < 2 * gap}
+            if len(voices) >= 3:
+                events[j] = i, wedge, chord[0], end, side, space
+        # A tip between two tied chords can lead to a shared level in the choir.
+        elif first.bar < end.bar and end.x < wedge['x2']:
+            target = next((p for p in anchors[i] if p.bar == end.bar and p.onset == end.onset + end.length
+                           and p.voice == first.voice and not p.rest and 0 < p.x - wedge['x2'] < 4 * space), None)
+            if not target or end.bar >= len(bars[i + 1]):
+                continue
+            if not all(any(n.get('tie_stop') and n['onset'] == target.onset
+                           and 'x' in n and abs(n['x'] - target.x) < space
+                           for n in bars[k][end.bar]['notes']) for k in (i, i + 1)):
+                continue
+            levels = {}
+            for k, level, point, _, _, gap in events:
+                if (k < i and staves[k].get('system') == system and level['mark'] in ('p', 'pp', 'ppp')
+                        and point.time == target.time and not point.rest and abs(level['x'] - target.x) < 2 * gap):
+                    levels.setdefault(level['mark'], set()).add(k)
+            if any(len(voices) >= 2 for voices in levels.values()):
+                events[j] = i, wedge, first, target, side, space
+
+
 def _before_tie(events: list, staves: list[dict], staff_bars: dict[int, list[dict]]) -> None:
     """A wedge before a tied continuation can end at the start of a new system."""
     for j, (i, wedge, first, _, side, space) in enumerate(events):
@@ -2764,7 +2825,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     """Add directions to the source bars. Return one JSON record per printed mark.
 
     Staff and bar indices start at zero on each page. Each bar index is local to its staff.
-    Onsets use quarter notes from the start of the bar. A hairpin has two timed directions.
+    Onsets use quarter notes from the start of the bar. A full hairpin has two timed directions.
+    A continuation that ends on the first chord has no local onset. Keep its tip in the page record.
     """
     detected = []
     if not marks:
@@ -2901,7 +2963,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _release_levels(events, staves, anchors)
     _choir_releases(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
-    for i, symbol, first, last, side, space in events:
+    _choir_piano_wedges(events, staves, anchors, staff_bars)
+    tips = _opening_tips(events, staves)
+    for j, (i, symbol, first, last, side, space) in enumerate(events):
         bars = staff_bars[i]
         mark = symbol['mark']
         record = dict(mark=mark, staff=i, placement=side, x=float(symbol['x']), y=float(symbol['y']))
@@ -2911,6 +2975,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if identity in seen:
             continue
         seen.add(identity)
+        if j in tips:
+            # The preceding page already ends this wedge at the barline.
+            record.update(continuation=True, bar=first.bar, voice=first.voice,
+                          end_bar=first.bar, end_onset=float(first.onset))
+            detected.append(record)
+            continue
         if 'rows' not in staves[i]:
             # A second wedge below a separate upper wedge identifies the lower voice.
             if (last and side == 'below'
@@ -2952,4 +3022,4 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         for bar in staff_bars.get(i, ()):
             if 'dynamics' in bar:
                 bar['dynamics'].sort(key=lambda d: (d['onset'], not d['mark'].endswith('-stop')))
-    return sorted(detected, key=lambda m: (m['staff'], m['bar'], m['onset']))
+    return sorted(detected, key=lambda m: (m['staff'], m['bar'], m.get('onset', 0)))
