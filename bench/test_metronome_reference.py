@@ -26,6 +26,10 @@ class MetronomeReferenceTest(unittest.TestCase):
         labels = tempo_marks([first, _span('Text', '=90', 10), second])
         self.assertEqual([label['text'] for label in labels], ['♩ = 90', '♩ = 80-84'])
 
+    def test_approximate_rate(self):
+        mark, = tempo_marks([_span('EngraverTextT', '{q = c 108}', 8)])
+        self.assertEqual(mark['text'], '♩ = c. 108')
+
     def test_ignore_text_and_hidden_tempo(self):
         text = _span('Times', 'q = 60', 10)
         hidden = _span('Petrucci', 'q', 8, opacity=0)

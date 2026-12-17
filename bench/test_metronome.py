@@ -164,6 +164,20 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn('[Q:"♩ = 108–120"]', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_approximate_rate(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        for offset in (0, 0xf000):
+            chars = [dict(text=chr(ord(c) + offset), x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81,
+                          fontname='EngraverTextT') for i, c in enumerate('{q = c 108}', 11)]
+            mark, = metronome.vector(chars, set(), staves)
+            self.assertEqual(mark['text'], '♩ = c. 108')
+        parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[dict(mark, onset=0)], key=0, clef='G')]]
+        xml = ET.fromstring(musicxml(parts))
+        self.assertEqual(xml.findtext('.//per-minute'), 'c. 108')
+        self.assertIsNone(xml.find('.//sound'))
+        self.assertIn('[Q:"♩ = c. 108"]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_invalid_tempo(self):
         for text in ['♩ = 0', '♩ = 80]A', 'unknown = 90', '']:
             mark = dict(mark='metronome', onset=0, text=text)

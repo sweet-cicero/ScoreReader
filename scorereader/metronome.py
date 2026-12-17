@@ -9,7 +9,7 @@ _BEATS = {'𝅝': ('whole', 1), '𝅗𝅥': ('half', 2), '♩': ('quarter', 4), '♪
 
 def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     """Return the beat name, dot, duration in whole notes, and beats per minute."""
-    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ([1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
+    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:c\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
     if not match:
         raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo.')
     name, denominator = _BEATS[match[1]]
@@ -103,14 +103,23 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
                          and _unpack(c['text']).strip()), key=lambda c: c['x0'])
         right = eq['x1']
         rate = ''
+        # EngraverTextT uses a single glyph for the abbreviation c. before an approximate speed.
+        approximate = False
         for c in digits:
             digit = _unpack(c['text'])
+            if (not rate and not approximate and digit == 'c' and 'EngraverText' in c['fontname']
+                    and c['x0'] - right <= 0.9 * size):
+                approximate = True
+                right = c['x1']
+                continue
             if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–-]', digit):
                 break
             rate += digit
             right = c['x1']
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
             continue
+        if approximate:
+            rate = 'c. ' + rate
         # The font box can extend into a different staff. Measure from the beat glyph baseline.
         offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
         if 'matrix' in note and 'y1' in note and note['matrix'][1] == 0:
@@ -125,6 +134,8 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             if not mark['opening']:
                 # The preceding words share the text font baseline of the equals sign.
                 target = _phrase_left(chars, music_fonts, [left, eq['top'], right, y])
+                if target == left and approximate:
+                    target = _phrase_left(chars, music_fonts, [left, center - half, right, center + half])
                 if (target == left and eq['text'] == '\uf0f2'
                         and left - staves[mark['staff']]['x0'] < 5 * size):
                     # A tempo instruction can occupy the row above the combined music glyph.

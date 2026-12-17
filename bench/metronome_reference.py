@@ -8,7 +8,7 @@ _BEATS = {'♩': '♩', '𝅘𝅥': '♩', '♪': '♪', '𝅘𝅥𝅮': '♪', '𝅝': '�
           '\ueca7': '♪', '\ueca8': '♪', '\uf0f2': '♩='}
 _LETTERS = {'h': '𝅗𝅥', 'q': '♩', 'w': '𝅝', 'e': '♪'}
 _FONTS = ('Maestro', 'Petrucci', 'EngraverText', 'Vivo', 'Anastasia')
-_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=([1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
+_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=(c?[1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
 
 
 def tempo_marks(spans: list[dict]) -> list[dict]:
@@ -27,6 +27,8 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 beat = _LETTERS.get(ch)
             if beat:
                 beats.append((x, y, span['size'], beat))
+            elif ch == 'c' and 'EngraverText' in span['font']:
+                chars.append((x, y, box[2], ch))
             elif ch in '=.-–0123456789\uecb7':
                 chars.append((x, y, box[2], '.' if ch == '\uecb7' else ch))
     entries = {}
@@ -42,7 +44,8 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         match = _TEMPO.match(text)
         if match:
             center = (x + ends[match.end() - 1]) / 2
-            label = f'{match[1]} = {match[2]}'
+            rate = match[2].replace('c', 'c. ')
+            label = f'{match[1]} = {rate}'
             entries[round(x, 1), round(y, 1), label] = dict(
                 mark='metronome', text=label, x=round(center, 2), y=round(y - 0.24 * size, 2), size=round(size, 2))
     return list(entries.values())
