@@ -19,6 +19,7 @@ import logging
 import re
 from fractions import Fraction
 
+from . import byz_repeats
 from .music import STEPS, musicxml
 from .scripts import has_lyric_letters, normalize_lyric
 
@@ -1834,6 +1835,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         else:
             words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'])
             words = [w for w in words if not _is_byz_font(w.get('fontname', ''), family)]
+        words.extend(byz_repeats.annotations(page))
         page_text = ' '.join(w['text'] for w in words[:40])
 
     all_rows = _cluster_rows(byz_items)
@@ -1952,9 +1954,11 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     end_state['home_dia'] = home_dia
     end_state['home_scale'] = home_scale
 
+    words, repeats = byz_repeats.read(words, melody_rows, events)
     _attach_lyrics(events, melody_rows, words)
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
+    printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
     xml = musicxml(parts, title, names)
 
     n_staves = sum(1 for r in melody_rows if not r.get('_mid_header') and not r.get('_mid_martyria'))
@@ -1963,6 +1967,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         'parts': parts,
         'names': names,
         'notes': flat_notes,
+        'markings': printed_marks,
         'staves': n_staves,
         'systems': n_staves,
         'key': key_fifths,
