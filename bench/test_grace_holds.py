@@ -9,6 +9,19 @@ from scorereader.abc_export import to_abc
 
 
 class GraceHoldTest(unittest.TestCase):
+    def test_grace_pitch_uses_the_last_printed_sign_in_the_bar(self):
+        from scorereader.music import grace_alter
+
+        bar = dict(notes=[dict(x=20, place=0, alter=0, tie_stop=True),
+                          dict(x=40, place=0, alter=0, accidental='natural', voice=2),
+                          dict(x=50, place=7, alter=1, accidental='sharp'),
+                          dict(x=80, place=0, alter=-1, accidental='flat')],
+                   graces=[dict(x=60, place=0, alter=1, accidental='sharp')])
+        self.assertEqual(grace_alter(bar, 0, 30, -1), -1)
+        self.assertEqual(grace_alter(bar, 0, 55, -1), 0)
+        self.assertEqual(grace_alter(bar, 0, 70, -1), 1)
+        self.assertEqual(grace_alter(bar, 0, 90, -1), -1)
+
     def test_grace_notes_with_and_without_a_slash(self):
         from scorereader.music import musicxml
 

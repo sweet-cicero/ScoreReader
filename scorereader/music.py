@@ -142,6 +142,15 @@ def pitch_of(place: int, clef: str, alter: int) -> tuple[str, int, int, int]:
     return STEPS[name], alter, octave, 12 * (octave + 1) + SEMITONES[name] + alter
 
 
+def grace_alter(bar: dict, place: int, x: float, default: int) -> int:
+    """Use the last printed accidental at the same pitch in this bar."""
+    # A tie across the barline can change one note without changing the rest of the bar.
+    earlier = (n for group in ('notes', 'graces') for n in bar.get(group, ())
+               if n.get('accidental') and n.get('place') == place and n['x'] < x)
+    previous = max(earlier, key=lambda n: n['x'], default=None)
+    return previous['alter'] if previous else default
+
+
 def length_of(head: dict, tails: int) -> Fraction:
     """The length of a note in quarter notes, from its head, its stem, its flags or beams and its dot."""
     if head['hollow']:

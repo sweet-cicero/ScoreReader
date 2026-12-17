@@ -10602,7 +10602,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                         'stem': {'x': float(stem['x']), 'end': float(stem['end']), 'tails': head['tails'].get(stem['direction'], 0),
                                                  'marks': stem.get('marks', [])} if stem else None}))
                 note_pairs.append((note, notes[-1]))
-        for grace in (grace for grace in graces if grace['staff'] == index):
+        for grace in sorted((g for g in graces if g['staff'] == index), key=lambda g: g['cx']):
             later = [(number, note) for number, bar in enumerate(built) for note in bar
                      if not note.get('rest') and note['x'] > grace['cx']]
             if not later:
@@ -10611,8 +10611,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             place = int(round(grace['place']))
             sign = grace.get('sign')
             default = key_alters(keys[index]).get((MIDDLE[clefs[index]] + place) % 7, 0)
-            step, alter, octave, midi = pitch_of(place, clefs[index], default if sign is None else sign)
-            parts[staff['number']][first + number].setdefault('graces', []).append(
+            entry = parts[staff['number']][first + number]
+            alter = _music.grace_alter(entry, place, grace['cx'], default) if sign is None else sign
+            step, alter, octave, midi = pitch_of(place, clefs[index], alter)
+            entry.setdefault('graces', []).append(
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx']), 'staff': index, 'bar': number, 'place': place,
                  **({'slash': False} if grace.get('slash') is False else {}),
