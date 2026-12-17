@@ -180,6 +180,9 @@ class ReferenceTest(unittest.TestCase):
     def test_metronome_range(self):
         span = _run('Petrucci', '\uf037\uf032\uf02d\uf037\uf036')
         self.assertEqual(_page([span])['marks'], [])
+        row = _page([_run('Times', 'Allegro'), _run('Maestro', 'q=72-76', x=45)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['allegro', 'metronome'])
+        self.assertEqual(row['marks'][1]['text'], '♩ = 72-76')
 
     def test_sonata_replacement_glyphs(self):
         row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),

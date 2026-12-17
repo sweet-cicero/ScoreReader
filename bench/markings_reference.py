@@ -14,6 +14,8 @@ import multiprocessing as mp
 from pathlib import Path
 import re
 
+from bench.metronome_reference import tempo_marks
+
 # SMuFL 1.4, tables for articulation, holds, common ornaments, repeats and accidentals.
 _SMUFL = {
     0xE045: 'dal-segno', 0xE046: 'da-capo', 0xE047: 'segno', 0xE048: 'coda',
@@ -595,6 +597,7 @@ def _page(spans: list[dict]) -> dict:
         else:
             standalone.append(caption)
     marks.extend(standalone)
+    marks.extend(tempo_marks(spans))
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
