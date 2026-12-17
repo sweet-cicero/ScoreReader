@@ -419,6 +419,10 @@ def _period(ink, right: int, y: int, h: int) -> bool:
                for dx, dy, w, height, area in dots.tolist())
 
 
+# Starting Tesseract can take several seconds when other pages use the same CPU.
+_OCR_TIMEOUT = 12
+
+
 def _retry_change(ink, box: tuple, program: str, text: str) -> str:
     """Confirm a damaged crescendo abbreviation with a separate, wider OCR crop."""
     import os
@@ -449,7 +453,7 @@ def _retry_change(ink, box: tuple, program: str, text: str) -> str:
         proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '7', '-l', 'eng',
                                '-c', 'tessedit_char_whitelist=cresdimn.'],
                               input=_encode_tesseract_input(raw), capture_output=True,
-                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=3)
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=_OCR_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return text
     result = proc.stdout.decode('utf-8', errors='replace').strip()
@@ -570,7 +574,7 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
         proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '6', '-l', 'eng',
                                '-c', 'tessedit_create_tsv=1'],
                               input=_encode_tesseract_input(page), capture_output=True,
-                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=12)
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=_OCR_TIMEOUT)
     except subprocess.TimeoutExpired:
         # A dense page can exceed the OCR time limit. Retry each half once.
         if not split_on_timeout or len(boxes) < 2:
