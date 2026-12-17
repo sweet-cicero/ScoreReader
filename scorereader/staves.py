@@ -373,7 +373,8 @@ def _without_false(flat: np.ndarray, staves: list[dict], flat_v5: np.ndarray | N
     for staff in staves:
         if staff['right'] - staff['left'] < 6.0 * staff['space']:
             continue
-        if _line_thickness(flat, staff) > 0.52 * staff['space']:
+        thickness = _line_thickness(flat, staff)
+        if thickness > 0.52 * staff['space']:
             continue
         if UNEVEN:
             middle = (staff['left'] + staff['right']) / 2
@@ -388,7 +389,9 @@ def _without_false(flat: np.ndarray, staves: list[dict], flat_v5: np.ndarray | N
                 changes = [low - high for high, low in zip(shifts, shifts[1:])]
                 limit = 0.2 * staff['space']
                 uneven = min(changes) < -limit and max(changes) > limit
-            if uneven and _support(flat, staff, flat_v5) < UNEVEN[1] * max(1.0, width / 4):
+            # A decorative border can have regular gaps but short, thick strokes.
+            thick = thickness > 0.45 * staff['space']
+            if (uneven or thick) and _support(flat, staff, flat_v5) < UNEVEN[1] * max(1.0, width / 4):
                 continue
         kept.append(staff)
     return kept
