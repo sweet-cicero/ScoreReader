@@ -79,19 +79,22 @@ def _abc_signs(parsed):
     return signs
 
 
-def _routes(page):
+def _routes(page, source_position=None):
     """Index the reader's proposed note locations without using the decoded pitch."""
     order = Counter()
     systems = defaultdict(dict)
-    for staff in page['vec_staves']:
+    for staff in page.get('vec_staves', ()):
         systems[staff['system']][staff['number']] = staff['lines']
+    # A scanned bar has no system number. The scan reader pairs each part note
+    # with a page note that identifies its staff in the flattened image.
+    scanned = {}
+    if source_position is not None:
+        scanned = {id(note): item['staff'] for note, item in zip(page['part_notes'], page['notes'], strict=True)}
     for i, part in enumerate(page['parts']):
         for j, bar in enumerate(part):
             staves = systems[bar.get('system')]
             # An ison can use a separate part on the same printed staff.
-            lines = next(iter(staves.values())) if len(staves) == 1 else staves.get(i)
-            if not lines:
-                continue
+            vector_rows = next(iter(staves.values())) if len(staves) == 1 else staves.get(i)
             graces = sorted(bar.get('graces', ()), key=lambda g: (g['onset'], g.get('x', 0)))
             for grace, heads in ((False, bar['notes']), (True, graces)):
                 for note in heads:
@@ -100,16 +103,28 @@ def _routes(page):
                         route = _grace_route(route, order)
                     if not note.get('accidental') or 'place' not in note or 'x' not in note:
                         continue
+                    lines = vector_rows
+                    if source_position is not None:
+                        index = note.get('staff') if grace else scanned.get(id(note))
+                        if index is None:
+                            continue
+                        lines = page['layers']['staves'][index]['rows']
+                    if lines is None:
+                        continue
                     y = lines[2] - note['place'] * (lines[-1] - lines[0]) / 8
-                    yield note['x'], y, route
+                    if source_position is not None:
+                        point = source_position(dict(x=note['x'], y=y))
+                        yield point['x'], point['y'], route
+                    else:
+                        yield note['x'], y, route
 
 
-def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
+def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None) -> tuple[Counter, list]:
     """Consume each explicit sign once in each export, including notes in a chord."""
     xml_signs, abc_signs = _xml_signs(page['musicxml']), _abc_signs(parsed_abc)
     counts = Counter(labels=len(labels))
     errors = []
-    locations = list(_routes(page))
+    locations = list(_routes(page, source_position))
     for label in labels:
         x, y, size = label['target_x'], label['target_y'], label['size']
         # Adjacent line and space pitches differ by one eighth of the staff height.

@@ -1,7 +1,11 @@
 """Check printed pitch, accidental, position and event failures in both exports."""
 from fractions import Fraction
+from functools import partial
 import unittest
 
+import numpy as np
+
+from bench.audit_markings import _source_position
 from bench.check_accidental_exports import _routes, _xml_signs, compare
 from bench.test_abc_roundtrip import parse_abc
 
@@ -65,6 +69,34 @@ class ExportPitchTest(unittest.TestCase):
     def test_single_staff_with_separate_ison_part(self):
         self.page['parts'].insert(0, [])
         self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0))])
+
+    def test_scan_uses_the_original_staff_and_pdf_scale(self):
+        from scorereader.page import MARGIN_X
+
+        self.page.pop('vec_staves')
+        self.bar.pop('system')
+        lines = [88, 94, 100, 106, 112]
+        self.page.update(part_notes=[self.head], notes=[dict(staff=1)],
+                         layers=dict(staves=[dict(rows=[28, 34, 40, 46, 52]), dict(rows=lines)]))
+        # The image has a horizontal offset of 12 pixels and a vertical offset of 5 pixels.
+        staff = dict(left=0, right=300, lines=[[(100, y + 5)] for y in lines])
+        ready = dict(staves=[{}, staff], grey=np.zeros((360, 300), dtype=np.uint8),
+                     places=[dict(top=75, bottom=130, left=MARGIN_X + 12, lines=[lines], staves=[1])])
+        position = partial(_source_position, ready=ready, size=(150, 180))
+        label = dict(self.label, size=12, target_x=56, target_y=57)
+        counts, errors = compare([label], self.page, _abc('^F'), source_position=position)
+        self.assertEqual((counts['both'], errors), (1, []))
+        counts, _ = compare([label], self.page, _abc('^f'), source_position=position)
+        self.assertEqual((counts['xml'], counts['abc']), (1, 0))
+        self.page['notes'][0]['staff'] = 0
+        counts, _ = compare([label], self.page, _abc('^F'), source_position=position)
+        self.assertEqual(counts['unrouted'], 1)
+
+    def test_scan_grace_has_its_own_staff(self):
+        self.page.pop('vec_staves')
+        self.page.update(part_notes=[], notes=[], layers=dict(staves=[dict(rows=[88, 94, 100, 106, 112])]))
+        self.bar.update(notes=[], graces=[dict(self.head, staff=0)])
+        self.assertEqual(list(_routes(self.page, lambda point: point)), [(100, 109, (0, 0, 1, 0, 1))])
 
     def test_order_of_grace_notes_at_the_same_onset(self):
         self.bar['notes'] = [dict(self.head, x=110, accidental=None)]

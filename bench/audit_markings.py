@@ -184,18 +184,21 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
             row['mode'] = 'byzantine' if result.get('byzantine') else ('scan' if ready else 'vector')
             row['notes'] = len(result['notes'])
             marks = page_marks(result)
-            if ready and marks and not result.get('byzantine'):
+            source_position = None
+            if row['mode'] == 'scan':
                 size = sizes.get(number, ready['grey'].shape[::-1])
-                marks = [_source_position(mark, ready, size) for mark in marks]
+                source_position = partial(_source_position, ready=ready, size=size)
+                marks = [source_position(mark) for mark in marks]
             row['marks'] = marks
-            labels = pitch_pages.get(number) if row['mode'] == 'vector' else None
+            labels = pitch_pages.get(number) if row['mode'] in ('vector', 'scan') else None
             parsed_abc = {} if labels else None
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'],
                                           parsed_abc=parsed_abc)
             if labels:
                 row['pitch_check'] = dict(labels=len(labels))
                 try:
-                    row['pitch_check'], failures = compare_pitches(labels, result, parsed_abc)
+                    row['pitch_check'], failures = compare_pitches(labels, result, parsed_abc,
+                                                                  source_position=source_position)
                     if failures:
                         row['errors']['pitch_reference'] = failures
                 except Exception as exc:
@@ -271,7 +274,7 @@ def main() -> int:
     parser.add_argument('--images', action='store_true', help='Include score images in input directories.')
     parser.add_argument('--split-voices', action='store_true', help='Also check the exports of the split voices.')
     parser.add_argument('--pitch-reference', type=Path,
-                        help='Check vector exports against PDF labels from bench.accidental_reference.')
+                        help='Check vector and scan exports against PDF labels from bench.accidental_reference.')
     args = parser.parse_args()
     if not __debug__:
         parser.error('Enable Python assertions for the export checks.')
