@@ -52,6 +52,14 @@ class MetronomeReferenceTest(unittest.TestCase):
         self.assertEqual(mark['text'], '♩ = 60 or slower')
         self.assertEqual(mark['x'], 42)
 
+    def test_legacy_finale_equation(self):
+        for raw, speed in [('Ú¡¢º', '140'), ('Ú™£', '23'), ('Ú∞§', '56'), ('Ú¶•~ªº', '78~90')]:
+            mark, = tempo_marks([_span('Maestro', raw, 8)])
+            self.assertEqual(mark['text'], '♩ = ' + speed)
+            self.assertEqual(tempo_marks([_span('Times', raw, 8)]), [])
+        mark, = tempo_marks([_span('Petrucci', 'Ú', 8), _span('Times', '96', 16)])
+        self.assertEqual(mark['text'], '♩ = 96')
+
     def test_limit_after_beat(self):
         note = _span('Petrucci', 'h', 8)
         rate = _span('Times', 'no faster than 60', 15)

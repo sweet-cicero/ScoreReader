@@ -288,6 +288,24 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn('[Q:1/4=110]("^Lively"C', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_legacy_finale_equation(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        for font, raw, speed in [('Maestro', 'Ú¡¢º', '140'), ('Petrucci', 'Ú §º~¶º', '60~70')]:
+            chars = [dict(text=c, x0=100 + i * 5, x1=105 + i * 5, size=16, top=65, bottom=81,
+                          fontname=font) for i, c in enumerate(raw)]
+            self.assertEqual(metronome.vector([dict(c, fontname='Times') for c in chars], set(), staves), [])
+            mark, = metronome.vector(chars, {font}, staves)
+            self.assertEqual(mark['text'], '♩ = ' + speed)
+            parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[dict(mark, onset=0)], key=0, clef='G')]]
+            xml = ET.fromstring(musicxml(parts))
+            self.assertEqual(xml.findtext('.//per-minute'), speed)
+            if '~' in speed:
+                self.assertIsNone(xml.find('.//sound'))
+                self.assertIn('[Q:"♩ = 60~70"]', to_abc(parts))
+            else:
+                self.assertIn('[Q:1/4=140]', to_abc(parts))
+            self.assertEqual(check_exports(parts, {}), {})
+
     def test_paired_tempo_equations(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')

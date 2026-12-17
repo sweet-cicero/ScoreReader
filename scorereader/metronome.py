@@ -9,7 +9,7 @@ _BEATS = {'𝅝': ('whole', 1), '𝅗𝅥': ('half', 2), '♩': ('quarter', 4), '♪
 
 def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     """Return the beat name, dot, duration in whole notes, and beats per minute."""
-    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?(?: or (?:slower|faster))?)', text)
+    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–~][1-9][0-9]{0,2})?(?: or (?:slower|faster))?)', text)
     if not match:
         match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
     if not match:
@@ -39,6 +39,8 @@ def _direction(staves: list[dict], box: list[float], text: str) -> dict | None:
 _GLYPHS = {'\ueca2': '𝅝', '\ueca3': '𝅗𝅥', '\ueca4': '𝅗𝅥', '\ueca5': '♩', '\ueca6': '♩',
            '\ueca7': '♪', '\ueca8': '♪', '𝅘𝅥': '♩', '𝅘𝅥𝅮': '♪', **{char: char for char in _BEATS}}
 _LETTERS = {'q': '♩', 'h': '𝅗𝅥', 'e': '♪', 'w': '𝅝'}
+# Older Finale scores encode ten italic digits as the Mac keyboard option symbols.
+_ITALIC_DIGITS = str.maketrans('º¡™£¢∞§¶•ª', '0123456789')
 
 
 def _unpack(text: str) -> str:
@@ -137,7 +139,8 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
     marks = _limits(chars, music_fonts, staves)
     for eq in chars:
         # Petrucci and Maestro use the code for a closing guillemet for the equals sign.
-        music_eq = _unpack(eq['text']) == '»' and re.search(r'Maestro|Petrucci', eq['fontname'])
+        combined = eq['text'] == 'Ú' and re.search(r'Maestro|Petrucci', eq['fontname'])
+        music_eq = combined or (_unpack(eq['text']) == '»' and re.search(r'Maestro|Petrucci', eq['fontname']))
         if not music_eq and (eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']):
             continue
         x, y, size = eq['x0'], eq['bottom'], eq['size']
@@ -147,7 +150,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         beats = [(c['x0'], c, beat) for c in chars if x - 2.2 * size <= c['x0'] < x
                  and abs(c['bottom'] - y) < max(c['size'], 1.7 * size) and (beat := _beat(c, music_fonts))]
         # Some Finale fonts combine the quarter note and equals sign in one glyph.
-        if eq['text'] == '\uf0f2':
+        if combined or eq['text'] == '\uf0f2':
             beats = [(x, eq, '♩')]
         if not beats:
             continue
@@ -181,11 +184,13 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             digits = digits[1:]
         for c in digits:
             digit = _unpack(c['text'])
-            if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–-]', digit):
+            if combined and re.search(r'Maestro|Petrucci', c['fontname']):
+                digit = digit.translate(_ITALIC_DIGITS)
+            if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–~-]', digit):
                 break
             rate += digit
             right = c['x1']
-        if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
+        if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–~][1-9][0-9]{1,2})?', rate):
             continue
         if approximate:
             rate = approximate + ' ' + rate
@@ -198,7 +203,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             rate += ' or ' + words[2:]
             right = suffix[min(7, len(suffix) - 1)]['x1']
         # The font box can extend into a different staff. Measure from the beat glyph baseline.
-        offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
+        offset = 0.8 * size if private and not combined and eq['text'] != '\uf0f2' else 0
         if 'matrix' in note and 'y1' in note and note['matrix'][1] == 0:
             center = _baseline(note) - note['size'] / 4
             offset = (eq['top'] + y) / 2 - center

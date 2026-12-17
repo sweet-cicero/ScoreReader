@@ -534,7 +534,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
                         elif field.startswith('Q:"'):
-                            match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = (?:ca?\. )?[1-9]\d{0,2}(?:[-–][1-9]\d{0,2})?(?: or (?:slower|faster))?)"', field)
+                            match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = (?:ca?\. )?[1-9]\d{0,2}(?:[-–~][1-9]\d{0,2})?(?: or (?:slower|faster))?)"', field)
                             if not match:
                                 match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? no (?:faster|slower) than [1-9]\d{0,2})"', field)
                             assert match, f'Invalid tempo text {field!r}.'
@@ -1757,7 +1757,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             # Ignore metric modulation. Only a numeric tempo specifies beats per minute.
                             rate = symbol.findtext('per-minute', '')
                             limit = re.fullmatch(r'no (?:faster|slower) than \d+', rate)
-                            numeric = re.fullmatch(r'(?:ca?\. )?\d+(?:[-–]\d+)?(?: or (?:slower|faster))?', rate)
+                            numeric = re.fullmatch(r'(?:ca?\. )?\d+(?:[-–~]\d+)?(?: or (?:slower|faster))?', rate)
                             if (limit or numeric) and symbol.findtext('beat-unit') in ('whole', 'half', 'quarter', 'eighth'):
                                 glyph = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}[symbol.findtext('beat-unit')]
                                 text = glyph + '.' * len(symbol.findall('beat-unit-dot')) + (' ' if limit else ' = ') + rate

@@ -8,7 +8,9 @@ _BEATS = {'♩': '♩', '𝅘𝅥': '♩', '♪': '♪', '𝅘𝅥𝅮': '♪', '𝅝': '�
           '\ueca7': '♪', '\ueca8': '♪', '\uf0f2': '♩='}
 _LETTERS = {'h': '𝅗𝅥', 'q': '♩', 'w': '𝅝', 'e': '♪'}
 _FONTS = ('Maestro', 'Petrucci', 'EngraverText', 'Vivo', 'Anastasia')
-_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=((?:ca?\.?)?)([1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
+_ITALIC_NUMBER = {'º': '0', '¡': '1', '™': '2', '£': '3', '¢': '4',
+                  '∞': '5', '§': '6', '¶': '7', '•': '8', 'ª': '9'}
+_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=((?:ca?\.?)?)([1-9]\d{1,2}(?:[–~-][1-9]\d{1,2})?)(?!\d)')
 
 
 def tempo_marks(spans: list[dict]) -> list[dict]:
@@ -21,7 +23,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         text = ''.join(chr(c[0]) for c in glyphs).strip()
         if re.fullmatch(r'no (?:faster|slower) than [1-9]\d{1,2}', text):
             limits.append((*glyphs[0][2], glyphs[-1][3][2], text))
-    if not limits and not any(code in (61, 187, 0xf03d, 0xf0bb, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
+    if not limits and not any(code in (61, 187, 218, 0xf03d, 0xf0bb, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
         return []
     chars, beats, tails = [], [], []
     for span in spans:
@@ -36,6 +38,10 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
             private = 0xf000 <= code < 0xf100
             ch = chr(code & 255 if private else code)
             beat = _BEATS.get(chr(code))
+            if span['font'].startswith(('Maestro', 'Petrucci')):
+                if code == 218:
+                    beat = '♩='
+                ch = _ITALIC_NUMBER.get(ch, ch)
             if not beat and (private or span['font'].startswith(_FONTS)):
                 beat = _LETTERS.get(ch)
             if beat:
@@ -44,7 +50,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 chars.append((x, y, box[2], '.'))
             elif ch == '»' and span['font'].startswith(('Maestro', 'Petrucci')):
                 chars.append((x, y, box[2], '='))
-            elif ch in 'ca=.-–0123456789\uecb7':
+            elif ch in 'ca=.-–~0123456789\uecb7':
                 chars.append((x, y, box[2], '.' if ch == '\uecb7' else ch))
     entries = {}
     for x, y, size, beat in beats:
