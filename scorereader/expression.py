@@ -1400,7 +1400,7 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
-    from . import metronome, scan_modifiers
+    from . import metronome, scan_modifiers, scan_tempo
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
@@ -1442,6 +1442,10 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
     _cue_words(ink, phrases)
     directions = vector(phrases, staves)
+    for mark in scan_tempo.changes(ink, staves):
+        if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
+                   and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
+            directions.append(mark)
     if exe and layers.get('grey') is not None:
         for mark in _highlighted_counts(layers['grey'], staves, layers['space']):
             if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
