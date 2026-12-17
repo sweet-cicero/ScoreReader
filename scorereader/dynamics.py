@@ -927,6 +927,33 @@ def _parallel_levels(events: list, wedges: dict, staves: list[dict]) -> None:
             events[j] = i, symbol, end, None, events[j][4], space
 
 
+def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """A diminuendo can reach piano at the release of a held chord before a barline."""
+    for j, (i, level, point, _, side, space) in enumerate(events):
+        if level['mark'] not in ('p', 'pp', 'ppp') or 'rows' not in staves[i]:
+            continue
+        x = level['x']
+        edge = min((e for e in staves[i].get('barlines', ()) if e > x), default=None)
+        if edge is None or not 0.75 * space < edge - x < 5 * space:
+            continue
+        points = anchors[i]
+        note = max((p for p in points if p.x < edge), key=lambda p: (p.time, -p.voice), default=None)
+        if (not note or note.rest or note.onset or note.length != 4 or x - note.x < 5 * space
+                or x - note.x < 1.4 * (edge - x) or any(note.x < e < x for e in staves[i]['barlines'])):
+            continue
+        # Keep a beat established by another voice during the sustained chord.
+        if point.bar == note.bar and 0 < point.onset < note.length:
+            continue
+        for index, (k, wedge, start, end, position, gap) in enumerate(events):
+            if (k == i and position == side and wedge['mark'] == 'diminuendo'
+                    and abs(level['y'] - wedge['y']) <= 2 * space and 0 < x - wedge['x2'] < 5 * space
+                    and start.time <= note.time and end.time >= note.time and start.voice == note.voice):
+                release = replace(note, onset=note.length, x=x, length=Fraction(0), voice=start.voice)
+                events[j] = i, level, release, None, side, space
+                events[index] = i, wedge, start, release, position, gap
+                break
+
+
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use repeated levels on moving parts to time a level inside a sustained note."""
     original = events.copy()
@@ -1311,6 +1338,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
+    _release_levels(events, staves, anchors)
     for i, symbol, first, last, side, space in events:
         bars = staff_bars[i]
         mark = symbol['mark']

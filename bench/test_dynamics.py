@@ -17,6 +17,18 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual((fall['bar'], fall['onset'], fall['end_bar'], fall['end_onset']), expected)
             self.assertEqual(fall['voice'], 1)
 
+    def test_piano_at_a_whole_note_release(self):
+        staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 130, 260, 400])
+        marks = [dict(mark='diminuendo', x=90, x2=225, y=80), dict(mark='p', x=245, y=80)]
+        for duration in (2, 4):
+            bars = [dict(notes=[dict(x=x, onset=0, length=d)]) for x, d in [(90, 2), (155, duration), (294, 2)]]
+            fall, level = attach([staff], {0: bars}, marks)
+            if duration == 4:
+                self.assertEqual((fall['end_bar'], fall['end_onset']), (1, 4))
+                self.assertEqual((level['bar'], level['onset']), (1, 4))
+            else:
+                self.assertEqual((level['bar'], level['onset']), (2, 0))
+
     def test_level_between_a_crescendo_and_a_held_diminuendo(self):
         self.staves[0].update(system=0, barlines=[155])
         for x, expected in [(248, 0), (263, 1)]:
