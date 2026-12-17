@@ -110,3 +110,25 @@ def test_flat_and_up_stem_correct_a_misspelled_third():
     assert [n['sign'] for n in pair] == [None, -1]
     assert [n['place'] for n in pair] == [1, -1]
     assert [n['stems'][0]['direction'] for n in pair] == ['up', 'down']
+
+
+def test_damaged_sharp_at_a_ledger_line_requires_two_checks():
+    from unittest.mock import patch
+
+    layers = _scene()
+    note = _note(layers, 205, 224, 'down')
+    note.update(x0=185, x1=225)
+    ink = layers['bare']
+    for x in (126, 140):
+        cv2.line(ink, (x, 201), (x, 247), 1, 3)
+    for y in (216, 234):
+        cv2.line(ink, (117, y), (150, y - 6), 1, 3)
+    cv2.line(ink, (142, 224), (224, 224), 1, 2)
+    sharp = np.eye(19)[[9] * 9]
+    with patch('scorereader.classify.load_hand_weights', return_value={}), \
+            patch('scorereader.classify.load_weights', return_value={}), \
+            patch('scorereader.classify.classify_points', side_effect=[sharp, sharp * 0, sharp, sharp]):
+        recover(layers, [note])
+        assert note.get('sign') is None
+        recover(layers, [note])
+    assert note['sign'] == 1

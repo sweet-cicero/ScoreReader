@@ -133,6 +133,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
             continue
         if _sloped_natural(bare, note['cx'], note['cy'], space):
             note['sign'] = 0
+        elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
+            note['sign'] = 1
 
 
 def _unprinted_sharps(bare, heads, space, edges):
@@ -250,3 +252,35 @@ def _flat_chords(layers, heads, staff):
                 and upper['stems'][0]['direction'] == 'up' and _flat_place(layers, upper, staff) == pitch):
             _raise_note(upper, staff, pitch)
             upper['sign'] = -1
+
+
+def _ledger_sharp(layers, note, space):
+    """Check for a damaged sharp that touches the ledger line."""
+    from . import classify
+
+    x, y = note['cx'], note['cy']
+    left, top = max(0, round(x - 3.55 * space)), max(0, round(y - 1.5 * space))
+    right = round(note['x0'] - 0.24 * space)
+    if right <= left:
+        return False
+    patch = layers['bare'][top:round(y + 1.5 * space), left:right]
+    if not patch.size:
+        return False
+    _, _, stats, centers = cv2.connectedComponentsWithStats(patch)
+    for (a, _, w, h, area), (u, v) in zip(stats[1:], centers[1:]):
+        if not (a + w == patch.shape[1] and 0.30 * space ** 2 < area < 1.5 * space ** 2
+                and 1.2 * space < w < 3 * space and 1.3 * space < h < 2.5 * space
+                and abs(top + v - y) < 0.6 * space):
+            continue
+        # The line moves the center of the ink. Both models must find the sharp at several nearby points.
+        points = [(note['staff'], left + u + dx * space, y + dy * space)
+                  for dx in (-0.2, 0, 0.2) for dy in (-0.15, 0, 0.15)]
+        for weights in (classify.load_hand_weights(), classify.load_weights()):
+            if weights is None:
+                return False
+            scores = classify.classify_points(layers, points, weights)[:, 9]
+            if np.count_nonzero(scores > 0.8) < 2:
+                break
+        else:
+            return True
+    return False
