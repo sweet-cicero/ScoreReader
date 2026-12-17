@@ -15,6 +15,7 @@ from bench.markings_reference import _FONTS, _glyph, _subset_fonts, _visible_spa
 
 _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
 _NAMES = 'CDEFGAB'
+_BOTTOM_LINE_CLEFS = {'NWC2STDA', 'Vivo', 'Sonata'}
 
 
 def _anchors(spans: list[dict], *, tenor_patterns=None):
@@ -127,14 +128,14 @@ def _pitch(head, clefs, staves=(), *, small=False):
         if font != face and {face, font} != {'Maestro', 'Petrucci'}:
             continue
         line = 1 if pitch == 'F3' else 3
-        anchor = 4 if face in ('NWC2STDA', 'Vivo') else line
+        anchor = 4 if face in _BOTTOM_LINE_CLEFS else line
         rows = [s for left, right, s in staves if left <= cx < x <= right
                 and abs(s[anchor] - cy) < 0.06 * em]
         if len(rows) == 1:
             # PDF coordinates can have coarse rounding. Use the outer lines to measure the internal lines.
             height = rows[0][4] - rows[0][0]
             cy = rows[0][0] + line * height / 4
-        elif rows or size / em >= 1.10 or font != face or face in ('Petrucci', 'NWC2STDA', 'Vivo'):
+        elif rows or size / em >= 1.10 or font != face or face == 'Petrucci' or face in _BOTTOM_LINE_CLEFS:
             continue
         else:
             height = em

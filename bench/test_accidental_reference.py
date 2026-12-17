@@ -9,6 +9,13 @@ def symbol(char, x, y, size=24):
 
 
 class AccidentalReferenceTest(unittest.TestCase):
+    def test_sonata_treble_clef_is_on_the_bottom_line(self):
+        head = (130, 93, 24, 'Sonata')
+        clefs = [(40, 96, 24, 'G4', 'Sonata')]
+        staff = [(20, 200, [72, 78, 84, 90, 96])]
+        self.assertEqual(_pitch(head, clefs, staff)[:2], ('F', 4))
+        self.assertIsNone(_pitch(head, clefs))
+
     def test_repeat_print_of_clef_and_enlarged_head(self):
         clefs = [(40, 90, 20, 'Maestro'), (40.001, 90.001, 20, 'Maestro')]
         clefs = [(x, y, size, 'G4', face) for x, y, size, face in clefs]
