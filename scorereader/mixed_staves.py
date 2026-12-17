@@ -62,13 +62,29 @@ def read(path, number, page):
     return page, inserts
 
 
+def _staff_lines(ink, staff):
+    """Check that the same columns contain at least four staff lines across most of the image staff."""
+    import numpy as np
+
+    from .staves import _line_ys
+
+    x = np.arange(max(0, staff['left']), min(ink.shape[1], staff['right']), dtype=int)
+    if not x.size:
+        return False
+    y = np.array([_line_ys(line, x) for line in staff['lines']])
+    band = max(1, round(0.18 * np.median(np.diff(y, axis=0))))
+    rows = np.rint(y).astype(int)[:, :, None] + np.arange(-band, band + 1)
+    hits = ink[np.clip(rows, 0, ink.shape[0] - 1), x[:, None]].any(axis=2)
+    return np.mean(hits.sum(axis=0) >= 4) >= 0.6
+
+
 def _read_image(grey, size, box):
     """Read each column separately. A full-page scan can join staves across columns."""
     import numpy as np
 
     from .page import clean_page
     from .reader import read_page
-    from .staves import find_staves
+    from .staves import find_staves, ink_mask
     from .systems import find_systems
 
     sx, sy = grey.shape[1] / size[0], grey.shape[0] / size[1]
@@ -79,6 +95,11 @@ def _read_image(grey, size, box):
     margin = 40
     image = np.pad(crop, margin, constant_values=255)
     found = find_staves(image)
+    if not found:
+        return []
+    # An illustration can contain several short strokes at regular intervals.
+    ink = ink_mask(image)
+    found = [s for s in found if _staff_lines(ink, s)]
     if not found:
         return []
     systems = find_systems(image, found)

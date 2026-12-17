@@ -80,6 +80,18 @@ class MixedStaffTest(unittest.TestCase):
         stream.attrs['SMask'] = 1
         self.assertFalse(mixed_staves._foreground(page, box))
 
+    def test_short_strokes_in_an_illustration(self):
+        staff = dict(left=20, right=220, lines=[[(20, 10 + 8 * i), (220, 20 + 8 * i)] for i in range(5)])
+        ink = np.zeros((64, 240), np.uint8)
+        for x in range(20, 220):
+            y = 10 + round((x - 20) / 20)
+            ink[y:y + 33:8, x] = 1
+        # Faded areas can interrupt real staff lines.
+        ink[:, 70:90] = 0
+        self.assertTrue(mixed_staves._staff_lines(ink, staff))
+        ink[:, 120:] = 0
+        self.assertFalse(mixed_staves._staff_lines(ink, staff))
+
     def test_blank_image_keeps_vector_score(self):
         image = dict(x0=50, x1=550, top=530, bottom=600, width=500, height=70, imagemask=False)
         page = SimpleNamespace(width=600, height=800, images=[image], chars=[])
