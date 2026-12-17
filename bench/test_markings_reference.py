@@ -1,7 +1,8 @@
 """Check independent PDF labels without loading the reader or a PDF library."""
 import unittest
+from unittest.mock import Mock
 
-from bench.markings_reference import _glyph, _page
+from bench.markings_reference import _glyph, _page, _visible_spans
 
 
 def _run(font, text, x=0, y=80, width=5, size=20):
@@ -43,6 +44,21 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['key_accidentals']], ['flat'])
         self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
         self.assertEqual(row['marks'], [dict(mark='natural', x=92.5, y=80, size=20, target_x=97.5, target_y=80)])
+
+    def test_later_image_covers_text(self):
+        page = Mock()
+        page.get_images.return_value = [1]
+        page.get_texttrace.return_value = [
+            dict(_run('Times', 'Allegro'), seqno=0),
+            dict(_run('Leland', '\ue4a0\ue4a2', x=32), seqno=1),
+            dict(_run('Maestro', 'U'), seqno=3),
+        ]
+        page.get_bboxlog.return_value = [
+            ('fill-text', (0, 60, 35, 80)), ('fill-text', (32, 60, 42, 80)),
+            ('fill-image', (0, 40, 36, 85)), ('fill-text', (0, 60, 5, 80)),
+        ]
+        row = _page(_visible_spans(page))
+        self.assertEqual([m['mark'] for m in row['marks']], ['staccato', 'fermata'])
 
     def test_text(self):
         row = _page([_run('Times-Italic', 'Spi-rit.'), _run('Times', 'a fine day'),

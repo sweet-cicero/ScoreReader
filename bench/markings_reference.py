@@ -211,6 +211,34 @@ def _page(spans: list[dict]) -> dict:
             'key_accidentals': keys, 'unclear_accidentals': unclear}
 
 
+def _visible_spans(page) -> list[dict]:
+    """Omit text under a later image. An image of a replacement score can cover older glyphs."""
+    spans = page.get_texttrace()
+    if not spans or not page.get_images():
+        return spans
+    images = [(i, box) for i, (kind, box) in enumerate(page.get_bboxlog()) if kind == 'fill-image']
+    if not images:
+        return spans
+    visible = []
+    for span in spans:
+        covers = [box for i, box in images if i > span['seqno']]
+        if not covers:
+            visible.append(span)
+            continue
+        chars = []
+        for char in span['chars']:
+            x0, y0, x1, y1 = char[3]
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            if not any(left <= x <= right and top <= y <= bottom for left, top, right, bottom in covers):
+                chars.append(char)
+            elif chars:
+                visible.append(dict(span, chars=chars))
+                chars = []
+        if chars:
+            visible.append(dict(span, chars=chars))
+    return visible
+
+
 def _document(path: str) -> list[dict]:
     import pymupdf
 
@@ -219,7 +247,7 @@ def _document(path: str) -> list[dict]:
         with pymupdf.open(path) as doc:
             for number in range(1, len(doc) + 1):
                 try:
-                    result = _page(doc[number - 1].get_texttrace())
+                    result = _page(_visible_spans(doc[number - 1]))
                 except Exception as exc:
                     result = {'coverage': 'error', 'error': repr(exc), 'marks': []}
                 rows.append(dict(pdf=path, page=number, **result))
