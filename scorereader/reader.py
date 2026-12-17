@@ -9418,6 +9418,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     note_pairs: list[tuple[dict, dict]] = []
     heads.extend(_symbols_mod.partial_whole_notes(layers, heads, holds, clefs, keys, symbols['signs'] + found))
     heads = _symbols_mod.without_split_slashes(layers, heads)
+    heads = _symbols_mod.without_annotation_arrows(layers, heads, bars)
     heads = _symbols_mod.without_accidental_heads(layers, heads, bars)
     _symbols_mod.restore_unison_stems(layers, heads, bars)
     _symbols_mod.handwritten_cadence(layers, heads, holds, bars)
