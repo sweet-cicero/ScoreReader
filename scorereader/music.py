@@ -321,6 +321,19 @@ def _choral_pairs(bar: list[dict]) -> None:
         lower['voice'] = 2
 
 
+def _slur_over_barline(notes: list[dict]) -> bool:
+    """Check for a slur that connects two bars of one melody across a voice change."""
+    split = next((i for i, n in enumerate(notes) if n['voice'] == 1), None)
+    if (not split or notes[split]['onset'] != 0
+            or any(n['voice'] != 2 for n in notes[:split]) or any(n['voice'] != 1 for n in notes[split:])
+            or any(len((n.get('head') or {}).get('stems', ())) != 1 for n in notes)):
+        return False
+    # A slur that ends before the barline cannot connect the two voices.
+    left = next((n for n in reversed(notes[:split]) if n.get('slur_start') or n.get('slur_stop')), {})
+    right = next((n for n in notes[split:] if n.get('slur_start') or n.get('slur_stop')), {})
+    return bool(left.get('slur_start') and right.get('slur_stop'))
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
     """Keep paired voices and single melodies consistent on choral staves."""
     if width >= 3 and slot == 0:
@@ -350,7 +363,7 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
     if lower_only:
         if any(note['place'] < 0 for note in notes):
             return
-    else:
+    elif len(notes) != sum(map(len, bars)) or not _slur_over_barline(notes):
         # A single downstem can start a slur into voice 1 without a second melody.
         first, second = notes[:2]
         if (lower_rest or len(notes) < 3 or first['voice'] != 2 or first['place'] < 0

@@ -61,6 +61,22 @@ class ScanVoiceTest(unittest.TestCase):
             self.assertFalse(has_unison_stems(head, 10, [other]))
         self.assertFalse(has_unison_stems(dict(cx=100, stems=[left]), 10, [other]))
 
+    def test_slur_across_a_barline(self):
+        head = dict(stems=[dict(direction='down')])
+        first = dict(onset=0, length=1, place=4, voice=2, slur_start=True, head=head)
+        last = dict(onset=1, length=1, place=-1, voice=2, head=head)
+        next_note = dict(onset=0, length=1, place=2, voice=1, head=head)
+        stop = dict(onset=1, length=1, place=-2, voice=1, slur_stop=True, head=dict(stems=[dict(direction='up')]))
+        for change in (dict(slur_stop=True), dict(tie_start=True), dict(rest=True), dict(voice=1),
+                       dict(head=dict(stems=[{}, {}])), dict(head={})):
+            bars = [[first, dict(last, **change)], [next_note, stop]]
+            normalize_choral_voice(bars, 3, 6)
+            self.assertEqual(first['voice'], 2)
+        bars = [[first, last], [next_note, stop]]
+        normalize_choral_voice(bars, 3, 6)
+        self.assertEqual([n['voice'] for bar in bars for n in bar], [1, 1, 1, 1])
+        self.assertTrue(first['slur_start'] and stop['slur_stop'])
+
 
 class WholeChordTest(unittest.TestCase):
     def read(self, places=(2, -3, -5), held=(1, -2, -4), upper=1, tie=False):
