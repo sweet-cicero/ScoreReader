@@ -905,6 +905,23 @@ def read_start(layers: dict, index: int) -> dict:
     staff = layers['staves'][index]
     space = staff['space']
     shape = clef_shape(layers, staff)
+    # A handwritten meter can look like a bass clef when the copy cuts off the real clef.
+    left = float(staff['x0'])
+    if (TIME and shape['clef'] == 'F' and shape['x0'] - left >= 4.5 * space
+            and max(abs(shape['over']), abs(shape['under'])) < 0.4):
+        margin = dict(clef=None, x0=left, x1=left, over=0.0, under=0.0, wide=0.0, left=left)
+        other = _read_start(layers, index, margin)
+        meter = other['time']
+        if (meter and not meter.get('common') and other['key'] <= -2 and not other['gaps']
+                and other['miss'] <= 0.35 and other['end'] <= meter['x0']
+                and all(abs(meter[edge] - shape[edge]) < 0.2 * space for edge in ('x0', 'x1'))):
+            return other
+    return _read_start(layers, index, shape)
+
+
+def _read_start(layers: dict, index: int, shape: dict) -> dict:
+    staff = layers['staves'][index]
+    space = staff['space']
     start = shape['x0'] if shape['clef'] else float(staff['x0'])
     strokes = start_strokes(layers, staff, int(start + 0.8 * space), int(start + 13 * space))
     signs = sign_candidates(layers, staff, strokes)

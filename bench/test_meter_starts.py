@@ -4,7 +4,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from scorereader import meter
+from scorereader import meter, starts
+from scorereader.layers import staff_lines
 
 
 def _opening_meter(x, confidence):
@@ -79,3 +80,35 @@ def test_whole_meter_requires_two_aligned_narrow_digits():
     _, starts, ends = _whole_meter(existing=sign)
     assert ends == [70, 70]
     assert starts[1]['time'] is sign
+
+
+def _meter_after_flats(count):
+    ink = np.zeros((240, 480), np.uint8)
+    staff = dict(x0=40, x1=450, space=20, thick=3, rows=[80 + 20 * i for i in range(5)],
+                 system=0, number=0, top=0, bottom=230)
+    for y in staff['rows']:
+        cv2.line(ink, (40, y), (450, y), 1, 2)
+    for n, place in enumerate([-2, 1, -3][:count]):
+        x, y = 80 + 20 * n, 120 - 10 * place
+        cv2.line(ink, (x, y - 35), (x, y + 8), 1, 3)
+        cv2.ellipse(ink, (x + 5, y), (5, 7), 35, 0, 360, 1, 3)
+    for k, digit in enumerate('34'):
+        cv2.putText(ink, digit, (178, 118 + 40 * k), cv2.FONT_HERSHEY_SIMPLEX, 1.9, 1, 4)
+    lines = staff_lines(ink, [staff])
+    layers = dict(ink=ink, lines=lines, bare=ink & (1 - lines), staves=[staff], space=20, grey=255 - 255 * ink)
+    with patch.object(starts.headnet, 'weights', return_value=None):
+        return starts.read_start(layers, 0)
+
+
+def test_meter_after_a_clipped_bass_clef():
+    for count in (2, 3):
+        row = _meter_after_flats(count)
+        assert row['key'] == -count
+        assert row['key_clef'] == 'F'
+        assert row['end'] < row['time']['x0']
+
+
+def test_one_flat_cannot_identify_a_meter_in_place_of_a_clef():
+    row = _meter_after_flats(1)
+    assert row['clef'] == 'F'
+    assert row['key'] == 0
