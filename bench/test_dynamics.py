@@ -7,6 +7,37 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_vector_downward_stems_and_silent_upper_voice(self):
+        for rest, voice in (((), 1), ((80.1,), 2), ((120,), 2)):
+            staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10, rest_x=rest)
+            notes = [dict(x=x, onset=t, voice=2, length=1) for t, x in enumerate((80, 125, 170))]
+            bar = dict(notes=notes)
+            result, = attach([staff], {0: [bar]}, [dict(x=70, y=80, mark='f')])
+            self.assertEqual((result['voice'], bar['dynamics'][0]['voice']), (voice, voice))
+
+    def test_vector_chord_with_one_downward_stem(self):
+        staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10)
+        notes = [dict(x=80, onset=0, voice=2, length=2, midi=pitch) for pitch in (72, 76)]
+        result, = attach([staff], {0: [dict(notes=notes)]}, [dict(x=70, y=80, mark='f')])
+        self.assertEqual(result['voice'], 1)
+
+    def test_vector_shared_hairpin_keeps_one_voice_at_both_ends(self):
+        staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10)
+        notes = [dict(x=80, onset=0, voice=1, length=4), dict(x=80, onset=0, voice=2, length=3),
+                 dict(x=180, onset=3, voice=2, length=1)]
+        bar = dict(notes=notes)
+        mark = dict(x=80, x2=180, y=80, mark='diminuendo')
+        result, = attach([staff], {0: [bar]}, [mark])
+        self.assertEqual((result['voice'], result['end_onset']), (1, 3))
+        self.assertEqual([m['voice'] for m in bar['dynamics']], [1, 1])
+
+    def test_vector_lower_entry_during_a_held_note(self):
+        staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10)
+        notes = [dict(x=80, onset=0, voice=1, length=4), dict(x=80, onset=0, voice=2, length=2),
+                 dict(x=180, onset=2, voice=2, length=2)]
+        result, = attach([staff], {0: [dict(notes=notes)]}, [dict(x=180, y=80, mark='pp')])
+        self.assertEqual((result['voice'], result['onset']), (2, 2))
+
     def test_diminuendo_before_a_tied_note_on_the_next_system(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=i, number=0)
                   for i, y in enumerate((100, 240))]

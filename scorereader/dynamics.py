@@ -1440,6 +1440,37 @@ def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool)
         wedges[j + 1] = other, middle, end, placement, gap
 
 
+def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, points: list[_Anchor],
+                          staff: dict, bar: dict) -> _Anchor:
+    """Use voice 1 for a shared attack or one line with downward stems."""
+    current = [p for p in points if p.bar == first.bar]
+    if first.rest or not current:
+        return first
+    upper = [p for p in current if p.voice == 1]
+    shared = [p for p in upper if not p.rest and p.onset == first.onset]
+    if shared:
+        # A short wedge can follow the lower line while the upper note continues.
+        if last and last.bar == first.bar and any(p.onset + p.length > last.onset for p in shared):
+            tied = any(n.get('tie_stop') and n['onset'] == first.onset for n in bar['notes'])
+            if tied or (side == 'below' and any(p.length >= 2 * first.length for p in shared)):
+                return first
+        return replace(first, voice=1)
+    if any(p.onset <= first.onset < p.onset + p.length for p in upper):
+        return first
+
+    # A rest above an independent lower entry can be absent from the timed events.
+    gap = staff.get('gap', 0)
+    left = min(p.x for p in current) - gap
+    right = max(p.x for p in current) + gap
+    timed = {p.x for p in current if p.rest}
+    if any(left <= x <= right and x not in timed for x in staff.get('rest_x', ())):
+        return first
+    chord = [p for p in current if p.onset == first.onset and p.voice == 2 and not p.rest]
+    if len(chord) > 1 or (not upper and len(current) > 1):
+        return replace(first, voice=1)
+    return first
+
+
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[dict]) -> list[dict]:
     """Add directions to the source bars. Return one JSON record per printed mark.
 
@@ -1557,6 +1588,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if identity in seen:
             continue
         seen.add(identity)
+        if 'rows' not in staves[i] and first.voice == 2:
+            first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar])
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
         if mark in WORDS:

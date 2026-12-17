@@ -3163,6 +3163,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 for bar in plan:
                     for col in bar:
                         col[0]['voice'] = 1
+            elif width >= 2 and plan and not rests.get(index):
+                # A single line of chords can have downward stems throughout the staff.
+                events = [e for bar in plan for col in bar for e in col]
+                if all(e['voice'] == 2 for e in events):
+                    for event in events:
+                        event['voice'] = 1
             if width == 1 and LETTERS and plan:
                 # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
                 for word in words:
