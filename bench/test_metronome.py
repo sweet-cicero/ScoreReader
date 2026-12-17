@@ -72,6 +72,9 @@ class MetronomeTest(unittest.TestCase):
         after = dict(time=(6, 8, None), notes=[_note(0, 1, 1, 'A', 4, x=302)])
         result, = markings.attach(staves, {0: [before, after]}, [mark])
         self.assertEqual((result['bar'], result['onset']), (1, 0))
+        without_meter = dict(notes=after['notes'])
+        result, = markings.attach(staves, {0: [before, without_meter]}, [mark])
+        self.assertEqual((result['bar'], result['onset']), (1, 0))
         ink[:, 172:] = 0
         self.assertEqual(metronome.scan(layers, staves), [])
 
