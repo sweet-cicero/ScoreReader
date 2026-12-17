@@ -1538,6 +1538,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 previous = music[-1]
                 if abs(previous['y'] - sign['y']) < 0.05 * sign['size'] and 0 < previous['x'] - sign['x'] <= 1.25 * sign['size']:
                     sign['paired_head'] = previous['x']
+                    sign['paired_order'] = len(music)
             music.append(dict(sign, kind=kind))
     # SMuFL uses separate glyphs on the pitch line for the parentheses of a cautionary accidental.
     if parentheses:
@@ -2497,15 +2498,19 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[local[0]['kind']]
                     head['shared_sign'] = True
         elif len(local) == 2 and all('paired_head' in s for s in local):
-            # Use drawing order only when both signs identify distinct heads on the same pitch line.
             positions = {s['paired_head'] for s in local}
+            # Finale draws the upper voice first. The two heads can coincide but have different pitches.
+            if positions == {head['x0']} and local[0]['kind'] != local[1]['kind'] \
+                    and {s['direction'] for s in head['stems']} == {'up', 'down'}:
+                head['voice_signs'] = sorted(local, key=lambda s: s.get('paired_order', 0))
+                continue
             pairs = [h for h in heads if h['staff'] == head['staff'] and h['place'] == head['place']
                      and h['x0'] in positions]
             if len(pairs) == 2 and head in pairs and all(h is head or not h.get('local_signs') for h in pairs):
                 for h in pairs:
                     h['local_signs'] = [s for s in local if s['paired_head'] == h['x0']]
     for head in heads:
-        if head.get('local_signs'):
+        if head.get('local_signs') and 'voice_signs' not in head:
             head['local_signs'].sort(key=lambda s: s['x'], reverse=True)
             sign = head['local_signs'][0]
             head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
@@ -2619,6 +2624,16 @@ def _read(staves, signs, level, upright, shapes, words, title,
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
             plan = staff_columns(staff, own, bars[index], gap)
+            if any('voice_signs' in h for h in own):
+                for event in (e for bar in plan for column in bar for e in column):
+                    head = event['head']
+                    if 'voice_signs' in head:
+                        sign = head['voice_signs'][event['voice'] - 1]
+                        event['head'] = dict(head, local_signs=[sign],
+                                             sign={'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']])
+                        for field in ('accidental', 'parentheses'):
+                            if field in sign:
+                                event['head'][field] = sign[field]
 
             def key_at(x: float) -> int:
                 return next((key for edge, key in reversed(changes[index]) if edge < x), keys[index])

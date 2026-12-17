@@ -181,6 +181,14 @@ class VectorAccidentalsTest(unittest.TestCase):
         self.assertEqual(sorted((n['accidental'], n['accidental_x']) for n in result['notes']),
                          [('flat', 90), ('flat', 96)])
 
+    def test_distinct_pitches_on_overlapping_heads(self):
+        result = _page([
+            _sign('head black', 100, 112.5), _sign('flat', 94, 112.5, 4, paired_head=100, paired_order=4),
+            _sign('head black', 100, 112.5), _sign('natural', 88, 112.5, 4, paired_head=100, paired_order=2),
+        ], [dict(x=100, top=112.5, bottom=128), dict(x=106, top=95, bottom=112.5)])
+        self.assertEqual(sorted((n['voice'], n['accidental'], n['alter'], n['accidental_x']) for n in result['notes']),
+                         [(1, 'natural', 0, 90), (2, 'flat', -1, 96)])
+
     def test_signs_on_two_adjacent_heads(self):
         result = _page([
             _sign('head half', 108, 110), _sign('natural', 88, 110, 4, paired_head=108),
