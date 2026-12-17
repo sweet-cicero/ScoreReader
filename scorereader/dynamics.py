@@ -909,6 +909,17 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
     delta = (x - last.x) / space
     shared = any(p.voice != last.voice and p.time == last.time and not p.rest for p in points)
     if first.bar == last.bar:
+        # In a single melody an isolated down stem can fall between two up stems.
+        # Keep the upper wedge on that melody when it reaches the next barline.
+        if (side == 'above' and first.voice == 2 and not first.rest and not last.rest
+                and abs(first.x - symbol['x']) < space and last.x + space < x):
+            upper = [p for p in points if p.bar == first.bar and p.voice == 1 and not p.rest]
+            if (any(p.onset + p.length == first.onset for p in upper)
+                    and any(p.onset == first.onset + first.length for p in upper)
+                    and not any(p.onset <= first.onset < p.onset + p.length for p in upper)):
+                beat = _at_barline(points, last, x, staff.get('barlines', ()), space, clearance=1)
+                if beat.bar == last.bar + 1 and not beat.rest:
+                    return replace(beat, voice=1)
         # At the margin a wedge can cover the full final note.
         if (last.length <= 1 and x >= staff['x1'] - 2 * space and delta > 3 * last.length
                 and not any(p.time > last.time for p in points)):
@@ -941,6 +952,12 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
             # Near the midpoint between attacks, prefer the downbeat.
             if (p.bar == last.bar and not p.onset and p.length == last.onset
                     and 0 < x - p.x <= last.x - x + 0.25 * space):
+                return p
+            # A short crescendo can cover two eighths before a separate downbeat.
+            if (symbol['mark'] == 'crescendo' and not last.onset and p.bar == first.bar
+                    and abs(first.x - symbol['x']) < space
+                    and first.length == p.length == 0.5 and p.onset == first.onset + first.length
+                    and 0 < x - p.x < last.x - x):
                 return p
             # A wedge over a dotted rhythm can end on its last quarter before the barline.
             if (last.onset == 0 and last.x - x > 3 * space and p.bar == first.bar
@@ -1303,6 +1320,31 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                             and abs(other['x2'] - tip) <= space):
                         attacks.setdefault(p.time, set()).add(k)
             voices = {p.voice for p in anchors[i] if p.time == first.time and not p.rest}
+            # A change of stem direction can put the downbeat in a different voice.
+            # A lower line can also move while the upper line holds the downbeat.
+            downbeat = (first.bar + 1, 0)
+            if len(peers) == 1 and downbeat in peers and last.time != downbeat:
+                next_bar = [p for p in anchors[i] if p.time == downbeat]
+                switched = last.bar == first.bar and not any(p.voice in voices for p in next_bar)
+                for p in next_bar:
+                    held = (last.bar == p.bar and p.voice == 1 and p.voice in voices
+                            and last.voice != p.voice and last.onset < p.length)
+                    if (switched or held) and not p.rest and abs(tip - p.x) <= 3 * space:
+                        voice = first.voice if switched else p.voice
+                        new = replace(p, voice=voice)
+                        events[index] = i, symbol, replace(first, voice=voice), new, events[index][4], space
+                        break
+                if events[index][3] != last:
+                    continue
+            # A parallel eighth can locate the tip within a sustained note before a barline.
+            if len(peers) == 1 and last.time == downbeat and last.x - tip > 3 * space:
+                beat = next(iter(peers))
+                if (beat in attacks and beat[0] == first.bar and beat[1].denominator == 2
+                        and any(p.voice == first.voice and p.bar == beat[0] and not p.rest
+                                and p.onset < beat[1] < p.onset + p.length for p in anchors[i])):
+                    new = replace(last, bar=beat[0], onset=beat[1], x=tip, length=Fraction(0))
+                    events[index] = i, symbol, first, new, events[index][4], space
+                    continue
             # Resolve a near tie between two columns when another part has an unambiguous attack.
             candidates = []
             for p in anchors[i]:
