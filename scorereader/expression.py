@@ -99,6 +99,9 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 256:
         return None
+    if text.count('"') == 2 and 'repeat' in text.lower():
+        # Keep the source title and spacing for export. Use standard quotation marks only for the lookup.
+        text = _quotes(re.sub(' +', ' ', text))
     if repeat_rubric(text):
         return 'repeat'
     if re.fullmatch(r'proceed to the (?:first|second|third|fourth|next) (?:hymn|verse|refrain)(?: of [a-z ]+)?\.', text, re.I):

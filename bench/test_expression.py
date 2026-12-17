@@ -571,6 +571,16 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], '(Repeat the refrain, then continue below)')
         self.assertEqual(expression.without_markings(words, [mark]), [])
 
+    def test_repeat_lookup_with_straight_quotes(self):
+        from scorereader.music import direction_text
+
+        for text in ('And Repeat:  "O Lord..."', '(Repeat Troparion A on previous page: "O Lord...")',
+                     '(repeat "Sing now" above)'):
+            self.assertEqual(expression.normalize(text), 'repeat')
+            self.assertEqual(direction_text(dict(mark='repeat', text=text)), text)
+        for text in ('Repeat "Sing now', 'Repeat the hymn "x|y"', 'They repeat "Sing now".'):
+            self.assertIsNone(expression.normalize(text))
+
     def test_separate_quotation_marks(self):
         for title in [('"', 'O', 'Lord..."'), ('“', 'O', 'Lord...', '”')]:
             words = [_word(t, 45 + i * 25) for i, t in enumerate(('Repeat', *title))]
