@@ -9395,6 +9395,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     parts = [[] for _ in range(width)]
     notes, part_notes = [], []
     note_pairs: list[tuple[dict, dict]] = []
+    heads.extend(_symbols_mod.partial_whole_notes(layers, heads, holds, clefs, keys, symbols['signs'] + found))
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
@@ -10533,6 +10534,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 stem = next((s for s in stems if (s['direction'] == 'up') == (note['voice'] == 1)),
                             stems[0] if len(stems) == 1 else None)
                 conf = _grammar.note_confidence(note, head, stem, bar_sum_ok=bar_sum_ok)
+                if head.get('from_fragment'):
+                    note['from_fragment'] = True
+                    conf = min(conf, 0.5)
                 notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
                                   agreed=note.get('agreed', False), votes=note.get('votes'), confidence=conf,
                                   mark={'wide': int(head['x1'] - head['x0'] + 1), 'high': int(head['y1'] - head['y0'] + 1),
