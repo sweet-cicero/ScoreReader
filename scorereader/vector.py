@@ -2830,6 +2830,30 @@ def _shared_dot(plan: list) -> None:
                 elapsed += following[0]['length']
 
 
+def _join_unisons(bar: list, gap: float) -> None:
+    """Keep an offset whole in the lower voice while the upper voice moves."""
+    if not any({n['voice'] for n in col} == {1, 2} for col in bar):
+        return
+    for i in range(len(bar) - 1, 0, -1):
+        if len(bar[i]) != 1 or len(bar[i - 1]) != 1:
+            continue
+        upper, lower = bar[i - 1][0], bar[i][0]
+        whole = lower.get('head')
+        if (not upper.get('head') or upper['voice'] != 1 or not whole or not whole.get('whole')
+                or whole.get('breve') or lower['length'] != 4 or upper['place'] != lower['place']
+                or not 0 < whole['cx'] - upper['head']['cx'] <= 2.2 * gap):
+            continue
+        # Both voices must fill the same four beats before the next shared column.
+        duration = upper['length']
+        for col in bar[i + 1:]:
+            if len(col) != 1 or col[0]['voice'] != 1 or col[0].get('rest'):
+                break
+            duration += col[0]['length']
+        if duration == 4:
+            lower['voice'] = 2
+            bar[i - 1].extend(bar.pop(i))
+
+
 def _displaced_wholes(plan: list, gap: float) -> None:
     """Join a displaced whole note to the first of two lower half notes."""
     for bar in plan:
@@ -2849,6 +2873,7 @@ def _displaced_wholes(plan: list, gap: float) -> None:
                     and max(head['x0'], high['x0']) <= min(head['x1'], high['x1']) + 0.15 * gap):
                 first.extend(second)
                 del bar[i + 1]
+        _join_unisons(bar, gap)
 
 
 def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) -> dict[int, int]:
