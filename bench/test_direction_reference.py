@@ -139,6 +139,58 @@ class DirectionReferenceTest(unittest.TestCase):
         labels = assignments([words, equation], self.spans, self.paths)
         self.assertEqual([m['mark'] for m in labels], ['allegro'])
 
+    def test_close_staves_and_a_shared_gap(self):
+        lower = [_line(20, y, 410, y) for y in range(115, 136, 5)]
+        paths = self.paths + lower + [_line(83, 107, 83, 125)]
+        spans = self.spans + [_symbol('?', 28, 120), _symbol('œ', 80, 125)]
+        level = dict(self.level, x=80, y=150)
+        mark, = assignments([level], spans, paths)
+        self.assertEqual((mark['staff'], mark['placement']), (1, 'below'))
+        self.assertEqual(assignments([dict(level, y=102)], spans, paths), [])
+
+    def test_uniform_small_heads_and_mixed_cue(self):
+        heads = [dict(s, size=16.5) for s in self.spans[1:]]
+        for font in ('Maestro', 'EngraverFontSet', 'Petrucci'):
+            spans = [self.spans[0], *(dict(h, font=font) for h in heads)]
+            mark, = assignments([self.level], spans, self.paths)
+            self.assertEqual(mark['onset'], 3)
+        mixed = [self.spans[0], heads[0], *self.spans[2:]]
+        self.assertEqual(assignments([self.level], mixed, self.paths), [])
+
+    def test_private_music_subset(self):
+        chars = []
+        for code, x, y, width in ((0xf026, 28, 85, 13.52), (0xf0cf, 80, 80, 5.84), (0xf0fa, 110, 80, 5.84)):
+            chars.append((code, 0, (x - width / 2, y), (x - width / 2, y - 8, x + width / 2, y)))
+        span = dict(font='CIDFont+X', size=20, chars=chars)
+        mark, = assignments([dict(self.level, x=110)], [span], self.paths)
+        self.assertEqual(mark['onset'], 1)
+        self.assertEqual(assignments([self.tempo], [dict(span, chars=chars[1:])], self.paths), [])
+
+    def test_horizontal_and_sloped_beams(self):
+        heads = [*self.spans[:2], _symbol('œ', 110), self.spans[-1]]
+        block = dict(type='f', rect=(83, 61, 113, 63.5), items=[('re', (83, 61, 113, 63.5), 1)])
+        slope = dict(type='f', rect=(83, 61, 113, 64.5), items=[
+            ('l', (83, 61), (113, 62)), ('l', (113, 62), (113, 64.5)), ('l', (113, 64.5), (83, 63.5))])
+        strokes = dict(type='s', rect=(83, 61, 113, 63.5), items=[
+            ('l', (83, 61 + i / 10), (113, 61 + i / 10)) for i in range(26)])
+        for beam in (block, slope, strokes):
+            mark, = assignments([self.level], heads, self.paths + [beam])
+            self.assertEqual(mark['onset'], 1)
+        self.assertEqual(assignments([self.level], heads, self.paths + [slope, block]), [])
+        self.assertEqual(assignments([self.level], self.spans, self.paths + [block]), [])
+
+    def test_slur_above_stems(self):
+        slur = dict(type='fs', rect=(83, 59, 113, 64), items=[
+            ('c', (83, 64), (93, 59), (103, 59), (113, 64)), ('c', (113, 64), (103, 60), (93, 60), (83, 64))])
+        mark, = assignments([self.level], self.spans, self.paths + [slur])
+        self.assertEqual(mark['onset'], 3)
+
+    def test_adjacent_level_makes_a_hairpin_end_uncertain(self):
+        wedge = dict(mark='crescendo', x=80, y=55, x2=110)
+        next_level = dict(self.level, x=134, y=55)
+        marks = assignments([wedge, next_level], self.spans, self.paths)
+        self.assertEqual([m['mark'] for m in marks], ['mf'])
+
     def test_whole_note_and_empty_bars(self):
         spans = [self.spans[0], _symbol('w', 140)]
         paths = self.lines + [_line(x, 70, x, 90) for x in (65, 100)]

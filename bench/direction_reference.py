@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 from bench.dynamics_reference import _glyph as _level
-from bench.markings_reference import _ENGLISH_TEMPO, _FONTS, _glyph, _visible_spans
+from bench.markings_reference import _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
 
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
 _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
@@ -23,7 +23,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 }
 _NOTES = {'w': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
-_READABLE = {'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro'}
+_READABLE = {'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -43,13 +43,44 @@ def _merge(lines):
         yield (first[0] + last[0]) / 2, *first[1:]
 
 
+def _beam_paths(path):
+    """Separate straight beams from curved slurs. Keep unknown fills as timing limits."""
+    items = path['items']
+    if path['type'] in ('f', 'fs'):
+        x0, y0, x1, y1 = path['rect']
+        if x1 - x0 <= 5 or y1 - y0 <= 1 or any(i[0] == 'c' for i in items):
+            return
+        height = 0
+        if len(items) == 1 and items[0][0] == 're':
+            height = y1 - y0
+        elif len(items) in (3, 4) and all(i[0] == 'l' for i in items):
+            points = sorted(set(tuple(p) for i in items for p in i[1:3]))
+            if len(points) == 4:
+                (a, b), (c, d), (e, f), (g, h) = points
+                if abs(a - c) < 0.1 and abs(e - g) < 0.1 and abs((d - b) - (h - f)) < 0.1:
+                    height = d - b
+        yield x0, y0, x1, y1, height
+    elif len(items) >= 5:
+        # Some printers use many short parallel strokes instead of a filled path.
+        strokes = {}
+        for item in items:
+            if item[0] != 'l':
+                continue
+            (a, b), (c, d) = sorted(item[1:3])
+            if 6 < c - a < 100 and abs(d - b) < 0.5 * (c - a):
+                strokes.setdefault((a, c), []).append((b, d))
+        for (x0, x1), ys in strokes.items():
+            if len(ys) >= 5:
+                left, right = zip(*ys)
+                if max(left) - min(left) > 1:
+                    yield x0, min(min(left), min(right)), x1, max(max(left), max(right)), max(left) - min(left)
+
+
 def _staves(paths: list[dict]):
     """Keep only complete sets of five equally spaced staff lines."""
     lines, vertical, beams = [], [], []
     for path in paths:
-        x0, y0, x1, y1 = path['rect']
-        if path['type'] in ('f', 'fs') and x1 - x0 > 5 and y1 - y0 > 1:
-            beams.append((x0, y0, x1, y1))
+        beams.extend(_beam_paths(path))
         for item in path['items']:
             if item[0] != 'l':
                 continue
@@ -71,7 +102,7 @@ def _staves(paths: list[dict]):
         for j, (y, x0, x1) in enumerate(rows[i:i + 5]):
             if abs(y - top - j * space) > 0.4 or abs(x0 - left) > 1 or abs(x1 - right) > 1:
                 return
-        if len(rows) > i + 5 and rows[i + 5][0] < top + 10 * space:
+        if len(rows) > i + 5 and rows[i + 5][0] < top + 8.5 * space:
             return
         yield top, left, right, space, vertical, beams
 
@@ -121,6 +152,29 @@ def _length(group, stems, symbols, x, space) -> float | None:
     return duration
 
 
+def _beamed(stems, strokes, beams, space) -> bool | None:
+    """Require a single beam with a stem at both ends for each voice."""
+    count = 0
+    for x, low, high in stems:
+        hits = [(a, b, c, d, h) for a, b, c, d, h in beams
+                if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1]
+        if not hits:
+            continue
+        if len(hits) != 1:
+            return
+        a, b, c, d, h = hits[0]
+        if not 0.35 <= h / space <= 0.65 or not any(b - 1 <= y <= d + 1 for y in (low, high)):
+            return
+        if not all(any(abs(s - end) < 0.2 * space and b - 1 <= y <= d + 1
+                       for s, u, v in strokes for y in (u, v)) for end in (a, c)):
+            return
+        count += 1
+    if not count:
+        return False
+    if count == len(stems):
+        return True
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
     """Require one matching stem per note except for whole notes."""
     limit = min(blockers, default=float('inf'))
@@ -162,17 +216,17 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
         elif split and len(stems) == 1 and stems[0][0] < x:
             # A lone downward stem can identify the lower voice or a shared note.
             return
-        yield x, group[0][0], onset
-        if any(x0 - 1 <= stem <= x1 + 1 and y0 - 1 <= high and low <= y1 + 1
-               for stem, low, high in stems for x0, y0, x1, y1 in beams):
-            return
+        yield x, group[0][0], onset, len(group)
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
         length = _length(group, stems, signs, x, space)
         if not length:
             return
-        onset += length
+        beam = _beamed(stems, strokes, beams, space)
+        if beam is None or (beam and (durations != {1} or any(sign for _, _, sign in signs))):
+            return
+        onset += length / 2 if beam else length
 
 
 def _events(spans: list[dict], geometry, staff):
@@ -183,10 +237,13 @@ def _events(spans: list[dict], geometry, staff):
     rests, symbols = [], []
     cue = False
     previous = set()
+    # Some scores scale down every notehead. Do not promote small cues next to regular notes.
+    normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
+                  and 3.2 <= s['size'] / space <= 4.15
+                  and any(top - 4 * space < y < bottom + 4 * space and chr(code) in _NOTES
+                          for code, _, (_, y), _ in s['chars'])), default=4)
     for span in spans:
         font, size = span['font'], span['size']
-        if size <= 0 or font not in _FONTS or span.get('type') == 3 or span.get('opacity') == 0:
-            continue
         for code, gid, (x, y), box in span['chars']:
             if y >= bottom + 4 * space:
                 continue
@@ -201,9 +258,10 @@ def _events(spans: list[dict], geometry, staff):
             ch = chr(code)
             if kind in ('treble', 'bass') and abs(y - top - (3 if kind == 'treble' else 1) * space) < 0.25 * space:
                 clefs.append(center)
-            elif font in _READABLE and ch in _NOTES and abs(size / space - 4) < 0.15:
+            elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
-            elif kind in ('sharp', 'flat', 'natural') or ch in '0123456789cC ' or 0xe080 <= code <= 0xe08b:
+            elif (kind in ('sharp', 'flat', 'natural') or ch in '0123456789cC ' or 0xe080 <= code <= 0xe08b
+                  or 0xf030 <= code <= 0xf039 or code == 0xf043):
                 continue
             elif _level(font, code, gid, width):
                 continue
@@ -234,12 +292,16 @@ def _events(spans: list[dict], geometry, staff):
         limits = [x for x in blockers if start <= x < end]
         pauses = [r for r in rests if start < r[0] < end]
         signs = [s for s in symbols if start < s[0] < end]
-        for x, y, onset in _attacks(notes, strokes, beams, limits, space, split, pauses, signs):
-            yield x, y, bar, onset, start
+        for x, y, onset, count in _attacks(notes, strokes, beams, limits, space, split, pauses, signs):
+            yield x, y, bar, onset, start, count
 
 
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
+    visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
+    aliases = _subset_fonts(visible)
+    spans = [dict(s, font=aliases.get(s['font'], s['font'])) for s in visible
+             if s['font'] in _FONTS or s['font'] in aliases]
     staves = list(_staves(paths))
     found = []
     for staff, geometry in enumerate(staves):
@@ -260,7 +322,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list
                 continue
             if events is None:
                 events = list(_events(spans, geometry, staff))
-            aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start in events
+            aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
             if len(aligned) != 1:
@@ -275,8 +337,14 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list
                     continue
             anchor = {key: mark[key] for key in ('mark', 'x', 'y', 'size', 'text') if key in mark}
             if name in _WEDGES:
-                ends = [(b, t) for x2, _, b, t, _ in events if 'x2' in mark and abs(x2 - mark['x2']) < 0.8 * space]
-                if len(ends) != 1 or ends[0] <= (bar, onset):
+                ends = [(b, t, count) for x2, _, b, t, _, count in events
+                        if 'x2' in mark and abs(x2 - mark['x2']) < 0.8 * space]
+                if len(ends) != 1 or ends[0][:2] <= (bar, onset):
+                    continue
+                # A single head at the tip can precede the intended level on the next note.
+                if ends[0][2] == 1 and any(
+                        level['mark'] in _LEVELS and 0 < level['x'] - mark['x2'] < 6 * space
+                        and abs(level['y'] - y) < 1.5 * space for level in marks):
                     continue
                 anchor.update(x2=mark['x2'], end_bar=ends[0][0], end_onset=ends[0][1])
             found.append(dict(anchor, staff=staff, bar=bar, onset=onset, voice=1, placement=placement,
