@@ -272,12 +272,12 @@ def _scan_beats(ink, space, rects):
             yield beat, left, btop, x, y, w
 
 
-def beat_tops(ink, space: float) -> list[int]:
-    """Find the top rows of beats with an equals sign before page cropping and OCR."""
+def beat_tops(ink, space: float) -> list[tuple[int, int]]:
+    """Find the upper left corners of beats with an equals sign before page cropping and OCR."""
     import cv2
 
     rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    return [int(top) for _, _, top, _, _, _ in _scan_beats(ink, space, rects)]
+    return [(int(left), int(top)) for _, left, top, _, _, _ in _scan_beats(ink, space, rects)]
 
 
 def scan(layers: dict, staves: list[dict]) -> list[dict]:
