@@ -51,6 +51,15 @@ class TestReference(unittest.TestCase):
         page.get_texttrace = lambda: []
         self.assertEqual(reference(page), {'coverage': 'unsupported', 'marks': []})
 
+    def test_asymmetric_and_filled_wedges(self):
+        tilted = _path(((20, 25), (80, 17)), ((21, 12), (80, 17)))
+        polygon = [(10, 44), (70, 40), (70, 41), (20, 44.5), (70, 48), (70, 49), (10, 45)]
+        filled = dict(type='f', items=[('l', a, b) for a, b in zip(polygon, polygon[1:])])
+        marks = _wedges([tilted, filled])
+        self.assertEqual([m['mark'] for m in marks], ['diminuendo', 'crescendo'])
+        self.assertEqual(marks[1]['x'], 10)
+        self.assertEqual(marks[1]['x2'], 70)
+
     def test_hairpins(self):
         paths = [_path(((104.48, 46), (24.48, 50)), ((24.54, 50), (104.54, 54))),
                  _path(((110, 46), (191, 49))), _path(((110, 54), (191, 51)))]

@@ -85,22 +85,33 @@ def _labels(spans: list[dict]) -> list[dict]:
 
 
 def _wedges(paths: list[dict]) -> list[dict]:
-    """Identify pairs of sloping strokes with a common horizontal span and a level center."""
+    """Locate strokes and filled polygons that form a hairpin."""
     groups = {}
     for path in paths:
-        if path['type'] not in ('s', 'fs') or path['width'] > 2 or path.get('stroke_opacity') == 0:
+        items = path['items']
+        if path['type'] == 'f':
+            # A filled hairpin has two long outside edges and two shorter inside edges.
+            # Short filled wedges usually represent accents.
+            if len(items) != 6 or path.get('fill_opacity') == 0 or any(i[0] != 'l' for i in items):
+                continue
+            edges = sorted(items, key=lambda i: abs(i[2][0] - i[1][0]), reverse=True)
+            lengths = [abs(i[2][0] - i[1][0]) for i in edges]
+            if lengths[1] < 14 or lengths[3] < lengths[0] / 2 or lengths[4] > 1:
+                continue
+            items = edges[:2]
+        elif path['type'] not in ('s', 'fs') or path['width'] > 2 or path.get('stroke_opacity') == 0:
             continue
-        for item in path['items']:
+        for item in items:
             if item[0] != 'l':
                 continue
             (x, y), (end, y2) = sorted(item[1:3])
-            if end - x < 7 or not 0.4 <= abs(y2 - y) <= 0.40 * (end - x):
+            if end - x < 9 or not 0.1 <= abs(y2 - y) <= 0.5 * (end - x):
                 continue
             # Thin parallel strokes can form a single printed arm.
             key = (round(x, 2), round(end, 2))
             if key not in groups:
                 key = next((pair for pair in groups
-                            if abs(pair[0] - x) <= 0.3 and abs(pair[1] - end) <= 0.3), key)
+                            if abs(pair[0] - x) <= 2 and abs(pair[1] - end) <= 2), key)
             groups.setdefault(key, []).append((x, y, end, y2))
     marks = []
     for lines in groups.values():
@@ -114,14 +125,14 @@ def _wedges(paths: list[dict]) -> list[dict]:
                 arms.append([line])
         centers = [tuple(sum(column) / len(group) for column in zip(*group)) for group in arms]
         for (x, y, end, y2), (a, b, right, b2) in combinations(centers, 2):
-            if (y - y2) * (b - b2) >= 0 or abs(y + b - y2 - b2) > 1:
+            if (y - y2) * (b - b2) >= 0:
                 continue
-            if abs(x - a) > 0.3 or abs(end - right) > 0.3:
+            if abs(x - a) > 2 or abs(end - right) > 2:
                 continue
             left_gap, right_gap = abs(y - b), abs(y2 - b2)
             opening = max(left_gap, right_gap)
             # A wedge at a system break can have two open ends.
-            if not 2 <= opening <= 24 or min(left_gap, right_gap) > 0.45 * opening:
+            if not 2 <= opening <= 28 or min(left_gap, right_gap) > 0.45 * opening:
                 continue
             marks.append(dict(mark='crescendo' if left_gap < right_gap else 'diminuendo',
                               x=(x + a) / 2, y=(y + y2 + b + b2) / 4, x2=(end + right) / 2,
