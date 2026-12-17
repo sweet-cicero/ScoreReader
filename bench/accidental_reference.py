@@ -29,7 +29,7 @@ def _anchors(spans: list[dict]):
             continue
         if font not in _FONTS:
             text = ''.join(chr(item[0]) for item in run['chars']).strip().lower()
-            if text in ('t.', 'ten.', 'tenor', 'tenors'):
+            if text in ('t.', 'ten.', 'tenor', 'tenors') or (text == 't' and run['chars'][0][0] == ord('T')):
                 tenors.append(run['chars'][0][2])
             continue
         for code, _, (x, y), box in run['chars']:
@@ -53,7 +53,7 @@ def _anchors(spans: list[dict]):
                 glyphs[kind, round(x, 2), round(y, 2)] = (x, y, size, font)
     # A tenor sings the written treble pitch one octave lower. Require a printed cue.
     for i, (x, y, size, pitch, font) in enumerate(clefs):
-        tenor = any(0 < x - a < 5 * size and abs(y - b) < 0.6 * size for a, b in tenors)
+        tenor = any(0 < x - a < 5 * size and abs(y - b) < 0.80 * size for a, b in tenors)
         octave = any(abs(x - a) < 0.2 * size and 0.4 < (b - y) / size < 0.6 for a, b in octave_marks)
         if pitch == 'G4' and (tenor or octave):
             clefs[i] = (x, y, size, 'G3', font)
@@ -93,10 +93,11 @@ def _staff_lines(drawings):
 def _pitch(head, clefs, staves=(), *, small=False):
     """Use one eighth of the staff height for each diatonic step."""
     x, y, size, font = head
-    choices = []
+    # A PDF can paint the same clef once for each voice.
+    choices = set()
     for cx, cy, em, pitch, face in clefs:
         # A grace note can have a smaller head than the other notes on this staff.
-        same_size = 0.45 <= size / em <= 0.90 if small else 0.90 < size / em < 1.10
+        same_size = 0.45 <= size / em <= 0.90 if small else 0.90 < size / em < 1.20
         if x <= cx or not same_size:
             continue
         # A score can use a Maestro clef and Petrucci heads on one staff.
@@ -108,9 +109,10 @@ def _pitch(head, clefs, staves=(), *, small=False):
         rows = [s for left, right, s in staves if left <= cx < x <= right
                 and abs(s[anchor] - cy) < 0.06 * em]
         if len(rows) == 1:
-            cy = rows[0][line]
+            # PDF coordinates can have coarse rounding. Use the outer lines to measure the internal lines.
             height = rows[0][4] - rows[0][0]
-        elif rows or font != face or face in ('Petrucci', 'NWC2STDA', 'Vivo'):
+            cy = rows[0][0] + line * height / 4
+        elif rows or size / em >= 1.10 or font != face or face in ('Petrucci', 'NWC2STDA', 'Vivo'):
             continue
         else:
             height = em
@@ -123,8 +125,8 @@ def _pitch(head, clefs, staves=(), *, small=False):
             continue
         index = _NAMES.index(pitch[0]) + round(offset)
         octave, step = divmod(index, 7)
-        choices.append((_NAMES[step], int(pitch[1]) + octave, pitch, round(cy, 2)))
-    return choices[0] if len(choices) == 1 else None
+        choices.add((_NAMES[step], int(pitch[1]) + octave, pitch, round(cy, 2)))
+    return choices.pop() if len(choices) == 1 else None
 
 
 def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list, Counter]:
@@ -144,7 +146,12 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
         if not head or not sign:
             skipped['missing_anchor'] += 1
             continue
-        if not (0 < head[0] - sign[0] < 1.5 * head[2] and abs(head[1] - sign[1]) < 0.055 * head[2]):
+        distance = abs(head[1] - sign[1])
+        # A displaced natural can sit between two pitch levels. Reject competing noteheads.
+        conflict = distance >= 0.055 * head[2] and any(
+            kind == 'head' and other != head and sign[0] < other[0] < head[0] + 0.3 * head[2]
+            and abs(other[1] - sign[1]) <= distance for (kind, _, _), other in glyphs.items())
+        if not (0 < head[0] - sign[0] < 1.5 * head[2] and distance < 0.075 * head[2]) or conflict:
             skipped['uncertain_alignment'] += 1
             continue
         pitch = _pitch(head, clefs, staves)

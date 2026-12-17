@@ -9,6 +9,23 @@ def symbol(char, x, y, size=24):
 
 
 class AccidentalReferenceTest(unittest.TestCase):
+    def test_repeat_print_of_clef_and_enlarged_head(self):
+        clefs = [(40, 90, 20, 'Maestro'), (40.001, 90.001, 20, 'Maestro')]
+        clefs = [(x, y, size, 'G4', face) for x, y, size, face in clefs]
+        head = (100, 85, 23, 'Maestro')
+        self.assertIsNone(_pitch(head, clefs))
+        staff = [(20, 200, [75, 80, 85, 90, 95])]
+        self.assertEqual(_pitch(head, clefs, staff)[:2], ('B', 4))
+
+    def test_displaced_sign_requires_a_unique_head(self):
+        spans = [symbol('&', 30, 90), symbol('n', 81, 88.4), symbol('œ', 90, 90)]
+        mark = dict(mark='natural', x=81, y=88.4, target_x=90, target_y=90)
+        labels, _ = pitch_labels([mark], spans)
+        self.assertEqual(len(labels), 1)
+        labels, skipped = pitch_labels([mark], [*spans, symbol('œ', 90, 87)])
+        self.assertFalse(labels)
+        self.assertEqual(skipped, {'uncertain_alignment': 1})
+
     def test_printed_tenor_label(self):
         cue = dict(font='Times', size=10, chars=[(ord(c), 0, (12, 90), (12, 80, 16, 90)) for c in 'T.'])
         clef = symbol('&', 30, 90)
