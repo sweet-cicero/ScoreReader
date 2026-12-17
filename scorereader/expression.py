@@ -24,8 +24,12 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
+_ENDING_STARTS = {
+    '1st', '2nd', '3rd', 'alternate', 'alternative', 'at', 'choir', 'clergy', 'final', 'finale', 'first',
+    'for', 'if', 'ikos', 'intermediate', 'last', 'oikos', 'optional', 'original', 'prior', 'third', 'typical',
+}
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
-_STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
+_STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
@@ -71,6 +75,23 @@ _TEMPOS = frozenset({
 
 _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.I)
 _SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
+_ENDING_LABEL = re.compile(
+    r'(?:(?:intermediate|final|original|alternate|alternative|typical|optional|o?ikos|for the|prior to final|'
+    r'optional third|final refrain|2nd|3rd) ending|final (?:time|refrain|phrase|cadence)|finale|'
+    r'(?:last|first) time only|last time|third and final time|at the third time, end with the following|'
+    r'if repeated|third time: (?:clergy|choir|people)|choir: first and third time|clergy: second and fourth time|'
+    r'1st ending (?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)):?', re.I)
+
+
+def ending_label(text: str) -> bool:
+    """Identify a direction above the start of a repeated passage or its alternate ending."""
+    if text.startswith('*'):
+        text = text[1:].removeprefix(')').strip()
+    if text.startswith('(') and text.endswith(')'):
+        text = text[1:-1].strip()
+    return text in ('Final', 'Final:', 'FINAL:') or bool(_ENDING_LABEL.fullmatch(text))
+
+
 _RUBRIC = re.compile(
     r'\[repeat (?:the above|[\w ]+…|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
     r'|\(twice, without a verse in between\)'
@@ -101,7 +122,7 @@ _RUBRIC = re.compile(
 
 
 def repeat_rubric(text: str) -> bool:
-    return bool(_SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
+    return bool(ending_label(text) or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
                 or text.lower() == '(repeat).')
 
 
@@ -216,7 +237,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     first = row[start]
     height = first['bottom'] - first['top']
     key = _key(first['text']).split(' ')[0]
-    repeat = key in _REPEAT_STARTS or key in ('sing', 'sung') or _numeric_start(first['text'], row, start)
+    repeat = (key in _REPEAT_STARTS or key in _ENDING_STARTS or key in ('sing', 'sung')
+              or _numeric_start(first['text'], row, start))
     limit = 20 if repeat or key in ('sung', 'optional') else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
@@ -343,6 +365,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark == 'repeat':
+        # A modifier of a tempo change must not start another instruction.
+        if (word['text'].lower() in ('last', 'final') and row[end - 1]['text'].lower() == 'time'
+                and any(normalize(w['text']) in _TEMPO_CHANGES for w in row[:i])):
+            return True
+        # A drone pitch, reference star, or pass number can sit beside an ending label.
+        if (ending_label(' '.join(w['text'] for w in row[i:end]))
+                and all(not w or re.fullmatch(r'[A-G][♯♭♮]?|Un[.]|[*][)]?|[1-9][.]', w['text']) for w in (before, after))):
+            return False
         # A direction to read a verse can end with a separate repeat command.
         if (before and before['text'].endswith(('"', '”')) and not after
                 and _key(word['text']) == 'repeat' and end > i + 1
@@ -432,7 +462,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     third = _THIRD_PASS.fullmatch(text)
-    ending = text.lower() in ('intermediate ending', 'final ending')
+    ending = ending_label(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
     if count and text.isupper() and 'lines' in staves[0]:
@@ -467,6 +497,8 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
                   and text.lower().startswith('repeat '))
         if ending and not (lines[0] - 9 * space <= y < lines[0]):
+            continue
+        if text.lower() in ('2nd ending', '3rd ending') and x0 > staff['x0'] + 14 * space:
             continue
         if third:
             # A third pass starts at the first event of the next staff or at an interior ending.
@@ -729,7 +761,13 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 # A PDF can put each bracket in a separate word.
                 left = row[i - 1]['text']
                 prefix = ' '.join(w['text'] for w in row[:i]) + ' '
-                if (left, text[-1]) in (('(', ')'), ('[', ']')):
+                if (left == ')' and i >= 2 and row[i - 2]['text'] == '*' and ending_label(text)
+                        and word['x0'] - row[i - 2]['x1'] <= height):
+                    start, word, text = i - 2, row[i - 2], '*)' + text
+                elif (left in ('*', '*)') and ending_label(text)
+                      and word['x0'] - row[i - 1]['x1'] <= height * 0.2):
+                    start, word, text = i - 1, row[i - 1], left + text
+                elif (left, text[-1]) in (('(', ')'), ('[', ']')):
                     start, word, text = i - 1, row[i - 1], left + text
                 elif _REPEAT_PREFIX.fullmatch(prefix) and normalize(prefix + text) == 'repeat':
                     start, text = 0, prefix + text

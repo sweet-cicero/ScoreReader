@@ -59,6 +59,30 @@ class NavigationPositionTest(unittest.TestCase):
         event, = markings.attach([_staff()], {0: bars}, signs)
         self.assertEqual((event['bar'], event['onset']), (0, 4))
 
+    def test_printed_directions_for_alternate_endings(self):
+        for text in ('Final ending:', '(if repeated)', '(Last time only)', 'Original Ending',
+                     'Final refrain ending:', 'Alternate Ending', '1st Ending Monday', '2nd Ending',
+                     'For the ending:', 'At the third time, end with the following:', 'Optional Third Ending',
+                     'Third and final time', 'THIRD TIME: Clergy', 'Choir: First and third time',
+                     'Prior to final ending', 'Clergy: Second and fourth time', 'Final Cadence'):
+            with self.subTest(text=text):
+                staves = [_staff(), _staff(200, 1)]
+                signs = expression.vector(_words(text, 58, 171), staves)
+                event, = markings.attach(staves, {1: [dict(notes=[_note(70), _note(230, 1)])]}, signs)
+                self.assertEqual((event['text'], event['mark'], event['staff'], event['onset']),
+                                 (text, 'repeat', 1, 0))
+
+    def test_printer_splits_reference_star_and_parenthesis(self):
+        words = _words('* ) ALTERNATIVE ENDING:', 48, 70, width=10)
+        sign, = expression.vector(words, [_staff()])
+        self.assertEqual((sign['text'], sign['box'][0]), ('*)ALTERNATIVE ENDING:', 48))
+
+    def test_ending_descriptions_in_lyrics_and_prose(self):
+        for text, y in [('the final time we sing', 70), ('the final ending', 70), ('final time', 165),
+                        ('Final Litany', 70), ('An alternate ending is available', 70)]:
+            with self.subTest(text=text):
+                self.assertEqual(expression.vector(_words(text, 58, y), [_staff()]), [])
+
     def test_lowercase_fine_after_a_shared_final_barline(self):
         staves = [_staff(), _staff(220)]
         word = dict(_words('fine', 520, 180)[0], fontname='Times-Italic')
