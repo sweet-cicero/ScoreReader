@@ -141,16 +141,50 @@ def _deskew_byz(clean: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(clean, mat, (w, h), flags=cv2.INTER_LINEAR, borderValue=255)
 
 
-def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int, *, margin=False) -> dict | None:
-    # One descending neume can fall below the row projection threshold.
-    # Require two duration dots, a martyria to the right, and lyrics below.
+def _margin_martyria(ccs, y, scale, width):
+    """Find both parts of a martyria at the right margin."""
+    right = [(a, b, u, v) for _, a, b, u, v, _, _ in ccs
+             if a > 0.70 * width and y <= b < y + 95 * scale]
+    return [(a, u) for a, b, u, v in right
+            if 12 * scale <= u <= 35 * scale and 18 * scale <= v <= 50 * scale
+            and b - y <= 36 * scale and any(
+                abs(c + p / 2 - a - u / 2) <= 12 * scale and 0 < d - b - v <= 30 * scale
+                and 28 * scale <= p <= 60 * scale and 22 * scale <= q <= 52 * scale
+                for c, d, p, q in right)]
+
+
+def _ending_candidates(ccs, first, scale, width):
+    """Check for a descending sign after a full row."""
     if first['x_span'] < 0.65 * width or first['n_wide'] < 10:
-        return None
+        return
     pieces = [(x, y, w, h) for _, x, y, w, h, _, _ in ccs
               if x < 0.35 * width and 130 * scale <= y - first['yc'] <= 470 * scale]
     for x, y, w, h in pieces:
-        if not (x < 0.20 * width and 33 * scale <= w <= 70 * scale and 1.4 * h <= w <= 2.3 * h):
+        if x < 0.20 * width and 33 * scale <= w <= 70 * scale and 1.4 * h <= w <= 2.3 * h:
+            yield x, y, w, h, pieces
+
+
+def _klasma_ending(ccs, first, scale, width):
+    """Find a single descending sign with a klasma above it and a syllable below it."""
+    for x, y, w, h, pieces in _ending_candidates(ccs, first, scale, width):
+        if not any(abs(a - x) < 0.25 * w and 0.6 * w < u < w and 0.3 * h < v < 0.75 * h
+                   and 0 < y - b - v < 0.5 * h for a, b, u, v in pieces):
             continue
+        marks = _margin_martyria(ccs, y, scale, width)
+        letters = [(b, b + v) for a, b, u, v in pieces
+                   if x - w <= a < x + 3 * w and 40 * scale <= b - y - h <= 95 * scale
+                   and 11 * scale <= u <= 40 * scale and 16 * scale <= v <= 50 * scale]
+        if len(marks) == 1 and len(letters) >= 3:
+            a, u = marks[0]
+            return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=2, x_span=a + u - x,
+                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), klasma_ending=True)
+    return None
+
+
+def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int, *, margin=False) -> dict | None:
+    # One descending neume can fall below the row projection threshold.
+    # Require two duration dots, a martyria to the right, and lyrics below.
+    for x, y, w, h, pieces in _ending_candidates(ccs, first, scale, width):
         dots = sorted((a, b) for a, b, u, v in pieces
                       if x <= a <= x + w and 4 * scale <= b - y - h <= 22 * scale
                       and 7 * scale <= u <= 17 * scale and 6 * scale <= v <= 16 * scale)
@@ -171,14 +205,7 @@ def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int, *, ma
             if not any(2.8 * v < c - a < 8 * v and abs(b - d) < 0.2 * v and abs(v - q) < 0.2 * v
                        for a, b, _, v in brackets for c, d, _, q in brackets):
                 continue
-            right = [(a, b, u, v) for _, a, b, u, v, _, _ in ccs
-                     if a > 0.70 * width and y <= b < y + 95 * scale]
-            marks = [(a, u) for a, b, u, v in right
-                     if 12 * scale <= u <= 35 * scale and 18 * scale <= v <= 50 * scale
-                     and b - y <= 36 * scale and any(
-                         abs(c + p / 2 - a - u / 2) <= 12 * scale and 0 < d - b - v <= 30 * scale
-                         and 28 * scale <= p <= 60 * scale and 22 * scale <= q <= 52 * scale
-                         for c, d, p, q in right)]
+            marks = _margin_martyria(ccs, y, scale, width)
         if len(marks) == 1 and len(letters) >= 2:
             a, u = marks[0]
             return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=2, x_span=a + u - x,
@@ -405,6 +432,8 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
             if following['yc'] - prior['yc'] < 380 * scale:
                 continue
             ending = _dipli_ending(ccs, prior, scale, w, margin=True)
+            if ending is None:
+                ending = _klasma_ending(ccs, prior, scale, w)
             if ending and ending['lyr_y1'] + 60 * scale < following['y0']:
                 endings.append(ending)
         if endings:
@@ -686,6 +715,53 @@ def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
     if float(np.median(dys)) < 95.0 * seg['scale']:
         return False
     return True
+
+
+def _duration_crop(crop: np.ndarray, timing: int) -> tuple[np.ndarray, str] | None:
+    """Keep the duration sign when the letters of a bold ison label touch."""
+    size = crop.shape[0]
+    if not np.any(crop[:size // 8] > 0.4):
+        return None
+    ink = (crop > 0.4).astype(np.uint8)
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    if len(rects) != 3:
+        return None
+    label, middle, lower = sorted(rects.tolist(), key=lambda r: r[1])
+    _, y, w, h, _ = label
+    if not (0.25 * size < w < 0.45 * size and 1.6 * h < w < 3 * h and y + h < 0.24 * size
+            and middle[1] - y - h > 0.08 * size):
+        return None
+    _, b, u, v, _ = middle
+    _, top, width, height, _ = lower
+    if (timing == TIME_TO_ID['none'] and width > 0.65 * size and 0.45 * size < top < 0.6 * size and height < 0.16 * size
+            and 0.25 * width < u < 0.5 * width and 1.8 * v < u < 3.5 * v and 0 < top - b - v < 0.2 * width):
+        # The short klasma above the oligon adds one beat.
+        cleaned = crop.copy()
+        cleaned[:y + h + 1] = 0
+        return cleaned, 'klasma'
+    if (timing == TIME_TO_ID['dipli'] and u > 0.65 * size and 0.25 * u < v < 0.4 * u
+            and 0.15 * u < width < 0.35 * u and 0.7 * width < height < 1.5 * width
+            and 0 < top - b - v < 0.2 * u):
+        # The loop below the ison belongs to a fthora. A dipli has two separate dots.
+        if cv2.connectedComponents(1 - ink[top - 1:, :])[0] == 3:
+            cleaned = crop.copy()
+            cleaned[top - 1:] = 0
+            return cleaned, 'none'
+    return None
+
+
+def _check_durations(crops, times, weights):
+    """Check the duration separately. Keep the pitch evidence for the full sign."""
+    checks = []
+    for i, timing in enumerate(times.argmax(axis=1)):
+        if result := _duration_crop(crops[i], timing):
+            cleaned, expected = result
+            checks.append((i, cleaned, TIME_TO_ID[expected]))
+    if checks:
+        _, revised, _ = _predict_cnn(np.stack([c for _, c, _ in checks]), weights)
+        for (i, _, expected), prediction in zip(checks, revised):
+            if prediction[expected] > 0.9:
+                times[i] = prediction
 
 
 def extract_col_crop(clean: np.ndarray, row: dict, x0: int, x1: int, scale: float,
@@ -1697,6 +1773,31 @@ def _apli_under_curve(crop: np.ndarray) -> bool:
             and 0.05 * w <= u <= 0.17 * w and 0.05 * w <= v <= 0.17 * w and area >= 0.5 * u * v)
 
 
+def _accented_isons(clean, rows, columns, choices, resets, tempos):
+    """Find accented isons in a run of repeated pitches."""
+    accents = set()
+    candidates = {}
+    for i, (ri, left, right) in enumerate(columns):
+        if STEP_CLASSES[choices[i]] != 'non_note' or i in resets:
+            continue
+        if not any(0 <= i + a and i + b < len(columns)
+                   and columns[i + a][0] == columns[i + b][0] == ri
+                   and STEP_CLASSES[choices[i + a]] == STEP_CLASSES[choices[i + b]] == (0,)
+                   for a, b in ((-2, -1), (-1, 1), (1, 2))):
+            continue
+        if byz_tempo.opening_ison(clean, rows[ri], left, right, tempos,
+                                  phrase_start=rows[ri - 2]['y1'] if ri >= 2 else 0,
+                                  phrase_end=rows[min(ri + 1, len(rows) - 1)]['y1']):
+            accents.add(i)
+        # A tall tempo sign can increase the row height. Check the repeated shapes directly.
+        elif byz_tempo.accented_ison(clean, rows[ri], left, right):
+            candidates.setdefault(ri, []).append(i)
+    for indices in candidates.values():
+        if len(indices) >= 2:
+            accents.update(indices)
+    return accents
+
+
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
                          ocr: bool = False, language: str | None = None,
@@ -1727,6 +1828,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     used_cnn = wts is not None
     if used_cnn:
         step_p, time_p, mart_p = _predict_cnn(crops, wts)
+        _check_durations(crops, time_p, wts)
     else:
         step_p, time_p, mart_p = _predict_geometric(crops)
 
@@ -1758,6 +1860,10 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         frac_notes = n_notes / len(cidxs)
         if r.get('dipli_ending') and (not used_cnn or n_notes != 1 or n_mart != 1 or not any(
                 pred >= 3 and time_p[i, TIME_TO_ID['dipli']] > 0.9 for pred, i in zip(preds, cidxs))):
+            continue
+        if r.get('klasma_ending') and (not used_cnn or n_notes != 1 or n_mart != 1 or not any(
+                pred == STEP_TO_ID[(-1,)] and time_p[i, TIME_TO_ID['klasma']] > 0.9
+                for pred, i in zip(preds, cidxs))):
             continue
         # Reject header/footer/blurred-text rows with too few actual neumes (preserve 1-note + martyria concluding lines)
         if n_notes < 1 or (n_notes == 1 and n_mart == 0) or (used_cnn and frac_notes < 0.42):
@@ -1878,6 +1984,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         reset_actions = {}
 
     scan_tempos = [] if pdf_words else byz_tempo.scanned_words(grey)
+    accents = _accented_isons(clean, rows, col_meta, chosen_sids, reset_actions, scan_tempos)
 
     # Emit Byzantine events cleanly along the decoded pitch trajectory
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
@@ -1889,15 +1996,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     for idx, (ri, x0, x1) in enumerate(col_meta):
         s_id = chosen_sids[idx]
         s_cls = STEP_CLASSES[s_id]
-        # A verse can start on any row. Check for an accent in a run of isons.
-        if (s_cls == 'non_note' and idx not in reset_actions
-                and any(0 <= idx + a and idx + b < len(col_meta)
-                        and col_meta[idx + a][0] == col_meta[idx + b][0] == ri
-                        and STEP_CLASSES[chosen_sids[idx + a]] == STEP_CLASSES[chosen_sids[idx + b]] == (0,)
-                        for a, b in ((-2, -1), (-1, 1), (1, 2)))
-                and byz_tempo.opening_ison(clean, rows[ri], x0, x1, scan_tempos,
-                                           phrase_start=rows[ri - 2]['y1'] if ri >= 2 else 0,
-                                           phrase_end=rows[min(ri + 1, len(rows) - 1)]['y1'])):
+        if idx in accents:
             s_cls = (0,)
         if s_cls == 'non_note':
             act_entry = reset_actions.get(idx)

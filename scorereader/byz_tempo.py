@@ -159,15 +159,18 @@ def scanned_words(grey) -> list[dict]:
 def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict], *,
                  phrase_start=0, phrase_end=None) -> bool:
     """Check for an ison over an oligon near the tempo sign of a verse."""
-    import cv2
-
     limit = row['y1'] if phrase_end is None else phrase_end
     if not any(w['text'] in _NAMES and phrase_start <= w['top'] <= limit for w in tempos):
         return False
-    width = right - left
     height = row['y1'] + 1 - row['y0']
-    if not 1.5 * height <= width <= 3 * height:
-        return False
+    return 1.5 * height <= right - left <= 3 * height and accented_ison(clean, row, left, right)
+
+
+def accented_ison(clean, row: dict, left: int, right: int) -> bool:
+    """Check the upper hook and the separate lower stroke of an accented ison."""
+    import cv2
+
+    width = right - left
     # The hook can extend above the detected row.
     top = max(0, row['y0'] - round(0.1 * width))
     crop = clean[top:row['y1'] + 1, left:right]

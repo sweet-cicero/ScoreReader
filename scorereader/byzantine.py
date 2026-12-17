@@ -1674,6 +1674,26 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
                 ev['lyrics_all'] = [(1, clean, syl_type)]
 
 
+def _final_pitch_cue(rows: list[dict], events: list[dict], directions: list[dict]) -> bool:
+    """Check for an isolated pitch cue after a sung cadence."""
+    if len(events) < 2:
+        return False
+    last, cue = events[-2:]
+    row = rows[cue['row']]
+    if (last['row'] != cue['row'] or not cue['bar_before'] or cue['lyric'] or cue['length'] != 1
+            or last['length'] < 2 or cue['x0'] - last['x1'] < 4 * row['size']):
+        return False
+    # Keep any note that has its own direction. A repeat after the verse belongs to the cadence.
+    if any(d.get('_event') == len(events) - 1 for d in directions):
+        return False
+    if not any(d['mark'] == 'repeat' and d['staff'] == cue['row'] and '_event' not in d for d in directions):
+        return False
+    if not any(e['lyric'] for e in events if e['row'] == cue['row']):
+        return False
+    signs = [it['x0'] for it in row['items'] if it['font'] == 'EZPsaltica' and it['code'] in EZ_MARTYRIA]
+    return any(last['x0'] < x < cue['x0'] for x in signs) and any(x >= cue['x1'] for x in signs)
+
+
 _STD_NOTE_DURS: tuple[Fraction, ...] = (
     Fraction(4), Fraction(3), Fraction(2), Fraction(3, 2), Fraction(1),
     Fraction(3, 4), Fraction(1, 2), Fraction(1, 4),
@@ -2083,6 +2103,9 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
 
     words, repeats = byz_repeats.read(words, melody_rows, events)
     _attach_lyrics(events, melody_rows, words)
+    # Keep the cue pitch for the next page. Exclude its duration from the verse.
+    if family == 'EZ' and _final_pitch_cue(melody_rows, events, repeats):
+        events.pop()
     if family == 'EZ':
         events = _with_ez_rests(melody_rows, events)
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
