@@ -1779,6 +1779,21 @@ def _build_bars_and_ison(events: list[dict], key_fifths: int, alter_map_init: di
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+def _number_staves(rows: list[dict], notes: list[dict], markings: list[dict]) -> int:
+    """Exclude mode headings and separate martyria rows from the staff numbers."""
+    numbers = {}
+    for i, row in enumerate(rows):
+        if not row.get('_mid_header') and not row.get('_mid_martyria'):
+            numbers[i] = len(numbers)
+    if len(numbers) != len(rows):
+        for group in (notes, markings):
+            for item in group:
+                if item.get('ison'):
+                    continue
+                item['staff'] = numbers[item['staff']]
+    return len(numbers)
+
+
 def read_byzantine_page(path, number: int, title: str = '', state_before: dict | None = None) -> dict | None:
     """Reads page `number` (1-indexed) of a vector Byzantine PDF (Neanes or EZ family).
 
@@ -1997,7 +2012,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
     printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
     xml = musicxml(parts, title, names)
 
-    n_staves = sum(1 for r in melody_rows if not r.get('_mid_header') and not r.get('_mid_martyria'))
+    n_staves = _number_staves(melody_rows, flat_notes, printed_marks)
     return {
         'musicxml': xml,
         'parts': parts,

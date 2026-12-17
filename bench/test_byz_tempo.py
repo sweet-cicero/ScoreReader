@@ -24,6 +24,14 @@ def _header(speed='150'):
 
 
 class ByzantineTempoTest(unittest.TestCase):
+    def test_separate_mode_rows_do_not_count_as_staves(self):
+        rows = [{}, dict(_mid_header=True), {}, dict(_mid_martyria=True), {}]
+        notes = [dict(staff=i) for i in (0, 2, 4)]
+        marks = [dict(mark='agogi-gorgi', staff=2), dict(mark='repeat', staff=4)]
+        self.assertEqual(byzantine._number_staves(rows, notes, marks), 3)
+        self.assertEqual([n['staff'] for n in notes], [0, 1, 2])
+        self.assertEqual([m['staff'] for m in marks], [1, 2])
+
     def test_regular_tempo_font(self):
         sign, *digits = _header('92')
         regular = dict(sign, fontname='ABCDEF+EZ-Special-I-Regular')
