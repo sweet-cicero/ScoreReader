@@ -66,6 +66,7 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
                  key=lambda c: c['x0'], reverse=True)
     target = left
     letters = 0
+    phrase = []
     for c in row:
         if target - c['x1'] > (2 * h if target == left else h):
             break
@@ -73,7 +74,12 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
         if not c['text'].isalpha() and c['text'] not in '.,;/()2*[]!-':
             break
         letters += c['text'].isalpha()
+        phrase.append(c['text'])
         target = c['x0']
+    # A preceding gradual change ends where the new metronome speed takes effect.
+    instruction = ''.join(reversed(phrase)).casefold().strip('.,;()[]')
+    if instruction in ('rit', 'ritard', 'ritardando', 'rall', 'rallentando', 'accel', 'accelerando'):
+        return left
     return target if letters >= 3 else left
 
 

@@ -257,6 +257,16 @@ class MetronomeTest(unittest.TestCase):
             self.assertIn('[Q:"𝅗𝅥 = ca. 44"]', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_ritardando_before_a_new_tempo(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=16, top=65, bottom=81,
+                      fontname='Times' if i < 28 else 'Petrucci')
+                 for i, c in enumerate('rit.    q»60', 20)]
+        mark, = metronome.vector(chars, {'Petrucci'}, staves)
+        bar = dict(notes=[_note(0, 3, 1, 'C', 4, x=100), _note(3, 1, 1, 'D', 4, x=140)])
+        result, = markings.attach(staves, {0: [bar]}, [mark])
+        self.assertEqual(result['onset'], 3)
+
     def test_rate_with_a_limit(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81,
