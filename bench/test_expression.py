@@ -111,6 +111,20 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], '(Repeat the refrain, then continue below)')
         self.assertEqual(expression.without_markings(words, [mark]), [])
 
+    def test_repeat_with_quoted_title(self):
+        from bench.audit_markings import check_exports
+
+        words = [_word('Repeat', 510, 119), _word('the', 535, 119), _word('refrain:', 560, 119),
+                 _word('"We', 510, 135), _word('rejoice."', 535, 135)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Repeat the refrain: “We rejoice.”')
+        self.assertEqual(expression.without_markings(words, [mark]), [])
+        self.assertIsNone(expression.normalize('Repeat the hymn “x|y”'))
+        note = dict(x=430, onset=0, voice=1, length=1, step='G', alter=0, octave=4, midi=67)
+        bars = [dict(notes=[note], key=0, clef='G')]
+        markings.attach(_STAVES, {0: bars}, [mark])
+        self.assertEqual(check_exports([bars], {}), {})
+
 
 class ScanTest(unittest.TestCase):
     def test_no_ocr(self):

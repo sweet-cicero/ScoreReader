@@ -20,10 +20,11 @@ _STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'dca
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
-    r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|troparion|kathisma|antiphon|apolytikion|above)'
+    r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|stichera|troparion|kathisma|antiphon|apolytikion|above)'
     r'|once|twice|(?:two|three|four) times|as (?:needed|necessary))'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
+_TITLE = re.compile(r'“[\w .,…’\'-]+”\)?')
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
     'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
@@ -33,7 +34,14 @@ _TEMPOS = frozenset({
 @lru_cache(maxsize=512)
 def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
-    if not text or len(text) > 128 or re.search(r'[^a-zA-ZùÙ .(),*&:]', text):
+    if not text or len(text) > 128:
+        return None
+    if ' “' in text:
+        instruction, title = text.split(' “', 1)
+        if _TITLE.fullmatch('“' + title) and normalize(instruction) == 'repeat':
+            return 'repeat'
+        return None
+    if re.search(r'[^a-zA-ZùÙ .(),*&:]', text):
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
     # Two separate pitch letters above consecutive notes can specify an ison.
@@ -121,6 +129,24 @@ def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
     return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
 
 
+def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
+    """Join a second line or a quoted title. Keep the first line as the musical anchor."""
+    left, top, right, bottom = box
+    following = sorted(row, key=lambda w: w['x0'])
+    if (following[0]['bottom'] - bottom > 1.6 * (bottom - top)
+            or following[0]['x0'] >= right or following[-1]['x1'] <= left):
+        return text, box
+    tail = ' '.join(w['text'] for w in following)
+    # In ABC, a straight double quote ends the annotation.
+    if tail.startswith('"') and tail.count('"') == 2:
+        tail = tail.replace('"', '“', 1).replace('"', '”', 1)
+    combined = text + ' ' + tail
+    if not (tail.lower().startswith('then ') or _TITLE.fullmatch(tail)) or normalize(combined) != 'repeat':
+        return text, box
+    return combined, [min(left, following[0]['x0']), top, max(right, following[-1]['x1']),
+                      max(w['bottom'] for w in following)]
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -161,7 +187,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 distance = abs(y - lines[2]) / space
                 if mark == 'repeat':
                     # A short system can leave the entire instruction beyond the final barline.
-                    if refers_back and y < lines[2]:
+                    if refers_back and y < lines[0]:
                         continue
                     at_end = x1 >= staff['x1'] - 2 * space
                     if (x0 <= staff['x1'] + 9 * space and x1 >= staff['x0']
@@ -189,16 +215,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         target = right
                     else:
                         target = max(target, staves[index]['x0'])
-                    # A direction can continue below the first line. Keep the first line as its anchor.
                     if row_num + 1 < len(rows):
-                        following = sorted(rows[row_num + 1], key=lambda w: w['x0'])
-                        tail = ' '.join(w['text'] for w in following)
-                        if (following[0]['bottom'] - bottom <= 1.6 * height
-                                and following[0]['x0'] < x1 and following[-1]['x1'] > x0
-                                and tail.lower().startswith('then ') and normalize(text + ' ' + tail) == mark):
-                            text += ' ' + tail
-                            box = [min(x0, following[0]['x0']), top, max(x1, following[-1]['x1']),
-                                   max(w['bottom'] for w in following)]
+                        text, box = _continue_repeat(text, box, rows[row_num + 1])
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
     return marks
