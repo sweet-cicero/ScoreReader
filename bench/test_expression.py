@@ -111,6 +111,25 @@ class ExpressionTest(unittest.TestCase):
                 self.assertFalse(expression.vector([_word('the', left - 25)] + words, _STAVES))
                 self.assertFalse(expression.vector([dict(w, top=160, bottom=174) for w in words], _STAVES))
 
+    def test_final_ending_at_the_first_eighth_after_a_repeat(self):
+        from fractions import Fraction
+        from bench.audit_markings import check_exports, check_split
+
+        words = [_word('Final', 260, width=40), _word('ending', 305, width=56)]
+        for edge, kind, expected in [(200, 'repeat_backward', 0), (200, 'repeat_forward', 1),
+                                     (100, 'repeat_backward', 1), (380, 'repeat_backward', 1)]:
+            with self.subTest(edge=edge, kind=kind):
+                staves = [dict(_STAVES[0], repeat_edges=[(edge, kind)])]
+                labels = expression.vector(words, staves)
+                notes = [dict(onset=Fraction(i, 2), length=Fraction(1, 2), step='G', octave=4,
+                              alter=0, midi=67, voice=1, x=x) for i, x in enumerate((230, 250, 270))]
+                before = dict(clef='G', key=0, notes=[dict(notes[0], x=185)], repeat_backward=True)
+                bars = {0: [before, dict(clef='G', key=0, notes=notes)]}
+                event, = markings.attach(staves, bars, labels)
+                self.assertEqual((event['bar'], event['onset']), (1, expected))
+                self.assertEqual(check_exports([bars[0]], {}), {})
+                self.assertEqual(check_split([bars[0]], {}), {})
+
     def test_quoted_repeat_in_both_exports(self):
         from fractions import Fraction
         from bench.audit_markings import check_exports, check_split

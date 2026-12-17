@@ -432,6 +432,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     third = _THIRD_PASS.fullmatch(text)
+    ending = text.lower() in ('intermediate ending', 'final ending')
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
     if count and text.isupper() and 'lines' in staves[0]:
@@ -465,7 +466,6 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
                   and text.lower().startswith('repeat '))
-        ending = text.lower() in ('intermediate ending', 'final ending')
         if ending and not (lines[0] - 9 * space <= y < lines[0]):
             continue
         if third:
@@ -506,6 +506,14 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
                 _, prior = min(previous)
                 return dict(target_x=staves[prior]['x1'], staff=prior, section_repeat=True)
         staff = staves[index]
+        if ending:
+            # The printed bracket can start before the text over a group of eighth notes.
+            lines = staff['lines'] if 'lines' in staff else staff['rows']
+            space = (lines[4] - lines[0]) / 4
+            ends = [x for x, kind in staff.get('repeat_edges', ())
+                    if kind == 'repeat_backward' and 0 <= x0 - x <= 8 * space]
+            if ends:
+                return dict(target_x=max(ends), staff=index, before_note=True)
         if count and staff['x0'] < target < staff['x1']:
             # A count can sit over either side of a double repeat barline.
             lines = staff['lines'] if 'lines' in staff else staff['rows']
