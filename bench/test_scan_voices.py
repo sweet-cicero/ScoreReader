@@ -3,7 +3,7 @@
 import unittest
 
 from scorereader.dynamics import attach
-from scorereader.music import has_unison_stems, normalize_choral_voice
+from scorereader.music import has_unison_stems, normalize_choral_voice, staff_columns
 
 
 class ScanVoiceTest(unittest.TestCase):
@@ -47,3 +47,26 @@ class ScanVoiceTest(unittest.TestCase):
             head = dict(cx=100, stems=[left, dict(right, **change)])
             self.assertFalse(has_unison_stems(head, 10, [other]))
         self.assertFalse(has_unison_stems(dict(cx=100, stems=[left]), 10, [other]))
+
+
+class WholeChordTest(unittest.TestCase):
+    def read(self, places=(2, -3, -5), held=(1, -2, -4), upper=1, tie=False):
+        initial = []
+        for i, place in enumerate(places):
+            direction = 'up' if i < upper else 'down'
+            stem = dict(direction=direction, x=106 if i < upper else 94)
+            initial.append(dict(cx=100, place=place, stems=[stem], tails={direction: 1}, hollow=False))
+        whole = [dict(cx=160, place=place, stems=[], tails={}, hollow=True, tie_start=tie) for place in held]
+        _, final = staff_columns(dict(x0=0, x1=220), initial + whole, [130], 10)
+        self.assertEqual([e['length'] for e in final[0]], [4, 4, 4])
+        return [e['voice'] for e in final[0]]
+
+    def test_keep_lower_pair(self):
+        self.assertEqual(self.read(), [1, 2, 2])
+        self.assertEqual(self.read(places=(3, 0, -2), held=(4, -1, -3)), [1, 2, 2])
+
+    def test_keep_default_split(self):
+        self.assertEqual(self.read(upper=2), [1, 1, 2])
+        self.assertEqual(self.read(held=(1, -2, -5)), [1, 1, 2])
+        self.assertEqual(self.read(held=(3, -2, -4)), [1, 1, 2])
+        self.assertEqual(self.read(tie=True), [1, 1, 2])

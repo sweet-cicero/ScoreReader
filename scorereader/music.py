@@ -292,6 +292,27 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
             event['voice'] = 1
 
 
+def _lower_chord_continues(previous: list[dict], whole: list[dict]) -> bool:
+    """Check whether a pair on one lower stem moves by step into a stemless chord."""
+    if len(previous) != 3 or len(whole) != 3 or any(e.get('rest') for e in previous):
+        return False
+    if any(e['head'].get('tie_stop') or e['head'].get('tie_start') for e in previous + whole):
+        return False
+    prior = sorted(previous, key=lambda e: -e['place'])
+    if [e['voice'] for e in prior] != [1, 2, 2] or len({e['length'] for e in prior}) != 1:
+        return False
+    if any(e['stem_x'] is None or len(e['head']['stems']) != 1 for e in prior):
+        return False
+    if [e['head']['stems'][0]['direction'] for e in prior] != ['up', 'down', 'down']:
+        return False
+    if prior[1]['stem_x'] != prior[2]['stem_x'] or prior[0]['stem_x'] == prior[1]['stem_x']:
+        return False
+    # Both lower notes move together. The top voice moves in the opposite direction.
+    high, middle, low = (new['place'] - old['place'] for old, new in zip(prior, whole))
+    return (abs(low) == 1 and middle == low and high == -low
+            and whole[0]['place'] > whole[1]['place'] > whole[2]['place'])
+
+
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
                   rests: list[dict] | None = None, bar_beats: Fraction | None = None) -> list[list[list[dict]]]:
     """The notes and optional rests of a staff in bars and columns: each event has 'x', 'place', 'voice', 'head',
@@ -576,7 +597,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
             len(staff_col_dxs) >= 4
             and staff_med_dx >= 2.5 * space
         )
-        for columns in out:
+        for bar_index, columns in enumerate(out):
             for column in columns:
                 notes_col = [ev for ev in column if not ev.get('rest')]
                 voices_col = {ev['voice'] for ev in notes_col}
@@ -717,6 +738,9 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                                 ev['voice'] = 2
                         else:
                             cut = (len(ordered_w) + 1) // 2
+                            if (bar_index and len(columns) == 1 and out[bar_index - 1]
+                                    and _lower_chord_continues(out[bar_index - 1][-1], ordered_w)):
+                                cut = 1
                             for ev in ordered_w[:cut]:
                                 ev['voice'] = 1
                             for ev in ordered_w[cut:]:
