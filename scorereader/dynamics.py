@@ -744,6 +744,13 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     # A tip at the first note across a barline can precede a separate level on the second note.
     if first.bar < last.bar and last.onset == 0 and (last.length < 1 or x <= last.x + 0.5 * space):
         return last
+    # A level after a long downbeat can start the next phrase.
+    if ('rows' in staff and symbol['mark'] == 'diminuendo' and first.bar < last.bar
+            and not last.rest and last.onset == 0 and last.length == 2 and 0 < x - last.x < 2.5 * space
+            and any(not event.rest and event.bar == last.bar and event.voice == first.voice and event.onset == last.length
+                    and placement == side and 3.5 * space < level['x'] - x <= 6 * space
+                    and abs(level['y'] - symbol['y']) <= 2 * space for level, event, placement in levels)):
+        return last
     if 'rows' in staff and last.x > x + 0.5 * space:
         # A tip just before a level can be nearer the next note than the held note.
         for level, event, placement in levels:
@@ -912,9 +919,12 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
             continue
         matches = {}
         for k, level, other, _, _, _ in original:
+            # Two pp attacks can time a simultaneous p during a sustained whole note.
+            softer = ('rows' in staves[i] and first.length == 4
+                      and symbol['mark'] == 'p' and level['mark'] == 'pp')
             if (i != k and staves[i]['system'] == staves[k].get('system')
-                    and level['mark'] == symbol['mark'] and abs(level['x'] - symbol['x']) <= space
-                    and not other.rest and abs(other.x - symbol['x']) <= space
+                    and (softer or level['mark'] == symbol['mark']) and abs(level['x'] - symbol['x']) <= space
+                    and not other.rest and abs(other.x - symbol['x']) <= (2 if softer else 1) * space
                     and first.bar == other.bar and first.onset < other.onset < first.onset + first.length):
                 matches.setdefault(other.onset, set()).add(k)
         if len(matches) == 1:
@@ -944,6 +954,18 @@ def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float
             if ((len(peers) >= 3 and tip >= last.x - 0.5 * space)
                     or (last.length == 4 and tip > last.x + 8 * space)):
                 return replace(last, onset=last.onset + last.length, x=tip)
+    # A large meter change can separate a shared tip on an eighth from the next downbeat.
+    if (system is not None and 'rows' in staves[i] and symbol['mark'] == 'crescendo'
+            and first.bar + 1 == last.bar and last.onset == 0 and last.x - symbol['x2'] > 8 * space):
+        for p in anchors[i]:
+            if (p.bar != first.bar or p.voice != first.voice or p.rest or p.length != 0.5
+                    or p.onset <= first.onset or abs(p.x - symbol['x2']) > space):
+                continue
+            if any(k != i and staves[k].get('system') == system and other['mark'] == symbol['mark']
+                   and start.time == first.time and end.time == p.time and end.length == p.length
+                   and not end.rest and abs(end.x - other['x2']) <= space and abs(other['x2'] - symbol['x2']) <= space
+                   for k, group in wedges.items() for other, start, end, _, _ in group):
+                return p
     if (system is None or 'rows' not in staves[i] or first.onset == 0
             or last.bar != first.bar + 1 or last.onset != 0):
         return last
@@ -1000,6 +1022,22 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
         if system is None or 'rows' not in staves[i]:
             continue
         for j, (symbol, first, last, side, space) in enumerate(group):
+            # Two moving parts can mark a shared opening during a whole note.
+            if (first.length == 4 and not first.rest and first.x + 2 * space < symbol['x']
+                    and first.bar < last.bar and last.onset == 0):
+                starts = {}
+                for k, other, start, end, _, _ in original:
+                    if (k != i and staves[k].get('system') == system and symbol['mark'] == other['mark']
+                            and start.bar == first.bar and not start.rest and end.time == last.time
+                            and first.onset < start.onset < first.onset + first.length
+                            and abs(other['x'] - symbol['x']) <= 1.5 * space
+                            and abs(other['x2'] - symbol['x2']) <= 1.5 * space
+                            and abs(start.x - symbol['x']) <= 2 * space):
+                        starts.setdefault(start.onset, set()).add(k)
+                if len(starts) == 1:
+                    onset, parts = next(iter(starts.items()))
+                    if len(parts) >= 2:
+                        first = replace(first, x=symbol['x'], onset=onset, length=first.onset + first.length - onset)
             for key, point in [('x', first), ('x2', last)]:
                 x = symbol[key]
                 delta = abs(x - point.x)
