@@ -86,8 +86,12 @@ class ByzantineTempoTest(unittest.TestCase):
 
     def test_inline_signs_follow_the_next_neume(self):
         sign = _header()[0]
-        for code, symbol in zip('SaszxX', '𝂚𝂛𝂜𝂝𝂟𝂠'):
-            glyph = dict(sign, text=chr(0xf000 + ord(code)))
+        cases = [(dict(sign, text=chr(0xf000 + ord(code))), symbol)
+                 for code, symbol in zip('SaszxX', '𝂚𝂛𝂜𝂝𝂟𝂠')]
+        cases.extend((dict(sign, fontname='ABCDEF+Neanes', text=chr(0xe120 + offset)), symbol)
+                     for offset, symbol in enumerate('𝂚𝂛𝂜𝂝𝂞𝂟𝂠𝂡'))
+        self.assertEqual(byz_tempo.words([dict(sign, fontname='Times', text='\ue124')]), [])
+        for glyph, symbol in cases:
             words = byz_tempo.words([glyph, glyph])
             events = [dict(row=0, cx=45), dict(row=0, cx=84), dict(row=1, cx=45)]
             lyrics, directions = byz_repeats.read(words, [dict(y=100), dict(y=160)], events)

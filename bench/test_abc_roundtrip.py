@@ -62,7 +62,7 @@ _DYNAMIC_TEXT = frozenset({
     'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
 })
 _DIRECTIONS = {'segno': 'segno', 'coda': 'coda', 'D.C.': 'da-capo', 'D.S.': 'dal-segno', 'fine': 'fine'}
-_BYZANTINE_TEMPOS = frozenset('𝂚𝂛𝂜𝂝𝂟𝂠')
+_BYZANTINE_TEMPOS = frozenset('𝂚𝂛𝂜𝂝𝂞𝂟𝂠𝂡')
 _BARLINE_SET = {'|', '||', '|:', ':|', '::', '|]', '[|'}
 _BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|\||\|)')
 _VEROVIO_TK = None

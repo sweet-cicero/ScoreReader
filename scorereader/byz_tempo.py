@@ -10,35 +10,40 @@ _EZ = {'S': '𝂚', 'a': '𝂛', 's': '𝂜', 'z': '𝂝', 'x': '𝂟', 'X': '�
 _NAMES = {symbol: name for name, symbol in BYZANTINE_TEMPOS.items()}
 
 
-def _tempo_sign(char: dict) -> bool:
+def _tempo_sign(char: dict) -> str | None:
     font = char['fontname'].split('+')[-1].replace(' ', '').replace('-', '').removesuffix('Regular')
     text = char['text']
+    if font.startswith('Neanes') and len(text) == 1 and 0xE120 <= ord(text) <= 0xE127:
+        # SBMuFL assigns the eight inline signs in the same order as Unicode.
+        return chr(0x1D09A + ord(text) - 0xE120)
     if font == 'EZSpecialI':
         # A narrow modifier can use the same letter as a tempo sign.
-        return (len(text) == 1 and chr(ord(text) & 0xff) in _EZ and (ord(text) >> 8) in (0, 0xf0)
-                and char['x1'] - char['x0'] >= 0.45 * char['size'])
+        if (len(text) == 1 and (ord(text) >> 8) in (0, 0xf0)
+                and char['x1'] - char['x0'] >= 0.45 * char['size']):
+            return _EZ.get(chr(ord(text) & 0xff))
     # Some PDFs replace the EZ font name and omit its Unicode map.
     # Check the width of the two-stroke sign before accepting its character ID.
-    return (text == '(cid:89)' and re.fullmatch(r'X[0-9A-Fa-f]{8}', font) is not None
-            and 0.69 * char['size'] <= char['x1'] - char['x0'] <= 0.73 * char['size'])
+    if (text == '(cid:89)' and re.fullmatch(r'X[0-9A-Fa-f]{8}', font) is not None
+            and 0.69 * char['size'] <= char['x1'] - char['x0'] <= 0.73 * char['size']):
+        return ''  # Only a printed rate can confirm this sign.
+    return None
 
 
 def words(chars: list[dict]) -> list[dict]:
     """Pair each tempo sign with the small raised digits on its right."""
-    signs = [c for c in chars if _tempo_sign(c)]
+    signs = [(c, symbol) for c in chars if (symbol := _tempo_sign(c)) is not None]
     if not signs:
         return []
     digits = sorted((c for c in chars if re.fullmatch('[0-9]', c['text'])), key=lambda c: c['x0'])
     result = []
-    for sign in signs:
+    for sign, symbol in signs:
         size = sign['size']
         near = [c for c in digits if 0.4 * size <= c['size'] <= 0.85 * size
                 and -0.05 * size <= sign['top'] - c['top'] <= 0.6 * size
                 and -0.05 * size <= c['x0'] - sign['x1'] <= 2.5 * size]
         if not near or near[0]['x0'] - sign['x1'] > 0.6 * size:
-            if len(sign['text']) == 1:
-                text = _EZ[chr(ord(sign['text']) & 0xff)]
-                result.append(dict(text=text, x0=sign['x0'], x1=sign['x1'], top=sign['top'], bottom=sign['bottom']))
+            if symbol:
+                result.append(dict(text=symbol, x0=sign['x0'], x1=sign['x1'], top=sign['top'], bottom=sign['bottom']))
             continue
         first = last = near[0]
         speed = first['text']

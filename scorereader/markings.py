@@ -52,7 +52,8 @@ ENGLISH_DIRECTIONS = {
 }
 BYZANTINE_TEMPOS = {
     'agogi-poli-argi': '𝂚', 'agogi-argoteri': '𝂛', 'agogi-argi': '𝂜',
-    'agogi-metria': '𝂝', 'agogi-gorgi': '𝂟', 'agogi-gorgoteri': '𝂠',
+    'agogi-metria': '𝂝', 'agogi-mesi': '𝂞', 'agogi-gorgi': '𝂟',
+    'agogi-gorgoteri': '𝂠', 'agogi-poli-gorgi': '𝂡',
 }
 SINGER_CUES = {
     'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'chanter': 'Chanter',
