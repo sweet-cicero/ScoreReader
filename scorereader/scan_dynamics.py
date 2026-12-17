@@ -1426,6 +1426,9 @@ def _letter_pairs(ink: np.ndarray, space: float, staves: list[dict]):
                 # Only the p descends below the baseline. Remove other ink around its foot.
                 crop[round(0.65 * dy):, :round(0.42 * dx)] = 0
                 crop[round(0.75 * dy):, round(0.8 * dx):] = 0
+                # The lyric syllable "mor" has no stroke below the o.
+                if not crop[round(0.8 * dy):].any():
+                    continue
             boxes[a, b, dx, dy, name] = _feature(crop)
     if not boxes:
         return

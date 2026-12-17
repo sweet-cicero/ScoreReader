@@ -365,6 +365,23 @@ def test_italic_lyric() -> None:
     assert detect({'ink': ink, 'space': 20}, [staff]) == []
 
 
+def test_piano_descender() -> None:
+    path = Path('/usr/share/fonts/liberation/LiberationSerif-BoldItalic.ttf')
+    if not path.is_file():
+        return
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return
+    staff = {'rows': [145, 165, 185, 205, 225], 'x0': 20, 'x1': 440}
+    font = ImageFont.truetype(str(path), 46)
+    for text, expected in (('mor', []), ('mp', ['mp'])):
+        image = Image.new('L', (480, 265))
+        ImageDraw.Draw(image).text((70, 30), text, font=font, fill=255)
+        found = detect({'ink': (np.asarray(image) > 128).astype(np.uint8), 'space': 20}, [staff])
+        assert [m['mark'] for m in found] == expected, (text, found)
+
+
 def test_staff_contact() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     for mark in ('ff', 'pp', 'mf'):
@@ -464,6 +481,7 @@ if __name__ == '__main__':
     test_piano_on_line()
     test_small_abbreviations()
     test_italic_lyric()
+    test_piano_descender()
     test_staff_contact()
     test_double_letters()
     test_upright_letters()
