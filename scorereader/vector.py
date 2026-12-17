@@ -2134,6 +2134,32 @@ def _detect_unmapped_lyric_rows(
     return out
 
 
+def _pitch_options(words: list[dict], signs: list[dict], staff: dict) -> dict | None:
+    """A performance instruction can offer two pitches without changing any printed note."""
+    glyphs = {'natural': '♮', 'flat': '♭', 'sharp': '♯'}
+    for word in words:
+        if word['text'].lower() != 'either' or word['bottom'] >= staff['lines'][0]:
+            continue
+        height = word['bottom'] - word['top']
+        row = sorted((w for w in words if abs(w['bottom'] - word['bottom']) < 0.2 * height),
+                     key=lambda w: w['x0'])
+        tokens = []
+        for w in row:
+            token = w['text']
+            if len(token) == 1 and token in 'ABCDEFG':
+                # The PDF can use a music font for the sign and a text font for the pitch letter.
+                token += next((glyphs[s['kind']] for s in signs if s['kind'] in glyphs
+                               and abs(s['x'] - w['x1']) < 0.15 * height and w['top'] <= s['y'] <= w['bottom']), '')
+            tokens.append(token)
+        phrase = ' '.join(tokens)
+        if expression.normalize(phrase) == 'pitch-options':
+            left, right = row[0]['x0'], row[-1]['x1']
+            top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+            return dict(mark='pitch-options', text=phrase, x=(left + right) / 2, y=(top + bottom) / 2,
+                        box=[left, top, right, bottom], target_x=staff['x0'], opening=True, staff=0)
+    return None
+
+
 def _join_ison_signs(words: list[dict]) -> list[dict]:
     """Join a smaller accidental to a bold pitch letter when the PDF separates the two font sizes."""
     signs = [w for w in words if w['text'] in ('b', '♭', '#', '♯') and 'bold' in (w.get('fontname') or '').lower()]
@@ -2760,6 +2786,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 clefs[staff['index']] = 'G8vb'
     text_dynamics, words = vector_dynamics.text_marks(words)
     directions = expression.vector(words, staves)
+    if options := _pitch_options(words, signs, staves[0]):
+        directions.append(options)
     directions.extend(vector_marks.text_breaths(words, staves))
     words = expression.without_markings(words, directions)
     staff_bars: dict[int, list[dict]] = {}

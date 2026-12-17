@@ -53,6 +53,7 @@ BYZANTINE_TEMPOS = {
 }
 SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)'}
 DIRECTIONS = {
+    'pitch-options': 'Pitch options',
     **SINGER_CUES,
     **BYZANTINE_TEMPOS,
     **ENGLISH_DIRECTIONS,

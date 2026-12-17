@@ -19,6 +19,18 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_pitch_options_do_not_change_the_notes(self):
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        words = [dict(text=t, x0=x, x1=x + 6, top=50, bottom=60)
+                 for x, t in zip(range(50, 100, 10), ('Sing', 'either', 'B', 'or', 'B'))]
+        signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 130, 110),
+                 _sign('flat', 76, 53, 2, 10), _sign('natural', 96, 53, 2, 10)]
+        result = vector._read([staff], signs, [], [], [], words, 'Test')
+        choice, = result['markings']
+        self.assertEqual((choice['text'], choice['onset'], choice['placement']), ('Sing either B♭ or B♮', 0, 'above'))
+        self.assertTrue(all(n['alter'] == 0 and 'accidental' not in n for n in result['notes']))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_diamond_ison_keeps_its_own_sign(self):
         chars = [dict(text=ch, fontname='Maestro', x0=x, x1=x + width, size=20, y0=0, bottom=122.5,
                       matrix=(1, 0, 0, 1, 0, 0)) for ch, x, width in [('O', 90, 6), ('#', 84, 5)]]

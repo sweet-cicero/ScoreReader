@@ -62,6 +62,8 @@ def normalize(text: str) -> str | None:
         return None
     if text.lower() == '(echo)':
         return 'echo'
+    if re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', text, re.I):
+        return 'pitch-options'
     if re.fullmatch(r'maestoso \(broad (?:&|and) majestic\)', text, re.I):
         return 'maestoso'
     if _NAMES.get(text) in BYZANTINE_TEMPOS:
