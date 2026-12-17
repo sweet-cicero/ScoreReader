@@ -7685,7 +7685,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 if len(_col) == 1:
                     _hu = _col[0]
                     if len(_hu.get('stems') or ()) == 2 and {s['direction'] for s in _hu['stems']} == {'up', 'down'}:
-                        if _sys_w_open >= 4 and _music.has_unison_stems(_hu, _sp_op):
+                        if _sys_w_open >= 4 and _music.has_unison_stems(_hu, _sp_op, _sh_op):
                             continue
                         _best_s = max(
                             _hu['stems'],
