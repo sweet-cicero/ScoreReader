@@ -1003,13 +1003,16 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     stems = target.get('stems', ())
                     if not stem_dot and len(stems) == 1:
                         tip = stems[0]['end']
-                        if (tip - cy) * (target['cy'] - cy) <= 0:
-                            continue
-                        # A staff line can split a short stem from a small tip.
-                        if (abs(tip - target['cy']) < 2 * sp and min(sw, sh) < 0.3
-                                and 'x' in stems[0] and abs(stems[0]['x'] - cx) < 0.35 * sp
-                                and (cy - target['cy']) * (tip - target['cy']) > 0):
-                            continue
+                        length = abs(tip - target['cy'])
+                        if (cy - target['cy']) * (tip - target['cy']) > 0:
+                            gap = abs(cy - target['cy']) - length
+                            # A short handwritten stem can end in a detached ink spot.
+                            if gap <= 0 or (length < 2.5 * sp and gap + 0.5 < 0.5 * sp):
+                                continue
+                            # A staff line can split a short stem from a small tip.
+                            if (length < 2 * sp and min(sw, sh) < 0.3
+                                    and 'x' in stems[0] and abs(stems[0]['x'] - cx) < 0.35 * sp):
+                                continue
                     if not stem_dot and _dot_fragment(bare, x, y, w, h, sp):
                         continue
                     if _inside_arc(bare, cx, cy, sp, cy > bottom):

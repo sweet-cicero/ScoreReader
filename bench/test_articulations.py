@@ -427,6 +427,17 @@ class ArticulationTest(unittest.TestCase):
         marks = detect({'bare': self.bare}, [self.staff], self.heads)
         self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
 
+    def test_dot_above_a_short_upstem(self):
+        for x, tip, y, head in zip((100, 220, 340), (84, 84, 63), (76, 70, 55), self.heads):
+            self.bare[:, x - 30:x + 30] = 0
+            head['stems'] = [dict(direction='up', x=x + 10, end=tip)]
+            cv2.ellipse(self.bare, (x, 130), (10, 8), -20, 0, 360, 1, -1)
+            cv2.line(self.bare, (x + 10, tip), (x + 10, 130), 1, 2)
+            cv2.ellipse(self.bare, (x, y), (3, 3), 0, 0, 360, 1, -1)
+        marks = detect({'bare': self.bare}, [self.staff], self.heads)
+        self.assertCountEqual([(m['mark'], m['target_x']) for m in marks],
+                              [('staccato', 220), ('staccato', 340)])
+
     def test_no_staccato_inside_a_small_inverted_fermata(self):
         cv2.circle(self.bare, (340, 207), 4, 1, -1)
         cv2.ellipse(self.bare, (340, 207), (12, 11), 0, 0, 180, 1, 2)
