@@ -430,6 +430,18 @@ class DynamicsTest(unittest.TestCase):
         result, = attach(self.staves, {0: bars}, [dict(x=84, x2=205, y=85, mark='diminuendo')])
         self.assertEqual((result['onset'], result['end_bar'], result['end_onset']), (0, 1, 0))
 
+    def test_long_wedge_before_dashed_barline(self):
+        self.staves[0]['barlines'] = [135, 300]
+        bars = [dict(notes=[dict(x=90, onset=0, length=4)]),
+                dict(notes=[dict(x=158, onset=0, length=3), dict(x=238, onset=3, length=1)]),
+                dict(notes=[dict(x=334, onset=0, length=1)])]
+        wedge = dict(x=90, x2=275, y=80, mark='crescendo')
+        record, = attach(self.staves, {0: bars}, [wedge])
+        self.assertEqual(record['end_bar'], 1)
+        self.staves[0]['dashed_barlines'] = [300]
+        record, = attach(self.staves, {0: bars}, [wedge])
+        self.assertEqual((record['end_bar'], record['end_onset']), (2, 0))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

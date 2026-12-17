@@ -343,12 +343,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
 
 
-def _at_barline(own: list[_Anchor], point: _Anchor, x: float, edges: list[float], space: float) -> _Anchor:
+def _at_barline(own: list[_Anchor], point: _Anchor, x: float, edges: list[float], space: float,
+                clearance: float = 2) -> _Anchor:
     # A hairpin can start or stop just before a barline to clear the line or a time signature.
-    if point.x + 0.5 * space < x and any(x - space <= edge <= x + 2 * space for edge in edges):
+    if point.x + 0.5 * space < x and any(x - space <= edge <= x + clearance * space for edge in edges):
         following = min((p for p in own if p.x > point.x + 0.5 * space), key=lambda p: p.x, default=None)
         if (following and following.bar == point.bar + 1 and following.onset == 0
-                and any(max(point.x, x - space) < edge < min(following.x, x + 2 * space) for edge in edges)):
+                and any(max(point.x, x - space) < edge < min(following.x, x + clearance * space) for edge in edges)):
             return following
     return point
 
@@ -364,7 +365,12 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         edges = staff.get('barlines', [])
         start = _at_barline(own, left, x, edges, space)
         if 'rows' in staff or x2 - right.x > 1.5 * space:
-            right = _at_barline(own, right, x2, edges, space)
+            # A long hairpin can stop short of a dashed barline.
+            if (right.bar > left.bar and x2 - right.x > 3 * space and any(
+                    x2 < edge <= x2 + 3 * space for edge in staff.get('dashed_barlines', ()))):
+                right = _at_barline(own, right, x2, edges, space, clearance=3)
+            else:
+                right = _at_barline(own, right, x2, edges, space)
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
             left = start
