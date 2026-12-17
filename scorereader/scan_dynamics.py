@@ -169,12 +169,16 @@ def _slanted_p(crop: np.ndarray) -> bool:
     return bool(top.size and foot.size and np.median(top) - np.median(foot) > 0.24 * h)
 
 
-def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
-    """Check letters that touch a long staff line, barline, or note stem."""
+def _without_rules(ink: np.ndarray, space: float) -> np.ndarray:
     horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, round(2.5 * space)), np.uint8))
     vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((round(3.2 * space), 1), np.uint8))
     rules = cv2.dilate(horizontal | vertical, np.ones((3, 3), np.uint8))
-    clean = ink & ~rules
+    return ink & ~rules
+
+
+def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
+    """Check letters that touch a long staff line, barline, or note stem."""
+    clean = _without_rules(ink, space)
     boxes = [(x, y, w, h, f) for separate in (False, True)
              for x, y, w, h, f in _boxes(clean, space, staves, separate=separate)
              if 1.4 * space < h < 3.4 * space and 0.55 < w / h < 3.8]
@@ -246,6 +250,12 @@ def _pen_shape(mark: str, crop: np.ndarray, space: float) -> bool:
     loops = [(x + a / 2) / w for x, y, a, b in map(cv2.boundingRect, contours)
              if 0 < x and x + a < w and 0 < y and y + b < h and min(a, b) > 0.16 * space]
     if mark == 'mp':
+        # The m has no bowl. Small enclosed shapes in a lyric such as "ap" can touch the edge of a stroke.
+        contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x, _, a, b = cv2.boundingRect(contour)
+            if x + a / 2 < 0.45 * w and min(a, b) > 0.20 * space and cv2.contourArea(contour, oriented=True) > 0:
+                return False
         return any(x > 0.60 for x in loops)
     if mark == 'dim.':
         # A following hyphen can turn the lyric "di" into a long box.
@@ -307,16 +317,23 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     threshold = min(226, int(np.percentile(grey[::12, ::12], 85)) - 22)
     ink = (grey < threshold).astype(np.uint8)
     yield from _pencil_f(ink, space, staves)
-    # The writer can leave a gap between the m and the final letter.
+    yield from _pen_letters(ink, space, staves, unruled=False)
+    yield from _pen_letters(_without_rules(ink, space), space, staves, unruled=True)
+
+
+def _pen_letters(ink: np.ndarray, space: float, staves: list[dict], *, unruled: bool):
+    # A line through a letter can leave a wide gap after line removal.
+    gaps = (0, 0.15, 0.38, 0.70) if unruled else (0.08, 0.25, 0.41, 0.58)
+    min_width = 1.25 if unruled else 1.5
     boxes = {}
-    for gap in (0.08, 0.25, 0.41, 0.58):
+    for gap in gaps:
         radius = round(gap * space)
         joined = cv2.dilate(ink, np.ones((1, 2 * radius + 1), np.uint8))
         contours, _ = cv2.findContours(joined, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         for x, y, w, h in map(cv2.boundingRect, contours):
             x += radius
             w -= 2 * radius
-            if not (1.35 * space < h < 3.6 * space and 0.42 < w / h < 4 and w > 1.5 * space):
+            if not (1.35 * space < h < 3.6 * space and 0.42 < w / h < 4 and w > min_width * space):
                 continue
             if (x, y, w, h) in boxes or not _near_staff(x + w / 2, y + h / 2, space, staves):
                 continue
@@ -327,29 +344,32 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
         return
     aspects = np.array([w / h for x, y, w, h in boxes])
     vectors = np.stack(list(boxes.values()))
-    # A bracket or a fermata can touch printed letters when the scan has dark ink.
-    names, ratios, features, limits = _templates()
-    scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
-    scores -= 0.30 * np.abs(np.log(aspects[:, None] / ratios))
-    printed = []
-    for (x, y, w, h), row in zip(boxes, scores):
-        j = row.argmax()
-        mark = str(names[j])
-        if mark not in ('mf', 'pp', 'mp', 'p') or row[j] < max(limits[j], 0.80 if mark == 'p' else 0.84):
-            continue
-        if mark == 'p' and (w < 1.5 * space or not _slanted_p(ink[y:y + h, x:x + w])):
-            continue
-        if mark == 'p' and _word_start(ink, x + w / 2, y + h / 2, w, space):
-            continue
-        printed.append((len(mark), row[j], x + w / 2, y + h / 2, w, mark))
-    for _, _, x, y, w, mark in sorted(printed, reverse=True):
-        yield x, y, w, mark
+    if not unruled:
+        # A bracket or a fermata can touch printed letters when the scan has dark ink.
+        names, ratios, features, limits = _templates()
+        scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
+        scores -= 0.30 * np.abs(np.log(aspects[:, None] / ratios))
+        printed = []
+        for (x, y, w, h), row in zip(boxes, scores):
+            j = row.argmax()
+            mark = str(names[j])
+            if mark not in ('mf', 'pp', 'mp', 'p') or row[j] < max(limits[j], 0.80 if mark == 'p' else 0.84):
+                continue
+            if mark == 'p' and (w < 1.5 * space or not _slanted_p(ink[y:y + h, x:x + w])):
+                continue
+            if mark == 'p' and _word_start(ink, x + w / 2, y + h / 2, w, space):
+                continue
+            printed.append((len(mark), row[j], x + w / 2, y + h / 2, w, mark))
+        for _, _, x, y, w, mark in sorted(printed, reverse=True):
+            yield x, y, w, mark
     names, ratios, features = _pen_templates()
     scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
     scores -= 0.18 * np.abs(np.log(aspects[:, None] / ratios))
     # Single letters can look like lyrics. Require more evidence for these shapes.
     limits = {'f': (0.70, 2.2, 1.6), 'ff': (0.71, 1.8, 2.4), 'mf': (0.655, 1.85, 2.2),
               'mp': (0.72, 1.35, 2.05), 'dim.': (0.68, 1.5, 3)}
+    if unruled:
+        limits.update(f=(0.72, 2.2, 1.28), mf=(0.64, 1.85, 2.2), mp=(0.71, 1.7, 2.5))
     candidates = []
     for (x, y, w, h), row in zip(boxes, scores):
         j = row.argmax()
@@ -359,8 +379,17 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
         score, height, width = limits[mark]
         if row[j] < score or h < height * space or w < width * space:
             continue
-        if not _pen_shape(mark, ink[y:y + h, x:x + w], space):
+        crop = ink[y:y + h, x:x + w]
+        if not _pen_shape(mark, crop, space):
             continue
+        if unruled:
+            # A thin lyric f can stand alone after line removal.
+            if mark == 'f' and crop.mean() < 0.30:
+                continue
+            if mark == 'mf' and row[j] < 0.67 and w < 3.5 * space:
+                continue
+            if mark == 'mp' and row[j] < 0.72 and w < 3.5 * space:
+                continue
         cx, cy = x + w / 2, y + h / 2
         if mark != 'mp' and _word_start(ink, cx, cy, w, space):
             continue

@@ -67,6 +67,17 @@ def test_pencil() -> None:
         assert not detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff]), text
 
 
+def test_pencil_contact() -> None:
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    grey = np.full((280, 500), 255, np.uint8)
+    for path in ([(75, 38), (60, 30), (54, 35), (50, 52), (52, 88)], [(39, 62), (65, 59)]):
+        cv2.polylines(grey, [np.int32(path)], False, 155, 5)
+    cv2.line(grey, (70, 0), (70, 126), 35, 2)
+    ink = (grey < 150).astype(np.uint8)
+    found = detect({'ink': ink, 'space': 20, 'grey': grey}, [staff])
+    assert [m['mark'] for m in found] == ['f'], found
+
+
 def test_faint_print() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
@@ -191,6 +202,7 @@ if __name__ == '__main__':
     test_score()
     test_text()
     test_pencil()
+    test_pencil_contact()
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()
