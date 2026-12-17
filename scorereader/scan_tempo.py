@@ -201,6 +201,46 @@ def _before_dim(strip, parts, space, left, top, staff, dim):
     return None
 
 
+def _italic_rit(strip, parts, space, left, top, staff):
+    """Identify the separate dot above a joined italic r and i that OCR reads as n."""
+    for x, y, w, h, area in parts:
+        if not (0.75 * space < h < 1.15 * space and 1.02 * h < w < 1.42 * h
+                and 0.4 * h * w < area < 0.68 * h * w):
+            continue
+        pair = strip[y:y + h, x:x + w]
+        # The two legs separate below the shoulder. The stroke at the top joins both legs.
+        if pair[:h // 3].sum(axis=1).max() < 0.68 * w:
+            continue
+        row = pair[round(0.65 * h)] > 0
+        legs = np.flatnonzero(row & ~np.r_[False, row[:-1]])
+        if len(legs) != 2 or legs[0] > 0.22 * w or legs[1] < 0.48 * w:
+            continue
+        if not any(abs(a + width / 2 - x - w) < 0.19 * h and 0.33 * h < y - b - height / 2 < 0.56 * h
+                   and 0.15 * h < min(width, height) <= max(width, height) < 0.31 * h
+                   and size >= 0.55 * width * height for a, b, width, height, size in parts):
+            continue
+        for a, b, width, height, size in parts:
+            if not (0 < a - x - w < 0.26 * h and 1.25 * h < height < 1.62 * h
+                    and 0.4 * h < width < 0.9 * h and abs(b + height - y - h) < 0.18 * h
+                    and 0.25 * h * height < size < 0.46 * h * height):
+                continue
+            cross = strip[b:b + height, a:a + width]
+            if cross[height // 4:height // 2].sum(axis=1).max() < 0.35 * h:
+                continue
+            stop = next((u + k for u, v, k, j, _ in parts if 0 <= u - a - width <= 0.35 * h
+                         and abs(v + j - y - h) < 0.15 * h and 0.15 * h < min(k, j) <= max(k, j) < 0.35 * h), None)
+            # A period that touches the foot of the t leaves a second bulge after the narrow join.
+            if not stop and width > 0.7 * h:
+                foot = cross[-height // 3:].sum(axis=0)
+                if min(foot[width // 2:2 * width // 3]) < 0.75 * max(foot[2 * width // 3:]):
+                    stop = a + width
+            x0, x1 = left + x, left + (stop or a + width)
+            y0, y1 = top + b, top + max(b + height, y + h)
+            yield dict(mark='ritardando', text='rit.' if stop else 'rit', staff=staff, target_x=x0 + space,
+                       x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+            break
+
+
 def changes(ink, staves: list[dict], dynamics=()):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
@@ -214,6 +254,14 @@ def changes(ink, staves: list[dict], dynamics=()):
         if not strip.size:
             continue
         parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+        yield from _italic_rit(strip, parts, space, left, top, i)
+        # The last part can repeat the tempo below its staff.
+        if i == len(staves) - 1:
+            start = round(rows[4] + 0.12 * space)
+            lower = ink[start:round(rows[4] + 3.5 * space), left:round(staff['x1'])]
+            if lower.size:
+                shapes = cv2.connectedComponentsWithStats(lower)[2][1:].tolist()
+                yield from _italic_rit(lower, shapes, space, left, start, i)
         for dim in dynamics:
             if dim['mark'] == 'dim.' and top <= dim['y'] <= edge:
                 if mark := _before_dim(strip, parts, space, left, top, i, dim):

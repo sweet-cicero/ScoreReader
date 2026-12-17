@@ -71,6 +71,22 @@ class TempoTest(unittest.TestCase):
         restore_words(ink, words)
         self.assertEqual(len(words), 4)
 
+    def test_joined_italic_ri(self):
+        staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
+        ink = np.zeros((240, 220), np.uint8)
+        for top in (50, 186):
+            ink[top + 9:top + 13, 40:63] = 1
+            ink[top + 12:top + 27, 40:45] = 1
+            ink[top + 12:top + 27, 58:63] = 1
+            ink[top + 1:top + 27, 68:73] = 1
+            ink[top + 9:top + 13, 66:76] = 1
+        self.assertFalse(list(changes(ink, [staff])))
+        ink[50:54, 61:65] = ink[186:190, 61:65] = 1
+        ink[208:213, 78:83] = 1
+        result = list(changes(ink, [staff]))
+        self.assertEqual([m['text'] for m in result], ['rit', 'rit.'])
+        self.assertEqual([m['staff'] for m in result], [0, 0])
+
     def test_rit_at_the_staff_line(self):
         ink = np.zeros((140, 220), np.uint8)
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
