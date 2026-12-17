@@ -1,0 +1,92 @@
+"""Check solo choir melodies and shared stems in a piano reduction."""
+
+from copy import deepcopy
+from fractions import Fraction
+import unittest
+
+from scorereader.choir_voices import normalize
+
+
+def note(onset, voice=2, length=1, direction='down', **flags):
+    stem = dict(x=100, end=46, direction=direction, marks=[dict(beam=True)] if length < 1 else [])
+    return dict(onset=onset, voice=voice, length=length, head=dict(stems=[stem]), **flags)
+
+
+def rest(onset, voice, length):
+    return dict(onset=onset, voice=voice, length=length, rest=True)
+
+
+class ChoirVoiceTest(unittest.TestCase):
+    def setUp(self):
+        eighth = Fraction(1, 2)
+        self.line = [note(i * eighth, 1, eighth, 'up') for i in range(4)]
+        self.entry = [rest(0, 2, eighth)] + [note(i * eighth, 2, eighth) for i in range(1, 4)]
+        self.chord = [note(2, length=2), note(2, length=2)]
+
+    def test_keep_the_rest_with_the_solo_line(self):
+        normalize([self.line, self.entry], 6, 10, [(8, 9)])
+        self.assertEqual([n['voice'] for n in self.entry], [1] * 4)
+
+    def test_keep_a_page_tie(self):
+        end = note(2, length=2, tie_start=True)
+        end['head']['tie_out'] = True
+        normalize([self.line, self.entry + [end]], 0, 10, [(8, 9)])
+        self.assertEqual(end['voice'], 1)
+        self.assertTrue(end['tie_start'] and end['head']['tie_out'])
+
+    def test_protect_local_ties_and_divided_voices(self):
+        for extra in ([note(2, tie_start=True)], [note(2, tie_stop=True)], [note(0, 1)], [rest(0, 1, 2)]):
+            bar = self.entry + extra
+            before = deepcopy(bar)
+            normalize([self.line, bar], 2, 10, [(8, 9)])
+            self.assertEqual(bar, before)
+
+    def test_require_a_beamed_neighbor_and_a_piano_reduction(self):
+        for prev, width, pairs in (([note(0, 1)], 10, [(8, 9)]), (self.line, 10, []), (self.line, 6, [(4, 5)])):
+            normalize([prev, self.entry], 2, width, pairs)
+            self.assertEqual([n['voice'] for n in self.entry], [2] * 4)
+
+    def test_shared_chord_after_full_measure_rest(self):
+        bar = [rest(0, 2, 2)] + self.chord
+        normalize([[rest(0, 1, 4)], bar], 6, 8, [(6, 7)])
+        self.assertEqual([n['voice'] for n in bar], [1, 1, 1])
+
+    def test_keep_the_tied_chord_and_move_only_the_new_attack(self):
+        for last in (self.chord, [note(2, 2, 2, 'up')]):
+            first = [note(0, 2, 2, tie_stop=True), note(0, 2, 2, tie_stop=True)]
+            before = deepcopy(first)
+            normalize([[note(0, tie_start=True)], first + last], 8, 10, [(8, 9)])
+            self.assertEqual(first, before)
+            self.assertTrue(all(n['voice'] == 1 for n in last))
+
+    def test_shared_chord_after_two_voices_end(self):
+        first = [note(0, 1, 2, 'up', tie_stop=True), note(0, 2, 2, slur_stop=True)]
+        before = deepcopy(first)
+        normalize([self.line, first + self.chord], 8, 10, [(8, 9)])
+        self.assertEqual(first, before)
+        self.assertEqual([n['voice'] for n in self.chord], [1, 1])
+
+    def test_lower_piano_staff_after_an_opening_tie(self):
+        first = [note(0, tie_stop=True), note(0), note(1)]
+        normalize([self.line, first + self.chord], 9, 10, [(8, 9)])
+        self.assertEqual([n['voice'] for n in first + self.chord], [2, 2, 2, 1, 1])
+
+    def test_opening_chord_before_upstems(self):
+        bar = [note(0), note(0), note(1, 1), note(2, 1, 2, 'up'), note(2, 1, 2, 'up')]
+        normalize([self.line, bar], 8, 10, [(8, 9)])
+        self.assertEqual([n['voice'] for n in bar], [1] * 5)
+
+    def test_protect_separate_stems_overlaps_and_ties(self):
+        for change in (dict(head=dict(stems=[])), dict(length=3), dict(tie_start=True),
+                       dict(slur_start=True), dict(voice=1), dict(rest=True)):
+            bar = [rest(0, 2, 2)] + deepcopy(self.chord)
+            bar[-1].update(change)
+            before = deepcopy(bar)
+            normalize([[rest(0, 1, 4)], bar], 8, 10, [(8, 9)])
+            self.assertEqual(bar, before)
+        for extra in (note(0, 1, 3), note(2, 2, 2, 'up'), note(2, 1, 2)):
+            bar = sorted([note(0, 2, 2, tie_stop=True), note(0, 2, 2)] + self.chord + [extra],
+                         key=lambda n: n['onset'])
+            before = deepcopy(bar)
+            normalize([self.line, bar], 8, 10, [(8, 9)])
+            self.assertEqual(bar, before)
