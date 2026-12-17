@@ -7,6 +7,7 @@ ties, slurs, rests, grace notes, repeat barlines, and multi-verse w: lyrics.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from fractions import Fraction
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
@@ -465,8 +466,12 @@ def _arrow_accidentals(notes: list[dict], graces: list[dict]) -> str:
 
 def _symbols_abc(events: list[dict]) -> str:
     # ABC applies a decoration before a chord to the entire chord.
-    marks = dict.fromkeys(mark for e in events for group in ('articulations', 'ornaments') for mark in e.get(group, ()))
-    return ''.join(_ABC_SYMBOLS[mark] for mark in marks)
+    marks = Counter()
+    for event in events:
+        for group in ('articulations', 'ornaments'):
+            if event.get(group):
+                marks |= Counter(event[group])
+    return ''.join(_ABC_SYMBOLS[mark] * count for mark, count in marks.items())
 
 
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,

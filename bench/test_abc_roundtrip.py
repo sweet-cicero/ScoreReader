@@ -998,7 +998,12 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     # ABC writes a shared chord decoration once. A prefix can also be necessary to spell a pitch.
     source = [n for n in (*bar['notes'], *bar.get('rests', ())) if int(n.get('voice', 1)) == voice]
     for key in ('articulations', 'ornaments'):
-        want = sorted({(_frac(n['onset']), mark) for n in source for mark in n.get(key, ())})
+        repeated = Counter()
+        for n in source:
+            for mark, count in Counter(n.get(key, ())).items():
+                pair = _frac(n['onset']), mark
+                repeated[pair] = max(repeated[pair], count)
+        want = sorted(repeated.elements())
         got = sorted((e['onset'], mark) for e in parsed['events'] for mark in e[key])
         assert got == want, f'{label} {key} {got} != {want}'
     holds = {}

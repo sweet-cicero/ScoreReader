@@ -70,6 +70,21 @@ class MarkingsTest(unittest.TestCase):
         self.assertEqual([(r['x'], r['y'], r['onset']) for r in found], [(55, 78, 0), (220, 90, 3)])
         self.assertTrue(self.bar['rests'][0]['fermata'])
 
+    def test_double_breath_before_a_new_system(self):
+        from bench.audit_markings import check_exports
+        from bench.test_abc_roundtrip import _note
+        from scorereader.abc_export import to_abc
+
+        staves = [dict(self.staves[0], system=0, number=0),
+                  dict(self.staves[0], rows=[250, 260, 270, 280, 290], system=1, number=0)]
+        bars = [dict(notes=[_note(0, 1, 1, 'C', 4, x=x)], clef='G', key=0) for x in (260, 95)]
+        records = attach(staves, {0: bars[:1], 1: bars[1:]},
+                         [dict(x=x, y=235, mark='breath-mark') for x in (53, 60, 60)])
+        self.assertEqual([r['staff'] for r in records], [0, 0])
+        self.assertNotIn('articulations', bars[1]['notes'][0])
+        self.assertIn('!breath!!breath!C', to_abc([bars]))
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_breath_after_a_long_note(self):
         bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
         result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])

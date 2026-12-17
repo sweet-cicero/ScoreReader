@@ -93,6 +93,16 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
             match = _target(bars, symbol, side, space)
+            if (mark in ('breath-mark', 'caesura') and match and 'number' in staves[i]
+                    and match[1]['x'] > symbol['x'] + space):
+                # A pause printed before the first note follows the last note of the preceding system.
+                previous = next((j for j in reversed(range(i)) if staves[j].get('number') == staves[i]['number']
+                                 and staves[j].get('system') != staves[i].get('system')), None)
+                if previous is not None:
+                    prior_bars = staff_bars.get(previous, [])
+                    last = _target(prior_bars, dict(symbol, target_x=staves[previous]['x1']), side, space)
+                    if last:
+                        i, bars, match = previous, prior_bars, last
             if 'staff' not in symbol and mark in ('accent', 'staccato', 'tenuto'):
                 prior = None
                 if match:
@@ -116,7 +126,14 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             onset, voice = event['onset'], int(event.get('voice', 1))
         key = (i, bi, onset, voice, mark)
         if key in seen:
-            continue
+            # Two adjacent breath commas or two stacked dashes can share an onset.
+            prior = seen[key]
+            pair = ((mark == 'breath-mark' and 0.45 * space <= abs(prior['x'] - symbol['x']) <= 1.4 * space
+                     and abs(prior['y'] - symbol['y']) < 0.3 * space)
+                    or (mark == 'tenuto' and 0.3 * space <= abs(prior['y'] - symbol['y']) <= 0.8 * space
+                        and abs(prior['x'] - symbol['x']) < 0.3 * space))
+            if not pair:
+                continue
         seen[key] = symbol
         record = dict(mark=mark, staff=i, bar=bi, onset=float(onset), voice=voice, placement=side,
                       x=float(symbol['x']), y=float(symbol['y']))
