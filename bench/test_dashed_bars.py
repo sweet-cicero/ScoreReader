@@ -51,6 +51,16 @@ class DashedBarsTest(unittest.TestCase):
         apply_bar_styles(self.staves[0], [150, 400], [0, 1, 2], bars)
         self.assertEqual(bars, [{'bar_style': 'dashed'}, {'repeat_backward': True}, {}])
 
+    def test_dashes_touch_both_outer_lines(self):
+        for staff in self.staves:
+            top = staff['rows'][0]
+            # Four dashes and three gaps divide the height into seven equal sections.
+            for k in (0, 2, 4, 6):
+                a = top + round(k * 72 / 7)
+                b = top + round((k + 1) * 72 / 7)
+                self.ink[a:b, 149:152] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [150], 1: [150]})
+
     def test_unrelated_marks(self):
         self.draw(0, 150)
         self.draw(1, 200)

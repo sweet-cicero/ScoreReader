@@ -10527,8 +10527,9 @@ def _dashed_bars(ink: np.ndarray, staff: dict) -> list[float]:
     # Alternate a dash and a gap, starting at the top line or just below it.
     candidates = np.zeros(wide.shape[1], bool)
     for count in (3, 4):
-        for offset in (0, 0.25):
-            phase = y[off] * count / 4 - offset
+        # If the last dash touches the bottom line, the final gap is absent.
+        for offset, periods in ((0, count), (0.25, count), (0, count - 0.5)):
+            phase = y[off] * periods / 4 - offset
             on = phase % 1 < 0.50
             match = (wide[on].mean(axis=0) >= 0.70) & (wide[~on].mean(axis=0) <= 0.25)
             if not match.any():
