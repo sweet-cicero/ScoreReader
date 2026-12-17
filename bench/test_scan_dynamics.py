@@ -226,7 +226,7 @@ def test_piano_on_line() -> None:
 def test_small_abbreviations() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text, scale in (('dim.', 0.61), ('cresc.', 0.81), ('come.', 0.81), ('him.', 0.61),
-                        ('dan.', 1.4), ('reserved.', 0.81), ('demons', 1.2)):
+                        ('dan.', 1.4), ('reserved.', 0.81), ('demons', 1.2), ('distress.', 1.3)):
         image = np.zeros((290, 560), np.uint8)
         cv2.putText(image, text, (62, 89), FONT, scale, 255, 1, cv2.LINE_AA)
         cv2.line(image, (68, 80), (68, 90), 255, 1)
@@ -267,12 +267,12 @@ def test_parentheses() -> None:
         return
     font = ImageFont.truetype(str(font_path), 36)
     staff = {'rows': [110, 130, 150, 170, 190], 'x0': 0, 'x1': 400}
-    for mark in ('p', 'f', 'mp', 'mf', 'pp', 'dim.', 'cresc.', 's', 'rit.', 'Rit'):
+    for mark in ('p', 'f', 'mp', 'mf', 'pp', 'dim.', 'cresc.', 's', 'rit.', 'Rit', 'A', 'B', 'C'):
         image = Image.new('L', (400, 280))
         ImageDraw.Draw(image).text((40, 35), f'({mark})', font=font, fill=255)
         ink = (np.asarray(image) > 110).astype(np.uint8)
         found = detect({'ink': ink, 'space': 20}, [staff])
-        expected = [] if mark in ('s', 'rit.', 'Rit') else [mark]
+        expected = [] if mark in ('s', 'rit.', 'Rit', 'A', 'B', 'C') else [mark]
         assert [m['mark'] for m in found] == expected, (mark, found)
 
 

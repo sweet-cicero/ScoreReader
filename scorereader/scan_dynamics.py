@@ -102,6 +102,13 @@ def _parenthesized(ink: np.ndarray, space: float, staves: list[dict]):
                 if value > score:
                     score, mark = value, label
         if score >= 0.72 and (mark in LEVELS or mark in WORDS):
+            if mark == 'p':
+                # A section letter A has two separate feet. A lowercase p has one descender.
+                radius = round(0.32 * h)
+                feet = ink[y + round(0.32 * h):y + round(0.47 * h), x - radius:x + radius]
+                if (feet[:, :radius // 2].any() and feet[:, -radius // 2:].any()
+                        and not feet[:, round(0.8 * radius):round(1.2 * radius)].any()):
+                    continue
             yield x, y, w, h, score, mark
 
 
@@ -451,8 +458,8 @@ def _pen_words(ink: np.ndarray, clean: np.ndarray, space: float, staves: list[di
             if w < 2.65 * h and cv2.boundingRect(crop[:, round(0.60 * w):round(0.88 * w)])[3] < 0.38 * h:
                 continue
             contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-            # The final e in a lyric such as "dise." has a closed loop.
-            if any(cv2.contourArea(c, oriented=True) > 0.02 * h**2 and cv2.boundingRect(c)[0] > 0.54 * w
+            # The e in a lyric such as "dise." or "dier." has a closed loop.
+            if any(cv2.contourArea(c, oriented=True) > 0.02 * h**2 and cv2.boundingRect(c)[0] > 0.39 * w
                    for c in contours):
                 continue
             radius = max(1, round(0.085 * h))
@@ -1047,6 +1054,15 @@ def _closed_middle(ink: np.ndarray, box: tuple) -> bool:
     return False
 
 
+def _dotted_letter(ink: np.ndarray, box: tuple) -> bool:
+    """The lyric "distress." contains a dotted i. The abbreviation decresc. has no dotted letter."""
+    x, y, w, h, _ = box
+    left, top = round(x - w / 2), round(y - h / 2)
+    contours, _ = cv2.findContours(ink[top:top + h, left:left + w], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return any(a > 0.12 * w and b + dy < 0.35 * h and min(dx, dy) > 0.08 * h
+               for a, b, dx, dy in map(cv2.boundingRect, contours))
+
+
 def _terminal_period(ink: np.ndarray, box: tuple) -> bool:
     """A period can confirm a small abbreviation when the letters lose detail."""
     x, y, width, height, _ = box
@@ -1083,8 +1099,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                 if not ((scores[i, j] > 0.70 and _terminal_period(ink, boxes[i]))
                         or (names[j] == 'cresc.' and scores[i, j] > 0.64 and _small_cresc(ink, boxes[i]))):
                     continue
-            if names[j] == 'decresc.' and scores[i, j] < 0.82 and not _terminal_period(ink, boxes[i]):
-                continue
+            if names[j] == 'decresc.':
+                if _dotted_letter(ink, boxes[i]) or (scores[i, j] < 0.82 and not _terminal_period(ink, boxes[i])):
+                    continue
             if names[j] == 'dim.' and scores[i, j] < 0.84 and _closed_middle(ink, boxes[i]):
                 continue
             if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)
