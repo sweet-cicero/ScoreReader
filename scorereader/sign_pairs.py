@@ -133,6 +133,47 @@ def _transfer(bare, staff, note, heads):
         candidates[0]['sign'], note['sign'] = note['sign'], None
 
 
+def _natural_above(bare, staff, note, heads):
+    """Check for a filled head that touches the top of a whole note."""
+    if (not note.get('hollow') or note.get('stems') or 'y0' not in note
+            or note['cy'] - note['y0'] < 1.2 * staff['space']):
+        return
+    space = staff['space']
+    place = round(note['place']) + 2
+    x, y = note['cx'], staff['rows'][2] - place * space / 2
+    if any(h['staff'] == note['staff'] and abs(h['cx'] - x) < space and abs(h['cy'] - y) < 0.5 * space
+           for h in heads):
+        return
+    marks = _marks(bare, x, y - space, space, 0, 2, 1.0)
+    if len(marks) != 1:
+        return
+    dx, dy, width, height = marks[0]
+    if not (abs(dy - 1) < 0.17 and 1.1 < dx < 1.9 and 2.3 < height < 3.4 and 0.55 < width < 1.3):
+        return
+    # The filled head sits to the left of its up stem. The whole note has no stem.
+    core = bare[round(y - 0.25 * space):round(y + 0.25 * space),
+                round(x - 0.4 * space):round(x + 0.08 * space)]
+    if not core.size or np.mean(core != 0) < 0.86:
+        return
+    left = round(x + 0.12 * space)
+    top = max(0, round(y - 4.3 * space))
+    shaft = bare[top:round(y - 0.34 * space), left:round(x + 0.9 * space)]
+    if not shaft.size:
+        return
+    counts = np.count_nonzero(shaft, axis=0)
+    if counts.max() < 2.3 * space:
+        return
+    col = int(np.argmax(counts))
+    end = top + int(np.flatnonzero(shaft[:, col])[0])
+    stem = dict(direction='up', x=left + col, end=end, length=y - end, marks=[], beam_only=False)
+    cx = stem['x'] - 0.55 * space
+    heads.append(dict(staff=note['staff'], staff_ref=staff, cx=cx, cy=y, place=place, hollow=False, hole=0,
+                      x0=round(cx - 0.6 * space), x1=round(cx + 0.6 * space),
+                      y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                      stems=[stem], tails={'up': 0}, dot=False, ledgers=[], flag_ink=[], sign=0, paired_attack=x))
+    note.update(sign=None, paired_attack=x, y0=round(note['cy'] - 0.5 * space), tails={})
+
+
 def resolve(layers: dict, heads: list[dict]) -> None:
     """Resolve copied signs and misplaced signs before pitch calculation."""
     for index, staff in enumerate(layers['staves']):
@@ -156,3 +197,5 @@ def resolve(layers: dict, heads: list[dict]) -> None:
         for note in signed:
             if note['sign'] is not None:
                 _transfer(layers['bare'], staff, note, own)
+                if note['sign'] == 0:
+                    _natural_above(layers['bare'], staff, note, heads)
