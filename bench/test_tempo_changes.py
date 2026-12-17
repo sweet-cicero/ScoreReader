@@ -40,6 +40,24 @@ class TempoChangeTest(unittest.TestCase):
         record, = markings.attach([staff], {0: bars}, [_change(89)])
         self.assertEqual((record['bar'], record['onset']), (0, 2))
 
+    def test_scanned_change_over_a_new_meter(self):
+        staff = dict(rows=[100, 110, 120, 130, 140], x0=0, x1=400, barlines=[120])
+        for left, expected in [(116, (1, 0)), (86, (0, 2))]:
+            with self.subTest(left=left):
+                bars = [dict(notes=[_note(103, 2)]), dict(time=(4, 4, None), notes=[_note(164, 0, 1.5)])]
+                word = dict(text='Rit.', x0=left, x1=left + 36, top=74, bottom=89)
+                change, = expression.vector([word], [staff])
+                record, = markings.attach([staff], {0: bars}, [change])
+                self.assertEqual((record['bar'], record['onset']), expected)
+                self.assertEqual((record['voice'], record['x']), (1, left + 18))
+
+    def test_scanned_change_stays_with_a_pickup_before_a_new_meter(self):
+        staff = dict(rows=[100, 110, 120, 130, 140], x0=0, x1=400, barlines=[120, 150])
+        bars = [dict(notes=[_note(103, 2)]), dict(notes=[_note(135)]),
+                dict(time=(4, 4, None), notes=[_note(176)])]
+        record, = markings.attach([staff], {0: bars}, [_change(134, left=126)])
+        self.assertEqual((record['bar'], record['onset']), (1, 0))
+
     def test_return_after_a_held_note(self):
         notes = [_note(70, length=2), _note(110, 2), _note(146, 3)]
         change = _change(143, mark='a-tempo', text='(a tempo)', left=130)

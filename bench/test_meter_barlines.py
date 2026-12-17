@@ -58,3 +58,37 @@ def test_stacked_whole_notes_do_not_set_a_new_meter():
             patch.object(meter, '_digit_scores', return_value={'6': 0.92, '8': 0.88}):
         meter._add_paired_post_bar_time_signs(layers, [100, 100], {0: [280], 1: [280]}, kept)
     assert kept == {0: [], 1: []}
+
+
+def _paired_change(second_line=True, confidence=0.9):
+    ink = np.zeros((450, 520), np.uint8)
+    staves = []
+    for top, x in ((60, 190), (280, 192)):
+        staves.append(dict(system=0, x0=20, x1=510, space=20, thick=5, rows=[top + n * 20 for n in range(5)]))
+        if top == 60 or second_line:
+            ink[top:top + 81, x - 3:x + 3] = 1
+        for y in (top, top + 40):
+            cv2.line(ink, (x + 30, y + 1), (x + 8, y + 24), 1, 4)
+            cv2.line(ink, (x + 8, y + 24), (x + 30, y + 24), 1, 4)
+            cv2.line(ink, (x + 30, y + 1), (x + 30, y + 38), 1, 4)
+    layers = dict(space=20, ink=ink, lines=np.zeros_like(ink), staves=staves)
+    bars = {0: [400], 1: [401]}
+    kept = {0: [], 1: []}
+    with patch('scorereader.headnet.weights', return_value=True), \
+            patch('scorereader.classify.load_time_weights', return_value=True), \
+            patch.object(meter, '_digit_scores', return_value={'4': confidence}):
+        meter._add_paired_post_bar_time_signs(layers, [100, 100], bars, kept)
+    return bars, kept
+
+
+def test_matching_meters_restore_the_preceding_barlines():
+    bars, kept = _paired_change()
+    for i in (0, 1):
+        assert len(bars[i]) == 2 and abs(bars[i][0] - 190) <= 4
+        assert bars[i][1] == 400 + i
+        assert kept[i][0]['parsed_meter'] == (4, 4, None)
+
+
+def test_meter_needs_two_strokes_and_clear_digits_to_restore_a_barline():
+    assert _paired_change(second_line=False)[0] == {0: [400], 1: [401]}
+    assert _paired_change(confidence=0.5)[0] == {0: [400], 1: [401]}

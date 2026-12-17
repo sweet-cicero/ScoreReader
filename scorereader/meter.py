@@ -1040,6 +1040,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
         # Also detect unbroken barline columns that bar_lines() skipped because a mid-score time signature
         # touched or stood tightly against the barline on >=2 staves of the system.
         _is_ep_m = bool(layers.get('_early_photocopy', False))
+        inferred_bars = []
         st_bar_cols: list[np.ndarray] = []
         for si in sys_sts:
             st = staves[si]
@@ -1079,6 +1080,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                             continue
                         if _has_system_barline(st_bar_cols, hx_peak, rad_s, _min_ag_m):
                             all_bxs.append(fx)
+                            inferred_bars.append(fx)
         # Also check right after clef/key (`ends[si]`) for paired handwritten opening/system-start meters
         # (e.g. Karam 3/4, 4/4 on theophany-kontakion--s2 and forerunner-nativity-kontakion) missed by start_sign().
         start_anchor = float(np.median([ends[si] for si in sys_sts]))
@@ -1441,6 +1443,10 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                         mmx = manc_bx if manc_bx is not None else 0.5 * (mgx0 + mgx1)
                         if abs(mmx - mx) <= 2.3 * sp and abs(0.5 * (mgx0 + mgx1) - 0.5 * (gx0 + gx1)) <= 2.3 * sp:
                             if mm_pair == m_pair and max(cf, mcf) >= 0.65:
+                                # The meter can hide a barline from the first scan on both staves.
+                                if not _is_ep_m and len(sys_sts) == 2 and min(cf, mcf) >= 0.65:
+                                    anc_bx = next((x for x in inferred_bars
+                                                   if 0 < min(gx0, mgx0) - x and max(gx0, mgx0) - x <= 0.65 * sp), None)
                                 paired_ok = True
                                 exact_mate = True
                                 break
@@ -1461,6 +1467,8 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                         cand['parsed_conf'] = float(cf)
                         cand['meter_x'] = float(anc_bx + 0.22 * sp)
                     if _apart(cand, kept[si]):
+                        if not _is_ep_m and anc_bx is not None:
+                            bars[si] = sorted([*bars.get(si, ()), anc_bx])
                         kept[si] = sorted(kept[si] + [cand], key=lambda s: s['x0'])
 
         # On 3+ staff systems, when >= 2 staves confirm an exact paired mid-score meter change at a system

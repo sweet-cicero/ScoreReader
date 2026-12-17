@@ -475,6 +475,16 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                        and (owner_pair := _staff(staves, other)) and owner_pair[0] == i and owner_pair[1] != side
                        for other in symbols):
                     symbol = dict(symbol, paired_hold=True)
+            if mark in _TEMPO_CHANGES and 'rows' in staves[i] and side == 'above' and 'target_x' in symbol:
+                # A new time signature can put the previous note closer to the tempo word.
+                x = symbol['target_x']
+                edges = staves[i].get('barlines', ())
+                if any(0 <= x - edge <= 2 * space for edge in edges):
+                    end = min((edge for edge in edges if edge > x), default=staves[i]['x1'])
+                    starts = [n['x'] for bar in bars if bar.get('time') for n in (*bar['notes'], *bar.get('rests', ()))
+                              if not n['onset'] and 'x' in n and x < n['x'] < end and n['x'] - x <= 7 * space]
+                    if starts:
+                        symbol = dict(symbol, target_x=min(starts))
             if (mark in _TEMPO_CHANGES and 'lines' in staves[i] and symbol.get('text')
                     and not symbol.get('opening') and 'target_x' in symbol):
                 match = _tempo_match(staves, staff_bars, symbols, symbol, i, side, space)
