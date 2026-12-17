@@ -1,0 +1,46 @@
+"""Check the rests before choir entries in vector scores."""
+import unittest
+from fractions import Fraction
+
+from bench.audit_markings import check_exports, check_split
+from scorereader import vector
+
+
+class ChoirEntryRestTest(unittest.TestCase):
+    def test_half_and_quarter_rests_before_fortissimo(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=30, top=80, bottom=194)]
+        signs = [
+            dict(kind='rest 2', x=80, y=92, wide=6, size=24),
+            dict(kind='rest 1', x=180, y=92, wide=6, size=24),
+            dict(kind='dynamic ff', x=230, y=66, wide=6, size=24),
+        ]
+        for x, y in [(230, 92), (80, 182), (130, 182), (180, 182), (230, 182)]:
+            signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+            lines.append(dict(x=x + 6, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        bar = result['parts'][0][0]
+        self.assertNotIn('pad_to', bar)
+        self.assertEqual([(r['onset'], r['length']) for r in bar['rests']], [(0, 2), (2, 1)])
+        self.assertEqual([n['onset'] for n in bar['notes']], [3])
+        self.assertEqual([(m['mark'], m['onset']) for m in result['dynamics']], [('ff', 3)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_each_rest_and_the_first_note_need_confirmation(self):
+        for x in (80, 180, 230):
+            bar = dict(notes=[dict(x=230, voice=1, onset=0, length=1)])
+            peer = dict(notes=[dict(x=p, onset=t) for p, t in [(80, 0), (180, 2), (230, 3)] if p != x])
+            self.assertFalse(vector._entry_rests(bar, Fraction(3), {80: 2, 180: 1}, [30], 6, [peer]))
+            self.assertEqual(bar['notes'][0]['onset'], 0)
+            self.assertNotIn('rests', bar)
+
+    def test_quarter_rest_before_last_note_during_two_half_rests(self):
+        bar = dict(notes=[dict(x=x, voice=1, onset=t, length=1) for t, x in enumerate((80, 130, 230))])
+        peers = [dict(rests=[dict(x=x, onset=2, length=2)]) for x in (179, 181)]
+        self.assertFalse(vector._entry_rests(bar, Fraction(1), {180: 1}, [30], 6, peers[:1]))
+        self.assertEqual(bar['notes'][-1]['onset'], 2)
+        self.assertTrue(vector._entry_rests(bar, Fraction(1), {180: 1}, [30], 6, peers))
+        self.assertEqual([(r['onset'], r['length']) for r in bar['rests']], [(2, 1)])
+        self.assertEqual([n['onset'] for n in bar['notes']], [0, 1, 3])

@@ -2480,6 +2480,49 @@ def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[floa
     return False
 
 
+def _entry_rests(bar: dict, missing: Fraction, centered: dict, edges: list[float],
+                 space: float, peers: list[dict]) -> bool:
+    """Use aligned rest columns to locate the last entry of a short measure."""
+    notes = bar['notes']
+    if (not notes or not centered or bar.get('rests') or bar.get('graces')
+            or len({n['voice'] for n in notes}) != 1):
+        return False
+    first = min(n['x'] for n in notes)
+    last = max(n['x'] for n in notes)
+    rests = {x: length for x, length in sorted(centered.items()) if x < last - 0.75 * space
+             and not any(min(x, first) < edge < max(x, first) for edge in edges)}
+    if not rests or sum(rests.values()) != missing:
+        return False
+    if len(rests) >= 2 and max(rests) < first - 0.75 * space:
+        # Another part must confirm every rest and the first note at the expected beat.
+        onset = Fraction(0)
+        for x, length in [*rests.items(), (first, 0)]:
+            if not any(n['onset'] == onset and abs(n['x'] - x) < 0.75 * space
+                       for other in peers for n in other['notes']):
+                return False
+            onset += length
+    elif len(rests) == 1:
+        # A shorter rest in one part can end before the other singers resume.
+        x, length = next(iter(rests.items()))
+        before = [n for n in notes if n['x'] < x]
+        after = [n for n in notes if n['x'] > x]
+        if not before or len(after) != 1 or any(abs(n['x'] - x) < 0.75 * space for n in notes):
+            return False
+        onset = max(n['onset'] + n['length'] for n in before)
+        span = length + after[0]['length']
+        matches = sum(any(r['onset'] == onset and r['length'] == span and abs(r['x'] - x) < 0.75 * space
+                          for r in other.get('rests', ())) for other in peers)
+        if after[0]['onset'] != onset or matches < 2:
+            return False
+    else:
+        return False
+    pauses = _held_rests(notes, edges, rests, space)
+    if not pauses:
+        return False
+    bar['rests'] = pauses
+    return True
+
+
 def _voice_labels(staff: dict, words: list[dict]) -> set[str]:
     """Read only names to the left of this staff."""
     gap = staff['gap']
@@ -3204,10 +3247,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         elif d_cur < ref_dur:
                             staff = next(s for s in sys_st if s['number'] == slot)
                             index = staff['index']
-                            starts = [n['x'] for other, bs in slot_bars.items() if other != slot
-                                      for n in bs[bi]['notes'] if n['onset'] == 0]
-                            if not _leading_rest(b_entry, ref_dur - d_cur, centered.get(index, {}),
-                                                 bars[index], staff['gap'], starts):
+                            peers = [bs[bi] for other, bs in slot_bars.items() if other != slot]
+                            starts = [n['x'] for peer in peers for n in peer['notes'] if n['onset'] == 0]
+                            missing = ref_dur - d_cur
+                            pauses = centered.get(index, {})
+                            if not (_leading_rest(b_entry, missing, pauses, bars[index], staff['gap'], starts)
+                                    or _entry_rests(b_entry, missing, pauses, bars[index], staff['gap'], peers)):
                                 b_entry['pad_to'] = ref_dur
                     parts[slot].append(b_entry)
                 else:
