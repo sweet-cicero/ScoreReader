@@ -70,6 +70,28 @@ class MarginalNavigationTest(unittest.TestCase):
             self.assertEqual(scan_navigation.lower_margin(self.grey, raw, 45), 45)
             self.assertEqual(list(scan_navigation.read(self.grey, [staff], 10, [])), [])
 
+    @patch('scorereader.ocr.available', return_value=True)
+    def test_repeat_on_the_next_page_after_prayers(self, available):
+        self.grey[262:282, 210:730:3] = 0
+        self.grey[288:308, 145:795:3] = 0
+        first = "Following St. Simeon's Prayer and the Trisagion Prayers,"
+        last = 'sing the Troparion of the Feast, as on the next page, three times.'
+        staff = dict(self.staff, x1=920)
+        raw = dict(left=20, right=920, lines=[[(920, y)] for y in staff['rows']], space=10)
+        with patch('scorereader.ocr._line', return_value=[(first, 3, 520, 89)]):
+            self.assertGreater(scan_navigation.lower_margin(self.grey, raw, 45), 190)
+        with patch('scorereader.ocr._line', side_effect=[[(t, 3, 520, 89)] for t in (first, last)]):
+            mark, = scan_navigation.read(self.grey, [staff], 10, [])
+        self.assertEqual(mark['text'], first + ' ' + last)
+        note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=2, voice=1, x=840)
+        bars = [dict(notes=[note], key=0, clef='G', system=0)]
+        timed, = markings.attach([staff], {0: bars}, [mark])
+        self.assertEqual((timed['mark'], timed['onset'], timed['placement']), ('repeat', 2, 'below'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        with patch('scorereader.ocr._line', side_effect=[[(t, 3, 520, 89)] for t in (first, last.removesuffix(', three times.'))]):
+            self.assertEqual(list(scan_navigation.read(self.grey, [staff], 10, [])), [])
+
     def test_lyric_without_a_destination(self):
         words = [dict(text='proceed', x0=65, x1=100, top=144, bottom=160)]
         self.assertEqual(expression.vector(words, [self.staff]), [])

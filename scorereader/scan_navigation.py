@@ -9,7 +9,10 @@ import numpy as np
 from . import ocr
 
 
-_VERSE = re.compile(r'After completing Verse \d+, repeat \w+ \d+, “[^”]+”', re.I)
+_INSTRUCTION = re.compile(
+    r'After completing Verse \d+, repeat \w+ \d+, “[^”]+”'
+    r"|Following [\w .’'-]+ prayers?,", re.I,
+)
 
 
 def _bands(grey, space, left, top, right, bottom):
@@ -52,7 +55,7 @@ def lower_margin(grey, staff, under):
         if right - left < 36 * space or abs(left + right - staff['left'] - end) > 6 * space:
             continue
         if (prior and 0 < top - prior[3] < space and bottom + space > y + under
-                and ocr.available() and _VERSE.fullmatch(_read(grey, prior, space))):
+                and ocr.available() and _INSTRUCTION.fullmatch(_read(grey, prior, space))):
             return bottom + space - y
         prior = box
     return under
@@ -120,7 +123,7 @@ def read(grey, staves, space, words):
                 prior = None
             elif end - x > 36 * space or (end - x > 28 * space and right - end < 2 * space):
                 text = _read(grey, box, space)
-                if _VERSE.fullmatch(text):
+                if _INSTRUCTION.fullmatch(text):
                     # OCR can join the fourth dot to a spaced ellipsis.
                     text = text.replace('. . ..”', '. . . .”')
                     prior = text, box, 6
@@ -134,5 +137,5 @@ def read(grey, staves, space, words):
             if kind == 'proceed':
                 yield _direction(text, kind, box, i, right)
             elif kind == 'repeat' and text.lower().lstrip('(').startswith(
-                    ('repeat', 'third time:', 'after completing verse ')):
+                    ('repeat', 'third time:', 'after completing verse ', 'following ')):
                 yield dict(_direction(text, kind, box, i, right), section_repeat=True)
