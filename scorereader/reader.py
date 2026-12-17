@@ -7713,7 +7713,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if _drop_open_ferm:
             heads = [h for h in heads if id(h) not in _drop_open_ferm]
 
-    piano_pairs = piano.reduced_pairs(staves, clefs)
+    reduced = piano.reduced_pairs(staves, clefs, include_treble=True)
+    piano_upper = {upper for upper, _ in reduced}
+    piano_pairs = [(upper, lower) for upper, lower in reduced if clefs[lower] == 'F']
     piano_heads = piano.whole_notes(layers, heads, piano_pairs)
     if piano_pairs:
         piano_heads.extend(piano.paired_halves(layers, heads + piano_heads, piano_pairs, bars))
@@ -10431,6 +10433,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             places.get(staff['number'])) if REST_VOICE else {}
         if not leftover_rests and not quiet:
             _music.normalize_choral_voice(built, staff['number'], width)
+            if index in piano_upper:
+                piano.normalize_chord_voice(built)
         if staff_holds.get(index):
             built_notes = [n for bar in built for n in bar if not n.get('rest')]
             for hold in staff_holds[index]:
