@@ -69,12 +69,14 @@ def _staff_lines(drawings):
                 yield left, right, staff
 
 
-def _pitch(head, clefs, staves=()):
+def _pitch(head, clefs, staves=(), *, small=False):
     """Use one eighth of the staff height for each diatonic step."""
     x, y, size, font = head
     choices = []
     for cx, cy, em, pitch, face in clefs:
-        if x <= cx or not 0.90 < size / em < 1.10 or font != face:
+        # A grace note can have a smaller head than the other notes on this staff.
+        same_size = 0.45 <= size / em <= 0.90 if small else 0.90 < size / em < 1.10
+        if x <= cx or not same_size or font != face:
             continue
         height = em
         if face == 'Petrucci':
@@ -119,6 +121,10 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
             skipped['uncertain_alignment'] += 1
             continue
         pitch = _pitch(head, clefs, staves)
+        small = False
+        if not pitch:
+            pitch = _pitch(head, clefs, staves, small=True)
+            small = bool(pitch)
         if not pitch:
             skipped['uncertain_clef'] += 1
             continue
@@ -126,6 +132,8 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
         labels.append(dict(mark=name, x=m['x'], y=m['y'], target_x=m['target_x'], target_y=m['target_y'],
                            step=step, octave=octave, alter=_ALTERS[name], clef_pitch=clef,
                            clef_y=line, size=round(head[2], 2)))
+        if small:
+            labels[-1]['small_head'] = True
     return labels, skipped
 
 

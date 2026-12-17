@@ -9,6 +9,14 @@ def symbol(char, x, y, size=24):
 
 
 class AccidentalReferenceTest(unittest.TestCase):
+    def test_small_head_uses_the_full_staff_size(self):
+        spans = [symbol('&', 30, 90), symbol('b', 84, 81, 15), symbol('œ', 90, 81, 15)]
+        mark = dict(mark='flat', x=84, y=81, target_x=90, target_y=81)
+        labels, skipped = pitch_labels([mark], spans)
+        self.assertFalse(skipped)
+        note, = labels
+        self.assertEqual((note['step'], note['octave'], note['small_head']), ('C', 5, True))
+
     def test_anastasia_clef_uses_bottom_line(self):
         spans = [dict(s, font='Anastasia') for s in (symbol('&', 30, 102), symbol('b', 81, 90),
                                                      symbol('œ', 90, 90))]

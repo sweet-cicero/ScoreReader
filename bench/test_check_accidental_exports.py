@@ -66,6 +66,27 @@ class ExportPitchTest(unittest.TestCase):
         self.page['parts'].insert(0, [])
         self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0))])
 
+    def test_order_of_grace_notes_at_the_same_onset(self):
+        self.bar['notes'] = [dict(self.head, x=110, accidental=None)]
+        self.bar['graces'] = [self.head, dict(self.head, x=93, accidental=None)]
+        grace = '<note><grace/><pitch><step>G</step><octave>4</octave></pitch></note>'
+        sharp = _note('F', 4, 1, 'sharp').replace('<duration>1</duration>', '').replace('<note>', '<note><grace/>')
+        self.page['musicxml'] = _xml(grace + sharp + _note('G', 4, 0, 'natural'))
+        counts, errors = compare([self.label], self.page, _abc('{G^F}G'))
+        self.assertEqual((counts['graces'], counts['both'], errors), (1, 1, []))
+        for abc in ('{^FG}G', '{GG}^F'):
+            counts, errors = compare([self.label], self.page, _abc(abc))
+            self.assertEqual(counts['xml'], 1)
+            self.assertEqual(errors[0]['observed'], dict(abc=[]))
+
+    def test_final_grace_after_the_main_note(self):
+        self.bar['notes'] = [dict(self.head, x=90, accidental=None)]
+        self.bar['graces'] = [dict(self.head, onset=1)]
+        sharp = _note('F', 4, 1, 'sharp').replace('<duration>1</duration>', '').replace('<note>', '<note><grace/>')
+        self.page['musicxml'] = _xml(_note('G', 4, 0, 'natural') + sharp)
+        counts, errors = compare([self.label], self.page, _abc('G{^F}'))
+        self.assertEqual((counts['both'], errors), (1, []))
+
     def test_xml_chord_and_backup(self):
         xml = _xml('<attributes><divisions>2</divisions></attributes>' + _note('C', 4, 0, 'natural')
                    + _note('E', 4, -1, 'flat', chord=True) + _note('F', 4, 1, 'sharp')
