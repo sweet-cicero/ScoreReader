@@ -1,0 +1,55 @@
+"""Check the positions of printed dynamic marks and the rejection of similar lyrics."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from bench import drawn_check
+from scorereader.layers import read_layers
+from scorereader.scan_dynamics import detect
+
+FONT = cv2.FONT_HERSHEY_TRIPLEX | cv2.FONT_ITALIC
+
+
+def test_score() -> None:
+    for marked in (False, True):
+        page = drawn_check.draw()
+        if marked:
+            for x, text in ((297, 'p'), (650, 'mf'), (905, 'ff')):
+                cv2.putText(page, text, (x, 470), FONT, 1.1, 0, 2, cv2.LINE_AA)
+            for y in (446, 474):
+                cv2.line(page, (370, 460), (610, y), 0, 2, cv2.LINE_AA)
+        staves = drawn_check.find_staves(page)
+        systems = drawn_check.find_systems(page, staves)
+        clean, places = drawn_check.clean_page(page, staves, systems)
+        layers = read_layers(clean, places)
+        found = sorted(detect(layers, layers['staves']), key=lambda m: m['x'])
+        assert [m['mark'] for m in found] == (['p', 'mf', 'ff'] if marked else []), found
+        for mark in found:
+            assert layers['staves'][0]['rows'][-1] < mark['y'] < layers['staves'][1]['rows'][0]
+
+
+def test_text() -> None:
+    positives = ('ff', 'mf', 'p', 'f', 'sfz', 'cresc.', 'decresc.', 'dim.', 'mp', 'pp',
+                 'sf', 'fff', 'ppp', 'fp', 'sfp', 'rfz', 'sffz')
+    negatives = ('of', 'af', 'praise', 'Praise', 'Holy', 'Father', 'Lord', 'rit.', 'Allegro', 'from', 'ten', 'F', 'P')
+    staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
+    for text in positives + negatives:
+        image = np.zeros((280, 500), np.uint8)
+        cv2.putText(image, text, (62, 70), FONT, 1.1, 255, 2, cv2.LINE_AA)
+        ink = (image > 108).astype(np.uint8)
+        marks = detect({'ink': ink, 'space': 20}, [staff])
+        assert [m['mark'] for m in marks] == ([text] if text in positives else []), (text, marks)
+        if marks:
+            x, y, w, h = cv2.boundingRect(ink)
+            assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
+
+
+if __name__ == '__main__':
+    test_score()
+    test_text()
