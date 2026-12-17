@@ -174,6 +174,26 @@ class ArticulationTest(unittest.TestCase):
         marks = detect(layers, [self.staff, lower], heads)
         self.assertEqual([(m['staff'], m['mark']) for m in marks], [(0, 'breath-mark')])
 
+    def test_aligned_breath_ticks_on_adjacent_staves(self):
+        self.bare = np.pad(self.bare, ((0, 160), (0, 0)))
+        lower = dict(self.staff, rows=[300, 320, 340, 360, 380])
+        heads = self.heads + [dict(h, staff=1, cy=330, stems=[]) for h in self.heads]
+        points = np.int32([(147, 70), (153, 70), (153, 78), (151, 89), (149, 89), (147, 78)])
+        cv2.fillConvexPoly(self.bare, points, 1)
+        self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
+        cv2.fillConvexPoly(self.bare, points + [5, 200], 1)
+        marks = detect(dict(bare=self.bare), [self.staff, lower], heads)
+        self.assertEqual([(m['staff'], m['mark'], m['target_x']) for m in marks],
+                         [(0, 'breath-mark', 100), (1, 'breath-mark', 100)])
+
+    def test_tapered_strokes_above_noteheads(self):
+        lower = dict(self.staff, rows=[240, 260, 280, 300, 320])
+        heads = self.heads + [dict(h, staff=1, cy=270, stems=[]) for h in self.heads]
+        points = np.int32([(217, 70), (223, 70), (223, 78), (221, 89), (219, 89), (217, 78)])
+        for offset in (0, 140):
+            cv2.fillConvexPoly(self.bare, points + [0, offset], 1)
+        self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)

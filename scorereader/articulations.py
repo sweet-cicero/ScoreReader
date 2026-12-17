@@ -66,6 +66,15 @@ def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float, below: bool = F
     return False
 
 
+def _breath_tick(piece: np.ndarray) -> bool:
+    """A short vertical breath mark tapers from a broad lobe to a narrow tip."""
+    h, w = piece.shape
+    end = h // 3
+    lobe = piece[:2 * end].mean()
+    return (lobe >= 0.72 and piece[end:2 * end].mean() >= 0.72
+            and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
+
+
 def _comma_profile(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
     """Check the upper lobe and the start of the tail after staff line removal."""
     patch = bare[max(0, round(y - 0.76 * sp)):round(y + 0.76 * sp),
@@ -818,6 +827,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         return False
 
     out = []
+    ticks = []
     for i, staff in enumerate(staves):
         own = by_staff[i]
         if not own:
@@ -882,6 +892,10 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             rel = (cy - top) / sp
             sw, sh = w / sp, h / sp
             fill = count / (w * h)
+            if (-4 < rel - sh / 2 < -0.3 and 0.22 <= sw < 0.48 and 0.67 < sh < 1.2
+                    and 0.22 < w / h < 0.46 and 0.55 < fill < 0.92 and h >= 6
+                    and _breath_tick(labels[y:y + h, x:x + w] == k)):
+                ticks.append((i, cx, cy, h))
             # Heavy strokes increase the width of a printed accent. A short hairpin has thin arms.
             wide_accent = 2.1 < sw <= 2.25 and fill > 0.42 and w / h <= 2
             if ((1.1 <= sw <= 2.1 or wide_accent) and 0.54 <= sh <= 1.48
@@ -972,5 +986,17 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         if any((m['staff'], m['target_x']) in known for m in strokes):
             out.extend(m for m in strokes if (m['staff'], m['target_x']) not in known)
     _choir_dots(bare, stats, staves, by_staff, out)
+    # A breath mark can align across parts or at the end of successive phrases.
+    # Require a second mark because a single tick can be a stem fragment.
+    for i, cx, cy, h in ticks:
+        sp = staves[i]['space']
+        if not any(j != i and abs(x - cx) < sp and abs(h - height) < 0.2 * sp for j, x, _, height in ticks):
+            continue
+        target = _near_head(by_staff[i], cx, cy, sp, 'breath-mark')
+        if target is None or any(abs(head['cx'] - cx) < 0.6 * sp for head in by_staff[i]):
+            continue
+        if any(m['mark'] == 'breath-mark' and m['staff'] == i and abs(m['x'] - cx) < sp for m in out):
+            continue
+        out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
     _accents(bare, staves, by_staff, out)
     return out
