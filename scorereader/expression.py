@@ -44,7 +44,7 @@ def normalize(text: str) -> str | None:
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if text.startswith('[') and text.endswith(']'):
         command = text[1:-1].strip()
-        if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain', command, re.I):
+        if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain(?: but the following ending)?', command, re.I):
             return 'repeat'
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if ' “' in text:

@@ -110,6 +110,7 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], '(Repeat 3 times)')
         self.assertEqual(expression.without_markings(words, [mark]), [])
         self.assertEqual(expression.normalize('Repeat two more times'), 'repeat')
+        self.assertEqual(expression.normalize('[Repeat the hymn with the refrain but the following ending]'), 'repeat')
         short, = expression.vector([_word('(Repeat)', 440)], _STAVES)
         self.assertEqual(short['target_x'], 500)
 
