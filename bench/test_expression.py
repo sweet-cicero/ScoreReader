@@ -140,6 +140,17 @@ class ExpressionTest(unittest.TestCase):
         words = [_word(t, x) for t, x in zip(('Not', 'too', 'fast', '(beat', 'quarters)'), (20, 45, 70, 110, 135))]
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(mark['text'], 'Not too fast (beat quarters)')
+        text = '( May be sung somewhat faster )'
+        words = [_word(t, 20 + i * 25) for i, t in enumerate(text.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], text)
+
+    def test_lyric_above_the_next_staff(self):
+        words = [_word('fast', 50), _word('-', 111), _word('ing.', 170)]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+        words = [_word(t, 20 + i * 25) for i, t in enumerate(('Glory,', 'Slow,', 'Tone', '8'))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['mark'], 'slow')
 
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]

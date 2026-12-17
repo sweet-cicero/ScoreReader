@@ -29,6 +29,7 @@ ENGLISH_DIRECTIONS = {
     'jubilantly-twice-as-fast': 'Jubilantly - twice as fast',
     'very-slowly-continuously-flowing': 'Very slowly, continuously flowing',
     'may-be-sung-slightly-faster': 'May be sung slightly faster',
+    'may-be-sung-somewhat-faster': 'May be sung somewhat faster',
     'broad-and-majestic': 'Broad and majestic', 'sung-slowly': 'Sung slowly',
     'quickly-with-no-ritard': 'Quickly, with no ritard', 'maestoso-slowly': 'Maestoso & slowly',
     'rather-quickly': 'Rather quickly', 'sung-quickly': 'Sung quickly',

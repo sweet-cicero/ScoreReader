@@ -53,7 +53,7 @@ def normalize(text: str) -> str | None:
     if not text or len(text) > 128:
         return None
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
-    phrase = text[1:-1] if text.startswith('(') and text.endswith(')') else text
+    phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
     english = _NAMES.get(phrase.lower().rstrip('.!;'))
     if english in ENGLISH_DIRECTIONS:
         return english
@@ -151,12 +151,12 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark in ENGLISH_DIRECTIONS:
-        if mark == 'brisk-quarters' and word['text'].startswith('('):
+        if word['text'].startswith('(') and row[end - 1]['text'].endswith(')'):
             return False
         if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):
             # A verse number and a dash can precede a single tempo word.
             prefix = ' '.join(w['text'] for w in row[:i])
-            if re.search(r'\b(?:verse|stichos|psalm|tone|now|prosomion|idiomelon)\b(?:\s*\d+)?(?:\s*\(\d+\)| & \d+)?'
+            if re.search(r'\b(?:verse|stichos|psalm|tone|now|glory|prosomion|idiomelon)\b(?:\s*\d+)?(?:\s*\(\d+\)| & \d+)?'
                          r'(?:\s*-\s*tone \d+)?\s*[-,]?$', prefix, re.I):
                 return False
         if after and after['text'].lower() in ('troparion', 'priest:', 'choir:', 'people:'):
@@ -165,6 +165,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':
             return False
+        if mark in ('fast', 'slow'):
+            # A long melisma can put the hyphen several notes after the lyric.
+            if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
+                return True
+            neighbors = [w for w in row if w is not word and w.get('fontname') == word.get('fontname')
+                         and abs(w['x0'] - word['x0']) < 8 * height and re.search('[a-z]{2}', w['text'])]
+            if len(neighbors) >= 3:
+                return True
         # A lyric such as "gently flowing" can have the same words as a tempo instruction.
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
@@ -314,6 +322,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     text += ' ' + row[end]['text']
                     end += 1
             start = i
+            if (mark in ENGLISH_DIRECTIONS and i and end < len(row)
+                    and row[i - 1]['text'] == '(' and row[end]['text'] == ')'):
+                start, word, end = i - 1, row[i - 1], end + 1
+                text = '( ' + text + ' )'
             if mark == 'repeat' and i:
                 # A PDF can put each bracket in a separate word.
                 left = row[i - 1]['text']
