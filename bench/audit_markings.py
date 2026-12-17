@@ -132,6 +132,8 @@ def page_marks(result: dict) -> list[dict]:
         y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
         mark = dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
                     voice=note['voice'], onset=float(note['onset']))
+        if note.get('parentheses'):
+            mark['parentheses'] = True
         if cue:
             # A printed ison letter can generate a sustained note below the staff.
             mark.update(ison=True, x=float(note['ison_x']), y=float(note['ison_y']))

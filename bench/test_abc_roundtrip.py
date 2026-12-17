@@ -504,6 +504,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_fermata = False
                 pending_graces: list[dict] = []
                 arrows = Counter()
+                parentheses = set()
                 editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
@@ -518,6 +519,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     ch = b_content[i]
                     if ch.isspace():
                         i += 1
+                        continue
+                    if b_content.startswith('[r:', i):
+                        remark = re.match(r'\[r:\(\)([1-9]\d*)\]', b_content[i:])
+                        assert remark and not events and not pending_graces, f'Invalid accidental remark in {b_content!r}.'
+                        index = int(remark[1])
+                        assert index not in parentheses, f'Duplicate accidental remark in {b_content!r}.'
+                        parentheses.add(index)
+                        i += remark.end()
                         continue
                     # Inline key, meter, or tempo.
                     if ch == '[' and i + 2 < n and b_content[i + 2] == ':' and b_content[i + 1] in 'KMQ':
@@ -903,13 +912,20 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
+                pitch_index = 0
                 for event in _grace_events(events):
                     for field in ('graces', 'notes'):
                         for note in event[field]:
+                            pitch_index += 1
+                            if pitch_index in parentheses:
+                                assert note.get('accidental'), f'Missing parenthesized accidental in {b_content!r}.'
+                                note['parentheses'] = True
+                                parentheses.remove(pitch_index)
                             key = (event['onset'], field, note['step'], note['octave'], note.get('accidental'))
                             if arrows[key]:
                                 note['accidental'] = 'flat-up' if note['accidental'] == 'flat' else 'sharp-down'
                                 arrows[key] -= 1
+                assert not parentheses, f'Unmatched accidental remark in {b_content!r}.'
                 assert not +arrows, f'Unmatched arrow accidental in {b_content!r}.'
                 for onset, pitch, item in editorial:
                     targets = [note for event in events if event['onset'] == onset for note in event['notes']
@@ -1122,7 +1138,8 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     for key, items in (('notes', source), ('graces', bar.get('graces', ()))):
         for n in items:
             if int(n.get('voice', 1)) == voice and n.get('accidental'):
-                explicit[(key, _frac(n['onset']), n['step'], n['octave'], n['accidental'])] += 1
+                explicit[(key, _frac(n['onset']), n['step'], n['octave'], n['accidental'],
+                          bool(n.get('parentheses')))] += 1
     # The key signature and earlier prefixes determine which signs ABC needs for pitch.
     # Reject any other sign unless the source has it at this onset.
     key_map = key_alters(parsed['key'])
@@ -1135,11 +1152,12 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
                 pitch = n['step'], n['octave']
                 previous = active.get(pitch, key_map.get(STEPS.index(n['step']), 0))
                 active[pitch] = n['alter']
-                sign = key, event['onset'], *pitch, n['accidental']
+                sign = key, event['onset'], *pitch, n['accidental'], bool(n.get('parentheses'))
                 if explicit[sign]:
                     explicit[sign] -= 1
                     continue
                 items = source if key == 'notes' else bar.get('graces', ())
+                assert not n.get('parentheses'), f'{label} unexpected parenthesized sign {sign}'
                 required = n['accidental'] not in ('flat-up', 'sharp-down') and previous != n['alter'] and any(
                     int(item.get('voice', 1)) == voice and not item.get('rest')
                     and (item['step'], item['octave']) == pitch and item.get('alter', 0) == n['alter']

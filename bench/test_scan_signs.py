@@ -132,3 +132,25 @@ def test_damaged_sharp_at_a_ledger_line_requires_two_checks():
         assert note.get('sign') is None
         recover(layers, [note])
     assert note['sign'] == 1
+
+
+def test_abc_parentheses_keep_one_accidental_per_pitch():
+    from bench.audit_markings import page_marks
+    from bench.test_abc_roundtrip import assert_abc_markings, parse_abc
+    from scorereader.abc_export import to_abc
+
+    def pitch(step, onset=0, **extra):
+        return dict(voice=1, step=step, octave=4, onset=onset, length=1, alter=0, **extra)
+
+    chord = [pitch('C'), pitch('E', accidental='natural', parentheses=True)]
+    grace = pitch('F', accidental='natural', parentheses=True)
+    notes = chord + [pitch('G', 1, accidental='natural', parentheses=True)]
+    parts = [[dict(key=0, clef='G', notes=notes, graces=[grace])]]
+    abc = to_abc(parts)
+    assert abc.splitlines()[-1].count('=') == 3
+    assert '[r:()1] [r:()3] [r:()4]' in abc
+    assert_abc_markings(parts, parse_abc(abc))
+    with np.testing.assert_raises(AssertionError):
+        assert_abc_markings(parts, parse_abc(abc.replace('[r:()1] ', '')))
+    result = dict(layers=_scene(), notes=[dict(notes[1], bar=0, staff=0, x=172, place=-4)])
+    assert page_marks(result)[0]['parentheses'] is True
