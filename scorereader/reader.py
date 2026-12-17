@@ -15,7 +15,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from . import dynamics, hairpins, markings, scan_dynamics
+from . import dynamics, expression, hairpins, markings, scan_dynamics
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties
@@ -811,7 +811,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         # A page of words only, or of another notation (Byzantine neumes): it holds no staff, so no notes.
         return {'musicxml': musicxml([[]], title), 'parts': [[]], 'notes': [], 'part_notes': [], 'title': title, 'staves': 0, 'systems': 0, 'key': 0, 'clefs': [],
                 'layers': None, 'heads': [], 'note_signs': [], 'starts': [], 'ends': [], 'bars': {}, 'signs': [],
-                'keys': [], 'staff_keys': [], 'ties': [], 'slurs': [], 'repeats': {}, 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'dynamics': [], 'times': []}
+                'keys': [], 'staff_keys': [], 'ties': [], 'slurs': [], 'repeats': {}, 'words': [], 'triplets': [], 'rests': [], 'fermatas': [], 'dynamics': [], 'markings': [], 'times': []}
     if layers is None:
         layers = read_layers(grey, places)
         # The rows of the words: a stem ends where they begin, and a letter under a head is no stem.
@@ -10667,6 +10667,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     dynamic_marks = scan_dynamics.detect(layers, staves)
     dynamic_marks.extend(hairpins.detect(dict(layers, grey=grey), staves))
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
+    directions = expression.scan(layers, staves)
+    printed_marks = markings.attach(staves, staff_bars, directions)
+    markings.update_notes(note_pairs)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
@@ -10679,5 +10682,5 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             ],
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
             'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'slurs': slurs, 'repeats': page_repeats, 'words': words, 'triplets': triplets,
-            'dynamics': timed_marks, 'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
+            'dynamics': timed_marks, 'markings': printed_marks, 'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
                       for index, start in enumerate(begin['starts'])]}
