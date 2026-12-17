@@ -10,6 +10,7 @@ _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items
 _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
+    'joyfully (in one)': 'joyfully',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
@@ -19,7 +20,9 @@ _NAMES.update({
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
-_STARTS = {s.split()[0] for s in _NAMES} | _REPEAT_STARTS | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
+_STARTS = {s.split()[0].rstrip(',') for s in _NAMES} | _REPEAT_STARTS | {
+    'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual',
+}
 _COUNT = re.compile(
     r'(?:TWICE|THRICE|(?i:(?:twice|thrice):'
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
@@ -50,7 +53,8 @@ def normalize(text: str) -> str | None:
     if not text or len(text) > 128:
         return None
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
-    english = _NAMES.get(text.lower().rstrip('.!;'))
+    phrase = text[1:-1] if text.startswith('(') and text.endswith(')') else text
+    english = _NAMES.get(phrase.lower().rstrip('.!;'))
     if english in ENGLISH_DIRECTIONS:
         return english
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
@@ -90,7 +94,7 @@ def normalize(text: str) -> str | None:
 
 
 def _key(text: str) -> str:
-    return text.lower().strip('()[] ,*:;').replace('.', '')
+    return text.lower().strip('()[] ,*:;!').replace('.', '')
 
 
 def _quotes(text: str) -> str:
@@ -147,12 +151,16 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark in ENGLISH_DIRECTIONS:
+        if mark == 'brisk-quarters' and word['text'].startswith('('):
+            return False
         if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):
             # A verse number and a dash can precede a single tempo word.
             prefix = ' '.join(w['text'] for w in row[:i])
-            if re.search(r'\b(?:verse|stichos|psalm|tone|now|prosomion)\b(?:\s*\d+)?(?:\s*\(\d+\)| & \d+)?'
+            if re.search(r'\b(?:verse|stichos|psalm|tone|now|prosomion|idiomelon)\b(?:\s*\d+)?(?:\s*\(\d+\)| & \d+)?'
                          r'(?:\s*-\s*tone \d+)?\s*[-,]?$', prefix, re.I):
                 return False
+        if after and after['text'].lower() in ('troparion', 'priest:', 'choir:', 'people:'):
+            return False
         if after and ' '.join(w['text'] for w in row[end:end + 3]).lower() == 'no faster than':
             return False
         if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':

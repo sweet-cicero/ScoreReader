@@ -128,6 +128,8 @@ class ExpressionTest(unittest.TestCase):
 
     def test_tempo_qualifiers(self):
         for text, kind in [('Quickly, with no ritard', 'quickly-with-no-ritard'),
+                           ('(Joyous!)', 'joyous'), ('Joyfully (in one)', 'joyfully'),
+                           ('Brisk, rhythmic!', 'brisk-rhythmic'), ('Simply, joyously', 'simply-joyously'),
                            ('Maestoso & slowly', 'maestoso-slowly'),
                            ('[Quietly, but with intensity.]', 'quietly-but-with-intensity'),
                            ('3 times (Final time more majestic)', 'repeat'),

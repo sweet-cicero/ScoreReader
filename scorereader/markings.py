@@ -38,6 +38,8 @@ ENGLISH_DIRECTIONS = {
     'joyously-but-not-too-fast': 'Joyously, but not too fast', 'gently-and-evenly': 'Gently and evenly',
     'calmly-and-unhurriedly': 'Calmly and unhurriedly', 'slowly-and-softly': 'Slowly and softly',
     'quietly-but-with-intensity': 'Quietly, but with intensity',
+    'majestic': 'Majestic', 'joyous': 'Joyous', 'brisk-quarters': 'Brisk quarters',
+    'brisk-rhythmic': 'Brisk, rhythmic',
 }
 DIRECTIONS = {
     **ENGLISH_DIRECTIONS,
