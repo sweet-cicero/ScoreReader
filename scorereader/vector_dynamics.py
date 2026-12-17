@@ -66,8 +66,10 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
             # A single letter in a syllable row and the English word "dim" are ambiguous.
             if (len(raw) == 1 or raw.lower() == 'dim') and 'italic' not in w.get('fontname', '').lower():
                 size = float(w.get('size') or w['bottom'] - w['top'])
+                # A melisma can separate a lyric from the next word by several note columns.
+                reach = (5 if word == 'dim' else 2) * size
                 if any(k is not w and abs(k['bottom'] - w['bottom']) < 0.3 * size
-                       and max(k['x0'] - w['x1'], w['x0'] - k['x1']) < 2 * size
+                       and max(k['x0'] - w['x1'], w['x0'] - k['x1']) < reach
                        and k['text'] not in LEVELS for k in words):
                     mark = None
         if mark:

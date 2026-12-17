@@ -42,6 +42,11 @@ def test_performance_text() -> None:
     marks, lyrics = vector_dynamics.text_marks(words)
     assert [m['mark'] for m in marks] == ['cresc.', 'decresc.', 'dim.', 'mf']
     assert [w['text'] for w in lyrics] == ['F', 'the', 'dim', 'light']
+    spaced = [dict(x0=x, x1=x + 15, top=60, bottom=72, text=t)
+              for x, t in [(20, 'and'), (80, 'dim'), (140, 'the'), (200, 'eyes')]]
+    assert vector_dynamics.text_marks(spaced) == ([], spaced)
+    spaced[1]['fontname'] = 'Times-Italic'
+    assert vector_dynamics.text_marks(spaced)[0][0]['mark'] == 'dim.'
 
 
 def test_hairpin_paths() -> None:
