@@ -371,7 +371,9 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         # A wedge over one held note ends at its release. The following note can be in another voice.
         # At the right margin, the end of the last note can be closer than its onset.
         single = left.time == right.time
-        at_end = (x2 >= staff['x1'] - 1.5 * space and x2 > right.x + space
+        # A courtesy meter can extend the staff beyond the final barline.
+        at_line = ('rows' in staff and edges and abs(x2 - edges[-1]) <= space and right.x < edges[-1])
+        at_end = ((at_line or x2 >= staff['x1'] - 1.5 * space) and x2 > right.x + space
                   and not any(p.time > right.time for p in own))
         if single or at_end:
             if single and (left.x > x2 + 3 * space or left.x < x - max(12 * space, x2 - x)):

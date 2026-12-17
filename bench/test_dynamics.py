@@ -420,6 +420,14 @@ class DynamicsTest(unittest.TestCase):
         record, = attach(self.staves, self.bars, marks)
         self.assertEqual((record['bar'], record['onset'], record['end_onset']), (1, 0, 2))
 
+    def test_final_barline_before_courtesy_meter(self):
+        self.staves[0]['barlines'] = [200, 337]
+        bars = [dict(notes=[dict(x=80, onset=0, length=4)]),
+                dict(notes=[dict(x=240, onset=0, length=3), dict(x=300, onset=3, length=1)])]
+        wedge = dict(x=80, x2=334, y=80, mark='crescendo')
+        record, = attach(self.staves, {0: bars}, [wedge])
+        self.assertEqual((record['end_bar'], record['end_onset']), (1, 4))
+
     def test_assigned_text(self):
         symbol = dict(x=95, y=-20, mark='allegro', text='Allegro')
         self.assertIsNone(_staff(self.staves, symbol))
