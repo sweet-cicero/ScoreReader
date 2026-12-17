@@ -96,6 +96,12 @@ _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?',
 # A quotation can continue on the next line. Use the first line as the anchor.
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
+_ENGLISH_TEMPO = {
+    'not fast', 'not too slowly', 'slowly', 'with motion', 'with stately motion',
+    'calmly', 'calmly but not too slowly', 'lively', 'joyfully', 'joyously',
+    'gently', 'gently flowing', 'flowing', 'quietly flowing', 'fluidly',
+    'majestically', 'reverently', 'with reverence', 'quicker', 'a little faster', 'gently slower',
+}
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -211,7 +217,7 @@ def _offset(font: str, code: int, mark: str) -> float:
     return 0.0
 
 
-def _text_marks(span: dict, spans: list[dict]):
+def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         # Byzantine scores can set a repeat count in a separate text font.
         if not _REPEAT_COUNT.fullmatch(''.join(chr(c[0]) for c in span['chars']).strip()):
@@ -222,10 +228,10 @@ def _text_marks(span: dict, spans: list[dict]):
     for char in span['chars']:
         if run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
                     or abs(run[-1][3][2] - char[2][0]) > 2 * span['size']):
-            yield from _line_marks(run, span['size'], span['font'], spans)
+            yield from _line_marks(run, span['size'], span['font'], spans, tempos)
             run = []
         run.append(char)
-    yield from _line_marks(run, span['size'], span['font'], spans)
+    yield from _line_marks(run, span['size'], span['font'], spans, tempos)
 
 
 def _inline_word(x: float, y: float, size: float, spans: list[dict]) -> bool:
@@ -261,8 +267,19 @@ def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> floa
     return x
 
 
-def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
+def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
+    if tempos:
+        # English tempo words also occur in the lyrics. Require a nearby beat equation.
+        phrase = text.strip().lstrip('[').rstrip(' ([')
+        key = phrase.lower().replace('ﬂ', 'fl').replace(',', '').replace('/', ' ').rstrip('.;')
+        key = ' '.join(key.removesuffix(' (beat quarters)').removesuffix(' (in 2)').split())
+        if key in _ENGLISH_TEMPO:
+            start = text.index(phrase)
+            x0, y = chars[start][2]
+            x1 = chars[start + len(phrase) - 1][3][2]
+            if any(x0 - 7 * size <= t['x'] <= x1 + 7 * size and abs(t['y'] - y) < 1.5 * size for t in tempos):
+                yield _entry(key.replace(' ', '-'), (x0 + x1) / 2, y - size * 0.33, size)
     count = text.strip()
     if _REPEAT_COUNT.fullmatch(count):
         x0, y = chars[len(text) - len(text.lstrip())][2]
@@ -535,6 +552,7 @@ def _page(spans: list[dict]) -> dict:
     captions = []
     seen = set()
     known = False
+    tempos = tempo_marks(spans)
     aliases = _subset_fonts(spans)
     last_head = None
     for index, span in enumerate(spans):
@@ -553,7 +571,7 @@ def _page(spans: list[dict]) -> dict:
                         and chr(left['chars'][0][0]) in 'ABCDEFG'
                         and abs(left['chars'][0][2][1] - span['chars'][0][2][1]) < 0.05 * size):
                     span = dict(left, chars=[left['chars'][0], span['chars'][0]])
-            for entry in _text_marks(span, spans):
+            for entry in _text_marks(span, spans, tempos):
                 # Some PDF writers paint a bold instruction twice at the same location.
                 key = ('text', entry['mark'], entry['x'], entry['y'])
                 if key in seen:
@@ -622,7 +640,7 @@ def _page(spans: list[dict]) -> dict:
         else:
             standalone.append(caption)
     marks.extend(standalone)
-    marks.extend(tempo_marks(spans))
+    marks.extend(tempos)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,

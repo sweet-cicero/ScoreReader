@@ -199,6 +199,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['marks']], ['allegro', 'metronome'])
         self.assertEqual(row['marks'][1]['text'], '♩ = 72-76')
 
+    def test_english_words_next_to_metronome(self):
+        row = _page([_run('Times', 'Gently ﬂowing (in 2)'), _run('Maestro', 'q=65', x=112),
+                     _run('Times', 'Gently/Slower', y=180), _run('Times', '♩=54', x=80, y=180),
+                     _run('Times', 'Gently', y=280), _run('Times', 'Slowly', x=400)])
+        self.assertEqual([m['mark'] for m in row['marks']],
+                         ['gently-flowing', 'gently-slower', 'metronome', 'metronome'])
+
     def test_sonata_replacement_glyphs(self):
         row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),
                      _run('Sonata', '\ufffd', x=40, width=8.34), _run('Sonata', '\ufffd', x=65, width=3.64)])
