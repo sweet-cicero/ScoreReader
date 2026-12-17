@@ -42,6 +42,17 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual([d['number'] for d in self.bars[0][0]['dynamics']], [1, 2])
         self.assertEqual([d['mark'] for d in self.bars[0][1]['dynamics']], ['crescendo-stop', 'diminuendo-stop'])
 
+    def test_hairpin_at_barline(self):
+        self.staves[0]['barlines'] = [220]
+        bars = {0: [dict(notes=[dict(x=120, onset=0, length=1), dict(x=180, onset=1, length=1)]),
+                    dict(notes=[dict(x=260, onset=0, length=1), dict(x=310, onset=1, length=1)])]}
+        for x, x2, expected in [(120, 204, (0, 0, 1, 0)), (214, 310, (1, 0, 1, 1)),
+                                (120, 183, (0, 0, 0, 1)), (205, 218, (0, 1, 1, 0))]:
+            with self.subTest(x=x, x2=x2):
+                mark = dict(mark='crescendo', x=x, x2=x2, y=80)
+                result, = attach(self.staves, bars, [mark])
+                self.assertEqual(tuple(result[k] for k in ('bar', 'onset', 'end_bar', 'end_onset')), expected)
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]

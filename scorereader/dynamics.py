@@ -241,6 +241,16 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
 
 
+def _at_barline(own: list[_Anchor], point: _Anchor, x: float, edges: list[float], space: float) -> _Anchor:
+    # A hairpin can start or stop just before a barline to clear the line or a time signature.
+    if point.x + 0.5 * space < x and any(x - space <= edge <= x + 2 * space for edge in edges):
+        following = min((p for p in own if p.x > point.x + 0.5 * space), key=lambda p: p.x, default=None)
+        if (following and following.bar == point.bar + 1 and following.onset == 0
+                and any(max(point.x, x - space) < edge < min(following.x, x + 2 * space) for edge in edges)):
+            return following
+    return point
+
+
 def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:
     # A wedge can cross a barline. Both ends must stay in the same ABC voice.
     pairs = []
@@ -249,6 +259,12 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         left = min(own, key=lambda p: abs(p.x - x))
         right = min(own, key=lambda p: abs(p.x - x2))
         distance = abs(left.x - x) + abs(right.x - x2)
+        edges = staff.get('barlines', [])
+        start = _at_barline(own, left, x, edges, space)
+        right = _at_barline(own, right, x2, edges, space)
+        # Keep a short wedge before the barline on the note that it covers.
+        if start.x <= x2:
+            left = start
         # A wedge over one held note ends at its release. The following note can be in another voice.
         # At the right margin, the end of the last note can be closer than its onset.
         single = left.time == right.time
