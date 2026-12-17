@@ -30,6 +30,10 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Maestro', 'Uu>', width=8), _run('Leland', '\ue4ce')])
         self.assertEqual([m['y'] for m in row['marks']], [76.4, 83.6, 77.0, 77.2])
 
+    def test_tremblement(self):
+        row = _page([_run('Bravura', '\ue589', x=10, width=12)])
+        self.assertEqual(row['marks'], [dict(mark='tremblement', x=16, y=78.4, size=20)])
+
     def test_subset_codes(self):
         self.assertEqual(_glyph('Petrucci', ord('&'), 0.68), 'treble')
         self.assertEqual(_glyph('Petrucci', ord('&'), 0.29), 'head')

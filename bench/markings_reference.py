@@ -25,7 +25,7 @@ _SMUFL = {
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'),
     0xE4D5: 'breath-mark', 0xE4D7: 'caesura',
     0xE566: 'trill-mark', 0xE567: 'turn', 0xE568: 'inverted-turn',
-    0xE56C: 'inverted-mordent', 0xE56D: 'mordent',
+    0xE56C: 'inverted-mordent', 0xE56D: 'mordent', 0xE589: 'tremblement',
     0xE260: 'flat', 0xE261: 'natural', 0xE262: 'sharp',
     0xE050: 'treble', 0xE052: 'treble', 0xE062: 'bass',
     **dict.fromkeys((0xE0A0, 0xE0A2, 0xE0A3, 0xE0A4, 0xF4BC, 0xF4BD, 0xF4BE), 'head'),
@@ -173,6 +173,8 @@ def _offset(font: str, code: int, mark: str) -> float:
         return -0.25
     if mark == 'inverted-mordent':
         return -0.12
+    if mark == 'tremblement':
+        return -0.08
     if mark == 'segno' and font == 'Maestro':
         return -0.35
     if mark == 'coda' and font == 'Maestro':
