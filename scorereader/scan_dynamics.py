@@ -228,6 +228,25 @@ def _compact_marks(ink: np.ndarray, space: float, boxes: list[tuple]):
         yield from repeated
 
 
+def _paired_bowls(ink: np.ndarray, box: tuple) -> bool:
+    """A large time signature can hide the stem of the first p. The two bowls stay visible."""
+    x, y, w, h, _ = box
+    left, top = round(x - w / 2), round(y - h / 2)
+    crop = ink[top:top + h, left:left + w]
+    contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    bowls = []
+    for contour in contours:
+        x, y, dx, dy = cv2.boundingRect(contour)
+        area = cv2.contourArea(contour, oriented=True)
+        if y < 0.20 * h and 0.35 * h < dy < 0.70 * h and 0.12 * w < dx < 0.32 * w and area > 0.025 * w * h:
+            bowls.append((x + dx / 2, y + dy / 2, area))
+    if len(bowls) != 2:
+        return False
+    (a, b, area), (x, y, other) = bowls
+    return (0.35 * w < abs(x - a) < 0.60 * w and abs(y - b) < 0.10 * h
+            and min(area, other) >= 0.65 * max(area, other))
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     clean = _without_rules(ink, space)
@@ -285,7 +304,9 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
             feet = clean[round(y + 0.30 * h):round(y + h / 2), round(x - w / 2):round(x + w / 2)]
             if any(not part.any() for part in np.array_split(feet, 3, axis=1)):
                 continue
-        if mark == 'pp':
+        if mark == 'mp' and _paired_bowls(clean, (x, y, w, h, None)):
+            mark = 'pp'
+        elif mark == 'pp':
             # In the lyric "up", only the second letter extends below the baseline.
             left = clean[round(y + 0.5 * space):round(y + 0.8 * space), round(x - w / 2):round(x - 0.1 * w)]
             if not left.size or left.mean() < 0.06:
@@ -1224,6 +1245,10 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                                     or (scores[i, j] <= 0.92 and _word_start(ink, xs[i], ys[i], widths[i], space))):
                 continue
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
+                if names[j] == 'mp' and _paired_bowls(ink, boxes[i]):
+                    # Do not use a damaged pp as a template for other letters on the page.
+                    found.append({'x': xs[i], 'y': ys[i], 'mark': 'pp'})
+                    continue
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
                 printed.append((xs[i], ys[i], widths[i], heights[i], str(names[j]), scores[i, j]))
     for item in _short_words(ink, space, boxes):

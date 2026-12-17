@@ -240,6 +240,23 @@ def test_repeated_dynamics() -> None:
         assert sorted(int(m['x'] // 200) for m in found) == [0, 1, 2]
 
 
+def test_pp_with_a_missing_stem() -> None:
+    staff = {'rows': [124, 144, 164, 184, 204], 'x0': 0, 'x1': 320}
+    for height, width in ((11, 3), (12, 2)):
+        ink = np.zeros((250, 320), np.uint8)
+        for x in (70, 101):
+            cv2.ellipse(ink, (x + 22, 63), (8, height), 25, 0, 360, 1, 6)
+            cv2.line(ink, (x + 15, 54), (x + 4, 85), 1, 6)
+            cv2.line(ink, (x - 2, 85), (x + 11, 85), 1, width)
+            path = [(x, 58), (x + 6, 51), (x + 11, 51), (x + 15, 54)]
+            cv2.polylines(ink, [np.int32(path)], False, 1, width)
+        # The blot filter can remove the first stem with a large time signature.
+        ink[73:, :97] = 0
+        ink[:, :70] = 0
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        assert [mark['mark'] for mark in found] == ['pp'], found
+
+
 def test_obscured_repeat() -> None:
     upper = {'rows': [25, 45, 65, 85, 105], 'x0': 0, 'x1': 640}
     lower = {'rows': [240, 260, 280, 300, 320], 'x0': 0, 'x1': 640}
@@ -341,6 +358,7 @@ if __name__ == '__main__':
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()
+    test_pp_with_a_missing_stem()
     test_obscured_repeat()
     test_piano_on_line()
     test_small_abbreviations()
