@@ -19,7 +19,10 @@ class SoloBarlineTest(unittest.TestCase):
                 strokes.append(dict(x=x, top=y - 3, bottom=y + 4.2))
             else:
                 strokes.append(dict(x=175 if near else 150, top=y, bottom=y + 12))
-        return vector._short_barlines(staves, strokes, heads)
+        bars = vector._short_barlines(staves, strokes, heads)
+        if tick:
+            self.assertEqual([staff['short_styles'] for staff in staves], [{320: 'tick'}, {320: 'tick'}, {150: 'tick'}])
+        return bars
 
     def test_ticks_at_the_right_edge(self):
         self.assertEqual(self.read(True), {2: 2})

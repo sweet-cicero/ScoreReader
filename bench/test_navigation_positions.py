@@ -2,7 +2,7 @@
 import unittest
 from fractions import Fraction
 
-from scorereader import byzantine, byz_repeats, expression, markings, vector
+from scorereader import byzantine, byz_repeats, expression, markings, vector, vector_repeats
 
 
 def _staff(y=100, system=0):
@@ -68,8 +68,20 @@ class NavigationPositionTest(unittest.TestCase):
         staff = dict(_staff(), gap=10, index=0, top=100, bottom=140)
         strokes = [dict(top=y, bottom=y + 8, x=160) for y in (100, 115, 130)]
         self.assertEqual(vector._short_barlines([staff], strokes, []), {0: 0})
+        bars = [dict(notes=[_note(100)]), dict(notes=[_note(185)])]
+        vector_repeats.attach(bars, set(), staff['short_styles'])
+        self.assertEqual(bars[0]['bar_style'], 'dashed')
+        self.assertNotIn('bar_style', bars[1])
         strokes[1]['x'] += 4
         self.assertEqual(vector._short_barlines([staff], strokes, []), {})
+        self.assertEqual(staff['short_styles'], {})
+
+    def test_repeat_precedes_tick_style_on_a_rest(self):
+        bars = [dict(notes=[], rests=[_note(100)]), dict(notes=[_note(210)])]
+        vector_repeats.attach(bars, {(175, 'repeat_backward')}, {175: 'tick', 290: 'tick'})
+        self.assertNotIn('bar_style', bars[0])
+        self.assertTrue(bars[0]['repeat_backward'])
+        self.assertEqual(bars[1]['bar_style'], 'tick')
 
     def test_octave_ison_after_a_unison(self):
         unison = dict(x=100, place=-2, stem_x=105, head=dict(lyric='Lord'))

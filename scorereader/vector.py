@@ -2950,6 +2950,7 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
     """Find short barlines that repeat across staves or systems."""
     groups, single, bars = {}, {}, {}
     for staff in staves:
+        staff['short_styles'] = {}
         gap = staff['gap']
         index = staff['index']
         local = [h for h in heads if h['staff'] == index]
@@ -2971,6 +2972,7 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
                                 and abs(part['bottom'] - stroke['bottom'] - step * gap) < 0.25 * gap
                                 for part, step in ((middle, 1.5), (bottom, 3)))):
                     bars[number] = index
+                    staff['short_styles'][x] = 'dashed'
             # Some chant scores use a tick across the top line or a stroke down to the middle line.
             tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.23
             if not tick and not (abs(start) <= 0.12 and abs(end - 2) <= 0.12):
@@ -2982,17 +2984,21 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
             if (solo and any(h['cx'] < x for h in local)
                     and not any(h['x0'] - gap <= x <= h['x1'] + gap for h in local)):
                 single.setdefault(tick, []).append((number, index, x, gap))
-    for group in groups.values():
+    for (_, tick), group in groups.items():
         for number, index, x, gap in group:
             if any(other != index and abs(x - xx) <= 0.1 * gap for _, other, xx, _ in group):
                 bars[number] = index
-    for group in single.values():
+                if tick:
+                    staves[index]['short_styles'][x] = 'tick'
+    for tick, group in single.items():
         if len({staves[index]['system'] for _, index, _, _ in group}) < 3:
             continue
         for number, index, x, gap in group:
             # A tick at the right edge confirms the pattern without starting another measure.
             if x < staves[index]['x1'] - gap:
                 bars[number] = index
+            if tick:
+                staves[index]['short_styles'][x] = 'tick'
     return bars
 
 
@@ -3758,7 +3764,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                     **({'parentheses': True} if g.get('parentheses') else {}),
                 })
-            vector_repeats.attach(built_slot, repeats[index])
+            vector_repeats.attach(built_slot, repeats[index], staff.get('short_styles'))
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
             if staff.get('key_accidentals'):

@@ -28,9 +28,9 @@ def edges(staves: list[dict], bars: dict, signs: list[dict]) -> dict:
     return result
 
 
-def attach(measures: list[dict], repeats: set) -> None:
+def attach(measures: list[dict], repeats: set, styles: dict[float, str] | None = None) -> None:
     """Use the nearest occupied measure. The reader omits empty spaces between the strokes."""
-    if not repeats:
+    if not repeats and not styles:
         return
     events = [(e['x'], i) for i, bar in enumerate(measures)
               for e in (*bar['notes'], *bar.get('rests', ())) if 'x' in e]
@@ -39,6 +39,10 @@ def attach(measures: list[dict], repeats: set) -> None:
         closest = min(((side * (x - edge), i) for x, i in events if side * (x - edge) > 0), default=None)
         if closest:
             measures[closest[1]][key] = True
+    for edge, style in (styles or {}).items():
+        previous = max(((x, i) for x, i in events if x < edge), default=None)
+        if previous and not measures[previous[1]].get('repeat_backward'):
+            measures[previous[1]]['bar_style'] = style
 
 
 def share(measures: list[dict]) -> None:
