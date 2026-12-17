@@ -92,6 +92,17 @@ def test_cursive_forte() -> None:
         assert [m['mark'] for m in found] == [text], found
 
 
+def test_open_bowls() -> None:
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    ink = np.zeros((280, 500), np.uint8)
+    path = np.int32([(0, 30), (7, 17), (11, 4), (7, 9), (6, 15), (14, 14), (21, 10), (21, 2)])
+    for x, count in ((75, 2), (275, 3)):
+        for i in range(count):
+            cv2.polylines(ink, [path + np.int32([x + 24 * i, 40])], False, 1, 5)
+    found = detect({'ink': ink, 'space': 20}, [staff])
+    assert [m['mark'] for m in sorted(found, key=lambda m: m['x'])] == ['pp', 'ppp'], found
+
+
 def test_faint_print() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
@@ -219,6 +230,7 @@ if __name__ == '__main__':
     test_pencil()
     test_pencil_contact()
     test_cursive_forte()
+    test_open_bowls()
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()

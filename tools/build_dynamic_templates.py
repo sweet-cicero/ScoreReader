@@ -110,6 +110,44 @@ def _handwriting():
                 yield name, w / h, _feature(ink[y:y + h, x:x + w])
 
 
+def _compact():
+    """Draw heavy typewriter letters and piano marks with an open bowl."""
+    for stroke in (4, 6, 8):
+        for gap in (0, 4):
+            for mark in ('p', 'mp', 'mf'):
+                ink = np.zeros((70, 110), np.uint8)
+                # The three strokes of a small m merge on a dark photocopy.
+                if len(mark) == 2:
+                    cv2.rectangle(ink, (5, 17), (34, 42), 1, -1)
+                x = 35 + gap
+                if mark.endswith('p'):
+                    cv2.rectangle(ink, (x + 8, 20), (x + 9 + stroke, 52), 1, -1)
+                    cv2.line(ink, (x + 3, 18), (x + 19, 18), 1, stroke)
+                    cv2.ellipse(ink, (x + 19, 29), (10, 11), 0, -120, 120, 1, stroke)
+                    cv2.line(ink, (x + 3, 52), (x + 19, 52), 1, stroke)
+                else:
+                    cv2.line(ink, (x + 12, 17), (x + 12, 42), 1, stroke)
+                    cv2.line(ink, (x + 3, 22), (x + 22, 22), 1, stroke)
+                    cv2.line(ink, (x + 2, 42), (x + 20, 42), 1, stroke)
+                    cv2.ellipse(ink, (x + 19, 16), (8, 6), 0, 180, 360, 1, stroke)
+                x, y, w, h = cv2.boundingRect(ink)
+                for fraction in ((1, 0.72) if mark.endswith('p') else (1,)):
+                    crop = ink[y:y + round(h * fraction), x:x + w]
+                    yield mark, w / crop.shape[0], _feature(crop)
+    for mark in ('pp', 'ppp'):
+        for gap in (18, 22):
+            for stroke in (6, 9):
+                for joined in (False, True):
+                    ink = np.zeros((60, 140), np.uint8)
+                    path = np.int32([(7, 39), (21, 9), (12, 16), (18, 11), (15, 24), (23, 21), (28, 17), (31, 8)])
+                    for i in range(len(mark)):
+                        cv2.polylines(ink, [path + np.int32([i * gap, 0])], False, 1, stroke)
+                        if joined:
+                            cv2.line(ink, (21 + i * gap, 9), (24 + i * gap, 20), 1, stroke)
+                    x, y, w, h = cv2.boundingRect(ink)
+                    yield mark, w / h, _feature(ink[y:y + h, x:x + w])
+
+
 def main() -> None:
     rows = []
     for mark, image, limit in _samples():
@@ -120,11 +158,14 @@ def main() -> None:
     names, ratios, features, limits = zip(*rows)
     values = np.clip(np.round(np.stack(features) * 700), -127, 127).astype(np.int8)
     labels, aspects, samples = zip(*_parentheses())
+    compact_names, compact_ratios, compact_features = zip(*_compact())
+    compact_values = np.clip(np.round(np.stack(compact_features) * 700), -127, 127).astype(np.int8)
     hand_names, hand_ratios, hand_features = zip(*_handwriting())
     hand_values = np.clip(np.round(np.stack(hand_features) * 700), -127, 127).astype(np.int8)
     np.savez_compressed(ROOT / 'scorereader' / 'dynamic_templates.npz',
                         names=names, ratios=ratios, features=values, limits=limits,
                         hand_names=hand_names, hand_ratios=hand_ratios, hand_features=hand_values,
+                        compact_names=compact_names, compact_ratios=compact_ratios, compact_features=compact_values,
                         labels=labels, aspects=aspects, samples=samples)
 
 

@@ -176,11 +176,58 @@ def _without_rules(ink: np.ndarray, space: float) -> np.ndarray:
     return ink & ~rules
 
 
+@lru_cache(maxsize=1)
+def _compact_templates():
+    with np.load(Path(__file__).with_name('dynamic_templates.npz'), allow_pickle=False) as data:
+        return data['compact_names'], data['compact_ratios'], data['compact_features'].astype(np.float32) / 700
+
+
+def _compact_marks(ink: np.ndarray, space: float, boxes: list[tuple]):
+    """Read heavy typewriter letters and groups of handwritten p letters with open bowls."""
+    boxes = [b for b in boxes if 0.76 * space < b[2] < 4.7 * space and 0.74 * space < b[3] < 2.15 * space]
+    if not boxes:
+        return
+    labels, ratios, features = _compact_templates()
+    scores = cv2.gemm(np.stack([b[4] for b in boxes]), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([b[2] / b[3] for b in boxes])
+    scores -= 0.23 * np.abs(np.log(aspects[:, None] / ratios))
+    prefixes, single, repeated = [], [], []
+    for (x, y, w, h, _), row in zip(boxes, scores):
+        j = row.argmax()
+        score, mark = row[j], str(labels[j])
+        if score < 0.57:
+            continue
+        left, top = round(x - w / 2), round(y - h / 2)
+        crop = ink[top:top + h, left:left + w]
+        point = x, y, w, mark
+        if mark in ('pp', 'ppp'):
+            if score > 0.73 and w > 1.15 * len(mark) * space and h > 1.45 * space and crop.mean() > 0.36:
+                repeated.append(point)
+        elif mark == 'p':
+            if w < 1.55 * space and crop.mean() > 0.47:
+                single.append((score, point))
+        elif w > 1.80 * space and h > 1.1 * space:
+            # The lyric "of" has a gap in the first letter. A dark m has three strokes here.
+            density = crop[:int(0.62 * h), :int(0.43 * w)].mean()
+            if ((mark == 'mp' and score > 0.80 and density > 0.68)
+                    or (mark == 'mf' and score > 0.86 and density > 0.52)):
+                prefixes.append(point)
+    yield from prefixes
+    # A staff line can cover the foot of a p. Require an example of the type on the same row.
+    for score, point in single:
+        if any(abs(y - point[1]) < 0.65 * space for _, y, _, _ in prefixes) or (prefixes and score > 0.86):
+            yield point
+    if len(repeated) > 1:
+        yield from repeated
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     clean = _without_rules(ink, space)
-    boxes = [(x, y, w, h, f) for separate in (False, True)
-             for x, y, w, h, f in _boxes(clean, space, staves, separate=separate)
+    joined = list(_boxes(clean, space, staves))
+    yield from _compact_marks(clean, space, joined)
+    boxes = [(x, y, w, h, f) for group in (joined, _boxes(clean, space, staves, separate=True))
+             for x, y, w, h, f in group
              if 1.4 * space < h < 3.4 * space and 0.55 < w / h < 3.8]
     if not boxes:
         return
