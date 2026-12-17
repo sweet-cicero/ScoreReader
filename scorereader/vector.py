@@ -3531,7 +3531,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
             dotted = [x for x in dotted_halves.get(index, ()) if x in centered.get(index, {})] if width >= 2 else []
-            silent = _measure_rests(whole_rests.get(index, []), own, bars[index], dotted)
+            # A single tacet staff can have one whole rest per measure without any barlines.
+            tacet = width == 1 and not own and not printed_rests.get(index)
+            silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], dotted)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             _shared_dot(plan)
             _displaced_wholes(plan, gap)
@@ -3595,7 +3597,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 measure_keys[:0] = [key_at(edge) for edge in opening]
             built_slot: list[dict] = []
             if not melody and rests.get(index):
-                for rest_x in sorted(rests[index]):
+                for rest_x in sorted(set(rests[index])):
                     built_slot.append({
                         'notes': [],
                         'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'x': rest_x}],
