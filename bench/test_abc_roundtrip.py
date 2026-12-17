@@ -320,6 +320,16 @@ def _split_bar_chunks(music_line: str) -> tuple[bool, list[tuple[str, str]]]:
     return lead_fwd, bars
 
 
+def _tempo_labels(text: str) -> list[str]:
+    """Check a tempo annotation or the quoted text of an inline Q field."""
+    beat = r'[𝅝𝅗𝅥♩♪]\.?'
+    rate = r'(?:ca?\. )?[1-9]\d{0,2}(?:[-–~][1-9]\d{0,2})?(?: or (?:slower|faster))?'
+    limit = r'no (?:faster|slower) than [1-9]\d{0,2}'
+    match = re.fullmatch(rf'({beat} (?:= (?:{rate}|{beat})|{limit}))(?: \(({beat} = {beat})\))?', text)
+    assert match, f'Invalid tempo text {text!r}.'
+    return [label for label in match.groups() if label]
+
+
 def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool = True) -> dict:
     """Strictly validates and parses standalone ABC 2.1 output into structured bars & voices."""
     if not abc_text.endswith('\n'):
@@ -534,18 +544,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
                         elif field.startswith('Q:"'):
-                            relation = re.search(r' \(([𝅝𝅗𝅥♩♪]\.? = [𝅝𝅗𝅥♩♪]\.?)\)"$', field)
-                            if relation:
-                                field = field[:relation.start()] + '"'
-                            match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = (?:ca?\. )?[1-9]\d{0,2}(?:[-–~][1-9]\d{0,2})?(?: or (?:slower|faster))?)"', field)
-                            if not match:
-                                match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = [𝅝𝅗𝅥♩♪]\.?)"', field)
-                            if not match:
-                                match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? no (?:faster|slower) than [1-9]\d{0,2})"', field)
-                            assert match, f'Invalid tempo text {field!r}.'
-                            markings.append(dict(mark='metronome', onset=pos, text=match[1]))
-                            if relation:
-                                markings.append(dict(mark='metronome', onset=pos, text=relation[1]))
+                            assert field.endswith('"'), f'Invalid tempo field {field!r}.'
+                            for label in _tempo_labels(field[3:-1]):
+                                markings.append(dict(mark='metronome', onset=pos, text=label))
                         elif field.startswith('Q:'):
                             match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})'
                                                  r'(?: " \(([𝅝𝅗𝅥♩♪]\.? = (?:[1-9][0-9]{0,2}|[𝅝𝅗𝅥♩♪]\.?))\)")?', field)
@@ -586,6 +587,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                         placement='above' if annotation[1] == '^' else 'below',
                                         parentheses=bool(sign[3]))
                             editorial.append((pos, pitch, item))
+                        elif text[0] in '𝅝𝅗𝅥♩♪':
+                            for label in _tempo_labels(text):
+                                markings.append(dict(mark='metronome', onset=pos, text=label,
+                                                     placement='above' if annotation[1] == '^' else 'below'))
                         elif text == '//':
                             articulations.append('caesura')
                         elif text == 'Tremblement':
@@ -1063,7 +1068,17 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         symbol = mark in ('segno', 'coda') or (mark in _DIRECTIONS.values() and text == DIRECTIONS[mark])
         expected.append((_frac(item['onset']), mark, '' if symbol else text,
                          '' if symbol or mark == 'metronome' else item.get('placement', 'above')))
-    actual = [(m['onset'], m['mark'], m.get('text', ''), m.get('placement', '')) for m in parsed['markings']]
+    actual = []
+    for item in parsed['markings']:
+        side = item.get('placement', '')
+        if item['mark'] == 'metronome' and side:
+            # An annotation gives the side of a beat. An inline Q field has no side.
+            assert any(m['mark'] == 'metronome' and int(m.get('voice', 1)) == voice
+                       and _frac(m['onset']) == item['onset'] and m.get('text') == item['text']
+                       and m.get('placement', 'above') == side for m in bar.get('markings', ())), (
+                f'{label} tempo annotation changed sides.')
+            side = ''
+        actual.append((item['onset'], item['mark'], item.get('text', ''), side))
     assert sorted(actual) == sorted(expected), f'{label} directions {actual} != {expected}'
 
     # ABC writes a shared chord decoration once. A prefix can also be necessary to spell a pitch.

@@ -42,14 +42,24 @@ class MetronomeTest(unittest.TestCase):
         self.assertEqual(metronome.vector([dict(c, fontname='Times') for c in chars], set(), staves), [])
 
     def test_metric_modulation_abc(self):
-        for labels, field in [(('♪ = ♪',), '[Q:"♪ = ♪"]'),
-                              (('♩ = c. 80', '♪ = ♪'), '[Q:"♩ = c. 80 (♪ = ♪)"]'),
+        for labels, field in [(('♪ = ♪',), '"^♪ = ♪"'),
+                              (('♩ = c. 80', '♪ = ♪'), '"^♩ = c. 80 (♪ = ♪)"'),
                               (('♩ = 80', '♪ = ♪'), '[Q:1/4=80 " (♪ = ♪)"]')]:
             parts = self._relations(*labels)
             abc = to_abc(parts)
-            self.assertEqual(abc.count('[Q:'), 1)
+            self.assertEqual(abc.count('[Q:'), int(field.startswith('[Q:')))
             self.assertIn(field, abc)
             self.assertEqual(check_exports(parts, {}), {})
+
+    def test_tempo_annotation_at_rest(self):
+        parts = self._relations('♩ = c. 80', '♪ = ♪')
+        bar = parts[0][0]
+        bar['notes'] = []
+        bar['rests'] = [dict(onset=0, length=1, voice=1, rest=True)]
+        for mark in bar['markings']:
+            mark['placement'] = 'below'
+        self.assertIn('"_♩ = c. 80 (♪ = ♪)"z', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
 
     def test_scanned_eighth_note_relation(self):
         import numpy as np
@@ -332,7 +342,7 @@ class MetronomeTest(unittest.TestCase):
         xml = ET.fromstring(musicxml(parts))
         self.assertEqual(xml.findtext('.//per-minute'), 'c. 108')
         self.assertIsNone(xml.find('.//sound'))
-        self.assertIn('[Q:"♩ = c. 108"]', to_abc(parts))
+        self.assertIn('"^♩ = c. 108"', to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
     def test_music_font_equals_sign(self):
@@ -349,7 +359,7 @@ class MetronomeTest(unittest.TestCase):
             xml = ET.fromstring(musicxml(parts))
             self.assertEqual(xml.findtext('.//per-minute'), 'ca. 44')
             self.assertIsNone(xml.find('.//sound'))
-            self.assertIn('[Q:"𝅗𝅥 = ca. 44"]', to_abc(parts))
+            self.assertIn('"^𝅗𝅥 = ca. 44"', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
     def test_ritardando_before_a_new_tempo(self):
