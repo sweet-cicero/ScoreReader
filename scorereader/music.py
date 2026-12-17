@@ -280,8 +280,52 @@ def rest_gap_start(notes: list[dict], block: dict, voice: int, begin: Fraction, 
     return cursor if until - cursor == 2 else begin
 
 
+def _choral_pairs(bar: list[dict]) -> None:
+    """Recover a lower voice that shares one upstem between two split chords."""
+    if len(bar) < 6 or any(n.get('rest') or n.get('midi') is None for n in bar):
+        return
+    columns = {}
+    for note in bar:
+        columns.setdefault(note['onset'], []).append(note)
+    groups = [sorted(columns[t], key=lambda n: -n['midi']) for t in sorted(columns)]
+    for prev, pair, after in zip(groups, groups[1:], groups[2:]):
+        if any(len(group) != 2 for group in (prev, pair, after)):
+            continue
+        if [n['voice'] for n in prev + pair + after] != [1, 2, 1, 1, 1, 2]:
+            continue
+        upper, lower = pair
+        if (upper['midi'] <= lower['midi'] or prev[1]['midi'] != lower['midi']
+                or any(n['onset'] + n['length'] != lower['onset'] for n in prev)
+                or any(n['onset'] + n['length'] != after[0]['onset'] for n in pair)
+                or any(n.get('tie_start') or n.get('tie_stop') for n in pair)):
+            continue
+        stems = [(n.get('head') or {}).get('stems', ()) for n in pair]
+        if (any(len(st) != 1 or st[0]['direction'] != 'up' for st in stems)
+                or stems[0][0]['x'] != stems[1][0]['x']
+                or not all(any(s['direction'] == 'down' for s in (n.get('head') or {}).get('stems', ()))
+                           for n in (prev[1], after[1]))):
+            continue
+        if lower.get('slur_stop'):
+            continue
+        if lower.get('slur_start'):
+            # A slur on the shared stem must have one matching endpoint in the upper voice.
+            ends = [n for n in bar if n.get('slur_stop')]
+            if (len(ends) != 1 or ends[0]['voice'] != 1 or ends[0]['onset'] <= upper['onset']
+                    or ends[0]['midi'] != upper['midi']
+                    or any(n is not lower and n.get('slur_start') for n in bar)):
+                continue
+            upper['slur_start'] = True
+            lower['slur_start'] = False
+        elif prev[0]['midi'] != upper['midi'] or after[1]['midi'] != lower['midi']:
+            continue
+        lower['voice'] = 2
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
-    """Keep one melody on an open choral staff in voice 1."""
+    """Keep paired voices and single melodies consistent on choral staves."""
+    if width >= 3 and slot == 0:
+        for bar in bars:
+            _choral_pairs(bar)
     # Later systems can contain divisi even when this staff has one melody.
     if width < 4 or slot >= 4:
         return
