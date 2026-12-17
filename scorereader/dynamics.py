@@ -121,19 +121,19 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
     i, side, space = owner
-    if (side == 'below' and i + 1 < len(staves) and 'bottom' in staves[i]
-            and 'rows' in staves[i] and 'rows' in staves[i + 1] and 'rows' in staves[0]):
-        # Page preparation inserts a white strip between systems. Compare the original distances.
-        lower = staves[i + 1]
-        padding = lower.get('top', 0) - staves[i]['bottom']
+    if side == 'below' and i + 1 < len(staves) and len(row) >= 2:
+        # A row of dynamics above the next system can be closer to the preceding bass staff.
+        upper, lower = staves[i:i+2]
+        lines = 'rows' if 'rows' in upper else 'lines'
         y = symbol['y']
-        if (padding > 0 and y < staves[i]['bottom'] and lower.get('number') == 0
-                and lower.get('system') != staves[i].get('system')
-                and lower['rows'][2] - y - padding <= y - staves[i]['rows'][2] + 1.5 * space):
-            # Confirm the convention of printing a row of dynamics above the top staff.
-            top = staves[0]['rows'][2]
-            if (len(row) >= 2 and sum(2 * space < top - m['y'] < 6 * space for m in marks) >= 2
-                    and anchors.get(i + 1)):
+        if (lower.get('number') == 0 and lower.get('system') != upper.get('system')
+                and lines in lower and lines in staves[0] and anchors.get(i + 1)):
+            # The scan places a white strip between systems. Compare the original distances.
+            padding = lower.get('top', 0) - upper.get('bottom', 0) if lines == 'rows' else 0
+            top = staves[0][lines][2]
+            if ((lines == 'lines' or (padding > 0 and y < upper['bottom']))
+                    and lower[lines][2] - y - padding <= y - upper[lines][2] + 1.5 * space
+                    and sum(2 * space < top - m['y'] < 6 * space for m in marks) >= 2):
                 return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
     if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
         # A level above an entry can be closer to the staff with a full bar of rest.
@@ -223,6 +223,14 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     points = following
                     break
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
+
+    if 'rows' not in staff and symbol['mark'] in WORDS and 'box' in symbol:
+        # A prefix can place the first word over the downbeat and the abbreviation over the next note.
+        left = symbol['box'][0]
+        lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
+        if (lead.bar == first.bar and lead.onset == 0 and abs(lead.x - left) <= 1.5 * space
+                and (' ' in symbol.get('text', '') or abs(first.x - x) > space)):
+            first = lead
 
     def column(point):
         # Simultaneous voices can have adjacent heads when their note lengths differ.

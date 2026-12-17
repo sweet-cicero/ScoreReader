@@ -60,6 +60,24 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual([m['staff'] for m in records], [0, 0, 0])
         self.assertEqual(records[0]['y'], 192)
 
+    def test_dynamics_above_the_next_system(self):
+        staves = [dict(x0=10, x1=400, lines=[y + i * 10 for i in range(5)], number=j % 2, system=j // 2)
+                  for j, y in enumerate((100, 260, 380))]
+        marks = [dict(x=x, y=y, mark=mark) for x, y, mark in
+                 [(80, 75, 'p'), (180, 75, 'f'), (80, 336, 'mp'), (180, 337, 'mf')]]
+        bars = self.bars.copy()
+        bars[2] = [dict(notes=[dict(x=80, onset=0, length=4)])]
+        results = attach(staves, bars, marks)
+        self.assertEqual([r['staff'] for r in results], [0, 0, 2, 2])
+        self.assertEqual(attach(staves, bars, marks[2:])[0]['staff'], 1)
+
+    def test_prefix_on_downbeat(self):
+        mark = dict(x=130, y=220, mark='cresc.', text='piu cres.', box=[78, 215, 150, 225])
+        first, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((first['onset'], first['voice']), (0, 1))
+        later, = attach(self.staves, self.bars, [dict(mark, text='cres.', box=[110, 215, 150, 225])])
+        self.assertEqual((later['onset'], later['voice']), (2 / 3, 2))
+
     def test_swell_on_held_note(self):
         from bench.test_abc_roundtrip import parse_abc
         from scorereader.abc_export import to_abc
