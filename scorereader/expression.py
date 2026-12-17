@@ -274,6 +274,11 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark == 'repeat':
+        # A direction to read a verse can end with a separate repeat command.
+        if (before and before['text'].endswith(('"', '”')) and not after
+                and _key(word['text']) == 'repeat' and end > i + 1
+                and any(_key(w['text']) in ('read', 'intone') for w in row[:i])):
+            return False
         if (_key(word['text']) in ('sing', 'sung') and before
                 and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
             # An italic measure number can sit immediately before the command.
@@ -374,7 +379,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             continue
         # A short label can sit over the last note, several spaces before the barline.
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
-        if x1 >= staff['x1'] - reach * space or refers_back or refrain:
+        footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
+                  and text.lower().startswith('repeat '))
+        if x1 >= staff['x1'] - reach * space or refers_back or refrain or footer:
             target = staff['x1']
         elif x1 <= staff['x0']:
             target = staff['x0']
@@ -700,7 +707,19 @@ def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
     # Dots beside a letter belong to the word. A long dotted extension line does not.
     bodies = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(2, round(0.35 * space)), 1), np.uint8))
     near_text = cv2.dilate(bodies, np.ones((2 * rx + 1, 2 * rx + 1), np.uint8))
-    mask = cv2.dilate(ink & near_text, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
+    # A fragment of the upper staff line can join a bold count to the opening clef.
+    nearby = ink & near_text
+    top = round(staves[0]['rows'][0])
+    edge = max(0, top - round(0.25 * space))
+    band = nearby[max(0, top - round(2 * space)):edge]
+    bold = False
+    if band.size:
+        parts = cv2.connectedComponentsWithStats(band)[2][1:]
+        bold = sum(0.5 * space <= w <= 2.5 * space and 0.6 * space <= h <= 1.4 * space
+                   and area > 0.45 * w * h for _, _, w, h, area in parts.tolist()) >= 6
+    if bold:
+        nearby[edge:top] = 0
+    mask = cv2.dilate(nearby, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     boxes = []
     for contour in contours:
@@ -727,7 +746,9 @@ def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
         if not (beyond or 2.35 * space <= d <= 18 * space or _opening(x, x + w, cy, staves[0], space)):
             continue
         crop = ink[y:y + h, x:x + w]
-        if 0.07 <= cv2.countNonZero(crop) / crop.size <= 0.63:
+        # Heavy type can fill two thirds of a letter box in a heading or footer.
+        margin = (bold and top - 2 * space <= y and y + h < top or y > staves[-1]['rows'][4] + 3 * space)
+        if 0.07 <= cv2.countNonZero(crop) / crop.size <= (0.72 if margin else 0.63):
             boxes.append((x, y, w, h))
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 

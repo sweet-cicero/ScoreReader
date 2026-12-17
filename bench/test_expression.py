@@ -511,6 +511,22 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual((mark['text'], mark['target_x']), (line, 500))
         self.assertEqual(expression.normalize('Repeat after the next two petitions'), 'repeat')
 
+    def test_two_commands_after_the_final_verse(self):
+        from bench.audit_markings import check_exports, check_split
+
+        lines = ['REPEAT THE TROPARION.', 'READ OR INTONE "BOTH NOW" REPEAT TROPARION.']
+        words = [_word(t, 45 + i * 25, 195 + j * 20) for j, row in enumerate(lines)
+                 for i, t in enumerate(row.split())]
+        note = dict(x=110, onset=0, voice=1, length=2, step='G', alter=0, octave=4, midi=67)
+        bars = [dict(notes=[note], key=0, clef='G')]
+        marks = expression.vector(words, _STAVES)
+        found = markings.attach(_STAVES, {0: bars}, marks)
+        self.assertEqual([(m['text'], m['onset']) for m in found],
+                         [('REPEAT THE TROPARION.', 2), ('REPEAT TROPARION.', 2)])
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        self.assertEqual(expression.vector(words[-4:], _STAVES), [])
+
     def test_two_line_repeat_instruction(self):
         words = [_word('(Repeat', 510, 120), _word('the', 535, 120), _word('refrain,', 560, 120),
                  _word('then', 510, 136), _word('continue', 535, 136), _word('below)', 560, 136)]
@@ -744,6 +760,17 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(count['target_x'], tempo['target_x'])
             read.return_value = [('Sing', 5, 85, 70), ('praise', 90, 185, 80)]
             self.assertEqual(list(expression._highlighted_counts(grey, staves, 20)), [])
+
+    def test_bold_count_above_a_staff_line_fragment(self):
+        ink = np.zeros((210, 580), np.uint8)
+        staves = [dict(x0=20, x1=570, rows=[90, 110, 130, 150, 170])]
+        ink[86:90, 40:400] = 1
+        ink[88:132, 40:48] = 1
+        for x in (75, 165, 255):
+            for left in (x, x + 23, x + 46):
+                ink[63:82, left:left + 15] = 1
+                ink[64:77, left + 4:left + 11] = 0
+        self.assertEqual(expression._crops(ink, 20, staves), [(x, 63, 61, 19) for x in (75, 165, 255)])
 
     def test_short_rit_above_a_stem(self):
         crop = np.zeros((60, 96), np.uint8)

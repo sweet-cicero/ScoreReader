@@ -226,8 +226,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         key = (i, bi, onset, voice, mark)
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             key += (event['x'],)
-        if mark == 'metronome':
-            # A second printed equation can give the same tempo for a different beat.
+        if mark in ('metronome', 'repeat'):
+            # Two beat equations or two repeat commands can apply at the same time.
             key += (symbol.get('text'),)
         if key in seen:
             # Two adjacent breath commas or two stacked dashes can share an onset.
