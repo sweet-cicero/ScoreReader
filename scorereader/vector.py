@@ -3359,6 +3359,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             kept_heads.append(head)
     heads = kept_heads
     _ties(staves, heads, shapes)
+    _mordent_ties(heads, shapes, other_marks or ())
+    words = _triplets(heads, words, signs, shapes)
     width = max(staff['number'] for staff in staves) + 1
     if width >= 3:
         _choir_clefs(staves, clefs, words, width, opening_layout)
@@ -3821,6 +3823,143 @@ def _read(staves, signs, level, upright, shapes, words, title,
     if page_size is not None:
         res_out['page_size'] = page_size
     return res_out
+
+
+def _triplet_group(stems, shapes, flags, gap):
+    """Require one common beam or a separate flag on each stem."""
+    left, _, right = stems
+    for shape in shapes:
+        if shape.get('bow') or not shape['points']:
+            continue
+        points = shape['points']
+        if abs(min(points)[0] - left['x']) > 0.35 * gap or abs(max(points)[0] - right['x']) > 0.35 * gap:
+            continue
+        for stem in stems:
+            span = _at(points, stem['x'])
+            if not span or not BEAM_THICK[0] * gap <= span[1] - span[0] <= BEAM_THICK[1] * gap:
+                break
+            if abs(sum(span) / 2 - stem['end']) > 0.65 * gap:
+                break
+        else:
+            return True
+    # Finale draws brackets over three separate eighth notes. The stems can extend past the flags.
+    return all(any(sign['kind'] == 'flag ' + stem['direction'] + ' 1'
+                   and abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap
+                   and abs(sign['y'] - stem['end']) <= FLAG_NEAR[1] * gap for sign in flags)
+               for stem in stems)
+
+
+def _plain_eighth(head, direction):
+    return (direction not in head.get('triplet', ()) and not head['hollow']
+            and not head.get('dot') and head['tails'].get(direction) == 1)
+
+
+def _triplets(heads, words, signs, shapes):
+    """Use the printed 3 and the stem direction to limit each triplet to one voice."""
+    numbers = [w for w in words if w['text'] == '3']
+    if not numbers:
+        return words
+    flags = [s for s in signs if s['kind'].startswith('flag ')]
+    groups = {}
+    for head in heads:
+        for stem in head['stems']:
+            direction = stem['direction']
+            group = groups.setdefault((head['staff'], direction), {})
+            group.setdefault(stem['x'], (stem, []))[1].append(head)
+    used = set()
+    paired = []
+    for (staff, direction), group in groups.items():
+        side = -1 if direction == 'up' else 1
+        columns = sorted(group.values(), key=lambda col: col[0]['x'])
+        for i in range(len(columns) - 2):
+            triplet = columns[i:i + 3]
+            notes = [h for _, chord in triplet for h in chord]
+            if not all(_plain_eighth(h, direction) for h in notes):
+                continue
+            stems = [stem for stem, _ in triplet]
+            left, middle, right = stems
+            gap = notes[0]['gap']
+            center = (left['x'] + right['x']) / 2
+            if abs(middle['x'] - center) > gap:
+                continue
+            for word in numbers:
+                if id(word) in used:
+                    continue
+                x, y = (word['x0'] + word['x1']) / 2, (word['top'] + word['bottom']) / 2
+                if abs(x - center) > 0.85 * gap or not 0.45 * gap <= side * (y - middle['end']) <= 2.2 * gap:
+                    continue
+                if not _triplet_group(stems, shapes, flags, gap):
+                    continue
+                for head in notes:
+                    head.setdefault('triplet', []).append(direction)
+                used.add(id(word))
+                opposite = 'down' if direction == 'up' else 'up'
+                if (staff, opposite) in groups:
+                    paired.append((groups[staff, opposite], opposite, triplet, x, y, gap))
+                break
+    # Some engravers place both numbers over the upper beam. Require three aligned notes in the other voice.
+    for group, direction, triplet, x, y, gap in paired:
+        other = next((w for w in numbers if id(w) not in used
+                      and abs((w['x0'] + w['x1']) / 2 - x) < 0.5 * gap
+                      and abs((w['top'] + w['bottom']) / 2 - y) < 1.8 * gap), None)
+        if other is None:
+            continue
+        centers = [chord[0]['cx'] for _, chord in triplet]
+        columns = [col for col in group.values() if centers[0] - 0.4 * gap < col[1][0]['cx'] < centers[2] + 0.4 * gap]
+        columns.sort(key=lambda col: col[0]['x'])
+        if len(columns) != 3 or any(abs(chord[0]['cx'] - cx) > 0.4 * gap for (_, chord), cx in zip(columns, centers)):
+            continue
+        notes = [h for _, chord in columns for h in chord]
+        if not all(_plain_eighth(h, direction) for h in notes):
+            continue
+        if _triplet_group([s for s, _ in columns], shapes, flags, gap):
+            for head in notes:
+                head.setdefault('triplet', []).append(direction)
+            used.add(id(other))
+    return [w for w in words if id(w) not in used]
+
+
+def _split_tie(left, right, shapes, gap):
+    """Some PDF writers draw each half of a tie as a separate curve."""
+    joins = set()
+    ends = set()
+    for shape in shapes:
+        if not shape.get('bow') or len(shape['points']) != 2:
+            continue
+        a, b = sorted(shape['points'])
+        for head, end, join, found in ((left, a, b, joins), (right, b, a, ends)):
+            if abs(end[0] - head['cx']) > 0.45 * gap:
+                continue
+            offset = end[1] - head['cy']
+            rise = join[1] - end[1]
+            if 0.3 * gap < abs(offset) < 1.3 * gap and 0.2 * gap < abs(rise) < gap and rise * offset > 0:
+                found.add((join, end[1]))
+    return any(abs(a[0] - b[0]) + abs(a[1] - b[1]) < 0.05 * gap and abs(y - z) < 0.2 * gap
+               for a, y in joins for b, z in ends)
+
+
+def _mordent_ties(heads, shapes, marks):
+    """Attach a mordent at the center of a tie to the first note."""
+    for mark in marks:
+        if mark['mark'] not in ('inverted-mordent', 'mordent') or 'target_x' in mark:
+            continue
+        x, y = mark['x'], mark['y']
+        nearby = [h for h in heads if abs(h['cx'] - x) < 2.2 * h['gap'] and abs(h['cy'] - y) < 7 * h['gap']]
+        if len(nearby) != 2:
+            continue
+        left, right = sorted(nearby, key=lambda h: h['cx'])
+        gap = left['gap']
+        if left['staff'] != right['staff'] or left['place'] != right['place'] or right.get('sign') is not None:
+            continue
+        if min(x - left['cx'], right['cx'] - x) < 0.65 * gap:
+            continue
+        if [s['direction'] for s in left['stems']] != [s['direction'] for s in right['stems']]:
+            continue
+        if not (left.get('tie_start') and right.get('tie_stop')):
+            if not _split_tie(left, right, shapes, gap):
+                continue
+            left['tie_start'] = right['tie_stop'] = True
+        mark['target_x'] = left['cx']
 
 
 def _ties(staves: list[dict], heads: list[dict], shapes: list[dict]) -> None:

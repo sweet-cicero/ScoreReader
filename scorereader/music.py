@@ -153,7 +153,9 @@ def grace_alter(bar: dict, place: int, x: float, default: int) -> int:
 
 def length_of(head: dict, tails: int) -> Fraction:
     """The length of a note in quarter notes, from its head, its stem, its flags or beams and its dot."""
-    if head['hollow']:
+    if head.get('breve') and not head['stems']:
+        base = Fraction(8)
+    elif head['hollow']:
         base = Fraction(2) if (head['stems'] or head.get('half_stemless')) else Fraction(4)
     else:
         base = Fraction(1) / (2 ** tails)

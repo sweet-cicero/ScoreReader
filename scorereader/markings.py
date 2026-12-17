@@ -261,10 +261,11 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 _, bi, event = min(entries, key=lambda c: c[0])
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             return bi, event
-        if (mark == 'metronome' or mark in ENGLISH_DIRECTIONS
+        if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS
+                or mark.startswith(('da-capo', 'dal-segno'))
                 or not scanned and (mark in _ITALIAN_TEMPOS or mark == 'tutti')
                 or side == 'above' and mark in ('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo')):
-            # The tempo applies to the whole staff. A small shift in a head must not select another voice.
+            # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             if (not scanned and mark in _ITALIAN_TEMPOS and len(shared) > 1
                     and all(e.get('voice', 1) == 2 and not e.get('rest') and e['length'] == event['length']
@@ -438,6 +439,16 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
+            if mark == 'repeat' and side == 'above' and 'box' in symbol:
+                left, _, right, _ = symbol['box']
+                first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)
+                if first is not None and symbol.get('after_note') and left <= first <= right:
+                    # A count above the first sung note can follow a silent measure.
+                    symbol = dict(symbol, target_x=first, after_note=False)
+                elif (first is not None and first < left - space
+                      and symbol.get('text', '').lower() in ('repeat as needed', 'repeat as necessary')):
+                    # An instruction over an ending can span the last two notes.
+                    symbol = dict(symbol, target_x=symbol['x'])
             if (mark in _TEMPO_CHANGES and 'lines' in staves[i] and symbol.get('text')
                     and not symbol.get('opening') and 'target_x' in symbol):
                 match = _tempo_match(staves, staff_bars, symbols, symbol, i, side, space)
