@@ -777,7 +777,11 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
     if ev['rest']:
         tied_in.clear()
         ferm = _fermata_abc([ev])
-        return f'{directions}{_symbols_abc([ev])}{ferm}z{_abc_duration(draw_len)}'
+        # Some ABC readers shorten a whole rest to the opening meter, even after a meter change.
+        rest = 'z' + _abc_duration(draw_len)
+        if draw_len == ev['length'] == 4 and (state['short_opening'] or _meter_beats(state['time']) < 4):
+            rest = 'z2 z2'
+        return f'{directions}{_symbols_abc([ev])}{ferm}{rest}'
 
     notes = ev['notes']
     directions += _arrow_accidentals(notes, ev['graces'])
@@ -1086,6 +1090,7 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
             'key': init_key,
             'clef': spec['clef'],
             'time': init_time,
+            'short_opening': _meter_beats(init_time) < 4,
             'tied_alters': {},
             'slur_depth': 0,
         }

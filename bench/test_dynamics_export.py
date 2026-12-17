@@ -23,6 +23,16 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_marked_note_after_a_rest_and_meter_change(self):
+        initial = dict(key=0, clef='G', time=(6, 8, None), notes=[_note(0, 3, 1, 'G', 4)])
+        for rests in ([], [dict(voice=1, onset=0, length=4)]):
+            with self.subTest(rests=rests):
+                later = dict(key=0, clef='G', time=(3, 2, None), rests=rests,
+                             notes=[_note(4, 2, 1, 'D', 4, 1, accidental='sharp', fermata=True)],
+                             dynamics=[_mark('mf', 4)])
+                abc, _ = self.check_score([[initial, later]])
+                self.assertIn('[M:3/2] z2 z2 !mf!!fermata!^D2', abc)
+
     def test_tied_note_at_a_slur_end(self):
         notes = [_note(0, 2, 1, 'G', 4, slur_start=True),
                  _note(2, 2, 1, 'A', 4, slur_stop=True, tie_start=True)]
