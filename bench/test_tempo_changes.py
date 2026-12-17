@@ -92,3 +92,32 @@ class TempoChangeTest(unittest.TestCase):
         mark = _change(131, left=129)
         record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [mark])
         self.assertEqual(record['onset'], 0)
+
+    def test_tempo_qualifiers_keep_the_original_beat(self):
+        from fractions import Fraction
+        from bench.audit_markings import check_exports, check_split
+
+        for text in ('rit. more and more', 'gradual ritard to the end', 'rit. final time',
+                     'rit. (repeat and ritard very last verse only!)'):
+            with self.subTest(text=text):
+                words = [dict(text=w, x0=x, x1=x + 20, top=64, bottom=78)
+                         for w, x in zip(text.split(), range(90, 400, 24))]
+                staves = [_staff(100)]
+                mark, = expression.vector(words, staves)
+                self.assertEqual(mark['text'], text)
+                self.assertEqual(expression.normalize(text), 'ritardando')
+                self.assertEqual(mark['box'][2], words[-1]['x1'])
+                notes = [_note(x, Fraction(onset), Fraction(1), step='C', octave=4, alter=0, midi=60)
+                         for onset, x in enumerate((100, 140, 190, 230))]
+                bars = {0: [dict(clef='G', key=0, notes=notes)]}
+                record, = markings.attach(staves, bars, [mark])
+                self.assertEqual(record['onset'], 0)
+                self.assertEqual(check_exports([bars[0]], {}), {})
+                self.assertEqual(check_split([bars[0]], {}), {})
+
+    def test_separate_words_do_not_extend_a_tempo(self):
+        words = [dict(text=w, x0=x, x1=x + 20, top=64, bottom=78)
+                 for w, x in zip(('rit.', 'final', 'time'), (90, 240, 265))]
+        mark, = expression.vector(words, [_staff(100)])
+        self.assertEqual(mark['text'], 'rit.')
+        self.assertIsNone(expression.normalize('sing to the end'))

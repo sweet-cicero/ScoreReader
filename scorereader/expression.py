@@ -32,6 +32,9 @@ _COUNT = re.compile(
     r'(?:TWICE|THRICE|Thrice|(?i:(?:twice|thrice|[1-9][0-9]? times):'
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
 )
+_CHANGE_SUFFIX = re.compile(
+    r' (?:more and more|to the end|(?:final|last) time|'
+    r'\(repeat and (?:ritard|ritardando|rit\.) (?:very )?(?:last|final) verse only[!.]?\))$', re.I)
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
@@ -108,6 +111,9 @@ def normalize(text: str) -> str | None:
         return 'proceed'
     if len(text) > 128:
         return None
+    if suffix := _CHANGE_SUFFIX.search(text):
+        mark = normalize(text[:suffix.start()])
+        return mark if mark in _TEMPO_CHANGES else None
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'
     if text.lower() == '(echo)':
@@ -243,6 +249,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             mark = normalize(text)
         if mark:
             match = j + 1, mark, text
+            # The suffix can extend over several notes. Keep the anchor on the tempo change.
+            if mark in _TEMPO_CHANGES:
+                break
     return match
 
 
@@ -753,6 +762,17 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     target = x
                     if end < len(row) and _cue_lyric(word, row[end]):
                         target = (row[end]['x0'] + row[end]['x1']) / 2
+                if mark in _TEMPO_CHANGES:
+                    suffix = ''
+                    for j in range(end, min(end + 8, len(row))):
+                        if row[j]['x0'] - row[j - 1]['x1'] > 0.75 * height:
+                            break
+                        suffix += ' ' + row[j]['text']
+                        if _CHANGE_SUFFIX.fullmatch(suffix):
+                            text += suffix
+                            box[2] = row[j]['x1']
+                            end = j + 1
+                            break
                 if mark == 'maestoso':
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 # The tempo at the end of a verse heading applies to the first note of the verse.
