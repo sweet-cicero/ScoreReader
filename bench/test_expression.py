@@ -113,6 +113,11 @@ class ExpressionTest(unittest.TestCase):
         short, = expression.vector([_word('(Repeat)', 440)], _STAVES)
         self.assertEqual(short['target_x'], 500)
 
+    def test_numbered_repeat_between_verses(self):
+        label = dict(mark='repeat', staff=0, x=160, y=420, target_x=500, text='Repeat verse 1')
+        self.assertIsNone(dynamics._staff(_STAVES, label))
+        self.assertEqual(dynamics._staff(_STAVES, dict(label, numbered=True)), (0, 'below', 10))
+
     def test_repeat_after_verses(self):
         line = 'Repeat after each of the following verses:'
         words = [_word(t, 20 + i * 25, 270) for i, t in enumerate(line.split())]
