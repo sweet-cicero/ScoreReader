@@ -954,11 +954,13 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
     if ocr:
         # Tesseract reads each row of words as a line of text (scorereader.ocr); it needs no list of words, and with
         # one it mends the words that the list does not hold.
+        from .expression import without_markings  # noqa: PLC0415
         from .ocr import read_rows  # noqa: PLC0415
         count = 0
         opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
         for number, result in images:
             rows = read_rows(result['layers'], number, lex, opened, language_spec=language)
+            rows = without_markings(rows, result.get('markings', []), result['layers'].get('words'))
             if result['layers'].get('detected_language'):
                 result['detected_language'] = result['layers']['detected_language']
             if keep is not None:
@@ -1076,7 +1078,7 @@ def write_page(out: Path, name: str, result: dict, write_abc: bool = False,
     """Writes what was read on a page that was read as an image: its notes as MusicXML, JSON, and optional ABC."""
     _write_score_exports(out, name, result, write_abc=write_abc, split_voices=split_voices)
     (out / f'{name}.notes.json').write_text(json.dumps(
-        {'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+        {'notes': result['notes'], 'dynamics': result.get('dynamics', []), 'markings': result.get('markings', []),
          'staves': result['staves'], 'systems': result['systems'],
          'key': result['key'], 'clefs': result['clefs'], 'space': result['layers']['space']},
         ensure_ascii=False), encoding='utf-8')
@@ -1126,7 +1128,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
             attach_ocr_lyrics_to_vector(source, page, result, lex=lex, page_idx=page_idx, language=language)
         exp_count = _write_score_exports(out, name, result, write_abc=write_abc, split_voices=split_voices)
         is_vec = bool(result.get('vector', True))
-        notes_payload = {'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+        notes_payload = {'notes': result['notes'], 'dynamics': result.get('dynamics', []), 'markings': result.get('markings', []),
                          'staves': result['staves'], 'systems': result['systems'],
                          'key': result['key'], 'clefs': result['clefs'], 'drawing': is_vec}
         summary = {'name': name, 'staves': result['staves'], 'systems': result['systems'],
@@ -1522,7 +1524,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                                                page_idx=idx_p, language=language):
                     _write_score_exports(out, stem, result, write_abc=write_abc, split_voices=split_voices)
                     notes_payload = {
-                        'notes': result['notes'], 'dynamics': result.get('dynamics', []),
+                        'notes': result['notes'], 'dynamics': result.get('dynamics', []), 'markings': result.get('markings', []),
                         'staves': result['staves'], 'systems': result['systems'],
                         'key': result['key'], 'clefs': result['clefs'], 'drawing': True,
                     }

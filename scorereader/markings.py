@@ -77,6 +77,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                       x=float(symbol['x']), y=float(symbol['y']))
         if mark in DIRECTIONS:
             direction = dict(mark=mark, onset=onset, voice=voice, placement=side)
+            if 'box' in symbol:
+                record['box'] = list(map(float, symbol['box']))
             if symbol.get('text'):
                 direction['text'] = record['text'] = symbol['text']
             bars[bi].setdefault('markings', []).append(direction)

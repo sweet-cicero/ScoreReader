@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 
-from . import dynamics, vector_dynamics
+from . import dynamics, expression, markings, vector_dynamics
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -141,6 +141,7 @@ GLYF_HASH_MAP = {
     '82f0729b3ca6': 'dynamic mf', 'bb2ccc9048e7': 'dynamic mp', '854add828e2e': 'dynamic f',
     '5da39a64d00e': 'dynamic p', 'd8d44e6bcc3d': 'dynamic sfz', '1d416bb9ac79': 'dynamic mf',
     '1fe2a2a9afd4': 'dynamic mp', '6383285de0d4': 'dynamic f', '6b528d2f854f': 'dynamic p',
+    'f7463876c176': 'dynamic pp',
     'd3736def8305': 'dynamic ff', 'd78d3e144670': 'dynamic pp',
 }
 
@@ -2252,6 +2253,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if staff['number'] == width - 2 and clefs[staff['index']] == 'G' and low.get(staff['system']) == 'F':
                 clefs[staff['index']] = 'G8vb'
     text_dynamics, words = vector_dynamics.text_marks(words)
+    directions = expression.vector(words, staves)
+    words = expression.without_markings(words, directions)
     staff_bars: dict[int, list[dict]] = {}
     # On 1-staff chant pages, words that act as Ison drone marks over a lower staff belong to that staff's Ison
     # rather than as a second verse of lyrics under the staff above.
@@ -2471,8 +2474,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
         staff['barlines'] = bars[staff['index']]
         staff['rest_x'] = rests.get(staff['index'], ())
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
+    printed_marks = markings.attach(staves, staff_bars, directions)
+    markings.update_notes(note_pairs)
     res_out = {
-        'dynamics': timed_marks,
+        'dynamics': timed_marks, 'markings': printed_marks,
         'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names,
         'notes': notes, 'part_notes': [pn for pn, _ in note_pairs],
         'staves': len(staves), 'systems': len({staff['system'] for staff in staves}),
