@@ -81,6 +81,13 @@ class DynamicsTest(unittest.TestCase):
         self.assertIsNone(_staff(self.staves, symbol))
         self.assertEqual(_staff(self.staves, dict(symbol, staff=0)), (0, 'above', 10))
 
+    def test_opening_tempo_before_staff(self):
+        symbol = dict(x=-35, y=-100, mark='allegro', text='Allegro', staff=0, opening=True, target_x=10)
+        self.assertEqual(_staff(self.staves, symbol), (0, 'above', 10))
+        self.assertIsNone(_staff(self.staves, dict(symbol, target_x=-35)))
+        self.assertIsNone(_staff(self.staves, dict(symbol, opening=False, y=60)))
+        self.assertIsNone(_staff(self.staves, dict(symbol, staff=1, y=200)))
+
     def test_invalid_marks(self):
         self.assertEqual(attach(self.staves, self.bars, [
             dict(x=500, y=155, mark='pp'), dict(x=180, y=900, mark='f'),

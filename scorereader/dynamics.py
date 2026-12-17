@@ -37,7 +37,9 @@ def _anchors(bars: list[dict]) -> list[_Anchor]:
 
 
 def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
-    x, y = symbol['x'], symbol['y']
+    opening = symbol.get('opening') and symbol.get('staff') == 0
+    x = symbol.get('target_x', symbol['x']) if opening else symbol['x']
+    y = symbol['y']
     choices = []
     for i, staff in enumerate(staves):
         if symbol.get('staff', i) != i:
@@ -51,7 +53,7 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
             continue
         distance = abs(y - lines[2]) / space
         limit = 18 if 'staff' in symbol and symbol.get('text') else 12
-        if distance <= limit or (symbol.get('opening') and symbol.get('staff') == 0):
+        if distance <= limit or opening:
             choices.append((distance, i, side, space))
     if choices:
         _, i, side, space = min(choices)
