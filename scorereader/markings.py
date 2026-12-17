@@ -214,6 +214,9 @@ def update_notes(note_pairs: list[tuple[dict, dict]]) -> None:
 
 def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_holds: dict) -> list[dict]:
     """Keep one printed location per fermata. A single arc can apply to a chord or a rest."""
+    from .fermatas import complete_holds
+
+    complete_holds(staves, staff_bars, staff_holds)
     owners = {id(h): i for i, values in staff_holds.items() for h in values}
     records = []
     for hold in holds:

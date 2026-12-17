@@ -131,3 +131,65 @@ def on_fermata(head: dict, found: list[dict], space: float) -> bool:
     """Whether the middle of a head lies in a fermata."""
     return any(one['x0'] - REACH * space <= head['cx'] <= one['x1'] + REACH * space
                and one['top'] - REACH * space <= head['cy'] <= one['bottom'] + REACH * space for one in found)
+
+
+def _final_chord(bars: list[dict]) -> list[dict]:
+    """Get the last chord if the staff ends without a rest."""
+    if not bars or bars[-1].get('rests'):
+        return []
+    events = bars[-1]['notes']
+    if not events:
+        return []
+    onset = max(n['onset'] for n in events)
+    chord = [n for n in events if n['onset'] == onset]
+    if any(n.get('rest') or n.get('tie_start') or 'x' not in n for n in chord):
+        return []
+    return chord
+
+
+def complete_holds(staves: list[dict], staff_bars: dict, staff_holds: dict) -> None:
+    """Apply a shared fermata to the notes that end together."""
+    for i, holds in staff_holds.items():
+        staff = staves[i]
+        space = (staff['rows'][4] - staff['rows'][0]) / 4
+        system = [j for j, s in enumerate(staves) if s.get('system') == staff.get('system')]
+        bars = staff_bars.get(i, ())
+        for hold in holds:
+            x = hold['x']
+            if any(h is not hold and abs(h['x'] - x) <= 1.2 * space for h in holds):
+                continue
+            # Adjacent pitches can have displaced heads. Use the time of the marked note.
+            near = [(b, n) for b in bars for n in b['notes'] if n.get('fermata')
+                    and not n.get('rest') and abs(n['x'] - x) <= 1.2 * space]
+            if not near:
+                continue
+            bar, seed = min(near, key=lambda pair: abs(pair[1]['x'] - x))
+            notes = [n for n in bar['notes'] if not n.get('rest')]
+            chord = [n for n in notes if n['onset'] == seed['onset'] and abs(n['x'] - x) <= 1.6 * space]
+            release = max(n['onset'] + n['length'] for n in chord)
+            for n in chord:
+                # When one voice moves under a held note, the fermata belongs on its last note.
+                last = [m for m in notes if m['voice'] == n['voice'] and m['onset'] == n['onset'] + n['length']
+                        and m['onset'] + m['length'] == release]
+                if n['onset'] + n['length'] < release and last:
+                    n['fermata'] = False
+                    for m in last:
+                        m['fermata'] = True
+                else:
+                    n['fermata'] = True
+            # A single dome can mark a shared cadence on two staves.
+            if len(system) != 2 or system[0] != i or not hold['dome'] or bar is not bars[-1]:
+                continue
+            lower = system[1]
+            if any(abs(h['x'] - x) <= 2 * space for h in staff_holds.get(lower, ())):
+                continue
+            upper_notes = _final_chord(bars)
+            lower_notes = _final_chord(staff_bars.get(lower, ()))
+            if not upper_notes or not lower_notes or seed not in upper_notes:
+                continue
+            duration = max(n['length'] for n in upper_notes)
+            if duration < 2 or duration != max(n['length'] for n in lower_notes):
+                continue
+            if all(abs(n['x'] - x) <= 1.5 * space for n in upper_notes + lower_notes):
+                for n in lower_notes:
+                    n['fermata'] = True

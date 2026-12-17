@@ -29,3 +29,42 @@ class FermataTest(unittest.TestCase):
         self.assertEqual(fermatas(layers), [])
         cv2.ellipse(ink, (115, 66), (4, 8), 0, 0, 360, 1, -1)
         self.assertEqual(fermatas(layers), [])
+
+    def test_release_after_adjacent_heads(self):
+        from scorereader.markings import scan_holds, update_notes
+
+        staff = dict(system=0, rows=[100, 110, 120, 130, 140])
+        notes = [dict(voice=1, x=51, onset=0, length=1, fermata=True),
+                 dict(voice=1, x=82, onset=1, length=1),
+                 dict(voice=2, x=60, onset=0, length=2, fermata=True)]
+        report = dict(fermata=True)
+        hold = dict(x=60, top=150, bottom=165, dome=False)
+        marks = scan_holds([staff], {0: [dict(notes=notes)]}, [hold], {0: [hold]})
+        self.assertEqual([(m['voice'], m['onset']) for m in marks], [(2, 0)])
+        self.assertEqual([n.get('fermata') for n in notes], [False, True, True])
+        update_notes([(notes[0], report)])
+        self.assertFalse(report['fermata'])
+
+    def test_shared_final_chord(self):
+        from scorereader.markings import scan_holds
+
+        staves = [dict(system=0, rows=[top + j * 10 for j in range(5)]) for top in (100, 230)]
+        notes = [dict(voice=1, x=51, onset=2, length=2), dict(voice=2, x=60, onset=2, length=2, fermata=True)]
+        bass = dict(voice=1, x=56, onset=2, length=2)
+        bars = {0: [dict(notes=notes)], 1: [dict(notes=[bass])]}
+        hold = dict(x=60, top=73, bottom=90, dome=True)
+        marks = scan_holds(staves, bars, [hold], {0: [hold]})
+        self.assertTrue(all(n['fermata'] for n in [*notes, bass]))
+        self.assertEqual([(m['staff'], m['voice']) for m in marks], [(0, 1)])
+
+    def test_unique_hold_before_a_rest(self):
+        from scorereader.markings import scan_holds
+
+        staves = [dict(system=0, rows=[top + j * 10 for j in range(5)]) for top in (100, 230)]
+        note = dict(voice=1, x=60, onset=2, length=2, fermata=True)
+        bass = dict(voice=1, x=60, onset=2, length=2)
+        rest = dict(voice=1, x=120, onset=4, length=1)
+        bars = {0: [dict(notes=[note])], 1: [dict(notes=[bass], rests=[rest])]}
+        hold = dict(x=60, top=73, bottom=90, dome=True)
+        scan_holds(staves, bars, [hold], {0: [hold]})
+        self.assertNotIn('fermata', bass)
