@@ -1,6 +1,7 @@
 """Assign printed dynamics to staff events without changing note timing."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from statistics import median
@@ -11,6 +12,24 @@ LEVELS = frozenset({
 })
 WORDS = frozenset({'cresc.', 'decresc.', 'dim.'})
 HAIRPINS = frozenset({'crescendo', 'diminuendo'})
+
+
+def word_mark(text: str) -> str | None:
+    """Keep the original spelling of a dynamic change separate from the type of change."""
+    match = re.fullmatch(r'(?:(?:pi[uù]|poco|molto|sempre|gradual|poco a poco) )?'
+                         r'(cres(?:c(?:endo)?)?|decres(?:c(?:endo)?)?|dim(?:in(?:uendo)?)?)\.?', text, re.I)
+    if not match:
+        return None
+    word = match[1].lower()
+    if word.startswith('dim'):
+        return 'dim.'
+    return 'decresc.' if word.startswith('de') else 'cresc.'
+
+
+def word_text(item: dict) -> str:
+    """Allow only text that identifies the same dynamic change."""
+    text = item.get('text')
+    return text if isinstance(text, str) and word_mark(text) == item['mark'] else item['mark']
 
 
 @dataclass(frozen=True)
@@ -230,6 +249,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         seen.add(identity)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
+        if mark in WORDS:
+            if symbol.get('text'):
+                record['text'] = direction['text'] = word_text(symbol)
+            if 'box' in symbol:
+                record['box'] = list(map(float, symbol['box']))
         if last is not None:
             # MusicXML distinguishes simultaneous wedges by number within each part.
             used = {n for start, end, n in spans.get(i, ()) if start < last.time and first.time < end}

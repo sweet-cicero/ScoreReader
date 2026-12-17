@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
-from .dynamics import HAIRPINS, LEVELS, WORDS
+from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
 from .markings import ACCIDENTALS, DIRECTIONS
 from .music import STEPS, direction_text, key_alters
 
@@ -411,7 +411,7 @@ def _dynamic_abc(item: dict) -> str:
         return f'!{mark[:-5]})!'
     if mark in LEVELS or mark in WORDS:
         side = '^' if item.get('placement') == 'above' else '_'
-        return f'"{side}{mark}"'
+        return f'"{side}{word_text(item) if mark in WORDS else mark}"'
     raise ValueError(f'Unknown dynamic mark {mark!r}.')
 
 

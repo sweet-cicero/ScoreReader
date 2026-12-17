@@ -962,7 +962,8 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
         opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
         for number, result in images:
             rows = read_rows(result['layers'], number, lex, opened, language_spec=language)
-            rows = without_markings(rows, result.get('markings', []), result['layers'].get('words'))
+            instructions = result.get('markings', []) + result.get('dynamics', [])
+            rows = without_markings(rows, instructions, result['layers'].get('words'))
             if result['layers'].get('detected_language'):
                 result['detected_language'] = result['layers']['detected_language']
             if keep is not None:

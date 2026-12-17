@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from itertools import chain
 
-from .dynamics import HAIRPINS, LEVELS
+from .dynamics import HAIRPINS, LEVELS, WORDS, word_mark
 
 # SMuFL uses separate letters and complete marks. A font can use both forms on one page.
 _SMUFL_NAMES = (
@@ -17,10 +17,6 @@ SMUFL.update({0x1D18C + i: 'dynamic ' + name for i, name in enumerate(
 SONATA = {
     0x70: 'dynamic p', 0x50: 'dynamic mp', 0x66: 'dynamic f', 0x46: 'dynamic mf',
     0xB9: 'dynamic pp', 0xB8: 'dynamic ppp', 0xC4: 'dynamic ff', 0xEC: 'dynamic fff',
-}
-_WORDS = {
-    'cresc': 'cresc.', 'crescendo': 'cresc.', 'decresc': 'decresc.', 'decrescendo': 'decresc.',
-    'dim': 'dim.', 'dimin': 'dim.', 'diminuendo': 'dim.',
 }
 
 
@@ -56,10 +52,11 @@ def glyphs(signs: list[dict]) -> list[dict]:
 def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
     """Separate performance directions from lyrics and ison pitch names."""
     marks, other = [], []
+    modifiers = set()
     for w in words:
         raw = w['text'].strip('()[]')
         word = raw.lower().rstrip('.')
-        mark = _WORDS.get(word)
+        mark = word_mark(raw)
         if mark is None and raw in LEVELS and raw != 'n':
             mark = raw
         if mark:
@@ -73,10 +70,22 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
                        and k['text'] not in LEVELS for k in words):
                     mark = None
         if mark:
-            marks.append(dict(mark=mark, x=(w['x0'] + w['x1']) / 2, y=(w['top'] + w['bottom']) / 2))
+            item = dict(mark=mark, x=(w['x0'] + w['x1']) / 2, y=(w['top'] + w['bottom']) / 2)
+            if mark in WORDS:
+                left = w['x0']
+                height = w['bottom'] - w['top']
+                previous = max((p for p in words if p is not w and -0.1 * height <= left - p['x1'] < height
+                                and abs(w['bottom'] - p['bottom']) < 0.35 * height),
+                               key=lambda p: p['x1'], default=None)
+                if previous and word_mark(previous['text'] + ' ' + raw) == mark:
+                    modifiers.add(id(previous))
+                    raw = previous['text'] + ' ' + raw
+                    left = previous['x0']
+                item.update(text=raw, box=[left, w['top'], w['x1'], w['bottom']])
+            marks.append(item)
         else:
             other.append(w)
-    return marks, other
+    return marks, [w for w in other if id(w) not in modifiers]
 
 
 def hairpins(page) -> list[dict]:

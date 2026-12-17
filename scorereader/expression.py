@@ -167,7 +167,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
 
 def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | None = None) -> list[dict]:
     """Remove words inside instruction boxes. Keep lyrics at the same horizontal position on other rows."""
-    boxes = [m['box'] for m in marks if m['mark'] in DIRECTIONS and 'box' in m]
+    boxes = [m['box'] for m in marks if 'box' in m]
     if not boxes:
         return words
     keep = []

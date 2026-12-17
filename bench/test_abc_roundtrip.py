@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scorereader.abc_export import ALTER_PREFIX, CLEF_NAMES, KEY_NAMES, _meter_beats, to_abc  # noqa: E402
+from scorereader.dynamics import word_mark  # noqa: E402
 from scorereader.music import STEPS, key_alters  # noqa: E402
 
 try:
@@ -540,6 +541,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         text = annotation[2]
                         if text == '//':
                             articulations.append('caesura')
+                        elif word_mark(text):
+                            dynamics.append({'onset': pos, 'mark': word_mark(text), 'text': text,
+                                             'placement': 'above' if annotation[1] == '^' else 'below'})
                         elif text in _DYNAMIC_TEXT:
                             dynamics.append({'onset': pos, 'mark': text,
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
@@ -949,10 +953,12 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     from scorereader.markings import DIRECTIONS
 
     expected_marks = sorted(
-        (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '')
+        (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '',
+         d.get('text', d['mark']))
         for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
     )
-    actual_marks = sorted((d['onset'], d['mark'], d.get('placement', '')) for d in parsed['dynamics'])
+    actual_marks = sorted((d['onset'], d['mark'], d.get('placement', ''), d.get('text', d['mark']))
+                          for d in parsed['dynamics'])
     assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
 
     expected = []
@@ -1042,6 +1048,8 @@ def _xml_marks(bar: dict) -> Counter:
             mark = item['mark']
             side = item.get('placement', 'above' if field == 'markings' else 'below')
             text = '' if mark in ('segno', 'coda') else item.get('text') or DIRECTIONS.get(mark, '')
+            if field == 'dynamics' and word_mark(mark):
+                text = item.get('text', mark)
             marks[(mark, int(item.get('voice', 1)), _frac(item['onset']), side, text, item.get('number', 1))] += 1
     for field in ('notes', 'rests', 'graces'):
         for n in bar.get(field, ()):
@@ -1635,8 +1643,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                                 continue
                         elif symbol.tag == 'dynamics' and len(symbol):
                             item['mark'] = symbol[0].tag
-                        elif symbol.tag == 'words' and symbol.text in ('cresc.', 'decresc.', 'dim.'):
-                            item['mark'] = symbol.text
+                        elif symbol.tag == 'words' and word_mark(symbol.text or ''):
+                            item.update(mark=word_mark(symbol.text), text=symbol.text)
                         elif symbol.tag in ('segno', 'coda'):
                             markings.append(dict(item, mark=symbol.tag))
                             continue

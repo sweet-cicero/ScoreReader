@@ -15,7 +15,7 @@ from fractions import Fraction
 from math import lcm
 from xml.sax.saxutils import escape
 
-from .dynamics import HAIRPINS, LEVELS, WORDS
+from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
 from .markings import ACCIDENTALS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
 
 STEPS = 'CDEFGAB'
@@ -2010,7 +2010,7 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     elif mark in LEVELS:
         symbol = f'<dynamics><{mark}/></dynamics>'
     elif mark in WORDS:
-        symbol = f'<words>{mark}</words>'
+        symbol = f'<words>{escape(word_text(item))}</words>'
     elif mark.removesuffix('-stop') in HAIRPINS:
         kind = 'stop' if mark.endswith('-stop') else mark
         number = int(item.get('number', 1))

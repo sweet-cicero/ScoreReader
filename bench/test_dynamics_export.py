@@ -47,6 +47,20 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual({n.tag for n in root.findall('.//dynamics/*')}, LEVELS)
         self.assertEqual({n.text for n in root.findall('.//words')}, WORDS)
 
+    def test_printed_dynamic_change(self):
+        from scorereader.vector_dynamics import text_marks
+
+        words = [dict(text=t, x0=x, x1=x + 18, top=40, bottom=50)
+                 for x, t in [(5, 'più'), (25, 'cres.'), (70, 'diminuendo')]]
+        changes, lyrics = text_marks(words)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([m['mark'] for m in changes], ['cresc.', 'dim.'])
+        bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'C', 4) for i in range(2)],
+                   dynamics=[_mark(m['mark'], i, text=m['text']) for i, m in enumerate(changes)])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('"_più cres."C', abc)
+        self.assertEqual([n.text for n in root.findall('.//words')], ['più cres.', 'diminuendo'])
+
     def test_time_across_bars_and_voices(self):
         first = dict(key=0, clef='G', system=0,
                      notes=[_note(0, 1, 1, 'G', 4), _note(0, 1, 1, 'B', 4, fermata=True)]
