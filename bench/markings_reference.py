@@ -89,7 +89,8 @@ _REPEAT = re.compile(
     r'the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
 )
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
-_REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:\s*[“"][^”"]+[”"]', re.I)
+# A quotation can continue on the next line. Use the first line as the anchor.
+_REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:\s*[“"][^”"]+[”"]?', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
