@@ -306,6 +306,18 @@ class MetronomeTest(unittest.TestCase):
                 self.assertIn('[Q:1/4=140]', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_distant_tempo_heading(self):
+        staff = dict(x0=72, x1=540, lines=[439, 444, 449, 454, 459])
+        chars = [dict(text=c, x0=122 + i * 6, x1=128 + i * 6, size=20, top=160, bottom=180,
+                      fontname='Maestro') for i, c in enumerate('Ú••')]
+        mark, = metronome.vector(chars, {'Maestro'}, [staff])
+        self.assertTrue(mark['opening'])
+        bar = dict(notes=[_note(0, 1, 1, 'E', 4, x=106), _note(1, 1, 1, 'F', 4, x=124)])
+        record, = markings.attach([staff], {0: [bar]}, [mark])
+        self.assertEqual(record['onset'], 0)
+        previous = dict(staff, lines=[50, 55, 60, 65, 70])
+        self.assertEqual(metronome.vector(chars, {'Maestro'}, [previous, staff]), [])
+
     def test_paired_tempo_equations(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')

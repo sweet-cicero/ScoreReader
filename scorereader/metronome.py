@@ -28,8 +28,10 @@ def _direction(staves: list[dict], box: list[float], text: str) -> dict | None:
         space = (lines[4] - lines[0]) / 4
         if space <= 0 or not staff['x0'] - 3 * space <= x <= staff['x1'] + 2 * space:
             continue
-        if 0.1 * space < lines[0] - y <= 16 * space:
-            opening = index == 0 and left <= staff['x0'] + 4 * space
+        # A printed verse or a blank area can separate the tempo heading from the first staff.
+        heading = index == 0 and lines[0] - y > 16 * space
+        if heading or 0.1 * space < lines[0] - y <= 16 * space:
+            opening = heading or (index == 0 and left <= staff['x0'] + 4 * space)
             return dict(mark='metronome', x=x, y=y, box=box, text=text, staff=index, opening=opening,
                         target_x=staff['x0'] if opening else left)
     return None
