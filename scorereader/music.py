@@ -1195,6 +1195,44 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
     return out
 
 
+def slurred_quarters(columns: list[list[dict]], voice: int, beats: Fraction) -> bool:
+    """Remove two false flags where a slur crosses both stems in a short voice."""
+    # A sustained note in the other voice confirms the full duration of the bar.
+    others = [ev for col in columns for ev in col if ev['voice'] != voice]
+    if len(others) != 1 or others[0]['length'] != beats or others[0].get('rest'):
+        return False
+    part = [[ev for ev in col if ev['voice'] == voice] for col in columns]
+    if any(len(group) != 1 or group[0].get('rest') for group in part):
+        return False
+    notes = [group[0] for group in part]
+    if sum(n['length'] for n in notes) + 1 != beats:
+        return False
+    pair = [i for i, note in enumerate(notes) if note['length'] % 1]
+    if len(pair) != 2 or pair[1] != pair[0] + 1 or any(notes[i]['length'] != Fraction(1, 2) for i in pair):
+        return False
+    heads = [notes[i]['head'] for i in pair]
+    if not any(h.get('slur_start') or h.get('slur_stop') for h in heads):
+        return False
+    direction = 'up' if voice == 1 else 'down'
+    for i, head in enumerate(heads):
+        stems = head.get('stems') or ()
+        flags = (head.get('notenet') or {}).get('flags')
+        if (len(stems) != 1 or stems[0]['direction'] != direction or head.get('hollow') or head.get('dot')
+                or head.get('flag_ink') or flags is None or not flags[0] > 0.5
+                or head.get('tails', {}).get(direction) != 1):
+            return False
+        # A beam must point into the pair. The thin slur continues beyond both outer edges.
+        marks = stems[0].get('marks') or ()
+        if not any(m.get('right') == bool(i) and m.get('far', 0) >= 1.2 for m in marks):
+            return False
+        if any(m.get('thick', 1) > 0.30 or m.get('from_end', 1) > 0.65
+               or (m.get('right') != bool(i) and (m.get('beam') or m.get('witness'))) for m in marks):
+            return False
+    for head in heads:
+        head['tails'][direction] = 0
+    return True
+
+
 def aligned_whole(head: dict, heads: list[dict], staves: list[dict], bars: dict[int, list[float]]) -> bool:
     """Check an isolated whole note against a printed chord on the other staff."""
     kind = (head.get('notenet') or {}).get('kind')
