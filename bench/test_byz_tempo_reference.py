@@ -1,0 +1,46 @@
+"""Check independent labels for Byzantine tempo signs."""
+import unittest
+
+from bench.byz_tempo_reference import tempo_marks
+from bench.compare_markings import compare
+
+
+def _sign(gid=89, font='EZ Special-I', **options):
+    return dict(font=font, chars=[(0xfffd, gid, (10, 36), (10, 20, 22, 36))], **options)
+
+
+def _number(text='150', top=17):
+    return dict(font='EZOmega', chars=[
+        (ord(c), 0, (x, top + 10), (x, top, x + 5, top + 10))
+        for c, x in zip(text, range(26, 26 + len(text) * 5, 5))])
+
+
+class ByzantineTempoReferenceTest(unittest.TestCase):
+    def test_glyphs_without_digits(self):
+        for gid, text in zip((47, 92, 45, 89, 44, 46), '𝂚𝂛𝂜𝂝𝂟𝂠'):
+            mark, = tempo_marks([_sign(gid)])
+            self.assertEqual((mark['text'], mark['x'], mark['y']), (text, 16, 28))
+
+    def test_separate_number_and_overprint(self):
+        marks = tempo_marks([_number(), _sign(), _sign(), _number()])
+        expected = [dict(mark='metronome', text='♩ = 150', x=25.5, y=22)]
+        self.assertEqual(compare(expected, marks), ([], []))
+
+    def test_number_on_another_line_and_year(self):
+        for number in (_number(top=38), _number('2024')):
+            mark, = tempo_marks([_sign(44), number])
+            self.assertEqual(mark['mark'], 'agogi-gorgi')
+
+    def test_unknown_subset_needs_a_number(self):
+        sign = _sign(font='ABCDEF+X1234ABCD')
+        self.assertEqual(tempo_marks([sign]), [])
+        mark, = tempo_marks([sign, _number('92')])
+        self.assertEqual((mark['mark'], mark['text']), ('metronome', '♩ = 92'))
+
+    def test_invisible_or_unrelated_print(self):
+        spans = [_sign(type=3), _sign(opacity=0), _sign(font='Times'), _sign(88), _number()]
+        self.assertEqual(tempo_marks(spans), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

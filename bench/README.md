@@ -79,6 +79,25 @@ The `matched_pages` count includes complete pages that match all supplied labels
 The `exact_pages` count also requires independent event assignments for every mark.
 The `without_assignment` count identifies how many reference marks lack these fields.
 
+### Byzantine tempo signs
+
+Use PyMuPDF to check six tempo signs in the EZ Special I font.
+The reference generator reads the embedded glyph IDs and nearby numbers.
+The reader uses the PDF character map.
+The [Unicode Byzantine Musical Symbols chart](https://www.unicode.org/charts/PDF/U1D000.pdf) shows the agogi signs.
+
+```sh
+python -m unittest bench.test_byz_tempo_reference bench.test_byz_tempo bench.test_byz_repeats
+python -m bench.byz_tempo_reference out/antiochian-music --output out/byz-tempo-labels.jsonl
+python -m bench.compare_markings out/byz-tempo-labels.jsonl out/score-audit.jsonl --scope other --out out/byz-tempo-differences.jsonl
+```
+
+These partial labels check the sign, printed position, and tempo value or Unicode symbol.
+The generator excludes hidden text, covered text, and marks that appear only in images.
+It marks pages without a supported sign as `unsupported`.
+Check the printed page for the target note, voice, and onset.
+The comparison returns a nonzero exit code for partial or unsupported pages even if all labels match.
+
 ## The test kit
 
 The tests need the test kit, which is not in this repository. The reader itself does not need it.

@@ -1,0 +1,113 @@
+"""Collect partial labels for visible Byzantine tempo signs in PDF scores."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+from bench.markings_reference import _visible_spans
+
+# The reader uses the character map. This check uses the embedded EZ Special I glyph IDs.
+# The Unicode Byzantine Musical Symbols chart gives the corresponding agogi symbols.
+_SIGNS = {
+    47: ('agogi-poli-argi', '𝂚'),
+    92: ('agogi-argoteri', '𝂛'),
+    45: ('agogi-argi', '𝂜'),
+    89: ('agogi-metria', '𝂝'),
+    44: ('agogi-gorgi', '𝂟'),
+    46: ('agogi-gorgoteri', '𝂠'),
+}
+_SUBSET = re.compile(r'X[0-9A-Fa-f]{8}')
+
+
+def _font(name: str) -> str:
+    return name.split('+')[-1].replace('-', '').replace(' ', '')
+
+
+def tempo_marks(spans: list[dict]) -> list[dict]:
+    """Pair a printed sign with a nearby number in a separate text run."""
+    signs, rates = [], []
+    for span in spans:
+        if span.get('type') == 3 or not span.get('opacity', 1):
+            continue
+        font = _font(span['font'])
+        chars = span['chars']
+        if font == 'EZSpecialI' or _SUBSET.fullmatch(font):
+            for code, gid, _, box in chars:
+                # A subset with no character map needs a number to confirm the sign.
+                unknown = font != 'EZSpecialI'
+                if unknown and (code != 0xfffd or gid != 89):
+                    continue
+                if gid in _SIGNS:
+                    signs.append((gid, box, unknown))
+            continue
+        text = ''.join(chr(c[0]) for c in chars)
+        if re.fullmatch(r'\s*[1-9][0-9]{1,2}\s*', text):
+            boxes = [c[3] for c in chars if 48 <= c[0] <= 57]
+            rates.append((text.strip(), boxes[0][0], boxes[0][1], boxes[-1][2], boxes[-1][3]))
+
+    marks = []
+    for gid, (left, top, right, bottom), unknown in signs:
+        size = bottom - top
+        if size <= 0 or right - left < 0.4 * size:
+            continue
+        mark, label = _SIGNS[gid]
+        y = (top + bottom) / 2
+        for number, x0, y0, x1, y1 in rates:
+            if (0 <= x0 - right <= size / 2 and 0.3 * size < y1 - y0 < 0.8 * size
+                    and abs((y0 + y1) / 2 - top) < 0.45 * size):
+                mark, label = 'metronome', '♩ = ' + number
+                right, y = x1, (y0 + y1) / 2
+                break
+        else:
+            if unknown:
+                continue
+        x = (left + right) / 2
+        if any(m['text'] == label and abs(m['x'] - x) < 1 and abs(m['y'] - y) < 1 for m in marks):
+            continue
+        marks.append(dict(mark=mark, text=label, x=x, y=y, size=size))
+    return marks
+
+
+def _pages(path: Path):
+    import pymupdf
+
+    try:
+        with pymupdf.open(path) as doc:
+            for number, page in enumerate(doc, 1):
+                try:
+                    fonts = {_font(f[3]) for f in page.get_fonts()}
+                    check = 'EZSpecialI' in fonts or any(_SUBSET.fullmatch(f) for f in fonts)
+                    marks = tempo_marks(_visible_spans(page)) if check else []
+                    yield dict(pdf=str(path), page=number, coverage='partial' if marks else 'unsupported', marks=marks)
+                except Exception as exc:
+                    yield dict(pdf=str(path), page=number, coverage='error', marks=[], error=repr(exc))
+    except Exception as exc:
+        yield dict(pdf=str(path), page=0, coverage='error', marks=[], error=repr(exc))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('inputs', nargs='+', type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    args = parser.parse_args()
+    files = {p for item in args.inputs for p in ([item] if item.is_file() else item.rglob('*'))
+             if p.is_file() and p.suffix.lower() == '.pdf'}
+    if not files:
+        parser.error('No PDFs found. Check the input paths.')
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    pages, marks = Counter(), Counter()
+    with args.output.open('x', encoding='utf-8') as output:
+        for path in sorted(files):
+            for page in _pages(path):
+                pages[page['coverage']] += 1
+                marks.update(m['mark'] for m in page['marks'])
+                print(json.dumps(page, ensure_ascii=False), file=output)
+    print(json.dumps(dict(pdfs=len(files), pages=pages, marks=marks), indent=2))
+    return int(bool(pages['error']))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
