@@ -17,6 +17,29 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_arrow_signature(self):
+        for y, step, fifths in [(110, 'B', -1), (112.5, 'A', 0)]:
+            result = _page([
+                _sign('flat', 62, y, 5, accidental='flat-up'), _sign('head black', 85, 110),
+                _sign('head black', 110, 112.5), _sign('head black', 157, y),
+            ], [dict(x=129, top=100, bottom=120)])
+            for bar in result['parts'][0]:
+                self.assertEqual((bar['key'], bar['key_accidentals']), (fifths, {step: 'flat-up'}))
+            for note in result['notes']:
+                self.assertEqual(note['alter'], -1 if note['step'] == step else 0)
+                self.assertNotIn('accidental', note)
+            xml = ElementTree.fromstring(result['musicxml'])
+            self.assertEqual(xml.findtext('.//key-step'), step)
+            self.assertEqual(xml.findtext('.//key-accidental'), 'flat-up')
+
+    def test_offset_arrow_baseline(self):
+        result = _page([
+            _sign('flat', 80, 110.6, 5, accidental='flat-up'), _sign('head black', 89, 112.5),
+            _sign('flat', 130, 110.6, 5, accidental='flat-up'),
+            _sign('head black', 139, 112.5), _sign('head black', 139, 110),
+        ])
+        self.assertEqual([(h['cx'], h['place']) for h in result['heads'] if 'sign' in h], [(92, -1), (142, 0)])
+
     def test_arrows_and_overprinted_parentheses(self):
         chars = [dict(text=ch, fontname='EngraverFontExtras', x0=x, x1=x + width, size=20, y0=0,
                       bottom=110, matrix=(1, 0, 0, 1, 0, 0))

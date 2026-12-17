@@ -18,7 +18,7 @@ from collections import Counter
 from fractions import Fraction
 
 from . import dynamics, expression, markings, vector_dynamics, vector_marks
-from .music import FLATS, MIDDLE, SHARPS, build_staff, held, letter_mark, musicxml, staff_columns
+from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
     decode_legacy_romanian,
@@ -2040,6 +2040,38 @@ def _accidental_position(head: dict, voice: int) -> dict:
     return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
 
 
+def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
+    """Keep the pitch of an arrow sign even when the signature does not follow the circle of fifths."""
+    arrows = [s for s in signs if s.get('accidental')]
+    if not arrows:
+        return
+    candidates = []
+    votes = Counter()
+    for i, staff in enumerate(staves):
+        if clefs[i] is None:
+            continue
+        gap = staff['gap']
+        first = min((h['x0'] for h in heads if h['staff'] == i), default=staff['x1'])
+        for sign in arrows:
+            if not (staff['x0'] < sign['x'] < min(first, staff['x0'] + 6 * gap)
+                    and abs(staff['middle'] - sign['y']) <= 2.5 * gap):
+                continue
+            place = round(2 * (staff['middle'] - sign['y']) / gap)
+            step = STEPS[(MIDDLE[clefs[i]] + place) % 7]
+            candidates.append((i, sign, step))
+            if sign.get('in_key'):
+                votes[sign['accidental'], step] += 1
+    for i, sign, step in candidates:
+        # A repeated signature can sit close to the first note in one system.
+        if not sign.get('in_key') and (keys[i] or votes[sign['accidental'], step] < 2):
+            continue
+        sign['in_key'] = True
+        staves[i].setdefault('key_accidentals', {})[step] = sign['accidental']
+        order = SHARPS if sign['kind'] == 'sharp' else FLATS
+        if STEPS.index(step) not in order[:abs(keys[i])]:
+            keys[i] = 0
+
+
 def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]]:
     """Find a new signature after a double bar. Keep signs in the next chord separate."""
     gap = staff['gap']
@@ -2355,6 +2387,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         clefs.append(clef)
         keys.append(count)
         ends.append(edge)
+    _arrow_keys(staves, heads, signs, clefs, keys)
     # A staff without a clef of its own (a page that shows the clefs on its first system only) keeps the clef and the
     # key of the staff over it at the same place in the system.
     for staff in staves:
@@ -2362,8 +2395,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             earlier = [other for other in staves if other['index'] < staff['index'] and other['number'] == staff['number']
                        and clefs[other['index']] is not None]
             clefs[staff['index']] = clefs[earlier[-1]['index']] if earlier else 'G'
-            if earlier and keys[staff['index']] == 0:
+            if earlier and keys[staff['index']] == 0 and not staff.get('key_accidentals'):
                 keys[staff['index']] = keys[earlier[-1]['index']]
+                if earlier[-1].get('key_accidentals'):
+                    staff['key_accidentals'] = earlier[-1]['key_accidentals'].copy()
     changes = {i: _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i], signs, clefs[i], keys[i])
                for i, staff in enumerate(staves)}
     for head in heads:
@@ -2376,12 +2411,17 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if not between:
                     head['dot'] = True
             if sign['kind'] in ('sharp', 'flat', 'natural') and not sign.get('in_key') \
-                    and abs(sign['y'] - head['cy']) <= SIGN_AT[1] * gap:
+                    and abs(sign['y'] - head['cy']) <= (0.4 if sign.get('accidental') else SIGN_AT[1]) * gap:
                 # A wide pair of parentheses can extend past the normal limit, especially before a chord.
                 reach = SIGN_AT[0] * gap
                 if sign.get('parentheses'):
                     reach = max(reach, sign['wide'] + 1.6 * gap)
                 if not 0 <= head['x0'] - sign['x'] <= reach:
+                    continue
+                # An arrow can have a shifted baseline. Prefer the closer pitch in a chord.
+                if sign.get('accidental') and any(
+                        h['staff'] == head['staff'] and abs(h['cx'] - head['cx']) < gap
+                        and abs(h['cy'] - sign['y']) < abs(head['cy'] - sign['y']) for h in heads):
                     continue
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
@@ -2601,9 +2641,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 })
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
+            if staff.get('key_accidentals'):
+                for entry in built_slot:
+                    entry['key_accidentals'] = staff['key_accidentals'].copy()
             if width == 1:
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
+                    if staff.get('key_accidentals'):
+                        ison_bars[-1]['key_accidentals'] = staff['key_accidentals'].copy()
                     for note in bar:
                         head = note.pop('head', {})
                         if note.get('tie_stop'):
