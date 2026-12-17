@@ -1,0 +1,58 @@
+"""Check printed accidentals and their note positions in digital scores."""
+from types import SimpleNamespace
+import unittest
+from xml.etree import ElementTree
+
+from scorereader import vector
+
+
+def _sign(kind, x, y, width=6, size=20, **attrs):
+    return dict(kind=kind, x=x, y=y, wide=width, size=size, **attrs)
+
+
+def _page(signs, stems=()):
+    staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+    return vector._read([staff], [_sign('clef G', 45, 115, 13), *signs], [], stems, [], [], 'Test')
+
+
+class VectorAccidentalsTest(unittest.TestCase):
+    def test_parentheses_by_font(self):
+        for font, text, expected in [
+            ('ABCDEF+Maestro', 'a', 'sharp'), ('Maestro', '[', 'sharp'), ('Maestro', 'A', 'flat'),
+            ('Petrucci', 'a', 'sharp'), ('Petrucci', '\uf04e', 'natural'), ('EngraverFontSet', 'A', 'flat'),
+            ('Anastasia', 'a', None), ('Times-Roman', 'A', None),
+        ]:
+            with self.subTest(font=font, text=text):
+                char = dict(text=text, fontname=font, x0=70, x1=80, size=20, y0=0, bottom=110,
+                            matrix=(1, 0, 0, 1, 0, 0))
+                signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+                self.assertEqual([s['kind'] for s in signs if s.get('parentheses')], [expected] if expected else [])
+
+    def test_wide_natural_in_chord(self):
+        result = _page([
+            _sign('flat', 61, 110, 4), _sign('natural', 71, 110, 13, parentheses=True),
+            _sign('head black', 86, 107.5), _sign('head black', 91, 110), _sign('head black', 115, 110),
+        ])
+        self.assertEqual(result['keys'], [-1])
+        self.assertEqual([(h['cx'], h['sign']) for h in result['heads'] if 'sign' in h], [(94, 0)])
+        notes = [n for n in result['notes'] if n['step'] == 'B']
+        self.assertEqual([(n['alter'], n.get('accidental')) for n in notes], [(0, 'natural'), (0, None)])
+        xml = ElementTree.fromstring(result['musicxml'])
+        self.assertEqual([a.text for a in xml.iter('accidental')], ['natural'])
+
+    def test_grace_position_and_pitch(self):
+        result = _page([
+            _sign('head black', 80, 110), _sign('flat', 95, 107.5, 2.5, 12.34),
+            _sign('head black', 99, 107.5, 4, 12.34), _sign('flag up 1', 103, 95, 4, 12.34),
+            _sign('head black', 110, 110),
+        ], [dict(x=103, top=95, bottom=107.5)])
+        grace, = result['parts'][0][0]['graces']
+        self.assertEqual((grace['staff'], grace['bar'], grace['place'], grace['x'], grace['y']), (0, 0, 1, 101, 107.5))
+        self.assertEqual((grace['step'], grace['alter'], grace['accidental']), ('C', -1, 'flat'))
+        xml = ElementTree.fromstring(result['musicxml'])
+        self.assertEqual(xml.findtext('.//note[grace]/accidental'), 'flat')
+        self.assertEqual(len(xml.findall('.//accidental')), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -41,6 +41,12 @@ SONATA = {**vector_dynamics.SONATA, 0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef 
 # Some PDF writers name these signs after other characters (the code of the sign is lost): what each one shows.
 ODD = {'α': 0x62, 'µ': 0x6E, 'ϖ': 0x77, '−': 0x2E, '∀': 0x23, 'Ι': 0x4A, 'ι': 0x6A}
 ODD_CLEFS = {'%': 'clef G', '>': 'clef F'}     # these two only where a clef stands: at the start of a staff
+# These glyphs include both parentheses. Other Sonata fonts can use the same codes for different signs.
+PARENTHESIZED = {
+    'Maestro': {'a': 'sharp', '[': 'sharp', 'A': 'flat', 'N': 'natural'},
+    'Petrucci': {'a': 'sharp', 'A': 'flat', 'N': 'natural'},
+    'EngraverFontSet': {'A': 'flat', 'N': 'natural'},
+}
 # The signs of a SMuFL font (Leland, Bravura, FinaleMaestro), by their code point.
 SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
          0xE0A4: 'head black', 0xE0A3: 'head half', 0xE0A2: 'head whole', 0xE0A0: 'head breve',
@@ -1473,6 +1479,12 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if text.strip() and not _is_byzantine(name):
                 plain.append(char)
             continue
+        if name in codecs and len(text) == 1:
+            ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
+            accidental = PARENTHESIZED.get(name.split('+')[-1], {}).get(ch)
+            if accidental:
+                kind = accidental
+                sign['parentheses'] = True
         if kind is None and name in codecs:
             # Some ToUnicode entries give both the Mac Roman and private-use forms of one sign.
             if len(text) == 2 and 0xF000 <= ord(text[1]) <= 0xF0FF:
@@ -2221,6 +2233,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
         first_col = [head for head in first_heads if head['x0'] <= first + 0.5 * gap]
         count = 0
         for sign in sorted((sign for sign in near if sign['kind'] in ('sharp', 'flat', 'natural')), key=lambda sign: sign['x']):
+            if sign.get('parentheses'):
+                break
             step_lim = KEY_STEP * gap
             if count == 0 and clef is not None and first - sign['x'] > SIGN_AT[0] * gap \
                     and sign['x'] + sign['wide'] <= first - 2.0 * gap:
@@ -2254,11 +2268,19 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if not between:
                     head['dot'] = True
             if sign['kind'] in ('sharp', 'flat', 'natural') and not sign.get('in_key') \
-                    and 0 <= head['x0'] - sign['x'] <= SIGN_AT[0] * gap and abs(sign['y'] - head['cy']) <= SIGN_AT[1] * gap:
+                    and abs(sign['y'] - head['cy']) <= SIGN_AT[1] * gap:
+                # A wide pair of parentheses can extend past the normal limit, especially before a chord.
+                reach = SIGN_AT[0] * gap
+                if sign.get('parentheses'):
+                    reach = max(reach, sign['wide'] + 1.6 * gap)
+                if not 0 <= head['x0'] - sign['x'] <= reach:
+                    continue
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
                 if not between:
                     head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+                    if sign.get('parentheses'):
+                        head['parentheses'] = True
     # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
     grace_heads: list[dict] = []
     staff_norm_sz: dict[int, float] = {}
@@ -2418,8 +2440,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 built_slot[number].setdefault('graces', []).append({
                     'onset': note['onset'], 'voice': note['voice'],
                     'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
-                    'x': float(g['cx']),
+                    'staff': index, 'bar': number, 'place': g['place'], 'x': float(g['cx']), 'y': float(g['cy']),
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
+                    **({'parentheses': True} if g.get('parentheses') else {}),
                 })
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
