@@ -161,6 +161,14 @@ def _word_start(ink: np.ndarray, x: float, y: float, width: float, space: float)
     return np.count_nonzero(band.sum(axis=0) > 0.20 * space) > 0.22 * space
 
 
+def _slanted_p(crop: np.ndarray) -> bool:
+    """The foot of an engraved p stands to the left of the bowl."""
+    h = crop.shape[0]
+    top = np.nonzero(crop[:round(0.35 * h)])[1]
+    foot = np.nonzero(crop[round(0.65 * h):])[1]
+    return bool(top.size and foot.size and np.median(top) - np.median(foot) > 0.24 * h)
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, round(2.5 * space)), np.uint8))
@@ -179,7 +187,7 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     scores -= 0.21 * np.abs(np.log(aspects[:, None] / ratios))
     matches = []
     for i, j in enumerate(scores.argmax(axis=1)):
-        if scores[i, j] >= 0.72 and names[j] in ('p', 'pp', 'ppp', 'mp', 'mf', 'f', 'ff', 'fff'):
+        if scores[i, j] >= 0.70 and names[j] in ('p', 'pp', 'ppp', 'mp', 'mf', 'f', 'ff', 'fff'):
             x, y, w, h, _ = boxes[i]
             matches.append((x, y, w, h, str(names[j]), scores[i, j]))
     for x, y, w, h, mark, score in sorted(matches, key=lambda m: (-len(m[4]), -m[5])):
@@ -193,8 +201,14 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
                 neighbor = max(other, key=lambda m: m[5])
                 w += abs(neighbor[0] - x)
                 x, mark = (x + neighbor[0]) / 2, 'pp'
+        if mark in ('p', 'mp'):
+            right = round(x + w / 2)
+            left = round(x - w / 2) if mark == 'p' else round(x)
+            crop = clean[round(y - h / 2):round(y + h / 2), left:right]
+            if not _slanted_p(crop) and score < 0.85:
+                continue
         # Single lyric letters can have the same shape but are typically narrower.
-        if len(mark) == 1 and (min(w, h) < 1.55 * space or score < 0.87):
+        if len(mark) == 1 and (min(w, h) < 1.50 * space or score < (0.77 if mark == 'p' else 0.87)):
             continue
         if w < 0.85 * len(mark) * space or (mark == 'pp' and w < 2.3 * space):
             continue
@@ -203,7 +217,11 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
             left = clean[round(y + 0.5 * space):round(y + 0.8 * space), round(x - w / 2):round(x - 0.1 * w)]
             if not left.size or left.mean() < 0.06:
                 continue
-        if mark != 'f' or not _word_start(ink, x, y, w, space):
+        # A mark can follow an instruction such as "unis." but rarely has text on both sides.
+        if (mark in ('p', 'pp', 'ppp') and _word_start(clean, x, y, w, space)
+                and _word_start(clean[:, ::-1], clean.shape[1] - x, y, w, space)):
+            continue
+        if mark != 'f' or score > 0.92 or not _word_start(ink, x, y, w, space):
             yield x, y, w, mark
 
 
@@ -225,7 +243,7 @@ def _pen_shape(mark: str, crop: np.ndarray, space: float) -> bool:
         # A following hyphen can turn the lyric "di" into a long box.
         _, _, _, height = cv2.boundingRect(crop[:, -w // 3:])
         return len(loops) == 1 and loops[0] < 0.30 and w > 1.8 * h and height > 0.35 * h
-    if mark == 'mf' and crop.mean() > 0.45:
+    if mark == 'mf' and (crop.mean() > 0.45 or crop.shape[1] > 4.4 * space):
         return False
     if mark == 'f':
         # Reject shadows at the edge of a scan. The crossbar extends to both sides of the stem.
@@ -341,7 +359,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
             if scores[i, j] < limits[j]:
                 continue
             if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)
-                                    or _word_start(ink, xs[i], ys[i], widths[i], space)):
+                                    or (scores[i, j] <= 0.92 and _word_start(ink, xs[i], ys[i], widths[i], space))):
                 continue
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})

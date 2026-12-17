@@ -37,7 +37,8 @@ def test_score() -> None:
 def test_text() -> None:
     positives = ('ff', 'mf', 'p', 'f', 'sfz', 'cresc.', 'decresc.', 'dim.', 'mp', 'pp',
                  'sf', 'fff', 'ppp', 'fp', 'sfp', 'rfz', 'sffz')
-    negatives = ('of', 'af', 'praise', 'Praise', 'Holy', 'Father', 'Lord', 'rit.', 'Allegro', 'from', 'ten', 'F', 'P')
+    negatives = ('of', 'af', 'praise', 'Praise', 'Holy', 'Father', 'Lord', 'rit.', 'Allegro', 'from', 'ten', 'F', 'P',
+                 'Supplication', 'Troparia', 'comp', 'rup')
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     for text in positives + negatives:
         image = np.zeros((280, 500), np.uint8)
