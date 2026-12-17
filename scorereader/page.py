@@ -73,6 +73,34 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     return min(grey.shape[1], right)
 
 
+def _pencil_margin(grey: np.ndarray, staff: dict, over: float) -> float:
+    """Keep a handwritten direction above a title that reaches the first cut."""
+    space = staff['space']
+    line = staff['lines'][0]
+    left = int(staff['left'])
+    right = int(min(staff['right'], left + 24 * space))
+    top = max(0, int(min(y for _, y in line) - 16 * space))
+    bottom = int(max(y for _, y in line) - 8 * space)
+    if bottom <= top or right <= left:
+        return over
+    # Look for a descending pencil stroke, the bowl of a p, and the strokes of the preceding letter.
+    ink = (grey[top:bottom, left:right] < 185).astype(np.uint8)
+    stats = cv2.connectedComponentsWithStats(ink)[2][1:]
+    for x, y, w, h, area in stats:
+        if not (1.8 * space < h < 3.5 * space and 0.2 * h < w < 0.6 * h and area < 0.35 * w * h):
+            continue
+        if not ink[y:y + h // 4, x + w // 2:x + w].any() or not ink[y + 3 * h // 4:y + h, x:x + w // 2].any():
+            continue
+        caps = [b for a, b, u, v, _ in stats if abs(a - x - w) < 0.65 * space and y - space < b < y
+                and 0.5 * space < u < 1.6 * space and 0.5 * space < v < 1.6 * space]
+        letters = [b for a, b, u, v, _ in stats if x - 4 * space < a < x and abs(y - b) < 0.8 * space
+                   and 0.1 * space < u < space and 0.65 * space < v < 1.5 * space]
+        if caps and len(letters) >= 3:
+            distance = line_y(line, left + x) - (top + min(caps + letters))
+            over = max(over, round(distance + 0.6 * space))
+    return over
+
+
 def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: float, *,
            opening: bool = False) -> tuple[np.ndarray, list[float], int]:
     """A system as a level strip: (image, the rows of each staff line in the strip, the scan's x of the strip's left
@@ -83,6 +111,8 @@ def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: f
     if opening and top_keep > OVER[1] * staves[0]['space'] + CUT_MARGIN:
         # A tempo word can start before an indented staff. Keep only the margin beside the beat.
         left = min(left, max(0, int(staves[0]['left'] - 9 * space)))
+    elif opening and top_keep == int(OVER[1] * staves[0]['space']) + CUT_MARGIN:
+        top_keep = _pencil_margin(grey, staves[0], top_keep)
     right = _right_edge(grey, staves, space, top_keep, bottom_keep)
     targets = []       # the mean height of each staff line of the system
     sources = []       # for each line: its height in each column of the strip

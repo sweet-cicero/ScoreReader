@@ -56,6 +56,23 @@ class MarkingMarginsTest(unittest.TestCase):
         row = round(place['lines'][0][0])
         np.testing.assert_array_equal(result[row - 165:row - 110, col:col + 50], self.grey[135:190, 90:140])
 
+    def test_pencil_direction_above_the_title(self):
+        staff = _staff(self.grey, 420)
+        self.grey[220:370, 530:538] = 0
+        self.grey[155:175, 190:205] = 0
+        for y in range(50):
+            x = 184 - y // 3
+            self.grey[166 + y, x:x + 3] = 0
+        _, (plain,) = clean_page(self.grey, [staff], [[0]])
+        self.assertLess(plain['lines'][0][0] - plain['top'], 200)
+        self.grey[159:178, 110:158:21] = 0
+        self.grey[159:178, 111:159:21] = 0
+        self.grey[159:178, 112:160:21] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        row = round(place['lines'][0][0])
+        col = place['x'][0][0] + 50
+        np.testing.assert_array_equal(result[row - 265:row - 204, col:col + 95], self.grey[155:216, 110:205])
+
     def test_mark_above_the_next_staff(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
         # A mark above the second staff crosses every row in the lower half of the gap.
