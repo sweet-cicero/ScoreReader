@@ -1340,7 +1340,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if dynamic_marks is not None:
         # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
         changes, _ = text_marks(words)
-        scan_modifiers.extend(words, changes)
+        scan_modifiers.extend(words, changes, ink)
         dynamic_marks.extend(m for m in changes if m['mark'] in WORDS)
         for word in _dim_words(ink, layers['space'], staves):
             if any(word['x0'] <= m['x'] <= word['x1'] and word['top'] <= m['y'] <= word['bottom']

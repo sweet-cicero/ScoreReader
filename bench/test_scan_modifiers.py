@@ -1,6 +1,9 @@
 """Check the reading order of handwritten dynamic modifiers."""
 import unittest
 
+import cv2
+import numpy as np
+
 from scorereader import scan_modifiers
 from scorereader.vector_dynamics import text_marks
 
@@ -12,6 +15,24 @@ def _words():
 
 
 class ScanModifierTest(unittest.TestCase):
+    def test_two_uncertain_copies_need_open_and_closed_letter_shapes(self):
+        words = _words()
+        words[1]['text'], words[3]['text'] = 'poce', 'poes'
+        ink = np.zeros((300, 1200), np.uint8)
+        for word in words[1], words[3]:
+            x, y = word['x0'], word['top']
+            for i in range(4):
+                cv2.ellipse(ink, (x + 13 + i * 30, y + 16), (9, 11), 0, 50 if i == 2 else 0,
+                            310 if i == 2 else 360, 1, 4)
+            cv2.line(ink, (x + 5, y + 6), (x + 5, y + 45), 1, 4)
+        changes, _ = text_marks(words)
+        scan_modifiers.extend(words, changes, ink)
+        self.assertEqual(changes[0]['text'], 'poco a poco cresc.')
+        cv2.ellipse(ink, (x + 73, y + 16), (9, 11), 0, 0, 360, 1, 4)
+        changes, _ = text_marks(words)
+        scan_modifiers.extend(words, changes, ink)
+        self.assertEqual(changes[0]['text'], 'cresc.')
+
     def test_slope_and_one_uncertain_letter(self):
         words = _words()
         changes, _ = text_marks(words)
