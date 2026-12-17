@@ -9,6 +9,7 @@ from .markings import DIRECTIONS, ENGLISH_DIRECTIONS
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
+    'slowly (in 4)': 'slowly',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
@@ -47,7 +48,7 @@ def normalize(text: str) -> str | None:
     if not text or len(text) > 128:
         return None
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
-    english = _NAMES.get(text.lower().rstrip('.'))
+    english = _NAMES.get(text.lower().rstrip('.!;'))
     if english in ENGLISH_DIRECTIONS:
         return english
     if _COUNT.fullmatch(text):
@@ -106,7 +107,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
             break
         token = word['text'].strip()
-        if not repeat:
+        if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
             token = token.rstrip(':;')
             if token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS:
                 token = token[1:]
@@ -114,6 +115,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
+                           and not (token == '-' and words[0].lower() == 'jubilantly')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
         else:
@@ -133,6 +135,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark in ENGLISH_DIRECTIONS:
+        if mark in ('fast', 'very-fast', 'quicker'):
+            # A verse number and a dash can precede a single tempo word.
+            prefix = ' '.join(w['text'] for w in row[:i])
+            if re.search(r'\b(?:verse|stichos|psalm)\b(?:\s*\d+)?(?:\s*\(\d+\))?'
+                         r'(?:\s*-\s*tone \d+)?\s*-?$', prefix, re.I):
+                return False
+        if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':
+            return False
         # A lyric such as "gently flowing" can have the same words as a tempo instruction.
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
@@ -317,6 +327,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 space = (lines[4] - lines[0]) / 4
                 opening = index == 0 and mark in _TEMPOS and _opening(x0, x1, y, staff, space)
                 if space <= 0:
+                    continue
+                # A singer can repeat "fast" as part of a lyric under the notes.
+                if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
                 distance = abs(y - lines[2]) / space
                 if not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
