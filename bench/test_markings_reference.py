@@ -89,6 +89,13 @@ class ReferenceTest(unittest.TestCase):
                      _run('EZOmega', '(thrice)', y=135), _run('EZOmega', '(twice)', y=168)])
         self.assertEqual([m['y'] for m in row['marks']], [43.4, 128.4])
 
+    def test_byzantine_repeat_instructions(self):
+        cue = '(Repeat the preceding sticheron: "We sing . . ."'
+        row = _page([_run('Arial-ItalicMT', cue + '  '), _run('EZOmega', '(Repeat the one above)', y=120),
+                     _run('EZOmega', 'We repeat the words.', y=160)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=2.5 * len(cue), y=73.4, size=20),
+                                        dict(mark='repeat', x=55, y=113.4, size=20)])
+
     def test_repeat_counts(self):
         row = _page([_run('Helvetica', 'TWICE'), _run('Times', 'Twice:', y=120),
                      _run('EZ-Psaltica-Regular', 'a', y=132), _run('EZOmega', '(Thrice)', y=160),

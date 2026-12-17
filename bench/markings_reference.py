@@ -90,13 +90,13 @@ _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
 _REPEAT = re.compile(
     r'[\[(]?\s*repeat(?:\s+(?:as\s+(?:needed|necessary)|(?:two|three|four|\d+)(?: more)? times|'
     r'first verse and refrain|after each (?:verse|of the following verses)|after the next two petitions|'
-    r'the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
+    r'the one above|the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
 )
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
 # A quotation can continue on the next line. Use the first line as the anchor.
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_CUE = re.compile(
-    r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the preceding sticheron,'
+    r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the preceding sticheron[,:]'
     r'|the above sticher(?:on|a)[,:]|the refrain)?'
     r'\s*[“"][^”"]+[”"](?:\s+above\))?'
     r'|\brepeat\s+(?:idiomelon|prosomion)\s+\d+\.?(?=\s*$)', re.I,
@@ -253,8 +253,10 @@ def _offset(font: str, code: int, mark: str) -> float:
 
 def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
-        # Byzantine scores can set a repeat count in a separate text font.
-        if not _REPEAT_COUNT.fullmatch(''.join(chr(c[0]) for c in span['chars']).strip()):
+        # EZOmega can print a complete repeat instruction beside the lyrics.
+        text = ''.join(chr(c[0]) for c in span['chars']).strip()
+        if not (_REPEAT_COUNT.fullmatch(text)
+                or (span['font'].startswith('EZOmega') and _REPEAT.fullmatch(text))):
             return
     # A PDF can use a single text operation for the same direction on
     # separate staves. Split at the change in baseline before matching words.
