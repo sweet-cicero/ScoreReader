@@ -522,9 +522,12 @@ def _pale_templates():
     for gap in (31, 38, 44):
         letters.append(('mp', m + [[(x + gap, y + 5) for x, y in path] for path in p]))
         letters.append(('mf', small + [[(x + gap, y - 16) for x, y in path] for path in f]))
+    # The lower part of a capital F can fade into the paper before the staff.
+    letters.append(('F', [[(3, 23), (1, 10), (6, 6), (19, 0)], [(1, 21), (16, 21)]]))
+    letters.append(('F', [[(4, 25), (4, 2)], [(-1, 9), (23, 0)], [(4, 19), (21, 15)]]))
     templates = []
     for name, paths in letters:
-        for width in (4, 7):
+        for width in ((2, 4) if name == 'F' else (4, 7)):
             for slant in (-0.2, 0, 0.18):
                 ink = np.zeros((88, 120), np.uint8)
                 for path in paths:
@@ -560,8 +563,19 @@ def _pale_marks(grey: np.ndarray, space: float, staves: list[dict], paper: int):
     scores = cv2.gemm(np.stack(list(boxes.values())), features, 1, None, 0, flags=cv2.GEMM_2_T)
     aspects = np.array([w / h for x, y, w, h in boxes])
     scores -= 0.18 * np.abs(np.log(aspects[:, None] / ratios))
+    capitals = names == 'F'
+    for (x, y, w, h), row in zip(boxes, scores[:, capitals]):
+        if not (0.7 < w / h < 1.25 and w < 2.8 * space and row.max() > 0.73):
+            continue
+        # The top stroke and stem alone can also form a cue. Require part of the crossbar.
+        crossbar = ink[y + h // 2:y + h, x + w // 2:x + w]
+        if np.count_nonzero(crossbar.any(axis=0)) < 0.12 * w:
+            continue
+        if any(0.5 * space < staff['rows'][0] - y - h < 2 * space for staff in staves):
+            yield x + w / 2, y + h / 2, w, 'f'
+    names = names[~capitals]
     hits = []
-    for (x, y, w, h), row in zip(boxes, scores):
+    for (x, y, w, h), row in zip(boxes, scores[:, ~capitals]):
         j = row.argmax()
         mark = str(names[j])
         if row[j] > (0.74 if mark == 'f' else 0.77):

@@ -129,6 +129,19 @@ def test_pencil_over_print() -> None:
     assert [mark['mark'] for mark in sorted(found, key=lambda mark: mark['x'])] == ['mp', 'f'], found
 
 
+def test_faint_capital_f() -> None:
+    staff = {'rows': [153, 173, 193, 213, 233], 'x0': 0, 'x1': 450}
+    paths = [[(82, 130), (83, 102), (85, 81)], [(73, 94), (121, 77)], [(82, 114), (116, 106)]]
+    for crossbar in (False, True):
+        grey = np.full((300, 480), 255, np.uint8)
+        lines = paths if crossbar else paths[:2]
+        cv2.polylines(grey, [np.int32(path) for path in lines], False, 230, 3)
+        for y in staff['rows']:
+            cv2.line(grey, (0, y), (450, y), 0, 2)
+        found = detect({'ink': (grey < 100).astype(np.uint8), 'space': 20, 'grey': grey}, [staff])
+        assert [mark['mark'] for mark in found] == (['f'] if crossbar else []), found
+
+
 def test_short_words() -> None:
     from xml.etree import ElementTree
 
@@ -321,6 +334,7 @@ if __name__ == '__main__':
     test_open_bowls()
     test_script_piano()
     test_pencil_over_print()
+    test_faint_capital_f()
     test_short_words()
     test_large_forte()
     test_handwritten_words()
