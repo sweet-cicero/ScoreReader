@@ -2257,6 +2257,32 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
+def ledger_fragment(head: dict, heads: list[dict], space: float) -> bool:
+    """Check for a ledger line between two notes with opposite stems."""
+    place = abs(float(head['place']))
+    if (place < 5.8 or round(place) % 2 or abs(place - round(place)) > 0.2
+            or not head.get('hollow') or head.get('hole') or head.get('from_handdet')
+            or len(head.get('stems') or ()) != 1 or head['y1'] - head['y0'] + 1 > 0.55 * space
+            or head['x1'] - head['x0'] + 1 > 1.25 * space):
+        return False
+    stem = head['stems'][0]
+    # A true second needs horizontal space between the two noteheads.
+    inside = outside = False
+    for other in heads:
+        if (other['staff'] != head['staff'] or other['place'] * head['place'] <= 0
+                or abs(other['cx'] - head['cx']) > 0.25 * space
+                or other['y1'] - other['y0'] + 1 < 0.8 * space or (other.get('hole') or 0) < 0.15):
+            continue
+        gap = abs(other['place']) - place
+        for partner in other.get('stems') or ():
+            if 0.7 <= gap <= 1.3 and partner['direction'] != stem['direction']:
+                outside = True
+            if (-3 <= gap <= -1.5 and partner['direction'] == stem['direction']
+                    and abs(partner['x'] - stem['x']) <= 0.15 * space):
+                inside = True
+    return inside and outside
+
+
 def ledger_lines(layers: dict, staff: dict, head: dict, half: float | None = None) -> list[float]:
     """The rows of the ledger lines between a staff and a head beside it, the line through the head too. A ledger
     line is a level run of ink that reaches past the head on both sides and is thinner than a head."""

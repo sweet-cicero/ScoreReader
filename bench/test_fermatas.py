@@ -68,3 +68,18 @@ class FermataTest(unittest.TestCase):
         hold = dict(x=60, top=73, bottom=90, dome=True)
         scan_holds(staves, bars, [hold], {0: [hold]})
         self.assertNotIn('fermata', bass)
+
+    def test_ledger_fragment_inside_a_final_chord(self):
+        from scorereader.symbols import ledger_fragment
+
+        up = dict(direction='up', x=108)
+        down = dict(direction='down', x=89)
+        inner = dict(staff=0, cx=100, place=-4, y0=60, y1=80, hole=0.3, stems=[up])
+        outer = dict(staff=0, cx=101, place=-7, y0=90, y1=110, hole=0.6, stems=[down])
+        line = dict(staff=0, cx=100, place=-6, y0=85, y1=94, x0=90, x1=110,
+                    hole=0, hollow=True, stems=[up])
+        self.assertTrue(ledger_fragment(line, [inner, line, outer], 20))
+        self.assertFalse(ledger_fragment(line, [line, outer], 20))
+        self.assertFalse(ledger_fragment(line, [inner, line], 20))
+        for change in (dict(hole=0.25), dict(cx=118), dict(y1=104), dict(place=-5)):
+            self.assertFalse(ledger_fragment(dict(line, **change), [inner, outer], 20))
