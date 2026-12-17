@@ -2106,6 +2106,66 @@ def _sung_rise(first: _Anchor, last: _Anchor, symbol: dict, space: float, points
     return first, last
 
 
+def _moving_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
+                  anchors: dict, staves: list, wedges: dict) -> _Anchor:
+    """Use a moving part to time a wedge during a sustained note or rest."""
+    system = staves[i].get('system')
+    x = symbol['x']
+    if system is None or abs(x - first.x) <= 2 * space:
+        return first
+    # Use the same clearance as for a sustained peak. A matching wedge can confirm a closer attack.
+    if not first.rest and abs(x - first.x) <= 4 * space and not any(
+            k != i and staves[k].get('system') == system and m['mark'] == symbol['mark']
+            and a.bar == first.bar and b.time == last.time
+            and abs(m['x'] - x) < space and abs(m['x2'] - symbol['x2']) < space
+            for k, group in wedges.items() for m, a, b, _, _ in group):
+        return first
+    # The nearest attack in this voice can follow the start of the wedge.
+    for p in anchors[i]:
+        if (p.voice != first.voice or p.bar != first.bar or p.x >= x
+                or not (p.onset == first.onset or (x < first.x and p.onset + p.length == first.onset))):
+            continue
+        beats = [q for j, points in anchors.items() if staves[j].get('system') == system
+                 for q in points if not q.rest and q.bar == p.bar and q.time < last.time
+                 and p.onset < q.onset < p.onset + p.length and abs(q.x - x) <= 2 * space]
+        if beats:
+            beat = min(beats, key=lambda q: abs(q.x - x))
+            return replace(p, x=x, onset=beat.onset, length=p.onset + p.length - beat.onset)
+    return first
+
+
+def _upper_entry(symbol: dict, first: _Anchor, last: _Anchor, space: float,
+                 bar: dict, points: list[_Anchor]) -> _Anchor:
+    """Check the upper line when a wedge starts between two attacks."""
+    x = symbol['x']
+    if first.rest or x <= first.x + space:
+        return first
+    upper = [p for p in points if p.bar == first.bar and p.voice == 1 and not p.rest]
+    start = next((p for p in upper if p.onset == first.onset and p.length == first.length), None)
+    if not start:
+        return first
+    entry = next((p for p in upper if p.onset == start.onset + start.length
+                  and p.time < last.time and x < p.x < symbol['x2']), None)
+    if not entry:
+        return first
+    # A displaced lower notehead can hide the closer upper attack.
+    if first.voice != 1 and entry.x - x < x - start.x:
+        return entry
+    if last.bar == first.bar and first.length == 0.5 and last.length >= 1:
+        # Use the end of an eighth-note pair when the wedge leads to a longer note.
+        if abs(symbol['x2'] - last.x) < space and entry.x - x <= x - start.x + space:
+            return entry
+    # A new syllable can begin on the last shared quarter after a slur.
+    if (symbol['mark'] == 'diminuendo' and last.bar == first.bar + 1 and start.length == entry.length == 1
+            and entry.onset == max(p.onset for p in upper) and entry.x - x <= x - start.x + 1.5 * space):
+        lyrics = {n['onset'] for n in bar['notes'] if n.get('lyric')}
+        if start.onset not in lyrics and entry.onset in lyrics and all(
+                any(p.voice == 2 and not p.rest and p.time == a.time and p.length == a.length for p in points)
+                for a in (start, entry)):
+            return entry
+    return first
+
+
 def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
                   levels: list, anchors: dict, staves: list, bar: dict, wedges: dict) -> _Anchor:
     """Use the vocal attack when a printed wedge starts between voices."""
@@ -2427,6 +2487,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 end = _tied_target(end, symbol, levels, staff_bars[i], space)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
                                       staff_bars[i][first.bar], wedges)
+                if start == first:
+                    start = _moving_start(i, symbol, first, end, space, anchors, staves, wedges)
+                if start == first and side == 'above':
+                    start = _upper_entry(symbol, first, end, space, staff_bars[i][first.bar], anchors[i])
                 if start != first:
                     first = start
                     end = replace(end, voice=first.voice)
