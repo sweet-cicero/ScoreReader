@@ -71,6 +71,14 @@ class MetronomeTest(unittest.TestCase):
         self.assertEqual(mark['y'], 78)
         self.assertEqual(mark['text'], '♩ = 72')
 
+    def test_phrase_with_smaller_text_font(self):
+        staves = [dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=6, top=78, bottom=84, fontname='Times')
+                 for i, c in enumerate('Maestoso. h = 82', 16)]
+        chars[10].update(size=17, top=79, bottom=96, fontname='Petrucci', y1=700, matrix=(1, 0, 0, 1, 0, 699))
+        mark, = metronome.vector(chars, {'Petrucci'}, staves)
+        self.assertEqual(mark['target_x'], 80)
+
     def test_scanned_tempo(self):
         import cv2
         import numpy as np

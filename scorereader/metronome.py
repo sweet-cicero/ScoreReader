@@ -120,7 +120,8 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
         if mark:
             if not mark['opening']:
-                target = _phrase_left(chars, music_fonts, mark['box'])
+                # The preceding words share the text font baseline of the equals sign.
+                target = _phrase_left(chars, music_fonts, [left, eq['top'], right, y])
                 if (target == left and eq['text'] == '\uf0f2'
                         and left - staves[mark['staff']]['x0'] < 5 * size):
                     # A tempo instruction can occupy the row above the combined music glyph.
