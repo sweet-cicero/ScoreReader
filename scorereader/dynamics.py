@@ -443,8 +443,10 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         # Simultaneous voices can have adjacent heads when their note lengths differ.
         return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 1.3 * space]
 
-    if (symbol['mark'] in LEVELS and first.x < x - 1.25 * space
-            and any(abs(bx - x) <= 1.35 * space for bx in edges)):
+    near_edge = any(abs(bx - x) <= 1.35 * space for bx in edges)
+    if 'rows' not in staff and not near_edge and x - first.x >= 3 * space:
+        near_edge = any(x < edge <= x + 2 * space for edge in edges)
+    if symbol['mark'] in LEVELS and first.x < x - 1.25 * space and near_edge:
         # A level just above the barline can precede the next downbeat by several spaces.
         after = [p for p in points if p.bar == first.bar + 1 and p.onset == 0
                  and not p.rest and x < p.x <= x + 6 * space]
@@ -1004,9 +1006,22 @@ def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
 
 
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
-    """Use repeated levels on moving parts to time a level inside a sustained note."""
+    """Align repeated dynamics across the staves of a system."""
     original = events.copy()
     for j, (i, symbol, first, _, side, space) in enumerate(original):
+        if ('rows' not in staves[i] and symbol['mark'] in WORDS and 'box' in symbol
+                and 'system' in staves[i] and first.x < symbol['x']):
+            # Two copies of a word across a barline can share the next downbeat.
+            left, _, right, _ = symbol['box']
+            if not any(left < edge < right for edge in staves[i].get('barlines', ())):
+                continue
+            if any(k != i and staves[k].get('system') == staves[i]['system'] and m['mark'] == symbol['mark']
+                   and abs(m['x'] - symbol['x']) < space and a.bar == first.bar + 1 and a.onset == 0
+                   for k, m, a, *_ in original):
+                starts = [a for a in anchors[i] if not a.rest and a.bar == first.bar + 1 and a.onset == 0
+                          and symbol['x'] < a.x <= right + 3 * space]
+                if starts:
+                    events[j] = i, symbol, min(starts, key=lambda a: a.voice), None, side, space
         if symbol['mark'] not in LEVELS or 'system' not in staves[i] or first.rest:
             continue
         # Piano dynamics can sit before a shared entrance after a dotted half note.

@@ -632,6 +632,23 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, [mark])
         self.assertEqual(level['bar'], 1)
 
+    def test_dynamic_before_the_final_chord(self):
+        staff = self.staves[1]
+        staff['barlines'] = [240]
+        bars = {1: [dict(notes=[dict(x=187, onset=2, length=2)]),
+                    dict(notes=[dict(x=263, onset=0, length=4)])]}
+        change, = attach(self.staves, bars, [dict(mark='f', x=222, y=220)])
+        self.assertEqual((change['bar'], change['onset']), (1, 0))
+
+    def test_paired_crescendos_across_a_barline(self):
+        staves = [dict(x0=10, x1=400, lines=[y + i * 10 for i in range(5)], barlines=[215], system=0)
+                  for y in (100, 240)]
+        bars = {i: [dict(notes=[dict(x=x, onset=2, length=2)]),
+                    dict(notes=[dict(x=235, onset=0, length=1)])] for i, x in enumerate((178, 145))}
+        marks = [dict(mark='cresc.', x=200, y=y, box=[176, y - 7, 224, y + 7]) for y in (78, 218)]
+        changes = attach(staves, bars, marks)
+        self.assertCountEqual([(c['staff'], c['bar'], c['onset']) for c in changes], [(0, 1, 0), (1, 1, 0)])
+
     def test_level_before_a_double_bar_and_a_new_phrase_in_the_same_voice(self):
         self.staves[1]['barlines'] = [240, 245]
         mark = dict(x=225, y=220, mark='pp')
