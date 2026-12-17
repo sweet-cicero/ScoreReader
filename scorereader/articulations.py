@@ -368,6 +368,11 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'tenuto' and sw > 1.54 and (abs(rel + 1) < 0.18 or abs(rel - 5) < 0.18):
                     continue
                 if mark == 'staccato':
+                    # A slur can leave a short fragment along one edge of a staff line.
+                    if abs(target['cy'] - cy) > 2.1 * sp and any(
+                            abs(line - cy) < 0.18 * sp and min(abs(line - y), abs(line - y - h)) < 0.1 * sp
+                            for line in staff['rows']):
+                        continue
                     # A letter i has a dot above a vertical stroke in the lyrics.
                     radius = round(0.14 * sp)
                     base = bare[y + h:y + h + round(1.15 * sp), max(0, round(cx) - radius):round(cx) + radius + 1]

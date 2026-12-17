@@ -151,6 +151,15 @@ class ArticulationTest(unittest.TestCase):
             cv2.ellipse(self.bare, (x, 90), (12, 9), -20, 0, 360, 1, -1)
         self.assertEqual(self.read(), [])
 
+    def test_slur_fragment_at_a_staff_line(self):
+        for h in self.heads:
+            h.update(cy=180, stems=[dict(end=117)])
+        self.bare[:] = 0
+        cv2.ellipse(self.bare, (100, 102), (3, 3), 0, 0, 360, 1, -1)
+        cv2.ellipse(self.bare, (220, 110), (3, 3), 0, 0, 360, 1, -1)
+        marks = detect({'bare': self.bare}, [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 
