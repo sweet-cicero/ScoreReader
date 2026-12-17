@@ -536,9 +536,25 @@ def _repeat_letters(ink: np.ndarray, space: float, staves: list[dict], seeds: li
                 found[-1]['staff'] = owner
 
 
+def _closed_middle(ink: np.ndarray, box: tuple) -> bool:
+    """A lyric such as "dan." has a closed letter after d. The i in dim. has no enclosed space."""
+    x, y, width, height, _ = box
+    left, top = round(x - width / 2), round(y - height / 2)
+    crop = ink[top:top + height, left:left + width]
+    contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        a, _, w, _ = cv2.boundingRect(contour)
+        if 0.30 * width < a + w / 2 < 0.68 * width and cv2.contourArea(contour, oriented=True) > 0.03 * height**2:
+            return True
+    return False
+
+
 def _terminal_period(ink: np.ndarray, box: tuple) -> bool:
     """A period can confirm a small abbreviation when the letters lose detail."""
     x, y, width, height, _ = box
+    # The last word of a copyright notice can also have a period.
+    if _word_start(ink[:, ::-1], ink.shape[1] - x, y, width, height):
+        return False
     left, top = round(x - width / 2), round(y - height / 2)
     crop = ink[top:top + height, left:left + width]
     contours, _ = cv2.findContours(crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -567,6 +583,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                 if not (names[j] in WORDS and scores[i, j] > 0.70 and heights[i] < 1.2 * space
                         and _terminal_period(ink, boxes[i])):
                     continue
+            if names[j] == 'dim.' and scores[i, j] < 0.84 and _closed_middle(ink, boxes[i]):
+                continue
             if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)
                                     or (scores[i, j] <= 0.92 and _word_start(ink, xs[i], ys[i], widths[i], space))):
                 continue
