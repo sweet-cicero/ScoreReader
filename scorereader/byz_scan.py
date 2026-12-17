@@ -1978,6 +1978,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         return None
 
     # Attach lyrics (prefer PDF-extracted words if present on outlined/BZ PDFs, else OCR words)
+    if not pdf_words:
+        ocr_words = byz_repeats.scan(grey, ocr_words)
     words = pdf_words if pdf_words else ocr_words + scan_tempos
     repeats = []
     if words:
