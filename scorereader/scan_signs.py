@@ -155,7 +155,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
             continue
         if note.get('sign') == 1 and (
                 (note['hollow'] and _plain_breve(bare, note['cx'], note['cy'], space))
-                or _empty_sharp(layers, note, space)):
+                or _bar_before_note(bare, staff, note) or _empty_sharp(layers, note, space)):
             note['sign'] = None
             continue
         if note.get('sign') == -1:
@@ -196,6 +196,20 @@ def _plain_breve(bare, x, y, space):
                 and np.any((distances > 1.08) & (distances < 1.37))):
             return False
     return True
+
+
+def _bar_before_note(bare, staff, note):
+    """Check for a separate sharp after a confirmed double barline."""
+    x, space = note['cx'], staff['space']
+    for edge in staff.get('double_barlines', ()):
+        if 2.25 * space < x - edge < 3.8 * space:
+            left = round(edge + 0.66 * space)
+            right = round(x - 1.1 * space)
+            y = staff['rows'][2] - round(note['place']) * space / 2
+            ink = bare[max(0, round(y - 1.2 * space)):round(y + 1.2 * space), left:right]
+            if ink.size and np.count_nonzero(ink, axis=0).max() < 0.60 * space:
+                return True
+    return False
 
 
 def _empty_sharp(layers, note, space):

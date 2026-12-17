@@ -134,3 +134,22 @@ def test_joined_parentheses_require_both_ends_of_a_natural():
     scan_signs.recover(layers, [note])
     assert note['sign'] == 0
     assert note['parentheses']
+
+
+def test_short_double_barline_before_a_note():
+    layers, note = _flat()
+    note['sign'] = 1
+    bare = layers['bare']
+    bare[64:104, 92:98] = 1
+    bare[64:104, 103:109] = 1
+    layers['staves'][0]['double_barlines'] = [100]
+    scan_signs.recover(layers, [note])
+    assert note['sign'] is None
+    # A separate sharp after the barline changes the note.
+    note['sign'] = 1
+    bare[45:84, 117:120] = 1
+    bare[45:84, 128:131] = 1
+    bare[56:60, 114:135] = 1
+    bare[67:71, 114:135] = 1
+    scan_signs.recover(layers, [note])
+    assert note['sign'] == 1
