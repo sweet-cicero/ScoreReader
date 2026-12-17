@@ -792,6 +792,98 @@ def _opening_mp(grey: np.ndarray, space: float, staff: dict):
         yield dict(mark='mp', x=left + x + w / 2, y=y + h / 2, staff=0, opening=True)
 
 
+@lru_cache(maxsize=1)
+def _pencil_templates():
+    """Allow a curved descender on p and a faint crossbar on a capital F."""
+    lower = [[(1, 16), (9, 5), (5, 12), (3, 20), (5, 27), (11, 34), (15, 33)],
+             [(7, 10), (14, 3), (19, 2), (20, 6), (16, 12), (12, 14), (8, 14)]]
+    crossed = [[(0, 22), (7, -11), (15, 11), (24, -14), (24, 20)]]
+    thin = [[(0, 21), (7, -14), (14, 1), (22, -10), (24, 18)]]
+    capital = [[(0, 22), (4, -13), (8, -17), (23, -23)], [(5, -5), (15, -4)]]
+    strokes = [('p', lower)]
+    for m in (thin, crossed):
+        for gap in (38, 45, 51):
+            strokes.append(('mf', m + [[(x + gap, y) for x, y in path] for path in capital]))
+    samples = []
+    for mark, paths in strokes:
+        for weight in (2, 4):
+            for lean in (-0.1, 0.03, 0.15):
+                im = np.zeros((100, 130), np.uint8)
+                for path in paths:
+                    points = np.int32([(x + 20 + lean * y, y + 40) for x, y in path])
+                    cv2.polylines(im, [points], False, 1, weight)
+                u, v, w, h = cv2.boundingRect(im)
+                samples.append((mark, w / h, _feature(im[v:v + h, u:u + w])))
+    return tuple(np.array(a) for a in zip(*samples))
+
+
+def _faded_levels(grey: np.ndarray, space: float, staves: list[dict]):
+    """Compare faint pencil marks above a staff at different ink thresholds."""
+    labels, styles, ratios, features = _script_templates()
+    names, shapes, strokes = _pencil_templates()
+    for staff in staves:
+        top = round(staff['rows'][0])
+        start, end = max(0, round(top - 4.8 * space)), round(top - 0.28 * space)
+        if end - start < 2.2 * space:
+            continue
+        for level, gap in ((210, 0.12), (240, 0.70), (245, 0), (249, 0)):
+            ink = (grey[start:end] < level).astype(np.uint8)
+            if level == 210:
+                # A slur through both capitals obscures the F crossbar. Locate the long vertical strokes.
+                contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                for x, y, w, h in map(cv2.boundingRect, contours):
+                    if not (7 * space < w < 18 * space and 2.8 * space < h < 4.4 * space):
+                        continue
+                    crop = ink[y:y + h, x:x + w]
+                    totals = crop.sum(axis=0)
+                    columns = np.flatnonzero(totals > 1.4 * space)
+                    if len(columns) and columns[-1] - columns[0] < 2.8 * space:
+                        # A tilted stem has fewer pixels in each column.
+                        columns = np.flatnonzero(totals > 1.05 * space)
+                    if not len(columns) or not (2.8 * space < columns[-1] - columns[0] < 4.2 * space):
+                        continue
+                    left = max(0, int(columns[0]) - round(0.1 * space))
+                    part = crop[:, left:int(columns[-1] + 1.6 * space)]
+                    scores = strokes @ _feature(part) - 0.18 * np.abs(np.log(part.shape[1] / h / shapes))
+                    if scores[names == 'mf'].max() > 0.68:
+                        yield x + left + part.shape[1] / 2, start + y + h / 2, part.shape[1], 'mf'
+            rx, ry = round(gap * space), round((0.28 if level == 249 else 0.1) * space)
+            padded = cv2.copyMakeBorder(ink, ry, ry, 0, 0, cv2.BORDER_CONSTANT)
+            joined = cv2.dilate(padded, np.ones((2 * ry + 1, 2 * rx + 1), np.uint8))
+            contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for x, y, w, h in map(cv2.boundingRect, contours):
+                x += rx
+                w -= 2 * rx
+                h -= 2 * ry
+                if not (2.2 * space < h < 4.2 * space and 1.55 * space < w < 5.8 * space):
+                    continue
+                if (level == 240) != (w > 3.25 * space):
+                    continue
+                crop = ink[y:y + h, x:x + w]
+                density = cv2.countNonZero(crop) / crop.size
+                if not (0.06 < density < (0.2 if level == 240 else 0.4)):
+                    continue
+                vector = _feature(crop)
+                scores = features @ vector - 0.18 * np.abs(np.log(w / h / ratios))
+                j = scores.argmax()
+                mark = str(labels[j])
+                if level == 240:
+                    values = strokes @ vector - 0.18 * np.abs(np.log(w / h / shapes))
+                    if not ((styles[j] == 'fragment' and scores[j] > 0.62)
+                            or (w > 4.4 * space and values[names == 'mf'].max() > 0.62)):
+                        continue
+                    mark = 'mf'
+                elif level == 245:
+                    values = strokes @ vector - 0.18 * np.abs(np.log(w / h / shapes))
+                    if h < 3 * space or values[names == 'p'].max() < 0.72:
+                        continue
+                    mark = 'p'
+                elif not ((mark == 'p' and scores[j] > 0.83)
+                          or (styles[j] == 'upper' and mark == 'f' and scores[j] > 0.76 and h > 2.7 * space)):
+                    continue
+                yield x + w / 2, start + y + h / 2, w, mark
+
+
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     """Use a lighter threshold for pencil and compare the strokes with handwritten letters."""
     paper = int(np.percentile(grey[::12, ::12], 85))
@@ -803,6 +895,7 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     yield from _pen_letters(clean, space, staves, unruled=True)
     yield from _pen_words(ink, clean, space, staves)
     yield from _pale_marks(grey, space, staves, paper)
+    yield from _faded_levels(grey, space, staves)
 
 
 @lru_cache(maxsize=1)

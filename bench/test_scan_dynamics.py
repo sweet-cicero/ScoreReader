@@ -67,6 +67,24 @@ def test_pencil() -> None:
         assert not detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff]), text
 
 
+def test_faded_letters() -> None:
+    staff = {'rows': [160, 180, 200, 220, 240], 'x0': 0, 'x1': 610}
+    grey = np.full((300, 630), 255, np.uint8)
+    lines = [[(55, 110), (71, 91), (61, 110), (60, 119), (65, 133), (76, 146), (83, 145)],
+             [(68, 103), (80, 90), (92, 87), (94, 95), (86, 107), (78, 110), (69, 109)]]
+    cv2.polylines(grey, [np.int32(line) for line in lines], False, 241, 5)
+    found = detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff])
+    assert [m['mark'] for m in found] == ['p'], found
+
+    grey.fill(255)
+    lines = [[(160, 147), (172, 96), (182, 128), (196, 92), (196, 149)],
+             [(223, 148), (230, 95), (238, 87), (259, 80)], [(231, 108), (244, 109)]]
+    cv2.polylines(grey, [np.int32(line) for line in lines], False, 165, 4)
+    cv2.ellipse(grey, (220, 218), (174, 109), 0, 215, 320, 0, 5)
+    found = detect({'ink': (grey < 100).astype(np.uint8), 'space': 20, 'grey': grey}, [staff])
+    assert [m['mark'] for m in found] == ['mf'], found
+
+
 def test_pencil_contact() -> None:
     staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
     grey = np.full((280, 500), 255, np.uint8)
@@ -413,6 +431,7 @@ if __name__ == '__main__':
     test_score()
     test_text()
     test_pencil()
+    test_faded_letters()
     test_pencil_contact()
     test_cursive_forte()
     test_open_bowls()
