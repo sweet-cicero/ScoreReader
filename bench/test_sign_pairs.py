@@ -153,3 +153,24 @@ def test_natural_on_the_lower_head_of_a_merged_chord(count):
         assert notes[-1]['sign'] == 0 and notes[-1]['cy'] == 120
     else:
         assert note['sign'] == 0
+
+
+@pytest.mark.parametrize('stem', [True, False])
+def test_missing_lower_note_with_a_sharp(stem):
+    layers = _scene()
+    ink = layers['bare']
+    note = dict(_head(100, 1), y0=90, y1=110, hollow=False, tails={'up': 1},
+                stems=[dict(direction='up', x=190, end=40)])
+    notes = [note]
+    _sharp(ink, 150, 120)
+    for y in (100, 120):
+        cv2.ellipse(ink, (180, y), (11, 9), 0, 0, 360, 1, -1)
+    if stem:
+        cv2.line(ink, (170, 120), (170, 185), 1, 3)
+        cv2.line(ink, (170, 185), (125, 180), 1, 5)
+    resolve(layers, notes)
+    if stem:
+        assert [h['sign'] for h in notes] == [None, 1]
+        assert notes[1]['cy'] == 120 and notes[1]['tails'] == {'down': 1}
+    else:
+        assert [h['sign'] for h in notes] == [1]

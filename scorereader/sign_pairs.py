@@ -154,14 +154,77 @@ def _missing_third(bare, staff, note, heads, marks):
     note.update(sign=None, paired_attack=x)
 
 
+def _opposite_stem(bare, x, y, space, side):
+    """Find the opposite stem. A slanted stem can cross the note center."""
+    rows = np.arange(round(4.1 * space))
+    cols = np.arange(round(-0.25 * space), round(0.82 * space))
+    ys = round(y) + side * rows
+    xs = round(x) - side * cols
+    if min(ys) < 0 or max(ys) >= bare.shape[0] or min(xs) < space or max(xs) + space >= bare.shape[1]:
+        return
+    start = round(0.42 * space)
+    best = None
+    for slope in (0, 0.12, -0.12):
+        shifts = np.rint(rows * slope).astype(int)
+        shaft = bare[ys[:, None], xs[None, :] + shifts[:, None]]
+        shaft = cv2.dilate(shaft, np.ones((1, 3), np.uint8))
+        stops = np.argmax(np.vstack((shaft[start:] == 0, np.ones((1, len(cols)), bool))), axis=0)
+        if stops.max() < 1.12 * space:
+            continue
+        col = round(np.flatnonzero(stops > 0.95 * stops.max()).mean())
+        if stops[col] < 1.12 * space:
+            continue
+        end = int(ys[start + stops[col] - 1])
+        if not best or abs(end - y) > best['length']:
+            best = dict(direction='down' if side > 0 else 'up', x=int(xs[col]), end=end,
+                        length=abs(end - y), marks=[], beam_only=False)
+    return best
+
+
+def _sharp_below(bare, staff, note, heads, marks):
+    """Check the stem and ink of a missing note in the other voice."""
+    if len(marks) != 1 or len(note.get('stems', ())) != 1 or note.get('hollow'):
+        return
+    dx, dy, width, height = marks[0]
+    if (note['stems'][0]['direction'] != 'up' or abs(dy - 3) > 0.26
+            or dx > 2.25 or width < 0.55 or height < 1.65):
+        return
+    space = staff['space']
+    x = note['cx']
+    place = round(note['place']) - 2
+    y = staff['rows'][2] - place * space / 2
+    if any(h['staff'] == note['staff'] and abs(h['cx'] - x) < 0.9 * space and abs(h['cy'] - y) < 0.5 * space
+           for h in heads):
+        return
+    stem = _opposite_stem(bare, x, y, space, 1)
+    if not stem:
+        return
+    cx = x + max(-0.4 * space, min(0.4 * space, stem['x'] - x + 0.5 * space))
+    if not _filled(bare, cx, y, space):
+        return
+    count = note.get('tails', {}).get('up', 0)
+    flags = 0
+    if count:
+        # Only copy the beam count if a second beam reaches the opposite stem.
+        end = stem['end']
+        strip = bare[round(end - 0.4 * space):round(end + 0.4 * space),
+                     round(stem['x'] - 1.4 * space):round(stem['x'] + 1.4 * space)]
+        if strip.size and np.count_nonzero(strip.any(axis=0)) > space:
+            flags = count
+    heads.append(dict(staff=note['staff'], staff_ref=staff, cx=cx, cy=y, place=place,
+                      x0=round(cx - 0.6 * space), x1=round(cx + 0.6 * space),
+                      y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                      hollow=False, hole=0, stems=[stem], tails={stem['direction']: flags},
+                      dot=False, ledgers=[], flag_ink=[], sign=note['sign'], paired_attack=x))
+    note.update(sign=None, paired_attack=x)
+
+
 def _transfer(bare, staff, note, heads, all_heads):
     """Move a single sign to the pitch at the center of its ink."""
     space = staff['space']
     place = round(note['place'])
     near = [h for h in heads if abs(h['cx'] - note['cx']) < 0.55 * space
             and abs(place - round(h['place'])) in (2, 3)]
-    if not near and note['sign'] != 0:
-        return
     x = note['cx']
     y = staff['rows'][2] - (place / 2 + 2) * space
     marks = _marks(bare, x, y, space, note['sign'], 4, 0.8)
@@ -183,6 +246,8 @@ def _transfer(bare, staff, note, heads, all_heads):
         candidates[0]['sign'], note['sign'] = note['sign'], None
     elif not candidates and note['sign'] == 0:
         _missing_third(bare, staff, note, all_heads, marks)
+    elif not candidates and note['sign'] == 1:
+        _sharp_below(bare, staff, note, all_heads, marks)
 
 
 def _natural_above(bare, staff, note, heads):
