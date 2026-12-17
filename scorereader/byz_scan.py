@@ -21,6 +21,7 @@ import os
 import re
 from fractions import Fraction
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 
 import cv2
@@ -1798,6 +1799,81 @@ def _accented_isons(clean, rows, columns, choices, resets, tempos):
     return accents
 
 
+def _vou_root(clean: np.ndarray, row: dict, left: int, right: int) -> str | None:
+    """Distinguish the diatonic and soft chromatic root signs below a Vou martyria."""
+    width = right - left
+    top = max(0, round(row['yc'] - 1.5 * width))
+    bottom = round(row['yc'] + 2.5 * width)
+    ink = (clean[top:bottom, left:right] < 160).astype(np.uint8)
+    pieces = cv2.connectedComponentsWithStats(ink)[2][1:]
+    for x, y, w, h, area in pieces:
+        if not (0.2 * w * h < area < 0.8 * w * h and 0.4 * h <= w <= 0.8 * h and abs(top + y + h / 2 - row['yc']) < 0.5 * h
+                and abs(x + w / 2 - width / 2) < 0.2 * width):
+            continue
+        for a, b, u, v, pixels in pieces:
+            gap = b - y - h
+            if pixels > 0.6 * u * v or u < 0.85 * width or not 0 <= gap < h or not 0.6 * h <= v <= 1.5 * h:
+                continue
+            if 0.8 * v < u < 1.4 * v and 0.25 * h < gap < 0.8 * h:
+                return 'diatonic_ni'
+            # The wide chromatic root has two separate dots above its horizontal stroke.
+            if u > 1.8 * v and gap < 0.25 * h:
+                dots = [p for p, q, r, s, _ in pieces if a < p < a + u and b <= q < b + v / 2
+                        and 0.08 * h < min(r, s) <= max(r, s) < 0.28 * h]
+                if len(dots) == 2 and abs(dots[0] - dots[1]) > 0.2 * h:
+                    return 'soft_chromatic'
+    return None
+
+
+def _vou_sections(events, roots, rows, words, cadence_dy, mode, scale, home):
+    """Check section headings against repeated Vou cadences before changing the scale."""
+    initial = mode, scale, home
+    if scale not in ('diatonic_ni', 'diatonic_di', 'soft_chromatic'):
+        return initial
+    starts = {0: ''}
+    for i, row in enumerate(rows[1:], 1):
+        previous = rows[i - 1]
+        if row['yc'] - previous['yc'] < 1.55 * cadence_dy:
+            continue
+        heading = [w for w in words if previous['lyr_y1'] < w['top'] and w['bottom'] < row['y0']]
+        if heading:
+            starts[i] = ' '.join(w['text'] for w in heading)
+
+    active = False
+    for start, stop in pairwise([*starts, len(rows)]):
+        text = starts[start]
+        signs = {r: root for r, root in roots.items() if start <= r < stop}
+        base, branch, label, explicit = _parse_scan_mode_text(text)
+        diatonic = len(signs) >= 2 and set(signs.values()) == {'diatonic_ni'}
+        if label:
+            # A conflicting heading ends the override. Keep its original decoding.
+            active = (diatonic and label == 'Tone 4' and branch in ('diatonic_di', 'diatonic_ni')
+                      and (not explicit or base == 30))
+            if active:
+                mode, scale, home = label, 'diatonic_ni', 30
+            else:
+                mode, scale, home = initial
+        elif active and text and signs.get(start) == 'soft_chromatic':
+            # The new heading has no tone number. Keep the printed scale and leave the tone open.
+            mode, scale, home = 'Byzantine (Di)', 'soft_chromatic', 32
+            active = False
+        else:
+            active = (diatonic and scale in ('diatonic_di', 'diatonic_ni')
+                      and (mode == 'Tone 4' or mode.startswith('Byzantine (')))
+        if not active and scale == initial[1]:
+            continue
+        notes = [ev for ev in events if start <= ev['row'] < stop]
+        alterations = SCALES[scale][1]
+        for i, ev in enumerate(notes):
+            # Lower Zo in Ke-Zo-Ke and upper Ni-Zo-Ke. Keep an ascending Zo natural.
+            lower = (active and 0 < i < len(notes) - 1 and ev['dia'] == 34 and notes[i - 1]['dia'] in (33, 35)
+                     and notes[i + 1]['dia'] == 33 and not ev['bar_before'] and not notes[i + 1]['bar_before'])
+            if (lower or ev['scale'] != scale) and not ev.get('_explicit_pitch_mod'):
+                step, alt, octave, midi = _dia_to_pitch(ev['dia'], alterations, -1 if lower else None)
+                ev.update(step=step, alter=alt, octave=octave, midi=midi, scale=scale)
+    return mode, scale, home
+
+
 def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict | None = None,
                          page_text: str = '', pdf_words: list[dict] | None = None,
                          ocr: bool = False, language: str | None = None,
@@ -1991,6 +2067,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     alter_map = dict(alter_map_init)
     cur_dia = init_dia
     pending_bar = False
+    roots = {}
     events: list[dict] = []
 
     for idx, (ri, x0, x1) in enumerate(col_meta):
@@ -2007,6 +2084,10 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             pending_bar = True
             continue
         if s_cls == 'martyria':
+            # The martyria classifier uses index 3 for Vou. Check the root below the note name.
+            if used_cnn and step_p[idx, s_id] * mart_p[idx, 3] >= 0.9:
+                if root := _vou_root(clean, rows[ri], x0, x1):
+                    roots[ri] = root
             act_entry = reset_actions.get(idx)
             if act_entry is not None:
                 act_kind, target_dia = act_entry
@@ -2125,6 +2206,12 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     if not events:
         return None
 
+    end_mode, end_scale = mode_label, init_scale
+    if len(roots) >= 2:
+        end_mode, end_scale, home_dia = _vou_sections(
+            events, roots, rows, pdf_words or (), kept_cadence_dy, mode_label, init_scale, home_dia,
+        )
+
     # Attach lyrics (prefer PDF-extracted words if present on outlined/BZ PDFs, else OCR words)
     if not pdf_words:
         ocr_words = byz_repeats.scan(grey, ocr_words)
@@ -2152,7 +2239,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
     xml = musicxml(parts, title, names)
-    end_state = {'dia': cur_dia, 'home_dia': home_dia, 'scale': init_scale, 'ison': None, 'mode': mode_label}
+    end_state = {'dia': cur_dia, 'home_dia': home_dia, 'scale': end_scale, 'ison': None, 'mode': end_mode}
     out_res = {
         'musicxml': xml,
         'parts': parts,
