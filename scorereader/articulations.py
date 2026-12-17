@@ -83,6 +83,54 @@ def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float)
     return y >= top - sp or area(-1.05, -0.46, -0.65, 0.3) <= 0.12
 
 
+def _written_accent(piece: np.ndarray) -> bool:
+    """Check the right edge of two strokes that meet at an offset tip."""
+    h, w = piece.shape
+    if min(w, h) < 7 or piece[round(0.43 * h):round(0.57 * h), :round(0.35 * w)].mean() > 0.15:
+        return False
+    y, x = np.nonzero(piece)
+    tip = y[x >= 0.87 * (w - 1)].mean()
+    if not 0.16 * (h - 1) < tip < 0.84 * (h - 1):
+        return False
+    # A stem or a letter can have a straight right edge through the tip.
+    edge = piece[:, ::-1].argmax(axis=1) / (w - 1)
+    ends = edge[:2].mean(), edge[-2:].mean()
+    if min(ends) < 0.24 or max(ends) < 0.55:
+        return False
+    fit = np.interp(np.arange(h), (0, tip, h - 1), (ends[0], 0, ends[1]))
+    return bool(np.abs(edge - fit).mean() < 0.13)
+
+
+def _accent_rows(labels: np.ndarray, stats: np.ndarray, keep: np.ndarray, staff: dict,
+                 heads: list[dict], index: int, out: list[dict]) -> None:
+    """Check three consecutive attacks for a row of handwritten accents."""
+    sp = staff['space']
+    top, bottom = staff['rows'][0], staff['rows'][-1]
+    candidates = []
+    for k in np.flatnonzero(keep & (stats[:, 2] >= 0.9 * sp) & (stats[:, 3] >= 0.65 * sp)):
+        x, y, w, h, area = map(int, stats[k])
+        cx, cy = x + w / 2, y + h / 2
+        if (not (top - 4 * sp <= cy < top - 0.35 * sp or bottom + 0.35 * sp < cy <= bottom + 4 * sp)
+                or w > 2 * sp or h > 1.6 * sp or not 0.8 <= w / h <= 2.1 or not 0.2 <= area / (w * h) <= 0.56):
+            continue
+        if not _written_accent(labels[y:y + h, x:x + w] == k):
+            continue
+        head = _near_head(heads, cx, cy, sp, 'accent')
+        if head is not None and abs(head['cx'] - cx) < 0.7 * sp:
+            candidates.append((cx, cy, float(head['cx'])))
+    candidates.sort()
+    for a, b, c in zip(candidates, candidates[1:], candidates[2:]):
+        if any(not 1.5 * sp < x2 - x1 < 9 * sp or abs(y1 - y2) > 0.55 * sp
+               for (x1, y1, _), (x2, y2, _) in ((a, b), (b, c))):
+            continue
+        if any(a[2] < h['cx'] < c[2] and min(abs(h['cx'] - p[2]) for p in (a, b, c)) > sp for h in heads):
+            continue
+        for cx, cy, target in (a, b, c):
+            if not any(m['mark'] == 'accent' and abs(m['x'] - cx) < 0.6 * sp
+                       and abs(m['y'] - cy) < 0.6 * sp for m in out):
+                out.append(dict(mark='accent', x=cx, y=cy, staff=index, target_x=target))
+
+
 def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], out: list[dict]) -> None:
     """A slur or a stem can touch an arm of an accent."""
     sp = float(np.median([s['space'] for s in staves]))
@@ -555,5 +603,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     continue
             out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         _quarter_dots(stats[keep], staff, own, out, i)
+        if len(own) >= 3:
+            _accent_rows(labels, stats, keep, staff, own, i, out)
     _accents(bare, staves, by_staff, out)
     return out

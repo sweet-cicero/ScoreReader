@@ -34,6 +34,25 @@ class ArticulationTest(unittest.TestCase):
         for x in (619, 631):
             cv2.line(self.bare, (x, 119), (x + 19, 79), 1, 2)
 
+    def _draw_written_accents(self, xs, y):
+        for x in xs:
+            shape = np.int32([(x - 4, y - 10), (x + 10, y - 4), (x - 10, y + 10)])
+            cv2.polylines(self.bare, [shape], False, 1, 3)
+
+    def test_handwritten_accents_on_consecutive_attacks(self):
+        self._draw_written_accents((100, 220, 340), 70)
+        self._draw_written_accents((460, 580, 700), 236)
+        self.assertEqual(self.read(), [(h['cx'], 'accent') for h in self.heads])
+
+    def test_isolated_strokes_and_gaps_between_attacks(self):
+        self._draw_written_accents((100, 220, 460), 70)
+        self.assertEqual(self.read(), [])
+
+    def test_letters_with_straight_right_edges(self):
+        for x in (100, 220, 340):
+            cv2.polylines(self.bare, [np.int32([(x - 10, 60), (x + 10, 60), (x + 10, 80)])], False, 1, 3)
+        self.assertEqual(self.read(), [])
+
     def test_marks(self):
         self.draw_marks()
         for scale in (1, 2, 0.8):
