@@ -11526,6 +11526,10 @@ def apply_bar_styles(staff: dict, edges: list[float], slots: list[int], bars: li
     ticks = staff.get('tick_barlines', ())
     if not dashed and not doubles and not ticks:
         return
+    # The reader excludes the right margin from the interior measure boundaries.
+    if ticks and bars and slots and slots[-1] == len(edges) and not bars[-1].get('repeat_backward'):
+        if any(abs(x - staff['x1']) <= staff['space'] for x in ticks):
+            bars[-1]['bar_style'] = 'tick'
     for i, (slot, bar) in enumerate(zip(slots, bars)):
         if slot < 0 or slot >= len(edges) or bar.get('repeat_backward'):
             continue

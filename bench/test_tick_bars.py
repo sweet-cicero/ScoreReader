@@ -30,6 +30,15 @@ class TickBarsTest(unittest.TestCase):
         apply_bar_styles(self.layers['staves'][0], edges[0], range(5), bars)
         self.assertEqual(bars, [dict(bar_style='tick')] * 4 + [{}])
 
+    def test_tick_at_the_right_margin(self):
+        for i in (0, 1):
+            self.tick(i, 550)
+        edges = bar_lines(self.layers, [])
+        self.assertEqual(edges, {0: [550], 1: [550]})
+        bars = [{}]
+        apply_bar_styles(self.layers['staves'][0], [], [0], bars)
+        self.assertEqual(bars, [dict(bar_style='tick')])
+
     def test_keep_stems_and_separate_marks_out_of_barlines(self):
         self.tick(0, 120)
         self.tick(1, 245)
