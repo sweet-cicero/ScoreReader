@@ -91,6 +91,7 @@ _REPEAT = re.compile(
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
 # A quotation can continue on the next line. Use the first line as the anchor.
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:\s*[“"][^”"]+[”"]?', re.I)
+_REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -208,7 +209,9 @@ def _offset(font: str, code: int, mark: str) -> float:
 
 def _text_marks(span: dict, spans: list[dict]):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
-        return
+        # Byzantine scores can set a repeat count in a separate text font.
+        if not _REPEAT_COUNT.fullmatch(''.join(chr(c[0]) for c in span['chars']).strip()):
+            return
     # A PDF can use a single text operation for the same direction on
     # separate staves. Split at the change in baseline before matching words.
     run = []
@@ -256,6 +259,21 @@ def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> floa
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
+    count = text.strip()
+    if _REPEAT_COUNT.fullmatch(count):
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        command = count.startswith('(') or count.isupper() or count.endswith(':')
+        if not command:
+            # A PDF can use separate font subsets for the two parentheses.
+            edges = {chr(s['chars'][0][0]) for s in spans
+                     if s.get('type') != 3 and s.get('opacity') != 0 and len(s['chars']) == 1
+                     and abs(s['chars'][0][2][1] - y) < 0.05 * size
+                     and ((s['chars'][0][0] == ord('(') and abs(s['chars'][0][3][2] - x0) < 0.1 * size)
+                          or (s['chars'][0][0] == ord(')') and abs(s['chars'][0][2][0] - x1) < 0.1 * size))}
+            command = edges == {'(', ')'}
+        if command and not _inline_repeat(x0, y, size, spans):
+            yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     if 'bold' in font.lower() and re.fullmatch(r'(?:Un\.|[A-G][#♯♮b♭]?|\s)+', text):
         # A printed ison cue has no notehead. Use the center of the pitch name.
         for cue in re.finditer(r'[A-G]([#♯♮b♭])', text):

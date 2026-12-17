@@ -45,6 +45,14 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Helvetica', 'REPEAT: “With the '), _run('Helvetica', 'angels...”', y=105)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=42.5, y=73.4, size=20)])
 
+    def test_repeat_counts(self):
+        row = _page([_run('Helvetica', 'TWICE'), _run('Times', 'Twice:', y=120),
+                     _run('EZOmega', '(Thrice)', y=160), _run('Times', 'twice as fast', y=200),
+                     _run('Geneva', 'THE', y=240), _run('Geneva', 'THRICE', x=23, y=240),
+                     _run('Type3 (1)', '(', y=280), _run('Type3 (2)', 'Twice', x=5, y=280),
+                     _run('Type3 (1)', ')', x=30, y=280), _run('Times', 'twice', y=320)])
+        self.assertEqual([m['y'] for m in row['marks']], [73.4, 113.4, 153.4, 273.4])
+
     def test_printed_ison_position(self):
         row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
                      _run('Times', 'Ab', x=65), _run('TimesNewRoman,Bold', 'F♮', y=90)])
