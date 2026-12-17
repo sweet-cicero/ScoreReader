@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 
+from . import sign_pairs
 from .scan_chords import _openings
 
 
@@ -135,6 +136,7 @@ def _joined_natural(bare, note, space):
 
 def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
+    sign_pairs.resolve(layers, heads)
     bare, staves = layers['bare'], layers['staves']
     for st, staff in enumerate(staves):
         if staff['space'] < 10 or not np.isfinite(staff['space']):
