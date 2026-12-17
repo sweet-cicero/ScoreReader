@@ -19,7 +19,13 @@ class ReferenceTest(unittest.TestCase):
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),
                      _run('Times', 'Repeat the words in your heart'),
                      _run('Times', 'rit:', y=240)])
-        self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat', 'ritardando'])
+        self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat'])
+
+    def test_printed_ison_position(self):
+        row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
+                     _run('Times', 'Ab', x=65), _run('TimesNewRoman,Bold', 'F♮', y=90)])
+        self.assertEqual([(m['mark'], m['x'], m['ison']) for m in row['marks']],
+                         [('sharp', 115, True), ('natural', 5, True)])
 
     def test_subsets_with_anonymous_names(self):
         row = _page([_run('TT1', 'a', width=10.7), _run('TT1', 'e', x=42),

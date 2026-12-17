@@ -75,6 +75,7 @@ _PHRASE = re.compile(
 )
 _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
 _REPEAT = re.compile(r'\(?repeat\s+(?:the\s+(?:[\w-]+\s+){0,4}[\w-]+|as\s+necessary)[,.)]?', re.I)
+_ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
 def _glyph(font: str, code: int, width: float) -> str | None:
@@ -204,6 +205,14 @@ def _text_marks(span: dict, spans: list[dict]):
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
+    if 'bold' in font.lower():
+        # A printed ison cue has no notehead. Use the center of the pitch name.
+        for cue in re.finditer(r'(?<![a-zA-Z])[A-G]([#♯♮b♭])(?![a-zA-Z])', text):
+            letter, sign = chars[cue.start():cue.end()]
+            x, y = letter[2]
+            if abs(sign[2][0] - letter[3][2]) <= 0.15 * size:
+                position = _entry(_ISON_SIGNS[cue[1]], (x + sign[3][2]) / 2, y - 0.33 * size, size)
+                yield dict(position, ison=True)
     # Some editions place a large bold comma above the staff as a breath mark.
     if (size >= 16 and font.startswith('TimesNewRoman') and 'Bold' in font and text.strip() == ','):
         _, _, (x, y), box = chars[text.index(',')]
@@ -219,7 +228,6 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
         if key not in _TERMS:
             continue
         if (key == 'rit' and not re.search('italic|bold|oblique', font, re.I)
-                and text.strip().lower() != 'rit:'
                 and not (font.startswith('CIDFont+') and match[0].endswith('.'))):
             continue
         # Short abbreviations and common words can be syllables in the lyrics.
@@ -292,7 +300,7 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         )
         # A sign can belong to the first note. An engraving can leave
         # extra space for a second voice. Keep dense signatures separate.
-        close_arrow = sign['mark'] in _ARROWS and note and note['x'] - x < size * 0.35
+        close_arrow = sign['mark'] in _ARROWS and note and note['x'] - x < size * 0.42
         first_note = (note and note['x'] - x < size * 0.50
                       and (paired or close_arrow
                            or (not after_key and all(x - c['x'] > size * 0.65 for c in preceding_clefs))))
