@@ -23,6 +23,15 @@ def _header(speed='150'):
 
 
 class ByzantineTempoTest(unittest.TestCase):
+    def test_regular_tempo_font(self):
+        sign, *digits = _header('92')
+        regular = dict(sign, fontname='ABCDEF+EZ-Special-I-Regular')
+        rate, = byz_tempo.words([regular, *digits])
+        self.assertEqual(rate['text'], '♩ = 92')
+        agogi, = byz_tempo.words([dict(regular, text='\uf058')])
+        self.assertEqual(agogi['text'], '𝂠')
+        self.assertEqual(byz_tempo.words([dict(sign, fontname='EZ-Special-II-Regular')]), [])
+
     def test_small_pitch_cue_before_a_verse(self):
         cue = dict(font='EZPsaltica', code=0x33, x0=100, x1=121, size=14)
         scale = dict(font='EZFthora', code=0x57, x0=117, size=16)

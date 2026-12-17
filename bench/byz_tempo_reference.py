@@ -25,7 +25,7 @@ _MARTYRIA = {77, 79, 81, 82, 84, 86, 88, 97}
 
 
 def _font(name: str) -> str:
-    return name.split('+')[-1].replace('-', '').replace(' ', '')
+    return name.split('+')[-1].replace('-', '').replace(' ', '').removesuffix('Regular')
 
 
 def _opening_tempo(mark: dict, neumes: list[tuple]) -> bool:

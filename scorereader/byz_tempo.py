@@ -11,7 +11,7 @@ _NAMES = {symbol: name for name, symbol in BYZANTINE_TEMPOS.items()}
 
 
 def _tempo_sign(char: dict) -> bool:
-    font = char['fontname'].split('+')[-1].replace(' ', '').replace('-', '')
+    font = char['fontname'].split('+')[-1].replace(' ', '').replace('-', '').removesuffix('Regular')
     text = char['text']
     if font == 'EZSpecialI':
         # A narrow modifier can use the same letter as a tempo sign.

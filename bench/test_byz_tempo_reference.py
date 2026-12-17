@@ -22,6 +22,13 @@ def _neumes(top, count=4, left=0):
 
 
 class ByzantineTempoReferenceTest(unittest.TestCase):
+    def test_regular_font_suffix_on_sign_and_melody(self):
+        neumes = dict(_neumes(20, left=25), font='ABCDEF+EZ-Psaltica-Regular')
+        sign = _sign(46, font='ABCDEF+EZ-Special-I-Regular')
+        mark, = tempo_marks([sign, neumes])
+        self.assertEqual((mark['mark'], mark['onset']), ('agogi-gorgoteri', 0))
+        self.assertEqual(tempo_marks([_sign(46, font='EZ-Special-II-Regular')]), [])
+
     def test_glyphs_without_digits(self):
         for gid, text in zip((47, 92, 45, 89, 44, 46), '𝂚𝂛𝂜𝂝𝂟𝂠'):
             mark, = tempo_marks([_sign(gid)])
