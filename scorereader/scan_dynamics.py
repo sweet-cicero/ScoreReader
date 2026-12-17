@@ -340,6 +340,41 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
         yield x, y, w, mark
 
 
+def _repeat_letters(ink: np.ndarray, space: float, staves: list[dict], seeds: list[tuple], found: list[dict]):
+    """Find repeated printed dynamics when a tie or another symbol touches the letters."""
+    groups = {}
+    for x, y, w, h, mark, score in seeds:
+        if score >= 0.79 and mark in LEVELS:
+            groups.setdefault(mark, []).append((score, x, y, w, h))
+    if not any(len(group) >= 2 for group in groups.values()):
+        return
+    scale = min(1.0, 10 / space)
+    page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    page = cv2.GaussianBlur(page, (3, 3), 0.55)
+    candidates = []
+    for mark, group in groups.items():
+        if len(group) < 2:
+            continue
+        for _, x, y, w, h in sorted(group, key=lambda sample: -sample[0])[:2]:
+            left, top = round((x - w / 2) * scale), round((y - h / 2) * scale)
+            width, height = round(w * scale), round(h * scale)
+            if min(width, height) < 5:
+                continue
+            tile = page[top:top + height, left:left + width]
+            scores = cv2.matchTemplate(page, tile, cv2.TM_CCOEFF_NORMED)
+            # Two p letters can match only part of a longer run of p letters.
+            limit = 0.85 if mark.startswith('p') else 0.81
+            peaks = (scores > limit) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8)))
+            for py, px in np.argwhere(peaks):
+                cx, cy = round((px + width / 2) / scale), round((py + height / 2) / scale)
+                if _near_staff(cx, cy, space, staves):
+                    candidates.append((scores[py, px], cx, cy, w, mark))
+    # The final p of an mp can also match the single-letter template.
+    for _, x, y, w, mark in sorted(candidates, reverse=True):
+        if not any(abs(m['x'] - x) < max(1.8 * space, 0.75 * w) and abs(m['y'] - y) < 1.2 * space for m in found):
+            found.append({'x': x, 'y': y, 'mark': mark})
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
@@ -347,6 +382,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     ink, space = layers['ink'], layers['space']
     seeds = list(_parenthesized(ink, space, staves))
     found = _repeat_parentheses(ink, space, staves, seeds)
+    printed = []
     boxes = list(_boxes(ink, space, staves))
     if boxes:
         names, ratios, features, limits = _templates()
@@ -363,6 +399,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                 continue
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
+                printed.append((xs[i], ys[i], widths[i], heights[i], str(names[j]), scores[i, j]))
     for x, y, w, mark in _unruled_marks(ink, space, staves):
         if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
@@ -370,4 +407,5 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         for x, y, w, mark in _pen_marks(layers['grey'], space, staves):
             if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
                 found.append({'x': x, 'y': y, 'mark': mark})
+    _repeat_letters(ink, space, staves, printed, found)
     return found

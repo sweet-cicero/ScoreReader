@@ -77,6 +77,20 @@ def test_margin_forte() -> None:
         assert [m['mark'] for m in found] == expected, found
 
 
+def test_repeated_dynamics() -> None:
+    staff = {'rows': [120, 140, 160, 180, 200], 'x0': 0, 'x1': 640}
+    for mark in ('p', 'mf', 'ff', 'pp'):
+        image = np.zeros((290, 650), np.uint8)
+        for x in (50, 250, 450):
+            cv2.putText(image, mark, (x, 70), FONT, 1.4, 255, 2, cv2.LINE_AA)
+        # A sloped line crosses only the last mark.
+        cv2.line(image, (380, 75), (580, 59), 255, 1)
+        ink = (image > 108).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        assert [m['mark'] for m in found] == [mark] * 3, found
+        assert sorted(int(m['x'] // 200) for m in found) == [0, 1, 2]
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -122,6 +136,7 @@ if __name__ == '__main__':
     test_text()
     test_pencil()
     test_margin_forte()
+    test_repeated_dynamics()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()
