@@ -56,6 +56,8 @@ def _beat(char: dict, fonts: set) -> str | None:
     if glyph in _GLYPHS:
         return _GLYPHS[glyph]
     font = char['fontname']
+    if glyph == '©' and 'Maestro' in font:
+        return '♩'
     if font in fonts or glyph != _unpack(glyph) or re.search(r'Maestro|Petrucci|EngraverText|Anastasia|Vivo', font, re.I):
         return _LETTERS.get(_unpack(glyph))
     return None
@@ -163,7 +165,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             beat += '.'
         private = eq['text'] != '='
         # The digits can use a different private font from the equals sign.
-        if music_eq:
+        if music_eq or 'EngraverText' in eq['fontname']:
             baseline = _baseline(eq)
             digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and _unpack(c['text']).strip()
                              and abs(_baseline(c) - baseline) < 0.22 * size), key=lambda c: c['x0'])
@@ -186,7 +188,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             digits = digits[1:]
         for c in digits:
             digit = _unpack(c['text'])
-            if combined and re.search(r'Maestro|Petrucci', c['fontname']):
+            if music_eq and re.search(r'Maestro|Petrucci', c['fontname']):
                 digit = digit.translate(_ITALIC_DIGITS)
             if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–~-]', digit):
                 break

@@ -38,6 +38,8 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
             private = 0xf000 <= code < 0xf100
             ch = chr(code & 255 if private else code)
             beat = _BEATS.get(chr(code))
+            if code == 169 and span['font'].startswith('Maestro'):
+                beat = '♩'
             if span['font'].startswith(('Maestro', 'Petrucci')):
                 if code == 218:
                     beat = '♩='

@@ -53,6 +53,9 @@ class MetronomeReferenceTest(unittest.TestCase):
         self.assertEqual(mark['x'], 42)
 
     def test_legacy_finale_equation(self):
+        pair = tempo_marks([_span('Maestro', 'h»ª§©»¡ª™', 8)])
+        self.assertEqual([m['text'] for m in pair], ['𝅗𝅥 = 96', '♩ = 192'])
+        self.assertEqual(tempo_marks([_span('Times', '©»¡ª™', 8)]), [])
         for raw, speed in [('Ú¡¢º', '140'), ('Ú™£', '23'), ('Ú∞§', '56'), ('Ú¶•~ªº', '78~90')]:
             mark, = tempo_marks([_span('Maestro', raw, 8)])
             self.assertEqual(mark['text'], '♩ = ' + speed)

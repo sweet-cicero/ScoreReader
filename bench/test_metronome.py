@@ -318,6 +318,23 @@ class MetronomeTest(unittest.TestCase):
         previous = dict(staff, lines=[50, 55, 60, 65, 70])
         self.assertEqual(metronome.vector(chars, {'Maestro'}, [previous, staff]), [])
 
+    def test_separate_finale_symbols(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Maestro')
+                 for i, c in enumerate('h»ª§©»¡ª™', 20)]
+        pair = metronome.vector(chars, {'Maestro'}, staves)
+        self.assertEqual([m['text'] for m in pair], ['𝅗𝅥 = 96', '♩ = 192'])
+        self.assertEqual(pair[0]['target_x'], pair[1]['target_x'])
+        self.assertEqual(metronome.vector([dict(c, fontname='Times') for c in chars], set(), staves), [])
+
+    def test_engraver_baseline(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=65 + offset, bottom=75 + offset,
+                      fontname='EngraverTextT' if offset else 'Optima', y1=530, matrix=(1, 0, 0, 1, 0, 520 + offset))
+                 for i, (c, offset) in enumerate(zip('q=76', [12, 12, 0, 0]), 20)]
+        mark, = metronome.vector(chars, set(), staves)
+        self.assertEqual(mark['text'], '♩ = 76')
+
     def test_paired_tempo_equations(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')
