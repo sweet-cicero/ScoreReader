@@ -91,6 +91,9 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         if after and after['x0'] - word['x1'] < 2 * height:
             return True
     if mark == 'ritardando' and _key(word['text']) == 'rit':
+        # In a chant, a colon can end the syllable "rit:" even when "Spi-" was on the previous system.
+        if word['text'].strip().lower() in ('rit:', 'rit;'):
+            return True
         # The last syllable of "spi-rit" can have a period at the end of a verse.
         if before:
             previous = before['text'].lower().rstrip('-‐–')
@@ -138,6 +141,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if _in_lyrics(row, i, end, mark, height):
                 continue
             x, y = (x0 + x1) / 2, (top + bottom) / 2
+            if end == i + 1:
+                y = word.get('ink_y', y)
             choices = []
             for index, staff in enumerate(staves):
                 lines = staff['lines'] if 'lines' in staff else staff['rows']

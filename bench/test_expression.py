@@ -58,6 +58,13 @@ class ExpressionTest(unittest.TestCase):
         words[1]['fontname'] = 'Times-Italic'
         self.assertEqual(expression.vector(words, _STAVES)[0]['mark'], 'ritardando')
 
+    def test_rit_after_system_break(self):
+        words = [_word('Spi-', 470, 8), _word('rit:', 38), _word('Al-', 420)]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+        self.assertEqual(expression.vector([_word('RIT:', 40)], _STAVES), [])
+        tempo, = expression.vector([dict(_word('rit.', 38), ink_y=73)], _STAVES)
+        self.assertEqual((tempo['mark'], tempo['y']), ('ritardando', 73))
+
     def test_opening_tempo(self):
         for label, x, y in [('Andante', 20, -450), ('Allegro', -40, 20), ('Allegretto;', 20, 20)]:
             mark, = expression.vector([_word(label, x, y, 70)], _STAVES)
