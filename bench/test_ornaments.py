@@ -62,6 +62,16 @@ class OrnamentTest(unittest.TestCase):
             cv2.line(ink, (x - 21, 98), (x + 21, 98), 1, 3)
         self.assertEqual(detect({'space': 20, 'ink': ink}, [staff]), [])
 
+    def test_noteheads_on_ledger_lines_do_not_form_mordents(self):
+        staff = dict(rows=[140, 162, 184, 206, 228], x0=20, x1=690, space=22)
+        ink = np.zeros((350, 720), np.uint8)
+        for y in staff['rows']:
+            cv2.line(ink, (20, y), (690, y), 1, 2)
+        for x, y in ((110, 118), (320, 250), (510, 274)):
+            cv2.ellipse(ink, (x, y), (13, 11), 30, 0, 360, 1, -1)
+            cv2.line(ink, (x - 16, y), (x + 16, y), 1, 5)
+        self.assertEqual(detect({'space': 22, 'ink': ink}, [staff]), [])
+
     @unittest.skipUnless(shutil.which('rsvg-convert'), 'Install rsvg-convert for the engraving test.')
     def test_engraved_score(self):
         try:

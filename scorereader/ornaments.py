@@ -73,6 +73,21 @@ def _coda(ink: np.ndarray, x: float, y: float, width: int, height: int) -> bool:
                and area >= 0.005 * crop.size) >= 3
 
 
+def _ledger_head(ink: np.ndarray, staves: list[dict], x: float, y: float,
+                 width: int, height: int, gap: float) -> bool:
+    """A ledger line across a blurred notehead can resemble a mordent."""
+    if width > 2.5 * gap or height > 1.5 * gap:
+        return False
+    staff = min(staves, key=lambda s: abs(s['rows'][2] - y))
+    distance = abs(y - staff['rows'][2]) / gap
+    if distance < 2.75 or abs(distance - round(distance)) > 0.25:
+        return False
+    left, top = round(x - width / 2), round(y - height / 2)
+    # The zigzag of a mordent has gaps along the horizontal axis.
+    middle = ink[top + height // 3:top + height - height // 3, left:left + width]
+    return np.count_nonzero(middle, axis=1).max() >= 0.9 * width
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return the mark name and the center of each mark in clean page coordinates."""
     if not staves:
@@ -105,6 +120,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         small_turn = gap < 12 and aspects[i] > 1.6 and mark in ('turn', 'inverted-turn')
         if scores[i, j] >= (0.73 if navigation or small_turn else 0.815):
             if mark == 'coda' and not _coda(ink, xs[i], ys[i], widths[i], heights[i]):
+                continue
+            if mark == 'mordent' and _ledger_head(ink, staves, xs[i], ys[i], widths[i], heights[i], gap):
                 continue
             result.append({'x': xs[i], 'y': ys[i], 'mark': mark})
     return sorted(result, key=lambda m: m['x'])
