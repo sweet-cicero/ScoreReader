@@ -55,6 +55,23 @@ def _beat(char: dict, fonts: set) -> str | None:
     return None
 
 
+def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
+    """A tempo after a phrase such as Slowly starts at the first word."""
+    left, top, _, bottom = box
+    h = bottom - top
+    row = sorted((c for c in chars if left - 24 * h <= c['x0'] < left and c['fontname'] not in fonts
+                  and abs(c['bottom'] - bottom) < 0.65 * h and c['text'].strip()),
+                 key=lambda c: c['x0'], reverse=True)
+    target = left
+    letters = 0
+    for c in row:
+        if target - c['x1'] > (2 * h if target == left else h) or not re.fullmatch(r'[a-zA-Z.,;/()2*\[\]]', c['text']):
+            break
+        letters += c['text'].isalpha()
+        target = c['x0']
+    return target if letters >= 3 else left
+
+
 def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict]:
     """Join a music glyph with digits from a separate text font."""
     marks = []
@@ -95,6 +112,8 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
         mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
         if mark:
+            if not mark['opening']:
+                mark['target_x'] = _phrase_left(chars, music_fonts, mark['box'])
             marks.append(mark)
     return marks
 

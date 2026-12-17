@@ -43,6 +43,18 @@ class MetronomeTest(unittest.TestCase):
         self.assertEqual(mark['text'], '♩ = 88')
         self.assertLess(mark['y'], staves[0]['lines'][0])
 
+    def test_tempo_after_instructions(self):
+        staves = [dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 6, x1=i * 6 + 6, size=12, top=55, bottom=67, fontname='Times')
+                 for i, c in enumerate('With motion (♩ = 92)', 15)]
+        tempo, = metronome.vector(chars, set(), staves)
+        notes = [_note(t, 1, 1, 'C', 4, x=90 + t * 40) for t in range(4)]
+        record, = markings.attach(staves, {0: [dict(notes=notes)]}, [tempo])
+        self.assertEqual(record['onset'], 0)
+        self.assertGreater(record['x'], 162)
+        numeric, = metronome.vector(chars[13:], set(), staves)
+        self.assertEqual(numeric['target_x'], 168)
+
     def test_scanned_tempo(self):
         import cv2
         import numpy as np
