@@ -279,7 +279,7 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                             for p in anchors[i - 1])):
                 return _staff(staves, dict(symbol, staff=i - 1)) or owner
             # A shared opening level between two staves belongs to the upper staff.
-            if (lower.get('number') == 1 and offset <= 0.55
+            if (lower.get('number') == 1 and offset <= 0.58
                     and (i + 1 == len(staves) or staves[i + 1].get('system') != lower['system'])
                     and symbol['x'] < min(p.x for j in (i - 1, i) for p in anchors.get(j, ())) - 2 * space):
                 return _staff(staves, dict(symbol, staff=i - 1)) or owner

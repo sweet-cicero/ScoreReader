@@ -668,9 +668,10 @@ class DynamicsTest(unittest.TestCase):
     def test_shared_opening_level(self):
         self.staves[0].update(system=0, number=0)
         self.staves[1].update(system=0, number=1, rows=self.staves[1].pop('lines'))
-        mark = dict(mark='p', x=40, y=194)
-        level, = attach(self.staves, self.bars, [mark])
-        self.assertEqual((level['staff'], level['placement']), (0, 'below'))
+        for y in (194, 199):
+            mark = dict(mark='p', x=40, y=y)
+            level, = attach(self.staves, self.bars, [mark])
+            self.assertEqual((level['staff'], level['placement']), (0, 'below'))
 
     def test_levels_below_the_choir(self):
         staves = [dict(rows=[100 * i + 10 * j for j in range(5)], x0=10, x1=400,
