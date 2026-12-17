@@ -581,14 +581,38 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
     return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows, 'lyr_proj': lyr_proj}
 
 
+def _single_chant_row(seg: dict) -> bool:
+    # An outlined final verse can occupy one row. Demand a martyria and a duration sign
+    # to distinguish chant from a page heading, a horizontal rule, or text.
+    row = seg['rows'][0]
+    cols = row['cols']
+    if len(cols) < 7 or row['n_wide'] < 6 or 'lyr_y0' not in row:
+        return False
+    clean = seg['clean']
+    h, w = clean.shape
+    if row['yc'] > 0.30 * h or cols[0][0] > 0.25 * w or cols[-1][1] - cols[0][0] < 0.35 * w:
+        return False
+    weights = _weights()
+    if weights is None:
+        return False
+    crops = np.stack([extract_col_crop(clean, row, x0, x1, seg['scale']) for x0, x1 in cols])
+    steps, times, _ = _predict_cnn(crops, weights)
+    notes = steps[:, 3:].max(axis=1) >= 0.90
+    martyria = steps[:, STEP_TO_ID['martyria']] >= 0.90
+    return bool(martyria.any() and notes.sum() >= 5 and (notes | martyria).sum() >= 0.80 * len(cols)
+                and (times[notes, 1:] >= 0.90).any())
+
+
 def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
     """True when a staffless page image clearly contains Byzantine notation rows."""
     if seg is None:
         seg = segment_byzantine_image(grey, deskew=False)
     rows = seg['rows']
-    if len(rows) == 1 and seg.get('excerpt') is not None:
-        return seg['excerpt'].matches(rows[0])
-    if len(rows) < 2:
+    if len(rows) == 1:
+        if seg.get('excerpt') is not None:
+            return seg['excerpt'].matches(rows[0])
+        return _single_chant_row(seg)
+    if not rows:
         return False
     tot_cols = sum(len(r['cols']) for r in rows)
     tot_wide = sum(r['n_wide'] for r in rows)

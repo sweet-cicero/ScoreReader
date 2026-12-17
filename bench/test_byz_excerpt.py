@@ -1,6 +1,7 @@
-"""Check the single-row exception for alternate versions of Byzantine chant."""
+"""Check single rows in Byzantine alternate versions and endings."""
 import unittest
 from fractions import Fraction
+from unittest.mock import patch
 
 import numpy as np
 
@@ -65,3 +66,27 @@ class ByzantineExcerptTest(unittest.TestCase):
     def test_do_not_guess_pitch_from_subset_code(self):
         self.chars.append(dict(fontname='ABC+BZIson', text=')', x0=500, top=240, size=100))
         self.assertIsNone(self.read().vou)
+
+    def test_end_of_chant_requires_note_duration_and_martyria(self):
+        row = dict(yc=130, lyr_y0=205, n_wide=7, cols=[(x, x + 45) for x in range(100, 800, 100)])
+        seg = dict(rows=[row], scale=1, clean=self.grey)
+        steps = np.zeros((7, len(byz_scan.STEP_CLASSES)))
+        times = np.zeros((7, len(byz_scan.TIME_CLASSES)))
+        steps[:6, byz_scan.STEP_TO_ID[(0,)]] = 0.98
+        with patch.object(byz_scan, '_weights', return_value={}), \
+                patch.object(byz_scan, 'extract_col_crop', return_value=np.zeros((48, 48))), \
+                patch.object(byz_scan, '_predict_cnn', return_value=(steps, times, None)):
+            self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
+            steps[-1, byz_scan.STEP_TO_ID['martyria']] = 0.99
+            times[-1, byz_scan.TIME_TO_ID['klasma']] = 0.96
+            self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
+            times[3, byz_scan.TIME_TO_ID['dipli']] = 0.98
+            self.assertTrue(byz_scan.is_byzantine_image(self.grey, seg))
+            steps[-1, byz_scan.STEP_TO_ID['martyria']] = 0.50
+            self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
+            steps[-1, byz_scan.STEP_TO_ID['martyria']] = 0.99
+            row['yc'] = 460
+            self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
+            row['yc'] = 130
+            del row['lyr_y0']
+            self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
