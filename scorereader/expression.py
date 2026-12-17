@@ -295,6 +295,11 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if word['text'].startswith('(') and before['text'].endswith(('.', '!', '?')):
                 return False
         if _COUNT.fullmatch(word['text']):
+            # The notes can put several letter widths between the words of “the thrice holy hymn.”
+            if word['text'].lower() == 'thrice' and (
+                    (before and _key(before['text']) == 'the' and word['x0'] - before['x1'] < 5 * height)
+                    or (after and _key(after['text']) in ('ho', 'holy') and after['x0'] - word['x1'] < 5 * height)):
+                return True
             # An ison pitch can touch the count on either side of a repeat barline.
             if all(not w or re.fullmatch(r'[A-G][♯♭♮]?', w['text']) for w in (before, after)):
                 return False
@@ -1431,7 +1436,7 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
-    from . import metronome, scan_modifiers, scan_tempo
+    from . import metronome, scan_counts, scan_modifiers, scan_tempo
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
@@ -1472,7 +1477,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if exe and layers.get('grey') is not None:
         phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
     _cue_words(ink, phrases)
-    directions = vector(phrases, staves)
+    directions = [m for m in vector(phrases, staves) if not scan_counts.ledger_note(m, staves, layers['ink'])]
     heading = staves[0].get('tempo_heading')
     if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                            and abs(m['y'] - heading['y']) < layers['space'] for m in directions):

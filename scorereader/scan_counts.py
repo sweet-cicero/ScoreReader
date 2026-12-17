@@ -3,9 +3,31 @@ from __future__ import annotations
 
 from difflib import SequenceMatcher
 from functools import lru_cache
+import re
 
 import cv2
 import numpy as np
+
+
+def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
+    """Reject a numeric count when the ink shows a note on a ledger line."""
+    if mark['mark'] != 'repeat' or not re.fullmatch(r'(?:[xX×] ?\d+|\d+ ?[xX×])', mark.get('text', '')):
+        return False
+    staff = staves[mark['staff']]
+    rows = staff['rows'] if 'rows' in staff else staff['lines']
+    space = (rows[4] - rows[0]) / 4
+    x, y, right, bottom = map(round, mark['box'])
+    width, height = right - x, bottom - y
+    # OCR can split a single slanted notehead and its ledger line into two letters.
+    if not (1.1 * space < rows[0] - mark['y'] < 1.9 * space and 0.7 * space <= height <= 1.45 * space
+            and 1.2 * space <= width <= 2.7 * space):
+        return False
+    crop = ink[max(0, y):bottom, max(0, x):right]
+    if not crop.size or (crop[-max(1, round(0.3 * space)):] != 0).sum(axis=1).max() < 0.8 * width:
+        return False
+    parts = cv2.connectedComponentsWithStats(crop)[2][1:]
+    return any(w >= 0.8 * width and h >= 0.8 * height and area >= 0.25 * crop.size
+               for _, _, w, h, area in parts)
 
 
 # A penciled numeral can touch the circle around the count. Match the strokes inside the circle.

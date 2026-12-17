@@ -12,6 +12,29 @@ from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
 
 
+class FalseCountTest(unittest.TestCase):
+    def test_widely_spaced_lyrics(self):
+        staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
+        count = dict(text='THRICE', x0=180, x1=257, top=175, bottom=191)
+        for other in (dict(text='THE', x0=100, x1=130), dict(text='HO', x0=302, x1=326)):
+            self.assertEqual(expression.vector([count, dict(other, top=175, bottom=191)], [staff]), [])
+        for text in ('THRICE', 'Thrice', '3 times:'):
+            mark, = expression.vector([dict(count, text=text)], [staff])
+            self.assertEqual(mark['mark'], 'repeat')
+
+    def test_hollow_and_solid_notes_above_the_staff(self):
+        staff = dict(rows=[100, 120, 140, 160, 180])
+        for text, width in [('X 1', -1), ('x 3', -1), ('77X', 3)]:
+            mark = dict(mark='repeat', staff=0, text=text, box=[30, 60, 70, 82], y=71)
+            ink = np.zeros((200, 120), np.uint8)
+            cv2.ellipse(ink, (50, 70), (13, 8), -20, 0, 360, 1, width)
+            cv2.line(ink, (30, 80), (70, 80), 1, 2)
+            self.assertTrue(scan_counts.ledger_note(mark, [staff], ink))
+            ink.fill(0)
+            cv2.putText(ink, '3X', (30, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1, 2)
+            self.assertFalse(scan_counts.ledger_note(mark, [staff], ink))
+
+
 class ReminderTest(unittest.TestCase):
     def setUp(self):
         self.grey = np.full((300, 780), 255, np.uint8)
