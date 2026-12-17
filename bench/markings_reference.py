@@ -96,12 +96,31 @@ _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?',
 # A quotation can continue on the next line. Use the first line as the anchor.
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
+_REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
+                           r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
     'not fast', 'not too slowly', 'slowly', 'with motion', 'with stately motion',
     'calmly', 'calmly but not too slowly', 'lively', 'joyfully', 'joyously',
     'gently', 'gently flowing', 'flowing', 'quietly flowing', 'fluidly',
     'majestically', 'reverently', 'with reverence', 'quicker', 'a little faster', 'gently slower',
+    'slow', 'very slow', 'slower', 'slightly slower', 'a little slower', 'rather slowly',
+    'more slowly', 'very slowly', 'not slowly', 'moderately slow', 'faster', 'fast', 'not too fast',
+    'a little quicker', 'quicker in unison', 'quickly', 'quietly', 'brightly', 'smoothly',
+    'very gently', 'more lively', 'with joy', 'more majestic', 'sung freely', 'sing slowly',
+    'sing slowly twice', 'slowly and reverently', 'slowly and quietly reverently',
+    'slowly solemnly with reverence', 'slowly solemnly with great reverence', 'not too fast smoothly',
+    'jubilantly twice as fast', 'very slowly continuously flowing', 'may be sung slightly faster',
+    'broad and majestic', 'sung slowly', 'quickly with no ritard', 'maestoso slowly',
+    'rather quickly', 'sung quickly', 'simply joyously', 'sweetly not too fast',
+    'simply not too fast', 'gently joyfully', 'meditatively joyfully', 'gently not too fast',
+    'joyously but not too fast', 'gently and evenly',
+    'very fast', 'briskly', 'calmly and unhurriedly', 'slowly and softly', 'quietly but with intensity',
+    'majestic', 'brisk quarters', 'brisk rhythmic', 'joyous',
 }
+_TEMPO_PREFIX = re.compile(
+    r'^(?:(?:verse|stichos|prosomion|idiomelon|glory|both now)\b.*?|.*?\btone\s+\d+|\d+\.)'
+    r'[\s,–-]+(?=(?:very\s+)?(?:fast|slow|slower|quicker)\b)', re.I,
+)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -267,19 +286,60 @@ def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> floa
     return x
 
 
+def _english_direction(text: str, chars: list, size: float, spans: list[dict], tempos: list[dict]):
+    source = text.strip().lstrip('[').rstrip(' ([')
+    phrase = _TEMPO_PREFIX.sub('', source)
+    words = phrase.lower().replace('ﬂ', 'fl')
+    words = re.sub(r'\s+\((?:beat quarters|in (?:2|4|one))\)$', '', words)
+    key = ' '.join(re.findall('[a-z]+', words))
+    if words.startswith('(sung slowly to cover ') and words.endswith(')'):
+        key = 'sung slowly'
+    if key not in _ENGLISH_TEMPO or phrase.endswith(('-', '‐')):
+        return None
+    start = text.rindex(phrase)
+    x0, y = chars[start][2]
+    x1 = chars[start + len(phrase) - 1][3][2]
+    if key == 'not too fast':
+        for span in spans:
+            run = span['chars']
+            if (run and 0 <= run[0][2][0] - x1 < 2 * size and abs(run[0][2][1] - y) < 0.1 * size
+                    and ''.join(chr(a[0]) for a in run).strip().lower() == '(beat quarters)'):
+                x1 = run[-1][3][2]
+                break
+    entry = _entry(key.replace(' ', '-'), (x0 + x1) / 2, y - size * 0.33, size)
+    if not any(x0 - 7 * size <= t['x'] <= x1 + 7 * size and abs(t['y'] - y) < 1.5 * size for t in tempos):
+        # A word such as "fast" can also be a lyric. Verse headings disambiguate the word.
+        if key in ('fast', 'quickly', 'with joy', 'brightly', 'joyfully', 'reverently', 'flowing'):
+            if phrase == source and phrase[0].islower():
+                return None
+        if key == 'fast' and source == phrase and _inline_word(x0, y, size, spans):
+            return None
+        # A score can use outlines for the notation and text for a full instruction.
+        if ' ' not in key or key == 'with joy':
+            entry['_check_staff'] = True
+    return entry
+
+
+def _above_staff(entry: dict, groups: dict) -> bool:
+    """Find the staff under a tempo word, including a staff that starts without a clef."""
+    x, y = entry['x'], entry['y']
+    # A lyric often sits below the note that carries it.
+    if entry['mark'] == 'fast' and any(
+            0.65 < (y - h['y']) / h['size'] < 1.9 and abs(h['x'] - x) < h['size'] * 0.35
+            for h in groups['head']):
+        return False
+    reach = 1.98 if entry['mark'] in ('fast', 'majestic') else 2.65
+    if any(c['x'] - c['size'] < x and 0.72 < (c['y'] - y) / c['size'] < reach for c in groups['treble']):
+        return True
+    return any(abs(x - h['x']) < 3 * h['size'] and 0.45 < (h['y'] - y) / h['size'] < reach
+               for h in groups['head'])
+
+
 def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
-    if tempos:
-        # English tempo words also occur in the lyrics. Require a nearby beat equation.
-        phrase = text.strip().lstrip('[').rstrip(' ([')
-        key = phrase.lower().replace('ﬂ', 'fl').replace(',', '').replace('/', ' ').rstrip('.;')
-        key = ' '.join(key.removesuffix(' (beat quarters)').removesuffix(' (in 2)').split())
-        if key in _ENGLISH_TEMPO:
-            start = text.index(phrase)
-            x0, y = chars[start][2]
-            x1 = chars[start + len(phrase) - 1][3][2]
-            if any(x0 - 7 * size <= t['x'] <= x1 + 7 * size and abs(t['y'] - y) < 1.5 * size for t in tempos):
-                yield _entry(key.replace(' ', '-'), (x0 + x1) / 2, y - size * 0.33, size)
+    if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, spans, tempos)):
+        yield direction
+        return
     count = text.strip()
     if _REPEAT_COUNT.fullmatch(count):
         x0, y = chars[len(text) - len(text.lstrip())][2]
@@ -297,7 +357,7 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         if neumes:
             # In these editions, a sung repeat has neumes above the text.
             command = command and any(
-                s['font'].startswith(('EZ-', 'EZPsaltica')) and any(0 < y - a[2][1] < size * 6 for a in s['chars'])
+                s['font'].startswith(('EZ-', 'EZPsaltica')) and any(0 < y - a[2][1] < size * 2 for a in s['chars'])
                 for s in spans)
         elif count.startswith('('):
             # A count on the next line can belong to a paragraph of spoken text.
@@ -333,6 +393,7 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         _, _, (x, y), box = chars[text.index(',')]
         yield _entry('breath-mark', (x + box[2]) / 2, y, size)
     if (_REPEAT.fullmatch(text.strip()) or _REPEAT_QUOTE.fullmatch(text.strip())
+            or _REPEAT_TIMES.fullmatch(text.strip())
             or (_REPEAT_TITLE.fullmatch(text.strip()) and re.search('bold|italic|oblique', font, re.I))):
         start = len(text) - len(text.lstrip())
         x0, y = chars[start][2]
@@ -640,6 +701,7 @@ def _page(spans: list[dict]) -> dict:
         else:
             standalone.append(caption)
     marks.extend(standalone)
+    marks = [m for m in marks if not m.pop('_check_staff', False) or _above_staff(m, groups)]
     marks.extend(tempos)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     marks.extend(_staccato_rows(dots, groups['head']))

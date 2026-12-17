@@ -206,6 +206,19 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['marks']],
                          ['gently-flowing', 'gently-slower', 'metronome', 'metronome'])
 
+    def test_english_staff_headings(self):
+        row = _page([_run('Times', 'Verse 2 - Fast', y=60), _run('Maestro', '&', width=14),
+                     _run('Times', 'slowly', x=132, y=60), _run('Times', 'Tone 1 - Slow', x=180, y=60),
+                     _run('Times', 'the', x=40, y=98), _run('Times', 'Fast', x=60, y=98),
+                     _run('Times', 'Maestoso & slowly', y=180), _run('Maestro', 'œ', x=50, y=210)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['fast', 'slowly', 'slow', 'maestoso-slowly'])
+        self.assertEqual(row['marks'][0]['x'], 60)
+
+    def test_repeat_instructions_with_counts(self):
+        row = _page([_run('Times', '3 times (Final time more majestic)'),
+                     _run('Times', 'Repeat 4 times, quickly, when singing 40 LHMs.', y=160)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat'])
+
     def test_sonata_replacement_glyphs(self):
         row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),
                      _run('Sonata', '\ufffd', x=40, width=8.34), _run('Sonata', '\ufffd', x=65, width=3.64)])
