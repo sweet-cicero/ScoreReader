@@ -672,6 +672,16 @@ class ScanTest(unittest.TestCase):
         earlier, = expression.vector([_word('Rit.', 50, 77)], staves)
         self.assertEqual(earlier['staff'], 0)
 
+    def test_shared_rit_and_a_separate_staccato(self):
+        staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]
+        notes = [dict(x=x, voice=v, onset=0, length=1) for x, v in ((110, 1), (109, 2))]
+        bars = [dict(notes=notes)]
+        rit = dict(mark='ritardando', text='rit.', x=109, y=57, box=[96, 50, 122, 64])
+        dots = [dict(mark='staccato', x=109, y=y) for y in (49, 71)]
+        marks = markings.attach(staves, {0: bars}, [*dots, rit])
+        self.assertEqual([(m['mark'], m['y']) for m in marks], [('staccato', 71), ('ritardando', 57)])
+        self.assertEqual(marks[-1]['voice'], 1)
+
     def test_rit_and_a_stem_in_one_crop(self):
         ink = np.zeros((180, 220), np.uint8)
         staves = [dict(x0=20, x1=200, rows=[80, 100, 120, 140, 160])]

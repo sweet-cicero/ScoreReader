@@ -133,7 +133,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
                 _, bi, event = min(entries, key=lambda c: c[0])
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             return bi, event
-        if mark == 'metronome' or mark in ENGLISH_DIRECTIONS:
+        if (mark == 'metronome' or mark in ENGLISH_DIRECTIONS
+                or side == 'above' and mark in ('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo')):
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             return bi, min(shared, key=lambda e: e.get('voice', 1))
@@ -165,6 +166,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if owner is None:
             continue
         i, side, space = owner
+        if mark == 'staccato' and 'rows' in staves[i]:
+            # The dot of the italic i can sit just above the OCR box for rit.
+            if any(left <= symbol['x'] <= right and top - 0.25 * (bottom - top) <= symbol['y'] <= bottom
+                   for item in symbols if item['mark'] == 'ritardando' and 'box' in item
+                   for left, top, right, bottom in [item['box']]):
+                continue
         if mark in ('coda', 'segno') and symbol.get('text') and any(
                 m['mark'] == mark and abs(m['x'] - symbol['x']) <= 8 * space
                 and abs(m['y'] - symbol['y']) <= 1.5 * space for m in signs):
