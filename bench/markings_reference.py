@@ -128,7 +128,7 @@ _TEMPO_PREFIX = re.compile(
     r'|.*?\btone\s+\d+[\s,–-]*|\d+\.?\s*)'
     r'(?=\(?(?:very\s+)?(?:fast|slow|slower|quicker|quickly)\b)', re.I,
 )
-_TEMPO_SUFFIX = re.compile(r'[\s,–-]+tone\s+\d+$', re.I)
+_TEMPO_SUFFIX = re.compile(r'(?:[\s,–-]+tone\s+\d+|\s+\(suggested tempo)$', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 

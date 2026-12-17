@@ -225,6 +225,10 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['marks']],
                          ['gently-flowing', 'gently-slower', 'metronome', 'metronome'])
 
+    def test_suggested_tempo(self):
+        row = _page([_run('Times-Bold', 'Not too fast (suggested tempo '), _run('Maestro', 'q=63', x=150)])
+        self.assertEqual([(m['mark'], m['x']) for m in row['marks']], [('not-too-fast', 30), ('metronome', 160)])
+
     def test_english_staff_headings(self):
         row = _page([_run('Times', 'Verse 2 - Fast', y=60), _run('Maestro', '&', width=14),
                      _run('Times', 'slowly', x=132, y=60), _run('Times', 'Tone 1 - Slow', x=180, y=60),
