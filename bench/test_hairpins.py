@@ -11,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bench.drawn_check import draw
 from scorereader.hairpins import detect
-from scorereader.layers import read_layers
+from scorereader.layers import blots, read_layers
 from scorereader.page import clean_page
-from scorereader.staves import find_staves
+from scorereader.staves import find_staves, ink_mask
 from scorereader.systems import find_systems, lost_staves
 
 
@@ -121,6 +121,23 @@ def test_hairpin_through_meter() -> None:
             assert abs(found[0]['y'] - 225) < 3, found
 
 
+def test_hairpin_through_a_large_digit() -> None:
+    staff = {'rows': [12, 32, 52, 72, 92]}
+    digit = np.full((305, 880), 255, np.uint8)
+    cv2.putText(digit, '4', (560, 245), cv2.FONT_HERSHEY_SIMPLEX, 5, 0, 15, cv2.LINE_AA)
+    grey = cv2.erode(digit, np.ones((23, 23), np.uint8))
+    for y in (171, 189):
+        cv2.line(grey, (750, 180), (80, y), 0, 2, cv2.LINE_AA)
+    cv2.ellipse(grey, (245, 236), (192, 51), 0, 180, 360, 0, 2, cv2.LINE_AA)
+    for image, mark in ((grey, 'diminuendo'), (cv2.flip(grey, 1), 'crescendo')):
+        raw = ink_mask(image)
+        ink = raw & (1 - blots(raw, 20))
+        assert np.any(raw != ink)
+        found = detect(dict(ink=ink, space=20, grey=image), [staff])
+        assert len(found) == 1 and found[0]['mark'] == mark, found
+        assert abs(found[0]['x2'] - found[0]['x'] - 670) < 6, found
+
+
 def test_open_tip_and_slurs() -> None:
     staves = [dict(rows=[50, 70, 90, 110, 130])]
     grey = np.full((400, 1100), 255, np.uint8)
@@ -174,6 +191,7 @@ if __name__ == '__main__':
     test_crossed_strokes()
     test_system_cut()
     test_hairpin_through_meter()
+    test_hairpin_through_a_large_digit()
     test_open_tip_and_slurs()
     test_slur_over_lyric_extension()
     test_nested_slurs()

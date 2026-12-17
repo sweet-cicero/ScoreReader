@@ -4,6 +4,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .staves import ink_mask
+
 
 def _shape(piece: np.ndarray, space: float) -> tuple[str, float] | None:
     """Fit both outer edges of a hairpin. Return its direction and center row."""
@@ -76,14 +78,16 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     if not staves:
         return []
     space = float(layers['space'])
-    ink = layers['ink'].astype(np.uint8)
+    # The blot filter can cut a hairpin where it crosses a large time signature.
+    # Use the original dark strokes before the filter removes the digit.
+    grey = layers.get('grey')
+    ink = ink_mask(grey) if grey is not None else layers['ink'].astype(np.uint8)
     rows = _scan_rows(ink, staves, space)
     if not rows.size:
         return []
     found = _detect(ink[rows], space, rows)
-    if 'grey' in layers:
+    if grey is not None:
         # Keep the full span of a pencil wedge if the ink mask found only part of it.
-        grey = layers['grey']
         smooth = cv2.GaussianBlur(grey, (5, 5), 1.4)
         for item in _pencil(grey, smooth, space, staves):
             found = [m for m in found if not _overlap(m, item, space)]
