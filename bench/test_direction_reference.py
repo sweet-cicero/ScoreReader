@@ -235,6 +235,42 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(assignments([self.level], heads, self.paths + [slope, block]), [])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [block]), [])
 
+    def test_short_secondary_beam_on_either_side_of_the_staff(self):
+        heads = [*self.spans[:2], _symbol('.', 87, 78), _symbol('œ', 110), self.spans[-1]]
+        for direction in (1, -1):
+            edge = 110 + 3 * direction
+            tip = 80 - 18 * direction
+            stems = [_line(x, min(tip, 80), x, max(tip, 80)) for x in (edge - 30, edge)]
+            paths = self.lines + stems + [self.stems[-1]]
+            paths.extend(_line(edge - 30, tip + i / 10, edge, tip + i / 10) for i in range(-12, 13))
+            y = tip + 3.75 * direction
+            box = (edge - 4, y - 1.25, edge, y + 1.25)
+            hook = dict(type='f', rect=box, items=[('re', box, 1)])
+            mark, = assignments([self.level], heads, paths + [hook])
+            self.assertEqual(mark['onset'], 1)
+            plain, = assignments([self.level], heads, paths)
+            self.assertEqual(plain['onset'], 1.25)
+            self.assertEqual(assignments([self.level], heads, paths + [hook, hook]), [])
+
+    def test_smufl_flags_on_stem_tips_outside_the_staff(self):
+        spans = [self.spans[0], _symbol('œ', 80), _symbol('.', 87, 78), _symbol('œ', 110, 62.5),
+                 _symbol('œ', 110, 85), _symbol('\ue240', 115.5, 45), _symbol('\ue241', 110, 102.5),
+                 self.spans[-1]]
+        spans = [dict(s, font='Bravura') if i in (5, 6) else s for i, s in enumerate(spans)]
+        paths = self.paths[:6] + [_line(113, 45, 113, 62.5), _line(107, 85, 107, 102.5), self.stems[-1]]
+        level, = assignments([self.level], spans, paths)
+        self.assertEqual(level['onset'], 2)
+        self.assertEqual(assignments([self.level], spans[:5] + spans[6:], paths), [])
+
+    def test_barline_ends_and_wide_repeat(self):
+        strokes = [_line(x, 70, x, 90.5) for x in (95, 104, 120)]
+        dots = [_symbol('.', x, y) for x in (92, 107) for y in (77.5, 82.5)]
+        paths = self.paths + strokes
+        level, = assignments([self.level], self.spans + dots, paths)
+        self.assertEqual((level['bar'], level['onset']), (2, 0))
+        level, = assignments([self.level], self.spans, paths)
+        self.assertEqual((level['bar'], level['onset']), (3, 0))
+
     def test_slur_above_stems(self):
         slur = dict(type='fs', rect=(83, 59, 113, 64), items=[
             ('c', (83, 64), (93, 59), (103, 59), (113, 64)), ('c', (113, 64), (103, 60), (93, 60), (83, 64))])

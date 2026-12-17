@@ -48,7 +48,7 @@ def _beam_paths(path):
     items = path['items']
     if path['type'] in ('f', 'fs'):
         x0, y0, x1, y1 = path['rect']
-        if x1 - x0 <= 5 or y1 - y0 <= 1 or any(i[0] == 'c' for i in items):
+        if x1 - x0 <= 2 or y1 - y0 <= 1 or any(i[0] == 'c' for i in items):
             return
         height = 0
         if len(items) == 1 and items[0][0] == 're':
@@ -60,25 +60,29 @@ def _beam_paths(path):
                 if abs(a - c) < 0.1 and abs(e - g) < 0.1 and abs((d - b) - (h - f)) < 0.1:
                     height = d - b
         yield x0, y0, x1, y1, height
-    elif len(items) >= 5:
-        # Some printers use many short parallel strokes instead of a filled path.
-        strokes = {}
-        for item in items:
-            if item[0] != 'l':
-                continue
-            (a, b), (c, d) = sorted(item[1:3])
-            if 6 < c - a < 100 and abs(d - b) < 0.5 * (c - a):
-                strokes.setdefault((a, c), []).append((b, d))
-        for (x0, x1), ys in strokes.items():
-            if len(ys) >= 5:
-                left, right = zip(*ys)
-                if max(left) - min(left) > 1:
-                    yield x0, min(min(left), min(right)), x1, max(max(left), max(right)), max(left) - min(left)
+
+
+def _stroke_beams(strokes):
+    """A printer can put each parallel stroke of a beam in a separate path."""
+    for (x0, x1), ys in strokes.items():
+        if len(ys) < 5:
+            continue
+        # Separate two beams between the same pair of stems.
+        groups = []
+        for left, right in sorted(ys):
+            if not groups or left - groups[-1][-1][0] > 0.4:
+                groups.append([])
+            groups[-1].append((left, right))
+        for group in groups:
+            height = group[-1][0] - group[0][0]
+            if len(group) >= 5 and height > 1:
+                yield x0, min(group[0]), x1, max(group[-1]), height
 
 
 def _staves(paths: list[dict]):
     """Keep only complete sets of five equally spaced staff lines."""
     lines, vertical, beams = [], [], []
+    strokes = {}
     for path in paths:
         beams.extend(_beam_paths(path))
         for item in path['items']:
@@ -89,6 +93,9 @@ def _staves(paths: list[dict]):
                 lines.append((y, x, end))
             elif abs(x - end) < 0.2 and abs(bottom - y) > 5:
                 vertical.append((x, min(y, bottom), max(y, bottom)))
+            elif path['type'] == 's' and 2 < end - x < 100 and abs(bottom - y) < 0.5 * (end - x):
+                strokes.setdefault((x, end), []).append((y, bottom))
+    beams.extend(_stroke_beams(strokes))
     # A single long line can be a lyric extender between staves.
     rows = sorted(row for row in _merge(lines) if any(
         2.5 < abs(y - row[0]) < 11 and abs(x - row[1]) <= 1 and abs(end - row[2]) <= 1
@@ -112,8 +119,8 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits):
     edges = [left]
     repeats = set()
     for x, y, end in strokes:
-        if not ((abs(y - top) < 0.08 * space or y < top - 5 * space)
-                and (abs(end - bottom) < 0.08 * space or end > bottom + 5 * space)):
+        if not ((abs(y - top) < 0.12 * space or y < top - 5 * space)
+                and (abs(end - bottom) < 0.12 * space or end > bottom + 5 * space)):
             continue
         if x - edges[-1] <= 1.5 * space or right - x < space:
             continue
@@ -121,7 +128,11 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits):
         after_meter = x - edges[-1] < 6 * space and all(
             any(edges[-1] < a < x and abs(b - top - line * space) < 0.2 * space
                 for a, b in digits) for line in (1, 3))
-        if after_meter or (len(edges) == 1 and x < left + 14 * space):
+        # Two pairs of dots can enclose a wide backward and forward repeat.
+        double_repeat = len(edges) > 1 and x - edges[-1] < 2.5 * space and all(
+            any(0 < edges[-1] - a < space and abs(b - top - line * space) < 0.15 * space
+                for a, b in dots) for line in (1.5, 2.5))
+        if after_meter or double_repeat or (len(edges) == 1 and x < left + 14 * space):
             pair = [(a, b) for a, b in dots if 0 < a - x < 2 * space]
             if all(any(abs(b - top - line * space) < 0.15 * space for _, b in pair)
                    for line in (1.5, 2.5)):
@@ -133,21 +144,31 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits):
     return edges, repeats
 
 
-def _beamed(stem, strokes, beams, space) -> bool | None:
-    """Require a single beam with a stem at both ends."""
+def _beam_count(stem, strokes, beams, space) -> int | None:
+    """Check for a main beam and an optional short beam for a sixteenth note."""
     x, low, high = stem
     hits = [(a, b, c, d, h) for a, b, c, d, h in beams
             if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1]
     if not hits:
-        return False
-    if len(hits) != 1:
+        return 0
+    if len(hits) > 2 or any(not 0.35 <= h / space <= 0.65 for _, _, _, _, h in hits):
         return
-    a, b, c, d, h = hits[0]
-    if not 0.35 <= h / space <= 0.65 or not any(b - 1 <= y <= d + 1 for y in (low, high)):
+    hits.sort(key=lambda hit: hit[2] - hit[0], reverse=True)
+    a, b, c, d, _ = hits[0]
+    if not any(b - 1 <= y <= d + 1 for y in (low, high)):
         return
-    if all(any(abs(s - end) < 0.2 * space and b - 1 <= y <= d + 1
-               for s, u, v in strokes for y in (u, v)) for end in (a, c)):
-        return True
+    if not all(any(abs(s - end) < 0.2 * space and b - 1 <= y <= d + 1
+                   for s, u, v in strokes for y in (u, v)) for end in (a, c)):
+        return
+    if len(hits) == 1:
+        return 1
+    left, top, right, bottom, _ = hits[1]
+    if not 0.5 < (right - left) / space < 1.5 or min(abs(x - left), abs(x - right)) > 0.2 * space:
+        return
+    middle = (top + bottom) / 2
+    tip = min((low, high), key=lambda y: abs(y - (b + d) / 2))
+    if low < middle < high and 0.5 < abs(tip - middle) / space < 1.15:
+        return 2
 
 
 def _lengths(group, stems, beams, strokes, signs, x, space):
@@ -166,7 +187,7 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
     lengths = []
     for voice, ((y, value), stem) in enumerate(zip(group, stems)):
         flags = [(a, b, sign) for a, b, sign in signs if sign and (len(group) == 1 or (sign < 0) == voice)]
-        beam = _beamed(stem, strokes, beams, space) if stem else False
+        beam = _beam_count(stem, strokes, beams, space) if stem else 0
         if beam is None or (beam and flags) or (value != 1 and (flags or beam)):
             return
         if flags:
@@ -179,7 +200,7 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
             if abs(b - (low if sign > 0 else high) - sign * space) >= 0.25 * space:
                 return
         if flags or beam:
-            value /= 2
+            value /= 2 ** (beam or 1)
         if voice in dotted:
             a, b = dotted[voice]
             if not 1 < (a - x) / space < (2.5 if flags else 1.5) or abs(b - y) > 0.7 * space:
@@ -273,6 +294,12 @@ def _events(spans: list[dict], geometry, staff):
     for span in spans:
         font, size = span['font'], span['size']
         for code, gid, (x, y), box in span['chars']:
+            # SMuFL flags start at the stem tip. Legacy fonts offset the flag by one staff space.
+            if code in (0xe240, 0xe241) and font in _READABLE:
+                sign = 1 if code == 0xe240 else -1
+                if top - 6 * space < y < bottom + 6 * space:
+                    symbols.append(((x + box[2]) / 2, y + sign * space, sign))
+                continue
             if y >= bottom + 4 * space:
                 continue
             center = (x + box[2]) / 2
