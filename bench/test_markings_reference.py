@@ -287,6 +287,36 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
         self.assertEqual(row['marks'], [dict(mark='natural', x=92.5, y=80, size=20, target_x=97.5, target_y=80)])
 
+    def test_editorial_signs_on_outer_chord_notes(self):
+        row = _page([_run('Petrucci', '#', x=20, y=50, width=4),
+                     _run('Petrucci', 'œ', x=20, y=75), _run('Petrucci', 'œ', x=20, y=80),
+                     _run('Maestro', '[', x=80, y=96, width=8), _run('Maestro', 'œ', x=80, y=80),
+                     _run('Maestro', 'œ', x=80, y=85)])
+        self.assertEqual([(m['placement'], m['target_y'], m['editorial']) for m in row['marks']],
+                         [('above', 75, True), ('below', 85, True)])
+
+    def test_diamond_and_parenthesis(self):
+        row = _page([_run('Maestro', 'n', x=20, width=4), _run('Maestro', 'O', x=24, width=6),
+                     _run('Petrucci', '(', x=60, width=4.82), _run('Petrucci', 'œ', x=66)])
+        self.assertEqual([m['target_x'] for m in row['marks']], [27])
+        self.assertEqual(row['unclear_accidentals'], [])
+
+    def test_ison_letter_before_music_glyph(self):
+        row = _page([_run('Times', 'B', x=20, y=82, width=8, size=12),
+                     _run('Maestro', 'b', x=28, width=2.5, size=12),
+                     _run('Petrucci', '#', x=100)])
+        self.assertEqual(row['marks'], [dict(mark='flat', x=25.25, y=78.04, size=12, ison=True)])
+        self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
+
+    def test_cancellation_and_bar_line(self):
+        page = Mock()
+        page.rect.contains.return_value = True
+        page.get_cdrawings.return_value = [dict(items=[('l', (10, 70), (10, 90))])]
+        row = _page([_run('Leland', '\ue261', x=13), _run('Petrucci', 'n', x=80),
+                     _run('Petrucci', 'n', x=86, y=87.5), _run('Petrucci', 'b', x=92, y=90)], page)
+        self.assertEqual(len(row['key_accidentals']), 4)
+        self.assertEqual(row['unclear_accidentals'], [])
+
     def test_first_note_after_clef(self):
         row = _page([_run('Maestro', '&', x=10, width=14), _run('Maestro', 'b', x=31, y=77.5),
                      _run('Maestro', 'œ', x=38, y=77.5)])

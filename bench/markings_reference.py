@@ -148,6 +148,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     if code in (0xF0CF, 0xF0FA, 0xF0F6):
         return 'head'
     if font == 'Maestro':
+        if ch == 'O' and abs(width - 0.300) < 0.002:
+            return 'head'
         if ch == '\ufffd':
             # The replacement character can stand for two different signs
             # with nearly equal advances. The comma is wider than the flat.
@@ -174,6 +176,9 @@ def _glyph(font: str, code: int, width: float) -> str | None:
             return 'treble'
         if ch in "%&'(" and 0.19 < width < 0.21:
             return 'natural'
+        # The ordinary left parenthesis has an advance of 0.241 em.
+        if ch == '(' and abs(width - 0.241) < 0.001:
+            return None
         if ch in '%&(' and 0.23 < width < 0.25:
             return 'sharp'
         if ch == '"' and width > 0.6:
@@ -566,6 +571,103 @@ def _check_run(entries: list[dict]) -> None:
             sign['_signature'] = True
 
 
+def _bar_lines(page, spans: list[dict]):
+    """Find vertical staff bars in the drawing paths and in the Anastasia font."""
+    for span in spans:
+        if span['font'] == 'Anastasia':
+            for code, _, (x, y), _ in span['chars']:
+                if code == ord('l'):
+                    yield x, y - span['size'], y
+    if page is not None:
+        for path in page.get_cdrawings():
+            for item in path['items']:
+                if item[0] == 'l':
+                    (x, y), (end_x, end_y) = item[1:3]
+                elif item[0] == 're':
+                    x, y, end_x, end_y = item[1]
+                else:
+                    continue
+                if abs(end_x - x) < 0.15 * abs(end_y - y):
+                    yield max(x, end_x), min(y, end_y), max(y, end_y)
+
+
+def _key_change(sign: dict, signs: list[dict], clefs: list[dict], bars: list[tuple]) -> bool:
+    """Check for a cancellation after a clef or a new key after a bar line."""
+    x, y, size = sign['x'], sign['y'], sign['size']
+    if any(0.3 < (x - c['x']) / size < 1.12 and abs(y - c['y']) < size for c in clefs):
+        return True
+    if any(0.15 < (x - left) / size < 0.75 and top - size * 0.1 <= y <= bottom + size * 0.1
+           and 0.9 < (bottom - top) / size < 1.1 for left, top, bottom in bars):
+        return True
+    # A key signature proceeds in fourths or fifths. Natural signs can cancel the old key.
+    def neighbors(origin):
+        return [a for a in signs if a['size'] == size and 0.15 < abs(a['x'] - origin['x']) / size < 0.42
+                and abs(a['y'] - origin['y']) < 0.65 * size]
+
+    def in_key(a, b):
+        return a['mark'] == b['mark'] and 0.34 < abs(a['y'] - b['y']) / size < 0.55
+
+    for other in neighbors(sign):
+        if in_key(sign, other):
+            return True
+        left, right = sorted((sign, other), key=lambda a: a['x'])
+        if left['mark'] == 'natural' and right['mark'] in ('flat', 'sharp'):
+            if any(in_key(other, a) for a in neighbors(other)):
+                return True
+    return False
+
+
+def _ison_letter(x: float, y: float, size: float, spans: list[dict]):
+    """A pitch letter can use a different font from its accidental."""
+    for span in spans:
+        if span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0:
+            continue
+        for code, _, (left, base), box in span['chars']:
+            if (chr(code) in 'ABCDEFG' and -0.08 < (x - box[2]) / size < 0.12
+                    and -0.05 < (base - y) / size < 0.35):
+                return left, base, span['size']
+    return None
+
+
+def _resolve_signs(unclear: list, local: list, keys: list, signs: list, groups: dict, spans: list,
+                   origins: dict, page) -> list:
+    """Resolve signs that do not precede a regular head at the same pitch."""
+    if not unclear:
+        return []
+    bars = list(_bar_lines(page, spans))
+    clefs = groups['treble'] + groups['bass']
+    remaining = []
+    for sign in unclear:
+        x, y, size = sign['x'], sign['y'], sign['size']
+        if page is not None and not page.rect.contains((x, y)):
+            continue
+        font, symbol, width = origins[x, y, sign['mark']]
+        if font == 'Maestro' and symbol in 'bn#':
+            letter = _ison_letter(x - width / 2, y, size, spans)
+            if letter:
+                left, base, height = letter
+                cue = _entry(sign['mark'], (left + x + width / 2) / 2, base - height * 0.33, height)
+                local.append(dict(cue, ison=True))
+                continue
+        # These editions put editorial accidentals directly above or below the printed note.
+        enclosed = font in ('Maestro', 'Petrucci') and symbol in 'AN['
+        key_change = _key_change(sign, signs, clefs, bars)
+        if enclosed or (font == 'Petrucci' and symbol == '#' and not key_change):
+            targets = [h for h in groups['head'] if abs(x - h['x']) < 0.3 * size
+                       and 0.9 < h['size'] / size < 1.5 and (0.45 < (h['y'] - y) / size < 2
+                       or (enclosed and -1.5 < (h['y'] - y) / size < -0.4))]
+            if targets:
+                note = min(targets, key=lambda h: abs(h['y'] - y))
+                local.append(dict(sign, target_x=note['x'], target_y=note['y'], editorial=True,
+                                  placement='above' if y < note['y'] else 'below'))
+                continue
+        if key_change:
+            keys.append(sign)
+        else:
+            remaining.append(sign)
+    return remaining
+
+
 def _above_vowel(mark: dict, spans: list[dict]) -> bool:
     """A dash above a lyric vowel can indicate vowel length."""
     for span in spans:
@@ -640,10 +742,11 @@ def _staccato_rows(dots: list[dict], heads: list[dict]):
             yield dot
 
 
-def _page(spans: list[dict]) -> dict:
+def _page(spans: list[dict], page=None) -> dict:
     groups = {'head': [], 'treble': [], 'bass': []}
     marks = []
     signs = []
+    origins = {}
     dots = []
     captions = []
     seen = set()
@@ -715,6 +818,9 @@ def _page(spans: list[dict]) -> dict:
             y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
             entry = _entry(mark, x + width / 2, y, size)
+            if mark in _ACCIDENTALS:
+                symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
+                origins[entry['x'], entry['y'], mark] = font, symbol, width
             if font == 'Maestro' and code == ord('['):
                 entry['_parenthesized'] = True
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
@@ -747,6 +853,7 @@ def _page(spans: list[dict]) -> dict:
     marks = [m for m in marks if not m.pop('_check_staff', False) or _above_staff(m, groups)]
     marks.extend(tempos)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
+    unclear = _resolve_signs(unclear, local, keys, signs, groups, spans, origins, page)
     marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear}
@@ -797,7 +904,8 @@ def _document(path: str) -> list[dict]:
         with pymupdf.open(path) as doc:
             for number in range(1, len(doc) + 1):
                 try:
-                    result = _page(_visible_spans(doc[number - 1]))
+                    page = doc[number - 1]
+                    result = _page(_visible_spans(page), page)
                 except Exception as exc:
                     result = {'coverage': 'error', 'error': repr(exc), 'marks': []}
                 rows.append(dict(pdf=path, page=number, **result))
