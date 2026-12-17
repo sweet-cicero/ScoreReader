@@ -2,6 +2,10 @@
 import unittest
 from fractions import Fraction
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import cv2
+import numpy as np
 
 from bench.audit_markings import check_exports
 from scorereader import byz_repeats
@@ -12,6 +16,24 @@ def _word(text, x, y):
 
 
 class ByzantineRepeatTest(unittest.TestCase):
+    def test_parenthesized_repeat_in_a_scan(self):
+        grey = np.full((130, 1900), 255, np.uint8)
+        cv2.ellipse(grey, (95, 75), (11, 17), 0, 90, 270, 0, 2)
+        cv2.ellipse(grey, (210, 75), (11, 17), 0, -90, 90, 0, 2)
+        with patch('scorereader.ocr._line', return_value=[('(Twice)', 9, 147, 96)]):
+            lyric = _word('Lord.', 40, 82)
+            words = byz_repeats.scan(grey, [lyric, _word('(Twice)-', 120, 82)])
+            self.assertEqual([w['text'] for w in words], ['Lord.', '(Twice)'])
+            lyrics, marks = byz_repeats.read(words, [dict(y=60)], [dict(row=0)])
+            self.assertEqual(lyrics, [lyric])
+            self.assertEqual([m['text'] for m in marks], ['(Twice)'])
+        with patch('scorereader.ocr._line', return_value=[('(repeat Stichera B)', 8, 125, 95)]):
+            words = byz_repeats.scan(grey, [])
+            _, marks = byz_repeats.read(words, [dict(y=60)], [dict(row=0)])
+            self.assertEqual([m['text'] for m in marks], ['(repeat Stichera B)'])
+        with patch('scorereader.ocr._line', return_value=[('(Mode 2)', 8, 130, 95)]):
+            self.assertEqual(byz_repeats.scan(grey, []), [])
+
     def test_same_row_and_next_row_share_a_measure(self):
         rows = [dict(y=50), dict(y=100)]
         words = [_word('God', 15, 66), _word('(', 147, 66), _word('Repeat', 168, 66), _word(')', 189, 66)]

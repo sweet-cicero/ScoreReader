@@ -76,7 +76,7 @@ _RUBRIC = re.compile(
     r'|\(repeat this refrain after each verse of the [a-z]+\.\)'
     r'|\(sing the first set (?:twice|thrice), then sing the second set once, for a total of \d+\.'
     r"(?: other versions may also be sung at the [a-z]+['’]s discretion\.)?\)"
-    r'|\(repeat (?:stichera|sticheron|troparion) [a-z] “[^”]+”\)'
+    r'|\(repeat (?:stichera|sticheron|troparion) [a-z](?: “[^”]+”)?\)'
     r'|\(at this point the \w+ of the [\w ]+ is chanted \w+ times with its verse after the \w+ time\.\)'
     r'|\(repeat the \w+ above\)\.'
     r'|\(on [\w -]+, the above is repeated\.\)'

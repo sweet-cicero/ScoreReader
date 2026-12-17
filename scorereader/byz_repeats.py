@@ -6,6 +6,59 @@ import re
 from . import byz_tempo, expression
 
 
+def _brackets(grey):
+    """Pair round brackets of equal size and opposite curvature."""
+    import cv2
+    import numpy as np
+
+    width = grey.shape[1]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((grey < 180).astype('uint8'))
+    arcs = []
+    for n, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1):
+        if not (0.01 * width < h < 0.023 * width and 0.26 * h < w < 0.6 * h
+                and 0.11 * w * h < area < 0.35 * w * h):
+            continue
+        # An italic letter can enter the bounding box of a bracket.
+        mask = labels[y:y + h, x:x + w] == n
+        edge = max(1, round(0.12 * h))
+        ends = np.nonzero(mask[:edge] | mask[-edge:])[1]
+        middle = np.nonzero(mask[round(0.45 * h):round(0.55 * h)])[1]
+        if not ends.size or not middle.size:
+            continue
+        curve = ends.mean() - middle.mean()
+        if abs(curve) > 0.15 * w:
+            arcs.append((x, y, w, h, area, curve))
+    for x, y, w, h, area, curve in arcs:
+        if curve <= 0:
+            continue
+        for a, b, u, v, size, bend in arcs:
+            if (bend < 0 and 2.8 * h < a - x < 11 * h and abs(y - b) < 0.2 * h
+                    and abs(h - v) < 0.18 * h and abs(w - u) < 0.22 * w and abs(area - size) < 0.3 * area):
+                yield x, min(y, b), a + u, max(y + h, b + v)
+
+
+def scan(grey, words):
+    """Read a parenthesized repeat at the end of a scanned melody row."""
+    from .ocr import _line
+
+    result = list(words)
+    for x, top, right, bottom in _brackets(grey):
+        pad = round(0.25 * (bottom - top))
+        crop = grey[max(0, top - pad):bottom + pad, max(0, x - pad):right + pad]
+        try:
+            tokens = _line(crop, lang='eng', psm='7')
+        except OSError:
+            break
+        text = ' '.join(t[0] for t in tokens)
+        if not (text.startswith('(') and text.endswith(')') and expression.normalize(text) == 'repeat'):
+            continue
+        # Lyric OCR can append a syllable hyphen to the same instruction.
+        result = [w for w in result if not (x <= (w['x0'] + w['x1']) / 2 <= right
+                  and top <= (w['top'] + w['bottom']) / 2 <= bottom and w['text'].rstrip('-') == text)]
+        result.append(dict(text=text, x0=x, x1=right, top=top, bottom=bottom))
+    return result
+
+
 def annotations(page) -> list[dict]:
     """Read tempo signs and visible FreeText instructions."""
     words = byz_tempo.words(getattr(page, 'chars', []))
