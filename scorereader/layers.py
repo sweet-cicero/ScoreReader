@@ -154,7 +154,17 @@ def line_thickness(ink: np.ndarray, rows: list[float], x0: int, x1: int) -> floa
             last[idx[ok]] = nxt[ok]
             active[idx[~ok]] = False
         runs.append(last - first + 1)
-    return float(np.median(np.concatenate(runs))) if runs else 3.0
+    if not runs:
+        return 3.0
+    samples = np.concatenate(runs)
+    thick = float(np.median(samples))
+    # On a faded staff, only the whole rests can remain in the line rows.
+    # If their height sets the line thickness, staff removal erases the rests.
+    if len(rows) > 1 and samples.size <= 0.06 * xs.size * len(rows):
+        space = (rows[-1] - rows[0]) / (len(rows) - 1)
+        if thick > 0.4 * space:
+            return 3.0
+    return thick
 
 
 END_BAR = (0.5, 0.25, 0.9)  # a staff ends with a bar line where a column from this many staff spaces before its end to
