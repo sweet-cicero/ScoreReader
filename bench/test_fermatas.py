@@ -8,6 +8,77 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_narrow_handwritten_dome_above_staff(self):
+        ink = np.zeros((250, 410), np.uint8)
+        cv2.ellipse(ink, (210, 100), (12, 20), 0, 180, 360, 1, 4)
+        cv2.circle(ink, (210, 95), 4, 1, -1)
+        staff = dict(x0=5, x1=405, rows=[110, 130, 150, 170, 190])
+        layers = dict(bare=ink, space=20, staves=[staff])
+        self.assertEqual(len(fermatas(layers)), 1)
+        staff['rows'] = [145, 165, 185, 205, 225]
+        self.assertEqual(fermatas(layers), [])
+
+    def test_parallel_dome_over_a_broken_cup(self):
+        ink = np.zeros((365, 250), np.uint8)
+        staves = [dict(x0=5, x1=245, system=0, rows=list(range(y, y + 81, 20))) for y in (70, 220)]
+        cv2.ellipse(ink, (120, 56), (22, 20), 0, 180, 360, 1, 4)
+        cv2.circle(ink, (120, 54), 4, 1, -1)
+        cv2.circle(ink, (120, 332), 4, 1, -1)
+        for x in (103, 137):
+            cv2.rectangle(ink, (x - 2, 329), (x + 2, 340), 1, -1)
+        layers = dict(bare=ink, space=20, staves=staves)
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [True, False])
+        ink[329:341, 135:140] = 0
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [True])
+
+    def test_dome_touches_a_horizontal_line(self):
+        ink = np.zeros((250, 415), np.uint8)
+        staff = dict(x0=10, x1=400, rows=[110, 130, 150, 170, 190])
+        for x in (90, 305):
+            cv2.ellipse(ink, (x, 78), (24, 21), 0, 180, 360, 1, 5)
+            cv2.circle(ink, (x, 75), 4, 1, -1)
+        cv2.line(ink, (235, 57), (400, 57), 1, 5)
+        layers = dict(bare=ink, space=20, staves=[staff])
+        self.assertEqual(len(fermatas(layers)), 2)
+        cv2.circle(ink, (305, 75), 4, 0, -1)
+        self.assertEqual(len(fermatas(layers)), 1)
+
+    def test_notehead_inside_staff_does_not_form_a_cup(self):
+        ink = np.zeros((250, 410), np.uint8)
+        cv2.ellipse(ink, (90, 77), (24, 21), 0, 180, 360, 1, 4)
+        cv2.circle(ink, (90, 75), 4, 1, -1)
+        cv2.ellipse(ink, (300, 178), (14, 11), 0, 0, 180, 1, 4)
+        cv2.circle(ink, (300, 175), 3, 1, -1)
+        staff = dict(x0=5, x1=405, rows=[110, 130, 150, 170, 190])
+        layers = dict(bare=ink, space=20, staves=[staff])
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [True])
+
+    def test_handwritten_dome_just_before_a_system_cut(self):
+        ink = np.zeros((360, 280), np.uint8)
+        cv2.ellipse(ink, (100, 139), (29, 22), 0, 180, 360, 1, 4)
+        cv2.ellipse(ink, (100, 143), (5, 8), 0, 0, 360, 1, -1)
+        staves = [dict(x0=10, x1=260, top=0, bottom=156, rows=[20, 40, 60, 80, 100]),
+                  dict(x0=10, x1=260, top=230, bottom=350, rows=[250, 270, 290, 310, 330])]
+        layers = dict(bare=ink, space=20, staves=staves)
+        self.assertEqual(len(fermatas(layers)), 1)
+        staves.pop()
+        self.assertEqual(fermatas(layers), [])
+
+    def test_overlap_stops_one_pixel_before_a_system_cut(self):
+        ink = np.zeros((360, 280), np.uint8)
+        cv2.ellipse(ink, (100, 152), (26, 20), 0, 180, 360, 1, 4)
+        ink[230:236] = ink[150:156]
+        cv2.circle(ink, (100, 240), 4, 1, -1)
+        staves = [dict(x0=10, x1=260, top=0, bottom=156, rows=[20, 40, 60, 80, 100]),
+                  dict(x0=10, x1=260, top=230, bottom=350, rows=[250, 270, 290, 310, 330])]
+        layers = dict(bare=ink, space=20, staves=staves)
+        self.assertEqual(len(fermatas(layers)), 1)
+        # The dot at the cut cannot serve as a template for a complete fermata.
+        ink[230:246, 160:240] = ink[230:246, 60:140]
+        self.assertEqual(len(fermatas(layers)), 1)
+        ink[230:236, 113:] = 0
+        self.assertEqual(fermatas(layers), [])
+
     def test_dome_crossed_by_a_slur_on_a_parallel_staff(self):
         ink = np.zeros((340, 360), np.uint8)
         staves = [dict(x0=0, x1=360, rows=list(range(top, top + 81, 20))) for top in (76, 236)]

@@ -67,13 +67,14 @@ def _split_dome(bare, piece, x, y, dots, stats, staves, space):
     from .page import CUT_MARGIN
 
     high, wide = piece.shape
-    if not any(s.get('bottom') == y + high for s in staves):
+    gap = min((s['bottom'] - y - high for s in staves if s.get('bottom', 0) >= y + high), default=None)
+    if gap is None or gap > CUT_MARGIN:
         return None
     start = min((s['top'] for s in staves if s.get('top', 0) > y + high), default=None)
-    if start is None or _arc_shape(piece) is None:
+    if start is None or _arc_shape(piece, hand=True) is None:
         return None
     # Both strips retain a few rows of the same ink at the cut.
-    joint = bare[start:start + 2 * CUT_MARGIN, x:x + wide]
+    joint = bare[start:start + 2 * CUT_MARGIN - gap, x:x + wide]
     if not joint.size:
         return None
     overlap = piece[-len(joint):].any(axis=0) & joint.any(axis=0)
@@ -131,7 +132,8 @@ def _repeated_holds(bare: np.ndarray, staves: list[dict], space: float, holds: l
             samples.append(same[0])
         for sample in samples:
             # A strip boundary can separate the two parts of a sign.
-            if not sample['top'] <= sample['dot'][1] < sample['bottom']:
+            if (not sample['top'] <= sample['dot'][1] < sample['bottom']
+                    or any(sample['top'] < s.get('top', 0) <= sample['dot'][1] for s in staves)):
                 continue
             shape = bare[sample['top']:sample['bottom'], sample['x0']:sample['x1']]
             h, w = (round(n * scale) for n in shape.shape)
@@ -153,17 +155,20 @@ def _repeated_holds(bare: np.ndarray, staves: list[dict], space: float, holds: l
                     y = float((v + top + h / 2 + 2) / scale)
                     if not staff['x0'] < x < staff['x1']:
                         continue
-                    aligned = any(abs(s['x'] - x) <= space for s in holds)
-                    # A similar letter in the lyrics can lie far above the staff.
-                    if scores[v, u] < 0.75 and (not aligned or abs(y * scale - edge) > 40):
-                        continue
                     dx = round(x - sample['x'])
                     dy = round(y - (sample['top'] + sample['bottom']) / 2)
                     a, b, c, d = sample['dot']
                     dot = [a + dx, b + dy, c + dx, d + dy]
+                    ink_dot = bare[b + dy:d + dy + 1, a + dx:c + dx + 1]
+                    aligned = any(abs(s['x'] - x) <= space for s in holds)
+                    distance = abs(y * scale - edge)
+                    # A barline or slur can touch the dome. Require a solid dot below the arc.
+                    if scores[v, u] < 0.75 and not (aligned and distance <= 40):
+                        if (scores[v, u] < 0.7 or not dome or w < 20 or distance > 30
+                                or not ink_dot.size or ink_dot.mean() < 0.5):
+                            continue
                     # A staff line can erase the dot. Require an aligned mark and an arc at the line.
-                    if (not bare[b + dy:d + dy + 1, a + dx:c + dx + 1].any()
-                            and (not aligned or abs(y * scale - edge) > 8 or scores[v, u] < 0.75)):
+                    if not ink_dot.any() and (not aligned or distance > 8 or scores[v, u] < 0.75):
                         continue
                     hold = dict(x=x, x0=sample['x0'] + dx, x1=sample['x1'] + dx,
                                 top=sample['top'] + dy, bottom=sample['bottom'] + dy, dome=dome, dot=dot)
@@ -217,11 +222,47 @@ def _hand_holds(stats, labels, staves, space, holds, dots):
         for j in near:
             dx, dy, dw, dh, pixels = map(int, stats[j])
             delta = dy + dh / 2 - b if dome else b + high - dy - dh / 2
+            # A staff line can split a notehead into a dot and a shallow arc.
+            if any(s['rows'][0] < dy + dh / 2 < s['rows'][4] and s['x0'] < center < s['x1'] for s in staves):
+                continue
             if (0.56 * high <= delta <= high + 0.46 * space and 0.5 <= dw / dh <= 1.5
                     and pixels >= 0.55 * dw * dh and 0.1 * width <= dw <= 0.4 * width and dh <= 0.7 * space):
                 extra.append(dict(x=center, x0=a, x1=a + width, top=min(b, dy), bottom=max(b + high, dy + dh),
                                   dome=dome, dot=[dx, dy, dx + dw - 1, dy + dh - 1]))
                 break
+    return extra
+
+
+def _broken_cups(stats, dots, staves, space, holds):
+    """Check the two arms of a broken cup under a paired dome."""
+    if not holds or not dots:
+        return []
+    small = stats[dots]
+    extra = []
+    for upper, lower in zip(staves, staves[1:]):
+        if 'system' not in upper or upper['system'] != lower.get('system'):
+            continue
+        for dome in holds:
+            if not dome['dome'] or not 0 <= upper['rows'][0] - dome['bottom'] <= 4 * space:
+                continue
+            if any(not h['dome'] and abs(h['x'] - dome['x']) < space and
+                   abs(h['top'] - lower['rows'][4]) <= 5 * space for h in holds):
+                continue
+            for x, y, w, h, _ in small:
+                cx = float(x + w / 2)
+                if (abs(cx - dome['x']) > 0.5 * space or not 0.65 <= w / h <= 1.4
+                        or not 0 <= y - lower['rows'][4] <= 3 * space):
+                    continue
+                # Both arms must start near the dot and continue below it.
+                arms = [(a, b + height) for a, b, width, height, _ in small
+                        if 0.7 * space <= abs(a + width / 2 - cx) <= 1.15 * space
+                        and abs(b - y) <= 0.25 * space and height > 1.4 * width
+                        and 0.45 * space < height < 0.95 * space and b + height > y + h]
+                if len(arms) == 2 and (arms[0][0] < cx) != (arms[1][0] < cx):
+                    extra.append(dict(x=cx, x0=round(cx - space), x1=round(cx + space), top=int(y),
+                                      bottom=int(max(end for _, end in arms)), dome=False,
+                                      dot=[int(x), int(y), int(x + w - 1), int(y + h - 1)]))
+                    break
     return extra
 
 
@@ -293,15 +334,22 @@ def fermatas(layers: dict) -> list[dict]:
     for number in range(1, count):
         x, y, wide, high, area = (int(value) for value in stats[number][:5])
         shallow = high < ARC[2] * space
-        if not (ARC[0] * space <= wide <= ARC[1] * space and 0.70 * space <= high <= 2.5 * space
+        narrow = wide < ARC[0] * space
+        if not (1.2 * space <= wide <= ARC[1] * space and 0.70 * space <= high <= 2.5 * space
                 and 1.1 <= wide / high <= ARC[5] and area <= 0.60 * wide * high):
             continue
-        regular = high <= ARC[3] * space and wide / high >= ARC[4] and area <= ARC[6] * wide * high
+        regular = not narrow and high <= ARC[3] * space and wide / high >= ARC[4] and area <= ARC[6] * wide * high
         piece = labels[y:y + high, x:x + wide] == number
         rows = np.nonzero(piece[:, int(wide * 0.4):max(int(wide * 0.4) + 1, int(wide * 0.6))].any(axis=1))[0]
         if not len(rows):
             continue
         dome = bool(rows.mean() < high / 2)
+        # A small handwritten dome must sit directly above a staff.
+        if narrow:
+            if not dome or high < space or wide > 1.35 * high or area > 0.45 * wide * high:
+                continue
+            if not any(s['x0'] <= x <= s['x1'] and 0 <= s['rows'][0] - y - high <= space for s in staves):
+                continue
         if dome and (split := _split_dome(bare, piece, x, y, dots, stats, staves, space)):
             out.append(split)
             continue
@@ -313,9 +361,19 @@ def fermatas(layers: dict) -> list[dict]:
         hand = dome and any(st['x0'] <= x + wide / 2 <= st['x1']
                             and 0 <= st['rows'][0] - (y + high) <= 4 * space
                             for st in layers.get('staves', ()))
+        # A system cut can leave a dome and its dot at the end of the preceding strip.
+        if dome and not hand and not narrow and any(
+                0 <= s.get('bottom', 0) - y - high <= space for s in staves):
+            staff = next((s for s in staves if s.get('top', 0) > y + high), None)
+            hand = (staff is not None and 0 <= staff['rows'][0] - staff['top'] <= 2 * space
+                    and staff['x0'] <= x + wide / 2 <= staff['x1'])
         if inner is None and (not hand or _arc_shape(piece, hand=True) is None):
             continue
         for dot in dome_dots if dome else dots:
+            if narrow:
+                _, _, w, h, mass = stats[dot]
+                if mass < 0.6 * w * h or not 0.65 <= w / h <= 1.35:
+                    continue
             beside = (middles[dot][0] - (x + wide / 2)) / wide
             under = ((middles[dot][1] - y) if dome else (y + high - 1 - middles[dot][1])) / high
             printed = (inner is not None and stats[dot][3] <= DOT[1] * space
@@ -331,6 +389,7 @@ def fermatas(layers: dict) -> list[dict]:
     out.extend(c for c in cups if _paired_cup(c, out, staves, space))
     out.extend(_repeated_holds(bare, staves, space, out))
     out.extend(_hand_holds(stats, labels, staves, space, out, dots))
+    out.extend(_broken_cups(stats, dots, staves, space, out))
     if out and staves and 'grey' in layers:
         out.extend(_highlight_holds(layers['grey'], bare, stats, staves, space, out))
         out.extend(_faint_domes(layers['grey'], stats, dots, staves, space, out))
