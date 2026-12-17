@@ -5,13 +5,31 @@ from fractions import Fraction
 from bench.audit_markings import check_exports
 from bench.test_abc_roundtrip import _note
 from scorereader.dynamics import attach
-from scorereader.vector import _held_rests, _shared_rests
+from scorereader.vector import _held_rests, _melody_rests, _shared_rests
 
 
 class VectorRestTest(unittest.TestCase):
     def setUp(self):
         self.staves = [dict(index=i, system=i // 2, number=i % 2, x0=20, x1=320, gap=10,
                             lines=[100 + i * 120 + 10 * j for j in range(5)]) for i in range(4)]
+
+    def test_chant_entry_after_a_quarter_rest(self):
+        from scorereader.music import held
+
+        notes = [_note(0, 1, 1, 'G', 4, x=70), _note(1, 2, 1, 'A', 4, x=140)]
+        rests = _melody_rests(notes, [20, 320], {}, {40: Fraction(1)}, 10)
+        self.assertEqual([(r['onset'], r['length']) for r in rests], [(0, 1)])
+        drone, = held([notes], [[dict(x=70)]], lambda _: _note(0, 1, 1, 'C', 4, x=70), 10, {})
+        self.assertEqual([(n['onset'], n['length']) for n in drone], [(1, 3)])
+        bars = [dict(notes=notes, rests=rests, key=0, clef='G')]
+        level, = attach(self.staves[:1], {0: bars}, [dict(mark='p', x=140, y=80)])
+        self.assertEqual(level['onset'], 2)
+        self.assertEqual(check_exports([bars, [dict(notes=drone, key=0, clef='G')]], {1: 'Ison'}), {})
+
+    def test_ambiguous_rest_before_two_voices(self):
+        notes = [_note(0, 1, v, 'G', 4, x=100) for v in (1, 2)]
+        self.assertEqual(_melody_rests(notes, [20, 320], {}, {50: 1}, 10), [])
+        self.assertEqual(_melody_rests(notes[:1], [20, 65, 320], {}, {50: 1, 95: 1}, 10), [])
 
     def test_shared_rest_columns(self):
         rests = _shared_rests(self.staves, {

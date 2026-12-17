@@ -2432,6 +2432,16 @@ def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float
             break
 
 
+def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, centered: dict, space: float) -> list[dict]:
+    """Restore rests in one melody before the reader calculates the ison durations."""
+    rests = held_rests
+    if centered and notes and len({n['voice'] for n in notes}) == 1:
+        # An offset rest can belong to another voice. A centered rest before the first note delays the entry.
+        first = min(n['x'] for n in notes)
+        rests = {**rests, **{x: d for x, d in centered.items() if x + space < first}}
+    return _held_rests(notes, edges, rests, space)
+
+
 def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: float) -> list[dict]:
     """Restore shared rests and rests with fermatas in bars that also contain notes."""
     if not notes or not rests:
@@ -3138,11 +3148,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         'key': key_at(rest_x),
                         'system': sys_id,
                     })
+            pauses_by_bar = [_melody_rests(bar, bars[index], held_rests.get(index, {}),
+                                           centered.get(index, {}) if width == 1 else {}, gap) for bar in melody]
             ison = held(melody, marks, lambda event: build_staff(
                 staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]],
             )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
-                pauses = _held_rests(bar, bars[index], held_rests.get(index, {}), gap)
+                pauses = pauses_by_bar[number]
                 if number < len(opening):
                     # A tempo can start on a printed rest before any notes on this staff.
                     left = opening[number - 1] if number else staff['x0']
