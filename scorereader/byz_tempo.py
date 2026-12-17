@@ -156,6 +156,26 @@ def scanned_words(grey) -> list[dict]:
     return words
 
 
+def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict]) -> bool:
+    """Check for an ison over an oligon in the opening phrase of a scan."""
+    import cv2
+
+    if not any(w['text'] in _NAMES and w['top'] <= row['y1'] for w in tempos):
+        return False
+    width = right - left
+    crop = clean[row['y0']:row['y1'] + 1, left:right]
+    if not 1.5 * crop.shape[0] <= width <= 3 * crop.shape[0]:
+        return False
+    # The upper hook and the lower stroke span the same column.
+    rects = cv2.connectedComponentsWithStats((crop < 190).astype('uint8'))[2][1:]
+    bars = sorted((y, h) for x, y, w, h, area in rects if w >= 0.8 * width and area > 0.04 * width ** 2)
+    if len(bars) != 2:
+        return False
+    (upper, hook), (lower, stroke) = bars
+    return (0.23 * width < hook < 0.4 * width and 0.08 * width < stroke < 0.2 * width
+            and 0 < lower - upper - hook < 0.1 * width)
+
+
 def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> list[dict]:
     """Apply a header tempo to the next row. Apply an inline sign to the next neume."""
     tempos = {}

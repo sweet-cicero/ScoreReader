@@ -92,6 +92,20 @@ class ByzantineTempoTest(unittest.TestCase):
             with patch.object(byz_tempo, 'scanned_header', return_value=[rate]):
                 self.assertEqual(byz_tempo.scanned_words(image), [rate])
 
+    def test_accented_ison_in_an_opening_phrase(self):
+        image = np.full((100, 140), 255, np.uint8)
+        image[36:46, 25:112] = 0
+        image[18:46, 25:33] = 0
+        row = dict(y0=15, y1=65)
+        sign = dict(text='𝂟', top=2)
+        self.assertFalse(byz_tempo.opening_ison(image, row, 20, 120, [sign]))
+        image[52:65, 20:120] = 0
+        self.assertTrue(byz_tempo.opening_ison(image, row, 20, 120, [sign]))
+        for other in [[], [dict(sign, top=80)], [dict(sign, text='♩ = 88')]]:
+            self.assertFalse(byz_tempo.opening_ison(image, row, 20, 120, other))
+        image[18:36, 25:33] = 255
+        self.assertFalse(byz_tempo.opening_ison(image, row, 20, 120, [sign]))
+
     def test_staffless_page_keeps_original_image(self):
         original, flat = object(), object()
         with patch.object(cli, 'load', return_value=(original, 'test')), \

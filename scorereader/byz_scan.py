@@ -1833,6 +1833,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         chosen_sids = [int(np.argmax(step_p[i, :n_cls_g])) for i in range(len(col_meta))]
         reset_actions = {}
 
+    scan_tempos = [] if pdf_words else byz_tempo.scanned_words(grey)
+
     # Emit Byzantine events cleanly along the decoded pitch trajectory
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
     alter_map = dict(alter_map_init)
@@ -1843,6 +1845,13 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     for idx, (ri, x0, x1) in enumerate(col_meta):
         s_id = chosen_sids[idx]
         s_cls = STEP_CLASSES[s_id]
+        # The classifier can reject the accented ison at the start of a repeated pitch.
+        if (ri == 0 and s_cls == 'non_note' and idx not in reset_actions
+                and any(0 <= idx + 2 * d < len(col_meta) and col_meta[idx + 2 * d][0] == ri
+                        and STEP_CLASSES[chosen_sids[idx + d]] == STEP_CLASSES[chosen_sids[idx + 2 * d]] == (0,)
+                        for d in (-1, 1))
+                and byz_tempo.opening_ison(clean, rows[ri], x0, x1, scan_tempos)):
+            s_cls = (0,)
         if s_cls == 'non_note':
             act_entry = reset_actions.get(idx)
             if act_entry is not None and act_entry[0] == 'stanza':
@@ -1969,7 +1978,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         return None
 
     # Attach lyrics (prefer PDF-extracted words if present on outlined/BZ PDFs, else OCR words)
-    words = pdf_words if pdf_words else ocr_words + byz_tempo.scanned_words(grey)
+    words = pdf_words if pdf_words else ocr_words + scan_tempos
     repeats = []
     if words:
         # Build row dicts in pixel coordinates compatible with byzantine._attach_lyrics (scale tolerantly!)
