@@ -1686,12 +1686,14 @@ def _staves(level: list[dict], signs: list[dict]) -> list[dict]:
     """The staves: {'lines': the heights of the five lines from the top, 'gap', 'x0', 'x1'}."""
     staves = []
     long = [line for line in _joined(level) if line['x1'] - line['x0'] >= LONG]
-    # Lines at one height (a thick line drawn as hairlines, or the two halves of a line) are one line.
+    # Join hairlines and small breaks. Keep separate columns apart even if some lines have the same height.
     rows: list[dict] = []
     for line in sorted(long, key=lambda line: line['y']):
-        if rows and line['y'] - rows[-1]['ys'][-1] <= 0.9:
-            rows[-1]['ys'].append(line['y'])
-            rows[-1]['x0'], rows[-1]['x1'] = min(rows[-1]['x0'], line['x0']), max(rows[-1]['x1'], line['x1'])
+        row = next((r for r in reversed(rows) if line['y'] - r['ys'][-1] <= 0.9
+                    and max(line['x0'], r['x0']) - min(line['x1'], r['x1']) <= GAPS[1]), None)
+        if row:
+            row['ys'].append(line['y'])
+            row['x0'], row['x1'] = min(row['x0'], line['x0']), max(row['x1'], line['x1'])
         else:
             rows.append({'ys': [line['y']], 'x0': line['x0'], 'x1': line['x1']})
     for row in rows:
@@ -2290,13 +2292,18 @@ def _read(staves, signs, level, upright, shapes, words, title,
             stop = min(p[1] for p in pts)
             sbot = max(p[1] for p in pts)
             left_braces.append((sx0, sx1, stop, sbot))
-    system = 0
+    system = -1
     for index, staff in enumerate(staves):
-        if index:
-            upper = staves[index - 1]
+        # A short response in another column can sit between the two staves of a system.
+        upper = next((s for s in reversed(staves[:index])
+                      if max(s['x0'], staff['x0']) < min(s['x1'], staff['x1'])), None)
+        joins = False
+        if upper:
             ug = upper['gap']
             joins = any(stroke['top'] <= upper['bottom'] + 0.5 * ug and stroke['bottom'] >= staff['top'] - 0.5 * staff['gap']
-                        and upper['x0'] - 3 * ug <= stroke['x'] <= upper['x1'] + ug for stroke in upright)
+                        and upper['x0'] - 3 * ug <= stroke['x'] <= upper['x1'] + ug
+                        and staff['x0'] - 3 * staff['gap'] <= stroke['x'] <= staff['x1'] + staff['gap']
+                        for stroke in upright)
             if not joins and abs(staff['x0'] - upper['x0']) <= 2.0 * ug:
                 joins = any(
                     sx1 - sx0 <= 3.5 * ug
@@ -2304,9 +2311,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     and stop <= upper['top'] + 1.5 * ug and sbot >= staff['bottom'] - 1.5 * staff['gap']
                     for sx0, sx1, stop, sbot in left_braces
                 )
-            if not joins:
-                system += 1
-        staff['system'] = system
+        if joins:
+            staff['system'] = upper['system']
+        else:
+            system += 1
+            staff['system'] = system
     for staff in staves:
         staff['number'] = sum(1 for other in staves if other['system'] == staff['system'] and other['index'] < staff['index'])
     # Heads: each on the staff whose lines and spaces it fits, the nearest first.
