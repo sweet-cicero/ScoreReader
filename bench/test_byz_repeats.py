@@ -42,6 +42,8 @@ class ByzantineRepeatTest(unittest.TestCase):
         lyrics, marks = byz_repeats.read(words, rows, events)
         self.assertEqual(lyrics, [words[0], words[2]])
         self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Thrice)', 0)])
+        response = [_word('mercy.', 55, 200), _word('(Thrice)', 78, 200)]
+        self.assertEqual(byz_repeats.read(response, rows, events), (response, []))
 
     def test_repeat_after_the_last_syllable_on_the_melody_row(self):
         rows = [dict(top=30, y=50), dict(top=80, y=100)]

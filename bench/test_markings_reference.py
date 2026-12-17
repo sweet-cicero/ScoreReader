@@ -59,6 +59,20 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(row['marks'], [dict(mark='repeat', x=len(text) * 2.5, y=40 * i - 6.6, size=20)
                                         for i, text in enumerate(labels)])
 
+    def test_count_in_a_spoken_response_in_one_print_operation(self):
+        words = _run('Times', 'Reader: Holy God, Holy Mighty, Holy Immortal, have mercy on us.')
+        words['chars'] += _run('Times', '(3x)', y=104)['chars']
+        words['chars'] += _run('Times', 'Glory to the Father', y=128)['chars']
+        self.assertEqual(_page([words])['marks'], [])
+        rotated = dict(words, dir=(0, 1), chars=[(code, gid, (y, x), (b, a, d, c))
+                                                for code, gid, (x, y), (a, b, c, d) in words['chars']])
+        self.assertEqual(_page([rotated])['marks'], [])
+
+    def test_repeat_with_ordinal_and_quotation(self):
+        words = 'Repeat First Sticheron: "I have been entrusted . . . "'
+        self.assertEqual(_page([_run('Times-Italic', words)])['marks'],
+                         [dict(mark='repeat', x=len(words) * 2.5, y=73.4, size=20)])
+
     def test_repeat_in_separate_print_operations(self):
         row = _page([_run('BookAntiqua', '3'), _run('BookAntiqua', 'x', x=5),
                      _run('Optima-Bold', '3', y=120), _run('Optima-Bold', ' ', x=5, y=120),

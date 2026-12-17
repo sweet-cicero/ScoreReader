@@ -97,7 +97,7 @@ _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?',
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_CUE = re.compile(
     r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the preceding sticheron[,:]'
-    r'|the above sticher(?:on|a)[,:]|the refrain)?'
+    r'|the above sticher(?:on|a)[,:]|(?:first|second|third|fourth) sticheron:|the refrain)?'
     r'\s*[“"][^”"]+[”"](?:\s+above\))?'
     r'|\brepeat\s+(?:idiomelon|prosomion)\s+\d+\.?(?=\s*$)', re.I,
 )
@@ -267,6 +267,11 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
     # separate staves. Split at the change in baseline before matching words.
     # On a rotated page the baseline runs vertically. Keep prose punctuation with the preceding word.
     vertical = abs(span.get('dir', (1, 0))[1]) > 0.95
+    if vertical and len(span['chars']) > 40:
+        # A rotated booklet can put a spoken prayer and its count in one text operation.
+        text = ''.join(chr(c[0]) for c in span['chars'])
+        if re.match(r'\s*(?:reader|priest|choir):', text, re.I) and not any(s['font'] in _FONTS for s in spans):
+            return
     run = []
     for char in span['chars']:
         if vertical:
@@ -434,8 +439,8 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
             # A count on the next line can belong to a paragraph of spoken text.
             command = command and not any(
                 s['font'] == font and s['size'] == size and s['chars']
-                and 0.85 * size < y - s['chars'][-1][2][1] < 1.5 * size
-                and len(''.join(chr(a[0]) for a in s['chars']).split()) > 4 for s in spans)
+                and len(''.join(chr(a[0]) for a in s['chars']
+                                if 0.85 * size < y - a[2][1] < 1.5 * size).split()) > 4 for s in spans)
         elif count.isupper() and not count.startswith('('):
             # A lyric can divide "THRICE-HOLY" between two notes.
             command = command and not any(

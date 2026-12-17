@@ -119,6 +119,9 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         row = max((e['row'] for e in events if precedes(rows[e['row']])), default=None)
         if row is None or (row, text) in seen:
             continue
+        # A spoken response in the paragraph below the music can have its own count.
+        if count and y - rows[row]['y'] > 3 * height:
+            continue
         seen.add((row, text))
         repeats.append(dict(mark='repeat', text=text, staff=row, placement='below',
                             x=(x0 + x1) / 2, y=y, box=[x0, top, x1, bottom]))

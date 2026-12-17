@@ -255,7 +255,12 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark == 'repeat':
-        if _key(word['text']) in ('sing', 'sung') and before and not after:
+        if (_key(word['text']) in ('sing', 'sung') and before
+                and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
+            # An italic measure number can sit immediately before the command.
+            if (before['text'].isdigit() and before.get('fontname') != word.get('fontname')
+                    and re.search('italic|oblique', before.get('fontname', ''), re.I)):
+                return False
             # A tempo or verse heading can precede the count on the same baseline.
             if (before['text'] in ('-', '–') or (i >= 2 and _key(row[i - 2]['text']) in ('tone', 'verse')
                     and before['text'].rstrip(',').isdigit())):

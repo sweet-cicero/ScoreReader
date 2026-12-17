@@ -319,6 +319,11 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(mark['text'], text)
         prose = [_word(t, 20 + 25 * i) for i, t in enumerate('We sing 3 times'.split())]
         self.assertEqual(expression.vector(prose, staves), [])
+        credit = [_word(t, 20 + 25 * i) for i, t in enumerate('Troparion - sing 3 times'.split())]
+        credit.append(_word('Traditional', 405))
+        self.assertEqual(expression.vector(credit, staves)[0]['text'], 'sing 3 times')
+        number = dict(_word('128', 43), fontname='Times-Italic')
+        self.assertEqual(expression.vector([number, *credit[2:-1]], staves)[0]['text'], 'sing 3 times')
 
     def test_counts_outside_the_staff_and_above_two_endings(self):
         words = [dict(_word(t, x), fontname='Times-Italic') for t, x in
