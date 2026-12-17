@@ -786,6 +786,15 @@ def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
     return kept
 
 
+def _has_system_barline(columns, x: int, radius: int, minimum: float) -> bool:
+    # Aligned stems can cross a full staff in one section of a choir.
+    # Require ink on at least half the staves if the barline detector found no barline.
+    left = max(0, x - radius)
+    right = x + radius + 1
+    count = sum(col[left:right].max(initial=0.0) >= minimum for col in columns)
+    return count >= 2 and 2 * count >= len(columns)
+
+
 def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict, kept: dict) -> None:
     """Finds paired handwritten post-barline mid-score time signatures (e.g. Karam 3/4, 4/4) whose digits
     protrude 0.25..1.10*sp outside the staff, verified across >=2 staves of a system via TimeNet."""
@@ -973,11 +982,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                         fx = float(hx_peak)
                         if any(abs(fx - ex) <= 1.2 * sp_sys for ex in all_bxs):
                             continue
-                        n_agree = sum(
-                            1 for cov in st_bar_cols
-                            if cov[max(0, hx_peak - rad_s):min(w, hx_peak + rad_s + 1)].max(initial=0.0) >= _min_ag_m
-                        )
-                        if n_agree >= 2:
+                        if _has_system_barline(st_bar_cols, hx_peak, rad_s, _min_ag_m):
                             all_bxs.append(fx)
         # Also check right after clef/key (`ends[si]`) for paired handwritten opening/system-start meters
         # (e.g. Karam 3/4, 4/4 on theophany-kontakion--s2 and forerunner-nativity-kontakion) missed by start_sign().
