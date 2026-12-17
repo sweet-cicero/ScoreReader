@@ -126,6 +126,19 @@ class ExpressionTest(unittest.TestCase):
         result, = markings.attach(_STAVES, {0: [dict(notes=[tied, entry])]}, [mark])
         self.assertEqual(result['onset'], 1)
 
+    def test_small_solo_cue_before_a_lyric(self):
+        cue = dict(_word('(solo)', 150, width=25), top=71, bottom=81)
+        lyric = _word('Christ', 179, width=30)
+        mark, = expression.vector([cue, lyric], _STAVES)
+        self.assertEqual((mark['text'], mark['target_x']), ('(solo)', 194))
+        self.assertEqual(expression.without_markings([cue, lyric], [mark]), [lyric])
+        # The cue can start over the last note of the previous measure.
+        bars = [dict(notes=[dict(x=x, voice=1, onset=0, length=1)]) for x in (145, 194)]
+        event, = markings.attach(_STAVES, {0: bars}, [mark])
+        self.assertEqual((event['bar'], event['onset']), (1, 0))
+        self.assertEqual(expression.vector([_word('Tenor', 125), cue, lyric], _STAVES), [])
+        self.assertEqual(expression.vector([dict(cue, text='solo'), lyric], _STAVES), [])
+
     def test_singer_cues_exclude_part_names_and_lyrics(self):
         for line in ('Soprano solo', 'Solo violin', 'T. solo', 'The solo ends', 'echo', 'Solo:', 'a solo)'):
             words = [_word(t, 30 + 25 * i) for i, t in enumerate(line.split())]

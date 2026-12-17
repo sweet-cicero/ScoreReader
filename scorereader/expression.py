@@ -198,6 +198,15 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     return match
 
 
+def _cue_lyric(word: dict, after: dict | None) -> bool:
+    """A small cue in parentheses can precede the first syllable on the same line."""
+    if not after or word['text'].lower() not in ('(solo)', '(tutti)'):
+        return False
+    height = word['bottom'] - word['top']
+    return (0 <= after['x0'] - word['x1'] <= height and after['text'][:1].isalpha()
+            and after['bottom'] - after['top'] > 1.1 * height)
+
+
 def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> bool:
     word = row[i]
     before = row[i - 1] if i > 0 else None
@@ -209,6 +218,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
             if not neighbor or gap > 2 * height or neighbor['text'].lower() == 'div.':
+                continue
+            if neighbor is after and _cue_lyric(word, after):
                 continue
             if re.fullmatch(r'[mpfsz]+', neighbor['text'].strip('’'), re.I):
                 continue
@@ -592,6 +603,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 # Short parenthesized cues can sit between the solo and the first chord.
                 if text.lower() in ('(solo)', '(tutti)'):
                     target = x
+                    if end < len(row) and _cue_lyric(word, row[end]):
+                        target = (row[end]['x0'] + row[end]['x1']) / 2
                 if mark == 'maestoso':
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 if opening:
