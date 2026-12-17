@@ -148,6 +148,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             return bi, min(shared, key=lambda e: e.get('voice', 1))
+        if mark in ('breath-mark', 'caesura') and not event.get('rest'):
+            # A small shift between chord heads must not move a pause to the other voice.
+            for note in bars[bi]['notes']:
+                if (not note.get('rest') and note.get('voice', 1) == preferred and 'x' in note
+                        and note['onset'] == event['onset'] and note['length'] == event['length']
+                        and abs(note['x'] - event['x']) <= 0.25 * space):
+                    return bi, note
         if not after and mark not in _DIRECTION_MARKS and not event.get('rest'):
             # Shifted heads in a chord can put the wrong voice closer to a mark.
             for note in bars[bi]['notes']:
