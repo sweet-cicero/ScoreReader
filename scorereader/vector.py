@@ -2877,11 +2877,15 @@ def _displaced_wholes(plan: list, gap: float) -> None:
 
 
 def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) -> dict[int, int]:
-    """Find matching short barlines on different staves of one system."""
-    groups = {}
+    """Find short barlines that repeat across staves or systems."""
+    groups, single = {}, {}
     for staff in staves:
         gap = staff['gap']
         index = staff['index']
+        local = [h for h in heads if h['staff'] == index]
+        # A second staff can carry only the sustained ison.
+        solo = not any(h['staff'] != index and not h.get('whole')
+                       and staves[h['staff']]['system'] == staff['system'] for h in heads)
         for number, stroke in enumerate(upright):
             x = stroke['x']
             if not staff['x0'] < x <= staff['x1'] + 0.2 * gap:
@@ -2889,16 +2893,27 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
             start = (stroke['top'] - staff['top']) / gap
             end = (stroke['bottom'] - staff['top']) / gap
             # Some chant scores use a tick across the top line or a stroke down to the middle line.
-            tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.12
+            tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.23
             if not tick and not (abs(start) <= 0.12 and abs(end - 2) <= 0.12):
                 continue
-            if any(h['staff'] == index and h['x0'] - 0.2 * gap <= x <= h['x1'] + 0.2 * gap for h in heads):
+            if any(h['x0'] - 0.2 * gap <= x <= h['x1'] + 0.2 * gap for h in local):
                 continue
-            groups.setdefault((staff['system'], tick), []).append((number, index, x, gap))
+            if not tick or abs(end - 0.5) <= 0.12:
+                groups.setdefault((staff['system'], tick), []).append((number, index, x, gap))
+            if (solo and any(h['cx'] < x for h in local)
+                    and not any(h['x0'] - gap <= x <= h['x1'] + gap for h in local)):
+                single.setdefault(tick, []).append((number, index, x, gap))
     bars = {}
     for group in groups.values():
         for number, index, x, gap in group:
             if any(other != index and abs(x - xx) <= 0.1 * gap for _, other, xx, _ in group):
+                bars[number] = index
+    for group in single.values():
+        if len({staves[index]['system'] for _, index, _, _ in group}) < 3:
+            continue
+        for number, index, x, gap in group:
+            # A tick at the right edge confirms the pattern without starting another measure.
+            if x < staves[index]['x1'] - gap:
                 bars[number] = index
     return bars
 
