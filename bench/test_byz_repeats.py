@@ -118,6 +118,7 @@ class ByzantineRepeatTest(unittest.TestCase):
 
     def test_condition_and_count_near_the_notes(self):
         for text in ('(three times)', '[twice]', '(Then, repeat the above.)', 'Then repeat the above.',
+                     '(Sung twice)', '(repeat if necessary)', '(Repeat this Refrain after each verse of the priest.)',
                      '[Repeat Thou hast shown forth... with the refrain]',
                      '(On the Sunday before Theophany, the above is repeated.)'):
             words = [_word(t, 22 * i, 98) for i, t in enumerate(text.split())]
@@ -127,6 +128,13 @@ class ByzantineRepeatTest(unittest.TestCase):
         for text in ('(three times)', 'Let us repeat the above', 'twice by the choir'):
             words = [_word(t, 22 * i, 190) for i, t in enumerate(text.split())]
             self.assertEqual(byz_repeats.read(words, [dict(y=100)], [dict(row=0)]), (words, []))
+
+    def test_third_ending_beside_the_first_neume(self):
+        words = [_word('3rd', 20, 112), _word('Time:', 44, 112)]
+        events = [dict(row=0), dict(row=0), dict(row=1), dict(row=1)]
+        lyrics, marks = byz_repeats.read(words, [dict(y=50), dict(y=100, top=80)], events)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([(m['staff'], m['_event'], m['text']) for m in marks], [(1, 2, '3rd Time:')])
 
     def test_quoted_title_in_an_annotation(self):
         data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)

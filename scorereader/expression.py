@@ -22,7 +22,7 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
-_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when'}
+_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
@@ -70,6 +70,9 @@ _RUBRIC = re.compile(
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
     r'|then,? repeat the above\.'
     r'|when repeated immediately'
+    r'|\((?:3rd|final) time\)|3rd time:'
+    r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
+    r'|\(repeat this refrain after each verse of the [a-z]+\.\)'
     r'|\(repeat (?:stichera|sticheron|troparion) [a-z] “[^”]+”\)'
     r'|\(at this point the \w+ of the [\w ]+ is chanted \w+ times with its verse after the \w+ time\.\)'
     r'|\(repeat the \w+ above\)\.'

@@ -83,7 +83,7 @@ def _instructions(words, rows, events):
         return
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
-        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then')
+        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd')
                 or word['text'].lower().startswith(('(on', '(at', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
@@ -120,6 +120,9 @@ def _instructions(words, rows, events):
                 row = events[target]['row']
             else:
                 row = prior[-1]
+                if key == '3rd':
+                    # The ending label sits to the left of its first neume.
+                    target = next(i for i, e in enumerate(events) if e['row'] == row)
                 if expression._SHORT_COUNT.fullmatch(text) and y - rows[row]['y'] > 3 * height:
                     break
             yield dict(mark='repeat', text=text, staff=row, placement='above' if target is not None else 'below',
