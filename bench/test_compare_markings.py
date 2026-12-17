@@ -45,6 +45,27 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(compare([ref], [mark]), ([], []))
         self.assertEqual(compare([ref], [dict(mark, ison=False)])[0], [ref])
 
+    def test_positions_cannot_verify_attachment(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref, report = Path(d) / 'labels', Path(d) / 'report'
+            wedge = dict(mark='crescendo', x=20, x2=87, y=105, staff=0, bar=0, voice=1,
+                         placement='above', onset=0, end_bar=1, end_onset=2)
+            row = dict(pdf='a', page=1, coverage='complete', marks=[wedge])
+            page = dict(page=1, mode='scan', marks=[wedge], errors={})
+            report.write_text(json.dumps(dict(pdf='a', pages=[page], errors={})))
+            ref.write_text(json.dumps(row))
+            self.assertEqual(evaluate(ref, [report], 'dynamics', io.StringIO())['exact_pages'], 1)
+            for field in ('staff', 'bar', 'voice', 'placement', 'onset', 'x2', 'end_bar', 'end_onset'):
+                partial = {k: v for k, v in wedge.items() if k != field}
+                ref.write_text(json.dumps(dict(row, marks=[partial])))
+                counts = evaluate(ref, [report], 'dynamics', io.StringIO())
+                self.assertEqual(counts['matched_pages'], 1)
+                self.assertEqual(counts['without_assignment'], 1)
+                self.assertEqual(counts['exact_pages'], 0)
+            ref.write_text(json.dumps(row) + '\n' + json.dumps(row))
+            with self.assertRaisesRegex(ValueError, 'Duplicate reference'):
+                evaluate(ref, [report], 'dynamics', io.StringIO())
+
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:
             ref, report = Path(d) / 'labels', Path(d) / 'report'

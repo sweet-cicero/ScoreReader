@@ -29,10 +29,20 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         delta = max(delta, abs(ref['x2'] - mark['x2']))
     size = ref.get('size', 16)
     tolerance = max(2, size * (0.5 if scan else 0.20))
-    for field in ('staff', 'bar', 'voice', 'placement', 'onset', 'end_bar', 'end_onset', 'ison'):
+    for field in ('staff', 'bar', 'voice', 'placement', 'onset', 'end_bar', 'end_onset', 'ison', 'text'):
         if field in ref and ref[field] != mark.get(field):
             return float('inf')
     return delta / tolerance
+
+
+def _has_assignment(mark: dict) -> bool:
+    """A printed position alone cannot verify the musical event in the export."""
+    fields = ['staff', 'bar', 'voice', 'onset']
+    if mark['mark'] not in ACCIDENTAL_ALTERS:
+        fields.append('placement')
+    if mark['mark'] in HAIRPINS:
+        fields.extend(('x2', 'end_bar', 'end_onset'))
+    return all(mark.get(key) is not None for key in fields)
 
 
 def compare(expected: list[dict], actual: list[dict], scan: bool = False) -> tuple[list, list]:
@@ -69,12 +79,18 @@ def evaluate(reference: Path, reports: list[Path], scope: str, output) -> Counte
                     if key not in pages or page['mode'] != 'needs-fallback':
                         pages[key] = (page, hymn['errors'])
     counts = Counter()
+    seen = set()
     with reference.open() as stream:
         for line in stream:
             row = json.loads(line)
             key = (row['pdf'], row['page'])
+            if key in seen:
+                raise ValueError(f'Duplicate reference for {key[0]} page {key[1]}.')
+            seen.add(key)
             page, errors = pages.pop(key, ({}, {}))
             coverage = row['coverage']
+            if coverage not in ('complete', 'partial', 'unsupported', 'error'):
+                raise ValueError(f'Unknown reference coverage {coverage!r}.')
             counts[coverage] += 1
             ready = page.get('mode') in ('vector', 'scan', 'byzantine')
             if not ready:
@@ -83,16 +99,21 @@ def evaluate(reference: Path, reports: list[Path], scope: str, output) -> Counte
                 counts['export_or_read_errors'] += 1
             actual = [m for m in page.get('marks', ()) if (m['mark'] in DYNAMICS) == (scope == 'dynamics')]
             expected = row['marks']
+            incomplete = sum(not _has_assignment(mark) for mark in expected)
+            counts['without_assignment'] += incomplete
             misses, extras = compare(expected, actual, page.get('mode') == 'scan')
             counts['expected'] += len(expected)
             counts['matched'] += len(expected) - len(misses)
             counts['missed'] += len(misses)
             counts['extra' if coverage == 'complete' else 'unverified'] += len(extras)
             if ready and not misses and not extras and coverage == 'complete' and not page['errors'] and not errors:
-                counts['exact_pages'] += 1
-            if misses or extras or page.get('errors') or errors or not ready:
+                counts['matched_pages'] += 1
+                if not incomplete:
+                    counts['exact_pages'] += 1
+            if misses or extras or page.get('errors') or errors or not ready or (coverage == 'complete' and incomplete):
                 print(json.dumps(dict(pdf=key[0], page=key[1], coverage=coverage, mode=page.get('mode'),
-                                      missed=misses, unmatched=extras, errors=page.get('errors'), hymn_errors=errors)),
+                                      missed=misses, unmatched=extras, without_assignment=incomplete,
+                                      errors=page.get('errors'), hymn_errors=errors)),
                       file=output)
     counts['without_reference'] = len(pages)
     return counts
