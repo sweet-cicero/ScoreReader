@@ -47,6 +47,8 @@ def test_performance_text() -> None:
 def test_hairpin_paths() -> None:
     lines = [dict(pts=[(10, 90 + i), (70, y + i)]) for y in (86, 94) for i in (0, 0.1, 0.2)]
     lines.extend([dict(pts=[(10, 120), (70, 115)]), dict(pts=[(10, 122), (70, 117)])])
+    lines.extend([dict(pts=[(90, 140), (160, 143)]), dict(pts=[(90, 149), (160, 146)])])
+    lines.extend([dict(pts=[(180, 80), (189, 77)]), dict(pts=[(180, 80.6), (188.4, 82)])])
     curves = [
         dict(pts=[(30, 22), (80, 26), (30, 30)], linewidth=3.2, stroke=True),
         dict(pts=[(20, 50), (60, 46), (60, 47), (30, 50.5), (60, 54), (60, 55), (20, 51)], fill=True),
@@ -54,7 +56,7 @@ def test_hairpin_paths() -> None:
     ]
     marks = vector_dynamics.hairpins(SimpleNamespace(lines=lines, curves=curves))
     assert [(m['mark'], m['x'], m['x2']) for m in marks] == [
-        ('crescendo', 10, 70), ('crescendo', 20, 60), ('diminuendo', 30, 80),
+        ('crescendo', 10, 70), ('crescendo', 20, 60), ('diminuendo', 30, 80), ('diminuendo', 90, 160),
     ]
 
 

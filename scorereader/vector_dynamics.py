@@ -106,7 +106,12 @@ def hairpins(page) -> list[dict]:
             if abs(a2 - x2) > 1.5 or (b2 - b) * (y2 - y) >= 0:
                 continue
             left, right = abs(y - b), abs(y2 - b2)
-            if min(left, right) > 1.6 or not 2.4 <= max(left, right) <= 20:
+            # At a system break, a hairpin can continue with a partially open tip.
+            opening = max(left, right)
+            if min(left, right) > 0.42 * opening or not 2.4 <= opening <= 24:
+                continue
+            # A short accent can have two strokes of different lengths.
+            if x2 - x < 11 and (abs(x - a) > 0.3 or abs(x2 - a2) > 0.3):
                 continue
             mark = 'crescendo' if left < right else 'diminuendo'
             mid = (y + y2 + b + b2) / 4
