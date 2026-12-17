@@ -15,6 +15,27 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_fermata_between_systems(self):
+        from scorereader.markings import attach
+
+        staves = [dict(x0=10, x1=300, rows=[y + i * 10 for i in range(5)]) for y in (50, 160)]
+        bars = {i: [dict(notes=[dict(x=34, length=1, onset=0)])] for i in range(2)}
+        sign = _glyph('u', .66)
+        sign['bottom'] += 30
+        marks = detect(SimpleNamespace(chars=[sign]), {'Maestro'})
+        hold, = attach(staves, bars, marks)
+        self.assertEqual((hold['placement'], hold['staff']), ('below', 0))
+
+    def test_anonymous_noteworthy_font(self):
+        from scorereader.vector import _signs
+
+        page = SimpleNamespace(chars=[_glyph(ch, .4, x=i * 12, font='ABCDEF+TT1')
+                                      for i, ch in enumerate('akkkkkkkkyIt\uf082')])
+        signs, _, fonts = _signs(page)
+        marks = detect(page, fonts, signs)
+        self.assertEqual([m['mark'] for m in marks], ['fermata', 'breath-mark', 'fermata'])
+        self.assertEqual([m['placement'] for m in marks if m['mark'] == 'fermata'], ['above', 'below'])
+
     def test_large_commas_above_the_staff(self):
         staff = dict(x0=10, x1=220, lines=[100, 105, 110, 115, 120])
         comma = dict(text=',', x0=50, x1=55, top=79, bottom=99, fontname='Times-Bold')

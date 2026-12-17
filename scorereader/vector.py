@@ -124,6 +124,7 @@ NWC2 = {
     0x69: 'head whole', 0x6A: 'head half', 0x6B: 'head black',
     0x6C: 'rest 4', 0x6D: 'rest 2', 0x6E: 'rest 1', 0x6F: 'rest 1/2', 0x70: 'rest 1/4',
     0x7A: 'dot',
+    0x79: 'symbol fermata', 0x74: 'symbol fermata-below', 0x49: 'symbol breath-mark',
     0x82: 'flag up 1', 0x83: 'flag up 2', 0x84: 'flag up 3',
     0x87: 'flag down 1', 0x88: 'flag down 2', 0x89: 'flag down 3',
 }
@@ -1444,6 +1445,8 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                     except (UnicodeEncodeError, IndexError):
                         nwc_code = None
                 kind = NWC2.get(nwc_code) if nwc_code is not None else None
+                if kind and kind.startswith('symbol '):
+                    sign['symbol_font'] = 'NWC2STDA'
             # NWC2STDA upward flags sit ~2 staff spaces (0.40 * size) below the stem tip; downward flags sit right at it.
             if kind and kind.startswith('flag up '):
                 sign['y'] -= 0.40 * sign['size']

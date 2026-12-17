@@ -185,6 +185,9 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         if key not in seen:
             seen.add(key)
             marks.append(dict(mark=mark, x=x, y=y))
+            if mark == 'fermata':
+                # An inverted hold can lie closer to the next system than to its own staff.
+                marks[-1]['placement'] = 'below' if inverted else 'above'
             if inverted:
                 marks[-1]['fermata_inverted'] = True
 
@@ -233,7 +236,7 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         # A known glyph shape takes priority over a reused character code.
         sign = symbols.pop((char['x0'], y, width), None)
         if sign:
-            add(sign['kind'][7:], x, y, font, size)
+            add(sign['kind'][7:], x, y, sign.get('symbol_font', font), size)
         elif code in _COMBINED:
             for part in _COMBINED[code]:
                 add(part, x, y, font, size)
