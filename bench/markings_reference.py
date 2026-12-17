@@ -50,6 +50,9 @@ _FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys()
 _ACCIDENTALS = {'sharp', 'flat', 'natural'}
 _TERMS = {
     'allegro': 'allegro', 'andante': 'andante', 'moderato': 'moderato',
+    'presto': 'presto', 'allegretto': 'allegretto', 'adagio': 'adagio', 'andantino': 'andantino',
+    'largo': 'largo', 'lento': 'lento', 'maestoso': 'maestoso', 'marcato': 'marcato',
+    'rall': 'rallentando', 'rallentando': 'rallentando', 'piumosso': 'piu-mosso', 'menomosso': 'meno-mosso',
     'ritardando': 'ritardando', 'ritard': 'ritardando', 'rit': 'ritardando',
     'accel': 'accelerando', 'accelerando': 'accelerando', 'atempo': 'a-tempo',
     'dolce': 'dolce', 'espressivo': 'espressivo', 'espress': 'espressivo', 'espr': 'espressivo',
@@ -60,6 +63,8 @@ _TERMS = {
 }
 _PHRASE = re.compile(
     r'\b(?:d\s*\.\s*[cs]\.(?:\s*al\s*(?:fine|coda)\b)?|'
+    r'(?:presto|allegretto|adagio|andantino|largo|lento|maestoso|marcato|'
+    r'rall(?:entando)?|(?:pi[uù]|meno)\s+mosso)\b\.?|'
     r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
     r'dolce|espr(?:ess(?:ivo)?)?|cantabile|segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
     re.I,
@@ -168,11 +173,26 @@ def _offset(font: str, code: int, mark: str) -> float:
 def _text_marks(span: dict):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         return
-    chars = span['chars']
+    # A PDF can use a single text operation for the same direction on
+    # separate staves. Split at the change in baseline before matching words.
+    run = []
+    for char in span['chars']:
+        if run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
+                    or abs(run[-1][3][2] - char[2][0]) > 2 * span['size']):
+            yield from _line_marks(run, span['size'], span['font'])
+            run = []
+        run.append(char)
+    yield from _line_marks(run, span['size'], span['font'])
+
+
+def _line_marks(chars: list, size: float, font: str):
     text = ''.join(chr(c[0]) for c in chars)
     for match in _PHRASE.finditer(text):
-        key = re.sub(r'[\s.]', '', match[0]).lower()
-        if key not in _TERMS or (key == 'rit' and not re.search('italic|bold|oblique', span['font'], re.I)):
+        key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
+        if key not in _TERMS:
+            continue
+        if (key == 'rit' and not re.search('italic|bold|oblique', font, re.I)
+                and not (font.startswith('CIDFont+') and match[0].endswith('.'))):
             continue
         # Short abbreviations and common words can be syllables in the lyrics.
         if key in ('accel', 'espr', 'espress') and not match[0].endswith('.'):
@@ -181,9 +201,9 @@ def _text_marks(span: dict):
             continue
         if key == 'fine' and (text.strip() != match[0] or not match[0][0].isupper()):
             continue
-        x0, y = chars[match.start()][2]
+        prefix = re.search(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', text[:match.start()], re.I)
+        x0, y = chars[prefix.start() if prefix else match.start()][2]
         x1 = chars[match.end() - 1][3][2]
-        size = span['size']
         yield _entry(_TERMS[key], (x0 + x1) / 2, y - size * 0.33, size)
 
 

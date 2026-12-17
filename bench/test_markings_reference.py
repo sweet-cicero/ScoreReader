@@ -113,6 +113,15 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['marks']],
                          ['dal-segno-al-fine', 'allegro', 'ritardando', 'a-tempo'])
 
+    def test_directions_on_multiple_staves(self):
+        run = _run('Times', 'D.C. al Fine', y=100)
+        run['chars'].extend(_run('Times', 'D.C. al Fine', y=155)['chars'])
+        row = _page([run, _run('CIDFont+F3', 'poco rit.'), _run('Times-Italic', 'più mosso'),
+                     _run('Times', 'RIT'), _run('Times-Bold', 'Presto')])
+        self.assertEqual([m['mark'] for m in row['marks']],
+                         ['da-capo-al-fine', 'da-capo-al-fine', 'ritardando', 'piu-mosso', 'presto'])
+        self.assertEqual(row['marks'][2]['x'], 22.5)
+
 
 if __name__ == '__main__':
     unittest.main()
