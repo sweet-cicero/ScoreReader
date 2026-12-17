@@ -1,0 +1,37 @@
+"""Check independent PDF labels for metronome marks."""
+import unittest
+
+from bench.metronome_reference import tempo_marks
+
+
+def _span(font, text, x, y=90, **kwargs):
+    chars = []
+    for c in text:
+        chars.append((ord(c), 0, (x, y), (x, y - 8, x + 5, y + 2)))
+        x += 5
+    return dict(font=font, size=10, chars=chars, **kwargs)
+
+
+class MetronomeReferenceTest(unittest.TestCase):
+    def test_split_fonts_and_overprint(self):
+        beat = _span('Petrucci', 'h.', 8)
+        number = _span('Times', '= 70–78', 19)
+        result, = tempo_marks([number, beat, number])
+        self.assertEqual((result['mark'], result['text']), ('metronome', '𝅗𝅥. = 70–78'))
+        self.assertEqual(result['x'], 31)
+
+    def test_smufl_and_private_range(self):
+        first = _span('BravuraText', '\ueca5', 2)
+        second = _span('CIDFont', '\uf0f2\uf038\uf030\uf02d\uf038\uf034', 12, y=55)
+        labels = tempo_marks([first, _span('Text', '=90', 10), second])
+        self.assertEqual([label['text'] for label in labels], ['♩ = 90', '♩ = 80-84'])
+
+    def test_ignore_text_and_hidden_tempo(self):
+        text = _span('Times', 'q = 60', 10)
+        hidden = _span('Petrucci', 'q', 8, opacity=0)
+        unrelated = _span('Petrucci', 'q', 8, y=23)
+        self.assertEqual(tempo_marks([text, hidden, unrelated]), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

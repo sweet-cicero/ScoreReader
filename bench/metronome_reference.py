@@ -1,0 +1,48 @@
+"""Find printed metronome marks in the visible PyMuPDF character stream."""
+from __future__ import annotations
+
+import re
+
+_BEATS = {'♩': '♩', '𝅘𝅥': '♩', '♪': '♪', '𝅘𝅥𝅮': '♪', '𝅝': '𝅝', '𝅗𝅥': '𝅗𝅥',
+          '\ueca2': '𝅝', '\ueca3': '𝅗𝅥', '\ueca4': '𝅗𝅥', '\ueca5': '♩', '\ueca6': '♩',
+          '\ueca7': '♪', '\ueca8': '♪', '\uf0f2': '♩='}
+_LETTERS = {'h': '𝅗𝅥', 'q': '♩', 'w': '𝅝', 'e': '♪'}
+_FONTS = ('Maestro', 'Petrucci', 'EngraverText', 'Vivo', 'Anastasia')
+_TEMPO = re.compile(r'([𝅝𝅗𝅥♩♪]\.?)=([1-9]\d{1,2}(?:[–-][1-9]\d{1,2})?)(?!\d)')
+
+
+def tempo_marks(spans: list[dict]) -> list[dict]:
+    """Use the baseline of the beat glyph to reconstruct a printed equation."""
+    if not any(code in (61, 0xf03d, 0xf0f2) for span in spans for code, _, _, _ in span['chars']):
+        return []
+    chars, beats = [], []
+    for span in spans:
+        if span.get('type') == 3 or not span.get('opacity', 1) or span['size'] < 1:
+            continue
+        for code, _, (x, y), box in span['chars']:
+            private = 0xf000 <= code < 0xf100
+            ch = chr(code & 255 if private else code)
+            beat = _BEATS.get(chr(code))
+            if not beat and (private or span['font'].startswith(_FONTS)):
+                beat = _LETTERS.get(ch)
+            if beat:
+                beats.append((x, y, span['size'], beat))
+            elif ch in '=.-–0123456789\uecb7':
+                chars.append((x, y, box[2], '.' if ch == '\uecb7' else ch))
+    entries = {}
+    for x, y, size, beat in beats:
+        row = sorted({c for c in chars if x < c[0] <= x + 8 * size and abs(c[1] - y) < 0.22 * size})
+        text = beat
+        ends = [x] * len(beat)
+        for left, _, right, ch in row:
+            if left - ends[-1] > 1.35 * size:
+                break
+            text += ch
+            ends.append(right)
+        match = _TEMPO.match(text)
+        if match:
+            center = (x + ends[match.end() - 1]) / 2
+            label = f'{match[1]} = {match[2]}'
+            entries[round(x, 1), round(y, 1), label] = dict(
+                mark='metronome', text=label, x=round(center, 2), y=round(y - 0.24 * size, 2), size=round(size, 2))
+    return list(entries.values())
