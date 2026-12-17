@@ -64,3 +64,15 @@ class TempoRhythmTest(unittest.TestCase):
     def test_digorgon_keeps_the_extra_beat_of_a_klasma(self):
         notes = _events('Neanes', [0xE001, ('Neanes', 0xE0D0, 0), 0xE023, ('Neanes', 0xE0F4, 0)])
         self._check(notes, [Fraction(4, 3), Fraction(1, 3), Fraction(1, 3)])
+
+    def test_ez_digorgon_on_a_hyporrhoe(self):
+        notes = _events('EZ', [0x31, ('EZSpecialI', 0x47, 8), ('EZSpecialI', 0x67, 0), 0x30])
+        self._check(notes, [Fraction(1, 3)] * 3 + [1])
+
+    def test_dotted_digorgon_does_not_start_a_bar(self):
+        notes = _events('EZ', [0x30, 0x31, ('EZSpecialI', 0x47, 8), ('EZSpecialI', 0x2E, 0), 0x30])
+        self._check(notes, [1, Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 1])
+
+    def test_full_width_martyria_starts_a_bar(self):
+        notes = _events('EZ', [0x30, 0x31, ('EZSpecialI', 0x2E, 8), 0x30])
+        self._check(notes, [1, 1, 1], bar=1, onset=1)

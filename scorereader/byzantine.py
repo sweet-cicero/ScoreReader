@@ -379,7 +379,8 @@ EZ_SPEC1_TIME: dict[int, str] = {
     0x68: 'heteron_2note',  # 'h' heteron variant on 'O'/0xD7 (0.25, 0.75)
     0x44: 'digorgon',       # 'D' digorgon on hyporrhoe (0.5, 0.25, 0.25)
     0x64: 'digorgon',       # 'd' digorgon variant
-    0x67: 'argon_gorgon',   # 'g' argon on S1:'G' hyporrhoe (0.5, 0.5, 2.0)
+    0x67: 'digorgon_triplet',  # Digorgon above a hyporrhoe.
+    0x2E: 'digorgon_left',     # Dotted digorgon above a hyporrhoe.
     0x47: 'argon_gorgon',   # 'G' argon variant
     0x2A: 'gorgon',         # '*' gorgon on S1:'G' hyporrhoe (0.5, 0.5)
     0x53: 'gorgon',         # 'S' gorgon variant
@@ -1146,6 +1147,9 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (family == 'EZ' and _is_ez_barline(fn, cd))
             is_mart = (family == 'Neanes' and cd in NEANES_MARTYRIA) or (family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_MARTYRIA)
             is_high_mart_mark = (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x2F)
+            # The zero-width dot in EZSpecialI is a dotted digorgon above a hyporrhoe.
+            if family == 'EZ' and fn == 'EZSpecialI' and cd == 0x2E and it['x1'] - it['x0'] < 0.2 * it['size']:
+                is_mart = False
             if is_bar or is_mart or is_high_mart_mark:
                 if family == 'EZ':
                     prev_q = [qi for qi in q_indices if items[qi]['x0'] < it['x0'] - 0.05 or (abs(items[qi]['x0'] - it['x0']) <= 0.05 and qi < idx)]
@@ -1414,12 +1418,14 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 if first_i > 0:
                     events[first_i - 1]['length'] = Fraction(1, 2)
                 events[first_i]['length'] = Fraction(3, 2)
-            elif 'digorgon_triplet' in times and len(emitted_indices) == 2:
+            elif ('digorgon_triplet' in times or 'digorgon_left' in times) and len(emitted_indices) == 2:
                 # The preceding note and both notes of the compound share the last beat.
+                part = Fraction(1, 4) if 'digorgon_left' in times else Fraction(1, 3)
                 if first_i > 0:
                     prev = events[first_i - 1]
-                    prev['length'] = max(Fraction(1, 3), prev['length'] - Fraction(2, 3))
-                events[first_i]['length'] = events[last_i]['length'] = Fraction(1, 3)
+                    prev['length'] = max(1 - 2 * part, prev['length'] - 2 * part)
+                events[first_i]['length'] = part
+                events[last_i]['length'] += part - 1
             elif 'digorgon' in times:
                 if family == 'EZ' and len(emitted_indices) == 1:
                     # Single-note EZ digorgon sits on the middle note of a 3-note figure (prev=0.5, curr=0.25, next=0.25)
