@@ -443,6 +443,12 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                 return min(entries, key=lambda p: (p.time, p.voice))
     nearest = min(points, key=lambda p: abs(p.x - x))
     if 'rows' not in staff and symbol['mark'] in LEVELS:
+        # A section heading can push the level to the left of the forward repeat.
+        for edge, kind in staff.get('repeat_edges', ()):
+            if kind == 'repeat_forward' and 0 < edge - x <= 4 * space and x - nearest.x > 3 * space:
+                starts = [p for p in points if not p.rest and not p.onset and 0 < p.x - edge <= 5 * space]
+                if starts:
+                    return min(starts, key=lambda p: (p.time, p.voice))
         entry = _beside_rest(points, nearest, x, symbol['y'] < staff['lines'][0], space)
         if entry is not None:
             return entry
@@ -498,7 +504,15 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     break
     if 'rows' not in staff and symbol['mark'] in LEVELS:
         for edge, following in zip(edges, edges[1:]):
-            if x < edge <= x + 2.5 * space and 0.2 * space <= following - edge <= space:
+            if not 0.2 * space <= following - edge <= space:
+                continue
+            # A level well inside a sustained chord belongs to that chord before a double barline.
+            if x + 3 * space < edge < nearest.x and not nearest.onset and not nearest.rest:
+                held = [p for p in points if p.bar == nearest.bar - 1 and p.x < x and not p.rest
+                        and not p.onset and p.length >= 3 and x - p.x <= nearest.x - x + space]
+                if held:
+                    return min(held, key=lambda p: p.voice)
+            if x < edge <= x + 2.5 * space:
                 before = [p for p in points if x - 6 * space <= p.x < edge and p.length >= 2]
                 if not before:
                     continue
@@ -543,7 +557,8 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         # A prefix can place the first word over the downbeat and the abbreviation over the next note.
         left = symbol['box'][0]
         lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
-        if (lead.bar == first.bar and lead.onset == 0 and abs(lead.x - left) <= 1.5 * space
+        gradual = symbol.get('text', '').lower().startswith('poco a poco ') and not lead.rest
+        if ((lead.bar == first.bar or gradual) and lead.onset == 0 and abs(lead.x - left) <= 1.5 * space
                 and (' ' in symbol.get('text', '') or abs(first.x - x) > space)):
             first = lead
 
@@ -638,7 +653,10 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         right = min(own, key=lambda p: abs(p.x - x2))
         distance = abs(left.x - x) + abs(right.x - x2)
         edges = staff.get('barlines', [])
-        start = _at_barline(own, left, x, edges, space)
+        # A wedge over the final sustained note can extend from before the barline to the release.
+        final = ('rows' not in staff and right.length >= 2 and right.onset == 0
+                 and x2 - right.x > 3 * space and not any(p.time > right.time for p in own))
+        start = _at_barline(own, left, x, edges, space, clearance=2.5 if final else 2)
         if (('rows' in staff and not _chord_tip(points, right, x2, space)) or x2 - right.x > 1.5 * space
                 or (x2 - right.x > space and any(abs(x2 - edge) < 0.5 * space for edge in edges))):
             # A long hairpin can stop short of a dashed barline.
@@ -657,9 +675,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                     if distant.x - x2 > 8 * space:
                         right = distant
         # If the tip reaches the downbeat, keep the preceding attack near the other end.
-        if ('rows' in staff and start.time == right.time and start.bar == left.bar + 1
-                and not left.rest and not start.rest and x - left.x <= 2 * space
-                and abs(x2 - start.x) <= space and x2 - x > 2.5 * space):
+        pickup = ('rows' not in staff and left.time == (0, 0) and left.length == 1
+                  and x - left.x <= space and abs(x2 - start.x) <= 1.5 * space)
+        if ((pickup or ('rows' in staff and abs(x2 - start.x) <= space))
+                and start.time == right.time and start.bar == left.bar + 1
+                and not left.rest and not start.rest and x - left.x <= 2 * space and x2 - x > 2.5 * space):
             start = left
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
