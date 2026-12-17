@@ -6,7 +6,7 @@ from xml.etree import ElementTree as ET
 from bench.audit_markings import check_exports
 from bench.compare_markings import _has_assignment, compare
 from bench.test_abc_roundtrip import _note
-from scorereader import markings, metronome
+from scorereader import expression, markings, metronome
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
 
@@ -34,6 +34,16 @@ class MetronomeTest(unittest.TestCase):
                           fontname='F1') for i, c in enumerate(raw, 5)]
             mark, = metronome.vector(chars, {'F1'}, staves)
             self.assertEqual(mark['text'], label)
+
+    def test_words_above_combined_tempo_glyph(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=chr(ord(c) + 0xf000), x0=i * 5, x1=i * 5 + 5, size=16, top=49, bottom=65,
+                      fontname='F1') for i, c in enumerate('ò64-68', 26)]
+        chars[0].update(size=22, top=48, bottom=70, y1=700, matrix=(1, 0, 0, 1, 0, 697))
+        mark, = metronome.vector(chars, {'F1'}, staves)
+        words = [dict(text='Quietly', x0=101, x1=133, top=30, bottom=40),
+                 dict(text='flowing', x0=135, x1=168, top=30, bottom=40)]
+        self.assertEqual(expression.without_markings(words, [mark]), words)
 
     def test_private_tempo_at_staff_edge(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]

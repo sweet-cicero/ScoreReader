@@ -117,7 +117,10 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             baseline = note['top'] + note['y1'] - note['matrix'][5]
             center = baseline - note['size'] / 4
             offset = (eq['top'] + y) / 2 - center
-        mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
+        # A combined glyph can extend over an instruction above the tempo. Use the smaller digit height.
+        center = (eq['top'] + y) / 2 - offset
+        half = min(y - eq['top'], digits[0]['size']) / 2
+        mark = _direction(staves, [left, center - half, right, center + half], f'{beat} = {rate}')
         if mark:
             if not mark['opening']:
                 # The preceding words share the text font baseline of the equals sign.
