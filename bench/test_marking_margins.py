@@ -18,6 +18,19 @@ class MarkingMarginsTest(unittest.TestCase):
     def setUp(self):
         self.grey = np.full((600, 800), 255, np.uint8)
 
+    def test_metronome_above_a_blank_band(self):
+        staff = _staff(self.grey, 300)
+        self.grey[135:190, 108:110] = 0
+        self.grey[176:190, 90:110] = 0
+        _, (without_equals,) = clean_page(self.grey, [staff], [[0]])
+        self.assertLess(without_equals['lines'][0][0] - without_equals['top'], 110)
+        self.grey[174:176, 120:140] = 0
+        self.grey[180:182, 120:140] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][0] + 30
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row - 165:row - 110, col:col + 50], self.grey[135:190, 90:140])
+
     def test_mark_above_the_next_staff(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
         # A mark above the second staff crosses every row in the lower half of the gap.

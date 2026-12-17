@@ -18,6 +18,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .metronome import beat_tops
 from .staves import ink_mask, line_y
 
 MARGIN_X = 150       # white at the left and right of the clean page, px
@@ -152,6 +153,24 @@ def _reach(ink: np.ndarray, staff: dict, down: bool, limits: tuple[float, float]
     return float(most)
 
 
+def _opening_margin(ink: np.ndarray, staff: dict) -> float:
+    """Keep a metronome mark above a blank row near the first staff."""
+    over = _reach(ink, staff, False, OVER)
+    space = staff['space']
+    limit = int(OVER[1] * space)
+    if over >= limit:
+        return over
+    line = staff['lines'][0]
+    left, right = int(staff['left']), int(staff['right'])
+    top = max(0, int(min(y for _, y in line)) - limit)
+    bottom = int(max(y for _, y in line))
+    if top < bottom and left < right:
+        for x, y in beat_tops(ink[top:bottom, left:right], space):
+            distance = line_y(line, left + x) - (top + y)
+            over = max(over, min(limit, round(distance + 0.4 * space)))
+    return float(over)
+
+
 def _clear_cut(ink: np.ndarray, line: list, left: int, right: int, cut: int) -> bool:
     """Check for thin stems between the sampled columns before a large change to the cut."""
     for x in range(int(left), int(right)):
@@ -211,7 +230,7 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
     cuts = []
     for number, system in enumerate(systems):
         if number == 0:
-            over = _reach(ink, staves[system[0]], False, OVER)
+            over = _opening_margin(ink, staves[system[0]])
         else:
             under, gap = keep_under[number - 1]
             over = gap - under
