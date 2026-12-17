@@ -23,6 +23,20 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_split_audit_checks_source_directions(self):
+        from unittest.mock import patch
+
+        from bench.audit_markings import check_split
+
+        bar = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'G', 4), _note(0, 2, 2, 'C', 4)],
+                   dynamics=[_mark('p', 0, voice=2)])
+        parts = [[bar]]
+        self.assertEqual(check_split(parts, {}), {})
+        # Both exports can agree after a split loses a direction.
+        without = [[dict(bar, dynamics=[])]]
+        with patch('bench.audit_markings.explode_voices', return_value=(without, {})):
+            self.assertIn('split', check_split(parts, {}))
+
     def check_score(self, parts):
         before = deepcopy(parts)
         abc = to_abc(parts)

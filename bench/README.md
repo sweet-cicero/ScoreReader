@@ -47,6 +47,8 @@ Use a new report path for each run.
 By default, the audit selects only PDFs in input directories.
 To include PNG, JPEG, and TIFF scores, add `--images`.
 The directory search skips the clean, staff, and layer images that ScoreReader generates.
+To test the split voices, add `--split-voices`. The audit checks each direction before and after the split.
+It also compares both exports with the split parts for each page and the joined hymn.
 
 Install PyMuPDF in the test environment for the independent PDF checks.
 Use the same paths for the audit and the references.

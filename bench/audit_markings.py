@@ -13,6 +13,7 @@ import multiprocessing as mp
 import os
 import sys
 from collections import Counter, defaultdict
+from functools import partial
 from itertools import chain
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from bench.test_abc_roundtrip import (
 from scorereader import cli
 from scorereader.abc_export import to_abc
 from scorereader.hymn import join_pages
-from scorereader.music import musicxml
+from scorereader.music import explode_voices, musicxml
 from scorereader.page import MARGIN_X
 from scorereader.reader import read_page
 from scorereader.staves import line_y
@@ -51,6 +52,28 @@ def check_exports(parts: list, names: dict, xml: str | None = None) -> dict:
     except Exception as exc:
         failures['abc'] = repr(exc)
     return failures
+
+
+def _directions(parts: list) -> Counter:
+    # A split can change the part and voice. Each direction must keep its bar and onset.
+    return Counter((index, group, item['mark'], item['onset'], item.get('text'), item.get('placement'),
+                    item.get('number', 1))
+                   for part in parts for index, bar in enumerate(part)
+                   for group in ('dynamics', 'markings') for item in bar.get(group, ()))
+
+
+def check_split(parts: list, names: dict) -> dict:
+    """Check the directions before and after the split. Check both exports of the split parts."""
+    try:
+        expected = _directions(parts)
+        split, labels = explode_voices(parts, names)
+        actual = _directions(split)
+        failures = {f'split_{key}': value for key, value in check_exports(split, labels).items()}
+        if expected != actual:
+            failures['split'] = f'Missing {expected - actual!r}. Added {actual - expected!r}.'
+        return failures
+    except Exception as exc:
+        return {'split': repr(exc)}
 
 
 def _source_position(mark: dict, ready: dict, size: tuple) -> dict:
@@ -112,9 +135,11 @@ def page_marks(result: dict) -> list[dict]:
     return marks
 
 
-def _audit(job: tuple) -> dict:
+def _audit(job: tuple, *, split_voices: bool = False) -> dict:
     path, pages, mode = job
     report = {'pdf': str(path), 'pages': [], 'errors': {}}
+    if split_voices:
+        report['split_voices'] = True
     groups = defaultdict(list)
     try:
         numbers = pages or cli.page_numbers(path, None)
@@ -159,6 +184,8 @@ def _audit(job: tuple) -> dict:
                 marks = [_source_position(mark, ready, size) for mark in marks]
             row['marks'] = marks
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'])
+            if split_voices:
+                row['errors'].update(check_split(result['parts'], result.get('names', {})))
             if not any(result['parts']):
                 row['mode'] = 'no-events'
                 continue
@@ -172,6 +199,8 @@ def _audit(job: tuple) -> dict:
         try:
             parts, names = join_pages(results)
             failures = check_exports(parts, names)
+            if split_voices:
+                failures.update(check_split(parts, names))
             if failures:
                 report['errors'][group] = failures
         except Exception as exc:
@@ -209,6 +238,7 @@ def main() -> int:
     parser.add_argument('--mode', choices=['auto', 'vector', 'scan'], default='auto')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--images', action='store_true', help='Include score images in input directories.')
+    parser.add_argument('--split-voices', action='store_true', help='Also check the exports of the split voices.')
     args = parser.parse_args()
     if not __debug__:
         parser.error('Enable Python assertions for the export checks.')
@@ -220,7 +250,8 @@ def main() -> int:
     cv2.setNumThreads(1)
     counts = Counter()
     with args.out.open('x', encoding='utf-8') as output, mp.Pool(args.jobs, maxtasksperchild=100) as pool:
-        for i, report in enumerate(pool.imap_unordered(_audit, jobs), 1):
+        audit = partial(_audit, split_voices=args.split_voices)
+        for i, report in enumerate(pool.imap_unordered(audit, jobs), 1):
             print(json.dumps(report, ensure_ascii=False), file=output, flush=True)
             counts['hymn_errors'] += bool(report['errors'])
             for page in report['pages']:
