@@ -2257,6 +2257,179 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
+def _crossed_sharp(mask: np.ndarray, space: float) -> bool:
+    """Check for two sloping bars that extend past both upright strokes."""
+    y, x = np.nonzero(mask)
+    if not len(x):
+        return False
+    # Level the two bars before the row count.
+    y += np.rint(0.22 * x).astype(int)
+    rows = np.bincount(y)
+    peaks = np.flatnonzero(rows >= 1.15 * space)
+    runs = np.split(peaks, np.flatnonzero(np.diff(peaks) > 1) + 1)
+    if len(runs) != 2 or min(map(len, runs)) < 0.1 * space:
+        return False
+    upper, lower = (run[rows[run].argmax()] for run in runs)
+    if not 0.35 * space <= lower - upper <= 0.9 * space:
+        return False
+    left = max(x[y == upper].min(), x[y == lower].min())
+    right = min(x[y == upper].max(), x[y == lower].max())
+    for row in range(runs[0][-1] + 1, runs[1][0]):
+        xs = np.sort(x[y == row])
+        pair = np.split(xs, np.flatnonzero(np.diff(xs) > 0.1 * space) + 1)
+        if (len(pair) == 2 and min(map(len, pair)) >= 0.12 * space
+                and pair[0][0] > left + 0.2 * space and pair[1][-1] < right - 0.2 * space):
+            return True
+    return False
+
+
+def _touching_slashes(mask: np.ndarray, space: float) -> tuple | None:
+    """Find the two diagonal noteheads between opposite stems."""
+    height, width = mask.shape
+    if not (2.4 * space <= width <= 3.8 * space and 4.5 * space <= height <= 8 * space):
+        return None
+    reach = round(1.6 * space)
+    top = np.nonzero(mask[:reach])[1]
+    bottom = np.nonzero(mask[-reach:])[1]
+    if not len(top) or not len(bottom) or top.min() < width - 0.5 * space or bottom.max() > 0.5 * space:
+        return None
+    left, right = float(np.median(bottom)), float(np.median(top))
+    centers = []
+    for part in (0.25, 0.75):
+        cx = left + part * (right - left)
+        band = mask[:, round(cx - 0.22 * space):round(cx + 0.22 * space)]
+        if not band.size or not 0.2 * space <= band.sum(axis=0).mean() <= 0.65 * space:
+            return None
+        centers.append((cx, float(np.median(np.nonzero(band)[0]))))
+    if 0.3 * space <= centers[0][1] - centers[1][1] <= 0.7 * space:
+        return centers[0], centers[1], right
+    return None
+
+
+def _cadence_ink(bare: np.ndarray, first: dict, second: dict, last: dict, space: float) -> tuple | None:
+    """Check the joined heads, the following sharp and the detached eighth-note flag."""
+    stem = first['stems'][0]
+    flag = last['stems'][0]
+    x0 = max(0, round(stem['x'] - space))
+    x1 = round(flag['x'] + 1.6 * space)
+    y0 = max(0, round(min(first['cy'] - 5 * space, flag['end'] - space)))
+    y1 = round(max(stem['end'], second['cy'] + 3 * space) + space)
+    crop = bare[y0:y1, x0:x1]
+    if not crop.size:
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((crop > 0).astype(np.uint8))
+    joined = None
+    sharp = curl = False
+    for index, (x, y, w, h, _) in enumerate(stats[1:].tolist(), 1):
+        left, top = x + x0, y + y0
+        mask = labels[y:y+h, x:x+w] == index
+        if abs(left - stem['x']) < 0.45 * space and abs(top + h - stem['end']) < 0.3 * space:
+            centers = _touching_slashes(mask, space)
+            if centers:
+                low, high, right = centers
+                joined = (left + low[0], top + low[1]), (left + high[0], top + high[1]), left + right, top
+        elif (1.3 * space <= w <= 2.3 * space and 2 * space <= h <= 3.5 * space
+              and 0.5 * space < second['cx'] - left - w < 1.6 * space
+              and abs(top + h / 2 - (second['y0'] + second['y1']) / 2) < 0.5 * space
+              and abs(top - first['cy']) < 0.5 * space):
+            sharp |= _crossed_sharp(mask, space)
+        elif (0 < left - flag['x'] < 0.45 * space and abs(top - flag['end']) < 0.5 * space
+              and 0.4 * space < w < space and 0.3 * space < h < space):
+            curl |= len(cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]) > 1
+    return joined if sharp and curl else None
+
+
+def _parallel_rhythm(heads: list[dict], staves: list[dict], first: dict, second: dict, held: dict) -> bool:
+    """Check for two quarters and a half in one voice on another staff."""
+    idx = held['staff']
+    space = staves[idx]['space']
+    voices = {}
+    for h in heads:
+        other = h['staff']
+        if other == idx or staves[other]['system'] != staves[idx]['system']:
+            continue
+        if first['cx'] - space <= h['cx'] <= held['cx'] + space:
+            for stem in h.get('stems', ()):
+                voices.setdefault((other, stem['direction']), []).append(h)
+    for voice in voices.values():
+        if len(voice) != 3 or any(h.get('dot') or any(h['tails'].values()) for h in voice):
+            continue
+        voice.sort(key=lambda h: h['cx'])
+        if ([h['hollow'] for h in voice] == [False, False, True]
+                and all(abs(h['cx'] - anchor['cx']) < space for h, anchor in zip(voice, (first, second, held)))):
+            return True
+    return False
+
+
+def handwritten_cadence(layers: dict, heads: list[dict], holds: list[dict], bars: dict) -> None:
+    """Resolve a handwritten dotted rhythm before a held chord."""
+    if not holds or not layers.get('_handwritten_page'):
+        return
+    staves = layers['staves']
+    for held in heads[:]:
+        if (not held.get('from_hole') or held['hollow'] or held.get('hole', 0) < 0.25
+                or held.get('symnet') is None or not (held['symnet'][1] >= 0.95)
+                or sorted(s['direction'] for s in held['stems']) != ['down', 'up']):
+            continue
+        idx = held['staff']
+        staff = staves[idx]
+        space = staff['space']
+        if not np.isfinite(space) or space < 10 or len(staff['rows']) != 5 or not np.isfinite(staff['rows']).all():
+            continue
+        if not any(m['dome'] and abs(m['x'] - held['cx']) < space
+                   and 0 < staff['rows'][0] - m['bottom'] < 4 * space for m in holds):
+            continue
+        # A false stem can connect the upper notehead to the lower notehead.
+        stems = {s['direction']: s for s in held['stems']}
+        up, down = stems['up'], stems['down']
+        start = max((x for x in bars[idx] if x < held['cx']), default=staff['x0'])
+        group = sorted([h for h in heads if h['staff'] == idx and h is not held
+                        and start < h['cx'] < held['cx'] + space], key=lambda h: h['cx'])
+        if len(group) < 4:
+            continue
+        first, second, last, mate = group[-4:]
+        if any(len(h['stems']) != 1 for h in group[-4:]):
+            continue
+        if second['cx'] - first['cx'] < 3 * space or held['cx'] - last['cx'] < 1.5 * space:
+            continue
+        if ([h['stems'][0]['direction'] for h in group[-4:]] != ['down', 'down', 'up', 'down']
+                or mate['place'] >= held['place'] or any(mate['tails'].values())
+                or not mate['hollow'] or abs(mate['cx'] - held['cx']) > 0.6 * space
+                or abs(mate['stems'][0]['x'] - down['x']) > 0.3 * space
+                or abs(mate['stems'][0]['end'] - down['end']) > 0.3 * space
+                or not first.get('from_handdet') or not first.get('dot')
+                or any(h.get('dot') for h in (second, last, held, mate))
+                or any(h['hollow'] or h.get('sign') is not None or h.get('accidental') or any(h['tails'].values())
+                       for h in (first, second, last))):
+            continue
+        if not _parallel_rhythm(heads, staves, first, second, held):
+            continue
+        joined = _cadence_ink(layers['bare'], first, second, last, space)
+        if not joined:
+            continue
+        low, high, stem_x, top = joined
+        mid = staff['rows'][2]
+        places = [(mid - y) * 2 / space for y in (low[1], high[1], (second['y0'] + second['y1']) / 2)]
+        bare = (second.get('alt') or {}).get('bare')
+        if bare is None or not np.isfinite([*places, bare]).all():
+            continue
+        lower, upper, sharp = map(round, places)
+        if (upper != lower + 1 or round(first['place']) != upper
+                or abs(places[2] - bare) > 0.3 or abs(sharp - second['place']) > 1.25
+                or any(abs(p - round(p)) > 0.3 for p in places)):
+            continue
+        split = round((low[0] + high[0]) / 2)
+        stem = dict(direction='up', x=stem_x, end=top, length=high[1] - top, marks=[], beam_only=False)
+        heads.append(dict(first, cx=high[0], cy=high[1], x0=split, x1=round(stem_x),
+                          y0=round(high[1] - 0.4 * space), y1=round(high[1] + 0.4 * space),
+                          place=upper, stems=[stem], tails={'up': 0}, from_fragment=True))
+        first.update(cx=low[0], cy=low[1], x0=round(first['stems'][0]['x']), x1=split, dot=False,
+                     y0=round(low[1] - 0.4 * space), y1=round(low[1] + 0.4 * space), place=lower)
+        second.update(sign=1, cy=mid - sharp * space / 2, place=sharp)
+        last.update(tails={'up': 1})
+        held.update(hollow=True, stems=[up], tails={'up': 0})
+
+
 def _rim_in_gap(ink: np.ndarray, staff: dict, x: float, place: int) -> tuple[int, int, int, int] | None:
     """Find the visible rim of a notehead where damage interrupted two staff lines."""
     rows, space = staff['rows'], staff['space']
