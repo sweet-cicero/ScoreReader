@@ -129,7 +129,7 @@ ScoreReader checks for these instructions even when lyric recognition is off.
 | Articulations and ornaments | Staccato, accent, tenuto, trill, mordent, turn |
 | Holds and pauses | Fermata, breath mark, caesura |
 | Navigation | Segno, coda, D.C., D.S., Fine, repeat instructions |
-| Accidentals | Sharp, flat, natural, double sharp, double flat |
+| Accidentals | Sharp, flat, natural, double sharp, double flat, flat with an up arrow, sharp with a down arrow |
 
 In each `.notes.json` file, inspect `dynamics`, `markings`, and the marks on individual `notes`.
 The reader counts staves and bars from zero. Each staff has its own bar count.
@@ -138,7 +138,12 @@ The fields `end_bar` and `end_onset` give the end of a hairpin.
 
 Check faint marks, handwriting, and marks between staves against the printed score.
 The reader estimates the peak time of a swell on a single sustained note.
-ABC uses text for some marks. Support for hairpins and text varies by ABC application.
+For a shared direction on a scan, the reader prefers the first voice when the noteheads align at the same time.
+
+MusicXML preserves the placement of directions and the arrow signs on notes and in key signatures.
+ABC uses text for some marks, including arrow accidentals. Both formats use the base pitch for an arrow accidental.
+The reader does not estimate the tuning adjustment from the arrow.
+ABC decorations apply to the entire chord. The ABC application controls their placement and the display of hairpins.
 See the [marking tests](bench/README.md#score-markings) for coverage and verification limits.
 
 ## Reading the lyrics
