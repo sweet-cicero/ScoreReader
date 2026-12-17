@@ -785,6 +785,23 @@ def _restore_unmetered_dotted_wholes(bar: list[dict], crisp_engraved_page: bool)
                 m['onset'] += delta
 
 
+def _head_agreement(detections: list[dict], heads: list[dict], space: float, repaired: list | tuple) -> tuple[bool, bool]:
+    """Check for strong or weak agreement between the two head detectors."""
+    missing = uncertain = 0
+    for detection in detections:
+        x, y = float(detection['cx']), float(detection['cy'])
+        staff = int(detection['staff'])
+        # The detectors use different images in a repaired stripe.
+        # Require the same result with and without those matches.
+        if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in repaired):
+            uncertain += 1
+        elif not any(h['staff'] == staff and abs(float(h['cx']) - x) <= 0.85 * space
+                     and abs(float(h['cy']) - y) <= 0.85 * space for h in heads):
+            missing += 1
+    count = max(1, len(heads))
+    return (missing + uncertain) / count <= 0.06, missing / count >= 0.35
+
+
 def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before: int | None = None,
               clefs_before: list[str] | None = None, key_hymn: int | None = None, ties_before: list | None = None,
               layers: dict | None = None, meter_before: tuple | None = None) -> dict:
@@ -3712,24 +3729,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         hd_acc_dets = [d for d in hd_dets if int(d['ch']) in (6, 7, 8)]
         hd_head_dets = [d for d in hd_dets if int(d['ch']) < 3]
         _hd_post_ends = [d for d in hd_head_dets if float(d['cx']) > float(ends[int(d['staff'])]) + 0.5 * space]
-        _unm_hd_n = sum(
-            1 for d in _hd_post_ends
-            if not any(
-                h['staff'] == int(d['staff'])
-                and abs(float(h['cx']) - float(d['cx'])) <= 0.85 * space
-                and abs(float(h['cy']) - float(d['cy'])) <= 0.85 * space
-                for h in heads
-            )
-        )
-        _unm_hd_ratio = _unm_hd_n / max(1, len(heads))
+        strong_agreement, weak_agreement = _head_agreement(
+            _hd_post_ends, heads, space, layers.get('repaired_stripes', ()))
         _printed_photocopy_page = _early_photocopy and (
             (page_p10_sym >= (0.9800 if _page_thick_sp >= 0.15 else 0.9900) and page_p25_sym >= 0.9968 and page_med_sym >= 0.9979)
             or (
                 _page_thick_sp >= 0.225
                 and (
                     (page_p25_sym >= 0.9880 and page_med_sym >= 0.9956)
-                    or (page_p25_sym >= 0.9670 and page_med_sym >= 0.9915 and (_unm_hd_ratio <= 0.06 or _unm_hd_ratio >= 0.35))
-                    or (page_p10_sym >= 0.9150 and page_p25_sym >= 0.9580 and _unm_hd_ratio <= 0.06)
+                    or (page_p25_sym >= 0.9670 and page_med_sym >= 0.9915 and (strong_agreement or weak_agreement))
+                    or (page_p10_sym >= 0.9150 and page_p25_sym >= 0.9580 and strong_agreement)
                 )
             )
         )

@@ -888,8 +888,29 @@ def upright(ink: np.ndarray, length: int) -> np.ndarray:
     return out
 
 
-def _clear_highlighter(ink: np.ndarray, grey: np.ndarray, staves: list[dict], space: float) -> None:
+def _highlight_stripes(between: np.ndarray, space: float):
+    """Keep intact stripes. Join gray areas that a stem or a lyric divides."""
+    def runs(mask: np.ndarray) -> list[tuple[int, int]]:
+        covered = mask.mean(axis=0) > 0.78
+        edges = np.flatnonzero(np.diff(np.r_[False, covered, False])).reshape(-1, 2)
+        return [(int(a), int(b)) for a, b in edges if 0.85 * space <= b - a <= 2.8 * space]
+
+    shade = ((between > 25) & (between < 110)).astype(np.uint8)
+    intact = runs(shade)
+    for a, b in intact:
+        yield a, b, False
+    # Close short breaks in the gray mask. Keep the white gaps between narrow lines.
+    span = max(3, round(0.55 * space) | 1)
+    joined = cv2.morphologyEx(shade, cv2.MORPH_CLOSE, np.ones((1, span), np.uint8))
+    for a, b in runs(joined & (between < 200)):
+        if not any(a < right and left < b for left, right in intact):
+            yield a, b, True
+
+
+def _clear_highlighter(ink: np.ndarray, grey: np.ndarray, staves: list[dict],
+                       space: float) -> list[tuple[int, int, int, int]]:
     """Separate black ink from a wide gray stripe that crosses two staves."""
+    repaired_areas = []
     for upper, lower in zip(staves, staves[1:]):
         if upper['system'] != lower['system']:
             continue
@@ -898,19 +919,22 @@ def _clear_highlighter(ink: np.ndarray, grey: np.ndarray, staves: list[dict], sp
             continue
         # A stripe covers most of the gap. A stem or barline has black ink in this gap.
         between = grey[top:bottom:4]
-        stripe = ((between > 25) & (between < 110)).mean(axis=0) > 0.78
-        for a, b in np.flatnonzero(np.diff(np.r_[False, stripe, False])).reshape(-1, 2):
-            if not 0.85 * space <= b - a <= 2.8 * space:
-                continue
+        for a, b, repaired in _highlight_stripes(between, space):
             if b < max(upper['x0'], lower['x0']) or a > min(upper['x1'], lower['x1']):
                 continue
-            y0 = max(0, round(upper['rows'][0] - 3 * space))
+            # Leave the gray area above a broken stripe for the fermata check.
+            y0 = max(0, round(upper['rows'][0] - (0.4 if repaired else 3) * space))
             y1 = round(lower['rows'][4] + 3 * space)
-            x0, x1 = max(0, a - round(0.9 * space)), b + round(0.9 * space)
+            # A tilted stripe can leave a narrow edge that looks like a stem.
+            margin = round((1.1 if repaired else 0.9) * space)
+            x0, x1 = max(0, a - margin), b + margin
             column = grey[y0:y1, x0:x1]
             if (column < 10).mean() < 0.04:
                 continue
             ink[y0:y1, x0:x1] = column < 20
+            if repaired:
+                repaired_areas.append((x0, y0, x1, y1))
+    return repaired_areas
 
 
 def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | None = None) -> dict:
@@ -934,7 +958,7 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     if 'tempo_heading' in places[0]:
         staves[0]['tempo_heading'] = places[0]['tempo_heading']
     space = float(np.median([staff['space'] for staff in staves]))
-    _clear_highlighter(ink, grey, staves, space)
+    repaired = _clear_highlighter(ink, grey, staves, space)
     blot_mask = blots(ink, space)
     if blot_mask.any():
         # Trim any right-margin 3-hole-punch blot that dragged a staff's x1 past its system sibling(s).
@@ -1081,6 +1105,10 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     # The page shows whether it is a weak copy: its long strokes have gaps. On a page whose strokes are whole, a gap
     # ends a stroke, so the ink is joined over small gaps only.
     long = [stroke for stroke in strokes if stroke['slim'] and stroke['y1'] - stroke['y0'] >= 2.5 * space]
+    # The repaired ink has a different threshold. Use the other strokes to measure gaps on this page.
+    if repaired:
+        long = [s for s in long if not any(x0 <= s['x'] < x1 and s['y1'] >= y0 and s['y0'] < y1
+                                           for x0, y0, x1, y1 in repaired)]
     broken = float(np.mean([((stroke['left'] + stroke['right'] - 1) <= 0).mean() > 0.03 for stroke in long])) if long else 0.0
     weak = float(np.clip((broken - WEAK[0]) / (WEAK[1] - WEAK[0]), 0.0, 1.0))
     bridge = WHOLE_GAP + (1.0 - WHOLE_GAP) * weak
@@ -1095,7 +1123,8 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
     return {'grey': grey, 'ink': ink, 'holes': holes, 'open_holes': open_holes, 'ragged': ragged, 'solid': solid,
             'lines': lines, 'free': free, 'joined': joined, 'up': up,
             'stems': stems, 'marks': marks, 'thick': thick, 'strokes': strokes, 'staves': staves, 'space': space,
-            'bare': bare, 'weak': weak, 'bridge': bridge, 'clip': clip, 'black': black, 'lean': lean}
+            'bare': bare, 'weak': weak, 'bridge': bridge, 'clip': clip, 'black': black, 'lean': lean,
+            'repaired_stripes': repaired}
 
 
 def _strokes(up: np.ndarray, joined: np.ndarray, free: np.ndarray, space: float,
