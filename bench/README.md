@@ -87,9 +87,14 @@ Use the PDF position labels from the preceding commands.
 The timing check reads noteheads, rests, and barlines from the PDF.
 The check only assigns a hairpin if both ends have clear targets.
 It skips uncertain voices and durations.
+Use `--notes` to check articulations, ornaments, and holds on notes.
+For a breath or caesura, the check looks for the preceding note.
+It skips a pause if an uncertain note or rest lies between the target and the mark.
 See the [accidental checks](accidental_reference.md) for a separate test of the written pitches in both exports.
 
 ```sh
+python -m bench.direction_reference out/other-labels.jsonl --notes --out out/note-times.jsonl
+python -m bench.compare_markings out/note-times.jsonl out/score-audit.jsonl --scope other --out out/note-time-errors.jsonl
 python -m bench.direction_reference out/dynamic-labels.jsonl --out out/dynamic-times.jsonl
 python -m bench.direction_reference out/other-labels.jsonl --out out/tempo-times.jsonl
 python -m bench.compare_markings out/dynamic-times.jsonl out/score-audit.jsonl --scope dynamics --out out/dynamic-time-errors.jsonl

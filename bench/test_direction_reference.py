@@ -21,6 +21,24 @@ class DirectionReferenceTest(unittest.TestCase):
         self.tempo = dict(mark='metronome', text='♩ = 60', x=35, y=48, size=16)
         self.level = dict(mark='mf', x=140, y=98, size=20)
 
+    def test_pause_after_a_note_and_fermata_above_a_note(self):
+        breath = dict(mark='breath-mark', x=126, y=62, staff=3, bar=2, onset=18, voice=2)
+        hold = dict(mark='fermata', x=140, y=60)
+        result = assignments([breath, hold, self.level], self.spans, self.paths, notes=True)
+        self.assertEqual([(m['staff'], m['bar'], m['onset'], m['voice']) for m in result],
+                         [(0, 0, 1, 1), (0, 0, 3, 1)])
+        # A later rest or unreadable note can receive the breath instead.
+        for symbol in ('Œ', 'œ'):
+            blocked = self.spans + [_symbol(symbol, 120)]
+            self.assertEqual(assignments([breath], blocked, self.paths, notes=True), [])
+
+    def test_lower_mark_requires_a_distinct_lower_head(self):
+        accent = dict(mark='accent', x=80, y=98)
+        spans = [_symbol('&', 28, 85), _symbol('w', 80, 75)]
+        self.assertEqual(assignments([accent], spans + [_symbol('w', 80, 75)], self.lines, notes=True), [])
+        lower, = assignments([accent], spans + [_symbol('w', 80, 85)], self.lines, notes=True)
+        self.assertEqual((lower['voice'], lower['placement']), (2, 'below'))
+
     def test_original_geometry_replaces_assignments(self):
         labels = [dict(self.tempo, voice=2, onset=12, bar=7, staff=8), self.level]
         tempo, level = assignments(labels, self.spans, self.paths)

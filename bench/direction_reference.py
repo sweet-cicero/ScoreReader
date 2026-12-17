@@ -4,6 +4,7 @@ Supply independent position labels from bench.dynamics_reference or bench.markin
 The check ignores event fields in the input. It assigns dynamics at clear attacks
 on visible staves. Both ends of a hairpin must align with attacks. It checks tempo
 only in the first bar of the top staff. It skips ambiguous voices and durations.
+Use --notes for articulations, fermatas, breaths, and caesuras.
 Use bench.compare_markings on the output to compare these partial labels with a reader audit.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from bench.dynamics_reference import _glyph as _level
 from bench.markings_reference import _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
 
+_NOTE_MARKS = {'accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
 _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
     'metronome', 'adagio', 'allegro', 'allegretto', 'andante', 'andantino',
@@ -362,13 +364,72 @@ def _events(spans: list[dict], geometry, staff):
             yield x, y, bar, onset, start, count
 
 
-def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list[dict]:
+def _note_positions(spans: list[dict]):
+    """Keep uncertain noteheads and rests as limits on the search before a pause."""
+    for span in spans:
+        font = span['font']
+        for code, _, (x, y), box in span['chars']:
+            width = (box[2] - x) / span['size']
+            if font in _READABLE and chr(code) in _RESTS:
+                yield (x + box[2]) / 2, y, 'rest'
+            elif _glyph(font, code, width) == 'head' or (font in _READABLE and chr(code) in _NOTES):
+                yield (x + box[2]) / 2, y, 'head'
+
+
+def _note_assignments(marks: list[dict], spans: list[dict], geometry: list) -> list[dict]:
+    symbols = list(_note_positions(spans))
+    staves = [(g[:4], list(_events(spans, g, i))) for i, g in enumerate(geometry)]
+    labels = []
+    for mark in marks:
+        name, x, y = mark['mark'], mark['x'], mark['y']
+        if name not in _NOTE_MARKS:
+            continue
+        rows = [(i, g, events) for i, (g, events) in enumerate(staves)
+                if g[1] <= x <= g[2] + g[3] and abs((y - g[0]) / g[3] - 2) < 7]
+        if len(rows) != 1:
+            continue
+        staff, (top, _, _, space), events = rows[0]
+        if y < top - 0.25 * space:
+            side = 'above'
+        elif y > top + 4.25 * space:
+            side = 'below'
+        else:
+            continue
+        after = name in ('breath-mark', 'caesura')
+        if after:
+            choices = [p for p in events if 0.55 * space < x - p[0] < 6 * space]
+            if not choices:
+                continue
+            event = max(choices, key=lambda p: p[0])
+            if any(event[0] + 0.25 * space < sx < x + 0.6 * space and top - 4 * space < sy < top + 8 * space
+                   for sx, sy, _ in symbols):
+                continue
+        else:
+            choices = [p for p in events if abs(x - p[0]) < 0.65 * space]
+            if len(choices) != 1:
+                continue
+            event = choices[0]
+        nx, ny, bar, time, _, count = event
+        # A PDF can draw the same unison head twice. Require a separate pitch for voice 2.
+        if count == 2 and side == 'below' and not any(
+                abs(sx - nx) < 0.25 * space and 0.25 * space < sy - ny < 7 * space
+                for sx, sy, kind in symbols if kind == 'head'):
+            continue
+        voice = 2 if count == 2 and side == 'below' else 1
+        label = {k: mark[k] for k in ('mark', 'size', 'x', 'y') if k in mark}
+        labels.append(dict(label, staff=staff, bar=bar, voice=voice, onset=time, placement=side))
+    return labels
+
+
+def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
     aliases = _subset_fonts(visible)
     spans = [dict(s, font=aliases.get(s['font'], s['font'])) for s in visible
              if s['font'] in _FONTS or s['font'] in aliases]
     staves = list(_staves(paths))
+    if notes:
+        return _note_assignments(marks, spans, staves)
     found = []
     for staff, geometry in enumerate(staves):
         top, left, right, space, _, _ = geometry
@@ -423,13 +484,15 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('positions', type=Path)
+    parser.add_argument('--notes', action='store_true', help='Check the timing of marks on notes.')
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
     counts = Counter()
+    kinds = _NOTE_MARKS if args.notes else _DYNAMICS | _TEMPO
     with args.positions.open() as src, args.out.open('x') as dst:
         for line in src:
             row = json.loads(line)
-            labels = [m for m in row['marks'] if m['mark'] in _DYNAMICS | _TEMPO]
+            labels = [m for m in row['marks'] if m['mark'] in kinds]
             if not labels:
                 continue
             counts['candidate_pages'] += 1
@@ -438,7 +501,7 @@ def main() -> int:
                 paths = page.get_cdrawings()
                 if not paths:
                     continue
-                marks = assignments(labels, _visible_spans(page), paths)
+                marks = assignments(labels, _visible_spans(page), paths, notes=args.notes)
             if marks:
                 counts['assigned_pages'] += 1
                 counts['assigned'] += len(marks)
