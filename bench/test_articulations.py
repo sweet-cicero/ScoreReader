@@ -88,6 +88,13 @@ class ArticulationTest(unittest.TestCase):
         cv2.polylines(self.bare, [np.int32([(475, 43), (595, 73), (475, 103)])], False, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_no_accent_at_the_tip_of_a_short_diminuendo(self):
+        cv2.polylines(self.bare, [np.int32([(200, 70), (250, 78), (200, 87)])], False, 1, 2)
+        self.assertEqual(self.read(), [])
+        # A stem can also close the gap between a beam and a staff line.
+        cv2.line(self.bare, (200, 70), (200, 145), 1, 3)
+        self.assertEqual(self.read(), [])
+
     def test_handwritten_breaths(self):
         cv2.polylines(self.bare, [np.int32([(114, 23), (149, 86), (184, 23)])], False, 1, 2)
         cv2.polylines(self.bare, [np.int32([(497, 35), (502, 44), (505, 61), (504, 74), (500, 79)])],

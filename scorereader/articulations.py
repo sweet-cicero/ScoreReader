@@ -167,7 +167,10 @@ def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], o
             if col >= 11:
                 left = band[max(0, row - 4):row + len(temp) + 4, col - 11:col + 1]
                 lengths = [(side.max(axis=0) > 80).mean() for side in (left[:10], left[-10:])]
-                if min(lengths) > 0.75 or (height == 8 and max(lengths) == 1 and scores[row, col] < 0.85):
+                # A shallow tip can match a short diminuendo or a beam that meets a staff line.
+                # The two strokes of an accent stop at the left edge of the template.
+                limit = 0.25 if height == 8 else 0.75
+                if min(lengths) > limit or (height == 8 and max(lengths) == 1 and scores[row, col] < 0.85):
                     continue
             candidates = []
             for i, staff in enumerate(staves):
