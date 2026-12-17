@@ -134,6 +134,56 @@ def _joined_natural(bare, note, space):
     return False
 
 
+def _accented_sharp(bare, note, staff, heads):
+    """Restore a quarter note when the reader mistakes an accent for a notehead."""
+    from .articulations import _accent
+
+    space = staff['space']
+    if (note.get('hollow') or note.get('sign') is not None
+            or len(note['stems']) != 1 or note['stems'][0]['direction'] != 'down'
+            or not 4 * space < note['stems'][0]['end'] - note['cy'] < 6.5 * space):
+        return
+    x = note['cx']
+    top = round(note['y1']) + 1
+    tile = bare[max(0, round(note['y0'])):top, max(0, round(note['x0'])):round(note['x1']) + 1]
+    h, w = tile.shape
+    if not (h and 1.1 * space <= w <= 2.1 * space and 1.05 <= w / h <= 2.8 and _accent(tile != 0)):
+        return
+    if any(other is not note and abs(other['cx'] - x) < space for other in heads):
+        return
+    # The upstem must touch the right side of the filled notehead.
+    left = round(x + 0.2 * space)
+    band = bare[top:round(top + 3.4 * space), left:round(x + 0.95 * space)]
+    stems = np.flatnonzero(np.count_nonzero(band, axis=0) > 2.6 * space)
+    if not len(stems) or stems[-1] - stems[0] > 0.4 * space:
+        return
+    stem_x = left + int(np.median(stems))
+    end = top + int(np.flatnonzero(band[:, stems].any(axis=1))[0])
+    cx = stem_x - 0.58 * space
+    # Both uprights of the sharp extend above and below its central opening.
+    region = dict(cx=cx - space, cy=end + 3.5 * space)
+    for sx, sy, width, height, fill in _openings(bare, region, space):
+        if not (1.05 * space < cx - sx < 2 * space and 3 * space < sy - end < 4.2 * space
+                and 0.22 < width < 0.65 and 0.26 < height < 0.85 and fill > 0.6):
+            continue
+        strokes = bare[round(sy - 0.9 * space):round(sy + 0.9 * space),
+                       max(0, round(sx - 0.55 * space)):round(sx + 0.55 * space)]
+        cols = np.flatnonzero(np.count_nonzero(strokes, axis=0) >= 1.65 * space)
+        if not len(cols) or cols[-1] - cols[0] < 0.39 * space:
+            continue
+        place = round(2 * (staff['rows'][2] - sy) / space)
+        cy = staff['rows'][2] - place * space / 2
+        core = bare[round(cy - 0.3 * space):round(cy + 0.3 * space),
+                    round(cx - 0.32 * space):round(cx + 0.32 * space)]
+        if not core.size or (core != 0).mean() < 0.9:
+            continue
+        note.update(cx=cx, cy=cy, x0=round(cx - 0.58 * space), x1=stem_x,
+                    y0=round(cy - 0.45 * space), y1=round(cy + 0.45 * space),
+                    place=place, sign=1, thin=False, ledgers=[], flag_ink=[], tails={'up': 0},
+                    stems=[dict(direction='up', x=stem_x, end=end, length=cy - end)])
+        return
+
+
 def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             graces: list[dict] | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
@@ -145,6 +195,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if staff['space'] < 10 or not np.isfinite(staff['space']):
             continue
         own = [h for h in heads if h['staff'] == st]
+        for note in own:
+            if note.get('thin'):
+                _accented_sharp(bare, note, staff, own)
         for note in list(_unprinted_sharps(bare, own, staff['space'], (bars or {}).get(st, ()))):
             note['sign'] = None
         _flat_chords(layers, own, staff)

@@ -172,3 +172,31 @@ def test_flat_pitch_requires_ink_at_the_higher_staff_position():
         cv2.ellipse(layers['bare'], (195, 144), (17, 9), 0, 0, 360, 1, -1)
         recover(layers, [upper, lower, reference])
     assert upper['place'] == -1 and upper['sign'] == -1
+
+
+def test_accent_above_sharp_and_upstem():
+    from scorereader.articulations import detect
+
+    layers = _scene()
+    staff = layers['staves'][0]
+    staff.update(x0=20, x1=460)
+    ink = layers['bare']
+    note = _note(layers, 240, 36, 'down')
+    note.update(thin=True, x0=217, x1=263, y0=18, y1=54, tails={'down': 1})
+    note['stems'][0]['end'] = 208
+    cv2.polylines(ink, [np.int32([(219, 20), (261, 36), (219, 52)])], False, 1, 4)
+    cv2.ellipse(ink, (240, 176), (20, 14), -20, 0, 360, 1, -1)
+    cv2.line(ink, (258, 64), (258, 176), 1, 4)
+    # A long stem alone cannot establish the accidental.
+    recover(layers, [note])
+    assert note['cy'] == 36
+    for x in (190, 206):
+        cv2.line(ink, (x, 138), (x, 214), 1, 4)
+    for y in (165, 187):
+        cv2.line(ink, (180, y + 3), (216, y - 3), 1, 6)
+    recover(layers, [note])
+    assert note['place'] == -3 and note['sign'] == 1
+    assert note['tails'] == {'up': 0}
+    assert note['stems'][0]['direction'] == 'up'
+    marks = detect(layers, [staff], [note])
+    assert [(m['mark'], m['target_x']) for m in marks] == [('accent', note['cx'])]
