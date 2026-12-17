@@ -156,11 +156,12 @@ def scanned_words(grey) -> list[dict]:
     return words
 
 
-def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict]) -> bool:
+def opening_ison(clean, row: dict, left: int, right: int, tempos: list[dict], *, phrase_end=None) -> bool:
     """Check for an ison over an oligon in the opening phrase of a scan."""
     import cv2
 
-    if not any(w['text'] in _NAMES and w['top'] <= row['y1'] for w in tempos):
+    limit = row['y1'] if phrase_end is None else phrase_end
+    if not any(w['text'] in _NAMES and w['top'] <= limit for w in tempos):
         return False
     width = right - left
     crop = clean[row['y0']:row['y1'] + 1, left:right]

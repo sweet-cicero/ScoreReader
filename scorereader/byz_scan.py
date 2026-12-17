@@ -186,6 +186,19 @@ def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int, *, ma
     return None
 
 
+def _neume_columns(proj: np.ndarray, core_proj: np.ndarray, scale: float) -> list[list[int]]:
+    """Keep a narrow stroke if it crosses the neume band like a barline."""
+    edges = np.flatnonzero(np.diff(proj > 0, prepend=False, append=False))
+    columns = []
+    for left, right in edges.reshape(-1, 2).tolist():
+        width = right - left
+        if (width >= max(3, int(4 * scale))
+                or (width >= max(2, int(2 * scale)) and proj[left:right].max() >= 40 * scale
+                    and core_proj[left:right].max() >= 20 * scale)):
+            columns.append([left, right])
+    return columns
+
+
 def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
     """Segments a grayscale Byzantine page into neume rows, lyric bands, and isolated neume columns.
 
@@ -505,19 +518,7 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         c_y1 = min(y_bot - y_top, max(c_y0 + 1, int(round(core_abs_y1)) - y_top))
         core_proj = row_mask[c_y0:c_y1, :].sum(axis=0)
 
-        raw_cols: list[list[int]] = []
-        in_c = False
-        x0 = 0
-        for x in range(w):
-            if proj[x] > 0 and not in_c:
-                in_c = True
-                x0 = x
-            elif proj[x] == 0 and in_c:
-                in_c = False
-                if x - x0 >= max(3, int(4 * scale)):
-                    raw_cols.append([x0, x])
-        if in_c and w - x0 >= max(3, int(4 * scale)):
-            raw_cols.append([x0, w])
+        raw_cols = _neume_columns(proj, core_proj, scale)
 
         # Recursively split merged multi-neume columns:
         #   (a) Columns >= 74*u where two full neumes (>= 34*u each with substantial core ink) are
@@ -1871,12 +1872,14 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     for idx, (ri, x0, x1) in enumerate(col_meta):
         s_id = chosen_sids[idx]
         s_cls = STEP_CLASSES[s_id]
-        # The classifier can reject the accented ison at the start of a repeated pitch.
-        if (ri == 0 and s_cls == 'non_note' and idx not in reset_actions
-                and any(0 <= idx + 2 * d < len(col_meta) and col_meta[idx + 2 * d][0] == ri
-                        and STEP_CLASSES[chosen_sids[idx + d]] == STEP_CLASSES[chosen_sids[idx + 2 * d]] == (0,)
-                        for d in (-1, 1))
-                and byz_tempo.opening_ison(clean, rows[ri], x0, x1, scan_tempos)):
+        # The opening phrase can span two rows. Check for an accent in a run of isons.
+        if (ri < 2 and s_cls == 'non_note' and idx not in reset_actions
+                and any(0 <= idx + a and idx + b < len(col_meta)
+                        and col_meta[idx + a][0] == col_meta[idx + b][0] == ri
+                        and STEP_CLASSES[chosen_sids[idx + a]] == STEP_CLASSES[chosen_sids[idx + b]] == (0,)
+                        for a, b in ((-2, -1), (-1, 1), (1, 2)))
+                and byz_tempo.opening_ison(clean, rows[ri], x0, x1, scan_tempos,
+                                           phrase_end=rows[min(1, len(rows) - 1)]['y1'])):
             s_cls = (0,)
         if s_cls == 'non_note':
             act_entry = reset_actions.get(idx)
