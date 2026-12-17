@@ -1,11 +1,12 @@
 """Check the beat, tempo, voice, and time of metronome marks."""
+from io import StringIO
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from bench.audit_markings import check_exports
 from bench.compare_markings import _has_assignment, compare
-from bench.test_abc_roundtrip import _note
+from bench.test_abc_roundtrip import _note, musicxml_to_parts
 from scorereader import expression, markings, metronome
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
@@ -22,6 +23,8 @@ class MetronomeTest(unittest.TestCase):
             parts = self._relations(text)
             root = ET.fromstring(musicxml(parts))
             symbol = root.find('.//metronome')
+            source = StringIO(musicxml(parts, names={0: "Soprano"}))
+            self.assertEqual(musicxml_to_parts(source)[2], {0: "Soprano"})
             self.assertEqual([b.text for b in symbol.findall('beat-unit')], [first, second])
             self.assertEqual(len(symbol.findall('beat-unit-dot')), text.count('.'))
             self.assertIsNone(symbol.find('per-minute'))

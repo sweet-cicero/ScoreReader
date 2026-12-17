@@ -1761,12 +1761,12 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             else:
                                 continue
                         elif symbol.tag == 'metronome':
-                            names = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}
+                            beat_names = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}
                             if len(symbol.findall('beat-unit')) == 2:
                                 units = []
                                 for unit in symbol:
-                                    if unit.tag == 'beat-unit' and unit.text in names:
-                                        units.append(names[unit.text])
+                                    if unit.tag == 'beat-unit' and unit.text in beat_names:
+                                        units.append(beat_names[unit.text])
                                     elif unit.tag == 'beat-unit-dot' and units:
                                         units[-1] += '.'
                                     else:
@@ -1777,8 +1777,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             rate = symbol.findtext('per-minute', '')
                             limit = re.fullmatch(r'no (?:faster|slower) than \d+', rate)
                             numeric = re.fullmatch(r'(?:ca?\. )?\d+(?:[-–~]\d+)?(?: or (?:slower|faster))?', rate)
-                            if (limit or numeric) and symbol.findtext('beat-unit') in names:
-                                glyph = names[symbol.findtext('beat-unit')]
+                            if (limit or numeric) and symbol.findtext('beat-unit') in beat_names:
+                                glyph = beat_names[symbol.findtext('beat-unit')]
                                 text = glyph + '.' * len(symbol.findall('beat-unit-dot')) + (' ' if limit else ' = ') + rate
                                 markings.append(dict(item, mark='metronome', text=text))
                             continue
