@@ -129,3 +129,27 @@ def test_natural_above_whole_note(stem, attached):
         assert not notes[0]['stems']
     else:
         assert [h['sign'] for h in notes] == [0]
+
+
+@pytest.mark.parametrize('count', [1, 2, 3])
+def test_natural_on_the_lower_head_of_a_merged_chord(count):
+    layers = _scene()
+    ink = layers['bare']
+    note = dict(_head(100, 0), y0=90, y1=119, hollow=False, tails={'down': 0},
+                stems=[dict(direction='down', x=170, end=185)])
+    notes = [note]
+    for k in range(count):
+        cv2.ellipse(ink, (180, 100 + k * 20), (12, 10), 0, 0, 360, 1, -1)
+    if count == 3:
+        notes.append(dict(_head(140, None), hollow=False))
+    cv2.line(ink, (144, 92), (144, 128), 1, 3)
+    cv2.line(ink, (155, 112), (155, 148), 1, 3)
+    for y in (112, 128):
+        cv2.line(ink, (144, y), (155, y), 1, 4)
+    resolve(layers, notes)
+    assert len(notes) == count
+    if count > 1:
+        assert note['sign'] is None
+        assert notes[-1]['sign'] == 0 and notes[-1]['cy'] == 120
+    else:
+        assert note['sign'] == 0

@@ -104,13 +104,63 @@ def _separate(bare, staff, upper, lower, gap, heads):
         lower['sign'] = None
 
 
-def _transfer(bare, staff, note, heads):
+def _filled(bare, x, y, space):
+    core = bare[round(y - 0.28 * space):round(y + 0.28 * space),
+                round(x - 0.32 * space):round(x + 0.32 * space)]
+    body = bare[round(y - 0.36 * space):round(y + 0.36 * space),
+                round(x - 0.56 * space):round(x + 0.56 * space)]
+    return core.size and body.size and np.mean(core != 0) >= 0.80 and np.mean(body != 0) >= 0.68
+
+
+def _missing_third(bare, staff, note, heads, marks):
+    """Check for a filled head at the pitch of the natural on a merged chord."""
+    if (note.get('hollow') or len(note.get('stems', ())) != 1 or 'y0' not in note
+            or len(marks) != 1):
+        return
+    dx, dy, width, height = marks[0]
+    offset = round(dy - 2)
+    if (abs(offset) != 1 or abs(dy - 2 - offset) > 0.26 or not 2.25 <= height <= 3.35
+            or not 0.55 < width < 1.3 or dx > 1.9):
+        return
+    space = staff['space']
+    x = note['cx']
+    place = round(note['place'])
+    y = staff['rows'][2] - place * space / 2
+    if not _filled(bare, x, y, space) or not _filled(bare, x, y + offset * space, space):
+        return
+    own = [h for h in heads if h['staff'] == note['staff'] and abs(h['cx'] - x) < 0.85 * space]
+
+    def occupied(step):
+        return any(h is not note and abs(h['cy'] - y - step * space) < 0.53 * space for h in own)
+
+    if occupied(offset):
+        return
+    stem = note['stems'][0]
+    # A down stem starts on the top note. An up stem starts on the bottom note.
+    toward = 1 if stem['direction'] == 'down' else -1
+    if offset != toward and not occupied(2 * offset):
+        return
+    extra = [offset]
+    if offset == toward and not occupied(-offset) and _filled(bare, x, y - offset * space, space):
+        extra.append(-offset)
+    for step in extra:
+        cy = y + step * space
+        heads.append(dict(staff=note['staff'], staff_ref=staff, cx=x, cy=cy, place=place - 2 * step,
+                          x0=round(x - 0.6 * space), x1=round(x + 0.6 * space),
+                          y0=round(cy - 0.5 * space), y1=round(cy + 0.5 * space),
+                          hollow=False, hole=0, stems=[dict(stem, length=abs(stem['end'] - cy))],
+                          tails=dict(note['tails']), dot=False, ledgers=[], flag_ink=[],
+                          sign=0 if step == offset else None, paired_attack=x))
+    note.update(sign=None, paired_attack=x)
+
+
+def _transfer(bare, staff, note, heads, all_heads):
     """Move a single sign to the pitch at the center of its ink."""
     space = staff['space']
     place = round(note['place'])
     near = [h for h in heads if abs(h['cx'] - note['cx']) < 0.55 * space
             and abs(place - round(h['place'])) in (2, 3)]
-    if not near:
+    if not near and note['sign'] != 0:
         return
     x = note['cx']
     y = staff['rows'][2] - (place / 2 + 2) * space
@@ -131,6 +181,8 @@ def _transfer(bare, staff, note, heads):
     candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < tolerance]
     if len(candidates) == 1 and candidates[0].get('sign') is None:
         candidates[0]['sign'], note['sign'] = note['sign'], None
+    elif not candidates and note['sign'] == 0:
+        _missing_third(bare, staff, note, all_heads, marks)
 
 
 def _natural_above(bare, staff, note, heads):
@@ -200,6 +252,6 @@ def resolve(layers: dict, heads: list[dict]) -> None:
                 _separate(layers['bare'], staff, upper, lower, gap, heads)
         for note in signed:
             if note['sign'] is not None:
-                _transfer(layers['bare'], staff, note, own)
+                _transfer(layers['bare'], staff, note, own, heads)
                 if note['sign'] == 0:
                     _natural_above(layers['bare'], staff, note, heads)
