@@ -176,7 +176,7 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
     try:
         import logging
         import pdfplumber  # noqa: PLC0415
-        from .staves import line_y  # noqa: PLC0415
+        from .staves import has_closing_double_bar, line_y  # noqa: PLC0415
 
         logging.getLogger('pdfminer').setLevel(logging.ERROR)
         with pdfplumber.open(str(source)) as pdf:
@@ -190,7 +190,9 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
             n_strokes = len(pg.lines) + len(pg.rects) + len(pg.curves)
             if narrow_only and img_area < 0.45 * pg_area and n_strokes < 20:
                 # A short choral response can occupy one small image on a page of text.
-                # Require a common opening barline and aligned notes after the clefs.
+                if len(staves) == 1 and has_closing_double_bar(ink_mask(grey), staves[0]):
+                    return False
+                # For a pair of staves, require a common opening barline and aligned notes after the clefs.
                 if len(staves) == 2:
                     upper, lower = staves
                     if abs(upper['left'] - lower['left']) <= min(upper['space'], lower['space']):

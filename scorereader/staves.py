@@ -197,6 +197,27 @@ def _extend(chain: list[tuple[float, float, float]], ink: np.ndarray, band: int,
             misses += 1
 
 
+def has_closing_double_bar(ink: np.ndarray, staff: dict) -> bool:
+    """Check for two barlines at the end of a short response on a page of text."""
+    space = staff['space']
+    right = int(staff['right'])
+    width = right - staff['left']
+    if width < 12 * space:
+        return False
+    top, bottom = (round(line_y(staff['lines'][k], right)) for k in (0, 4))
+    if top < 0 or bottom >= ink.shape[0] or bottom <= top:
+        return False
+    start = right - round(space)
+    bars = np.flatnonzero(ink[top:bottom + 1, start:right + 1].mean(axis=0) >= 0.95)
+    if len(bars) < 2 or right - start - bars[-1] > 0.2 * space:
+        return False
+    # A single thick rule can contain small gaps. Require a clear space between the barlines.
+    gaps = np.diff(bars) - 1
+    if not 0.15 * space <= max(gaps) <= 0.8 * space:
+        return False
+    return _support(ink, staff) >= 0.90 * (width / 4)
+
+
 def find_staves(grey: np.ndarray) -> list[dict]:
     """The staves from the top of the page. Each: left, right (px), space (px) and lines: five lists of [x, y].
 
@@ -254,7 +275,8 @@ def find_staves(grey: np.ndarray) -> list[dict]:
                     if not any(_same_place(st, other) for other in kept):
                         kept.append(st)
     if kept and max(s['right'] - s['left'] for s in kept) < 0.20 * grey.shape[1]:
-        return []
+        if len(kept) != 1 or not has_closing_double_bar(dark, kept[0]):
+            return []
     if kept and max(s['right'] - s['left'] for s in kept) < 0.35 * grey.shape[1] \
             and float(np.median([s['space'] for s in kept])) < 14.0 * _dpi_scale(grey.shape[1]):
         return []
