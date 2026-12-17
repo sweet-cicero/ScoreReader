@@ -409,6 +409,27 @@ def _missing_flags(seq: list, peers: list) -> list[dict]:
     return matches[0] if len(matches) == 1 else []
 
 
+def _tied_quarter(seq: list, rests: list[dict], space: float) -> bool:
+    """Keep the quarter note before a rest when the other staves sustain a half note."""
+    if len(seq) < 2 or len(rests) != 1:
+        return False
+    rest = rests[0]
+    if (rest.get('kind') != 'quarter' or rest.get('length') != 1 or rest.get('prob', 0) < 0.95
+            or abs(rest.get('middle', 0)) >= 0.75 or any(len(notes) != 1 for _, notes in seq[-2:])):
+        return False
+    before, last = (notes[0] for _, notes in seq[-2:])
+    head = last['head']
+    kind = (head.get('notenet') or {}).get('kind')
+    sym = head.get('symnet')
+    if (not last.get('agreed') or last['length'] != 2 or not head.get('hollow') or head.get('hole') != 0
+            or not before['head'].get('tie_start') or not head.get('tie_stop') or before['place'] != last['place']
+            or rest['x'] - last['x'] < space or kind is None or sym is None or min(kind[0], sym[0]) < 0.98):
+        return False
+    head['hollow'] = False
+    last.update(length=Fraction(1), grammar=True)
+    return True
+
+
 def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[float]],
                            space: float, rests: list[dict] | None = None,
                            meter: tuple[int, int, str | None] | None = None,
@@ -517,6 +538,11 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
             }
             if any(vs == bar_target for vs in _v_sums.values()):
                 for (st_i, _vc), seq in where.items():
+                    if (st_i in mono_staves and _v_sums[(st_i, _vc)] == bar_target and bar_rests
+                            and any(j != st_i and duration == bar_target for (j, _), duration in _v_sums.items())):
+                        # The earlier vote on note lengths excludes rests from the neural detector.
+                        if _tied_quarter(seq, [r for r in bar_rests if r['staff'] == st_i], space):
+                            changed += 1
                     if _v_sums[(st_i, _vc)] != bar_target + Fraction(1, 2):
                         continue
                     if any(r['staff'] == st_i for r in bar_rests):
