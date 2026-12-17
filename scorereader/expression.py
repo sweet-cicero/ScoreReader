@@ -1473,6 +1473,10 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
     _cue_words(ink, phrases)
     directions = vector(phrases, staves)
+    heading = staves[0].get('tempo_heading')
+    if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
+                           and abs(m['y'] - heading['y']) < layers['space'] for m in directions):
+        directions.append(heading)
     for mark in scan_tempo.changes(ink, staves):
         if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
                    and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
@@ -1491,7 +1495,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             if phrase := scan_tempo.before_beat(ink, beat, directions):
                 directions.append(phrase)
         for direction in directions:
-            if direction['mark'] not in _TEMPOS:
+            if direction['mark'] not in _TEMPOS or 'box' not in direction:
                 continue
             # The text after a beat can extend over the next bar. Both marks apply at the beat.
             left, top, _, bottom = direction['box']

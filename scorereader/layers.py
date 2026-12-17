@@ -906,6 +906,8 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
                            'system': system, 'number': number, 'top': place['top'], 'bottom': place['bottom']})
     if not staves:
         raise ValueError('a page without staves has no layers')
+    if 'tempo_heading' in places[0]:
+        staves[0]['tempo_heading'] = places[0]['tempo_heading']
     space = float(np.median([staff['space'] for staff in staves]))
     blot_mask = blots(ink, space)
     if blot_mask.any():
