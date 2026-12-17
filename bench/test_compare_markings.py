@@ -113,6 +113,26 @@ class ReferenceTest(unittest.TestCase):
                 self.assertEqual(counts['missed'], 1)
                 self.assertEqual(counts['exact_pages'], 0)
 
+    def test_partial_reruns_do_not_verify_a_joined_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref, report = Path(d) / 'labels', Path(d) / 'report'
+            ref.write_text('\n'.join(json.dumps(dict(pdf='a', page=i, coverage='complete', marks=[]))
+                                     for i in (1, 2)))
+            pages = [dict(page=i, mode='vector', marks=[], errors={}) for i in (1, 2)]
+            full = dict(pdf='a', pages=pages, errors={})
+            first = dict(full, pages=pages[:1])
+            last = dict(full, pages=pages[1:])
+            for rows, expected in [([first, last], 1), ([full, last], 1), ([first, last, full], 0)]:
+                report.write_text('\n'.join(map(json.dumps, rows)))
+                counts = evaluate(ref, [report], 'dynamics', io.StringIO())
+                self.assertEqual(counts['exact_pages'], 2)
+                self.assertEqual(counts['unverified_joins'], expected)
+            report.write_text(json.dumps(full) + '\n' + json.dumps(dict(pdf='b', pages=[], errors={'open': 'error'})))
+            output = io.StringIO()
+            counts = evaluate(ref, [report], 'dynamics', output)
+            self.assertEqual(counts['empty_reports'], 1)
+            self.assertEqual(json.loads(output.getvalue())['pdf'], 'b')
+
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:
             ref, report = Path(d) / 'labels', Path(d) / 'report'

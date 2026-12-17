@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from scorereader.dynamics import HAIRPINS, LEVELS, WORDS
@@ -78,15 +78,30 @@ def compare(expected: list[dict], actual: list[dict], scan: bool = False) -> tup
 
 def evaluate(reference: Path, reports: list[Path], scope: str, output) -> Counter:
     pages = {}
+    counts = Counter()
+    run = 0
     for report in reports:
         with report.open() as stream:
             for line in stream:
+                run += 1
                 hymn = json.loads(line)
+                if not hymn['pages']:
+                    counts['empty_reports'] += 1
+                    print(json.dumps(dict(pdf=hymn['pdf'], pages=[], hymn_errors=hymn['errors'])), file=output)
                 for page in hymn['pages']:
                     key = (hymn['pdf'], page['page'])
                     if key not in pages or page['mode'] != 'needs-fallback':
-                        pages[key] = (page, hymn['errors'])
-    counts = Counter()
+                        pages[key] = (page, hymn['errors'], run)
+    # Separate page tests cannot verify the export of the joined parts.
+    groups = defaultdict(set)
+    for (pdf, _), (page, _, run) in pages.items():
+        if page['mode'] in ('vector', 'scan', 'byzantine'):
+            group = 'byzantine' if page['mode'] == 'byzantine' else 'western'
+            groups[pdf, group].add(run)
+    for (pdf, group), runs in groups.items():
+        if len(runs) > 1:
+            counts['unverified_joins'] += 1
+            print(json.dumps(dict(pdf=pdf, unverified_join=group)), file=output)
     seen = set()
     with reference.open() as stream:
         for line in stream:
@@ -95,7 +110,7 @@ def evaluate(reference: Path, reports: list[Path], scope: str, output) -> Counte
             if key in seen:
                 raise ValueError(f'Duplicate reference for {key[0]} page {key[1]}.')
             seen.add(key)
-            page, errors = pages.pop(key, ({}, {}))
+            page, errors, _ = pages.pop(key, ({}, {}, None))
             coverage = row['coverage']
             if coverage not in ('complete', 'partial', 'unsupported', 'error'):
                 raise ValueError(f'Unknown reference coverage {coverage!r}.')
@@ -150,7 +165,8 @@ def main() -> int:
     print(json.dumps(counts, indent=2))
     complete = counts['complete']
     return int(not complete or counts['exact_pages'] != complete or any(
-        counts[k] for k in ('error', 'unsupported', 'partial', 'without_reference', 'unread', 'export_or_read_errors')
+        counts[k] for k in ('error', 'unsupported', 'partial', 'without_reference', 'unread',
+                            'export_or_read_errors', 'empty_reports', 'unverified_joins')
     ))
 
 

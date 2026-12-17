@@ -81,6 +81,29 @@ The `matched_pages` count includes complete pages that match all supplied labels
 The `exact_pages` count also requires independent event assignments for every mark.
 The `without_assignment` count identifies how many reference marks lack these fields.
 
+### Independent checks of timing and pitch
+
+Use the PDF position labels from the preceding commands.
+The timing check reads noteheads, rests, and barlines from the PDF.
+The check only assigns a hairpin if both ends have clear targets.
+It skips uncertain voices and durations.
+See the [accidental checks](accidental_reference.md) for a separate test of the written pitches in both exports.
+
+```sh
+python -m bench.direction_reference out/dynamic-labels.jsonl --out out/dynamic-times.jsonl
+python -m bench.direction_reference out/other-labels.jsonl --out out/tempo-times.jsonl
+python -m bench.compare_markings out/dynamic-times.jsonl out/score-audit.jsonl --scope dynamics --out out/dynamic-time-errors.jsonl
+python -m bench.compare_markings out/tempo-times.jsonl out/score-audit.jsonl --scope other --out out/tempo-time-errors.jsonl
+```
+
+The comparison returns a nonzero exit code for partial coverage.
+Use the `expected`, `located`, and `assigned_matches` counts to check the labeled events.
+If you supply multiple reports, the comparison uses the last result for each page unless that result requires a fallback.
+The `unverified_joins` count identifies groups of pages from different runs.
+For each such group, run the audit again with all pages of the score together.
+The audit joins Western and Byzantine parts separately.
+The `empty_reports` count includes scores that the audit could not open.
+
 ### Byzantine tempo signs
 
 Use PyMuPDF to check six EZ Special I signs and eight inline Neanes signs.
