@@ -26,6 +26,14 @@ class MetronomeTest(unittest.TestCase):
         self.assertEqual(metronome.vector([glyph('q', 28)] + chars, set(), staves), [])
         self.assertEqual(metronome.vector(chars, set(), staves), [])
 
+    def test_private_digit_codes(self):
+        staves = [dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])]
+        for raw, label in [('ò72-76', '♩ = 72-76'), ('h= 60-64', '𝅗𝅥 = 60-64')]:
+            chars = [dict(text=chr(ord(c) + 0xf000), x0=i * 5, x1=i * 5 + 5, size=10, top=50, bottom=60,
+                          fontname='F1') for i, c in enumerate(raw, 5)]
+            mark, = metronome.vector(chars, {'F1'}, staves)
+            self.assertEqual(mark['text'], label)
+
     def test_tempo_change(self):
         staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]
         bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=x) for t, x in enumerate((60, 120, 180, 240))],

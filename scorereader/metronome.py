@@ -39,15 +39,19 @@ _GLYPHS = {'\ueca2': '𝅝', '\ueca3': '𝅗𝅥', '\ueca4': '𝅗𝅥', '\ueca5': '♩'
 _LETTERS = {'q': '♩', 'h': '𝅗𝅥', 'e': '♪', 'w': '𝅝'}
 
 
+def _unpack(text: str) -> str:
+    if len(text) == 1 and 0xf000 <= ord(text) < 0xf100:
+        return chr(ord(text) - 0xf000)
+    return text
+
+
 def _beat(char: dict, fonts: set) -> str | None:
     glyph = char['text']
     if glyph in _GLYPHS:
         return _GLYPHS[glyph]
     font = char['fontname']
-    if font in fonts or re.search(r'Maestro|Petrucci|EngraverText|Anastasia|Vivo', font, re.I):
-        if len(glyph) == 1 and 0xf000 <= ord(glyph) < 0xf100:
-            glyph = chr(ord(glyph) - 0xf000)
-        return _LETTERS.get(glyph)
+    if font in fonts or glyph != _unpack(glyph) or re.search(r'Maestro|Petrucci|EngraverText|Anastasia|Vivo', font, re.I):
+        return _LETTERS.get(_unpack(glyph))
     return None
 
 
@@ -55,7 +59,7 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
     """Join a music glyph with digits from a separate text font."""
     marks = []
     for eq in chars:
-        if eq['text'] != '=' or 'Anastasia' in eq['fontname']:
+        if eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']:
             continue
         x, y, size = eq['x0'], eq['bottom'], eq['size']
         if size < 1:
@@ -63,6 +67,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         # The reported baseline of a music font can differ by one em from the text baseline.
         beats = [(c['x0'], c, beat) for c in chars if x - 2.2 * size <= c['x0'] < x
                  and abs(c['bottom'] - y) < max(c['size'], 1.7 * size) and (beat := _beat(c, music_fonts))]
+        # Some Finale fonts combine the quarter note and equals sign in one glyph.
+        if eq['text'] == '\uf0f2':
+            beats = [(x, eq, '♩')]
         if not beats:
             continue
         left, note, beat = max(beats, key=lambda b: b[0])
@@ -70,13 +77,15 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
                and abs(c['bottom'] - note['bottom']) < 0.5 * size for c in chars):
             beat += '.'
         digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and abs(c['bottom'] - y) <= 0.5 * size
-                         and c['fontname'] not in music_fonts and c['text'].strip()), key=lambda c: c['x0'])
+                         and (c['fontname'] not in music_fonts or c['fontname'] == eq['fontname'])
+                         and _unpack(c['text']).strip()), key=lambda c: c['x0'])
         right = eq['x1']
         rate = ''
         for c in digits:
-            if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–-]', c['text']):
+            digit = _unpack(c['text'])
+            if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–-]', digit):
                 break
-            rate += c['text']
+            rate += digit
             right = c['x1']
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
             continue
