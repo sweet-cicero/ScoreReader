@@ -9427,6 +9427,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads.extend(_symbols_mod.wide_whole_chords(layers, heads, bars, all_rests))
     from . import paired_notes
     heads.extend(paired_notes.recover(layers, heads, bars))
+    from . import scan_chords
+    scan_chords.recover(layers, heads, bars)
     from . import ledger as _ledger_mod
     _ledger_mod.restore_quarters(layers, heads, bars, all_rests, nn_w)
     _ledger_mod.restore_sharp_half(layers, heads, bars, all_rests)
