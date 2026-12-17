@@ -1885,6 +1885,20 @@ def _held_note_tip(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: fl
     """Use an aligned attack in a moving part to locate a tip within a held note."""
     system = staves[i].get('system')
     x = symbol['x2']
+    # A second voice can move before the shared peak of two parallel swells.
+    if (system is not None and symbol['mark'] == 'crescendo' and first.voice == 2
+            and first.bar == end.bar and not end.rest and end.x < x):
+        for fall, peak, _, _, _ in wedges[i]:
+            if (fall['mark'] != 'diminuendo' or peak.rest or peak.bar != end.bar or peak.time <= end.time
+                    or not x < peak.x < fall['x'] <= x + 6 * space or abs(fall['y'] - symbol['y']) > space):
+                continue
+            if (any(p.time == first.time and p.voice == 1 and not p.rest
+                    and p.onset + p.length == peak.onset for p in anchors[i])
+                    and any(m['mark'] == 'crescendo' and abs(m['x'] - symbol['x']) < 2 * space
+                            and abs(m['x2'] - x) < 2 * space and tip.time == peak.time
+                            for k in wedges if k != i and staves[k].get('system') == system
+                            for m, _, tip, _, _ in wedges[k])):
+                return peak
     if system is None or abs(end.x - x) <= 1.5 * space:
         return end
     beats = set()
