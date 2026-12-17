@@ -138,12 +138,13 @@ GLYF_HASH_MAP = {
     '21b86c9ac427': 'dot', '61cab81a1572': 'dot', 'c01b846a300a': 'dot', 'e348c4e7c04d': 'dot',
     '14dac91b65c5': 'flag down 1', 'd48ade35505e': 'flag down 1',
     '5c92bb64f1cc': 'flag up 1', '8793fd7b5f57': 'flag up 1', 'a997e5079e0a': 'flag up 1',
-    '5944128d2263': 'flat', 'a59dac6eb1fa': 'flat',
+    '5944128d2263': 'flat', 'a59dac6eb1fa': 'flat', 'def1b62bb7b9': 'flat',
     '063af8e79186': 'head black', '7daf401a511f': 'head black', 'b723eac868ef': 'head black', 'f2fabd965551': 'head black',
     '29b97d1eace6': 'head half', '3f7809de2481': 'head half', '93dc9812b146': 'head half',
     '0fd6403c4e47': 'head whole', '78e23bb8a286': 'head whole', 'f67fe921716c': 'head whole', 'f8db3da49f80': 'head whole',
     '59ac912d9fe1': 'natural', '69949e927666': 'natural', 'acbb574fe671': 'natural',
-    'ae4340bc0822': 'natural', 'b5c60347fab6': 'natural',
+    'ae4340bc0822': 'natural', 'b5c60347fab6': 'natural', 'ba40b4efd561': 'natural',
+    '1952ef22c711': 'parenthesized natural',
     '5e5ce7c53761': 'rest 1', 'cd08738a087d': 'rest 1', 'd14c6c2d78de': 'rest 1',
     '2f40ce320c90': 'rest 1/2',
     '0adceb88329d': 'sharp', '1e9ee83fb5b5': 'sharp', '42e270547743': 'sharp', 'a2a9d524fb9f': 'sharp',
@@ -1420,6 +1421,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             cmap, gcodec = glyph_maps[name]
             rc = _raw_code(text, gcodec)
             kind = cmap.get(rc) if rc is not None else None
+            if kind and kind.startswith('parenthesized '):
+                kind = kind.removeprefix('parenthesized ')
+                sign['parentheses'] = True
         elif _is_smufl(name) or name in auto_smufl:
             music_fonts.add(name)
             if text in ('\ue26a', '\ue26b'):

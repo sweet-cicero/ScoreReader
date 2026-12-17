@@ -18,6 +18,14 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_unnamed_font_with_parenthesized_natural(self):
+        char = dict(text='(cid:8)', fontname='F0', x0=70, x1=78.7, size=20, y0=0, bottom=110,
+                    matrix=(1, 0, 0, 1, 0, 0))
+        with patch.object(vector, '_font_glyph_maps', return_value={'F0': ({8: 'parenthesized natural'}, None)}):
+            signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+        result = _page([*signs, _sign('head black', 81, 110)])
+        self.assertIn('<accidental parentheses="yes">natural</accidental>', result['musicxml'])
+
     def test_raised_note_and_flat_use_font_descent(self):
         chars = [dict(text=ch, fontname='Maestro', x0=x, x1=x + 6, size=20, upright=True,
                       bottom=124, y0=0, matrix=(1, 0, 0, 1, 0, descent))
