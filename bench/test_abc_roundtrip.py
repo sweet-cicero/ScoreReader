@@ -648,8 +648,16 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 g_acc, g_step_raw, g_oct_m, bar_alters, key_map, tied_in, False,
                             )
                             pending_graces.append({'step': g_step, 'alter': g_alt, 'octave': g_oct})
+                            if pending_fermata:
+                                pending_graces[-1].update(fermata=True, fermata_inverted=pending_fermata == 'invertedfermata')
+                                pending_fermata = False
                             if g_acc:
                                 pending_graces[-1]['accidental'] = _ACCIDENTALS[g_acc]
+                        # A grace group after the final pitch can precede a barline or a padding rest.
+                        tail = b_content[end + 1:].lstrip()
+                        if events and not events[-1]['rest'] and (not tail or tail[0] in 'zZxX'):
+                            events[-1]['after_graces'] = pending_graces
+                            pending_graces = []
                         i = end + 1
                         continue
                     # Tuplet marker (p or (p:q or (p:q:r
@@ -890,7 +898,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
-                for event in events:
+                for event in _grace_events(events):
                     for field in ('graces', 'notes'):
                         for note in event[field]:
                             key = (event['onset'], field, note['step'], note['octave'], note.get('accidental'))
@@ -1024,6 +1032,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
     return {'header': header, 'voices': parsed_voices}
 
 
+def _grace_events(events: list[dict]):
+    """Count a final grace at the release of the last pitch."""
+    for event in events:
+        yield event
+        if event.get('after_graces'):
+            yield dict(onset=event['onset'] + event['length'], notes=[], graces=event['after_graces'])
+
+
 def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     """Compare markings against the source bar before the exporter groups chords or splits rests."""
     from scorereader.markings import DIRECTIONS
@@ -1077,6 +1093,15 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     got_holds = [(e['onset'], e['fermata_inverted']) for e in parsed['events'] if e['fermata']]
     assert got_holds == want_holds, f'{label} fermatas {got_holds} != {want_holds}'
 
+    def grace_hold(g, onset):
+        return onset, g['step'], g['octave'], g.get('alter', 0), bool(g.get('fermata_inverted'))
+
+    want = sorted(grace_hold(g, _frac(g['onset'])) for g in bar.get('graces', ())
+                  if g.get('fermata') and int(g.get('voice', 1)) == voice)
+    got = sorted(grace_hold(g, e['onset']) for e in _grace_events(parsed['events'])
+                 for g in e['graces'] if g.get('fermata'))
+    assert got == want, f'{label} grace note fermatas {got} != {want}'
+
     explicit = Counter()
     for key, items in (('notes', source), ('graces', bar.get('graces', ()))):
         for n in items:
@@ -1086,7 +1111,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     # Reject any other sign unless the source has it at this onset.
     key_map = key_alters(parsed['key'])
     active = {}
-    for event in parsed['events']:
+    for event in _grace_events(parsed['events']):
         for key in ('graces', 'notes'):
             for n in event[key]:
                 if not n.get('accidental'):
@@ -1155,10 +1180,13 @@ def _xml_marks(bar: dict) -> Counter:
             time = int(n.get('voice', 1)), _frac(n['onset'])
             pitch = (n.get('step'), n.get('octave'), n.get('alter', 0), field == 'graces')
             if n.get('fermata'):
-                # A chord has one hold even when several chord members carry the mark.
-                marks[('fermata', time, 'rest' if field == 'rests' or n.get('rest') else 'note')] = 1
-                if n.get('fermata_inverted'):
-                    marks[('inverted', time)] = 1
+                if field == 'graces':
+                    marks[('grace fermata', time, pitch, bool(n.get('fermata_inverted')))] += 1
+                else:
+                    # A chord has one hold even when several chord members carry the mark.
+                    marks[('fermata', time, 'rest' if field == 'rests' or n.get('rest') else 'note')] = 1
+                    if n.get('fermata_inverted'):
+                        marks[('inverted', time)] = 1
             for group in ('articulations', 'ornaments'):
                 for mark in n.get(group, ()):
                     marks[(mark, time, pitch, n.get('mark_placement', {}).get(mark))] += 1
@@ -1557,6 +1585,8 @@ def verify_with_verovio(abc_text: str, parsed_abc: dict) -> None:
         )
         mei_fermatas = root.findall('.//m:fermata', ns)
         exp_fermatas = sum(1 for b in vdata['bars'] for e in b['events'] if e['fermata'])
+        exp_fermatas += sum(1 for b in vdata['bars'] for e in _grace_events(b['events'])
+                            for g in e['graces'] if g.get('fermata'))
         assert len(mei_fermatas) == exp_fermatas, (
             f'Verovio {vid} fermata count {len(mei_fermatas)} != {exp_fermatas}'
         )
@@ -1564,7 +1594,7 @@ def verify_with_verovio(abc_text: str, parsed_abc: dict) -> None:
         mei_graces = [n for n in mei_notes if n.get('grace') is not None]
         mei_main_notes = [n for n in mei_notes if n.get('grace') is None]
         mei_rests = root.findall('.//m:rest', ns) + root.findall('.//m:mRest', ns)
-        exp_graces = sum(len(e['graces']) for b in vdata['bars'] for e in b['pitched_events'])
+        exp_graces = sum(len(e['graces']) for b in vdata['bars'] for e in _grace_events(b['pitched_events']))
         exp_notes = sum(len(e['notes']) for b in vdata['bars'] for e in b['pitched_events'])
         exp_rests = sum(1 for b in vdata['bars'] for e in b['events'] if e['rest'])
         assert len(mei_graces) == exp_graces, f'Verovio {vid} grace count {len(mei_graces)} != {exp_graces}'
@@ -1824,8 +1854,11 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             g_midi = 12 * (g_oct + 1) + {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}[g_step] + g_alt
                             pending_graces.append({
                                 'voice': voice, 'step': g_step, 'alter': g_alt, 'octave': g_oct,
-                                'midi': g_midi, 'x': float(len(pending_graces)),
+                                'midi': g_midi, 'x': float(len(pending_graces)), 'onset': pos,
                             })
+                            hold = el.find('notations/fermata')
+                            if hold is not None:
+                                pending_graces[-1].update(fermata=True, fermata_inverted=hold.get('type') == 'inverted')
                             if el.findtext('accidental'):
                                 pending_graces[-1]['accidental'] = el.findtext('accidental')
                                 if el.find('accidental').get('parentheses') == 'yes':
@@ -1897,6 +1930,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         n_dict['lyrics'] = lyrics_list
                     notes.append(n_dict)
 
+            for grace in pending_graces:
+                grace['after'] = True
+                graces.append(grace)
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key}
             if key_arrows:
                 b_dict['key_accidentals'] = dict(key_arrows)

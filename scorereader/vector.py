@@ -2873,7 +2873,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             cues = [cue for cue in diamonds if cue['staff'] == index] if width == 1 and plan else []
             if width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar) and not any(
                 abs(rx - col[0]['x']) <= 0.8 * gap
-                for rx in rests.get(index, ()) for bar in plan for col in bar
+                for rx in rests.get(index, ()) for bar in plan for col in bar if not col[0].get('rest')
             ):
                 # On a purely monophonic staff, stems flip up and down by pitch height while whole notes have
                 # no stem: keep the single melodic/bass line in voice 1 so intra-staff ties are never split.
@@ -2931,14 +2931,18 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                       ison=False, **_accidental_position(head, note['voice'])))
                     note_pairs.append((note, notes[-1]))
             for g in (gh for gh in grace_heads if gh['staff'] == index):
-                later = [
+                nearby = [
                     (number, note) for number, b_entry in enumerate(built_slot)
                     for note in b_entry.get('notes', ())
-                    if not note.get('rest') and note['x'] > g['cx']
+                    if not note.get('rest') and not any(
+                        min(note['x'], g['cx']) < edge < max(note['x'], g['cx']) for edge in bars[index])
                 ]
-                if not later:
+                if not nearby:
                     continue
-                number, note = min(later, key=lambda item: (item[1]['x'], -item[1]['midi']))
+                # A small note before a repeat can end the phrase. Keep the note on its side of the barline.
+                number, note = min(nearby, key=lambda item: (item[1]['x'] < g['cx'],
+                                                             abs(item[1]['x'] - g['cx']), -item[1]['midi']))
+                after = note['x'] < g['cx']
                 gn = build_staff(
                     staff, [], [], clef, measure_keys[number], gap,
                     [[[{'head': g, 'x': g['cx'], 'place': g['place'], 'voice': 1, 'length': Fraction(1, 2)}]]],
@@ -2954,7 +2958,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             gn['midi'] += p_alt - int(gn['alter'])
                             gn['alter'] = p_alt
                 built_slot[number].setdefault('graces', []).append({
-                    'onset': note['onset'], 'voice': note['voice'],
+                    'onset': note['onset'] + (note['length'] if after else 0), 'voice': note['voice'],
+                    **({'after': True} if after else {}),
                     'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
                     'staff': index, 'bar': number, 'place': g['place'], 'x': float(g['cx']), 'y': float(g['cy']),
                     **_accidental_position(g, note['voice']),

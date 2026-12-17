@@ -2345,11 +2345,11 @@ def _note_xml(note: dict, chord: bool, ticks: int = DIVISIONS) -> str:
 
 
 def _grace_xml(grace: dict) -> str:
-    """A grace note: a small note with a slash through its stem and flag, which takes no time of the bar
-    (scorereader.symbols.GRACE). It is written before the note that it leads to."""
+    """A grace note takes no time in the bar. A fermata can extend its sound."""
     return (f"<note><grace slash=\"yes\"/><pitch><step>{grace['step']}</step>"
             + (f"<alter>{grace['alter']}</alter>" if grace['alter'] else '')
-            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type>{_accidental_xml(grace)}</note>")
+            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type>"
+            + _accidental_xml(grace) + _notations_xml(grace) + '</note>')
 
 
 def direction_text(item: dict) -> str:
@@ -2512,6 +2512,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                         position = note['onset'] + note['length']
                         while directions and directions[0]['onset'] < position:
                             out.append(_direction_xml(directions.popleft(), note['onset'], ticks))
+                    while graces and graces[0].get('after') and graces[0]['onset'] <= note['onset']:
+                        out.append(_grace_xml(graces.pop(0)))
                     if note.get('rest'):
                         rest_notations = _notations_xml(note)
                         out.append(f'<note><rest/><duration>{int(note["length"] * ticks)}</duration>'
@@ -2526,6 +2528,9 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                         emit_note = dict(note, fermata=True, fermata_inverted=note['onset'] in inverted)
                     out.append(_note_xml(emit_note, chord, ticks))
                     last_onset = note['onset']
+                for grace in graces:
+                    if grace.get('after'):
+                        out.append(_grace_xml(grace))
                 ends = [note['onset'] + note['length'] for note in notes + quiet]
                 if voice == 1 and position < max(ends):
                     # Ensure voice 1 advances to the furthest chord end before backing up for subsequent voices.
@@ -3086,6 +3091,9 @@ def _split_staff_bars(
             gv = int(g.get('voice', 1))
             gon = g['onset']
             dest = grace_routes.get((gv, gon))
+            if g.get('after'):
+                dest = next((route for (v, start), route in sorted(grace_routes.items(), reverse=True)
+                             if v == gv and start < gon), dest)
             if dest is None:
                 dest = next(
                     (val for (rv, ron), val in sorted(grace_routes.items(), key=lambda it: it[0][1])

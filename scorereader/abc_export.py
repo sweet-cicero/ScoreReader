@@ -197,7 +197,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
         key=lambda n: (_frac(n.get('onset', 0)), 0 if n.get('rest') else -int(n.get('midi', 0))),
     )
     graces = sorted(
-        (g for g in bar.get('graces', []) if int(g.get('voice', 1)) == voice),
+        (g for g in bar.get('graces', []) if int(g.get('voice', 1)) == voice and not g.get('after')),
         key=lambda g: (_frac(g.get('onset', 0)), float(g.get('x', 0.0))),
     )
 
@@ -314,6 +314,12 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'notes': chord_notes,
                 'graces': attached_graces,
             })
+    for grace in bar.get('graces', ()):
+        if grace.get('after') and int(grace.get('voice', 1)) == voice:
+            event = next((e for e in reversed(events) if not e['rest']
+                          and e['onset'] + e['length'] == grace['onset']), None)
+            if event:
+                event.setdefault('after_graces', []).append(grace)
     return events
 
 
@@ -706,6 +712,26 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     return ' '.join(tokens), bar_lyrics
 
 
+def _grace_group(graces: list[dict], bar_alters: dict, key_map: dict) -> str:
+    """Put each hold before its grace group. Some readers treat a decoration inside braces as pitches."""
+    tokens = []
+    for grace in graces:
+        step = str(grace['step']).strip().upper()
+        octave = int(grace['octave'])
+        alter = int(grace.get('alter', 0))
+        current = bar_alters.get((step, octave), key_map.get(STEPS.index(step), 0))
+        accidental = ''
+        if alter != current or grace.get('accidental'):
+            accidental = ALTER_PREFIX.get(max(-2, min(2, alter)), '')
+            bar_alters[(step, octave)] = alter
+        if not tokens or grace.get('fermata'):
+            if tokens:
+                tokens.append('}')
+            tokens.append(_fermata_abc([grace]) + '{/')
+        tokens.append(accidental + _abc_pitch(step, octave))
+    return ''.join(tokens) + '}' if tokens else ''
+
+
 def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[str, int], int],
                          key_map: dict[int, int], tied_in: dict[tuple[str, int], int],
                          state: dict,
@@ -728,22 +754,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
         for n in notes
     )
 
-    grace_str = ''
-    if ev['graces']:
-        g_tokens = []
-        for g in ev['graces']:
-            g_step = str(g['step']).strip().upper()
-            g_oct = int(g['octave'])
-            g_alt = int(g.get('alter', 0))
-            g_idx = STEPS.index(g_step) if g_step in STEPS else 0
-            g_cur = bar_alters.get((g_step, g_oct), key_map.get(g_idx, 0))
-            if g_alt != g_cur or g.get('accidental'):
-                g_acc = ALTER_PREFIX.get(max(-2, min(2, g_alt)), '')
-                bar_alters[(g_step, g_oct)] = g_alt
-            else:
-                g_acc = ''
-            g_tokens.append(f'{g_acc}{_abc_pitch(g_step, g_oct)}')
-        grace_str = '{/' + ''.join(g_tokens) + '}'
+    grace_str = _grace_group(ev['graces'], bar_alters, key_map)
 
     had_open_slur = state['slur_depth'] > 0
     open_paren = ''
@@ -808,7 +819,9 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                 bar_lyrics[vnum].append('*')
                 vinfo['hyphen'] = False
 
-    return f'{open_paren}{grace_str}{directions}{_symbols_abc(notes)}{fermata_str}{body}{close_paren}{tie_suffix}'
+    after = ev.get('after_graces', [])
+    trailing = _arrow_accidentals([], after) + _grace_group(after, bar_alters, key_map) if after else ''
+    return f'{open_paren}{grace_str}{directions}{_symbols_abc(notes)}{fermata_str}{body}{close_paren}{tie_suffix}{trailing}'
 
 
 def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:

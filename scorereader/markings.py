@@ -94,6 +94,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
         events = list(bar['notes'])
         if allow_rest:
             events.extend(bar.get('rests', ()))
+        if mark == 'fermata':
+            # A grace note can have its own hold close to a hold on the main note.
+            for grace in bar.get('graces', ()):
+                if 'x' in grace and abs(grace['x'] - x) < 0.6 * space:
+                    dx = abs(grace['x'] - x) / space
+                    voice = grace.get('voice', 1)
+                    candidates.append(((False, round(dx, 2), voice != preferred, voice, -grace.get('midi', 0)), bi, grace))
         for event in events:
             if 'x' not in event or event['length'] <= 0 or (event.get('rest') and not allow_rest):
                 continue
@@ -112,6 +119,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if starts:
                 candidates = starts
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
+            return bi, event
         if mark == 'metronome' or mark in ENGLISH_DIRECTIONS:
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
@@ -193,6 +202,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             if symbol.get('after_note') and event['x'] <= symbol['target_x'] + 0.45 * space:
                 onset += event['length']
         key = (i, bi, onset, voice, mark)
+        if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
+            key += (event['x'],)
         if mark == 'metronome':
             # A second printed equation can give the same tempo for a different beat.
             key += (symbol.get('text'),)

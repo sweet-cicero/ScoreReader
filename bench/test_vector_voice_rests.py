@@ -12,16 +12,18 @@ class VectorVoiceRestTest(unittest.TestCase):
                   for top in (80, 170)]
         signs = [
             dict(kind='rest 4', x=100, y=92, wide=6, size=24),
-            dict(kind='head whole', x=240, y=92, wide=6, size=24),
+            dict(kind='head black', x=240, y=92, wide=6, size=24),
             dict(kind='dynamic f', x=240, y=68, wide=6, size=24),
             dict(kind='head half', x=85, y=182, wide=6, size=24),
             dict(kind='head whole', x=240, y=182, wide=6, size=24),
         ]
         lines = [dict(x=x, top=80, bottom=194) for x in (30, 190, 193)]
+        lines.append(dict(x=240, top=92, bottom=113))
         lines.append(dict(x=91, top=161, bottom=182))
         result = vector._read(staves, signs, [], lines, [], [], '')
         self.assertEqual([len(part) for part in result['parts']], [2, 2])
         self.assertEqual(result['parts'][0][0]['rests'][0]['length'], 2)
+        self.assertEqual(result['parts'][0][1]['notes'][0]['voice'], 1)
         self.assertEqual([(m['mark'], m['bar'], m['onset']) for m in result['dynamics']], [('f', 1, 0)])
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         self.assertEqual(check_split(result['parts'], result['names']), {})
