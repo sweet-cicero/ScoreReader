@@ -43,6 +43,15 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [words[0], words[2]])
         self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Thrice)', 0)])
 
+    def test_count_beside_the_neumes(self):
+        rows = [dict(y=50, top=30), dict(y=100, top=80)]
+        events = [dict(row=0), dict(row=1)]
+        words = [_word('((TTwwiiccee))', 100, 42), _word('(', 90, 91), _word('Twice', 113, 91),
+                 _word(')', 136, 91), _word('(Next', 159, 91)]
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, words[-1:])
+        self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Twice)', 0), ('(Twice)', 1)])
+
     def test_count_with_verse_instruction(self):
         text = '(Twice without a verse in between)'
         words = [_word(t, i * 25, 70) for i, t in enumerate(text.split())]

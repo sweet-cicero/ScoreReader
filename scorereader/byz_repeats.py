@@ -20,15 +20,24 @@ def annotations(page) -> list[dict]:
     return words
 
 
+def _single_print(word: dict) -> dict:
+    # Two PDF text layers can put each character at the same position twice.
+    text = word['text']
+    if text.startswith('((') and text[::2] == text[1::2] and expression.normalize(text[::2]) == 'repeat':
+        return dict(word, text=text[::2])
+    return word
+
+
 def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[dict], list[dict]]:
     """Remove repeat instructions from the lyrics and identify the preceding melody row."""
     repeats = []
     seen = set()
-    for word in words:
+    printed = [_single_print(w) for w in words]
+    for word in printed:
         if expression._key(word['text']).split(' ')[0] not in expression._REPEAT_STARTS:
             continue
         height = word['bottom'] - word['top']
-        line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
+        line = sorted((w for w in printed if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
                       key=lambda w: w['x0'])
         start = line.index(word)
         phrase = expression._phrase(line, start)
@@ -38,14 +47,21 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if start and line[start - 1]['text'] == '(' and text.endswith(')'):
             start -= 1
             text = '(' + text
-        if expression._in_lyrics(line, start, end, 'repeat', height):
+        count = expression._COUNT.fullmatch(text)
+        # A second instruction can follow the count on the same line.
+        adjacent = count and end < len(line) and line[end]['text'].startswith('(')
+        if not adjacent and expression._in_lyrics(line, start, end, 'repeat', height):
             continue
         x0, x1 = line[start]['x0'], line[end - 1]['x1']
         top = min(w['top'] for w in line[start:end])
         bottom = max(w['bottom'] for w in line[start:end])
         y = (top + bottom) / 2
         # Some instructions follow a block of verses. A mode signature can occupy a row without notes.
-        row = max((e['row'] for e in events if rows[e['row']]['y'] <= y), default=None)
+        # A count can sit beside the neumes, above the lyrics.
+        def precedes(row):
+            return (row.get('top', row['y']) if count else row['y']) <= y
+
+        row = max((e['row'] for e in events if precedes(rows[e['row']])), default=None)
         if row is None or (row, text) in seen:
             continue
         seen.add((row, text))
