@@ -1,0 +1,53 @@
+"""Check repeat directions on Byzantine melody rows."""
+import unittest
+from fractions import Fraction
+from types import SimpleNamespace
+
+from bench.audit_markings import check_exports
+from scorereader import byz_repeats
+
+
+def _word(text, x, y):
+    return dict(text=text, x0=x, x1=x + 20, top=y - 10, bottom=y)
+
+
+class ByzantineRepeatTest(unittest.TestCase):
+    def test_same_row_and_next_row_share_a_measure(self):
+        rows = [dict(y=50), dict(y=100)]
+        words = [_word('God', 15, 66), _word('(', 147, 66), _word('Repeat', 168, 66), _word(')', 189, 66)]
+        events = [dict(row=0), dict(row=1)]
+        lyrics, directions = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, words[:1])
+        notes = [dict(x=42, onset=Fraction(i, 2), length=Fraction(1, 2), step='G', voice=1, alter=0,
+                      octave=4, midi=67) for i in range(2)]
+        parts = [[dict(notes=notes, key=0, clef='G')]]
+        flat = [dict(staff=0, bar=0), dict(ison=True), dict(staff=1, bar=0)]
+        mark, = byz_repeats.attach(parts, flat, directions)
+        self.assertEqual((mark['text'], mark['onset'], mark['staff']), ('(Repeat)', 0.5, 0))
+        self.assertEqual(check_exports(parts, {}), {})
+
+    def test_verse_and_prose(self):
+        rows = [dict(y=50), dict(y=200), dict(y=500)]
+        events = [dict(row=0), dict(row=2)]
+        words = [_word('We', 10, 70), _word('repeat', 33, 70), _word('the', 58, 70)]
+        labels = [_word(t, i * 23, 410) for i, t in enumerate(('[Repeat', 'two', 'more', 'times]'))]
+        lyrics, marks = byz_repeats.read(words + labels, rows, events)
+        self.assertEqual(lyrics, words)
+        self.assertEqual([(m['text'], m['staff']) for m in marks], [('[Repeat two more times]', 0)])
+
+    def test_visible_pdf_annotation(self):
+        text = '(Repeat the Refrain after each verse, both on the next page.)'
+        word = _word(text, 35, 85)
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)
+        annotation = dict(word, contents=text, data=data)
+        page = SimpleNamespace(annots=[annotation, dict(annotation, data=dict(data, F=32)),
+                                      dict(annotation, contents='Lyric'), dict(annotation, data={})])
+        words = byz_repeats.annotations(page)
+        self.assertEqual(words, [word])
+        lyrics, marks = byz_repeats.read(words, [dict(y=52)], [dict(row=0)])
+        self.assertEqual(lyrics, [])
+        self.assertEqual(marks[0]['text'], text)
+
+
+if __name__ == '__main__':
+    unittest.main()
