@@ -60,6 +60,7 @@ class ReminderTest(unittest.TestCase):
 
     def test_tempo_in_a_damaged_highlight(self):
         self._cross()
+        self.words.insert(0, ('|', 0, 40, 16))
         self.words.append(('(Slowly}', 395, 507, 50))
         with patch('scorereader.ocr._line', return_value=self.words):
             (words, _), = scan_counts.reminders(self.grey, [self.staff], 25, {'Slowly', 'Quickly'})

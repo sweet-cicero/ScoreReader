@@ -148,8 +148,9 @@ def _words(grey, x: int, y: int, space: float):
                     words[-1] = (text[:-2] + 'l' + text[-1], a, b, conf)
                 elif text.endswith('1'):
                     words[-1] = (text[:-1] + 'l', a, b, conf)
+    # The clef can extend into the crop. A count in words has no single-letter tokens.
     return [dict(text=t, x0=left + start + a - 12, x1=left + start + b - 12, top=top, bottom=top + len(crop))
-            for t, a, b, _ in words if b - a > 1.5 * space]
+            for t, a, b, _ in words if b - a > 1.5 * space and sum(c.isalpha() for c in t) >= 2]
 
 
 def _confirmed(words: list[dict], tempos: set[str]) -> list[dict]:
