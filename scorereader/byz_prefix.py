@@ -1,6 +1,7 @@
-"""Read a scanned verse and its repeat before digital Byzantine music."""
+"""Read a scanned verse or ending next to digital Byzantine music."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
 
 import numpy as np
@@ -9,8 +10,35 @@ from . import expression, ocr
 from .music import musicxml
 
 
-def find(words: list[dict], rows: list[dict]):
-    """Check for a repeat label far above the first digital row."""
+@dataclass(frozen=True)
+class _Ending:
+    text: str
+    box: tuple
+    image: tuple
+
+
+def _ending(words, last, page):
+    """Look for a single image below an ending label after the last digital row."""
+    for word in words:
+        height = word['bottom'] - word['top']
+        if word['top'] <= last or height <= 0 or expression._key(word['text']) not in expression._ENDING_STARTS:
+            continue
+        line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) < 0.25 * height),
+                      key=lambda w: w['x0'])
+        text = ' '.join(w['text'] for w in line)
+        if not expression.ending_label(text):
+            continue
+        images = [(item['x0'], item['top'], item['x1'], item['bottom']) for item in page.images
+                  if 0 <= item['top'] - word['bottom'] <= 4 * height
+                  and abs(item['x0'] - word['x0']) < 4 * height
+                  and 2 * height < item['height'] <= 8 * height and item['width'] > 3 * item['height']]
+        if len(images) == 1:
+            box = (line[0]['x0'], min(w['top'] for w in line), line[-1]['x1'], max(w['bottom'] for w in line))
+            return _Ending(text, box, images[0])
+
+
+def find(words: list[dict], rows: list[dict], page=None):
+    """Check for a scanned verse before the music or an ending below it."""
     if not rows:
         return None
     first = rows[0].get('top', rows[0]['y'])
@@ -23,7 +51,7 @@ def find(words: list[dict], rows: list[dict]):
         text = ' '.join(w['text'] for w in line)
         if re.fullmatch(r'\(repeat (?:stichera|sticheron|troparion) [a-z]\)', text, re.I):
             return (word['x0'], word['top'], line[-1]['x1'], word['bottom'], first - 6 * height, text)
-    return None
+    return _ending(words, rows[-1]['y'], page) if page is not None else None
 
 
 def _title(grey, cue, scale):
@@ -80,11 +108,63 @@ def _join(prefix, score, title, scale):
     return result
 
 
+def _append_ending(grey, cue, score, title, scale):
+    """Verify the chant row before adding the image notes and the printed direction."""
+    from .byz_repeats import attach
+    from .byz_scan import read_byzantine_image
+
+    left, top, right, bottom = cue.image
+    height = bottom - top
+    x0 = max(0, round((left - height / 2) * scale))
+    y0 = max(0, round((top - height / 8) * scale))
+    crop = grey[y0:round((bottom + height / 2) * scale), x0:round((right + height / 2) * scale)]
+    if not crop.size:
+        return score
+    ending = read_byzantine_image(crop, title=title, state_before=score['byzantine_state'])
+    if not ending or ending['staves'] != 1 or len(ending['parts']) > len(score['parts']):
+        return score
+    melody = [n for n in ending['notes'] if not n.get('ison')]
+    if not melody or any(not left <= (n['x'] + x0) / scale <= right for n in melody):
+        return score
+    # The scanned row uses local pixel coordinates. The digital notes use page points.
+    row, index = score['staves'], len(score['parts'][0])
+    parts = []
+    for i, part in enumerate(score['parts']):
+        if i < len(ending['parts']):
+            tail = ending['parts'][i]
+            for bar in tail:
+                for note in bar['notes']:
+                    note['x'] = (note['x'] + x0) / scale
+        else:
+            tail = [dict(notes=[], key=bar['key'], clef=part[0]['clef']) for bar in ending['parts'][0]]
+        parts.append(part + tail)
+    notes = [dict(n, x=(n['x'] + x0) / scale, staff=row, bar=index + n['bar']) for n in ending['notes']]
+    marks = []
+    for sign in ending['markings']:
+        # The scan reader reports direction coordinates in points relative to the crop.
+        position = dict(sign, staff=row, bar=sign['bar'] + index,
+                        x=sign['x'] + x0 / scale, y=sign['y'] + y0 / scale)
+        if 'box' in sign:
+            position['box'] = [value + offset / scale for value, offset in zip(sign['box'], (x0, y0, x0, y0))]
+        marks.append(position)
+    a, b, c, d = cue.box
+    cue_mark = dict(mark='repeat', text=cue.text, placement='above', box=list(cue.box), staff=0,
+                    x=(a + c) / 2, y=(b + d) / 2, _event=0)
+    mark, = attach(ending['parts'], melody, [cue_mark])
+    return dict(score, parts=parts, notes=score['notes'] + notes, staves=row + 1, systems=score['systems'] + 1,
+                clefs=score['clefs'] + ending['clefs'], keys=score['keys'] + ending['keys'],
+                markings=score['markings'] + [dict(mark, staff=row, bar=mark['bar'] + index), *marks],
+                byzantine_state={**score['byzantine_state'], **ending['byzantine_state']},
+                musicxml=musicxml(parts, title, score['names']))
+
+
 def read(grey, cue, score, title, state_before):
     """Keep the digital score if the image does not confirm both the music and the repeat."""
     from .byz_scan import read_byzantine_image
 
     scale = 300 / 72
+    if isinstance(cue, _Ending):
+        return _append_ending(grey, cue, score, title, scale)
     word = _title(grey, cue, scale)
     if not word:
         return score
