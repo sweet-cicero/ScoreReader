@@ -87,6 +87,18 @@ def _glyph(font: str, code: int, width: float) -> str | None:
         if ch in ('[', 'a'):
             return 'sharp'
     if font == 'Petrucci':
+        # Some subsets remap music glyphs to ASCII punctuation. A filled
+        # head and a half head have the same advance in this engraving.
+        if ch in '!$%&\ufffd' and 0.28 < width < 0.30:
+            return 'head'
+        if ch in "$%&'()-" and 0.40 < width < 0.42:
+            return 'head'
+        if ch == '!' and 0.66 < width < 0.70:
+            return 'treble'
+        if ch in "%&'(" and 0.19 < width < 0.21:
+            return 'natural'
+        if ch in '%&(' and 0.23 < width < 0.25:
+            return 'sharp'
         if ch == '"' and width > 0.6:
             return 'bass'
         if ch in ('*', ',') and 0.66 < width < 0.7:
@@ -252,14 +264,34 @@ def _above_vowel(mark: dict, spans: list[dict]) -> bool:
     return False
 
 
+def _subset_fonts(spans: list[dict]) -> dict:
+    """Require both a clef and noteheads before interpreting anonymous font codes."""
+    codes = {}
+    for span in spans:
+        name, size = span['font'], span['size']
+        if size <= 0 or not name.startswith('CIDFont+'):
+            continue
+        widths = codes.setdefault(name, {})
+        for code, _, _, box in span['chars']:
+            widths[code] = (box[2] - box[0]) / size
+    aliases = {}
+    for name, widths in codes.items():
+        if widths.keys() & {0xE050, 0xE052, 0xE062} and widths.keys() & {0xE0A3, 0xE0A4}:
+            aliases[name] = 'FinaleMaestro'
+        elif widths.keys() & {0xF026, 0xF03F} and 0.28 < widths.get(0xF0CF, 0) < 0.34:
+            aliases[name] = 'Petrucci' if widths[0xF0CF] < 0.30 else 'Maestro'
+    return aliases
+
+
 def _page(spans: list[dict]) -> dict:
     groups = {'head': [], 'treble': [], 'bass': []}
     marks = []
     signs = []
     seen = set()
     known = False
+    aliases = _subset_fonts(spans)
     for span in spans:
-        font, size = span['font'], span['size']
+        font, size = aliases.get(span['font'], span['font']), span['size']
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:

@@ -30,6 +30,18 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Maestro', 'Uu>', width=8), _run('Leland', '\ue4ce')])
         self.assertEqual([m['y'] for m in row['marks']], [76.4, 83.6, 77.0, 77.2])
 
+    def test_subset_codes(self):
+        self.assertEqual(_glyph('Petrucci', ord('&'), 0.68), 'treble')
+        self.assertEqual(_glyph('Petrucci', ord('&'), 0.29), 'head')
+        self.assertEqual(_glyph('Petrucci', ord('&'), 0.24), 'sharp')
+        self.assertEqual(_glyph('Petrucci', ord('&'), 0.20), 'natural')
+        symbols = [_run('CIDFont+F3', '\uf023\uf0cf', x=56, width=5.8)]
+        self.assertEqual(_page(symbols)['coverage'], 'unsupported')
+        symbols.append(_run('CIDFont+F3', '\uf026', width=13.6))
+        self.assertEqual(_page(symbols)['marks'][0]['mark'], 'sharp')
+        symbols = [_run('CIDFont+F1', '\ue050\ue0a4\ue4ce')]
+        self.assertEqual(_page(symbols)['marks'][0]['mark'], 'breath-mark')
+
     def test_duplicate_and_invisible_glyphs(self):
         s = _run('Leland', '\ue4a0\ue4a2\ue4a4\ue4ce\ue4d1\ue566\ue567\ue56d\ue047\ue048')
         row = _page([s, s, dict(_run('Maestro', 'U'), type=3), dict(_run('Maestro', 'u'), opacity=0)])
