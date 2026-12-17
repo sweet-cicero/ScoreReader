@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import DIRECTIONS, ENGLISH_DIRECTIONS
+from .markings import BYZANTINE_TEMPOS, DIRECTIONS, ENGLISH_DIRECTIONS
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
@@ -58,6 +58,8 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    if _NAMES.get(text) in BYZANTINE_TEMPOS:
+        return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
     phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
     english = _NAMES.get(phrase.lower().rstrip('.!;'))

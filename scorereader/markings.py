@@ -44,7 +44,12 @@ ENGLISH_DIRECTIONS = {
     'with-joyful-vigor': 'With joyful vigor', 'with-majesty-not-too-fast': 'With Majesty; not too fast',
     'allegretto-gently-and-not-too-fast': 'Allegretto; gently and not too fast',
 }
+BYZANTINE_TEMPOS = {
+    'agogi-poli-argi': '𝂚', 'agogi-argoteri': '𝂛', 'agogi-argi': '𝂜',
+    'agogi-metria': '𝂝', 'agogi-gorgi': '𝂟', 'agogi-gorgoteri': '𝂠',
+}
 DIRECTIONS = {
+    **BYZANTINE_TEMPOS,
     **ENGLISH_DIRECTIONS,
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
     'adagio': 'Adagio', 'allegretto': 'Allegretto', 'andantino': 'Andantino',

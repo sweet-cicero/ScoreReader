@@ -1,15 +1,22 @@
-"""Read numeric tempo signs in Byzantine PDF headers."""
+"""Read Byzantine tempo signs in PDF headers and between neumes."""
 from __future__ import annotations
 
 import re
+
+from .markings import BYZANTINE_TEMPOS
+
+# The EZ font assigns the six signs to letter keys. Preserve the Unicode symbols when no rate is printed.
+_EZ = {'S': '𝂚', 'a': '𝂛', 's': '𝂜', 'z': '𝂝', 'x': '𝂟', 'X': '𝂠'}
+_NAMES = {symbol: name for name, symbol in BYZANTINE_TEMPOS.items()}
 
 
 def _tempo_sign(char: dict) -> bool:
     font = char['fontname'].split('+')[-1].replace(' ', '').replace('-', '')
     text = char['text']
     if font == 'EZSpecialI':
-        # The EZ font maps the four tempo signs to letter keys in the private use area.
-        return text in {'\uf061', '\uf073', '\uf078', '\uf07a', 'a', 's', 'x', 'z'}
+        # A narrow modifier can use the same letter as a tempo sign.
+        return (len(text) == 1 and chr(ord(text) & 0xff) in _EZ and (ord(text) >> 8) in (0, 0xf0)
+                and char['x1'] - char['x0'] >= 0.45 * char['size'])
     # Some PDFs replace the EZ font name and omit its Unicode map.
     # Check the width of the two-stroke sign before accepting its character ID.
     return (text == '(cid:89)' and re.fullmatch(r'X[0-9A-Fa-f]{8}', font) is not None
@@ -29,6 +36,9 @@ def words(chars: list[dict]) -> list[dict]:
                 and -0.05 * size <= sign['top'] - c['top'] <= 0.6 * size
                 and -0.05 * size <= c['x0'] - sign['x1'] <= 2.5 * size]
         if not near or near[0]['x0'] - sign['x1'] > 0.6 * size:
+            if len(sign['text']) == 1:
+                text = _EZ[chr(ord(sign['text']) & 0xff)]
+                result.append(dict(text=text, x0=sign['x0'], x1=sign['x1'], top=sign['top'], bottom=sign['bottom']))
             continue
         first = last = near[0]
         speed = first['text']
@@ -90,16 +100,27 @@ def visible_words(grey, headers: list[dict], sx: float, sy: float) -> list[dict]
 
 
 def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> list[dict]:
-    """Use the first melody row below each tempo sign. Skip rows with only a mode signature."""
+    """Apply a header tempo to the next row. Apply an inline sign to the next neume."""
     tempos = {}
     for word in printed:
-        if not re.fullmatch('♩ = [1-9][0-9]{1,2}', word['text']):
+        text = word['text']
+        inline = text in _NAMES
+        if not inline and not re.fullmatch('♩ = [1-9][0-9]{1,2}', text):
             continue
         y = (word['top'] + word['bottom']) / 2
-        row = min((e['row'] for e in events if rows[e['row']]['y'] > y), default=None)
-        if row is None:
-            continue
-        box = [word['x0'], word['top'], word['x1'], word['bottom']]
-        tempos[row] = dict(mark='metronome', text=word['text'], staff=row, placement='above',
-                           x=(word['x0'] + word['x1']) / 2, y=y, box=box)
+        height = word['bottom'] - word['top']
+        for index, event in enumerate(events):
+            row = event['row']
+            dy = rows[row]['y'] - y
+            if dy < -0.35 * height:
+                continue
+            if inline and dy < 1.35 * height and event['cx'] < word['x1'] - 0.1 * height:
+                continue
+            if not inline and dy <= 0:
+                continue
+            box = [word['x0'], word['top'], word['x1'], word['bottom']]
+            tempos[index, text] = dict(mark=_NAMES.get(text, 'metronome'), text=text, staff=row,
+                                       placement='above', x=(word['x0'] + word['x1']) / 2, y=y, box=box,
+                                       _event=index)
+            break
     return list(tempos.values())

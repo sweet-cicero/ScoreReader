@@ -58,10 +58,33 @@ class ByzantineTempoTest(unittest.TestCase):
 
     def test_reject_unrelated_numbers(self):
         sign, *digits = _header()
-        for chars in (digits, [sign], _header('2005'), _header('0'), [dict(sign, text='\uf020'), *digits],
+        for chars in (digits, _header('2005'), _header('0'), [dict(sign, text='\uf020'), *digits],
                       [dict(sign, fontname='Times'), *digits], [dict(sign, top=100), *digits],
                       [dict(sign, x1=50), *digits]):
-            self.assertEqual(byz_tempo.words(chars), [])
+            self.assertFalse(any(w['text'].startswith('♩') for w in byz_tempo.words(chars)))
+
+    def test_inline_signs_follow_the_next_neume(self):
+        sign = _header()[0]
+        for code, symbol in zip('SaszxX', '𝂚𝂛𝂜𝂝𝂟𝂠'):
+            glyph = dict(sign, text=chr(0xf000 + ord(code)))
+            words = byz_tempo.words([glyph, glyph])
+            events = [dict(row=0, cx=45), dict(row=0, cx=84), dict(row=1, cx=45)]
+            lyrics, directions = byz_repeats.read(words, [dict(y=100), dict(y=160)], events)
+            self.assertEqual(lyrics, [])
+            notes = [_note(Fraction(i, 2), Fraction(1, 2), 1, 'G', 4, x=e['cx']) for i, e in enumerate(events)]
+            parts = [[dict(notes=notes, key=0, clef='G')]]
+            flat = [dict(staff=e['row'], bar=0) for e in events]
+            mark, = byz_repeats.attach(parts, flat, directions)
+            self.assertEqual((mark['text'], mark['onset']), (symbol, 0.5))
+            self.assertIn(symbol, musicxml(parts))
+            self.assertIn(symbol, to_abc(parts))
+            self.assertEqual(check_exports(parts, {}), {})
+
+    def test_sign_after_the_last_neume(self):
+        word, = byz_tempo.words([_header()[0]])
+        events = [dict(row=0, cx=44), dict(row=1, cx=12)]
+        mark, = byz_tempo.directions([word], [dict(y=100), dict(y=160)], events)
+        self.assertEqual(mark['staff'], 1)
 
     def test_tempo_after_mode_signature(self):
         page = SimpleNamespace(chars=_header(), annots=[])

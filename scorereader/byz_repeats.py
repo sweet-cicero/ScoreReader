@@ -71,20 +71,21 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
 
 
 def attach(parts: list, notes: list[dict], repeats: list[dict]) -> list[dict]:
-    """Apply the tempo at the first note. Apply the repeat after the last note."""
+    """Apply the tempo at the selected note. Apply the repeat after the last note."""
     if not parts or not repeats:
         return []
     # A measure can contain several rows. Read exact durations from the melody part.
     melody = (n for bar in parts[0] for n in bar['notes'])
     printed = (n for n in notes if not n.get('ison'))
-    starts, ends = {}, {}
+    starts, ends = [], {}
     for note, event in zip(printed, melody):
-        starts.setdefault(note['staff'], (note['bar'], event['onset']))
+        starts.append((note['bar'], event['onset']))
         ends[note['staff']] = note['bar'], event['onset'] + event['length']
     records = []
     for mark in repeats:
-        times = starts if mark['mark'] == 'metronome' else ends
-        bar, onset = times[mark['staff']]
+        mark = mark.copy()
+        target = mark.pop('_event', None)
+        bar, onset = ends[mark['staff']] if target is None else starts[target]
         direction = dict(mark=mark['mark'], text=mark['text'], placement=mark['placement'], onset=onset, voice=1)
         parts[0][bar].setdefault('markings', []).append(direction)
         records.append(dict(mark, bar=bar, onset=float(onset), voice=1))
