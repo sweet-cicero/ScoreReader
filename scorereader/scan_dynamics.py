@@ -118,6 +118,7 @@ def _repeat_parentheses(ink: np.ndarray, space: float, staves: list[dict], seeds
         return found
     scale = min(1.0, 15 / np.median([row[3] for row in seeds]))
     page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    candidates = []
     for mark in sorted({row[5] for row in seeds}):
         matches = sorted((row for row in seeds if row[5] == mark), key=lambda row: -row[4])
         # Two samples cover different print densities. New matches cannot seed another search.
@@ -129,13 +130,26 @@ def _repeat_parentheses(ink: np.ndarray, space: float, staves: list[dict], seeds
             patch = page[cy - dy:cy + dy, cx - dx:cx + dx]
             scores = cv2.matchTemplate(page, patch, cv2.TM_CCOEFF_NORMED)
             limit = 0.71 if len(mark) == 1 else 0.65
+            if len(matches) >= 2:
+                limit -= 0.025
             peaks = (scores >= limit) & (scores == cv2.dilate(scores, np.ones((9, 9), np.uint8)))
             for top, left in np.argwhere(peaks):
                 px, py = round((left + dx) / scale), round((top + dy) / scale)
                 if not _near_staff(px, py, space, staves):
                     continue
-                if not any(abs(px - m['x']) < 0.45 * w and abs(py - m['y']) < 0.65 * h for m in found):
-                    found.append({'x': px, 'y': py, 'mark': mark})
+                if mark == 'p' and scores[top, left] < 0.71:
+                    # A weak match can come from the last letters of (Rit). Require a closed bowl.
+                    a, b = round(0.45 * h), h // 2
+                    crop = ink[max(0, py - b):py + b, max(0, px - a):px + a]
+                    holes, _ = cv2.findContours(1 - crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    if not any(0 < x and 0 < y and x + dx < crop.shape[1] and y + dy < crop.shape[0]
+                               and min(dx, dy) > 0.14 * h for x, y, dx, dy in map(cv2.boundingRect, holes)):
+                        continue
+                candidates.append((float(scores[top, left]), px, py, w, h, mark))
+    # The parentheses alone can give both (p) and (f) a high score at the same location.
+    for _, px, py, w, h, mark in sorted(candidates, reverse=True):
+        if not any(abs(px - m['x']) < 0.45 * w and abs(py - m['y']) < 0.65 * h for m in found):
+            found.append({'x': px, 'y': py, 'mark': mark})
     return found
 
 
