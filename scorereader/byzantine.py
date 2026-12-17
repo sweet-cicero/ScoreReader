@@ -328,7 +328,7 @@ EZ_STEPS: dict[int, tuple[int, ...]] = {
 EZ_SPEC1_STEPS: dict[int, tuple[int, ...]] = {
     0x75: (4, 1),       # 'u' hypsili + kentemata (+4, +1; verified 6/6 = +5)
     0x79: (-1, -1, 1),  # 'y' syneches elaphron + kentemata (-1, -1, +1; verified 15/15 = -1)
-    0x6F: (1, 1),       # 'o' kentemata below oligon variant (+1, +1; verified 6/6 = +2)
+    0x6F: (1, 1, 0),    # Repeat the upper note before the descent.
     0x74: (-1, -1, 1),  # 't' descending-ascending compound (-1, -1, +1; verified 2/2 = -1)
     0x47: (-1, -1),     # 'G' hyporrhoe variant (-1, -1; verified 4/4 = -2)
     0x4F: (-1, -1),     # 'O' wide double-apostrophos / hyporrhoe variant (-1, -1; verified 26 occurrences)
@@ -1207,8 +1207,9 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             it = items[qi]
             fn, cd = it['font'], it['code']
             mods = bound_mods[qi]
-            # A short divider precedes the second note of a running elaphron, with or without kentemata.
-            inner_bar = (family == 'EZ' and (fn, cd) in (('EZPsaltica', 0x5F), ('EZSpecialI', 0x79))
+            # A short divider separates the first two notes of these compounds.
+            inner_bar = (family == 'EZ'
+                         and (fn, cd) in (('EZPsaltica', 0x5F), ('EZSpecialI', 0x79), ('EZSpecialI', 0x6F))
                          and any(m['font'] == 'EZPsaltica' and m['code'] == 0x6A for m in mods))
             if family == 'Neanes':
                 steps = NEANES_STEPS[cd]
@@ -1260,6 +1261,9 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                             times.append('varia_gorgon_next')
                             continue
                         t_kind = EZ_TIME[mcd]
+                        # A lower gorgon on this compound joins its first note to the previous beat.
+                        if fn == 'EZSpecialI' and cd == 0x6F and mcd == 0x73:
+                            t_kind = 'gorgon_first_pair'
                         if mcd == 0x91 and cd != 0x51:
                             t_kind = 'klasma'
                         if t_kind == 'digorgon_1note':
