@@ -7,6 +7,16 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_wedge_starts_late_in_a_held_whole_note(self):
+        staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 210, 400])
+        for rest, expected in [(False, (0, 3, 1, 0)), (True, (1, 0, 1, 2))]:
+            first = dict(x=50, onset=0, length=4, voice=1)
+            second = [dict(x=240, onset=0, length=2, voice=v) for v in (1, 2)]
+            bars = [dict(notes=[] if rest else [first], rests=[first] if rest else []), dict(notes=second)]
+            fall, = attach([staff], {0: bars}, [dict(mark='diminuendo', x=172, x2=245, y=80)])
+            self.assertEqual((fall['bar'], fall['onset'], fall['end_bar'], fall['end_onset']), expected)
+            self.assertEqual(fall['voice'], 1)
+
     def test_level_between_a_crescendo_and_a_held_diminuendo(self):
         self.staves[0].update(system=0, barlines=[155])
         for x, expected in [(248, 0), (263, 1)]:

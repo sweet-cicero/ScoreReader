@@ -478,6 +478,26 @@ def _chord_tip(points: list[_Anchor], note: _Anchor, x: float, space: float) -> 
     return False
 
 
+def _held_start(own: list[_Anchor], right: _Anchor, edges: list, x: float, space: float) -> _Anchor | None:
+    """Estimate the beat when a wedge starts late in a sustained whole note."""
+    if right.rest or right.onset or right.bar == 0:
+        return None
+    edge = max((e for e in edges if x + space < e < right.x), default=None)
+    if edge is None:
+        return None
+    previous = [p for p in own if p.bar == right.bar - 1]
+    if len(previous) != 1:
+        return None
+    held = previous[0]
+    if held.rest or held.onset or held.length != 4 or x - held.x < 4 * space:
+        return None
+    # The next attack can lie several spaces beyond the barline.
+    fraction = (x - held.x) / (edge - held.x)
+    if 0.5 <= fraction < 1:
+        return replace(held, onset=Fraction(min(3, round(4 * fraction))), x=x)
+    return None
+
+
 def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:
     # A wedge can cross a barline. Both ends must stay in the same ABC voice.
     pairs = []
@@ -516,6 +536,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         # A wedge over one held note ends at its release. The following note can be in another voice.
         # At the right margin, the end of the last note can be closer than its onset.
         single = left.time == right.time
+        if single and 'rows' in staff and abs(x2 - right.x) < 1.5 * space:
+            if held := _held_start(own, right, edges, x, space):
+                left = held
+                distance = abs(right.x - x2)
+                single = False
         # A courtesy meter can extend the staff beyond the final barline.
         at_line = ('rows' in staff and edges and abs(x2 - edges[-1]) <= space and right.x < edges[-1])
         # A hairpin over the final quarter note can stop short of the right margin.
