@@ -149,8 +149,27 @@ def voice_places(staves: list[dict], plans: dict) -> dict:
             for number, voices in found.items() if len(voices) == 2}
 
 
+def _highlight_rests(notes: list[dict], blocks: list[dict], repaired: list, space: float) -> list[dict]:
+    """Keep two printed quarter rests above a half note in a repaired stripe."""
+    if len(notes) != 1 or len(blocks) != 2:
+        return []
+    note = notes[0]
+    if note.get('rest') or not note.get('head') or note['voice'] != 2 or note['onset'] != 0 or note['length'] != 2:
+        return []
+    x, y = note['x'], note['head']['cy']
+    if not any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in repaired):
+        return []
+    if not all(r.get('kind') == 'quarter' and r['bottom'] < y and abs(x - r['x']) <= 1.5 * space
+               for r in blocks):
+        return []
+    left, right = sorted(blocks, key=lambda r: r['x'])
+    if not left['x1'] < x < right['x0']:
+        return []
+    return [dict(voice=1, onset=Fraction(t), length=Fraction(1), keep_boundary=True) for t in (0, 1)]
+
+
 def voice_rests(staff: dict, built: list[list[dict]], plan: list, bars: list[float], blocks: list[dict], space: float,
-                means: dict | None = None) -> dict:
+                means: dict | None = None, repaired: list | None = None) -> dict:
     """The printed rests of a staff as rests of its voices (see REST_VOICE and REST_QUARTER): {bar number: [{'voice',
     'onset', 'length'}]}.
     `means` holds the mean place of each voice of the staff (voice_places())."""
@@ -159,6 +178,12 @@ def voice_rests(staff: dict, built: list[list[dict]], plan: list, bars: list[flo
     edges = [x for x in sorted(bars) if staff['x0'] + 2 * space < x < staff['x1'] - space]
     measures = [sum(1 for x in edges if x < bar[0][0]['x']) if (bar and bar[0]) else num for num, bar in enumerate(plan)]
     out, alone, quarters = {}, [], {}
+    if repaired:
+        for number, bar in enumerate(built):
+            in_bar = [r for r in blocks if sum(x < r['x'] for x in edges) == measures[number]]
+            pair = _highlight_rests(bar, in_bar, repaired, space)
+            if pair:
+                out[number] = pair
     every = [note for bar in built for note in bar if not note.get('rest')]
     for block in sorted(blocks, key=lambda block: block['x']):
         quarter = block.get('kind') != 'block'
@@ -10477,7 +10502,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     note.pop('head', None)
                 drone.append({'notes': bar, 'clef': clefs[index], 'key': keys[index]})
         quiet = voice_rests(staff, built, plan_with_rests, bars[index], leftover_rests, space,
-                            places.get(staff['number'])) if REST_VOICE else {}
+                            places.get(staff['number']), layers.get('repaired_stripes')) if REST_VOICE else {}
         if not leftover_rests and not quiet:
             _music.normalize_choral_voice(built, staff['number'], width)
             if index in piano_upper:

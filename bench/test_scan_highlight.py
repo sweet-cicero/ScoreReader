@@ -65,3 +65,25 @@ class HighlighterTest(unittest.TestCase):
         self.assertEqual(_head_agreement(detections, heads, 10, stripe), (False, False))
         self.assertEqual(_head_agreement(missing, heads, 10, []), (False, True))
         self.assertEqual(_head_agreement(missing, heads, 10, stripe), (False, False))
+
+    def test_two_printed_rests_above_a_half_note(self):
+        from scorereader.music import _fill_bar_rests
+        from scorereader.reader import voice_rests
+
+        staff = dict(x0=0, x1=250)
+        note = dict(x=101, voice=2, onset=0, length=2, head=dict(cy=150))
+        rests = [dict(x=x, x0=x - 10, x1=x + 10, kind='quarter', bottom=135, middle=0) for x in (82, 118)]
+
+        def read(blocks, stripe):
+            return voice_rests(staff, [[note]], [[[note]]], [], blocks, 20, repaired=stripe)
+
+        stripe = [(70, 10, 130, 220)]
+        self.assertEqual(read(rests[:1], stripe), {})
+        self.assertEqual(read(rests, []), {})
+        self.assertEqual(read(rests, [(60, 200, 130, 280)]), {})
+        self.assertEqual(read([rests[0], dict(rests[1], bottom=160)], stripe), {})
+        events = read(rests, stripe)[0]
+        self.assertEqual([(r['voice'], r['onset'], r['length']) for r in events], [(1, 0, 1), (1, 1, 1)])
+        split = dict(notes=[])
+        _fill_bar_rests(split, 2, events)
+        self.assertEqual([(r['onset'], r['length']) for r in split['rests']], [(0, 1), (1, 1)])

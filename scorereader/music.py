@@ -2858,7 +2858,7 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
             marked_rests[voice, onset] = tags
             rest_cuts.setdefault(voice, set()).update((onset, onset + length))
         # A combined gap can change two quarter triplet rests into a single eighth triplet rest.
-        if len(active_voices) == 1 and _exp_is_triplet_len(length):
+        if len(active_voices) == 1 and (rest.get('keep_boundary') or _exp_is_triplet_len(length)):
             rest_cuts[1].update((onset, onset + length))
     new_rests: list[dict] = []
 
