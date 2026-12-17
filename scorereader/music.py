@@ -2057,7 +2057,8 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
         symbol = (f'<metronome><beat-unit>{name}</beat-unit>{dot}'
                   f'<per-minute>{speed}</per-minute></metronome>')
         # MusicXML playback uses quarter notes per minute, regardless of the printed beat.
-        sound = f'<sound tempo="{float(4 * beat * speed):g}"/>'
+        if speed.isdigit():
+            sound = f'<sound tempo="{float(4 * beat * int(speed)):g}"/>'
     elif mark in DIRECTIONS:
         symbol = f'<words>{escape(_clean_xml_text(direction_text(item)))}</words>'
     elif mark in LEVELS:

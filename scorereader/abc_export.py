@@ -430,6 +430,9 @@ def _marking_abc(item: dict) -> str:
     if mark == 'metronome':
         from .metronome import tempo
         _, _, beat, speed = tempo(item.get('text', ''))
+        if not speed.isdigit():
+            # A range gives no single playback speed.
+            return f'[Q:"{item["text"]}"]'
         return f'[Q:{beat.numerator}/{beat.denominator}={speed}]'
     if mark not in DIRECTIONS:
         raise ValueError(f'Unknown direction {mark!r}.')

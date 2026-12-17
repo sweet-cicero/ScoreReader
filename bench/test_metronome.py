@@ -32,6 +32,15 @@ class MetronomeTest(unittest.TestCase):
             self.assertIn(field, to_abc(parts))
         self.assertEqual(check_exports(parts, {}), {})
 
+    def test_range_without_playback_speed(self):
+        mark = dict(mark='metronome', onset=0, text='♩ = 108–120')
+        parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[mark], key=0, clef='G')]]
+        xml = ET.fromstring(musicxml(parts))
+        self.assertEqual(xml.findtext('.//per-minute'), '108–120')
+        self.assertIsNone(xml.find('.//sound'))
+        self.assertIn('[Q:"♩ = 108–120"]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_invalid_tempo(self):
         for text in ['♩ = 0', '♩ = 80]A', 'unknown = 90', '']:
             mark = dict(mark='metronome', onset=0, text=text)
