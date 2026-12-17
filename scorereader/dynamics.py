@@ -2391,7 +2391,7 @@ def _upper_entry(symbol: dict, first: _Anchor, last: _Anchor, space: float,
     # A displaced lower notehead can hide the closer upper attack.
     if first.voice != 1 and entry.x - x < x - start.x:
         return entry
-    if last.bar == first.bar and first.length == 0.5 and last.length >= 1:
+    if last.bar == first.bar and first.length == 0.5 and entry.length < last.length and last.length >= 1:
         # Use the end of an eighth-note pair when the wedge leads to a longer note.
         if abs(symbol['x2'] - last.x) < space and entry.x - x <= x - start.x + space:
             return entry

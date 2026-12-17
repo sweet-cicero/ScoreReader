@@ -54,3 +54,11 @@ def test_displaced_lower_notehead_before_shared_eighth_notes():
     notes.extend((x, t, 0.5, voice) for t, x in ((1, 110), (1.5, 145)) for voice in (1, 2))
     event, = attach(_staves(1), {0: [_bar(*notes)]}, [dict(_rise(0, 92, 145), mark='diminuendo')])
     assert (event['voice'], event['onset'], event['end_onset']) == (1, 1, 1.5)
+
+
+def test_taper_after_an_eighth_depends_on_the_arrival_note():
+    fall = dict(_rise(0, 103, 175), mark='diminuendo')
+    for duration, expected in [(1, 0.5), (2, 1)]:
+        bar = _bar((60, 0, 0.5, 1), (90, 0.5, 0.5, 1), (120, 1, 1, 1), (175, 2, duration, 1))
+        result, = attach(_staves(1), {0: [bar]}, [fall])
+        assert result['onset'] == expected
