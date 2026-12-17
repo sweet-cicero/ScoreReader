@@ -422,6 +422,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     choices = []
     quoted = ' “' in text and not refers_back
     count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
+    sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
@@ -447,6 +448,11 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             continue
         if not section and distance > (18 if refers_back else 12):
             continue
+        # A count can lie closer to the staff above than to the opening repeat below.
+        if sung and y < lines[0] and distance <= 8:
+            for x, kind in staff.get('repeat_edges', ()):
+                if kind == 'repeat_forward' and x0 <= x <= x1:
+                    return dict(target_x=x, staff=index, before_note=True)
         # A short label can sit over the last note, several spaces before the barline.
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
@@ -488,14 +494,13 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             # A count can sit over either side of a double repeat barline.
             lines = staff['lines'] if 'lines' in staff else staff['rows']
             space = (lines[4] - lines[0]) / 4
-            # A segno or verse heading can occupy the space between the opening dots and the count.
-            sung = text.lower().startswith(('sing ', 'sung '))
             # A multiplier centered over both sets of dots describes the passage that just ended.
             edges = staff.get('repeat_edges', ())
             if _COUNT.fullmatch(text):
                 closing = [x for x, kind in edges if kind == 'repeat_backward' and x0 <= x <= x1]
                 if closing:
                     return dict(target_x=min(closing, key=lambda x: abs(x - center)), staff=index, after_note=True)
+            # A segno or verse heading can separate the opening dots from the count.
             edge = min(((abs(x - center), x, kind) for x, kind in edges
                         if x0 - (18 if sung and kind == 'repeat_forward' else 4) * space <= x <= x1 + 4 * space),
                        default=None)
@@ -505,6 +510,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             if _COUNT.fullmatch(text):
                 return dict(target_x=target, staff=index, after_note=True)
             if sung and heading_x is not None and abs(heading_x - staff['x0']) <= 10 * space:
+                target = staff['x0']
+            elif sung and index == 0 and text.startswith('(') and y < lines[0] and x0 <= staff['x0'] + 12 * space:
+                # A count in parentheses below a melody title applies from the first beat.
                 target = staff['x0']
         return dict(target_x=target, staff=index, section_repeat=section)
     return None
