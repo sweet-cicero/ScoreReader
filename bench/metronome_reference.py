@@ -37,6 +37,9 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
         for code, _, (x, y), box in glyphs:
             private = 0xf000 <= code < 0xf100
             ch = chr(code & 255 if private else code)
+            # Anastasia prints a staff segment at the equals sign code.
+            if ch == '=' and span['font'].startswith('Anastasia'):
+                continue
             beat = _BEATS.get(chr(code))
             if code == 169 and span['font'].startswith('Maestro'):
                 beat = '♩'

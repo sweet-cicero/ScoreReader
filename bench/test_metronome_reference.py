@@ -17,6 +17,8 @@ class MetronomeReferenceTest(unittest.TestCase):
         relation, = tempo_marks([_span('Maestro', 'e', 3), _span('Times', '=', 10), _span('Maestro', 'e', 17)])
         self.assertEqual(relation['text'], '♪ = ♪')
         self.assertEqual(tempo_marks([_span('Times', 'e=e', 3)]), [])
+        for text in ('w=w', '\uf077\uf03d\uf077'):
+            self.assertEqual(tempo_marks([_span('Anastasia', text, 3)]), [])
 
     def test_split_fonts_and_overprint(self):
         beat = _span('Petrucci', 'h.', 8)
