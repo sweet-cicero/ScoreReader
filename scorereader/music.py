@@ -249,15 +249,23 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
     return out
 
 
-def has_unison_stems(head: dict, space: float) -> bool:
+def _opposite_stems(head: dict, space: float) -> bool:
     """Check for two long stems on opposite sides of the same notehead."""
-    stems = head.get('stems', ())
+    stems = head.get('stems') or ()
     if len(stems) != 2 or any(s.get('lost') or s.get('slim', 0) < 1.8 * space for s in stems):
         return False
     left, right = sorted(stems, key=lambda s: s['x'])
     return (left['direction'] == 'down' and right['direction'] == 'up'
             and left['x'] < head['cx'] < right['x']
             and 0.65 * space <= right['x'] - left['x'] <= 1.45 * space)
+
+
+def has_unison_stems(head: dict, space: float, staff_heads: list[dict] | None = None) -> bool:
+    """Require a second unison on the staff. A bracket above a note can look like a stem."""
+    return _opposite_stems(head, space) and any(
+        abs(other['cx'] - head['cx']) >= space and _opposite_stems(other, space)
+        for other in staff_heads or ()
+    )
 
 
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:

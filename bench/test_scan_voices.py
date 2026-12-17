@@ -38,8 +38,12 @@ class ScanVoiceTest(unittest.TestCase):
     def test_opposite_unison_stems(self):
         left = dict(x=94, direction='down', slim=26)
         right = dict(x=106, direction='up', slim=21)
-        self.assertTrue(has_unison_stems(dict(cx=100, stems=[right, left]), 10))
+        head = dict(cx=100, stems=[right, left])
+        other = dict(cx=130, stems=[dict(right, x=136), dict(left, x=124)])
+        self.assertTrue(has_unison_stems(head, 10, [head, other]))
+        self.assertFalse(has_unison_stems(head, 10, [head]))
+        self.assertFalse(has_unison_stems(head, 10, [head, dict(head)]))
         for change in (dict(slim=8), dict(lost=True), dict(x=111), dict(x=99), dict(direction='down')):
             head = dict(cx=100, stems=[left, dict(right, **change)])
-            self.assertFalse(has_unison_stems(head, 10))
-        self.assertFalse(has_unison_stems(dict(cx=100, stems=[left]), 10))
+            self.assertFalse(has_unison_stems(head, 10, [other]))
+        self.assertFalse(has_unison_stems(dict(cx=100, stems=[left]), 10, [other]))
