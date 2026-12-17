@@ -458,8 +458,8 @@ def _eighth(ink, rect):
             and crop[3 * h // 4:, 2 * w // 3:].mean() < 0.06)
 
 
-def _scan_relations(ink, space, rects, staves):
-    xs, ys, ws, hs, _ = rects.T
+def _eighth_pairs(ink, space, rects):
+    _, _, ws, hs, _ = rects.T
     flagged = rects[(ws > space) & (ws < 2.6 * space) & (hs > 1.5 * ws)
                     & (hs < 2.7 * ws) & (hs < 5 * space)]
     for x, y, w in _equals(space, rects):
@@ -472,10 +472,15 @@ def _scan_relations(ink, space, rects, staves):
                 if not (0 < right - x - w < 1.5 * space and abs(t - top) < 0.25 * space
                         and abs(rh - height) < 0.25 * space and abs(rw - width) < 0.25 * space):
                     continue
-                box = [int(left), int(min(top, t)), int(right + rw), int(max(top + height, t + rh))]
-                if mark := _direction(staves, box, '♪ = ♪'):
-                    mark['target_x'] = mark['x']
-                    yield mark
+                yield (left, top, width, height), (right, t, rw, rh)
+
+
+def _scan_relations(ink, space, rects, staves):
+    for (left, top, _, height), (right, t, rw, rh) in _eighth_pairs(ink, space, rects):
+        box = [int(left), int(min(top, t)), int(right + rw), int(max(top + height, t + rh))]
+        if mark := _direction(staves, box, '♪ = ♪'):
+            mark.update(target_x=mark['x'], metric_change=True)
+            yield mark
 
 
 def without_beats(layers: dict, heads: list[dict]) -> list[dict]:
@@ -489,11 +494,14 @@ def without_beats(layers: dict, heads: list[dict]) -> list[dict]:
             return False
         # Only inspect ink around a possible beat. A tight equals sign can resemble two ledger lines.
         cx, cy = head['cx'], head['cy']
-        x0, y0 = max(0, round(cx - 1.5 * space)), max(0, round(cy - 5 * space))
+        x0, y0 = max(0, round(cx - 7 * space)), max(0, round(cy - 5 * space))
         crop = ink[y0:round(cy + 2 * space), x0:round(cx + 16 * space)]
         if not crop.size:
             return False
         rects = cv2.connectedComponentsWithStats(crop)[2][1:]
+        for pair in _eighth_pairs(crop, space, rects):
+            if any(x <= cx - x0 < x + w and top + 0.7 * h < cy - y0 < top + h for x, top, w, h in pair):
+                return True
         for _, left, _, x, y, w in _scan_beats(crop, space, rects):
             if left <= cx - x0 <= min(x, left + 1.6 * space) and abs(cy - y0 - y) < 1.3 * space:
                 after, start, _ = _after_equals(crop, rects, x, y, w, space)

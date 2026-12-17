@@ -103,6 +103,12 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             rank = (follows, round(abs(dx), 2), voice != preferred, voice, -event.get('midi', 0))
             candidates.append((rank, bi, event))
     if candidates:
+        if symbol.get('metric_change'):
+            # The previous bar can end next to the beat. The new time signature precedes the next note.
+            changes = [c for c in candidates if bars[c[1]].get('time') and c[2]['onset'] == 0
+                       and -space <= c[2]['x'] - x <= 12 * space]
+            if changes:
+                candidates = changes
         _, bi, event = min(candidates, key=lambda c: c[0])
         if mark == 'metronome' or mark in ENGLISH_DIRECTIONS:
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.

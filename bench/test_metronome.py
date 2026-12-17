@@ -66,6 +66,12 @@ class MetronomeTest(unittest.TestCase):
         layers = dict(ink=ink, space=20)
         mark, = metronome.scan(layers, staves)
         self.assertEqual(mark['text'], '♪ = ♪')
+        heads = [dict(cx=x, cy=79, place=8) for x in (80, 160)]
+        self.assertEqual(metronome.without_beats(layers, heads), [])
+        before = dict(notes=[_note(3, 1, 1, 'G', 4, x=79)])
+        after = dict(time=(6, 8, None), notes=[_note(0, 1, 1, 'A', 4, x=302)])
+        result, = markings.attach(staves, {0: [before, after]}, [mark])
+        self.assertEqual((result['bar'], result['onset']), (1, 0))
         ink[:, 172:] = 0
         self.assertEqual(metronome.scan(layers, staves), [])
 
