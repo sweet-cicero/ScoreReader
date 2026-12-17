@@ -2631,6 +2631,27 @@ def _choir_clefs(staves, clefs, words, width, opening_layout):
         clefs[staff['index']] = 'G8vb'
 
 
+def _displaced_wholes(plan: list, gap: float) -> None:
+    """Join a displaced whole note to the first of two lower half notes."""
+    for bar in plan:
+        for i in range(len(bar) - 3, -1, -1):
+            first, second, last = bar[i:i + 3]
+            upper, lower = (first, second) if first[0]['length'] == 4 else (second, first)
+            if len(upper) != 1 or upper[0]['voice'] != 1 or upper[0]['length'] != 4:
+                continue
+            head = upper[0]['head']
+            if not head.get('whole') or head.get('breve'):
+                continue
+            if not all(e['voice'] == 2 and e['length'] == 2 and not e.get('rest') for e in lower + last):
+                continue
+            # The whole note can touch only the highest head on the lower stem.
+            high = max(lower, key=lambda e: e['place'])['head']
+            if (0 <= head['place'] - high['place'] <= 2
+                    and max(head['x0'], high['x0']) <= min(head['x1'], high['x1']) + 0.15 * gap):
+                first.extend(second)
+                del bar[i + 1]
+
+
 def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) -> dict[int, int]:
     """Find matching short barlines on different staves of one system."""
     groups = {}
@@ -3149,6 +3170,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             clef = sys_clefs[src_idx]
             silent = _measure_rests(whole_rests.get(index, []), own, bars[index])
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
+            _displaced_wholes(plan, gap)
             if any('voice_signs' in h for h in own):
                 for event in (e for bar in plan for column in bar for e in column):
                     head = event['head']
