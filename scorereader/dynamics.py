@@ -387,6 +387,13 @@ def _at_barline(own: list[_Anchor], point: _Anchor, x: float, edges: list[float]
     return point
 
 
+def _chord_tip(points: list[_Anchor], note: _Anchor, x: float, space: float) -> bool:
+    """A tip on a shared chord can precede a separate level on the next downbeat."""
+    return (not note.rest and abs(x - note.x) <= space
+            and any(p.voice != note.voice and p.time == note.time and not p.rest
+                    and abs(p.x - note.x) < 0.35 * space for p in points))
+
+
 def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:
     # A wedge can cross a barline. Both ends must stay in the same ABC voice.
     pairs = []
@@ -397,7 +404,7 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         distance = abs(left.x - x) + abs(right.x - x2)
         edges = staff.get('barlines', [])
         start = _at_barline(own, left, x, edges, space)
-        if ('rows' in staff or x2 - right.x > 1.5 * space
+        if (('rows' in staff and not _chord_tip(points, right, x2, space)) or x2 - right.x > 1.5 * space
                 or (x2 - right.x > space and any(abs(x2 - edge) < 0.5 * space for edge in edges))):
             # A long hairpin can stop short of a dashed barline.
             if (right.bar > left.bar and x2 - right.x > 3 * space and any(
@@ -484,6 +491,8 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
                   levels: list, points: list[_Anchor], staff: dict) -> _Anchor:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
     x = symbol['x2']
+    if first.bar == last.bar and _chord_tip(points, last, x, space):
+        return last
     # When both voices have a head at the printed tip, a later level can be a separate entry.
     if 'rows' not in staff and abs(x - last.x) <= 1.5 * space and len({
             p.voice for p in points if p.time == last.time and abs(p.x - last.x) <= space}) > 1:
@@ -510,6 +519,10 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
                 and any(p.voice == event.voice and p.time == first.time
                         and abs(p.x - first.x) <= space for p in points)):
             return event
+        # A tip on an eighth note can precede a separate level on the next beat.
+        if ('rows' in staff and first.bar == last.bar == event.bar and last.length <= 0.5
+                and abs(last.x - x) < 0.5 * space and event.x > x + 3 * space):
+            continue
         if (side != placement or not x < level['x'] <= x + 6 * space
                 or abs(level['y'] - symbol['y']) > 2 * space or event.voice != first.voice
                 or event.time <= last.time or event.x > x + 8 * space):

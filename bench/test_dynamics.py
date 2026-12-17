@@ -226,6 +226,21 @@ class DynamicsTest(unittest.TestCase):
         result, = attach(self.staves, {1: bars}, [wedge])
         self.assertEqual((result['end_bar'], result['end_onset']), (1, 0))
 
+    def test_scan_tip_on_the_last_chord_before_a_level(self):
+        self.staves[0]['barlines'] = [207]
+        notes = [dict(x=x, onset=t, length=1, voice=v) for x, t in [(90, 0), (180, 1)] for v in (1, 2)]
+        bars = {0: [dict(notes=notes), dict(notes=[dict(x=232, onset=0, length=4)])]}
+        marks = [dict(x=85, x2=189, y=80, mark='diminuendo'), dict(x=230, y=80, mark='pp')]
+        wedge, level = attach(self.staves, bars, marks)
+        self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 1, 1))
+
+    def test_scan_tip_centered_on_an_eighth_before_a_level(self):
+        notes = [dict(x=90, onset=0, length=1), dict(x=180, onset=1, length=0.5),
+                 dict(x=220, onset=1.5, length=1)]
+        marks = [dict(x=90, x2=178, y=80, mark='diminuendo'), dict(x=215, y=80, mark='pp')]
+        wedge, level = attach(self.staves, {0: [dict(notes=notes)]}, marks)
+        self.assertEqual((wedge['end_onset'], level['onset']), (1, 1.5))
+
     def test_shared_tip_before_a_separate_level(self):
         notes = [dict(x=x, onset=t, length=1, voice=v) for x, t in [(140, 0), (190, 1)] for v in (1, 2)]
         bars = {1: [dict(notes=notes), dict(notes=[dict(x=235, onset=0, length=2)])]}
