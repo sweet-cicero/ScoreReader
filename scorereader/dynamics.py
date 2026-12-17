@@ -89,7 +89,9 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
             continue
         lines = staff['rows'] if 'rows' in staff else staff['lines']
         space = (lines[4] - lines[0]) / 4
-        if space <= 0 or not staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space:
+        # A scan can lose the ends of the staff lines before the last printed level.
+        overhang = 2.75 if 'rows' in staff and symbol['mark'] in LEVELS else 2
+        if space <= 0 or not staff['x0'] - 2 * space <= x <= staff['x1'] + overhang * space:
             continue
         side = 'above' if y < lines[2] else 'below'
         if symbol.get('placement', side) != side:

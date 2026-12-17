@@ -29,6 +29,11 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual(self.bars[1][1]['dynamics'][0]['onset'], 1)
         json.dumps(result)
 
+    def test_short_scanned_staff(self):
+        marks = [dict(x=424, y=160, mark='f'), dict(x=435, y=160, mark='ff')]
+        result = attach(self.staves, self.bars, marks)
+        self.assertEqual([(m['staff'], m['mark']) for m in result], [(0, 'f')])
+
     def test_cross_bar_hairpins(self):
         marks = [dict(x=80, x2=260, y=80, mark='crescendo'),
                  dict(x=130, x2=320, y=160, mark='diminuendo')]
