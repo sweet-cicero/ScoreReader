@@ -130,6 +130,12 @@ def test_pencil_over_print() -> None:
 
 
 def test_short_words() -> None:
+    from xml.etree import ElementTree
+
+    from scorereader.abc_export import to_abc
+    from scorereader.dynamics import attach
+    from scorereader.music import musicxml
+
     family = Path('/usr/share/fonts/liberation/LiberationSerif-Italic.ttf')
     if not family.exists():
         return
@@ -150,6 +156,13 @@ def test_short_words() -> None:
         ImageDraw.Draw(image).text((65, 38), text, font=font, fill=255)
         found = detect({'ink': (np.asarray(image) > 110).astype(np.uint8), 'space': 20}, [staff])
         assert [(m['mark'], m.get('text')) for m in found] == [(name, text)], found
+        note = dict(x=145, onset=0, length=4, voice=1, step='C', octave=4, midi=60, alter=0)
+        parts = [[dict(clef='G', key=0, notes=[note])]]
+        attached = attach([staff], {0: parts[0]}, found)
+        assert [(m['onset'], m['placement']) for m in attached] == [(0, 'above')], attached
+        xml = ElementTree.fromstring(musicxml(parts))
+        assert [node.text for node in xml.findall('.//direction-type/words')] == [text]
+        assert to_abc(parts).count(f'"^{text}"') == 1
 
 
 def test_large_forte() -> None:
