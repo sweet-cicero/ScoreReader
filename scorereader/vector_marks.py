@@ -5,11 +5,11 @@ from __future__ import annotations
 # Only the corresponding full Maestro and Anastasia font tables use these indices.
 MAESTRO_GID = {
     15: 'symbol breath-mark', 16: 'symbol tenuto',
-    33: 'symbol accent', 55: 'symbol fermata', 86: 'symbol fermata',
+    33: 'symbol accent', 55: 'symbol fermata', 86: 'symbol fermata-below',
 }
 ANASTASIA_GID = {
     4: 'symbol caesura', 14: 'symbol breath-mark', 15: 'symbol tenuto', 32: 'symbol accent',
-    55: 'symbol fermata', 79: 'symbol inverted-mordent', 87: 'symbol fermata',
+    55: 'symbol fermata', 79: 'symbol inverted-mordent', 87: 'symbol fermata-below',
 }
 
 # Contour hashes identify the symbols in subsets with arbitrary glyph indices.
@@ -21,15 +21,19 @@ GLYF_HASH_MAP = {
     'ac136cff46df': 'symbol tenuto', '61dd01a95762': 'symbol tenuto',
     '5034e0d1dd50': 'symbol tenuto', 'f43069c76a6f': 'symbol tenuto',
     'ee1d05e2a114': 'symbol accent', '46ef9657bb43': 'symbol accent',
-    '731d91b06949': 'symbol fermata', '94275577abfb': 'symbol fermata',
-    '60ce8e66b7b5': 'symbol fermata', '109ea1a5b58b': 'symbol fermata',
-    'd5a0d3cf538b': 'symbol fermata', '3cfe38b104f8': 'symbol fermata',
+    '731d91b06949': 'symbol fermata', '94275577abfb': 'symbol fermata-below',
+    '60ce8e66b7b5': 'symbol fermata', '109ea1a5b58b': 'symbol fermata-below',
+    'd5a0d3cf538b': 'symbol fermata', '3cfe38b104f8': 'symbol fermata-below',
+    'b89d22de4424': 'symbol breath-mark', 'a8d4221bd86d': 'symbol accent',
+    'e817481fd73d': 'symbol accent', 'e916785e24d2': 'symbol caesura',
+    'd40c5a304c03': 'symbol fermata', 'c20295516444': 'symbol fermata-below',
+    '62333322b2e5': 'symbol fermata-below',
     'd86e86ccbe87': 'symbol inverted-mordent',
 }
 
 GLYPH_NAMES = {
     'scripts.' + name: 'symbol ' + mark for name, mark in {
-        'ufermata': 'fermata', 'dfermata': 'fermata', 'sforzato': 'accent',
+        'ufermata': 'fermata', 'dfermata': 'fermata-below', 'sforzato': 'accent',
         'staccato': 'staccato', 'tenuto': 'tenuto', 'rcomma': 'breath-mark',
         'caesura.curved': 'caesura', 'caesura.straight': 'caesura',
         'trill': 'trill-mark', 'mordent': 'mordent', 'prall': 'inverted-mordent',
@@ -47,7 +51,7 @@ _SMUFL = {
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'), 0xE4D7: 'caesura',
     0xE566: 'trill-mark', 0xE567: 'turn', 0xE568: 'inverted-turn',
     # MusicXML calls the zigzag without a vertical line an inverted mordent.
-    0xE56C: 'inverted-mordent', 0xE56D: 'mordent', 0xE589: 'inverted-mordent',
+    0xE56C: 'inverted-mordent', 0xE56D: 'mordent',
     0x1D109: 'dal-segno', 0x1D10A: 'da-capo', 0x1D10B: 'segno', 0x1D10C: 'coda',
     0x1D110: 'fermata', 0x1D111: 'fermata', 0x1D112: 'breath-mark', 0x1D113: 'caesura',
     0x1D17B: 'accent', 0x1D17C: 'staccato', 0x1D17D: 'tenuto',
@@ -61,14 +65,54 @@ _COMBINED = {
 # The same legacy codes can also represent clefs, accidentals, flags, or noteheads
 # in reencoded fonts. Use the advance in em units to distinguish these shapes.
 _SONATA = {
-    'U': ('fermata', 0.50, 0.74), 'u': ('fermata', 0.50, 0.74),
+    'U': ('fermata', 0.50, 0.74), 'u': ('fermata-below', 0.50, 0.74),
     '>': ('accent', 0.34, 0.48), '-': ('tenuto', 0.22, 0.32),
     ',': ('breath-mark', 0.13, 0.24), '"': ('caesura', 0.40, 0.56),
     '%': ('segno', 0.47, 0.64), 'm': ('inverted-mordent', 0.50, 0.86),
-    'M': ('mordent', 0.50, 0.86), 'ﬁ': ('coda', 0.39, 0.66),
+    'T': ('turn', 0.34, 0.90), 'ﬁ': ('coda', 0.39, 0.66),
     'Þ': ('coda', 0.39, 0.66), 'Ù': ('trill-mark', 0.22, 0.90),
 }
 _LEGACY = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet', 'OpusStd', 'Opus', 'Vivo')
+
+
+_OTHER = {
+    'NWC2STDA': {'t': 'fermata-below', 'y': 'fermata', 'I': 'breath-mark'},
+    'NWC2SwingD': {'t': 'fermata-below', 'y': 'fermata', 'I': 'breath-mark'},
+    'Aloisen': {'²': 'fermata', '³': 'fermata-below'},
+    'AloisenNew': {'²': 'fermata', '³': 'fermata-below'},
+}
+
+# Offsets from the baseline to the center of the embedded glyph bounds, in em units.
+# PDF coordinates increase downward. The advance gives the horizontal center.
+_OFFSET = {
+    'Maestro': {'accent': -.153, 'tenuto': -.031, 'breath-mark': .082, 'segno': -.347, 'coda': -.240},
+    'Anastasia': {'accent': -.131, 'breath-mark': .060, 'inverted-mordent': -.119},
+    'Petrucci': {'accent': -.085, 'tenuto': -.025, 'breath-mark': .082},
+    'EngraverFontSet': {'accent': -.098, 'tenuto': -.019},
+    'Leland': {'accent': -.117, 'tenuto': .023, 'breath-mark': -.160},
+    'Bravura': {'breath-mark': -.126},
+    'NWC2STDA': {'breath-mark': .053},
+}
+_FERMATA = {'Petrucci': .192, 'OpusStd': .188, 'Bravura': .163, 'Leland': .184,
+            'NWC2STDA': .096, 'NWC2SwingD': .096}
+
+
+def _offset(font: str, mark: str) -> float:
+    if mark in ('fermata', 'fermata-below'):
+        return _FERMATA.get(font, .177) * (1 if mark == 'fermata-below' else -1)
+    if mark == 'caesura' and font in _LEGACY:
+        return -.254
+    return _OFFSET.get(font, {}).get(mark, 0)
+
+
+def _tenuto(x: float, y: float, heads: list[dict], vowels: list[tuple]) -> bool:
+    # A dash can cross a breve head or indicate a long vowel in the lyrics.
+    for head in heads:
+        if (head['kind'] == 'head breve' and head['x'] <= x <= head['x'] + head['wide']
+                and abs(y - head['y']) < .2 * head['wide']):
+            return False
+    return not any(abs(x - cx) < .42 * size and .15 * size < cy - y < .96 * size
+                   for cx, cy, size in vowels)
 
 
 def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
@@ -89,59 +133,76 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
     """Return symbol centers in PDF points from the upper left corner of the page."""
     marks = []
     seen = set()
+    heads = []
+    vowels = []
+    symbols = {}
 
-    def add(mark: str, x: float, y: float) -> None:
+    def add(mark: str, x: float, y: float, font: str, size: float) -> None:
+        if mark == 'tenuto' and not _tenuto(x, y, heads, vowels):
+            return
+        y += size * _offset(font, mark)
+        if mark == 'fermata-below':
+            mark = 'fermata'
         key = (mark, round(x, 1), round(y, 1))
         if key not in seen:
             seen.add(key)
             marks.append(dict(mark=mark, x=x, y=y))
 
-    heads = []
     for sign in signs or ():
         if sign['kind'].startswith('symbol '):
-            add(sign['kind'][7:], sign['x'] + sign['wide'] / 2, sign['y'])
+            symbols[sign['x'], sign['y'], sign['wide']] = sign
         elif sign['kind'].startswith('head '):
             heads.append(sign)
 
-    legacy = {name for name in music_fonts if name.split('+')[-1] in _LEGACY}
+    fonts = {name: name.split('+')[-1] for name in music_fonts}
+    for char in page.chars:
+        if char['fontname'] not in fonts and len(char['text']) == 1 and char['text'] in 'aeiouyAEIOUY':
+            vowels.append(((char['x0'] + char['x1']) / 2, char['bottom'] - (char['matrix'][5] - char['y0']),
+                           char['size']))
     for char in page.chars:
         text = char['text']
+        font = fonts.get(char['fontname'], '')
         if len(text) == 2 and 0xF000 <= ord(text[1]) <= 0xF0FF:
             text = text[1]
-        if len(text) != 1:
-            continue
-        code = ord(text)
-        name = char['fontname']
-        if code < 0x10000 and name not in music_fonts:
-            continue
-        mark = _SMUFL.get(code)
-        combined = _COMBINED.get(code)
-        if mark is None and combined is None and name not in legacy:
+        code = ord(text) if len(text) == 1 else 0
+        if code < 0x10000 and not font:
             continue
         if 0xF000 <= code <= 0xF0FF:
             text = chr(code - 0xF000)
-        if not mark and not combined and text not in _SONATA and text not in ('.', '*'):
+        if (not symbols and code not in _SMUFL and code not in _COMBINED and font not in _OTHER
+                and text not in _SONATA and text not in ('.', '*')):
             continue
+        y = float(char['bottom'] - (char['matrix'][5] - char['y0']))
         size = float(char['size'])
         if size <= 0:
             continue
         width = float(char['x1'] - char['x0'])
         x = float(char['x0']) + width / 2
-        y = float(char['bottom'] - (char['matrix'][5] - char['y0']))
-        if combined:
-            for part in combined:
-                add(part, x, y)
-        elif mark:
-            add(mark, x, y)
-        elif 'Petrucci' in name and text in ('*', ',') and 0.65 <= width / size <= 0.70:
-            add('fermata', x, y)
-        elif text == '*':
-            continue
-        elif text == '.':
-            if _staccato(x, y, size, heads):
-                add('staccato', x, y)
-        else:
-            mark, low, high = _SONATA[text]
-            if low <= width / size <= high:
-                add(mark, x, y)
+        # A known glyph shape takes priority over a reused character code.
+        sign = symbols.pop((char['x0'], y, width), None)
+        if sign:
+            add(sign['kind'][7:], x, y, font, size)
+        elif code in _COMBINED:
+            for part in _COMBINED[code]:
+                add(part, x, y, font, size)
+        elif code in _SMUFL:
+            mark = _SMUFL[code]
+            if mark == 'fermata' and code % 2:
+                mark = 'fermata-below'
+            add(mark, x, y, font, size)
+        elif font in _OTHER:
+            mark = _OTHER[font].get(text)
+            if mark:
+                add(mark, x, y, font, size)
+        elif font in _LEGACY:
+            if font == 'Petrucci' and text in ('*', ',') and .65 <= width / size <= .70:
+                add('fermata' if text == '*' else 'fermata-below', x, y, font, size)
+            elif text == '.' and _staccato(x, y, size, heads):
+                add('staccato', x, y, font, size)
+            elif text in _SONATA:
+                mark, low, high = _SONATA[text]
+                if low <= width / size <= high:
+                    add(mark, x, y, font, size)
+    for sign in symbols.values():
+        add(sign['kind'][7:], sign['x'] + sign['wide'] / 2, sign['y'], '', sign.get('size', 0))
     return marks

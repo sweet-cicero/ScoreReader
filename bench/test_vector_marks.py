@@ -31,6 +31,31 @@ class VectorMarksTest(unittest.TestCase):
         self.assertEqual(_read(chars), ['staccato', 'tenuto', 'fermata', 'caesura', 'trill-mark',
                                         'turn', 'inverted-turn', 'inverted-mordent', 'mordent', 'coda'])
         self.assertEqual(_read([_glyph('\ue4b0', .4, font='Bravura')]), ['accent', 'staccato'])
+        self.assertEqual(_read([_glyph('\ue589', .61, font='Bravura')]), [])
+
+    def test_symbol_centers(self):
+        for font, text, mark, y in [('NWC2STDA', '\uf079', 'fermata', 98.08),
+                                    ('NWC2STDA', 't', 'fermata', 101.92),
+                                    ('NWC2STDA', 'I', 'breath-mark', 101.06),
+                                    ('Aloisen', '²', 'fermata', 96.46),
+                                    ('Aloisen', '³', 'fermata', 103.54),
+                                    ('Maestro', '"', 'caesura', 94.92),
+                                    ('Maestro', '>', 'accent', 96.94),
+                                    ('Bravura', '\ue4c1', 'fermata', 103.26)]:
+            font = 'ABCDEF+' + font
+            page = SimpleNamespace(chars=[_glyph(text, .40, font=font)])
+            symbol, = detect(page, {font})
+            self.assertEqual(symbol['mark'], mark)
+            self.assertAlmostEqual(symbol['y'], y)
+
+    def test_lyric_macrons_and_breve_heads(self):
+        dash = _glyph('-', .29)
+        vowel = dict(_glyph('e', .25, font='Times-Roman'), size=12, bottom=119)
+        self.assertEqual(_read([dash, vowel]), [])
+        self.assertEqual(_read([dash, dict(vowel, bottom=128)]), ['tenuto'])
+        breve = dict(kind='head breve', x=29, y=101, wide=11)
+        self.assertEqual(_read([dash], [breve]), [])
+        self.assertEqual(_read([dash], [dict(breve, y=107)]), ['tenuto'])
 
     def test_dots_and_duplicate_glyphs(self):
         heads = [dict(kind='head black', x=28, y=110, wide=7)]
@@ -43,6 +68,8 @@ class VectorMarksTest(unittest.TestCase):
     def test_named_subset(self):
         marks = _read([], [dict(kind='symbol fermata', x=11, y=21, wide=4)])
         self.assertEqual(marks, ['fermata'])
+        sign = dict(kind='symbol fermata-below', x=30, y=100, wide=8)
+        self.assertEqual(_read([_glyph('>', .40)], [sign]), ['fermata'])
 
 
 if __name__ == '__main__':
