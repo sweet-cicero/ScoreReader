@@ -95,6 +95,10 @@ _REPEAT = re.compile(
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)
 # A quotation can continue on the next line. Use the first line as the anchor.
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
+_REPEAT_CUE = re.compile(
+    r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the refrain)?'
+    r'\s*[“"][^”"]+[”"]', re.I,
+)
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
@@ -116,11 +120,15 @@ _ENGLISH_TEMPO = {
     'joyously but not too fast', 'gently and evenly',
     'very fast', 'briskly', 'calmly and unhurriedly', 'slowly and softly', 'quietly but with intensity',
     'majestic', 'brisk quarters', 'brisk rhythmic', 'joyous',
+    'may be sung somewhat faster', 'with joyful vigor', 'allegretto gently and not too fast',
+    'with majesty not too fast',
 }
 _TEMPO_PREFIX = re.compile(
-    r'^(?:(?:verse|stichos|prosomion|idiomelon|glory|both now)\b.*?|.*?\btone\s+\d+|\d+\.)'
-    r'[\s,–-]+(?=(?:very\s+)?(?:fast|slow|slower|quicker)\b)', re.I,
+    r'^(?:(?:vers?e|stichos|prosomion|idiomelon|glory|both now|after psalm)\b.*?[\s,–-]+'
+    r'|.*?\btone\s+\d+[\s,–-]*|\d+\.?\s*)'
+    r'(?=\(?(?:very\s+)?(?:fast|slow|slower|quicker|quickly)\b)', re.I,
 )
+_TEMPO_SUFFIX = re.compile(r'[\s,–-]+tone\s+\d+$', re.I)
 _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭': 'flat'}
 
 
@@ -286,9 +294,28 @@ def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> floa
     return x
 
 
-def _english_direction(text: str, chars: list, size: float, spans: list[dict], tempos: list[dict]):
-    source = text.strip().lstrip('[').rstrip(' ([')
-    phrase = _TEMPO_PREFIX.sub('', source)
+def _in_sentence(x0: float, x1: float, y: float, size: float, font: str, spans: list[dict]) -> bool:
+    """Find adjacent lyrics and prose, including syllables that use separate hyphens."""
+    for span in spans:
+        if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
+                or abs(span['size'] - size) > 0.05 * size):
+            continue
+        for code, _, (left, baseline), box in span['chars']:
+            if abs(y - baseline) > 0.1 * size:
+                continue
+            gap = max(left - x1, x0 - box[2])
+            if chr(code) == '-' and gap < size:
+                return True
+            # Lyrics in bold type can have a large gap between notes.
+            limit = 2.5 if span['font'] == font and 'bold' in font.lower() else 0.8
+            if chr(code).isalpha() and -0.05 * size <= gap < limit * size:
+                return True
+    return False
+
+
+def _english_direction(text: str, chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
+    source = text.strip().lstrip('[; ').rstrip(' ([')
+    phrase = _TEMPO_SUFFIX.sub('', _TEMPO_PREFIX.sub('', source))
     words = phrase.lower().replace('ﬂ', 'fl')
     words = re.sub(r'\s+\((?:beat quarters|in (?:2|4|one))\)$', '', words)
     key = ' '.join(re.findall('[a-z]+', words))
@@ -309,10 +336,14 @@ def _english_direction(text: str, chars: list, size: float, spans: list[dict], t
     entry = _entry(key.replace(' ', '-'), (x0 + x1) / 2, y - size * 0.33, size)
     if not any(x0 - 7 * size <= t['x'] <= x1 + 7 * size and abs(t['y'] - y) < 1.5 * size for t in tempos):
         # A word such as "fast" can also be a lyric. Verse headings disambiguate the word.
-        if key in ('fast', 'quickly', 'with joy', 'brightly', 'joyfully', 'reverently', 'flowing'):
+        if key in ('fast', 'quickly', 'with joy', 'brightly', 'reverently', 'flowing', 'joyous', 'joyously'):
             if phrase == source and phrase[0].islower():
                 return None
-        if key == 'fast' and source == phrase and _inline_word(x0, y, size, spans):
+        if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully') and phrase == source and (
+                phrase.endswith(',') or _in_sentence(x0, x1, y, size, font, spans)):
+            return None
+        # An appendix can repeat the tempo in a section title above the actual direction.
+        if source.lower().startswith('glory &') and ('bold' in font.lower() or size > 18):
             return None
         # A score can use outlines for the notation and text for a full instruction.
         if ' ' not in key or key == 'with joy':
@@ -323,12 +354,9 @@ def _english_direction(text: str, chars: list, size: float, spans: list[dict], t
 def _above_staff(entry: dict, groups: dict) -> bool:
     """Find the staff under a tempo word, including a staff that starts without a clef."""
     x, y = entry['x'], entry['y']
-    # A lyric often sits below the note that carries it.
-    if entry['mark'] == 'fast' and any(
-            0.65 < (y - h['y']) / h['size'] < 1.9 and abs(h['x'] - x) < h['size'] * 0.35
-            for h in groups['head']):
-        return False
-    reach = 1.98 if entry['mark'] in ('fast', 'majestic') else 2.65
+    reach = 3.1 if entry['mark'] == 'majestically' else 2.65
+    if entry['mark'] in ('fast', 'majestic'):
+        reach = 1.98
     if any(c['x'] - c['size'] < x and 0.72 < (c['y'] - y) / c['size'] < reach for c in groups['treble']):
         return True
     return any(abs(x - h['x']) < 3 * h['size'] and 0.45 < (h['y'] - y) / h['size'] < reach
@@ -337,7 +365,7 @@ def _above_staff(entry: dict, groups: dict) -> bool:
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
-    if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, spans, tempos)):
+    if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, font, spans, tempos)):
         yield direction
         return
     count = text.strip()
@@ -355,9 +383,9 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
             command = edges == {'(', ')'}
         neumes = font.startswith('EZOmega')
         if neumes:
-            # In these editions, a sung repeat has neumes above the text.
+            # The count can occur above or below the neumes.
             command = command and any(
-                s['font'].startswith(('EZ-', 'EZPsaltica')) and any(0 < y - a[2][1] < size * 2 for a in s['chars'])
+                s['font'].startswith(('EZ-', 'EZPsaltica')) and any(abs(y - a[2][1]) < size * 3 for a in s['chars'])
                 for s in spans)
         elif count.startswith('('):
             # A count on the next line can belong to a paragraph of spoken text.
@@ -401,6 +429,10 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         if text.strip().lower() not in ('repeat', '(repeat)') or not _inline_word(x0, y, size, spans):
             x1 = _instruction_end(end, y, size, spans)
             yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
+    elif cue := _REPEAT_CUE.search(text):
+        x0, y = chars[cue.start()][2]
+        x1 = chars[cue.end() - 1][3][2]
+        yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
         if key not in _TERMS:
@@ -623,6 +655,14 @@ def _page(spans: list[dict]) -> dict:
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
+            # A PDF can print the words on either side of a nonbreaking space separately.
+            if index + 2 < len(spans) and len(span['chars']) == 4:
+                space, following = spans[index + 1:index + 3]
+                if (''.join(chr(c[0]) for c in span['chars']).lower() == 'with'
+                        and len(space['chars']) == 1 and chr(space['chars'][0][0]).isspace()
+                        and following['font'] == font and following.get('type') != 3 and following.get('opacity') != 0
+                        and ''.join(chr(c[0]) for c in following['chars']).lower() == 'motion'):
+                    span = dict(span, chars=[*span['chars'], *space['chars'], *following['chars']])
             # An ison name can use a smaller accidental on the same baseline.
             if (index and 'bold' in font.lower() and len(span['chars']) == 1
                     and chr(span['chars'][0][0]) in _ISON_SIGNS):

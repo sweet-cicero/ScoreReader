@@ -45,6 +45,16 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Helvetica', 'REPEAT: “With the '), _run('Helvetica', 'angels...”', y=105)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=42.5, y=73.4, size=20)])
 
+    def test_repeat_quotation_in_a_sentence(self):
+        cue = 'repeat Prosomion 3, “Then the incorporeal one,”'
+        row = _page([_run('Times-Italic', 'Now ' + cue + ' and then continue with the “Glory.”')])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=20 + len(cue) * 2.5, y=73.4, size=20)])
+
+    def test_repeat_counts_above_and_below_neumes(self):
+        row = _page([_run('EZOmega', '(twice)', y=50), _run('EZPsaltica', 'a', y=80),
+                     _run('EZOmega', '(thrice)', y=135), _run('EZOmega', '(twice)', y=168)])
+        self.assertEqual([m['y'] for m in row['marks']], [43.4, 128.4])
+
     def test_repeat_counts(self):
         row = _page([_run('Helvetica', 'TWICE'), _run('Times', 'Twice:', y=120),
                      _run('EZ-Psaltica-Regular', 'a', y=132), _run('EZOmega', '(Thrice)', y=160),
@@ -218,6 +228,23 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Times', '3 times (Final time more majestic)'),
                      _run('Times', 'Repeat 4 times, quickly, when singing 40 LHMs.', y=160)])
         self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat'])
+
+    def test_tempo_positions_in_headings(self):
+        row = _page([_run('Times', '3 Fast', y=60), _run('Maestro', '&', width=14),
+                     _run('Times', '2.Very fast', y=120), _run('Maestro', '&', y=140, width=14),
+                     _run('Times', 'Glory, Slow, Tone 8', y=180), _run('Maestro', '&', y=200, width=14),
+                     _run('Times', '; Gently flowing', y=240), _run('Times', 'Tone 6Quickly', y=300),
+                     _run('Maestro', '&', y=320, width=14)])
+        self.assertEqual([(m['mark'], m['x']) for m in row['marks']],
+                         [('fast', 20), ('very-fast', 32.5), ('slow', 45),
+                          ('gently-flowing', 45), ('quickly', 47.5)])
+
+    def test_split_tempo_and_lyrics(self):
+        row = _page([_run('Times', 'With'), _run('Times', '\xa0', x=20), _run('Times', 'Motion', x=25),
+                     _run('Times', 'slowly', y=120), _run('Times-Italic', 'Preserve', y=120, x=34),
+                     _run('Maestro', '&', width=14, y=140), _run('Times-Bold', 'majestic', y=180),
+                     _run('Times-Bold', 'and', y=180, x=68), _run('Maestro', '&', width=14, y=200)])
+        self.assertEqual(row['marks'], [dict(mark='with-motion', x=27.5, y=73.4, size=20)])
 
     def test_sonata_replacement_glyphs(self):
         row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),
