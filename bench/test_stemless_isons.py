@@ -107,3 +107,36 @@ class StemlessIsonTest(unittest.TestCase):
         melody, cues = stemless_isons(self.staves, self.heads, {}, [dict(staff=2, x=50, length=1)])
         self.assertEqual([m['x'] for m in cues[2]], [50])
         self.assertNotIn(cue, melody)
+
+    def test_a_lower_quarter_connects_a_unison_to_the_next_ison(self):
+        self.double_stem(2)
+        self.heads[3]['place'] = -2
+        lower = head(0, 272, place=-4)
+        lower['stems'] = [dict(direction='down', x=262, slim=60)]
+        self.heads.append(lower)
+        self.heads[5].update(place=-4, stems=[dict(x=360, direction='up')])
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([m['x'] for m in cues[0]], [70, 190, 272, 350])
+        self.assertNotIn(lower, melody)
+        self.heads[5]['place'] = -5
+        _, rejected = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual(rejected, {})
+
+    def test_two_final_whole_notes_share_a_beat_unless_a_bar_separates_them(self):
+        left, right = head(1, 350, stem=False), head(1, 390, stem=False)
+        self.heads.extend((left, right))
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual([m['x'] for m in cues[1]], [70, 350])
+        self.assertNotIn(left, melody)
+        self.assertIn(right, melody)
+        melody, cues = stemless_isons(self.staves, self.heads, {1: [370]})
+        self.assertEqual([m['x'] for m in cues[1]], [70])
+        self.assertIn(left, melody)
+
+    def test_a_whole_note_below_a_rest_starts_with_the_rest(self):
+        self.staves.append(self.staves[0])
+        cue = head(2, 70, stem=False)
+        self.heads.extend([cue, head(2, 175)])
+        melody, cues = stemless_isons(self.staves, self.heads, {}, [dict(staff=2, x=35, length=1)])
+        self.assertEqual([m['x'] for m in cues[2]], [35])
+        self.assertNotIn(cue, melody)
