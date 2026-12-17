@@ -10009,6 +10009,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             _si: [x for x in sorted(bars[_si]) if staves[_si]['x0'] + 2 * space < x < staves[_si]['x1'] - 1.5 * space]
             for _si in _s_list
         }
+        if _sys_k == 0 and opening_meter is not None:
+            _pickup = _rests_mod.pickup_length(_ed_map, plans, all_rests, bar_beats)
+            if _pickup:
+                _sys_slot_durs.setdefault(0, {})[0] = _pickup
         for _sl in _slots_ord:
             _sing_durs: list[Fraction] = []
             _any_rest_on_sing = False
