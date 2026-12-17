@@ -75,43 +75,65 @@ def _breath_tick(piece: np.ndarray) -> bool:
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 
-def _pencil_breaths(grey: np.ndarray, staves: list[dict]) -> list[tuple[int, float, float]]:
+def _pencil_strokes(grey: np.ndarray, staff: dict, level: int):
+    """Measure the width, shade, and center of each stroke above the staff."""
+    sp, top = staff['space'], staff['rows'][0]
+    start = max(0, round(top - 5.7 * sp))
+    band = grey[start:max(0, round(top - 0.15 * sp))]
+    if sp < 12 or not band.size:
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((band < level).astype(np.uint8))
+    left, _, width, height, area = stats.T
+    keep = ((width >= 0.35 * sp) & (width <= 1.65 * sp) & (height >= 0.58 * sp)
+            & (height <= 2.55 * sp) & (left > staff['x0'] + 2 * sp) & (left < staff['x1'] + 3 * sp)
+            & (area > 0.17 * width * height) & (area < 0.65 * width * height))
+    for k in np.flatnonzero(keep):
+        x, y, w, h, n = map(int, stats[k])
+        cx, cy = x + w / 2, y + start + h / 2
+        piece = labels[y:y + h, x:x + w] == k
+        shade = band[y:y + h, x:x + w][piece].mean()
+        if shade < 30:
+            continue
+        center = piece @ np.arange(w) / piece.sum(axis=1) / w
+        profile = tuple(part.mean() for part in np.array_split(center, 4))
+        yield cx, cy, w / sp, h / sp, n / (w * h), shade, profile, y + h == len(band)
+
+
+def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int) -> list[tuple[int, float, float]]:
     """Check faint curves before the ink mask removes the thin pencil strokes."""
     upper, lower, circled = [], [], []
+    curves, hooks, margin = [], [], []
     for i, staff in enumerate(staves):
         sp, top = staff['space'], staff['rows'][0]
-        start = max(0, round(top - 5.7 * sp))
-        band = grey[start:max(0, round(top - 0.15 * sp))]
-        if sp < 12 or not band.size:
-            continue
-        _, labels, stats, _ = cv2.connectedComponentsWithStats((band < 190).astype(np.uint8))
-        left, _, width, height, area = stats.T
-        keep = ((width >= 0.55 * sp) & (width <= 1.45 * sp) & (height >= 0.58 * sp)
-                & (height <= 2.55 * sp) & (left > staff['x0'] + 2 * sp) & (left < staff['x1'])
-                & (area > 0.17 * width * height) & (area < 0.65 * width * height))
-        for k in np.flatnonzero(keep):
-            x, y, w, h, n = map(int, stats[k])
-            cx, cy = x + w / 2, y + start + h / 2
-            piece = labels[y:y + h, x:x + w] == k
-            shade = band[y:y + h, x:x + w][piece].mean()
-            if shade < 30:
-                continue
+        for cx, cy, w, h, fill, shade, profile, _ in _pencil_strokes(grey, staff, 190):
             rel = (top - cy) / sp
-            fill = n / (w * h)
-            if (0.4 < rel < 1.5 and 0.7 < w / sp < 1.3 and h < 1.8 * sp
+            lobe, neck, bend, tip = profile
+            # A singer can add a breath mark beyond the final barline.
+            if cx > staff['x1']:
+                if (0.4 < rel < 1.6 and 1.6 < h < 2.4 and 0.55 < w / h < 0.85
+                        and lobe < 0.45 and bend > 0.78 and bend - tip > 0.06 and fill < 0.36):
+                    margin.append((i, cx, cy))
+                continue
+            if 1.8 < rel < 4.8 and 1.35 < h < 2.1:
+                if (0.2 < w / h < 0.5 and shade > 34 and 0.25 < fill < 0.56
+                        and 0.25 < lobe < 0.68 and neck > 0.58 and bend > 0.6
+                        and tip < 0.59 and max(neck, bend) - lobe > 0.14 and bend - tip > 0.14):
+                    curves.append((i, cx, cy))
+                elif (0.5 < w / h < 0.75 and lobe < 0.48 and neck > 0.56 and bend > 0.75
+                      and tip > 0.66 and 0.22 < fill < 0.44):
+                    hooks.append((i, cx, cy))
+            if (0.4 < rel < 1.5 and 0.7 < w < 1.3 and h < 1.8
                     and 0.45 < w / h < 1.8 and 0.32 < fill < 0.62):
                 # The top staff line can cut the tail off the upper mark.
-                upper.append((i, cx, cy + max(0, 1.5 * sp - h) / 2))
-            if not 0.4 < w / h < 0.85 or h < 0.85 * sp:
+                upper.append((i, cx, cy + max(0, 1.5 - h) * sp / 2))
+            if not 0.4 < w / h < 0.85 or h < 0.85 or not 0.55 <= w <= 1.45:
                 continue
             # The stroke curves to the right below the lobe. The tip turns back.
-            center = piece @ np.arange(w) / piece.sum(axis=1) / w
-            lobe, neck, bend, tip = [part.mean() for part in np.array_split(center, 4)]
-            if (shade > 55 and 1.35 < rel < 4.6 and h > 1.2 * sp
+            if (shade > 55 and 1.35 < rel < 4.6 and h > 1.2
                     and lobe < 0.54 and neck > 0.48 and bend > 0.68
                     and bend - tip > 0.14 and bend - lobe > 0.2 and tip < 0.65):
                 lower.append((i, cx, cy))
-            if (shade > 125 and 1.1 < rel < 2.7 and h < 1.65 * sp and max(neck, bend) - tip > 0.16
+            if (shade > 125 and 1.1 < rel < 2.7 and h < 1.65 and max(neck, bend) - tip > 0.16
                     and max(neck, bend) > 0.65 and tip < 0.55 and 0.16 < fill < 0.52):
                 # Check both sides of the pencil circle for a light continuous stroke.
                 strip = grey[round(cy - 0.33 * sp):round(cy + 0.33 * sp)]
@@ -129,6 +151,27 @@ def _pencil_breaths(grey: np.ndarray, staves: list[dict]) -> list[tuple[int, flo
             pairs.extend([min(aligned, key=lambda m: abs(m[1] - cx)), (i, cx, cy)])
     if len(circled) > 1:
         pairs.extend(circled)
+    # A single arc can be a parenthesis. Require the same pen style on another staff.
+    if pairs and len({m[0] for m in curves}) > 1:
+        pairs.extend(curves)
+        pairs.extend(hooks)
+        for i, cx, cy in margin:
+            if any(j == i + 1 and x > staves[j]['x1'] - staves[j]['space'] for j, x, _ in curves):
+                pairs.append((i, cx, cy))
+    if known >= 2:
+        faint = []
+        for i, staff in enumerate(staves):
+            sp, top = staff['space'], staff['rows'][0]
+            for cx, cy, w, h, fill, shade, profile, cut in _pencil_strokes(grey, staff, 225):
+                lobe, neck, bend, tip = profile
+                if (top - cy < 1.55 * sp and cx < staff['x1'] + sp and shade > 145
+                        and 0.56 < w < 1.05 and 0.34 < w / h < 1.15 and 0.72 < h < 2.1
+                        and 0.25 < fill < 0.56 and 0.25 < lobe < 0.78 and 0.38 < neck < 0.78
+                        and (bend > 0.66 or (cut and cx > staff['x1'] and bend > 0.62)) and tip > 0.37
+                        and (bend - tip > 0.11 or (cut and bend - neck > 0.18))):
+                    faint.append((i, cx, cy))
+        if len({m[0] for m in faint}) > 1:
+            pairs.extend(faint)
     return pairs
 
 
@@ -1069,7 +1112,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             continue
         out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
     if layers.get('grey') is not None:
-        for i, cx, cy in _pencil_breaths(layers['grey'], staves):
+        count = sum(m['mark'] == 'breath-mark' for m in out)
+        for i, cx, cy in _pencil_breaths(layers['grey'], staves, count):
             sp = staves[i]['space']
             target = _near_head(by_staff[i], cx, cy, sp, 'breath-mark')
             if target is None or any(m['mark'] == 'breath-mark' and m['staff'] == i

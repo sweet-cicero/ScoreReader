@@ -235,6 +235,43 @@ class ArticulationTest(unittest.TestCase):
             cv2.fillConvexPoly(self.bare, points + [0, offset], 1)
         self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
 
+    def test_handwritten_breath_mark_after_the_last_barline(self):
+        bare = np.pad(self.bare, ((0, 160), (0, 0)))
+        grey = 255 - bare * 255
+        staves = [dict(self.staff, x1=738), dict(self.staff, x1=738, rows=[300, 320, 340, 360, 380])]
+        heads = self.heads + [dict(h, staff=1, cy=330, stems=[]) for h in self.heads]
+        points = np.int32([(140, 228), (148, 228), (157, 235), (157, 244), (147, 257)])
+        cv2.polylines(grey, [points], False, 140, 3)
+        cv2.circle(grey, (143, 230), 4, 140, -1)
+        cv2.ellipse(grey, (149, 92), (9, 11), 0, 185, 365, 140, 4)
+        arc = np.int32([(271, 25), (275, 32), (275, 43), (266, 55)])
+        cv2.polylines(grey, [arc], False, 140, 3)
+        margin = np.int32([(758, 68), (769, 66), (780, 79), (775, 94)])
+        cv2.polylines(grey, [margin], False, 140, 3)
+        layers = dict(bare=bare, grey=grey)
+        self.assertEqual(len(detect(layers, staves, heads)), 2)
+        cv2.polylines(grey, [arc + [460, 200]], False, 140, 3)
+        marks = detect(layers, staves, heads)
+        self.assertEqual(sorted((m['staff'], m['target_x']) for m in marks if m['mark'] == 'breath-mark'),
+                         [(0, 100), (0, 220), (0, 700), (1, 100), (1, 700)])
+
+    def test_faint_breath_marks_need_support_on_another_staff(self):
+        bare = np.pad(self.bare, ((0, 160), (0, 0)))
+        staves = [self.staff, dict(self.staff, rows=[300, 320, 340, 360, 380])]
+        heads = self.heads + [dict(h, staff=1, cy=330, stems=[]) for h in self.heads]
+        ticks = np.int32([(147, 70), (153, 70), (153, 78), (151, 89), (149, 89), (147, 78)])
+        for offset in (0, 200):
+            cv2.fillConvexPoly(bare, ticks + [0, offset], 1)
+        grey = 255 - bare * 255
+        arc = np.int32([(380, 67), (389, 70), (395, 79), (389, 89)])
+        cv2.polylines(grey, [arc], False, 205, 3)
+        layers = dict(bare=bare, grey=grey)
+        self.assertEqual(len(detect(layers, staves, heads)), 2)
+        cv2.polylines(grey, [arc + [120, 200]], False, 205, 3)
+        marks = detect(layers, staves, heads)
+        self.assertEqual(sorted((m['staff'], m['target_x']) for m in marks if m['mark'] == 'breath-mark'),
+                         [(0, 100), (0, 340), (1, 100), (1, 460)])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
