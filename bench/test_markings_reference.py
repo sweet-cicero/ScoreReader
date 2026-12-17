@@ -120,6 +120,12 @@ class ReferenceTest(unittest.TestCase):
                      _run('TimesNewRoman,Bold', 'Lord,', y=225), _run('TimesNewRoman,Bold', ',', size=12)])
         self.assertEqual([(m['mark'], m['y']) for m in row['marks']], [('breath-mark', 80), ('breath-mark', 170)])
 
+    def test_rotated_prose_commas(self):
+        span = _run('TimesNewRoman,BoldItalic', 'Alaska,', size=16)
+        span['dir'] = (0, 1)
+        span['chars'] = [(code, gid, (y, x), box) for code, gid, (x, y), box in span['chars']]
+        self.assertEqual(_page([span])['marks'], [])
+
     def test_arrow_accidentals(self):
         row = _page([_run('EngraverFontExtras', 'j', x=14, y=81.4), _run('Petrucci', 'œ', x=21),
                      _run('EngraverFontExtras', 'L', x=45), _run('Petrucci', 'a', x=45),

@@ -256,10 +256,17 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
             return
     # A PDF can use a single text operation for the same direction on
     # separate staves. Split at the change in baseline before matching words.
+    # On a rotated page the baseline runs vertically. Keep prose punctuation with the preceding word.
+    vertical = abs(span.get('dir', (1, 0))[1]) > 0.95
     run = []
     for char in span['chars']:
-        if run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
-                    or abs(run[-1][3][2] - char[2][0]) > 2 * span['size']):
+        if vertical:
+            separate = run and (abs(run[-1][2][0] - char[2][0]) > 0.25 * span['size']
+                                or abs(run[-1][2][1] - char[2][1]) > 2 * span['size'])
+        else:
+            separate = run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
+                                or abs(run[-1][3][2] - char[2][0]) > 2 * span['size'])
+        if separate:
             yield from _line_marks(run, span['size'], span['font'], spans, tempos)
             run = []
         run.append(char)
