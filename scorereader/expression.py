@@ -16,7 +16,9 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
-_STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
+_REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
+_STARTS = {s.split()[0] for s in _NAMES} | _REPEAT_STARTS | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
+_COUNT = re.compile(r'(?:TWICE|THRICE|(?i:\((?:twice|thrice)\)|(?:twice|thrice):))')
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
@@ -39,6 +41,8 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    if _COUNT.fullmatch(text):
+        return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
@@ -87,7 +91,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     match = None
     first = row[start]
     height = first['bottom'] - first['top']
-    repeat = _key(first['text']).split(' ')[0] == 'repeat'
+    repeat = _key(first['text']).split(' ')[0] in _REPEAT_STARTS
     for j in range(start, min(start + (20 if repeat else 6), len(row))):
         word = row[j]
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
@@ -116,6 +120,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark == 'repeat':
+        if _COUNT.fullmatch(word['text']):
+            if after and after['text'].lower() in ('third', 'fourth') and word['text'].endswith(':'):
+                return False
+            # A repeat count can follow the final lyric without a gap.
+            if before and before['text'].endswith(('.', '!', '?')) and not after:
+                return False
+            if after and after['text'].startswith(('-', '‐', '–')):
+                return True
         # Do not turn a word in prose into a command to repeat the music.
         return bool((before and word['x0'] - before['x1'] < height)
                     or (after and after['x0'] - row[end - 1]['x1'] < height))
@@ -178,6 +190,8 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         reach = 5 if text.lower() == '(repeat)' else 2
         if x1 >= staff['x1'] - reach * space or refers_back:
             target = staff['x1']
+        elif _COUNT.fullmatch(text):
+            target = (x0 + x1) / 2
         elif ' ' in text:
             target = max(staff['x0'], min((x0 + x1) / 2, x0 + space))
         else:
@@ -185,6 +199,8 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         choices.append((distance, index, target))
     if choices:
         _, index, target = min(choices)
+        if _COUNT.fullmatch(text) and target < staves[index]['x1']:
+            return dict(target_x=target, staff=index, after_note=True)
         return dict(target_x=target, staff=index, section_repeat=section)
     return None
 

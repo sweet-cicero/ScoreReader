@@ -104,6 +104,19 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
         self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
 
+    def test_repeat_count_at_a_barline(self):
+        for text in ('TWICE', 'TWICE:', '(twice)', '(Thrice)'):
+            words = [_word('God.', 460), _word(text, 485)]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual((mark['text'], mark['target_x']), (text, 500))
+        self.assertEqual(expression.vector([_word('twice', 470)], _STAVES), [])
+        self.assertEqual(expression.vector([_word('THRICE', 120), _word('-', 158)], _STAVES), [])
+        words = [_word('Twice:', 160), _word('Third', 185), _word('time:', 210)]
+        mark, = expression.vector(words, _STAVES)
+        bars = {0: [dict(notes=[dict(x=140, onset=1, length=2)]), dict(notes=[dict(x=185, onset=0, length=1)])]}
+        count, = markings.attach(_STAVES, bars, [mark])
+        self.assertEqual((count['text'], count['bar'], count['onset']), ('Twice:', 0, 3))
+
     def test_counted_repeat(self):
         words = [_word(t, 350 + i * 25) for i, t in enumerate(('(', 'Repeat', '3', 'times', ')'))]
         mark, = expression.vector(words, _STAVES)

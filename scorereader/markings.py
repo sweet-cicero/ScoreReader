@@ -31,7 +31,8 @@ NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'ferma
 def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[int, dict] | None:
     mark = symbol['mark']
     x = symbol.get('target_x', symbol['x'])
-    after = mark in ('breath-mark', 'caesura', 'fine', 'to-coda') or mark.startswith(('da-capo', 'dal-segno'))
+    after = (symbol.get('after_note') or mark in ('breath-mark', 'caesura', 'fine', 'to-coda')
+             or mark.startswith(('da-capo', 'dal-segno')))
     allow_rest = mark in _DIRECTION_MARKS or mark in ('fermata', 'caesura', 'breath-mark')
     candidates = []
     preferred = 1 if side == 'above' else 2
@@ -125,6 +126,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, event = match
             onset, voice = event['onset'], int(event.get('voice', 1))
+            if symbol.get('after_note'):
+                onset += event['length']
         key = (i, bi, onset, voice, mark)
         if key in seen:
             # Two adjacent breath commas or two stacked dashes can share an onset.
