@@ -90,3 +90,20 @@ class ByzantineExcerptTest(unittest.TestCase):
             row['yc'] = 130
             del row['lyr_y0']
             self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
+
+    def test_final_syllable_needs_dipli_martyria_and_lyrics(self):
+        first = dict(yc=300, x_span=1600, n_wide=15)
+        note = [(225, 530, 50, 30)]
+        dots = [(242, 570, 12, 10), (261, 570, 12, 10)]
+        mark = [(320, 580, 50, 25)]
+        letters = [(210, 620, 15, 24), (230, 620, 18, 24), (252, 612, 21, 32)]
+
+        def ending(boxes):
+            components = [(i, x, y, w, h, w * h, w / h) for i, (x, y, w, h) in enumerate(boxes)]
+            return byz_scan._dipli_ending(components, first, 1, 2000)
+
+        self.assertIsNone(ending(note + dots + mark))
+        self.assertIsNone(ending(note + dots + letters))
+        self.assertIsNone(ending(note + dots[:1] + mark + letters))
+        row = ending(note + dots + mark + letters)
+        self.assertEqual((row['yc'], row['lyr_y0'], row['lyr_y1']), (545, 612, 644))

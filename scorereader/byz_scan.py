@@ -141,6 +141,35 @@ def _deskew_byz(clean: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(clean, mat, (w, h), flags=cv2.INTER_LINEAR, borderValue=255)
 
 
+def _dipli_ending(ccs: list[tuple], first: dict, scale: float, width: int) -> dict | None:
+    # One descending neume can fall below the row projection threshold.
+    # Require two duration dots, a martyria to the right, and lyrics below.
+    if first['x_span'] < 0.65 * width or first['n_wide'] < 10:
+        return None
+    pieces = [(x, y, w, h) for _, x, y, w, h, _, _ in ccs
+              if x < 0.35 * width and 130 * scale <= y - first['yc'] <= 470 * scale]
+    for x, y, w, h in pieces:
+        if not (x < 0.20 * width and 33 * scale <= w <= 70 * scale and 1.4 * h <= w <= 2.3 * h):
+            continue
+        dots = sorted((a, b) for a, b, u, v in pieces
+                      if x <= a <= x + w and 4 * scale <= b - y - h <= 22 * scale
+                      and 7 * scale <= u <= 17 * scale and 6 * scale <= v <= 16 * scale)
+        if (len(dots) != 2 or abs(dots[0][1] - dots[1][1]) > 4 * scale
+                or not 11 * scale <= dots[1][0] - dots[0][0] <= 30 * scale):
+            continue
+        marks = [(a, u) for a, b, u, v in pieces
+                 if 15 * scale <= a - x - w <= 150 * scale and 0 <= b - y - h <= 38 * scale
+                 and 35 * scale <= u <= 80 * scale and 1.5 * v <= u <= 4 * v]
+        letters = [(b, b + v) for a, b, u, v in pieces
+                   if x - w <= a < x + 2 * w and 40 * scale <= b - y - h <= 95 * scale
+                   and 11 * scale <= u <= 40 * scale and 16 * scale <= v <= 50 * scale]
+        if len(marks) == 1 and len(letters) >= 2:
+            a, u = marks[0]
+            return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=2, x_span=a + u - x,
+                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), dipli_ending=True)
+    return None
+
+
 def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
     """Segments a grayscale Byzantine page into neume rows, lyric bands, and isolated neume columns.
 
@@ -336,6 +365,11 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
                         rows.append({'y0': ry0_s, 'y1': ry1_s, 'yc': yc_s, 'n_wide': len(wccs_s), 'x_span': x_span_s})
                         existing_ycs.append(yc_s)
             rows.sort(key=lambda r: r['yc'])
+
+    if len(rows) == 1 and rows[0]['yc'] < 0.30 * h:
+        ending = _dipli_ending(ccs, rows[0], scale, w)
+        if ending:
+            rows.append(ending)
 
     # Estimate intrinsic page neume scale from canonical single horizontal Oligon/Ison bars (ref ~116px at 300 DPI).
     # This makes crop size & column splitting font-size invariant (e.g. BZByzantina 78-95px bars vs Neanes 121px bars).
@@ -608,6 +642,8 @@ def is_byzantine_image(grey: np.ndarray, seg: dict | None = None) -> bool:
     if seg is None:
         seg = segment_byzantine_image(grey, deskew=False)
     rows = seg['rows']
+    if len(rows) == 2 and rows[-1].get('dipli_ending'):
+        return _single_chant_row(seg)
     if len(rows) == 1:
         if seg.get('excerpt') is not None:
             return seg['excerpt'].matches(rows[0])
@@ -1676,6 +1712,9 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         n_mart = sum(1 for p in preds if p == 2)
         n_non = sum(1 for p in preds if p == 0)
         frac_notes = n_notes / len(cidxs)
+        if r.get('dipli_ending') and (not used_cnn or n_notes != 1 or n_mart != 1 or not any(
+                pred >= 3 and time_p[i, TIME_TO_ID['dipli']] > 0.9 for pred, i in zip(preds, cidxs))):
+            continue
         # Reject header/footer/blurred-text rows with too few actual neumes (preserve 1-note + martyria concluding lines)
         if n_notes < 1 or (n_notes == 1 and n_mart == 0) or (used_cnn and frac_notes < 0.42):
             continue
