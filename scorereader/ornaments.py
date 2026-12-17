@@ -89,8 +89,12 @@ def _hard_chromatic_pa(ink: np.ndarray, x: float, y: float, width: int, height: 
         return False
     # A ledger line through a whole note lacks the round ends on the stroke.
     side = round(0.14 * width)
-    for patch in (crop[:, :side], crop[:, -side:]):
+    half = height // 2
+    for patch in (crop[:, :side], crop[::-1, -side:]):
         if np.count_nonzero(patch.any(axis=1)) < 0.4 * height:
+            return False
+        # The curves point down on the left and up on the right. A breve has straight ends.
+        if np.count_nonzero(patch[-half:]) <= 1.08 * np.count_nonzero(patch[:half]):
             return False
     return cv2.connectedComponents(crop)[0] == 2
 

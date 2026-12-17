@@ -96,6 +96,17 @@ class OrnamentTest(unittest.TestCase):
             cv2.line(ink, (x - 21, 98), (x + 21, 98), 1, 3)
         self.assertEqual(detect({'space': 20, 'ink': ink}, [staff]), [])
 
+    def test_breve_on_a_ledger_line_is_not_a_fthora(self):
+        staff = dict(rows=[52, 80, 108, 136, 164], x0=20, x1=420, space=28)
+        ink = np.zeros((260, 440), np.uint8)
+        for y in staff['rows']:
+            cv2.line(ink, (20, y), (420, y), 1, 2)
+        for x in (254, 326):
+            cv2.line(ink, (x, 177), (x, 207), 1, 5)
+        cv2.ellipse(ink, (290, 192), (18, 14), -20, 0, 360, 1, 5)
+        cv2.line(ink, (254, 192), (326, 192), 1, 4)
+        self.assertEqual(detect({'space': 28, 'ink': ink}, [staff]), [])
+
     def test_noteheads_on_ledger_lines_do_not_form_mordents(self):
         staff = dict(rows=[140, 162, 184, 206, 228], x0=20, x1=690, space=22)
         ink = np.zeros((350, 720), np.uint8)
