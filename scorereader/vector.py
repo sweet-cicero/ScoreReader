@@ -1812,9 +1812,58 @@ from contextlib import contextmanager
 @contextmanager
 def _whole_spacing():
     """Temporarily makes pdfminer include character spacing after the last character, restoring on exit."""
+    import pdfplumber.page
     from pdfminer.pdfdevice import PDFTextDevice
+    from pdfminer.utils import apply_matrix_pt
 
     plain = PDFTextDevice.render_string_horizontal
+    interpreter = pdfplumber.page.PDFPageInterpreter
+
+    class ScoreInterpreter(interpreter):
+        # A pasted score can contain entire hidden systems. pdfminer ignores PDF clipping operators.
+        clip = None
+
+        def get_current_state(self):
+            return super().get_current_state(), self.clip
+
+        def set_current_state(self, state):
+            saved, self.clip = state
+            super().set_current_state(saved)
+
+        def do_W(self):
+            if [s[0] for s in self.curpath] != ['m', 'l', 'l', 'l', 'h']:
+                return
+            points = [apply_matrix_pt(self.ctm, s[1:]) for s in self.curpath[:4]]
+            xs, ys = map(set, zip(*points))
+            if len(xs) == len(ys) == 2 and len(set(points)) == 4:
+                left, right = sorted(xs)
+                bottom, top = sorted(ys)
+                if self.clip:
+                    x0, y0, x1, y1 = self.clip
+                    left, bottom, right, top = max(x0, left), max(y0, bottom), min(x1, right), min(y1, top)
+                self.clip = left, bottom, right, top
+
+        do_W_a = do_W
+
+        def do_TJ(self, seq):
+            if self.clip is None:
+                return super().do_TJ(seq)
+            left, bottom, right, top = self.clip
+            original = self.device.render_char
+
+            def visible(matrix, font, fontsize, scaling, rise, cid, *args):
+                x, y = apply_matrix_pt(matrix, (0, rise))
+                # Keep partially visible glyphs. Advance past hidden glyphs without adding them to the layout.
+                pad = abs(fontsize) * max(map(abs, matrix[:4]))
+                if x < left - pad or x > right + pad or y < bottom - pad or y > top + pad:
+                    return font.char_width(cid) * fontsize * scaling
+                return original(matrix, font, fontsize, scaling, rise, cid, *args)
+
+            self.device.render_char = visible
+            try:
+                return super().do_TJ(seq)
+            finally:
+                self.device.render_char = original
 
     def render(self, seq, matrix, pos, font, fontsize, scaling, charspace, wordspace, *more):
         x, y = plain(self, seq, matrix, pos, font, fontsize, scaling, charspace, wordspace, *more)
@@ -1823,9 +1872,11 @@ def _whole_spacing():
         return x, y
 
     PDFTextDevice.render_string_horizontal = render
+    pdfplumber.page.PDFPageInterpreter = ScoreInterpreter
     try:
         yield
     finally:
+        pdfplumber.page.PDFPageInterpreter = interpreter
         PDFTextDevice.render_string_horizontal = plain
 
 

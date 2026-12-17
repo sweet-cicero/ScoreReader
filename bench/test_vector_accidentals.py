@@ -18,6 +18,26 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_accidentals_outside_clip(self):
+        import pdfplumber.page
+        from pdfminer.converter import PDFPageAggregator
+        from pdfminer.pdfinterp import PDFResourceManager
+        from pdfminer.pdftypes import PDFStream
+        from pdfminer.psparser import LIT
+        from pdfminer.utils import MATRIX_IDENTITY
+
+        resources = PDFResourceManager()
+        device = PDFPageAggregator(resources)
+        device.begin_page(SimpleNamespace(mediabox=(0, 0, 500, 500)), MATRIX_IDENTITY)
+        font = dict(Type=LIT('Font'), Subtype=LIT('Type1'), BaseFont=LIT('Helvetica'))
+        stream = PDFStream({}, b'q 0 0 50 50 re W n BT /F 10 Tf 40 30 Td (#) Tj 0 150 Td (#) Tj ET Q '
+                               b'BT /F 10 Tf 200 200 Td (b) Tj ET\n')
+        stream.set_objid(1, 0)
+        with vector._whole_spacing():
+            reader = pdfplumber.page.PDFPageInterpreter(resources, device)
+            reader.render_contents({'Font': {'F': font}}, [stream])
+        self.assertEqual([char.get_text() for char in device.cur_item], ['#', 'b'])
+
     def test_unnamed_font_with_parenthesized_natural(self):
         char = dict(text='(cid:8)', fontname='F0', x0=70, x1=78.7, size=20, y0=0, bottom=110,
                     matrix=(1, 0, 0, 1, 0, 0))
