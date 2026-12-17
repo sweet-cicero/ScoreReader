@@ -1622,6 +1622,59 @@ def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool)
         wedges[j + 1] = other, middle, end, placement, gap
 
 
+def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
+                  levels: list, anchors: dict, staves: list, bar: dict) -> _Anchor:
+    """Use the vocal attack when a printed wedge starts between voices."""
+    x = symbol['x']
+    own = [p for p in anchors[i] if p.bar == first.bar and not p.rest and p.time < last.time]
+    if first.rest:
+        entry = [p for p in own if p.onset == first.onset + first.length and first.x < x < p.x <= x + 3 * space]
+        return min(entry, key=lambda p: p.voice, default=first)
+    # A stem change can put the pickup chord in the other voice before a shared downbeat.
+    if last.bar > first.bar and x - first.x > 2 * space:
+        chord = [p for p in own if p.voice != first.voice and abs(p.x - x) < space]
+        if len(chord) >= 2 and len({p.time for p in chord}) == 1:
+            return replace(chord[0], voice=first.voice)
+    if symbol['mark'] != 'diminuendo':
+        return first
+    # A wedge after a level above the staff can start on a sustained upper note.
+    for level, attack, placement in levels:
+        if (not attack.rest and placement == side and attack.bar == first.bar and attack.voice != first.voice
+                and attack.onset < first.onset < attack.onset + attack.length
+                and 0 <= x - level['x'] <= 4 * space and abs(level['y'] - symbol['y']) < space):
+            return attack
+    if first.length == 0.5:
+        # A passing eighth in the lower voice can precede the next shared attack.
+        if first.voice == 2 and x > first.x and any(
+                p.voice == 1 and p.onset < first.onset < p.onset + p.length for p in own):
+            entry = [p for p in own if p.onset == first.onset + first.length and 0 < p.x - x <= 3 * space]
+            if len({p.voice for p in entry}) == 2:
+                return min(entry, key=lambda p: p.voice)
+        # Between two notes, prefer the beat with the new syllable.
+        lyrics = {n['onset'] for n in bar['notes'] if n.get('lyric')}
+        if first.onset.denominator == 2 and first.onset not in lyrics and abs(x - first.x) > space:
+            adjacent = [p for p in own if p.voice == first.voice and p.onset.denominator == 1 and p.onset in lyrics
+                        and abs(p.onset - first.onset) == first.length and abs(x - p.x) < abs(x - first.x) + space
+                        and min(p.x, first.x) < x < max(p.x, first.x)]
+            if adjacent:
+                return adjacent[0]
+    # The lower voice can sustain the next chord while the upper voice changes to eighth notes.
+    if first.length == 1 and first.x + space < x and first.voice == 1:
+        for p in own:
+            if (p.voice == 2 and p.onset == first.onset + 1 and p.length >= 2
+                    and 0 < p.x - x < x - first.x + space):
+                return next((q for q in own if q.time == p.time and q.voice == 1), first)
+    if first.length == 2 and first.x + 4 * space < x and last.bar == first.bar and last.onset == first.onset + 2:
+        # Use the quarter in the moving part when the other part holds a half note.
+        for j, points in anchors.items():
+            if i == j or 'system' not in staves[i] or staves[i]['system'] != staves[j].get('system'):
+                continue
+            if any(p.bar == first.bar and p.onset == first.onset + 1 and p.length == 1
+                   and not p.rest and abs(x - p.x) <= 3 * space for p in points):
+                return replace(first, x=x, onset=first.onset + 1, length=Fraction(1))
+    return first
+
+
 def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, points: list[_Anchor],
                           staff: dict, bar: dict) -> _Anchor:
     """Use voice 1 for a shared attack or one line with downward stems."""
@@ -1758,6 +1811,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                             end = p
                             break
                 end = replace(end, voice=1)
+            if 'rows' not in staves[i]:
+                start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
+                                      staff_bars[i][first.bar])
+                if start != first:
+                    first = start
+                    end = replace(end, voice=first.voice)
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
