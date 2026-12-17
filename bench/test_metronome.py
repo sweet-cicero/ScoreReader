@@ -12,6 +12,32 @@ from scorereader.music import musicxml
 
 
 class MetronomeTest(unittest.TestCase):
+    @staticmethod
+    def _relations(*labels):
+        return [[dict(notes=[_note(0, 1, 1, 'C', 4)], key=0, clef='G',
+                      markings=[dict(mark='metronome', text=text, onset=0) for text in labels])]]
+
+    def test_metric_modulation_musicxml(self):
+        for text, first, second in [('♪ = ♪', 'eighth', 'eighth'), ('𝅗𝅥. = ♩.', 'half', 'quarter')]:
+            parts = self._relations(text)
+            root = ET.fromstring(musicxml(parts))
+            symbol = root.find('.//metronome')
+            self.assertEqual([b.text for b in symbol.findall('beat-unit')], [first, second])
+            self.assertEqual(len(symbol.findall('beat-unit-dot')), text.count('.'))
+            self.assertIsNone(symbol.find('per-minute'))
+            self.assertIsNone(root.find('.//sound'))
+            self.assertEqual(check_exports(parts, {}), {})
+
+    def test_metric_modulation_abc(self):
+        for labels, field in [(('♪ = ♪',), '[Q:"♪ = ♪"]'),
+                              (('♩ = c. 80', '♪ = ♪'), '[Q:"♩ = c. 80 (♪ = ♪)"]'),
+                              (('♩ = 80', '♪ = ♪'), '[Q:1/4=80 " (♪ = ♪)"]')]:
+            parts = self._relations(*labels)
+            abc = to_abc(parts)
+            self.assertEqual(abc.count('[Q:'), 1)
+            self.assertIn(field, abc)
+            self.assertEqual(check_exports(parts, {}), {})
+
     def test_music_fonts_and_text(self):
         def glyph(text, x, font='Times', y=73):
             return dict(text=text, x0=x, x1=x + 5, top=y - 10, bottom=y, size=10, fontname=font)

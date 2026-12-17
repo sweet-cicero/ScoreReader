@@ -1,4 +1,4 @@
-"""Read a beat unit and a numeric tempo as one score direction."""
+"""Read a beat unit and a speed or another beat as one score direction."""
 from __future__ import annotations
 
 import re
@@ -7,13 +7,22 @@ from fractions import Fraction
 _BEATS = {'𝅝': ('whole', 1), '𝅗𝅥': ('half', 2), '♩': ('quarter', 4), '♪': ('eighth', 8)}
 
 
+def beat_name(text: str) -> str | None:
+    """Return the second beat of a metric modulation."""
+    if text.removesuffix('.') in _BEATS:
+        return _BEATS[text[0]][0]
+    return None
+
+
 def tempo(text: str) -> tuple[str, bool, Fraction, str]:
-    """Return the beat name, dot, duration in whole notes, and beats per minute."""
+    """Return the first beat name, dot, duration in whole notes, and the right side of the equation."""
     match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–~][1-9][0-9]{0,2})?(?: or (?:slower|faster))?)', text)
     if not match:
         match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
     if not match:
-        raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo.')
+        match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ([𝅝𝅗𝅥♩♪]\.?)', text)
+    if not match:
+        raise ValueError(f'Invalid metronome mark {text!r}. Give the beat and a positive tempo or a second beat.')
     name, denominator = _BEATS[match[1]]
     dotted = bool(match[2])
     beat = Fraction(3, 2 * denominator) if dotted else Fraction(1, denominator)

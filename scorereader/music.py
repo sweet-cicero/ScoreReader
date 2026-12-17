@@ -2242,11 +2242,15 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     if mark in ('segno', 'coda'):
         symbol = f'<{mark}/>'
     elif mark == 'metronome':
-        from .metronome import tempo
+        from .metronome import beat_name, tempo
         name, dotted, beat, speed = tempo(item.get('text', ''))
         dot = '<beat-unit-dot/>' if dotted else ''
-        symbol = (f'<metronome><beat-unit>{name}</beat-unit>{dot}'
-                  f'<per-minute>{speed}</per-minute></metronome>')
+        if other := beat_name(speed):
+            second_dot = '<beat-unit-dot/>' if speed.endswith('.') else ''
+            right = f'<beat-unit>{other}</beat-unit>{second_dot}'
+        else:
+            right = f'<per-minute>{speed}</per-minute>'
+        symbol = f'<metronome><beat-unit>{name}</beat-unit>{dot}{right}</metronome>'
         # MusicXML playback uses quarter notes per minute, regardless of the printed beat.
         if speed.isdigit():
             sound = f'<sound tempo="{float(4 * beat * int(speed)):g}"/>'

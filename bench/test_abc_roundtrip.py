@@ -534,14 +534,21 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif field.startswith('M:'):
                             cur_time = _parse_meter(field[2:])
                         elif field.startswith('Q:"'):
+                            relation = re.search(r' \(([𝅝𝅗𝅥♩♪]\.? = [𝅝𝅗𝅥♩♪]\.?)\)"$', field)
+                            if relation:
+                                field = field[:relation.start()] + '"'
                             match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = (?:ca?\. )?[1-9]\d{0,2}(?:[-–~][1-9]\d{0,2})?(?: or (?:slower|faster))?)"', field)
+                            if not match:
+                                match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? = [𝅝𝅗𝅥♩♪]\.?)"', field)
                             if not match:
                                 match = re.fullmatch(r'Q:"([𝅝𝅗𝅥♩♪]\.? no (?:faster|slower) than [1-9]\d{0,2})"', field)
                             assert match, f'Invalid tempo text {field!r}.'
                             markings.append(dict(mark='metronome', onset=pos, text=match[1]))
+                            if relation:
+                                markings.append(dict(mark='metronome', onset=pos, text=relation[1]))
                         elif field.startswith('Q:'):
                             match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})'
-                                                 r'(?: " \(([𝅝𝅗𝅥♩♪]\.? = [1-9][0-9]{0,2})\)")?', field)
+                                                 r'(?: " \(([𝅝𝅗𝅥♩♪]\.? = (?:[1-9][0-9]{0,2}|[𝅝𝅗𝅥♩♪]\.?))\)")?', field)
                             assert match, f'Invalid tempo field {field!r}.'
                             dotted = match[1] == '3'
                             denom = int(match[2])
@@ -1754,12 +1761,24 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             else:
                                 continue
                         elif symbol.tag == 'metronome':
-                            # Ignore metric modulation. Only a numeric tempo specifies beats per minute.
+                            names = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}
+                            if len(symbol.findall('beat-unit')) == 2:
+                                units = []
+                                for unit in symbol:
+                                    if unit.tag == 'beat-unit' and unit.text in names:
+                                        units.append(names[unit.text])
+                                    elif unit.tag == 'beat-unit-dot' and units:
+                                        units[-1] += '.'
+                                    else:
+                                        break
+                                else:
+                                    markings.append(dict(item, mark='metronome', text=' = '.join(units)))
+                                continue
                             rate = symbol.findtext('per-minute', '')
                             limit = re.fullmatch(r'no (?:faster|slower) than \d+', rate)
                             numeric = re.fullmatch(r'(?:ca?\. )?\d+(?:[-–~]\d+)?(?: or (?:slower|faster))?', rate)
-                            if (limit or numeric) and symbol.findtext('beat-unit') in ('whole', 'half', 'quarter', 'eighth'):
-                                glyph = {'whole': '𝅝', 'half': '𝅗𝅥', 'quarter': '♩', 'eighth': '♪'}[symbol.findtext('beat-unit')]
+                            if (limit or numeric) and symbol.findtext('beat-unit') in names:
+                                glyph = names[symbol.findtext('beat-unit')]
                                 text = glyph + '.' * len(symbol.findall('beat-unit-dot')) + (' ' if limit else ' = ') + rate
                                 markings.append(dict(item, mark='metronome', text=text))
                             continue

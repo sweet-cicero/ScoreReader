@@ -432,7 +432,7 @@ def _marking_abc(item: dict) -> str:
         from .metronome import tempo
         _, _, beat, speed = tempo(item.get('text', ''))
         if not speed.isdigit():
-            # A range gives no single playback speed.
+            # A range or a second beat gives no single playback speed.
             return f'[Q:"{item["text"]}"]'
         return f'[Q:{beat.numerator}/{beat.denominator}={speed}]'
     if mark not in DIRECTIONS:
@@ -621,8 +621,13 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                     # An inline Q field must precede note annotations, slurs, and grace notes.
                     directions.setdefault(onset, '')
                     row = tempo_fields.setdefault(onset, [])
-                    from .metronome import tempo
+                    from .metronome import beat_name, tempo
                     _, _, unit, speed = tempo(item.get('text', ''))
+                    if row and beat_name(speed):
+                        # abcjs retains one opening tempo. Keep a following beat relation in the same field.
+                        tail = f' ({item["text"]})"]'
+                        row[-1] = (row[-1][:-2] if row[-1].endswith('"]') else row[-1][:-1] + ' "') + tail
+                        continue
                     if speed.isdigit():
                         key = onset, unit * int(speed)
                         # abcjs keeps only the last of two opening Q fields. Use one field for equivalent beats.
