@@ -1219,11 +1219,11 @@ def _text_font_char_maps(page, music_fonts: set[str]) -> dict[str, tuple[dict[in
             # Type0 SymbolGreek without ToUnicode: unfold GIDs 3..97 -> ASCII 32..126 before word-level SymbolGreek decode
             cmap.update(_ttf_text_glyph_map(fobj, is_type0=True, fname=fname))
         cmap.update(diff_map)
-        # PDFMiner already applied the Differences table. A second lookup can turn the decoded digit into a letter.
+        # PDFMiner already applied the Differences table. Do not map a decoded character twice.
         if codec == 'cp1252' and sub_name == 'TrueType':
-            for digit in diff_map.values():
-                if len(digit) == 1 and digit.isdigit():
-                    cmap.pop(ord(digit), None)
+            for decoded in diff_map.values():
+                if len(decoded) == 1 and decoded.isprintable():
+                    cmap.pop(ord(decoded), None)
         if cmap or codec is not None:
             out[fname] = (cmap, codec, has_tu)
     return out

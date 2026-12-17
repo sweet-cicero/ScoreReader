@@ -2607,6 +2607,13 @@ def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, point
                 n.get('voice') == 2 and n['onset'] == first.onset and n.get('lyric')
                 and any(c.isalpha() for c in n['lyric']) for n in bar['notes']):
             return first
+        # A passing eighth can mark the last half of a syllable that both voices release together.
+        if (last and last.bar == first.bar and first.length == Fraction(1, 2)
+                and first.onset + first.length == last.onset
+                and any(not p.rest and p.onset < first.onset and p.onset + p.length == last.onset
+                        and any(n['onset'] == p.onset and n.get('voice', 1) == 1 and n.get('lyric')
+                                for n in bar['notes']) for p in upper)):
+            return replace(first, voice=1)
         if last and any(p.onset == last.onset and p.bar == last.bar and not p.rest and p.voice == 1
                         for p in points) and last.bar > first.bar and first.length >= 2:
             return replace(first, voice=1)

@@ -196,6 +196,18 @@ class ExpressionTest(unittest.TestCase):
         table, _, _ = vector._text_font_char_maps(page, set())['ABCDEF+Arial']
         self.assertEqual(table.get(ord('3'), '3'), '3')
 
+    def test_subset_font_keeps_a_decoded_hyphen_and_comma(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        font = dict(BaseFont='ABCDEF+Arial', Subtype='TrueType',
+                    Encoding=dict(BaseEncoding='WinAnsiEncoding', Differences=[12, 'comma', 'hyphen', 44, 'R', 'D']))
+        chars = [dict(fontname='ABCDEF+Arial', size=10, text=c, x0=30 + 4 * i, x1=34 + 4 * i,
+                      top=75, bottom=85, upright=True, doctop=75) for i, c in enumerate('Might-y,')]
+        page = SimpleNamespace(chars=chars, page_obj=SimpleNamespace(resources=dict(Font=dict(F1=font))))
+        words, _ = vector.extract_decoded_pdf_words(page)
+        self.assertEqual([w['text'] for w in words], ['Might-y,'])
+
     def test_protect_lyrics_and_titles(self):
         lyrics = [_word('spi', 35, 176), _word('-', 65, 176), _word('rit.', 90, 176),
                   _word('a', 170, 176), _word('fine', 200, 176), _word('linen', 230, 176)]

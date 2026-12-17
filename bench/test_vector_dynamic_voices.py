@@ -22,6 +22,14 @@ class VoiceTests(unittest.TestCase):
                 level, = attach([_staff(100)], {0: [dict(notes=notes)]}, [dict(mark, x=160, y=70)])
                 self.assertEqual((level['voice'], level['onset']), (voice, 2))
 
+    def test_wedge_over_the_end_of_a_shared_syllable(self):
+        mark = dict(mark='diminuendo', x=118, x2=175, y=70)
+        for lyric, voice in (('', 1), ('be', 2)):
+            notes = [_note(80, 0, 1, lyric='Might'), _note(80, 0, 0.5, 2), _note(124, 0.5, 0.5, 2, lyric=lyric),
+                     _note(165, 1, 1, lyric='y,'), _note(165, 1, 1, 2)]
+            event, = attach([_staff(100)], {0: [dict(notes=notes)]}, [mark])
+            self.assertEqual((event['voice'], event['onset'], event['end_onset']), (voice, 0.5, 1))
+
     def test_separate_upper_and_lower_wedges(self):
         notes = [_note(x, t, length, v) for x, t, length in ((80, 0, 1.5), (140, 1.5, 0.5),
                                                               (185, 2, 2)) for v in (1, 2)]
