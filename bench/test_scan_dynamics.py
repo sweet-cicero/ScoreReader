@@ -78,6 +78,20 @@ def test_pencil_contact() -> None:
     assert [m['mark'] for m in found] == ['f'], found
 
 
+def test_cursive_forte() -> None:
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    for text, stroke in (('f', 4), ('ff', 5)):
+        ink = np.zeros((280, 500), np.uint8)
+        path = np.int32([(92, 48), (88, 43), (80, 44), (70, 49), (69, 54), (73, 60),
+                         (81, 64), (85, 69), (84, 76), (78, 81), (66, 81)])
+        for i in range(len(text)):
+            cv2.polylines(ink, [path + np.int32([22 * i, 0])], False, 1, stroke)
+        cv2.line(ink, (60, 65), (99 + 22 * (len(text) - 1), 60), 1, stroke)
+        cv2.line(ink, (60, 0), (60, 140), 1, 2)
+        found = detect({'ink': ink, 'space': 20, 'grey': 255 - ink * 255}, [staff])
+        assert [m['mark'] for m in found] == [text], found
+
+
 def test_faint_print() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
@@ -204,6 +218,7 @@ if __name__ == '__main__':
     test_text()
     test_pencil()
     test_pencil_contact()
+    test_cursive_forte()
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()

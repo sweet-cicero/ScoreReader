@@ -471,6 +471,108 @@ def _piano_on_line(ink: np.ndarray, staves: list[dict]):
         yield x + w / 2, y + h / 2, w, mark
 
 
+@lru_cache(maxsize=1)
+def _curved_templates():
+    """Draw a cursive forte with two opposing curves and a horizontal crossbar."""
+    paths = (
+        [(75, 14), (71, 8), (56, 10), (34, 20), (24, 30), (26, 38), (58, 56), (66, 65),
+         (62, 77), (49, 84), (28, 88), (16, 85)],
+        [(71, 18), (67, 10), (51, 13), (35, 24), (31, 35), (40, 45), (62, 58), (67, 72),
+         (57, 83), (37, 87), (23, 81)])
+    templates = []
+    sizes = ((24, 21, 3), (24, 24, 3), (22, 19, 3), (26, 21, 4), (33, 23, 6), (38, 22, 6))
+    for mark in ('f', 'ff'):
+        for height, span, stroke in sizes:
+            width = span + round(0.54 * span) * (len(mark) - 1)
+            for style, points in enumerate(paths):
+                tile = np.zeros((height, width), np.uint8)
+                for i in range(len(mark)):
+                    rise = 0 if style else 0.14 * i * span
+                    path = np.int32([(round((x / 100 + 0.54 * i) * span), round(y * height / 100 - rise))
+                                     for x, y in points])
+                    cv2.polylines(tile, [path], False, 255, stroke)
+                    if style and stroke > 4:
+                        for end in (path[0], path[-1]):
+                            cv2.circle(tile, tuple(end), 5, 255, -1)
+                cv2.line(tile, (0, round(height * 0.55)), (width, round(height * 0.46)), 255, stroke)
+                templates.append((mark, cv2.GaussianBlur(tile, (3, 3), 0.9)))
+    return templates
+
+
+def _curved_at(patch: np.ndarray, span: int):
+    """Score each curve separately so a ledger line alone cannot determine the result."""
+    image = cv2.GaussianBlur(patch, (3, 3), 0.9)
+    best = None
+    for mark, tile in _curved_templates():
+        h, w = tile.shape
+        if not 0.70 * w < span < 1.30 * w or (mark == 'f' and span >= 28) or (mark == 'ff' and span < 26):
+            continue
+        x, y = 28 - w // 2, 24 - h // 2
+        crop = image[y - 5:y + h + 5, x - 6:x + w + 6]
+        _, score, _, (a, b) = cv2.minMaxLoc(cv2.matchTemplate(crop, tile, cv2.TM_CCOEFF_NORMED))
+        if score < 0.52:
+            continue
+        match = crop[b:b + h, a:a + w]
+        edge = round(h * 0.39)
+        for region in (slice(0, edge), slice(-edge, None)):
+            score += 0.5 * cv2.matchTemplate(match[region], tile[region], cv2.TM_CCOEFF_NORMED)[0, 0]
+        if best is None or score / 2 > best[0]:
+            best = score / 2, mark, w, h, a - 6, b - 5
+    if not best or best[0] < 0.56:
+        return None
+    score, mark, w, h, dx, dy = best
+    left, top = 28 + dx - w // 2, 24 + dy - h // 2
+    ink = (patch > 135).astype(np.uint8)
+    core = ink[top:top + h, left:left + w]
+    if not 0.20 < core.mean() < 0.50:
+        return None
+    # Reject note stems and enclosed noteheads. Two connected letters can form a loop.
+    if h < 30:
+        vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((13, 1), np.uint8))
+        if vertical[max(0, top - 4):top + h + 4, left + w // 7:left + w - w // 7].sum() > 20:
+            return None
+    if mark == 'f' or h >= 30:
+        contours, _ = cv2.findContours(core, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        if any(cv2.contourArea(c, oriented=True) > 8 for c in contours):
+            return None
+    return score, mark, dx, dy, h
+
+
+def _curved_f(ink: np.ndarray, space: float, staves: list[dict]):
+    """Use a crossbar to locate a cursive f that touches a staff line or a barline."""
+    scale = min(1.0, 10 / space)
+    page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    bars = cv2.morphologyEx((page > 96).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 12), np.uint8))
+    contours, _ = cv2.findContours(bars, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    strong, weak = [], []
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if not 17 <= w <= 43 or not 1 < h < 12:
+            continue
+        x, y = x + w // 2, y + h // 2
+        if not (28 <= x < page.shape[1] - 28 and 24 <= y < page.shape[0] - 24):
+            continue
+        if not _near_staff(x / scale, y / scale, space, staves):
+            continue
+        patch = page[y - 24:y + 24, x - 28:x + 28]
+        if patch[14:21, 21:35].mean() < 35 or patch[27:34, 21:35].mean() < 35:
+            continue
+        match = _curved_at(patch, w)
+        if not match:
+            continue
+        score, mark, dx, dy, height = match
+        point = (round((x + dx) / scale), round((y + dy) / scale), mark)
+        if height >= 30:
+            if score >= (0.69 if mark == 'f' else 0.65):
+                strong.append(point)
+        elif score >= 0.67:
+            strong.append(point)
+        elif (mark == 'f' and w >= 19) or (mark == 'ff' and score > 0.64):
+            weak.append(point)
+    yield from strong
+    if sum(mark == 'f' for _, _, mark in strong) >= 2:
+        yield from weak
+
+
 def _adjacent_staff(x: int, y: int, space: float, staves: list[dict]) -> int:
     for i in range(1, len(staves) - 1):
         short = staves[i]
@@ -602,4 +704,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
     _repeat_letters(ink, space, staves, printed, found)
+    for x, y, mark in _curved_f(ink, space, staves):
+        if not any(abs(m['x'] - x) < 2 * space and abs(m['y'] - y) < 1.2 * space for m in found):
+            found.append({'x': x, 'y': y, 'mark': mark})
     return found
