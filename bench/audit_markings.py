@@ -174,8 +174,9 @@ def _audit(job: tuple) -> dict:
     return report
 
 
-def _jobs(inputs: list[Path], mode: str) -> list:
+def _jobs(inputs: list[Path], mode: str, *, images: bool = False) -> list:
     scores: dict[Path, set[int] | None] = {}
+    extensions = cli._BATCH_SCORE_EXTS if images else ('.pdf',)
     for source in inputs:
         if source.is_file() and source.suffix == '.jsonl':
             for line in source.read_text().splitlines():
@@ -186,7 +187,8 @@ def _jobs(inputs: list[Path], mode: str) -> list:
                     pages.add(int(item['page']))
         elif source.is_dir():
             for path in source.rglob('*'):
-                if path.suffix.lower() == '.pdf' and path.is_file():
+                if (path.suffix.lower() in extensions and not path.name.lower().endswith(cli._BATCH_SKIP_SUFFIXES)
+                        and path.is_file()):
                     scores[path] = None
         elif source.is_file():
             scores[source] = None
@@ -201,10 +203,11 @@ def main() -> int:
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--mode', choices=['auto', 'vector', 'scan'], default='auto')
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--images', action='store_true', help='Include score images in input directories.')
     args = parser.parse_args()
     if not __debug__:
         parser.error('Enable Python assertions for the export checks.')
-    jobs = _jobs(args.sources, args.mode)
+    jobs = _jobs(args.sources, args.mode, images=args.images)
     if not jobs:
         parser.error('No input scores found.')
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -11,6 +11,17 @@ from bench.compare_markings import compare, evaluate
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_images_in_score_directories(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'pages').mkdir()
+            score = root / 'pages' / 'hymn.PNG'
+            for file in (score, root / 'hymn.clean.png', root / 'hymn.layers.png', root / 'hymn.staves.PNG'):
+                file.touch()
+            self.assertEqual(_jobs([root], 'auto'), [])
+            self.assertEqual(_jobs([root, score], 'auto', images=True), [(score, [], 'auto')])
+            self.assertEqual(_jobs([root], 'scan', images=True), [(score, [], 'scan')])
+
     def test_whole_score_includes_pages_outside_the_reference(self):
         with tempfile.TemporaryDirectory() as d:
             score, labels = Path(d) / 'test.PDF', Path(d) / 'labels.jsonl'

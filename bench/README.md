@@ -44,6 +44,9 @@ The checks compare the export with the marks that the reader assigned to events.
 An export can pass when the reader misses a mark or selects the wrong staff.
 Review pages with no detected staff separately. The audit records those pages and returns a nonzero exit code.
 Use a new report path for each run.
+By default, the audit selects only PDFs in input directories.
+To include PNG, JPEG, and TIFF scores, add `--images`.
+The directory search skips the clean, staff, and layer images that ScoreReader generates.
 
 Install PyMuPDF in the test environment for the independent PDF checks.
 Use the same paths for the audit and the references.
