@@ -198,6 +198,19 @@ def test_unequal_hairpin_arms() -> None:
             assert abs(found[0]['x2'] - found[0]['x'] - (tip[0] - a[0])) <= 8
 
 
+def test_separate_slurs_at_a_system_break() -> None:
+    grey = np.full((300, 430), 255, np.uint8)
+    # A line fit across the two slurs predicts a point in the gap between the strokes.
+    x = np.arange(100)
+    for sign in (-1, 1):
+        y = 181 + sign * (5 + 30 * (x / 100) ** 1.3)
+        points = np.column_stack((x + 90, np.round(y))).astype(np.int32)
+        cv2.polylines(grey, [points], False, 0, 5, cv2.LINE_AA)
+    for image in (grey, cv2.flip(grey, 1)):
+        layers = dict(ink=ink_mask(image), space=22, grey=image)
+        assert detect(layers, [dict(rows=[5, 27, 49, 71, 93])]) == []
+
+
 def test_ties_across_a_barline() -> None:
     grey = np.full((320, 400), 255, np.uint8)
     # The ties enter together from the preceding system and curve toward separate notes.
@@ -237,6 +250,7 @@ if __name__ == '__main__':
     test_nested_slurs()
     test_hyphen_below_slur()
     test_unequal_hairpin_arms()
+    test_separate_slurs_at_a_system_break()
     test_ties_across_a_barline()
     test_wedge_between_slur_and_punch_hole()
     print('Hairpin tests passed.')

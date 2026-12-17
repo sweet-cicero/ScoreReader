@@ -309,6 +309,15 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     if density > 0.50 or support.min() < 0.48:
         return None
     if span < 12 * space:
+        # Two slurs can approach the system margin without joining at the apparent tip.
+        if opening > 1.5 * space:
+            near = inside & (fraction <= max(0.16, 1 / span))
+            mid = int(np.clip(round(center[round(tip)]), 0, height - 1))
+            radius = round(0.6 * space)
+            band = piece[max(0, mid - radius):mid + radius + 1, near] > 0
+            runs = np.count_nonzero(band[1:] & ~band[:-1], axis=0) + band[0]
+            if np.mean(runs >= 2) > 0.8:
+                return None
         # Two slurs can appear to meet inside a larger component.
         if span < 8 * space and min(tip, width - 1 - tip) > 0.40 * space:
             return None
