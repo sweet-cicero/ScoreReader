@@ -2048,15 +2048,16 @@ def _held_tip(i: int, symbol: dict, first: _Anchor, space: float, original: list
 
 def _shared_peak(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float, original: list,
                  staves: list[dict], anchors: dict[int, list[_Anchor]]) -> tuple[_Anchor, _Anchor]:
-    """Check parallel crescendos with both ends between attacks."""
+    """Check parallel crescendos with tips between attacks."""
     if (symbol['mark'] != 'crescendo' or first.bar != last.bar or first.voice != last.voice
             or first.rest or last.rest or first.length != 1 or last.length != 1):
         return first, last
     for k, other, start, end, _, _ in original:
         if (k == i or staves[k].get('system') != staves[i]['system'] or other['mark'] != symbol['mark']
                 or start.bar != first.bar or end.bar != last.bar or start.rest or end.rest
-                or abs(symbol['x'] - other['x']) > space or abs(symbol['x2'] - other['x2']) > space
-                or abs(first.onset - start.onset) != 1 or abs(last.onset - end.onset) != 1):
+                or abs(symbol['x'] - other['x']) > space or abs(last.onset - end.onset) != 1
+                or abs(symbol['x2'] - other['x2']) > (1.5 if first.time == start.time else 1) * space
+                or abs(first.onset - start.onset) not in (0, 1)):
             continue
         left, right = max(first.time, start.time), min(last.time, end.time)
         if left >= right or start.voice != end.voice:
@@ -2066,6 +2067,21 @@ def _shared_peak(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: flo
         peers = {p.time: p for p in anchors[k] if not p.rest and p.length == 1 and p.voice == start.voice}
         times = [first.time, start.time, last.time, end.time]
         if not all(t in own and t in peers and abs(own[t].x - peers[t].x) < space for t in times):
+            continue
+        if first.time == start.time:
+            # Two later diminuendos must confirm that both parts share the phrase.
+            after = max(last.onset, end.onset) + 1
+            falls = {j for j, mark, attack, _, _, _ in original
+                     if j in (i, k) and mark['mark'] == 'diminuendo' and not attack.rest
+                     and attack.time == (first.bar, after) and abs(mark['x'] - attack.x) < space}
+            if len(falls) != 2:
+                continue
+            center = sum(own[t].x + peers[t].x for t in (last.time, end.time)) / 4
+            tip = (symbol['x2'] + other['x2']) / 2
+            if (min(symbol['x2'], other['x2']) < center < max(symbol['x2'], other['x2'])
+                    and abs(tip - center) > space / 5):
+                target = max(last.time, end.time) if tip > center else right
+                return first, own[target]
             continue
         if all(abs(own[a.time].x + own[b.time].x - symbol[key] - other[key]) < space
                for a, b, key in ((first, start, 'x'), (last, end, 'x2'))):

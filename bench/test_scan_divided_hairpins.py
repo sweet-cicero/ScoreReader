@@ -36,3 +36,28 @@ class DividedHairpinsTest(unittest.TestCase):
         for options in [dict(separate=True), dict(missing=True), dict(offset=25)]:
             with self.subTest(options=options):
                 self.assertEqual(_read(**options)[0, 'diminuendo'], (1, 0, 2, 0))
+
+
+def _rise(tip, separate=False, paired=True):
+    staves = [dict(x0=10, x1=480, rows=[y + 10 * n for n in range(5)], system=i if separate else 0,
+                   number=0 if separate else i) for i, y in enumerate((100, 220))]
+    bars = {i: [_notes((20, 0, 2), (90, 2, 1), (145, 3, 1), (200, 4, 1), (255, 5, 1),
+                       (310, 6, 1), (365, 7, 1))] for i in (0, 1)}
+    marks = [dict(mark='crescendo', x=94, x2=tip, y=83),
+             dict(mark='diminuendo', x=310, x2=353, y=85),
+             dict(mark='crescendo', x=92, x2=224, y=285),
+             dict(mark='diminuendo', x=316, x2=354, y=284)]
+    if not paired:
+        marks.pop()
+    return [m['end_onset'] for m in attach(staves, bars, marks) if m['mark'] == 'crescendo']
+
+
+class ParallelTipsTest(unittest.TestCase):
+    def test_tips_close_to_the_middle_of_the_same_two_chords(self):
+        self.assertEqual(_rise(237), [5, 5])
+
+    def test_keep_separate_phrases(self):
+        self.assertEqual(_rise(237, separate=True), [5, 4])
+        self.assertEqual(_rise(258), [5, 4])
+        self.assertEqual(_rise(237, paired=False), [5, 4])
+        self.assertEqual(_rise(231), [5, 4])
