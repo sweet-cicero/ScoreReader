@@ -32,3 +32,12 @@ def test_triplet_rests_complete_a_four_beat_bar():
 def test_ignore_another_bracket_or_an_unaligned_rest():
     for bar in (_triplet(side='up'), _triplet(heads=3), _triplet(pitch_x=118)):
         assert [n['length'] for n in bar] == [1, 1, 1, 2]
+
+
+def test_split_voice_keeps_the_triplet_rests():
+    parts = [[dict(clef='G', key=0, notes=_triplet(), time=(4, 4, None))]]
+    split, names = music.explode_voices(parts)
+    bar = split[0][0]
+    assert [(r['onset'], r['length']) for r in bar['rests']] == [
+        (Fraction(2, 3), Fraction(2, 3)), (Fraction(4, 3), Fraction(2, 3)), (2, 2)]
+    assert not check_exports(split, names)

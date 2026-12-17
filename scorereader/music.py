@@ -2782,16 +2782,24 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     notes = bar.get('notes') or []
     active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
     marked_rests: dict[Fraction, dict] = {}
+    rest_cuts: set[Fraction] = set()
     for rest in src_rests or ():
         tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations', 'mark_placement')
                 if rest.get(k)}
-        if tags and _exp_frac(rest.get('length', 0)) > 0:
-            marked_rests.setdefault(_exp_frac(rest['onset']), {}).update(tags)
+        length = _exp_frac(rest.get('length', 0))
+        if length <= 0:
+            continue
+        onset = _exp_frac(rest['onset'])
+        if tags:
+            marked_rests.setdefault(onset, {}).update(tags)
+            rest_cuts.add(onset)
+        # A combined gap can change two quarter triplet rests into a single eighth triplet rest.
+        if len(active_voices) == 1 and _exp_is_triplet_len(length):
+            rest_cuts.update((onset, onset + length))
     new_rests: list[dict] = []
 
     def add_gap(start: Fraction, end: Fraction, voice: int, prev_trip: bool) -> None:
-        # Do not combine a marked rest with the preceding gap.
-        cuts = sorted(t for t in marked_rests if start < t < end) if voice == 1 else []
+        cuts = sorted(t for t in rest_cuts if start < t < end) if voice == 1 else []
         for stop in cuts + [end]:
             for length in _exp_split_rest_span(stop - start, prev_is_triplet=prev_trip):
                 rest = {'onset': start, 'length': length, 'voice': voice}
