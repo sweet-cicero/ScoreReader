@@ -2452,10 +2452,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         seen.add(identity)
         if 'rows' not in staves[i]:
             # A second wedge below a separate upper wedge identifies the lower voice.
-            if (last and side == 'below' and any(p.voice == 2 and p.time == first.time and not p.rest
-                                                 for p in anchors[i])
-                    and any(place == 'above' and m['mark'] == mark
-                            and max(m['x'], symbol['x']) < min(m['x2'], symbol['x2'])
+            if (last and side == 'below'
+                    and any(p.voice == 2 and not p.rest and p.bar == first.bar
+                            and p.onset <= first.onset < p.onset + p.length for p in anchors[i])
+                    and any(place == 'above' and max(m['x'], symbol['x']) < min(m['x2'], symbol['x2'])
                             for m, _, _, place, _ in wedges[i])):
                 first = replace(first, voice=2)
             elif first.voice == 2:

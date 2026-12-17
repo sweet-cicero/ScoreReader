@@ -31,6 +31,19 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual([(m['voice'], m['onset']) for m in result], [(1, 0), (2, 1.5)])
         self.assertEqual(sorted(m['voice'] for m in bars[0]['dynamics']), [1, 1, 2, 2])
 
+    def test_opposite_wedges_during_a_sustained_lower_note(self):
+        for length, voice in ((3, 2), (1, 1)):
+            with self.subTest(lower_duration=length):
+                notes = [_note(80, 0, length, 2), _note(80, 0, 1), _note(130, 1, 1),
+                         _note(180, 2, 1), _note(230, 3, 1), _note(230, 3, 1, 2)]
+                marks = [dict(mark='diminuendo', x=130, x2=230, y=70),
+                         dict(mark='crescendo', x=130, x2=230, y=160)]
+                bars = [dict(notes=notes)]
+                result = attach([_staff(100)], {0: bars}, marks)
+                self.assertEqual([(m['voice'], m['onset']) for m in result], [(1, 1), (voice, 1)])
+                rise = [d for d in bars[0]['dynamics'] if d['mark'].startswith('crescendo')]
+                self.assertEqual([(d['voice'], d['onset']) for d in rise], [(voice, 1), (voice, 3)])
+
     def test_shared_fall_on_a_tied_chord(self):
         staves = [_staff(100), _staff(250, 1)]
         bars = {}
