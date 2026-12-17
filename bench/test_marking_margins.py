@@ -240,6 +240,17 @@ class MarkingMarginsTest(unittest.TestCase):
         col = place['x'][0][1]
         self.assertTrue(result[:, col + 50:].all())
 
+    def test_period_after_a_bold_word_below_one_staff(self):
+        staff = _staff(self.grey, 150, 400)
+        self.grey[278:304, 394:439] = 0
+        self.grey[296:304, 447:455] = 0
+        self.grey[296:304, 475:483] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][1]
+        row = round(place['lines'][0][-1])
+        self.assertFalse(result[row + 66:row + 74, col + 47:col + 55].any())
+        self.assertTrue(result[:, col + 75:].all())
+
     def test_mark_after_the_final_barline(self):
         staff = _staff(self.grey, 200)
         self.grey[185:225, 746:751] = 0

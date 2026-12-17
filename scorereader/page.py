@@ -50,6 +50,17 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     arms = [w for x, _, w, h, _ in stats[1:] if x == 0 and left + w > right and h <= 0.25 * space + 0.12 * w]
     if len(arms) >= 2:
         right = int(left + max(arms) + 0.5 * space)
+    if len(staves) == 1:
+        # The final letters can touch each other. Keep a period on the same baseline as the last letter.
+        letters = [(x + w, y + h) for x, y, w, h, _ in stats[1:]
+                   if start + y > bottom + 2 * space and 0.6 * space < h < 1.8 * space
+                   and 0.3 * space < w < 3 * space and left + x + w <= right]
+        for x, y, w, h, area in stats[1:]:
+            if (left + x + w > right and 0.12 * space < h < 0.6 * space
+                    and 0.65 * h < w < 1.5 * h and area > 0.4 * w * h
+                    and any(0 < x - end_x < 0.5 * space and abs(y + h - base) < 0.2 * space
+                            for end_x, base in letters)):
+                right = int(left + x + w + 0.3 * space)
     if len(staves) > 1:
         # A repeat direction can stand below the last staff. Keep the punctuation after the last word.
         # Letters that cross the bottom edge can belong to the next system.
