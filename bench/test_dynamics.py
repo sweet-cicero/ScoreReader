@@ -76,6 +76,27 @@ class DynamicsTest(unittest.TestCase):
         records = attach(self.staves, self.bars, marks)
         self.assertEqual([m['bar'] for m in records], [0, 1])
 
+    def test_shared_level_with_scan_jitter(self):
+        self.bars[0][0]['notes'][1]['x'] = 79.5
+        level, = attach(self.staves, self.bars, [dict(x=60, y=165, mark='mp')])
+        self.assertEqual((level['voice'], level['onset']), (1, 0))
+
+    def test_level_before_shared_entry(self):
+        notes = self.bars[0][0]['notes']
+        notes.append(dict(x=180, onset=1, length=1, voice=2))
+        records = attach(self.staves, self.bars, [
+            dict(x=154, y=165, mark='p'), dict(x=148, y=165, mark='mp')])
+        self.assertEqual([(r['mark'], r['voice'], r['onset']) for r in records],
+                         [('mp', 2, 2 / 3), ('p', 1, 1)])
+
+    def test_word_at_barline(self):
+        self.staves[0]['barlines'] = [220]
+        records = attach(self.staves, self.bars, [
+            dict(x=218, y=165, mark='cresc.', box=[195, 160, 241, 170]),
+            dict(x=201, y=165, mark='dim.', box=[175, 160, 227, 170])])
+        self.assertEqual([(r['mark'], r['bar'], r['onset']) for r in records],
+                         [('dim.', 0, 1), ('cresc.', 1, 0)])
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

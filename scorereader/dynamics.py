@@ -149,7 +149,8 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     return owner
 
 
-def _nearest(points: list[_Anchor], x: float, staff: dict, space: float) -> _Anchor:
+def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> _Anchor:
+    x = float(symbol['x'])
     # A rest can separate a level from the nearest note on the far side of a barline.
     edges = staff.get('barlines', ())
     rests = staff.get('rest_x', ())
@@ -157,7 +158,32 @@ def _nearest(points: list[_Anchor], x: float, staff: dict, space: float) -> _Anc
         local = [p for p in points if not any(min(p.x, x) < bx < max(p.x, x) for bx in edges)]
         if local:
             points = local
-    return min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
+    if 'rows' in staff and symbol['mark'] in WORDS and 'box' in symbol:
+        # A change centered on a barline starts with the new bar.
+        left, _, right, _ = symbol['box']
+        for edge in edges:
+            if left < edge < right and abs(edge - x) <= 0.5 * space:
+                following = [p for p in points if edge < p.x <= edge + 6 * space]
+                if following:
+                    points = following
+                    break
+    first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
+    if 'rows' not in staff:
+        return first
+
+    def column(point):
+        # Slight differences in the scanned centers must not change the voice of a shared direction.
+        return [p for p in points if p.time == point.time and abs(p.x - point.x) <= 0.2 * space]
+
+    shared = column(first)
+    if symbol['mark'] in LEVELS and x - first.x > space and len({p.voice for p in shared}) == 1:
+        # Near the midpoint after a passing note, prefer the next shared entry in the same bar.
+        after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)
+        if after and after.x - x <= x - first.x + 0.25 * space:
+            entry = column(after)
+            if len({p.voice for p in entry}) > 1:
+                shared = entry
+    return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
 
 
 def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:
@@ -235,7 +261,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if first is not None:
                 events.append((i, symbol, first, None, side, space))
         else:
-            first = _nearest(points, x, staves[i], space)
+            first = _nearest(points, symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
     for i, group in wedges.items():
         _swells(group)
