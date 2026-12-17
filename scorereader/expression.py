@@ -21,7 +21,7 @@ _NAMES.update({
 })
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
-    'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual',
+    'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
 _COUNT = re.compile(
@@ -39,6 +39,8 @@ _REPEAT = re.compile(
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
+_TIMES = re.compile(r'(?:(?:sing|sung)(?: first part)? )?[1-9][0-9]? times', re.I)
+_REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}(?:[a-z]+|\d+),|now|\(?then|clergy|choir|people|cantor) ', re.I)
@@ -75,7 +77,8 @@ def normalize(text: str) -> str | None:
         return english
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
         return 'sung-slowly'
-    if _COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text):
+    if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
+            or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text in ('Twice', 'Third time')):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
@@ -146,7 +149,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     first = row[start]
     height = first['bottom'] - first['top']
     key = _key(first['text']).split(' ')[0]
-    repeat = key in _REPEAT_STARTS or _numeric_start(first['text'], row, start)
+    repeat = key in _REPEAT_STARTS or key in ('sing', 'sung') or _numeric_start(first['text'], row, start)
     limit = 20 if repeat or _key(first['text']) == 'sung' else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
@@ -246,6 +249,13 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark == 'repeat':
+        if _key(word['text']) in ('sing', 'sung') and before and not after:
+            # A tempo or verse heading can precede the count on the same baseline.
+            if (before['text'] in ('-', '–') or (i >= 2 and _key(row[i - 2]['text']) in ('tone', 'verse')
+                    and before['text'].rstrip(',').isdigit())):
+                return False
+            if word['text'].startswith('(') and before['text'].endswith(('.', '!', '?')):
+                return False
         if _COUNT.fullmatch(word['text']):
             # An ison pitch can touch the count on either side of a repeat barline.
             if all(not w or re.fullmatch(r'[A-G][♯♭♮]?', w['text']) for w in (before, after)):
@@ -307,6 +317,8 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         ('repeat after ', 'after '))
     choices = []
     quoted = ' “' in text and not refers_back
+    count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
+    refrain = _REFRAIN_COUNT.fullmatch(text)
     center = (x0 + x1) / 2
     previous = []
     for index, staff in enumerate(staves):
@@ -314,7 +326,9 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         space = (lines[4] - lines[0]) / 4
         if space <= 0 or not (0.38 * space <= bottom - top <= 4.5 * space):
             continue
-        if x0 > staff['x1'] + 9 * space or x1 < staff['x0']:
+        if x0 > staff['x1'] + 9 * space or x1 < staff['x0'] - (4 * space if count else 0):
+            continue
+        if refrain and y < lines[4]:
             continue
         distance = abs(y - lines[2]) / space
         if quoted and y > lines[4] and 6 <= distance <= 18 and staff['x0'] <= center <= staff['x1']:
@@ -327,11 +341,15 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         if not section and distance > (18 if refers_back else 12):
             continue
         # A short label can sit over the last note, several spaces before the barline.
-        reach = 5 if text.lower() == '(repeat)' or re.fullmatch(_MULTIPLIER, text.strip('()')) else 2
-        if x1 >= staff['x1'] - reach * space or refers_back:
+        reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
+        if x1 >= staff['x1'] - reach * space or refers_back or refrain:
             target = staff['x1']
+        elif x1 <= staff['x0']:
+            target = staff['x0']
         elif _COUNT.fullmatch(text):
             target = (x0 + x1) / 2
+        elif text in ('Twice', 'Third time'):
+            target = x0 + space
         elif ' ' in text:
             target = max(staff['x0'], min((x0 + x1) / 2, x0 + space))
         else:
@@ -347,8 +365,18 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
             if staff['x0'] + quarter <= center <= staff['x1'] - quarter:
                 _, prior = min(previous)
                 return dict(target_x=staves[prior]['x1'], staff=prior, section_repeat=True)
-        if _COUNT.fullmatch(text) and target < staves[index]['x1']:
-            return dict(target_x=target, staff=index, after_note=True)
+        staff = staves[index]
+        if count and staff['x0'] < target < staff['x1']:
+            # A count can sit over either side of a double repeat barline.
+            lines = staff['lines'] if 'lines' in staff else staff['rows']
+            space = (lines[4] - lines[0]) / 4
+            edge = min(((abs(x - center), x, kind) for x, kind in staff.get('repeat_edges', ())
+                        if x0 - 4 * space <= x <= x1 + 4 * space), default=None)
+            if edge:
+                return dict(target_x=edge[1], staff=index, after_note=edge[2] == 'repeat_backward',
+                            before_note=edge[2] == 'repeat_forward')
+            if _COUNT.fullmatch(text):
+                return dict(target_x=target, staff=index, after_note=True)
         return dict(target_x=target, staff=index, section_repeat=section)
     return None
 
@@ -421,6 +449,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             rows.append([])
         rows[-1].append(w)
     marks = []
+    endings = {w['text'] for w in words if w['text'] in ('Twice', 'Third', 'time')
+               and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
         end = 0
@@ -428,12 +458,18 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if i < end:
                 continue
             key = _key(word['text']).split(' ')[0]
+            if key == 'alleluia' and (i + 1 == len(row) or not _COUNT.fullmatch(row[i + 1]['text'])):
+                continue
             if key not in _STARTS and not _numeric_start(word['text'], row, i):
                 continue
             phrase = _phrase(row, i)
             if not phrase:
                 continue
             end, mark, text = phrase
+            if text in ('Twice', 'Third time') and not {'Twice', 'Third', 'time'} <= endings:
+                continue
+            if _REFRAIN_COUNT.fullmatch(text) and not re.search('italic|oblique', word.get('fontname', ''), re.I):
+                continue
             if mark == 'repeat' and end < len(row) and row[end]['text'].startswith('“'):
                 # The title can start beside the command and finish on the next line.
                 while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= word['bottom'] - word['top']:

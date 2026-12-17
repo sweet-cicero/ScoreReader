@@ -47,6 +47,16 @@ class ExpressionTest(unittest.TestCase):
         tempo, = expression.vector(words, _STAVES)
         self.assertEqual(tempo['text'], 'Very Slowly')
 
+    def test_subset_font_keeps_the_decoded_digit(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        font = dict(BaseFont='ABCDEF+Arial', Subtype='TrueType',
+                    Encoding=dict(BaseEncoding='WinAnsiEncoding', Differences=[50, 'three', 'F']))
+        page = SimpleNamespace(page_obj=SimpleNamespace(resources=dict(Font=dict(F1=font))))
+        table, _, _ = vector._text_font_char_maps(page, set())['ABCDEF+Arial']
+        self.assertEqual(table.get(ord('3'), '3'), '3')
+
     def test_protect_lyrics_and_titles(self):
         lyrics = [_word('spi', 35, 176), _word('-', 65, 176), _word('rit.', 90, 176),
                   _word('a', 170, 176), _word('fine', 200, 176), _word('linen', 230, 176)]
@@ -286,6 +296,29 @@ class ExpressionTest(unittest.TestCase):
             words = [_word(t, x + i * 25, y) for i, t in enumerate(('Repeat', '"Sing', 'now"'))]
             mark, = expression.vector(words, staves)
             self.assertEqual((mark['staff'], mark['target_x']), (staff, target))
+
+    def test_sung_count_before_and_after_the_section(self):
+        staves = [dict(_STAVES[0], repeat_edges=[(140, 'repeat_forward'), (370, 'repeat_backward')])]
+        bars = [dict(notes=[dict(x=x, onset=0, length=2)]) for x in (130, 170, 350, 380)]
+        words = [_word(t, 130 + i * 25) for i, t in enumerate('Sing 3 times'.split())]
+        words += [_word('3', 340), _word('times', 365)]
+        records = markings.attach(staves, {0: bars}, expression.vector(words, staves))
+        self.assertEqual([(r['text'], r['bar'], r['onset']) for r in records],
+                         [('Sing 3 times', 1, 0), ('3 times', 2, 2)])
+        for text in ('Sung 3 times', '(sung 3 times)', 'Sing first part 3 times'):
+            words = [_word(t, 20 + 25 * i) for i, t in enumerate(('Tone 1, ' + text).split())]
+            mark, = expression.vector(words, staves)
+            self.assertEqual(mark['text'], text)
+        prose = [_word(t, 20 + 25 * i) for i, t in enumerate('We sing 3 times'.split())]
+        self.assertEqual(expression.vector(prose, staves), [])
+
+    def test_counts_outside_the_staff_and_above_two_endings(self):
+        words = [dict(_word(t, x), fontname='Times-Italic') for t, x in
+                 [('Twice', 130), ('Third', 240), ('time', 265)]]
+        self.assertEqual(expression.vector(words[:1], _STAVES), [])
+        self.assertEqual([m['text'] for m in expression.vector(words, _STAVES)], ['Twice', 'Third time'])
+        mark, = expression.vector([_word('(x3)', -15, 122)], _STAVES)
+        self.assertEqual(mark['target_x'], 20)
 
     def test_numeric_repeat_at_the_last_barline(self):
         from bench.audit_markings import check_exports

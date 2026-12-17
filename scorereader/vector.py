@@ -1218,6 +1218,11 @@ def _text_font_char_maps(page, music_fonts: set[str]) -> dict[str, tuple[dict[in
             # Type0 SymbolGreek without ToUnicode: unfold GIDs 3..97 -> ASCII 32..126 before word-level SymbolGreek decode
             cmap.update(_ttf_text_glyph_map(fobj, is_type0=True, fname=fname))
         cmap.update(diff_map)
+        # PDFMiner already applied the Differences table. A second lookup can turn the decoded digit into a letter.
+        if codec == 'cp1252' and sub_name == 'TrueType':
+            for digit in diff_map.values():
+                if len(digit) == 1 and digit.isdigit():
+                    cmap.pop(ord(digit), None)
         if cmap or codec is not None:
             out[fname] = (cmap, codec, has_tu)
     return out
@@ -2785,6 +2790,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if staff['number'] == width - 2 and clefs[staff['index']] == 'G' and low.get(staff['system']) == 'F':
                 clefs[staff['index']] = 'G8vb'
     text_dynamics, words = vector_dynamics.text_marks(words)
+    for staff in staves:
+        if repeats[staff['index']]:
+            staff['repeat_edges'] = sorted(repeats[staff['index']])
     directions = expression.vector(words, staves)
     if options := _pitch_options(words, signs, staves[0]):
         directions.append(options)

@@ -107,6 +107,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if 'x' not in event or event['length'] <= 0 or (event.get('rest') and not allow_rest):
                 continue
             dx = (event['x'] - x) / space
+            if symbol.get('before_note') and dx < 0:
+                continue
             if mark not in _DIRECTION_MARKS and not after and abs(dx) > reach:
                 continue
             # A pause can follow a long note at the end of a system. Its nearest note can be in the next bar.
