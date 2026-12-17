@@ -51,6 +51,21 @@ class AnnotationArrowTest(unittest.TestCase):
         grey[188:216, 50:235] = 255
         self.assertEqual(without_annotation_arrows(self.layers, heads, bars), heads)
 
+    def test_quarters_below_a_label(self):
+        grey = np.full((420, 500), 255, np.uint8)
+        grey[188:216, 90:365] = 140
+        grey[190:214, 90:350:4] = 10
+        grey[220:301, 327:334] = 10
+        self.layers.update(grey=grey, ink=grey < 90)
+        label = dict(staff=1, cx=344, cy=210, stems=[dict(direction='down', x=330, end=300)])
+        notes = [dict(staff=1, cx=x, cy=280, stems=[dict(direction='up', x=x + 10, end=190, beam_only=True)],
+                      tails={'up': 2}, notenet={'flags': [0.99, 0.0, 0.01]}) for x in (60, 140, 200, 260)]
+        notes[2]['notenet']['flags'] = [0.01, 0.0, 0.99]
+        notes[3]['flag_ink'] = [1]
+        result = without_annotation_arrows(self.layers, notes + [label], {1: [40, 330, 440]})
+        self.assertEqual(result, notes)
+        self.assertEqual([note['tails']['up'] for note in notes], [2, 0, 2, 2])
+
     def test_different_rhythm_or_system(self):
         self.layers['staves'][0]['system'] = 1
         self.assertIn(self.arrow, self.read())

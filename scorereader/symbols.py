@@ -2328,6 +2328,12 @@ def _matching_chords(row: list[dict], other: list[dict], space: float) -> bool:
     return True
 
 
+def _shaded_text(label: np.ndarray) -> bool:
+    """Check for dark letters on a gray background."""
+    return ((label < 205).mean() >= 0.8 and ((label > 65) & (label < 200)).mean() >= 0.35
+            and (label < 55).mean() >= 0.12)
+
+
 def _label_bar(layers: dict, head: dict) -> float | None:
     """Check for a barline that the reader used as a stem below a shaded label."""
     grey = layers.get('grey')
@@ -2347,8 +2353,7 @@ def _label_bar(layers: dict, head: dict) -> float | None:
     # The gray background and black text end at the point of the label.
     label = grey[y0:y1, round(x - 5 * space):x]
     after = grey[y0:y1, round(x + 2 * space):round(x + 4 * space)]
-    if ((label < 205).mean() < 0.8 or ((label > 65) & (label < 200)).mean() < 0.35
-            or (label < 55).mean() < 0.12 or (after > 220).mean() < 0.7):
+    if not _shaded_text(label) or (after > 220).mean() < 0.7:
         return None
     pad = round(0.3 * space)
     strip = layers['ink'][round(top):round(bottom), x - pad:x + pad + 1]
@@ -2358,20 +2363,46 @@ def _label_bar(layers: dict, head: dict) -> float | None:
     return None
 
 
+def _label_beams(layers: dict, heads: list[dict], index: int, left: float, right: float) -> None:
+    """Ignore beams from a shaded label that touches the upper ends of stems."""
+    staff = layers['staves'][index]
+    space, top = staff['space'], staff['rows'][0]
+    for head in heads:
+        if (head['staff'] != index or not left < head['cx'] < right or not head.get('tails', {}).get('up')
+                or head.get('flag_ink') or head.get('hollow') or len(head['stems']) != 1):
+            continue
+        stem = head['stems'][0]
+        flags = (head.get('notenet') or {}).get('flags')
+        if (stem['direction'] != 'up' or not stem.get('beam_only') or flags is None or flags[0] < 0.9
+                or not 0.5 * space < top - stem['end'] < 2.5 * space):
+            continue
+        x = stem['x']
+        label = layers['grey'][round(top - 1.5 * space):round(top - 0.25 * space),
+                               max(0, round(x - 1.5 * space)):round(x + 1.5 * space)]
+        if _shaded_text(label):
+            head['tails']['up'] = 0
+            stem['beam_only'] = False
+            stem['marks'] = []
+
+
 def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
     """Reject noteheads on handwritten arrows and pointed labels."""
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
         return heads
     staves = layers['staves']
     rejected = set()
+    labels = set()
     for head in heads:
         bar = _label_bar(layers, head)
         if bar is not None:
             rejected.add(id(head))
             edges = bars[head['staff']]
-            if not any(abs(edge - bar) < staves[head['staff']]['space'] for edge in edges):
+            edge = next((p for p in edges if abs(p - bar) < staves[head['staff']]['space']), None)
+            if edge is None:
                 edges.append(bar)
                 edges.sort()
+                edge = bar
+            labels.add((head['staff'], edge))
             continue
         if (not head.get('hollow') or head.get('dot') or head.get('sign') is not None
                 or len(head['stems']) != 1 or (head.get('hole') or 0) < 0.30):
@@ -2397,6 +2428,9 @@ def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, l
                 if _matching_chords(row[1:], other, space):
                     rejected.add(id(head))
                     break
+    for index, right in labels:
+        left = max((p for p in bars[index] if p < right), default=0)
+        _label_beams(layers, heads, index, left, right)
     return [h for h in heads if id(h) not in rejected] if rejected else heads
 
 
