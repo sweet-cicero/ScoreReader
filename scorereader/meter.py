@@ -2084,3 +2084,81 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
         if reconciled:
             changes[idx] = sorted(reconciled, key=lambda item: item[0])
     return opening, changes
+
+
+def _printed_quarter(head: dict) -> bool:
+    return (len(head.get('stems', ())) == 1 and not head.get('hollow') and not head.get('dot')
+            and not any(head.get('tails', {}).values()) and not head.get('flag_ink'))
+
+
+def _repeat_beside_meter(layers: dict, staff: dict, sign: dict, model: dict, onset: float) -> dict | None:
+    """Check a separate upstem and a printed head beside the lower digit."""
+    space = staff['space']
+    if space < 8 or model['stems'][0]['direction'] != 'up':
+        return None
+    grey, ink = layers['grey'], layers['ink']
+    x, y = round(model['cx']), round(model['cy'])
+    stems = [s for s in layers['strokes'] if s.get('slim')
+             and 0.55 * space < s['x'] - sign['x1'] < 1.6 * space
+             and abs(s['y1'] - y) < 0.6 * space and 1.8 * space < y - s['y0'] < 4 * space]
+    if len(stems) != 1:
+        return None
+    stem = stems[0]
+    cx = round(stem['x'] - (model['stems'][0]['x'] - model['cx']))
+    if abs(cx - onset) > space or not 1.8 * space < x - cx < 6 * space:
+        return None
+    # The next head must match the ink at the foot of the stem, including the staff line.
+    w, h, pad = round(0.60 * space), round(0.50 * space), round(0.2 * space)
+    if (cx - w - pad < 0 or max(cx + w + pad, x + w) >= grey.shape[1]
+            or y - h - pad < 0 or y + h + pad >= grey.shape[0]):
+        return None
+    template = grey[y-h:y+h+1, x-w:x+w+1]
+    window = grey[y-h-pad:y+h+pad+1, cx-w-pad:cx+w+pad+1]
+    if grey.shape != ink.shape or template.std() < 20:
+        return None
+    _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(window, template, cv2.TM_CCOEFF_NORMED))
+    cx, cy = cx + dx - pad, y + dy - pad
+    place = 2 * (staff['rows'][2] - cy) / space
+    if (not np.isfinite(score) or score < 0.75 or round(place) != round(model['place'])
+            or cx <= sign['x1'] or not 0.3 * space < stem['x'] - cx < 0.85 * space
+            or (ink[cy-pad:cy+pad+1, cx-pad:cx+pad+1] != 0).mean() < 0.9):
+        return None
+    up = dict(direction='up', x=round(stem['x']), end=stem['y0'], length=cy-stem['y0'])
+    return dict(staff=model['staff'], staff_ref=staff, cx=cx, cy=cy, place=place,
+                x0=cx-w, x1=cx+w, y0=cy-h, y1=cy+h, stems=[up], tails={'up': 0},
+                hollow=False, hole=0, dot=False, sign=None, flag_ink=[], ledgers=[])
+
+
+def quarters_after_change(layers: dict, heads: list[dict], times: dict, bars: dict, rests: list[dict]) -> list[dict]:
+    """Recover a repeated quarter note that touches a new time signature."""
+    added = []
+    staves = layers['staves']
+    for i, signs in times.items():
+        staff = staves[i]
+        space = staff['space']
+        for sign in signs:
+            meter = sign.get('parsed_meter')
+            if not sign.get('paired_mid') or not meter or meter[1] != 4 or meter[0] < 3:
+                continue
+            left = sign['x1']
+            right = min((edge for edge in bars.get(i, ()) if edge > left), default=None)
+            if right is None or any(r['staff'] == i and left < r['x'] < right for r in rests):
+                continue
+            row = sorted((h for h in heads if h['staff'] == i and left < h['cx'] < right), key=lambda h: h['cx'])
+            if len(row) != meter[0] - 1 or not all(map(_printed_quarter, row)):
+                continue
+            for j, others in times.items():
+                if j == i or staves[j]['system'] != staff['system']:
+                    continue
+                if not any(t.get('parsed_meter') == meter and abs(t['x1'] - left) < space for t in others):
+                    continue
+                # Require one quarter per beat on the other staff. All later attacks must align.
+                peer = sorted((h for h in heads if h['staff'] == j and left < h['cx'] < right), key=lambda h: h['cx'])
+                if (len(peer) != meter[0] or not all(map(_printed_quarter, peer))
+                        or any(abs(a['cx'] - b['cx']) > space for a, b in zip(row, peer[1:]))):
+                    continue
+                note = _repeat_beside_meter(layers, staff, sign, row[0], peer[0]['cx'])
+                if note and not any(n['staff'] == i and abs(n['cx'] - note['cx']) < space for n in added):
+                    added.append(note)
+                    break
+    return added
