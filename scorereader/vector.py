@@ -2702,6 +2702,35 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
     return bars
 
 
+def _dot_heads(candidates: list[dict]) -> list[dict]:
+    """Assign a dot between two staff lines to the longer lower voice."""
+    if len(candidates) != 2:
+        return candidates
+    upper, lower = sorted(candidates, key=lambda h: h['cy'])
+    # An upper line note has its own dot in the space above it. Keep shared dots on chords.
+    if (upper['staff'] == lower['staff'] and upper['place'] % 2 == 0
+            and upper['place'] - lower['place'] == 2
+            and abs(upper['cx'] - lower['cx']) <= 0.2 * upper['gap']
+            and set(upper['tails']) == {'up'} and set(lower['tails']) == {'down'}
+            and not upper['hollow'] and (lower['hollow'] or upper['tails']['up'] > lower['tails']['down'])):
+        return [lower]
+    return candidates
+
+
+def _flag_head(sign: dict, anchor: dict, heads: list[dict], pieces: list[dict], flags: list[dict]) -> dict:
+    """Match two Encore flags at one origin to the separate stem pieces."""
+    direction = sign['kind'].split()[1]
+    if not pieces or not any(f['x'] == sign['x'] and f['y'] == sign['y']
+                             and f['kind'].split()[1] != direction for f in flags):
+        return anchor
+    gap = anchor['gap']
+    candidates = [h for h in heads if h['staff'] == anchor['staff'] and not h['hollow']
+                  and abs(h['x0'] - anchor['x0']) < 0.18 * gap
+                  and any(p['kind'] == 'stem ' + direction and abs(p['x'] - h['x0']) < 0.2 * gap
+                          and abs(p['y'] - h['cy']) < 0.3 * gap for p in pieces)]
+    return candidates[0] if len(candidates) == 1 else anchor
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -2859,13 +2888,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
     # Encore (Anastasia) and Mosaic (Vivo) emit flag glyphs at the exact notehead origin (head.x0, head.cy)
     # rather than at the free end of the stem; bind head-origin flags directly so they are never orphaned or stolen.
     head_flag_anchors: dict[int, dict] = {}
-    for sign in signs:
-        if sign['kind'].startswith('flag '):
-            for head in heads:
-                if not head['whole'] and abs(sign['x'] - head['x0']) <= 0.18 * head['gap'] \
-                        and abs(sign['y'] - head['cy']) <= 0.18 * head['gap']:
-                    head_flag_anchors[id(sign)] = head
-                    break
+    flags = [s for s in signs if s['kind'].startswith('flag ')]
+    for sign in flags:
+        for head in heads:
+            if not head['whole'] and abs(sign['x'] - head['x0']) <= 0.18 * head['gap'] \
+                    and abs(sign['y'] - head['cy']) <= 0.18 * head['gap']:
+                head_flag_anchors[id(sign)] = _flag_head(sign, head, heads, pieces, flags)
+                break
     # A stem and its heads: the stem stands at an edge of the head and passes it or ends at it.
     for stem in stems:
         own = []
@@ -2992,6 +3021,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     staff['key_accidentals'] = earlier[-1]['key_accidentals'].copy()
     changes = {i: _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i], signs, clefs[i], keys[i])
                for i, staff in enumerate(staves)}
+    dot_heads: dict[int, list[dict]] = {}
     for head in heads:
         gap = head['gap']
         for sign in signs:
@@ -3000,7 +3030,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
                            and head['x1'] < other['cx'] < sign['x'] and abs(other['cy'] - sign['y']) <= DOT_AT[2] * gap]
                 if not between:
-                    head['dot'] = True
+                    dot_heads.setdefault(id(sign), []).append(head)
             if sign['kind'] in ('sharp', 'flat', 'natural') and not sign.get('in_key') \
                     and abs(sign['y'] - head['cy']) <= (0.4 if sign.get('accidental') else SIGN_AT[1]) * gap:
                 # A wide pair of parentheses can extend past the normal limit, especially before a chord.
@@ -3018,6 +3048,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
                 if not between:
                     head.setdefault('local_signs', []).append(sign)
+    for candidates in dot_heads.values():
+        for head in _dot_heads(candidates):
+            head['dot'] = True
     for head in heads:
         local = head.get('local_signs', [])
         if len(local) == 1 and local[0].get('paired_head', head['x0']) > head['x0']:
