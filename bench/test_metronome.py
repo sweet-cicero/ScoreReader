@@ -35,6 +35,14 @@ class MetronomeTest(unittest.TestCase):
             mark, = metronome.vector(chars, {'F1'}, staves)
             self.assertEqual(mark['text'], label)
 
+    def test_private_tempo_at_staff_edge(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=chr(ord(c) + 0xf000), x0=i * 5, x1=i * 5 + 5, size=10, top=95, bottom=105,
+                      fontname='F1' if c.isdigit() else 'F2') for i, c in enumerate('q=88', 15)]
+        mark, = metronome.vector(chars, {'F1'}, staves)
+        self.assertEqual(mark['text'], '♩ = 88')
+        self.assertLess(mark['y'], staves[0]['lines'][0])
+
     def test_scanned_tempo(self):
         import cv2
         import numpy as np

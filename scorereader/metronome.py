@@ -76,8 +76,10 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         if any(left < c['x0'] < x and c['text'] in ('.', '\uf02e', '\uecb7')
                and abs(c['bottom'] - note['bottom']) < 0.5 * size for c in chars):
             beat += '.'
+        private = eq['text'] != '='
+        # The digits can use a different private font from the equals sign.
         digits = sorted((c for c in chars if x < c['x0'] <= x + 7 * size and abs(c['bottom'] - y) <= 0.5 * size
-                         and (c['fontname'] not in music_fonts or c['fontname'] == eq['fontname'])
+                         and (c['text'] != _unpack(c['text']) if private else c['fontname'] not in music_fonts)
                          and _unpack(c['text']).strip()), key=lambda c: c['x0'])
         right = eq['x1']
         rate = ''
@@ -89,7 +91,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             right = c['x1']
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–][1-9][0-9]{1,2})?', rate):
             continue
-        mark = _direction(staves, [left, eq['top'], right, y], f'{beat} = {rate}')
+        # The music font places its symbol at the top of the PDF character box.
+        offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
+        mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
         if mark:
             marks.append(mark)
     return marks
@@ -168,7 +172,7 @@ def _scan_rate(ink, rects, left, y, space):
         thin = crop.sum(axis=0) <= 0.24 * h
         edges = np.flatnonzero(np.diff(np.r_[False, thin, False]))
         for a, b in edges.reshape(-1, 2):
-            if not (0.24 * h < b - a < 1.4 * h and a >= 0.75 * h and w - b >= 0.75 * h):
+            if not (0.24 * h < b - a < 1.6 * h and a >= 0.75 * h and w - b >= 0.75 * h):
                 continue
             band = crop[round(0.25 * h):round(0.82 * h), a:b]
             if band.sum(axis=1).max() >= 0.34 * (b - a):
