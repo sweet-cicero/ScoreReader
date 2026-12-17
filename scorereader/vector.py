@@ -2383,7 +2383,8 @@ def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]
     for x in sorted([*positions, *dotted]):
         bar = measure(x)
         if bar not in occupied:
-            rests.append(dict(x=x, voice=1, length=Fraction(3 if x in dotted else 4)))
+            # Count the dot only after another part confirms a three-beat measure.
+            rests.append(dict(x=x, voice=1, length=Fraction(2 if x in dotted else 4)))
             occupied.add(bar)
     return rests
 

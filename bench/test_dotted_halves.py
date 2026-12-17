@@ -40,6 +40,6 @@ def test_dotted_half_before_entry_and_in_silent_voice():
 
 
 def test_require_dot_and_three_beats():
-    for result in (_entry(dot=False), _entry(count=4)):
+    for result in (_entry(dot=False), _entry(count=2), _entry(count=4)):
         assert result['parts'][0][0]['rests'][0]['length'] == Fraction(2)
         assert not result['parts'][1][0].get('rests')
