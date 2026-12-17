@@ -1,7 +1,8 @@
 """Read every requested page and check score markings after both exports.
 
 Run with python -m bench.audit_markings out/oca-music out/antiochian-music --out out/marks.jsonl
-The export checks compare each output with the reader. They do not prove recognition accuracy.
+The standard export checks compare each output with the reader.
+Use --pitch-reference to check printed pitches and local accidentals against independent PDF labels.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import cv2
 import numpy as np
 
+from bench.check_accidental_exports import compare as compare_pitches
 from bench.test_abc_roundtrip import (
     _parts_strict_flags, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
 )
@@ -36,7 +38,7 @@ from scorereader.reader import read_page
 from scorereader.staves import line_y
 
 
-def check_exports(parts: list, names: dict, xml: str | None = None) -> dict:
+def check_exports(parts: list, names: dict, xml: str | None = None, *, parsed_abc: dict | None = None) -> dict:
     """Check the exact printed marks, including time, part, and voice."""
     failures = {}
     try:
@@ -48,6 +50,8 @@ def check_exports(parts: list, names: dict, xml: str | None = None) -> dict:
         abc = to_abc(parts, names=names)
         strict_meter, _ = _parts_strict_flags(parts)
         parsed = parse_abc(abc, strict_meter=strict_meter, strict_note_durs=True)
+        if parsed_abc is not None:
+            parsed_abc.update(parsed)
         assert_abc_markings(parts, parsed)
     except Exception as exc:
         failures['abc'] = repr(exc)
@@ -136,7 +140,8 @@ def page_marks(result: dict) -> list[dict]:
 
 
 def _audit(job: tuple, *, split_voices: bool = False) -> dict:
-    path, pages, mode = job
+    path, pages, mode, *reference = job
+    pitch_pages = reference[0] if reference else {}
     report = {'pdf': str(path), 'pages': [], 'errors': {}}
     if split_voices:
         report['split_voices'] = True
@@ -183,7 +188,18 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                 size = sizes.get(number, ready['grey'].shape[::-1])
                 marks = [_source_position(mark, ready, size) for mark in marks]
             row['marks'] = marks
-            row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'])
+            labels = pitch_pages.get(number) if row['mode'] == 'vector' else None
+            parsed_abc = {} if labels else None
+            row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'],
+                                          parsed_abc=parsed_abc)
+            if labels:
+                row['pitch_check'] = dict(labels=len(labels))
+                try:
+                    row['pitch_check'], failures = compare_pitches(labels, result, parsed_abc)
+                    if failures:
+                        row['errors']['pitch_reference'] = failures
+                except Exception as exc:
+                    row['errors']['pitch_reference'] = repr(exc)
             if split_voices:
                 row['errors'].update(check_split(result['parts'], result.get('names', {})))
             if not any(result['parts']):
@@ -231,6 +247,21 @@ def _jobs(inputs: list[Path], mode: str, *, images: bool = False) -> list:
     return sorted(((p, sorted(nums or ()), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
 
 
+def _pitch_jobs(jobs: list, path: Path) -> list:
+    """Send only the labels for the current score to each worker."""
+    scores = {job[0].resolve(): {} for job in jobs}
+    with path.open(encoding='utf-8') as src:
+        for line in src:
+            row = json.loads(line)
+            pages = scores.get(Path(row['pdf']).resolve())
+            if pages is None:
+                continue
+            if row['page'] in pages:
+                raise ValueError(f"Duplicate pitch reference for {row['pdf']} page {row['page']}.")
+            pages[row['page']] = row['labels']
+    return [(*job, scores[job[0].resolve()]) for job in jobs]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sources', type=Path, nargs='+')
@@ -239,12 +270,16 @@ def main() -> int:
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--images', action='store_true', help='Include score images in input directories.')
     parser.add_argument('--split-voices', action='store_true', help='Also check the exports of the split voices.')
+    parser.add_argument('--pitch-reference', type=Path,
+                        help='Check vector exports against PDF labels from bench.accidental_reference.')
     args = parser.parse_args()
     if not __debug__:
         parser.error('Enable Python assertions for the export checks.')
     jobs = _jobs(args.sources, args.mode, images=args.images)
     if not jobs:
         parser.error('No input scores found.')
+    if args.pitch_reference:
+        jobs = _pitch_jobs(jobs, args.pitch_reference)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     logging.getLogger('pdfminer').setLevel(logging.ERROR)
     cv2.setNumThreads(1)
@@ -258,10 +293,13 @@ def main() -> int:
                 counts[page['mode']] += 1
                 counts['page_errors'] += bool(page['errors'])
                 counts['marks'] += len(page['marks'])
+                for key, value in page.get('pitch_check', {}).items():
+                    counts[f'pitch_{key}'] += value
             if not i % 100 or i == len(jobs):
                 print(f'{i}/{len(jobs)} scores. {dict(counts)}', flush=True)
     return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback']
-                    or counts['no-staff'] or counts['no-events']))
+                    or counts['no-staff'] or counts['no-events']
+                    or (args.pitch_reference and not counts['pitch_labels'])))
 
 
 if __name__ == '__main__':

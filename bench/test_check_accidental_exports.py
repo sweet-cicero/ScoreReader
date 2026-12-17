@@ -1,0 +1,76 @@
+"""Check printed pitch, accidental, position and event failures in both exports."""
+from fractions import Fraction
+import unittest
+
+from bench.check_accidental_exports import _xml_signs, compare
+from bench.test_abc_roundtrip import parse_abc
+
+
+def _abc(notes):
+    text = f'X:1\nT:Test\nM:none\nL:1/4\n%%score P1\nV:P1 clef=treble\nK:C\n[V:P1]\n{notes} |\n'
+    return parse_abc(text, strict_meter=False, strict_note_durs=False)
+
+
+def _note(step, octave, alter, mark, *, voice=1, chord=False):
+    return (f'<note>{"<chord/>" if chord else ""}<pitch><step>{step}</step><alter>{alter}</alter>'
+            f'<octave>{octave}</octave></pitch><duration>1</duration><voice>{voice}</voice>'
+            f'<accidental>{mark}</accidental></note>')
+
+
+def _xml(body):
+    return f'<score-partwise><part id="P1"><measure>{body}</measure></part></score-partwise>'
+
+
+class ExportPitchTest(unittest.TestCase):
+    def setUp(self):
+        # The reader supplies the event position. Its pitch must have no effect on the result.
+        self.head = dict(x=100, place=-3, onset=0, voice=1, step='E', octave=9, alter=-1, accidental='flat')
+        self.label = dict(mark='sharp', target_x=100, target_y=109, size=24, step='F', octave=4, alter=1)
+        self.bar = dict(system=0, notes=[self.head])
+        self.page = dict(vec_staves=[dict(system=0, number=0, lines=[88, 94, 100, 106, 112])],
+                         parts=[[self.bar]], musicxml=_xml(_note('F', 4, 1, 'sharp')))
+
+    def test_pitch_and_explicit_natural(self):
+        self.bar['notes'].append(dict(self.head, x=130, onset=1))
+        self.page['musicxml'] = _xml(_note('F', 4, 1, 'sharp') + _note('F', 4, 0, 'natural'))
+        labels = [self.label, dict(self.label, target_x=130, mark='natural', alter=0)]
+        counts, errors = compare(labels, self.page, _abc('^F =F'))
+        self.assertFalse(errors)
+        self.assertEqual(counts, dict(labels=2, xml=2, abc=2, both=2))
+        counts, errors = compare(labels, self.page, _abc('^F F'))
+        self.assertEqual(counts['both'], 1)
+        self.assertEqual(errors[0]['observed'], dict(abc=[]))
+
+    def test_same_mark_wrong_pitch(self):
+        self.page['musicxml'] = _xml(_note('F', 4, 0, 'sharp'))
+        counts, errors = compare([self.label], self.page, _abc('^f'))
+        self.assertFalse(counts['both'])
+        self.assertEqual(set(errors[0]['observed']), {'xml', 'abc'})
+
+    def test_wrong_event_and_neighboring_head(self):
+        self.head['onset'] = 1
+        counts, errors = compare([self.label], self.page, _abc('^F'))
+        self.assertFalse(counts['both'])
+        self.assertEqual(errors[0]['observed'], dict(xml=[], abc=[]))
+        self.head.update(onset=0, place=-2)
+        counts, _ = compare([self.label], self.page, _abc('^F'))
+        self.assertEqual(counts['unrouted'], 1)
+
+    def test_one_sign_cannot_pass_twice(self):
+        self.bar['notes'].append(dict(self.head))
+        counts, errors = compare([self.label, self.label], self.page, _abc('^F'))
+        self.assertEqual(counts['both'], 1)
+        self.assertEqual(errors[0]['observed'], dict(xml=[], abc=[]))
+
+    def test_xml_chord_and_backup(self):
+        xml = _xml('<attributes><divisions>2</divisions></attributes>' + _note('C', 4, 0, 'natural')
+                   + _note('E', 4, -1, 'flat', chord=True) + _note('F', 4, 1, 'sharp')
+                   + '<backup><duration>2</duration></backup>' + _note('B', 3, -1, 'flat', voice=2))
+        signs = _xml_signs(xml)
+        self.assertEqual(signs[0, 0, 1, 0]['flat', 'E', 4, -1], 1)
+        self.assertEqual(signs[0, 0, 1, Fraction(1, 2)]['sharp', 'F', 4, 1], 1)
+        self.assertEqual(signs[0, 0, 2, 0]['flat', 'B', 3, -1], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
