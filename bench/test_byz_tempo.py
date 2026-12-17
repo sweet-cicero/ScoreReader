@@ -116,6 +116,19 @@ class ByzantineTempoTest(unittest.TestCase):
         self.assertEqual(check_exports(parts, {}), {})
         self.assertEqual(byz_tempo.directions([word], [dict(y=40)], [dict(row=0, cx=30)]), [])
 
+    def test_tempo_beside_a_final_repeat(self):
+        sign, = byz_tempo.words([_header()[0]])
+        repeat = dict(text='Repeat', x0=5, x1=42, top=89, bottom=101)
+        rows, events = [dict(y=34)], [dict(row=0, cx=30)]
+        directions = byz_tempo.directions([repeat, sign], rows, events)
+        parts = [[dict(notes=[_note(0, Fraction(3, 2), 1, 'G', 4, x=30)], key=0, clef='G')]]
+        mark, = byz_repeats.attach(parts, [dict(staff=0, bar=0)], directions)
+        self.assertEqual((mark['mark'], mark['onset']), ('agogi-metria', 1.5))
+        self.assertEqual(check_exports(parts, {}), {})
+        for other in [dict(repeat, text='Repeated'), dict(repeat, top=60, bottom=72),
+                      dict(repeat, x0=90, x1=127)]:
+            self.assertEqual(byz_tempo.directions([other, sign], rows, events), [])
+
     def test_tempo_after_mode_signature(self):
         page = SimpleNamespace(chars=_header(), annots=[])
         words = byz_repeats.annotations(page)

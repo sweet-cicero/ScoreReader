@@ -124,7 +124,12 @@ def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> lis
             if not inline or not events:
                 continue
             row = events[-1]['row']
-            if abs(rows[row]['y'] - y) > 1.35 * height or events[-1]['cx'] >= word['x0']:
+            gap = y - rows[row]['y']
+            # A repeat instruction below the last row can give the tempo for the repeated passage.
+            repeat = 1.35 * height < gap <= 5 * height and any(
+                w['x1'] <= word['x0'] and abs((w['top'] + w['bottom']) / 2 - y) <= height / 2
+                and re.match(r'[\[(]?repeat\b', w['text'], re.I) for w in printed)
+            if not repeat and (abs(gap) > 1.35 * height or events[-1]['cx'] >= word['x0']):
                 continue
             index = None
         box = [word['x0'], word['top'], word['x1'], word['bottom']]
