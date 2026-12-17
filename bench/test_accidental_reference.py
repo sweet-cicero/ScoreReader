@@ -1,0 +1,49 @@
+"""Check the PDF reference pitch independently of reader pitch calculations."""
+import unittest
+
+from bench.accidental_reference import pitch_labels
+
+
+def symbol(char, x, y, size=24):
+    return dict(font='Maestro', size=size, chars=[(ord(char), 0, (x - 3, y), (x - 3, y - 8, x + 3, y))])
+
+
+class AccidentalReferenceTest(unittest.TestCase):
+    def test_clef_line_and_diatonic_steps(self):
+        for clef, y, pitch in [('&', 90, 'G4'), ('&', 81, 'C5'), ('&', 108, 'A3'),
+                               ('?', 90, 'F3'), ('?', 105, 'A2'), ('V', 90, 'G3')]:
+            with self.subTest(clef=clef, y=y):
+                spans = [symbol(clef, 30, 90), symbol('#', 81, y), symbol('œ', 90, y)]
+                # An input event or a decoded pitch must not determine the label.
+                mark = dict(mark='sharp', x=81, y=y, target_x=90, target_y=y, step='E', octave=8, alter=-1)
+                labels, skipped = pitch_labels([mark], spans)
+                self.assertFalse(skipped)
+                note, = labels
+                self.assertEqual((note['step'], note['octave'], note['alter']), (pitch[0], int(pitch[1]), 1))
+
+    def test_natural_and_flat_on_different_heads(self):
+        spans = [symbol('&', 30, 90), symbol('b', 81, 84), symbol('n', 81, 90),
+                 symbol('œ', 90, 84), symbol('œ', 90, 90)]
+        marks = [dict(mark=name, x=81, y=y, target_x=90, target_y=y) for name, y in [('flat', 84), ('natural', 90)]]
+        labels, _ = pitch_labels(marks, spans)
+        self.assertEqual([(m['step'], m['octave'], m['alter']) for m in labels], [('B', 4, -1), ('G', 4, 0)])
+
+    def test_reject_hidden_misaligned_and_ambiguous_signs(self):
+        clef, sign, head = symbol('&', 30, 90), symbol('#', 81, 90), symbol('œ', 90, 90)
+        mark = dict(mark='sharp', x=81, y=90, target_x=90, target_y=90)
+        for symbols in [[clef, head], [clef, sign, dict(head, opacity=0)], [clef, dict(sign, type=3), head],
+                        [clef, symbol('?', 30, 99), sign, head], [symbol('&', 105, 90), sign, head]]:
+            labels, skipped = pitch_labels([mark], symbols)
+            self.assertEqual(labels, [])
+            self.assertEqual(sum(skipped.values()), 1)
+        labels, skipped = pitch_labels([dict(mark, target_y=93)], [clef, sign, symbol('œ', 90, 93)])
+        self.assertEqual(skipped, {'uncertain_alignment': 1})
+
+    def test_editorial_signs_do_not_change_pitch(self):
+        signs = [dict(mark='sharp', editorial=True), dict(mark='flat', ison=True)]
+        labels, skipped = pitch_labels(signs, [])
+        self.assertFalse(labels or skipped)
+
+
+if __name__ == '__main__':
+    unittest.main()
