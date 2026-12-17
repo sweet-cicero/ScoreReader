@@ -221,7 +221,13 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         if left.time < right.time:
             pairs.append((distance, left, right))
     if pairs:
-        _, first, last = min(pairs, key=lambda pair: pair[0])
+        distance, first, last = min(pairs, key=lambda pair: pair[0])
+        # Scanned noteheads can shift slightly within the same column at either end.
+        if 'rows' in staff:
+            for score, start, end in pairs:
+                if (start.voice < first.voice and score <= distance + 0.35 * space
+                        and start.time == first.time and end.time == last.time):
+                    return start, end
         return first, last
     return None
 

@@ -131,6 +131,17 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, marks[:1])
         self.assertEqual(result[0]['staff'], 2)
 
+    def test_shared_hairpin_with_scan_jitter(self):
+        notes = self.bars[0][0]['notes']
+        notes[1]['x'] -= 0.5
+        notes.append(dict(x=181, onset=1, length=1, voice=2))
+        mark = dict(x=72, x2=184, y=160, mark='diminuendo')
+        record, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((record['voice'], record['onset'], record['end_onset']), (1, 0, 1))
+        notes[-1]['onset'] = 2
+        record, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((record['voice'], record['end_onset']), (2, 2))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)
