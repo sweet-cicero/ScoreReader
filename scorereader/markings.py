@@ -38,6 +38,7 @@ ENGLISH_DIRECTIONS = {
     'rather-quickly': 'Rather quickly', 'sung-quickly': 'Sung quickly',
     'simply-joyously': 'Simply, joyously', 'sweetly-not-too-fast': 'Sweetly, not too fast',
     'simply-not-too-fast': 'Simply, not too fast', 'gently-joyfully': 'Gently, joyfully',
+    'meditatively-moderate-tempo': 'Meditatively - moderate tempo',
     'meditatively-joyfully': 'Meditatively, joyfully', 'gently-not-too-fast': 'Gently, not too fast',
     'joyously-but-not-too-fast': 'Joyously, but not too fast', 'gently-and-evenly': 'Gently and evenly',
     'calmly-and-unhurriedly': 'Calmly and unhurriedly', 'slowly-and-softly': 'Slowly and softly',
@@ -51,7 +52,7 @@ BYZANTINE_TEMPOS = {
     'agogi-poli-argi': '𝂚', 'agogi-argoteri': '𝂛', 'agogi-argi': '𝂜',
     'agogi-metria': '𝂝', 'agogi-gorgi': '𝂟', 'agogi-gorgoteri': '𝂠',
 }
-SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)'}
+SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'may-be-hummed': 'May be hummed'}
 DIRECTIONS = {
     'pitch-options': 'Pitch options',
     **SINGER_CUES,

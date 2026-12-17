@@ -11,6 +11,7 @@ _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
     'joyfully (in one)': 'joyfully', 'majestic, with marked rhythm': 'majestic',
+    'optional solo': 'solo', 'may be sung as a solo': 'solo', 'chanter (solo)': 'solo',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
@@ -68,12 +69,14 @@ def normalize(text: str) -> str | None:
         return 'pitch-options'
     if re.fullmatch(r'maestoso \(broad (?:&|and) majestic\)', text, re.I):
         return 'maestoso'
+    if re.fullmatch(r'\(Optional; if the (?:soprano|alto|tenor|bass) part is sung as a solo, may be hummed\.\)', text, re.I):
+        return 'may-be-hummed'
     if _NAMES.get(text) in BYZANTINE_TEMPOS:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
     phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
     english = _NAMES.get(phrase.lower().rstrip('.!;'))
-    if english in ENGLISH_DIRECTIONS:
+    if english in SINGER_CUES or english in ENGLISH_DIRECTIONS:
         return english
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
         return 'sung-slowly'
@@ -115,6 +118,8 @@ def normalize(text: str) -> str | None:
         if key.startswith(prefix):
             key = key[len(prefix):]
             break
+    if _NAMES.get(key) in SINGER_CUES and text.count('(') != text.count(')'):
+        return None
     return _NAMES.get(key)
 
 
@@ -150,7 +155,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     height = first['bottom'] - first['top']
     key = _key(first['text']).split(' ')[0]
     repeat = key in _REPEAT_STARTS or key in ('sing', 'sung') or _numeric_start(first['text'], row, start)
-    limit = 20 if repeat or _key(first['text']) == 'sung' else 6
+    limit = 20 if repeat or key in ('sung', 'optional') else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
         # A printer can leave a wider gap before the beat unit.
@@ -174,7 +179,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
                            and token != '&'
-                           and not (token == '-' and words[0].lower() == 'jubilantly')
+                           and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
         else:
@@ -201,7 +206,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         if word['text'].endswith(':'):
             return True
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
-                              (after, after['x0'] - word['x1'] if after else 0)):
+                              (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
             if not neighbor or gap > 2 * height or neighbor['text'].lower() == 'div.':
                 continue
             if re.fullmatch(r'[mpfsz]+', neighbor['text'].strip('’'), re.I):
@@ -319,7 +324,7 @@ def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
     return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
 
 
-def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
+def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | None = None) -> dict | None:
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
@@ -381,13 +386,18 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
             # A count can sit over either side of a double repeat barline.
             lines = staff['lines'] if 'lines' in staff else staff['rows']
             space = (lines[4] - lines[0]) / 4
+            # A segno or verse heading can occupy the space between the opening dots and the count.
+            sung = text.lower().startswith(('sing ', 'sung '))
             edge = min(((abs(x - center), x, kind) for x, kind in staff.get('repeat_edges', ())
-                        if x0 - 4 * space <= x <= x1 + 4 * space), default=None)
+                        if x0 - (18 if sung and kind == 'repeat_forward' else 4) * space <= x <= x1 + 4 * space),
+                       default=None)
             if edge:
                 return dict(target_x=edge[1], staff=index, after_note=edge[2] == 'repeat_backward',
                             before_note=edge[2] == 'repeat_forward')
             if _COUNT.fullmatch(text):
                 return dict(target_x=target, staff=index, after_note=True)
+            if sung and heading_x is not None and abs(heading_x - staff['x0']) <= 10 * space:
+                target = staff['x0']
         return dict(target_x=target, staff=index, section_repeat=section)
     return None
 
@@ -487,7 +497,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     text += ' ' + row[end]['text']
                     end += 1
             start = i
-            if (mark in ENGLISH_DIRECTIONS and i and end < len(row)
+            if ((mark in ENGLISH_DIRECTIONS or mark in SINGER_CUES) and i and end < len(row)
                     and row[i - 1]['text'] == '(' and row[end]['text'] == ')'):
                 start, word, end = i - 1, row[i - 1], end + 1
                 text = '( ' + text + ' )'
@@ -513,7 +523,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 y = word.get('ink_y', y)
             if mark == 'repeat':
                 box = [row[start]['x0'], top, x1, bottom]
-                location = _repeat_target(staves, text, box)
+                heading = start and (row[start - 1]['text'] in ('-', '–')
+                                     or start >= 2 and _key(row[start - 2]['text']) in ('tone', 'verse'))
+                location = _repeat_target(staves, text, box, row[0]['x0'] if heading else None)
                 if location:
                     # A lyric under the notes can have a baseline between the two lines of the title.
                     for following in rows[row_num + 1:row_num + 3]:

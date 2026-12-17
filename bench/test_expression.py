@@ -105,8 +105,13 @@ class ExpressionTest(unittest.TestCase):
     def test_singer_cues(self):
         from bench.audit_markings import check_exports
 
-        for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo')]:
-            mark, = expression.vector([_word(text, 123)], _STAVES)
+        for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo'),
+                           ('(optional solo)', 'solo'), ('(may be sung as a solo)', 'solo'),
+                           ('Chanter (solo)', 'solo'), ('( tutti )', 'tutti'),
+                           ('(Optional; if the Alto part is sung as a solo, may be hummed.)', 'may-be-hummed')]:
+            words = [_word(t, 123 + i * 25) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual(expression.without_markings(words, [mark]), [])
             notes = [dict(x=155, onset=1, voice=1, length=1, step='A', alter=0, octave=4, midi=69)]
             rests = [dict(x=130, onset=0, voice=1, length=1, rest=True)]
             bars = [dict(notes=notes, rests=rests, clef='G', key=0)]
@@ -115,7 +120,7 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(check_exports([bars], {}), {})
 
     def test_singer_cues_exclude_part_names_and_lyrics(self):
-        for line in ('Soprano solo', 'Solo violin', 'T. solo', 'The solo ends', 'echo', 'Solo:'):
+        for line in ('Soprano solo', 'Solo violin', 'T. solo', 'The solo ends', 'echo', 'Solo:', 'a solo)'):
             words = [_word(t, 30 + 25 * i) for i, t in enumerate(line.split())]
             self.assertEqual(expression.vector(words, _STAVES), [])
         words = [_word('solo', 20, 180), _word('tutti', 40, 0), _word('solo', -10, 76)]
@@ -171,7 +176,7 @@ class ExpressionTest(unittest.TestCase):
         words.extend([_word('Slow', 330), _word('Fast', 90, 180), _word('stead', 210), _word('fast', 234)])
         marks = expression.vector(words, _STAVES)
         self.assertEqual([m['mark'] for m in marks], ['fast', 'slow'])
-        for text in ('Jubilantly - twice as fast', 'Slowly (in 4)', 'Slowly, solemnly, with great reverence',
+        for text in ('Jubilantly - twice as fast', 'Meditatively - moderate tempo', 'Slowly (in 4)', 'Slowly, solemnly, with great reverence',
                      'Not too fast; smoothly!', 'Quicker, in unison', 'Very gently!',
                      'May be sung slightly faster', '(Sung slowly to cover the procession)',
                      'Very slowly, continuously flowing', 'Not too fast (beat quarters)'):
@@ -328,6 +333,16 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.vector(credit, staves)[0]['text'], 'sing 3 times')
         number = dict(_word('128', 43), fontname='Times-Italic')
         self.assertEqual(expression.vector([number, *credit[2:-1]], staves)[0]['text'], 'sing 3 times')
+
+    def test_sung_count_after_a_segno_or_a_heading(self):
+        words = [_word(t, 195 + 25 * i) for i, t in enumerate('Sing 3 times'.split())]
+        staff = dict(_STAVES[0], repeat_edges=[(115, 'repeat_forward')])
+        bars = [dict(notes=[dict(x=105, onset=0, length=2)]),
+                dict(notes=[dict(x=140, onset=0, length=1), dict(x=200, onset=1, length=2)])]
+        mark, = markings.attach([staff], {0: bars}, expression.vector(words, [staff]))
+        self.assertEqual((mark['bar'], mark['onset']), (1, 0))
+        count, = expression.vector([_word('Troparion', 30), _word('-', 165), *words], _STAVES)
+        self.assertEqual(count['target_x'], 20)
 
     def test_counts_outside_the_staff_and_above_two_endings(self):
         words = [dict(_word(t, x), fontname='Times-Italic') for t, x in
