@@ -10548,6 +10548,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                  **({'accidental': markings.ACCIDENTALS[sign]} if sign in markings.ACCIDENTALS else {})})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
         staff_bars[index] = parts[staff['number']][first:]
+        _symbols_mod.apply_bar_styles(staff, staff_edges, bar_slots, staff_bars[index])
         sys_bar_ranges.setdefault(int(staff['system']), []).append((int(staff['number']), first, len(built)))
     # Keep multi-staff systems rhythmically synchronized across measure boundaries when all staves
     # of a system have the same bar count so a single missed rest or short note never shifts later bars.
