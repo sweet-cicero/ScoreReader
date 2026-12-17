@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from .dynamics import HAIRPINS, LEVELS, WORDS
 from .music import STEPS, key_alters
 
 KEY_NAMES: dict[int, str] = {
@@ -381,6 +382,24 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
     return f'{acc}{_abc_pitch(step, octave)}{dur}{tie}'
 
 
+_ABC_LEVELS = frozenset({'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'})
+
+
+def _dynamic_abc(item: dict) -> str:
+    """Use positioned text for marks that have no ABC 2.1 decoration."""
+    mark = item['mark']
+    if mark in _ABC_LEVELS:
+        return f'!{mark}!'
+    if mark in HAIRPINS:
+        return f'!{mark}(!'
+    if mark.endswith('-stop') and mark[:-5] in HAIRPINS:
+        return f'!{mark[:-5]})!'
+    if mark in LEVELS or mark in WORDS:
+        side = '^' if item.get('placement') == 'above' else '_'
+        return f'"{side}{mark}"'
+    raise ValueError(f'Unknown dynamic mark {mark!r}.')
+
+
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                       state: dict, verse_nums: list[int],
                       verse_state: dict[int, dict],
@@ -488,6 +507,28 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         _append_rest_span(pos, target_dur - pos)
         pos = target_dur
 
+    dynamics: dict[Fraction, str] = {}
+    for item in bar.get('dynamics', ()):
+        if int(item.get('voice', 1)) == voice:
+            onset = _frac(item['onset'])
+            dynamics[onset] = dynamics.get(onset, '') + _dynamic_abc(item)
+    if dynamics:
+        # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
+        original = timeline
+        timeline = []
+        for ev in original:
+            start = ev['onset']
+            end = start + ev['length']
+            cuts = sorted(t for t in dynamics if start < t < end) if ev['rest'] else []
+            if cuts:
+                for stop in cuts + [end]:
+                    _append_rest_span(start, stop - start)
+                    start = stop
+            else:
+                timeline.append(ev)
+        for ev in timeline:
+            ev['dynamics'] = dynamics.pop(ev['onset'], '')
+
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
     idx = 0
@@ -531,6 +572,9 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         tokens.append(part)
         idx += 1
 
+    # A closing hairpin can follow the last event in the measure.
+    if target_dur in dynamics:
+        tokens.append(dynamics.pop(target_dur))
     state['tied_alters'] = tied_in
     return ' '.join(tokens), bar_lyrics
 
@@ -541,10 +585,11 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                          verse_nums: list[int], verse_state: dict[int, dict],
                          bar_lyrics: dict[int, list[str]]) -> str:
     """Renders a single rest, note, or chord and appends aligned lyric tokens."""
+    dynamics = ev.get('dynamics', '')
     if ev['rest']:
         tied_in.clear()
         ferm = '!fermata!' if ev.get('fermata') else ''
-        return f'{ferm}z{_abc_duration(draw_len)}'
+        return f'{dynamics}{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
     slur_start = any(n.get('slur_start') for n in notes)
@@ -635,7 +680,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                 bar_lyrics[vnum].append('*')
                 vinfo['hyphen'] = False
 
-    return f'{open_paren}{grace_str}{fermata_str}{body}{close_paren}{tie_suffix}'
+    return f'{open_paren}{grace_str}{dynamics}{fermata_str}{body}{close_paren}{tie_suffix}'
 
 
 def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
@@ -664,8 +709,8 @@ def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
             end = text.find('}', i + 1)
             i = n if end == -1 else end + 1
             continue
-        if ch == '!':
-            end = text.find('!', i + 1)
+        if ch in ('!', '"'):
+            end = text.find(ch, i + 1)
             i = n if end == -1 else end + 1
             continue
         if ch == '[':

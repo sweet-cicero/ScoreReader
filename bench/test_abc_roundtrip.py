@@ -446,6 +446,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
         tied_in: dict[tuple[str, int], int] = {}
         verse_state: dict[int, dict[str, bool]] = {}
         bars_out: list[dict] = []
+        open_hairpins = {'crescendo': 0, 'diminuendo': 0}
         line_bar_counts: list[int] = []
         next_bar_fwd = False
 
@@ -476,6 +477,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_slur_starts = 0
                 pending_fermata = False
                 pending_graces: list[dict] = []
+                dynamics: list[dict] = []
                 events: list[dict] = []
                 pitched_evs: list[dict] = []
 
@@ -511,15 +513,34 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             cur_time = _parse_meter(field[2:])
                         i = end + 1
                         continue
-                    # Decoration !fermata!
+                    if ch == '"':
+                        annotation = re.match(r'"[_^]([a-z.]+)"', b_content[i:])
+                        if not annotation or annotation[1] not in {
+                            'cresc.', 'decresc.', 'dim.', 'ppppp', 'pppppp', 'fffff', 'ffffff', 'fp', 'pf',
+                            'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
+                        }:
+                            raise AssertionError(f'Invalid dynamic annotation in {b_content!r}.')
+                        dynamics.append({'onset': pos, 'mark': annotation[1]})
+                        i += annotation.end()
+                        continue
                     if ch == '!':
                         end = b_content.find('!', i + 1)
                         if end == -1:
                             raise AssertionError(f'Unclosed decoration in {b_content!r}')
                         deco = b_content[i + 1:end]
-                        if deco != 'fermata':
+                        if deco == 'fermata':
+                            pending_fermata = True
+                        elif deco in {'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'}:
+                            dynamics.append({'onset': pos, 'mark': deco})
+                        elif deco in {'crescendo(', 'crescendo)', 'diminuendo(', 'diminuendo)'}:
+                            kind = deco[:-1]
+                            stop = deco.endswith(')')
+                            open_hairpins[kind] += -1 if stop else 1
+                            if open_hairpins[kind] < 0:
+                                raise AssertionError(f'Voice {vid} has a {kind} stop without a start.')
+                            dynamics.append({'onset': pos, 'mark': kind + ('-stop' if stop else '')})
+                        else:
                             raise AssertionError(f'Unexpected decoration !{deco}! in {b_content!r}')
-                        pending_fermata = True
                         i = end + 1
                         continue
                     # Grace notes {/ ... } or { ... }
@@ -745,6 +766,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     raise AssertionError(f'Dangling slur ( at bar end in {b_content!r}')
                 if pending_fermata:
                     raise AssertionError(f'Dangling !fermata! at bar end in {b_content!r}')
+                if any(d['onset'] == pos and not d['mark'].endswith('-stop') for d in dynamics):
+                    raise AssertionError(f'A dynamic mark has no event in {b_content!r}.')
                 if pending_graces:
                     raise AssertionError(f'Dangling grace notes at bar end in {b_content!r}')
 
@@ -761,7 +784,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 line_pitched_events.append(pitched_evs)
                 bars_out.append({
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time,
-                    'duration': pos, 'events': events, 'pitched_events': pitched_evs,
+                    'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd,
                     'w_lines': [],
                 })
@@ -825,6 +848,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 if is_last_w and not any(t not in ('*', '_') for t in all_tokens_in_line):
                     raise AssertionError(f'Voice {vid} emitted empty/all-skip trailing w: line: {w_body!r}')
 
+        if any(open_hairpins.values()):
+            raise AssertionError(f'Voice {vid} has an open hairpin.')
         if slur_depth != 0:
             raise AssertionError(f'Voice {vid} ended with unclosed slur_depth={slur_depth}')
         if strict_meter:
@@ -956,6 +981,12 @@ def assert_roundtrip(parts: list[list[dict]], parsed_abc: dict, title: str = '')
                 assert pb['repeat_backward'] == bool(bar.get('repeat_backward')), f'{vid} bar {b_idx} repeat_backward mismatch'
                 assert pb['key'] == int(bar.get('key', pb['key'])), f'{vid} bar {b_idx} key mismatch'
                 assert pb['clef'] == str(bar.get('clef', pb['clef'])), f'{vid} bar {b_idx} clef mismatch'
+
+                expected_marks = sorted(
+                    (_frac(d['onset']), d['mark']) for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == v
+                )
+                actual_marks = sorted((d['onset'], d['mark']) for d in pb['dynamics'])
+                assert actual_marks == expected_marks, f'{vid} bar {b_idx} dynamics {actual_marks} != {expected_marks}'
 
                 events = _bar_voice_events(bar, v)
                 timeline: list[dict] = []
@@ -1371,6 +1402,7 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
     parts: list[list[dict]] = []
     for p_el in root.findall('part'):
         divisions = 1
+        wedges: dict[int, str] = {}
         cur_clef = 'G'
         cur_key = 0
         bars_out: list[dict] = []
@@ -1385,6 +1417,7 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
             graces: list[dict] = []
             pending_graces: list[dict] = []
 
+            dynamics: list[dict] = []
             for el in m_el:
                 if el.tag == 'attributes':
                     div_txt = el.findtext('divisions')
@@ -1408,6 +1441,28 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                             cur_clef = 'G8vb'
                         elif sign in ('G', 'F', 'C'):
                             cur_clef = sign
+                elif el.tag == 'direction':
+                    onset = pos + Fraction(el.findtext('offset') or '0') / divisions
+                    for symbol in el.findall('direction-type/*'):
+                        item = {'onset': onset, 'voice': int(el.findtext('voice') or 1),
+                                'placement': el.get('placement', 'below')}
+                        if symbol.tag == 'wedge':
+                            number = int(symbol.get('number', 1))
+                            item['number'] = number
+                            kind = symbol.get('type')
+                            if kind == 'stop':
+                                item['mark'] = wedges.pop(number) + '-stop'
+                            elif kind in ('crescendo', 'diminuendo'):
+                                item['mark'] = wedges[number] = kind
+                            else:
+                                continue
+                        elif symbol.tag == 'dynamics' and len(symbol):
+                            item['mark'] = symbol[0].tag
+                        elif symbol.tag == 'words' and symbol.text in ('cresc.', 'decresc.', 'dim.'):
+                            item['mark'] = symbol.text
+                        else:
+                            continue
+                        dynamics.append(item)
                 elif el.tag == 'barline':
                     rep = el.find('repeat')
                     if rep is not None:
@@ -1475,6 +1530,8 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                     notes.append(n_dict)
 
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key}
+            if dynamics:
+                b_dict['dynamics'] = dynamics
             if rests:
                 b_dict['rests'] = rests
             if graces:

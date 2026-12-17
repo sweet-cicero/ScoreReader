@@ -14,6 +14,8 @@ import re
 from fractions import Fraction
 from xml.sax.saxutils import escape
 
+from .dynamics import HAIRPINS, LEVELS, WORDS
+
 STEPS = 'CDEFGAB'
 SEMITONES = [0, 2, 4, 5, 7, 9, 11]
 SHARPS = [3, 0, 4, 1, 5, 2, 6]      # the note names that the sharps of a key signature raise, in their order: F C G D A E B
@@ -1953,6 +1955,26 @@ def _grace_xml(grace: dict) -> str:
             + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type></note>")
 
 
+def _dynamic_xml(item: dict) -> str:
+    """Measure each offset from the start of the bar, before any voice advances the cursor."""
+    mark = item['mark']
+    placement = 'above' if item.get('placement') == 'above' else 'below'
+    if mark in LEVELS:
+        symbol = f'<dynamics><{mark}/></dynamics>'
+    elif mark in WORDS:
+        symbol = f'<words>{mark}</words>'
+    elif mark.removesuffix('-stop') in HAIRPINS:
+        kind = 'stop' if mark.endswith('-stop') else mark
+        number = int(item.get('number', 1))
+        symbol = f'<wedge type="{kind}" number="{number}"/>'
+    else:
+        raise ValueError(f'Unknown dynamic mark {mark!r}.')
+    offset = int(item['onset'] * DIVISIONS)
+    voice = int(item.get('voice', 1))
+    return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
+            f'<offset sound="yes">{offset}</offset><voice>{voice}</voice></direction>')
+
+
 def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | None = None) -> str:
     """MusicXML of a page. `parts` holds one list for each staff of a system from the top (the same staff of every
     system is one part); each entry is a bar: {'notes': [...], 'clef': 'G' | 'G8vb' | 'F', 'key': int}. `names`
@@ -2005,6 +2027,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     b_parts.append('<repeat direction="forward"/>')
                 b_parts.append('</barline>')
                 out.append(''.join(b_parts))
+            for item in sorted(bar.get('dynamics', ()), key=lambda d: d['onset']):
+                out.append(_dynamic_xml(item))
             any_written = False
             cur_pos = Fraction(0)
             max_written = Fraction(0)
@@ -2342,6 +2366,7 @@ def _split_staff_bars(
     # Active cross-bar ties: midi -> [(part_slot, sub_voice), ...]
     cross_bar_ties: dict[int, list[tuple[int, int]]] = {}
 
+    hairpin_routes: dict[int, tuple[int, int]] = {}
     for b_idx, src_bar in enumerate(src_bars):
         target_dur = bar_durs[b_idx]
         clef = str(src_bar.get('clef', 'G'))
@@ -2612,6 +2637,20 @@ def _split_staff_bars(
             g_copy = dict(g, voice=dest[1])
             part_bar_graces[dest[0]].append(g_copy)
 
+        # A staff mark follows its anchor once. Keep both ends of a hairpin in the same part and voice.
+        part_dynamics: list[list[dict]] = [[] for _ in range(num_parts)]
+        for item in sorted(src_bar.get('dynamics', ()), key=lambda d: d['onset']):
+            source_voice = int(item.get('voice', 1))
+            onset = _exp_frac(item['onset'])
+            fallback = min(num_parts - 1, staff_v_rank.get(source_voice, 0))
+            dest = grace_routes.get((source_voice, onset), (fallback, 1))
+            number = int(item.get('number', 1))
+            if item['mark'] in HAIRPINS:
+                hairpin_routes[number] = dest
+            elif item['mark'].endswith('-stop'):
+                dest = hairpin_routes.pop(number, dest)
+            part_dynamics[dest[0]].append(dict(item, voice=dest[1], onset=onset))
+
         # Record outgoing cross-bar ties from notes reaching `target_dur` (or end of their sub-voice without trailing gap).
         next_cross_ties: dict[int, list[tuple[int, int]]] = {}
         for ps in range(num_parts):
@@ -2635,6 +2674,8 @@ def _split_staff_bars(
                 new_bar['system'] = src_bar['system']
             if 'page' in src_bar:
                 new_bar['page'] = src_bar['page']
+            if part_dynamics[ps]:
+                new_bar['dynamics'] = part_dynamics[ps]
             if part_bar_graces[ps]:
                 new_bar['graces'] = part_bar_graces[ps]
             for rk, rv in rep_info.items():
