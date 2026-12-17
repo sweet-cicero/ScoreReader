@@ -1,6 +1,7 @@
 """Check time signatures at the start of a system."""
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from scorereader import meter
@@ -49,3 +50,32 @@ def test_require_a_matching_digit_pair_on_another_staff():
     assert _later_meter(None) == {}
     assert _later_meter(dict(x0=121, x1=146, parsed_meter=(4, 4, None), parsed_conf=0.95)) == {}
     assert _later_meter(dict(x0=121, x1=146, parsed_meter=(2, 4, None), parsed_conf=0.45)) == {}
+
+
+def _whole_meter(offset=0, width=5, existing=None):
+    ink = np.zeros((320, 320), np.uint8)
+    staves = []
+    for y, x in ((30, 103), (180, 103 + offset)):
+        staves.append(dict(rows=[y + i * 20 for i in range(5)], space=20, thick=2, system=0))
+        cv2.putText(ink, '2', (x - 13, y + 39), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 4)
+        ink[y+45:y+80, x-2:x-2+width] = 1
+    layers = dict(staves=staves, ink=ink, lines=np.zeros_like(ink))
+    starts = [dict(clef='G', x1=50), dict(clef='F', x1=50, time=existing)]
+    ends = [70, 70]
+    meter.paired_whole_time(layers, starts, ends)
+    return layers, starts, ends
+
+
+def test_two_whole_beats_after_the_key():
+    layers, starts, ends = _whole_meter()
+    assert ends == [117, 117]
+    assert meter.page_meter(layers, starts, {}, ends)[0] == (2, 1, None)
+
+
+def test_whole_meter_requires_two_aligned_narrow_digits():
+    assert _whole_meter(offset=20)[2] == [70, 70]
+    assert _whole_meter(width=15)[2] == [70, 70]
+    sign = dict(parsed_meter=(2, 2, None))
+    _, starts, ends = _whole_meter(existing=sign)
+    assert ends == [70, 70]
+    assert starts[1]['time'] is sign

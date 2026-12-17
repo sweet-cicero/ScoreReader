@@ -1984,6 +1984,59 @@ def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tu
     return None
 
 
+def _whole_time(layers: dict, staff: dict, clef_end: float) -> dict | None:
+    """Find a handwritten 2 above a narrow vertical 1 after the clef."""
+    space, rows = staff['space'], staff['rows']
+    if space < 8:
+        return None
+    free = _free(layers)
+    left, right = max(0, round(clef_end)), min(free.shape[1], round(clef_end + 5 * space))
+    top, mid, bottom = (round(rows[i]) for i in (0, 2, 4))
+    if top < 0 or bottom >= free.shape[0] or right <= left:
+        return None
+    # Ignore the foot of the numerator that can touch the middle line.
+    y = round(mid + 0.32 * space)
+    mask = free[y:bottom, left:right]
+    cols = np.flatnonzero(mask.sum(axis=0) >= 0.1 * space)
+    if not cols.size:
+        return None
+    for run in np.split(cols, np.flatnonzero(np.diff(cols) > 2) + 1):
+        if not 0.12 * space <= run[-1] - run[0] + 1 <= 0.45 * space:
+            continue
+        x = left + int(round((run[0] + run[-1]) / 2))
+        a, b = round(x - 0.5 * space), round(x + 0.7 * space)
+        if a <= left or b > right:
+            continue
+        lower = mask[:, run]
+        if lower.any(axis=1).mean() < 0.7 or lower.mean() < 0.5:
+            continue
+        if np.count_nonzero(free[y:bottom, a:b]) - np.count_nonzero(lower) > 0.05 * space ** 2:
+            continue
+        upper = _bridge_staff_rows(free, layers['ink'], staff, top, mid, a, b)
+        ys, xs = np.nonzero(upper)
+        if not ys.size or np.ptp(ys) < 1.5 * space or np.ptp(xs) < 0.55 * space:
+            continue
+        scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '9', '12'))
+        if scores.get('2', 0) >= 0.65 and max(scores, key=scores.get) == '2':
+            return dict(x0=a, x1=b, parsed_meter=(2, 1, None), parsed_conf=min(1.0, scores['2']))
+    return None
+
+
+def paired_whole_time(layers: dict, starts: list[dict], ends: list[float]) -> None:
+    """Require two aligned 2/1 signatures because a note stem can look like a 1."""
+    staves = layers['staves']
+    if (sum(s['system'] == 0 for s in staves) != 2 or any(s.get('time') for s in starts[:2])
+            or [s.get('clef') for s in starts[:2]] != ['G', 'F']):
+        return
+    signs = [_whole_time(layers, s, start['x1']) for s, start in zip(staves[:2], starts)]
+    if (not all(signs) or abs(signs[0]['x0'] - signs[1]['x0']) > 0.6 * staves[0]['space']
+            or any(sign['x0'] < end - 0.3 * staff['space'] for sign, end, staff in zip(signs, ends, staves))):
+        return
+    for i, sign in enumerate(signs):
+        starts[i]['time'] = sign
+        ends[i] = max(ends[i], sign['x1'])
+
+
 def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
                ends: list[float]) -> tuple[tuple[int, int, str | None] | None, dict[int, list[tuple[float, tuple[int, int, str | None]]]]]:
     """Determines the opening meter of a page (voted across System 0 staves) and any mid-page meter changes.

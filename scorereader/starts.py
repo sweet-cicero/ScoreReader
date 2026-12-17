@@ -19,7 +19,7 @@ import numpy as np
 
 from . import classify, headnet
 from .layers import DASH_GAP, upright
-from .meter import start_sign
+from .meter import paired_whole_time, start_sign
 from .symbols import pitch_place
 
 SHARP_PLACES = {'G': [4, 1, 5, 2, -1, 3, 0], 'F': [2, -1, 3, 0, -3, 1, -2]}     # the pitch places of the sharps, in order
@@ -1672,4 +1672,6 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             key, keys = 1, [1] * len(staves)
             for index, end in sharp_ends.items():
                 ends[index] = max(ends[index], end)
+    if TIME:
+        paired_whole_time(layers, starts, ends)
     return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys}
