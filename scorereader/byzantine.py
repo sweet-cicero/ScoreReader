@@ -1179,6 +1179,9 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             it = items[qi]
             fn, cd = it['font'], it['code']
             mods = bound_mods[qi]
+            # A short divider on a running elafron separates its two notes.
+            inner_bar = (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x5F
+                         and any(m['font'] == 'EZPsaltica' and m['code'] == 0x6A for m in mods))
             if family == 'Neanes':
                 steps = NEANES_STEPS[cd]
             elif fn == 'EZSpecialI':
@@ -1297,7 +1300,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     'octave': oct_,
                     'midi': midi,
                     'length': Fraction(1),
-                    'bar_before': pending_bar and s_idx == 0,
+                    'bar_before': (pending_bar and s_idx == 0) or (inner_bar and s_idx == 1),
                     'ison_mark': cur_ison,
                     'melisma_cont': (s_idx > 0) or is_standalone_kentemata,
                     'scale': scale_name,
