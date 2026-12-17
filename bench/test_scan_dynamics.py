@@ -152,6 +152,10 @@ def test_repeated_modifier() -> None:
         for text, left, right in [(first, 5, 78), ('a', 88, 108), ('poco', 118, 191), ('cresc.', 201, 287)]:
             cv2.putText(ink, text, (left, 33), FONT, 0.8, 1, 2)
             words.append(dict(text=text, top=12, bottom=43, x0=left, x1=right))
+        words[-1]['text'] = 'crese.'
+        _repeated_modifier(ink, words)
+        assert words[-1]['text'] == ('cresc.' if first == 'poco' else 'crese.')
+        words[-1]['text'] = 'cresc.'
         words[0]['text'] = 'pocCo'
         _repeated_modifier(ink, words)
         changes, other = text_marks(words)

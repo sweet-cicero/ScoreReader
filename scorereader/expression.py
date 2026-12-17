@@ -712,13 +712,16 @@ def _repeated_modifier(ink, words: list[dict]) -> None:
     from .dynamics import word_mark
 
     for first, link, second, change in zip(words, words[1:], words[2:], words[3:]):
-        if link['text'].lower() != 'a' or not word_mark(change['text']):
+        if link['text'].lower() != 'a':
+            continue
+        if any((w['top'], w['bottom']) != (first['top'], first['bottom']) for w in (link, second, change)):
             continue
         pair = [first, second]
         known = [w for w in pair if w['text'].lower() == 'poco']
-        if len(known) != 1:
-            continue
-        if any((w['top'], w['bottom']) != (first['top'], first['bottom']) for w in (link, second, change)):
+        # A heavy stroke can close the last italic c. Require the full modifier on the same line.
+        if len(known) == 2 and change['text'].lower() == 'crese.':
+            change['text'] = change['text'][:-2] + 'c.'
+        if len(known) != 1 or not word_mark(change['text']):
             continue
         crops = [ink[w['top']:w['bottom'], max(0, round(w['x0'])):round(w['x1'])] for w in pair]
         widths = [crop.shape[1] for crop in crops]
