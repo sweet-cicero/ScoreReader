@@ -2531,6 +2531,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     for staff in staves:
         staff['barlines'] = bars[staff['index']]
         staff['rest_x'] = rests.get(staff['index'], ())
+    dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
     markings.update_notes(note_pairs)

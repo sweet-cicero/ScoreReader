@@ -10669,6 +10669,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     dynamic_marks = scan_dynamics.detect(scan_layers, staves)
     dynamic_marks.extend(hairpins.detect(scan_layers, staves))
     directions = expression.scan(scan_layers, staves, dynamic_marks)
+    dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions.extend(articulations.detect(layers, staves, heads))
     directions.extend(ornaments.detect(scan_layers, staves))
