@@ -1801,7 +1801,29 @@ def _bar_steps(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[fl
             if q_spans and all(all(_online_plain_quarter(ev) for ev in sp_item[2]) for sp_item in q_spans):
                 sure[q_step] = Fraction(2)
         _trim_bar(votes, sure, steady)
+        _restore_eighth_dot(votes, spans, sure, full)
         yield votes, resting, spans, sure
+
+
+def _restore_eighth_dot(votes: list[dict], spans: list[tuple], sure: list, full: Fraction | None) -> None:
+    """Restore a visible dot before a sixteenth when the dot completes the bar."""
+    sixteenth = Fraction(1, 4)
+    dotted = Fraction(3, 4)
+    if full is None or sixteenth not in sure or None in sure or sum(sure) + sixteenth != full:
+        return
+    candidates = [
+        i for i, value in enumerate(sure[:-1])
+        if value == Fraction(1, 2) and sure[i + 1] == sixteenth
+        and dotted in votes[i] and votes[i + 1].get(sixteenth, 0) >= AGREE
+        and sum(sure[:i]) % 1 == 0
+    ]
+    if len(candidates) != 1:
+        return
+    step, = candidates
+    if any(start == step and stop == step + 1 and length == dotted and not pause
+           and any(e['head'].get('dot_sure') for e in events if not e.get('rest'))
+           for start, stop, events, length, pause in spans):
+        sure[step] = dotted
 
 
 def _trim_bar(votes: list[dict], sure: list, full: Fraction | None) -> None:

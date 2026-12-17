@@ -1,6 +1,7 @@
 """Check single melodies on open choral staves."""
 
 import unittest
+from fractions import Fraction
 
 from scorereader.dynamics import attach
 from scorereader.music import agree_lengths, has_unison_stems, normalize_choral_voice, rest_gap_start, staff_columns
@@ -119,6 +120,21 @@ class WholeChordTest(unittest.TestCase):
 
 
 class LedgerRhythmTest(unittest.TestCase):
+    def test_visible_eighth_dot_before_sixteenth(self):
+        for full, visible, expected in [(3, True, 0.75), (None, True, 0.5), (4, True, 0.5), (3, False, 0.5)]:
+            with self.subTest(full=full, visible=visible):
+                plans = {}
+                for staff in range(3):
+                    rhythm = [0.75 if staff == 2 else 0.5, 0.25, 2]
+                    columns = []
+                    for step, length in enumerate(rhythm):
+                        x = 40 * (step + 1)
+                        head = dict(staff=staff, dot_sure=visible and length == 0.75)
+                        columns.append([dict(x=x, head=head, stem_x=x, voice=1, length=Fraction(length))])
+                    plans[staff] = [columns]
+                agree_lengths(plans, {}, 10, full=full)
+                self.assertEqual([bars[0][0][0]['length'] for bars in plans.values()], [expected] * 3)
+
     def read(self, steady=4, skip_voice=False, **change):
         plans = {}
         for staff in range(2):
