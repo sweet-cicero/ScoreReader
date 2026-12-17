@@ -417,6 +417,15 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     other = i - 1 if side == 'above' else i + 1
     if 0 <= other < len(staves):
         a, b = staves[i], staves[other]
+        # A recitation can span a complete wedge within a row of dynamics.
+        if ('lines' in a and a.get('system') != b.get('system') and side == 'above'
+                and any(m is not symbol and m['mark'] in HAIRPINS and abs(m['y'] - symbol['y']) < space
+                        for m in marks)
+                and any(m['mark'] in LEVELS and abs(m['y'] - symbol['y']) < 2 * space
+                        and 0 < x - m['x'] < 10 * space for m in marks)
+                and any(not n.rest and x - 6 * space < n.x < x
+                        and not any(n.x < edge < x2 for edge in a.get('barlines', ())) for n in anchors.get(i, ()))):
+            return owner
         y0 = (a.get('rows') or a['lines'])[2]
         y1 = (b.get('rows') or b['lines'])[2]
         if abs(y1 - symbol['y']) <= abs(y0 - symbol['y']) + 2 * space and any(
