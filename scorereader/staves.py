@@ -280,38 +280,46 @@ def find_staves(grey: np.ndarray) -> list[dict]:
     if kept and max(s['right'] - s['left'] for s in kept) < 0.35 * grey.shape[1] \
             and float(np.median([s['space'] for s in kept])) < 14.0 * _dpi_scale(grey.shape[1]):
         return []
-    if _ruled_table(dark, kept):
-        return []
+    table = _ruled_table(dark, kept)
+    if table is not None:
+        # The row height can hide a second staff spacing elsewhere on the page.
+        clean = grey.copy()
+        clean[table[0]:table[1]] = 255
+        return find_staves(clean)
     return sorted(kept, key=lambda staff: line_y(staff['lines'][0], (staff['left'] + staff['right']) / 2))
 
 
-def _ruled_table(ink: np.ndarray, staves: list[dict]) -> bool:
-    """Check for a continuous grid that includes all the apparent staves."""
+def _ruled_table(ink: np.ndarray, staves: list[dict]) -> tuple[int, int] | None:
+    """Find the top and bottom of a grid that contains two or more apparent staves."""
     if len(staves) < 2:
-        return False
-    space = staves[0]['space']
-    left, right = int(staves[0]['left']), int(staves[0]['right'])
-    if right - left < 0.6 * ink.shape[1] or any(
-            abs(st['left'] - left) > space or abs(st['right'] - right) > space
-            or abs(st['space'] - space) > 0.1 * space for st in staves):
-        return False
-    mid = (left + right) / 2
-    tops = sorted(line_y(st['lines'][0], mid) for st in staves)
-    if min(b - a for a, b in zip(tops, tops[1:])) > 6.5 * space:
-        return False
+        return None
+    mid = ink.shape[1] / 2
+    ordered = sorted(staves, key=lambda s: line_y(s['lines'][0], mid))
+    for upper, lower in zip(ordered, ordered[1:]):
+        space = upper['space']
+        left, right = int(upper['left']), int(upper['right'])
+        top, bottom = line_y(upper['lines'][0], mid), line_y(lower['lines'][-1], mid)
+        if (right - left >= 0.6 * ink.shape[1] and abs(lower['left'] - left) < space
+                and abs(lower['right'] - right) < space and abs(lower['space'] - space) < 0.1 * space
+                and bottom - top <= 10.5 * space):
+            break
+    else:
+        return None
     # A grid continues at the same spacing through the gaps. Some rows have double height.
     rows = np.flatnonzero(ink[:, left:right].mean(axis=1) > 0.96)
     if rows.size < 11:
-        return False
+        return None
     rows = rows[np.r_[True, np.diff(rows) > 0.3 * space]]
-    if len(rows) < 11 or rows[0] > tops[0] + space / 2 or rows[-1] < tops[-1] + 3.5 * space:
-        return False
     gaps = np.diff(rows) / space
-    if not np.all((abs(gaps - 1) < 0.12) | (abs(gaps - 2) < 0.12)):
-        return False
-    # A column boundary crosses all rows, including rows outside the apparent staves.
-    cols = np.flatnonzero(ink[rows[0]:rows[-1], left:right].mean(axis=0) > 0.95)
-    return np.count_nonzero(np.diff(cols) > space) >= 5
+    breaks = np.flatnonzero((abs(gaps - 1) >= 0.12) & (abs(gaps - 2) >= 0.12))
+    for group in np.split(rows, breaks + 1):
+        if len(group) < 11 or group[0] > top + space / 2 or group[-1] < bottom - space / 2:
+            continue
+        # A column boundary crosses all rows, including rows outside the apparent staves.
+        cols = np.flatnonzero(ink[group[0]:group[-1], left:right].mean(axis=0) > 0.95)
+        if np.count_nonzero(np.diff(cols) > space) >= 5:
+            return int(group[0]), int(group[-1] + 0.3 * space) + 1
+    return None
 
 
 def _ends_on(ink: np.ndarray, staves: list[dict]) -> list[dict]:

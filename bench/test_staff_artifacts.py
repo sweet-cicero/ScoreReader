@@ -4,7 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader.staves import _ruled_table, _without_false
+from scorereader.staves import _ruled_table, _without_false, find_staves, line_y
 
 
 def _candidate(left_rows, right_rows, broken=True):
@@ -39,10 +39,27 @@ class StaffArtifactsTest(unittest.TestCase):
         cv2.line(ink, (350, 40), (350, 55), 1, 2)
         self.assertFalse(_ruled_table(ink, staves))
 
-    def test_table_above_a_score(self):
+    def test_interrupted_grid(self):
         ink, staves = self._grid(list(range(40, 341, 20)))
         ink[230:255, :] = 0
         self.assertFalse(_ruled_table(ink, staves))
+
+    def test_smaller_staff_below_a_table(self):
+        ink, _ = self._grid(list(range(40, 341, 20)))
+        for y in range(40, 340, 20):
+            for x in range(50, 750, 100):
+                cv2.putText(ink, 'Words', (x + 4, y + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        ink = np.pad(ink, ((0, 300), (0, 0)))
+        for y in range(450, 491, 10):
+            cv2.line(ink, (50, y), (750, y), 1, 2)
+        for x in (50, 270, 510, 750):
+            cv2.line(ink, (x, 450), (x, 490), 1, 2)
+        for x in range(85, 730, 50):
+            cv2.ellipse(ink, (x, 470), (7, 4), 0, 0, 360, 1, -1)
+            cv2.line(ink, (x + 6, 440), (x + 6, 470), 1, 2)
+        staves = find_staves(255 - 255 * ink)
+        self.assertEqual(len(staves), 1)
+        self.assertAlmostEqual(line_y(staves[0]['lines'][0], 400), 450, delta=2)
 
     def test_hairpin_and_slurs(self):
         # Only the middle of the group has equal gaps.
