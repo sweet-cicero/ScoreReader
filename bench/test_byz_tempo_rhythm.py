@@ -1,0 +1,66 @@
+"""Check tempo changes after compound neumes and page breaks."""
+
+from fractions import Fraction
+import unittest
+
+from bench.audit_markings import check_exports, check_split
+from scorereader import byz_repeats, byzantine
+
+
+def _events(family, glyphs):
+    items = []
+    x = 0
+    for glyph in glyphs:
+        if isinstance(glyph, tuple):
+            font, code, width = glyph
+        else:
+            font, code, width = ('Neanes' if family == 'Neanes' else 'EZPsaltica'), glyph, 20
+        left = x if width else x - 4
+        items.append(dict(font=font, code=code, size=20, x0=left, x1=left + width, cx=left + width / 2))
+        x += width
+    rows = [dict(y=100, items=items)]
+    return byzantine._attach_modifiers_and_emit(rows, family, 32, 'diatonic_di', init_ison=29)[0]
+
+
+class TempoRhythmTest(unittest.TestCase):
+    def _check(self, events, lengths, bar=0, onset=None):
+        self.assertEqual([e['length'] for e in events], lengths)
+        parts, names, notes = byzantine._build_bars_and_ison(events, 0, {})
+        tempo = dict(mark='agogi-metria', text='𝂝', staff=0, placement='above')
+        mark, = byz_repeats.attach(parts, notes, [tempo])
+        self.assertEqual((mark['bar'], mark['onset']), (bar, sum(lengths) if onset is None else onset))
+        self.assertEqual(check_exports(parts, names), {})
+        self.assertEqual(check_split(parts, names), {})
+
+    def test_full_width_tempo_sign_leaves_previous_notes_unchanged(self):
+        for code in (0x53, 0x61):
+            with self.subTest(code=code):
+                self._check(_events('EZ', [0x30, 0x30, ('EZSpecialI', code, 15)]), [1, 1])
+
+    def test_narrow_signs_change_the_note_duration(self):
+        self._check(_events('EZ', [0x30, 0x30, ('EZSpecialI', 0x53, 0)]), [Fraction(1, 2)] * 2)
+        self._check(_events('EZ', [0x30, 0x30, ('EZSpecialI', 0x61, 0)]), [1, 2])
+
+    def test_oligon_and_kentemata_need_a_separate_gorgon(self):
+        self._check(_events('EZ', [0xD7, ('EZPsaltica', 0x27, 0)]), [1, 1])
+        self._check(_events('EZ', [0xD7, ('EZPsaltica', 0xF8, 0)]), [Fraction(1, 2)] * 2)
+
+    def test_ison_and_apostrophos_keep_both_notes(self):
+        notes = _events('EZ', [0x30, ('EZSpecialI', 0x50, 25)])
+        self.assertEqual([n['dia'] for n in notes], [32, 32, 31])
+        self._check(notes, [1, 1, 1])
+
+    def test_page_starts_with_second_half_of_a_gorgon(self):
+        notes = _events('Neanes', [0xE001, ('Neanes', 0xE0F0, 0), 0xE021, 0xE210,
+                                   0xE000, ('Neanes', 0xE0D0, 0), 0xE13C, 0xE021])
+        self._check(notes, [Fraction(1, 2), 1, 2, 1], bar=1, onset=1)
+
+    def test_digorgon_on_yporroi_and_lower_kentemata(self):
+        for code in (0xE023, 0xE082):
+            with self.subTest(code=code):
+                notes = _events('Neanes', [0xE040, code, ('Neanes', 0xE0F4, 0)])
+                self._check(notes, [Fraction(1, 3)] * 3)
+
+    def test_digorgon_keeps_the_extra_beat_of_a_klasma(self):
+        notes = _events('Neanes', [0xE001, ('Neanes', 0xE0D0, 0), 0xE023, ('Neanes', 0xE0F4, 0)])
+        self._check(notes, [Fraction(4, 3), Fraction(1, 3), Fraction(1, 3)])

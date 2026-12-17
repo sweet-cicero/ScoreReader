@@ -156,7 +156,7 @@ NEANES_TIME: dict[int, str] = {
     0xE0F1: 'gorgon',       # gorgon below
     0xE0F2: 'digorgon',     # 3 notes in 1 beat (or 0.5, 0.25, 0.25)
     0xE0F3: 'trigorgon',    # 4 notes in 1 beat (0.25 x 4)
-    0xE0F4: 'gorgon_dot_l', # dotted gorgon left (1.5 + 0.5)
+    0xE0F4: 'digorgon_triplet',  # Three notes share one beat.
     0xE0FC: 'argon_gorgon', # argon = gorgon on (prev, first) + klasma (+1) on second note (0.5, 0.5, 2.0)
     0xE0FD: 'gorgon_dot_l',
     0xE0FE: 'gorgon_dot_r',
@@ -321,7 +321,7 @@ EZ_STEPS: dict[int, tuple[int, ...]] = {
     0x59: (-2, 1),    # 'Y' elaphron + kentemata (-2, +1)
     0x54: (-3, 1),    # 'T' elaphron + apostrophos + kentemata (-3, +1)
     0x52: (-4, 1),    # 'R' chamili + kentemata (-4, +1)
-    0xD7: (1, 1),     # 0xF0D7 (+0xF0F8) oligon + kentemata + gorgon (+1, +1)
+    0xD7: (1, 1),     # The oligon and kentemata share a beat only with a separate gorgon.
     0xCE: (1, 1),     # 0xF0CE kentemata below oligon (+1, +1)
 }
 
@@ -333,7 +333,7 @@ EZ_SPEC1_STEPS: dict[int, tuple[int, ...]] = {
     0x47: (-1, -1),     # 'G' hyporrhoe variant (-1, -1; verified 4/4 = -2)
     0x4F: (-1, -1),     # 'O' wide double-apostrophos / hyporrhoe variant (-1, -1; verified 26 occurrences)
     0x3D: (2,),         # '=' oligon + kentema variant (+2)
-    0x50: (-1,),        # 'P' apostrophos variant (-1)
+    0x50: (0, -1),      # 'P' ison followed by apostrophos
 }
 
 # Combining pitch-adding modifier in EZPsaltica: '~' adds +1 step to the preceding oligon ('1'+'~' = +2, single note)
@@ -342,7 +342,6 @@ EZ_ADD_STEP: dict[int, int] = {
 }
 
 EZ_PRECOMP_DUR: dict[int, str] = {
-    0xD7: 'gorgon',       # 0xF0D7 = oligon + kentemata + gorgon
     0x5F: 'gorgon',       # '_' = syneches elaphron (-1, -1 with gorgon on prev+first)
 }
 
@@ -1248,6 +1247,9 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                             t_kind = 'digorgon' if len(steps) == 1 else 'gorgon'
                         times.append(t_kind)
                     elif mfn == 'EZSpecialI' and mcd in EZ_SPEC1_TIME:
+                        # Full-width S and a are tempo signs. Their narrow forms change the note duration.
+                        if mcd in (0x53, 0x61) and m['x1'] - m['x0'] >= 0.45 * m['size']:
+                            continue
                         times.append(EZ_SPEC1_TIME[mcd])
                     elif mfn == 'EZFthora' and mcd in EZ_ACCIDENTAL:
                         if mcd in EZ_MICRO_SHARP:
@@ -1398,6 +1400,12 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 if first_i > 0:
                     events[first_i - 1]['length'] = Fraction(1, 2)
                 events[first_i]['length'] = Fraction(3, 2)
+            elif 'digorgon_triplet' in times and len(emitted_indices) == 2:
+                # The preceding note and both notes of the compound share the last beat.
+                if first_i > 0:
+                    prev = events[first_i - 1]
+                    prev['length'] = max(Fraction(1, 3), prev['length'] - Fraction(2, 3))
+                events[first_i]['length'] = events[last_i]['length'] = Fraction(1, 3)
             elif 'digorgon' in times:
                 if family == 'EZ' and len(emitted_indices) == 1:
                     # Single-note EZ digorgon sits on the middle note of a 3-note figure (prev=0.5, curr=0.25, next=0.25)
@@ -1438,8 +1446,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     else:
                         events[first_i]['length'] = Fraction(1, 2)
                         events[last_i]['length'] = Fraction(1, 2)
-                elif first_i > 0:
-                    _shorten_for_gorgon(events[first_i - 1])
+                else:
+                    # The preceding note can be on the previous page.
+                    if first_i > 0:
+                        _shorten_for_gorgon(events[first_i - 1])
                     events[first_i]['length'] = Fraction(1, 2)
 
             if 'parestigmene' in times:
