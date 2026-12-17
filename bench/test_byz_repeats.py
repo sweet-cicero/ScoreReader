@@ -16,6 +16,21 @@ def _word(text, x, y):
 
 
 class ByzantineRepeatTest(unittest.TestCase):
+    def test_missing_font_descent(self):
+        for baseline, expected_y in [(300, 77.5), (302, 75)]:
+            char = dict(fontname='Serif', text='T', top=70, y0=300, upright=True,
+                        matrix=(1, 0, 0, 1, 0, baseline))
+            page = SimpleNamespace(chars=[char], annots=[])
+            lyric = dict(_word('Lord.', 10, 80), fontname='Roman')
+            words = [lyric, dict(_word('(Twice)', 80, 80), fontname='Serif')]
+            words.extend(byz_repeats.annotations(page, words))
+            lyrics, marks = byz_repeats.read(words, [dict(y=65)], [dict(row=0)])
+            self.assertEqual(lyrics, [lyric])
+            mark, = marks
+            self.assertEqual(mark['y'], expected_y)
+            self.assertEqual(mark['box'], [80, expected_y - 5, 100, expected_y + 5])
+            self.assertEqual((words[1]['top'], words[1]['bottom']), (70, 80))
+
     def test_parenthesized_repeat_in_a_scan(self):
         grey = np.full((130, 1900), 255, np.uint8)
         cv2.ellipse(grey, (95, 75), (11, 17), 0, 90, 270, 0, 2)

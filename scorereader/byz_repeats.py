@@ -97,9 +97,17 @@ def _annotation_text(line):
     return expression._quotes(' '.join(text.split()))
 
 
-def annotations(page) -> list[dict]:
-    """Read tempo signs and visible FreeText instructions."""
-    words = byz_tempo.words(getattr(page, 'chars', []))
+def annotations(page, printed: list[dict] | None = None) -> list[dict]:
+    """Record missing descents in PDF words. Read tempo signs and visible FreeText instructions."""
+    chars = getattr(page, 'chars', [])
+    if printed:
+        # Some Type 3 fonts report the baseline as the bottom of the character box.
+        baselines = {(c['fontname'], c['top']) for c in chars
+                     if c.get('matrix') and c['matrix'][5] == c.get('y0') and c.get('upright')}
+        for word in printed:
+            if (word.get('fontname'), word['top']) in baselines:
+                word['_baseline'] = True
+    words = byz_tempo.words(chars)
     for item in page.annots:
         data = item.get('data', {})
         if getattr(data.get('Subtype'), 'name', '') != 'FreeText':
@@ -140,6 +148,15 @@ def _single_print(word: dict) -> dict:
     return word
 
 
+def _bounds(phrase):
+    """Estimate the printed extent without changing the lyric positions or line grouping."""
+    # Latin text usually extends about one quarter of the font size below the baseline.
+    def descent(word):
+        return (word['bottom'] - word['top']) / 4 if word.get('_baseline') else 0
+
+    return (min(w['top'] + descent(w) for w in phrase), max(w['bottom'] + descent(w) for w in phrase))
+
+
 def _sung_count(word, words, rows, events):
     """A heading can precede the first row. A count beside the neumes can occupy two lines."""
     height = word['bottom'] - word['top']
@@ -152,7 +169,7 @@ def _sung_count(word, words, rows, events):
         if not expression._TIMES.fullmatch(text.strip('()')) or expression.normalize(text) != 'repeat':
             continue
         left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
-        top, bottom = word['top'], max(w['bottom'] for w in phrase)
+        top, bottom = _bounds(phrase)
         y = (top + bottom) / 2
         if not events:
             continue
@@ -209,7 +226,7 @@ def _instructions(words, rows, events):
                 continue
             text = _printed_title(text, phrase)
             left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
-            top, bottom = min(w['top'] for w in phrase), max(w['bottom'] for w in phrase)
+            top, bottom = _bounds(phrase)
             y = (top + bottom) / 2
             # The count can sit beside the last neume. A role assignment precedes the new melody.
             prior = [e['row'] for e in events if rows[e['row']].get('top', rows[e['row']]['y']) <= y]
@@ -269,8 +286,7 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if not adjacent and not after_verse and expression._in_lyrics(line, start, end, 'repeat', height):
             continue
         x0, x1 = line[start]['x0'], line[end - 1]['x1']
-        top = min(w['top'] for w in line[start:end])
-        bottom = max(w['bottom'] for w in line[start:end])
+        top, bottom = _bounds(line[start:end])
         y = (top + bottom) / 2
         # Some instructions follow a block of verses. A mode signature can occupy a row without notes.
         # A count can sit beside the neumes, above the lyrics.
