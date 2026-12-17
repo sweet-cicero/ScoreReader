@@ -42,6 +42,51 @@ def _comma(piece: np.ndarray) -> bool:
     return bool(mid > 0.6 and mid - centers[-max(1, h // 7):].mean() > 0.19)
 
 
+def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], out: list[dict]) -> None:
+    """A slur or a stem can touch an arm of an accent."""
+    sp = float(np.median([s['space'] for s in staves]))
+    scale = 11 / sp
+    if min(bare.shape) < 3 * sp:
+        return
+    band = cv2.resize(bare * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    for height in (8, 13):
+        temp = np.zeros((height + 7, 24), np.uint8)
+        points = np.int32([(3, 3), (20, 3 + height // 2), (3, 3 + height)])
+        cv2.polylines(temp, [points], False, 255, 1, cv2.LINE_AA)
+        scores = cv2.matchTemplate(band, temp, cv2.TM_CCOEFF_NORMED)
+        peaks = cv2.dilate(scores, np.ones((7, 7), np.uint8))
+        for row, col in zip(*np.where((scores >= 0.65) & (scores == peaks))):
+            x = (int(col) + temp.shape[1] / 2) / scale
+            y = (int(row) + temp.shape[0] / 2) / scale
+            if any(m['mark'] == 'accent' and abs(m['x'] - x) < 0.5 * sp and abs(m['y'] - y) < 0.5 * sp for m in out):
+                continue
+            patch = band[row:row + len(temp), col:col + temp.shape[1]]
+            # A slur can match one arm. A hairpin continues past the left edge.
+            arms = (patch[:height // 2 + 2], patch[height // 2 + 5:])
+            if min(arm[:, 3:11].max(axis=0).mean() for arm in arms) < 65:
+                continue
+            middle = height // 2 + 3
+            tip = patch[:, 11:19]
+            if min(side.max(axis=0).mean() for side in (tip[:middle], tip[middle + 1:])) < 115:
+                continue
+            if (patch[:, 3:11] > 100).sum(axis=0).mean() > 5.5:
+                # A beam can fill the gap between the two arms.
+                continue
+            if col >= 11:
+                left = band[max(0, row - 4):row + len(temp) + 4, col - 11:col + 1]
+                lengths = [(side.max(axis=0) > 80).mean() for side in (left[:10], left[-10:])]
+                if min(lengths) > 0.75 or (height == 8 and max(lengths) == 1 and scores[row, col] < 0.85):
+                    continue
+            candidates = []
+            for i, staff in enumerate(staves):
+                target = _near_head(by_staff[i], x, y, staff['space'], 'accent')
+                if target is not None:
+                    candidates.append((abs(target['cy'] - y) + abs(target['cx'] - x), i, target))
+            if candidates:
+                _, i, target = min(candidates)
+                out.append(dict(mark='accent', x=x, y=y, staff=i, target_x=float(target['cx'])))
+
+
 def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
     """Match the two slashes together. A staff line can divide either slash."""
     sp = staff['space']
@@ -97,15 +142,16 @@ def _near_head(heads: list[dict], x: float, y: float, sp: float, mark: str) -> d
                                   and abs(h['cy'] - y) < 0.76 * sp for h in heads):
         return None
     candidates = []
+    max_dx = {'staccato': 0.35, 'accent': 2.1, 'tenuto': 0.92}[mark]
     for h in heads:
         dx = abs(h['cx'] - x) / sp
-        if dx > (0.35 if mark == 'staccato' else 0.92):
+        if dx > max_dx:
             continue
         dy = abs(h['cy'] - y) / sp
         if dy < 0.65:
             continue
         tip = min((abs(s['end'] - y) / sp for s in h.get('stems', ())), default=999)
-        if ((mark == 'accent' and dy <= 8) or (mark == 'tenuto' and (dy <= 2.1 or tip < 2.5))
+        if ((mark == 'accent' and dy <= 9.5) or (mark == 'tenuto' and (dy <= 2.1 or tip < 2.5))
                 or (mark == 'staccato' and (dy < 1.65 or tip < 1.2))):
             candidates.append((dx + 0.05 * dy, h))
     return min(candidates, key=lambda c: c[0])[1] if candidates else None
@@ -205,4 +251,5 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'staccato' and abs(target['cy'] - cy) > 2.1 * sp and w >= 0.49 * sp:
                     continue
             out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+    _accents(bare, staves, by_staff, out)
     return out

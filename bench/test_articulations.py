@@ -50,6 +50,22 @@ class ArticulationTest(unittest.TestCase):
         cv2.rectangle(self.bare, (449, 217), (471, 219), 1, -1)
         self.assertEqual(self.read(), [])
 
+    def test_accents_touching_stems_and_slurs(self):
+        cv2.polylines(self.bare, [np.int32([(205, 69), (235, 80), (205, 91)])], False, 1, 2)
+        cv2.line(self.bare, (235, 80), (235, 140), 1, 2)
+        cv2.polylines(self.bare, [np.int32([(445, 73), (475, 80), (445, 87)])], False, 1, 2)
+        cv2.ellipse(self.bare, (497, 76), (54, 12), 0, 0, 180, 1, 2)
+        self.assertEqual(self.read(), [(220, 'accent'), (460, 'accent')])
+
+    def test_shifted_accent(self):
+        cv2.polylines(self.bare, [np.int32([(292, 70), (322, 80), (292, 90)])], False, 1, 2)
+        self.assertEqual(self.read(), [(340, 'accent')])
+
+    def test_no_accent_on_a_slur_or_a_hairpin(self):
+        cv2.ellipse(self.bare, (225, 63), (86, 20), 0, 0, 180, 1, 2)
+        cv2.polylines(self.bare, [np.int32([(475, 43), (595, 73), (475, 103)])], False, 1, 2)
+        self.assertEqual(self.read(), [])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 
