@@ -121,6 +121,18 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
     i, side, space = owner
+    if (side == 'below' and i + 1 < len(staves) and 'rows' not in staves[i]
+            and symbol['mark'] in HAIRPINS and staves[i].get('number', 0) > 0):
+        # In a choral score, the text and stems can displace a wedge above the following system.
+        lower = staves[i + 1]
+        if (lower.get('number') == 0 and 'lines' in lower and anchors.get(i + 1)
+                and lower['lines'][2] - symbol['y'] <= 7 * space
+                and any(s.get('number') == 0 and 'lines' in s and s is not lower
+                        and any(2 * space < s['lines'][2] - m['y'] < 7 * space for m in marks)
+                        for s in staves)
+                and any(2 * space < lower['lines'][2] - m['y'] < 7 * space
+                        and m['mark'] in LEVELS for m in marks)):
+            return _staff(staves, dict(symbol, staff=i + 1)) or owner
     if side == 'below' and i + 1 < len(staves) and len(row) >= 2:
         # A row of dynamics above the next system can be closer to the preceding bass staff.
         upper, lower = staves[i:i+2]
@@ -209,6 +221,14 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                         and not any(not p.rest and x - space <= p.x <= edge - 0.5 * space for p in points)):
                     points = after
                     break
+    # A dynamic can follow a sustained note in the space before a double barline.
+    if 'rows' not in staff and symbol['mark'] in LEVELS:
+        for edge, following in zip(edges, edges[1:]):
+            if x < edge <= x + 2 * space and 0 < following - edge <= space:
+                before = [p for p in points if x - 6 * space <= p.x < edge and p.length >= 2]
+                if before:
+                    points = before
+                    break
     if edges and any(abs(rx - x) <= 3 * space for rx in rests):
         local = [p for p in points if not any(min(p.x, x) < bx < max(p.x, x) for bx in edges)]
         if local:
@@ -269,7 +289,8 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         distance = abs(left.x - x) + abs(right.x - x2)
         edges = staff.get('barlines', [])
         start = _at_barline(own, left, x, edges, space)
-        right = _at_barline(own, right, x2, edges, space)
+        if 'rows' in staff or x2 - right.x > 1.5 * space:
+            right = _at_barline(own, right, x2, edges, space)
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
             left = start
@@ -304,9 +325,13 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
 
 
 def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
-                  levels: list, points: list[_Anchor]) -> _Anchor:
+                  levels: list, points: list[_Anchor], staff: dict) -> _Anchor:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
     x = symbol['x2']
+    # When both voices have a head at the printed tip, a later level can be a separate entry.
+    if 'rows' not in staff and abs(x - last.x) <= 1.5 * space and len({
+            p.voice for p in points if p.time == last.time and abs(p.x - last.x) <= space}) > 1:
+        return last
     # A tip at the first note across a barline can precede a separate level on the second note.
     if first.bar < last.bar and last.onset == 0 and (last.length < 1 or x <= last.x + 0.5 * space):
         return last
@@ -409,7 +434,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
-            end = _target_level(symbol, first, last, side, space, levels, anchors[i])
+            end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))

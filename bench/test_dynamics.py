@@ -90,6 +90,35 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual([r['staff'] for r in results], [0, 0, 2, 2])
         self.assertEqual(attach(staves, bars, marks[2:])[0]['staff'], 1)
 
+    def test_displaced_wedge_above_a_choir(self):
+        staves = [dict(x0=10, x1=400, lines=[y + i * 10 for i in range(5)], number=j % 2, system=j // 2)
+                  for j, y in enumerate((100, 260, 380))]
+        bars = self.bars.copy()
+        bars[2] = [dict(notes=[dict(x=80, onset=0, length=4)])]
+        marks = [dict(x=80, y=75, mark='p'), dict(x=260, y=355, mark='mf'),
+                 dict(x=80, x2=180, y=334, mark='crescendo')]
+        results = attach(staves, bars, marks)
+        self.assertEqual(next(m['staff'] for m in results if m['mark'] == 'crescendo'), 2)
+        self.assertEqual(attach(staves, bars, marks[2:])[0]['staff'], 1)
+
+    def test_level_before_double_barline(self):
+        staff = self.staves[1]
+        staff['barlines'] = [240, 245]
+        self.bars[1][0]['notes'][-1]['length'] = 3
+        mark = dict(x=234, y=220, mark='mp')
+        level, = attach(self.staves, self.bars, [mark])
+        self.assertEqual(level['bar'], 0)
+        staff['barlines'] = [240]
+        level, = attach(self.staves, self.bars, [mark])
+        self.assertEqual(level['bar'], 1)
+
+    def test_shared_tip_before_a_separate_level(self):
+        notes = [dict(x=x, onset=t, length=1, voice=v) for x, t in [(140, 0), (190, 1)] for v in (1, 2)]
+        bars = {1: [dict(notes=notes), dict(notes=[dict(x=235, onset=0, length=2)])]}
+        marks = [dict(x=138, x2=191, y=220, mark='crescendo'), dict(x=240, y=220, mark='mp')]
+        wedge, level = attach(self.staves, bars, marks)
+        self.assertEqual((wedge['end_bar'], wedge['end_onset'], level['bar']), (0, 1, 1))
+
     def test_prefix_on_downbeat(self):
         mark = dict(x=130, y=220, mark='cresc.', text='piu cres.', box=[78, 215, 150, 225])
         first, = attach(self.staves, self.bars, [mark])
