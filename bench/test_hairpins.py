@@ -22,7 +22,7 @@ def _scan(grey: np.ndarray) -> list[dict]:
     staves, systems = lost_staves(grey, staves, find_systems(grey, staves))
     page, places = clean_page(grey, staves, systems)
     layers = read_layers(page, places)
-    return detect(layers, layers['staves'])
+    return detect(dict(layers, grey=page), layers['staves'])
 
 
 def test_hairpin_direction() -> None:
@@ -49,6 +49,19 @@ def test_beams_lyrics_and_accents() -> None:
     assert _scan(grey) == []
 
 
+def test_pencil_and_thick_strokes() -> None:
+    grey = draw()
+    for row in (446, 474):
+        cv2.line(grey, (370, 460), (610, row), 215, 3, cv2.LINE_AA)
+        cv2.line(grey, (990, 460), (750, row), 0, 6, cv2.LINE_AA)
+    # A short, steep accent can have the same opening as the diminuendo.
+    cv2.polylines(grey, [np.int32([(1150, 446), (1200, 460), (1150, 474)])], False, 0, 2)
+    found = sorted(_scan(grey), key=lambda item: item['x'])
+    assert [m['mark'] for m in found] == ['crescendo', 'diminuendo'], found
+    for item in found:
+        assert abs(item['x2'] - item['x'] - 240) <= 10
+
+
 def test_system_cut() -> None:
     ink = np.zeros((400, 500), np.uint8)
     for row in (180, 220):
@@ -68,5 +81,6 @@ def test_system_cut() -> None:
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
+    test_pencil_and_thick_strokes()
     test_system_cut()
     print('Hairpin tests passed.')
