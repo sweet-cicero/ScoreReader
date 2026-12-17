@@ -2358,6 +2358,17 @@ def _silent_opening(staff: dict, system: list[dict], bars: dict, heads: list[dic
     return sorted({next(edge for edge in edges if x < edge) for x in columns if x < edges[-1]})
 
 
+def _whole_entry(x: float, heads: list[float], rests: list[float], edges: list[float], gap: float) -> bool:
+    """Check for a whole rest before the first note in the same bar."""
+    left = max((edge for edge in edges if edge < x), default=float('-inf'))
+    right = min((edge for edge in edges if edge > x), default=float('inf'))
+    # A whole rest over earlier notes or shorter rests can silence only one voice.
+    if any(left < rest < x for rest in rests):
+        return False
+    first = min((head for head in heads if left < head < right), default=None)
+    return first is not None and x + 0.75 * gap < first
+
+
 def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]) -> list[dict]:
     """Keep a whole rest in a silent measure. The other staves determine its duration."""
     if not positions:
@@ -3061,6 +3072,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     held_rests = {}
     centered = {}
     whole_rests = {}
+    whole_entries = []
     dotted_halves = {}
     dotted_bars = []
     dots = [s for s in signs if s['kind'] == 'dot']
@@ -3078,16 +3090,22 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     if (length == 2 and any(0.65 < (dot['x'] - x) / staff['gap'] < 1.5
                                             and abs(dot['y'] - sign['y']) < 0.7 * staff['gap'] for dot in dots)):
                         dotted_halves.setdefault(index, {})[x] = offset
-                    # An offset rest can belong to only one voice. A whole rest can fill an entire bar.
+                    # A whole rest can delay an entry by four quarters or fill a silent bar.
                     if length < 4 and abs(offset) < 0.55:
                         centered.setdefault(index, {})[x] = length
                     elif width >= 2 and length == 4 and abs(offset) <= 1.1:
                         whole_rests.setdefault(index, []).append(x)
+                        if abs(offset) < 0.55:
+                            whole_entries.append((index, x, staff['gap']))
                     elif width >= 2 and length < 4 and abs(offset) >= 1.5:
                         columns = offsets.setdefault(staff['system'], {}).setdefault(index, {})
                         columns.setdefault((x, length), set()).add(1 if offset < 0 else 2)
                     if any(abs(x - hx) <= staff['gap'] for hx in holds.get(index, ())):
                         held_rests.setdefault(index, {})[x] = length
+    for index, x, gap in whole_entries:
+        xs = [head['cx'] for head in heads if head['staff'] == index]
+        if _whole_entry(x, xs, rests[index], bars[index], gap):
+            centered.setdefault(index, {})[x] = Fraction(4)
     for index, shared in _shared_rests(staves, centered).items():
         held_rests.setdefault(index, {}).update(shared)
     notes = []

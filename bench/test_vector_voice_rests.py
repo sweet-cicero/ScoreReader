@@ -142,6 +142,34 @@ class VectorVoiceRestTest(unittest.TestCase):
             self.assertEqual(bar['notes'][0]['onset'], 0)
             self.assertNotIn('rests', bar)
 
+    def test_shared_whole_rest_before_two_quarters(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170, 260)]
+        lines = [dict(x=30, top=80, bottom=284)]
+        signs = []
+        for y in (92, 182, 272):
+            signs.append(dict(kind='rest 4', x=100, y=y, wide=6, size=24))
+            if y == 272:
+                continue
+            signs.append(dict(kind='dynamic p', x=150, y=y + 26, wide=6, size=24))
+            for x in (180, 240):
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+                lines.append(dict(x=x, top=y, bottom=y + 21))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        for part in result['parts'][:2]:
+            self.assertEqual([(r['onset'], r['length']) for r in part[0]['rests']], [(0, 4)])
+            self.assertEqual([n['onset'] for n in part[0]['notes']], [4, 5])
+        self.assertEqual(result['parts'][2][0]['rests'][0]['length'], 6)
+        self.assertEqual([(m['staff'], m['onset']) for m in result['dynamics']], [(0, 4), (1, 4)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_whole_rest_must_precede_the_first_note_in_its_bar(self):
+        edges = [60, 180]
+        self.assertTrue(vector._whole_entry(80, [50, 120], [40, 80, 100], edges, 6))
+        for heads, rests in [([70, 120], [80]), ([120], [70, 80]), ([83], [80]), ([190], [80])]:
+            self.assertFalse(vector._whole_entry(80, heads, rests, edges, 6))
+
     def test_whole_rest_before_choir_entry(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]
