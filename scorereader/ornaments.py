@@ -73,6 +73,28 @@ def _coda(ink: np.ndarray, x: float, y: float, width: int, height: int) -> bool:
                and area >= 0.005 * crop.size) >= 3
 
 
+def _hard_chromatic_pa(ink: np.ndarray, x: float, y: float, width: int, height: int) -> bool:
+    """A hard chromatic fthora has a central ring with a descending stroke through it."""
+    left, top = round(x - width / 2), round(y - height / 2)
+    crop = ink[top:top + height, left:left + width]
+    # A turn has open curls. The stroke through the ring leaves two enclosed spaces.
+    _, _, stats, centers = cv2.connectedComponentsWithStats((crop == 0).astype(np.uint8), connectivity=4)
+    holes = [(cx, cy) for (u, v, w, h, area), (cx, cy) in zip(stats[1:], centers[1:])
+             if u and v and u + w < width and v + h < height and area >= 0.025 * crop.size]
+    if len(holes) != 2:
+        return False
+    (upper_x, upper_y), (lower_x, lower_y) = sorted(holes, key=lambda p: p[1])
+    if not (0.45 * width <= upper_x <= 0.61 * width and 0.39 * width <= lower_x < upper_x
+            and 0.12 * height < upper_y < 0.42 * height and 0.58 * height < lower_y < 0.88 * height):
+        return False
+    # A ledger line through a whole note lacks the round ends on the stroke.
+    side = round(0.14 * width)
+    for patch in (crop[:, :side], crop[:, -side:]):
+        if np.count_nonzero(patch.any(axis=1)) < 0.4 * height:
+            return False
+    return cv2.connectedComponents(crop)[0] == 2
+
+
 def _ledger_head(ink: np.ndarray, staves: list[dict], x: float, y: float,
                  width: int, height: int, gap: float) -> bool:
     """A ledger line across a blurred notehead can resemble a mordent."""
@@ -115,6 +137,10 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
             if heights[i] < 1.65 * gap or widths[i] < 1.2 * gap:
                 continue
         elif heights[i] > 3 * gap or widths[i] > 4 * gap:
+            continue
+        if (2.0 <= aspects[i] <= 3.45 and 0.65 * gap <= heights[i] <= 1.6 * gap
+                and _hard_chromatic_pa(ink, xs[i], ys[i], widths[i], heights[i])):
+            result.append({'x': xs[i], 'y': ys[i], 'mark': 'fthora-hard-chromatic-pa'})
             continue
         # One pixel of extra ink can close the loops of a small turn.
         small_turn = gap < 12 and aspects[i] > 1.6 and mark in ('turn', 'inverted-turn')

@@ -25,6 +25,40 @@ def _read(grey: np.ndarray) -> list[dict]:
 
 
 class OrnamentTest(unittest.TestCase):
+    def test_hard_chromatic_fthora_below_the_note(self):
+        from fractions import Fraction
+
+        from bench.audit_markings import check_exports
+        from scorereader.abc_export import to_abc
+        from scorereader.markings import attach
+        from scorereader.music import musicxml
+
+        staff = dict(rows=[90, 110, 130, 150, 170], x0=20, x1=420, space=20)
+        ink = np.zeros((260, 440), np.uint8)
+        for y in staff['rows']:
+            cv2.line(ink, (20, y), (420, y), 1, 2)
+        # The first ring has a descending stroke. The second ring has a horizontal line.
+        for x, slope in ((100, 5), (220, 0)):
+            cv2.circle(ink, (x, 215), 10, 1, 1)
+            cv2.line(ink, (x - 23, 215 - slope), (x + 23, 215 + slope), 1, 2)
+            for side in (1, -1):
+                cv2.line(ink, (x + side * 23, 215 + side * slope), (x + side * 27, 215), 1, 2)
+                cv2.circle(ink, (x + side * 25, 215 - side * slope), 4, 1, -1)
+        cv2.ellipse(ink, (340, 215), (15, 10), 20, 0, 360, 1, 4)
+        cv2.line(ink, (313, 215), (367, 215), 1, 2)
+        symbols = detect(dict(ink=ink, space=20), [staff])
+        self.assertEqual([s['mark'] for s in symbols], ['fthora-hard-chromatic-pa'])
+        note = dict(step='D', octave=4, alter=0, midi=62, length=Fraction(1, 2), onset=Fraction(0), voice=1, x=100)
+        bar = dict(notes=[note], key=-2, clef='G')
+        original = note.copy()
+        marks = attach([staff], {0: [bar]}, symbols)
+        self.assertEqual((marks[0]['placement'], marks[0]['onset']), ('below', 0))
+        self.assertEqual(note, original)
+        parts = [[bar]]
+        self.assertIn('<words>𝃅</words>', musicxml(parts))
+        self.assertIn('"_𝃅"', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_vertical_stroke(self):
         staff = dict(rows=[150, 170, 190, 210, 230], x0=20, x1=690, space=20)
         ink = np.zeros((350, 720), np.uint8)

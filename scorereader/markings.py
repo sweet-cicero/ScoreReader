@@ -56,6 +56,7 @@ BYZANTINE_TEMPOS = {
     'agogi-metria': '𝂝', 'agogi-mesi': '𝂞', 'agogi-gorgi': '𝂟',
     'agogi-gorgoteri': '𝂠', 'agogi-poli-gorgi': '𝂡',
 }
+BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
 SINGER_CUES = {
     'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'chanter': 'Chanter',
     'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
@@ -63,7 +64,7 @@ SINGER_CUES = {
 DIRECTIONS = {
     'pitch-options': 'Pitch options',
     **SINGER_CUES,
-    **BYZANTINE_TEMPOS,
+    **BYZANTINE_DIRECTIONS,
     **ENGLISH_DIRECTIONS,
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
     'adagio': 'Adagio', 'allegretto': 'Allegretto', 'andantino': 'Andantino',

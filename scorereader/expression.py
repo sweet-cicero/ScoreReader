@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import BYZANTINE_TEMPOS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES
+from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
@@ -113,7 +113,7 @@ def normalize(text: str) -> str | None:
         return 'maestoso'
     if re.fullmatch(r'\(Optional; if the (?:soprano|alto|tenor|bass) part is sung as a solo, may be hummed\.\)', text, re.I):
         return 'may-be-hummed'
-    if _NAMES.get(text) in BYZANTINE_TEMPOS:
+    if _NAMES.get(text) in BYZANTINE_DIRECTIONS:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
     phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
@@ -1550,7 +1550,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                            and abs(m['y'] - heading['y']) < layers['space'] for m in directions):
         directions.append(heading)
-    for mark in scan_tempo.changes(ink, staves, dynamic_marks or ()):
+    for mark in scan_tempo.changes(ink, staves, dynamic_marks or (), read_words=bool(exe)):
         if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
                    and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
             directions.append(mark)
