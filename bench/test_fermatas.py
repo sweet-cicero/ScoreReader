@@ -8,6 +8,33 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_tall_pencil_dome_on_a_hand_copy(self):
+        grey = np.full((290, 430), 255, np.uint8)
+        staff = dict(x0=0, x1=410, rows=[130, 150, 170, 190, 210])
+        cv2.ellipse(grey, (90, 100), (23, 20), 0, 180, 360, 0, 4)
+        cv2.ellipse(grey, (90, 98), (3, 6), 0, 0, 360, 0, -1)
+        cv2.ellipse(grey, (300, 116), (12, 30), 0, 180, 360, 185, 2)
+        cv2.ellipse(grey, (300, 102), (3, 5), 0, 0, 360, 0, -1)
+        layers = dict(space=20, staves=[staff], bare=grey < 128, grey=grey)
+        self.assertEqual(len(fermatas(layers)), 2)
+        cv2.ellipse(grey, (300, 102), (3, 5), 0, 0, 360, 255, -1)
+        self.assertEqual(len(fermatas(layers)), 1)
+
+    def test_dark_stripe_hides_a_cup_in_the_staff_mask(self):
+        grey = np.full((290, 430), 255, np.uint8)
+        staff = dict(x0=0, x1=410, rows=[130, 150, 170, 190, 210])
+        cv2.ellipse(grey, (90, 100), (23, 20), 0, 180, 360, 0, 4)
+        cv2.circle(grey, (90, 98), 4, 0, -1)
+        grey[115:270, 279:321] = 34
+        cv2.ellipse(grey, (300, 230), (19, 17), 0, 0, 180, 0, 4)
+        cv2.circle(grey, (300, 231), 4, 0, -1)
+        bare = grey < 128
+        bare[215:, 258:343] = False
+        layers = dict(space=20, staves=[staff], bare=bare, grey=grey)
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [True, False])
+        cv2.circle(grey, (300, 231), 4, 34, -1)
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [True])
+
     def test_narrow_handwritten_dome_above_staff(self):
         ink = np.zeros((250, 410), np.uint8)
         cv2.ellipse(ink, (210, 100), (12, 20), 0, 180, 360, 1, 4)

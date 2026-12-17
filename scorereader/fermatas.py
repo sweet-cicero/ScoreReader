@@ -304,16 +304,49 @@ def _faint_domes(grey, stats, dots, staves, space, holds):
     return extra
 
 
+def _tall_domes(grey, staves, space, holds):
+    """Check a tall pencil dome above the staff on a hand copy."""
+    # A faint pencil arc can break into separate strokes on the binary page.
+    if not any(h['dot'][3] - h['dot'][1] > 1.4 * (h['dot'][2] - h['dot'][0]) for h in holds):
+        return []
+    _, labels, boxes, _ = cv2.connectedComponentsWithStats((grey < 200).astype(np.uint8))
+    x, y, w, h, area = boxes.T
+    arcs = np.flatnonzero((w >= 1.25 * space) & (w < 2.2 * space) & (w <= h) & (w >= 0.6 * h)
+                         & (h <= 2.7 * space) & (area < 0.3 * w * h))
+    extra = []
+    for i in arcs:
+        a, b, width, high, _ = map(int, boxes[i])
+        center = a + width / 2
+        if any(abs(r['x'] - center) < space and abs(r['top'] - b) < space for r in holds):
+            continue
+        if not any(s['x0'] < center < s['x1'] and 0 <= s['rows'][0] - b - high <= 1.5 * space for s in staves):
+            continue
+        if _arc_shape(labels[b:b + high, a:a + width] == i, hand=True) is None:
+            continue
+        dots = np.flatnonzero((abs(x + w / 2 - center) < 0.12 * width)
+                              & (abs(y + h / 2 - b - 0.6 * high) < 0.15 * high)
+                              & (w >= 0.2 * space) & (w < 0.5 * space) & (w >= 0.5 * h) & (w <= h)
+                              & (h < 0.7 * space) & (area >= 0.48 * w * h))
+        if len(dots) == 1:
+            dx, dy, dw, dh, _ = map(int, boxes[dots[0]])
+            extra.append(dict(x=center, x0=a, x1=a + width, top=b, bottom=b + high, dome=True,
+                              dot=[dx, dy, dx + dw - 1, dy + dh - 1]))
+    return extra
+
+
 def _highlight_holds(grey, bare, stats, staves, space, holds):
     """Separate black ink from a dark vertical highlight that covers the staff."""
     _, _, w, h, area = stats.T
     if not np.any((w > 1.25 * space) & (w < 3 * space) & (h > 2 * space) & (area > 0.6 * w * h)):
         return []
-    black = bare & (grey < 40)
-    count, labels, boxes, _ = cv2.connectedComponentsWithStats(black)
-    dots = [i for i in range(1, count) if 0.2 * space <= boxes[i, 2] <= 0.7 * space
-            and 0.2 * space <= boxes[i, 3] <= 0.7 * space]
-    return _hand_holds(boxes, labels, staves, space, holds, dots)
+    extra = []
+    # The removal of staff lines can also remove part of a dark stripe.
+    for black in (bare & (grey < 40), (grey < 20).astype(np.uint8)):
+        count, labels, boxes, _ = cv2.connectedComponentsWithStats(black)
+        dots = [i for i in range(1, count) if 0.2 * space <= boxes[i, 2] <= 0.7 * space
+                and 0.2 * space <= boxes[i, 3] <= 0.7 * space]
+        extra.extend(_hand_holds(boxes, labels, staves, space, holds + extra, dots))
+    return extra
 
 
 def fermatas(layers: dict) -> list[dict]:
@@ -391,6 +424,7 @@ def fermatas(layers: dict) -> list[dict]:
     out.extend(_hand_holds(stats, labels, staves, space, out, dots))
     out.extend(_broken_cups(stats, dots, staves, space, out))
     if out and staves and 'grey' in layers:
+        out.extend(_tall_domes(layers['grey'], staves, space, out))
         out.extend(_highlight_holds(layers['grey'], bare, stats, staves, space, out))
         out.extend(_faint_domes(layers['grey'], stats, dots, staves, space, out))
     return out
