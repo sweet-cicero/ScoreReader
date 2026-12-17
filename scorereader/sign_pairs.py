@@ -346,6 +346,22 @@ def _natural_above(bare, staff, note, heads):
     dx, dy, width, height = marks[0]
     if not (abs(dy - 1) < 0.17 and 1.1 < dx < 1.9 and 2.3 < height < 3.4 and 0.55 < width < 1.3):
         return
+    if note.get('sign') is None:
+        # A natural has a shaft above the left side and below the right side.
+        # A sharp has both shafts at each end.
+        sx = x - dx * space
+        sy = y + (dy - 1) * space
+        left, right = max(0, round(sx - 0.52 * space)), round(sx + 0.52 * space)
+        for side in (-1, 1):
+            row = round(sy + side * space)
+            pad = round(0.22 * space)
+            tip = bare[max(0, row - pad):row + pad, left:right]
+            if side < 0:
+                tip = tip[:, ::-1]
+            half = tip.shape[1] // 2
+            if (not half or np.count_nonzero(tip[:, :half]) > 0.05 * tip.size
+                    or np.count_nonzero(tip[:, half:].any(axis=1)) < 0.34 * space):
+                return
     # The filled head sits to the left of its up stem. The whole note has no stem.
     core = bare[round(y - 0.25 * space):round(y + 0.25 * space),
                 round(x - 0.4 * space):round(x + 0.08 * space)]
@@ -380,6 +396,9 @@ def resolve(layers: dict, heads: list[dict]) -> None:
         if space < 10 or not np.isfinite(space):
             continue
         own = [h for h in heads if h['staff'] == index]
+        for note in own:
+            if note.get('sign') is None and note.get('hollow'):
+                _natural_above(layers['bare'], staff, note, heads)
         signed = [h for h in own if h.get('sign') in (-1, 0, 1) and not h.get('parentheses')]
         pairs = []
         for a, b in combinations(signed, 2):

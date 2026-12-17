@@ -105,10 +105,11 @@ def test_flat_on_a_head_between_two_notes_on_a_long_stem(filled):
 
 
 @pytest.mark.parametrize('stem, attached', [(False, False), (True, False), (True, True)])
-def test_natural_above_whole_note(stem, attached):
+@pytest.mark.parametrize('sign', [None, 0])
+def test_natural_above_whole_note(stem, attached, sign):
     layers = _scene()
     ink = layers['bare']
-    note = dict(_head(140, 0), y0=110, y1=150, hollow=True, stems=[])
+    note = dict(_head(140, sign), y0=110, y1=150, hollow=True, stems=[])
     if attached:
         note.update(stems=[dict(direction='up', x=187, end=50)], tails={'up': 0})
     notes = [note]
@@ -128,7 +129,19 @@ def test_natural_above_whole_note(stem, attached):
         assert notes[1]['stems'][0]['direction'] == 'up'
         assert not notes[0]['stems']
     else:
-        assert [h['sign'] for h in notes] == [0]
+        assert [h['sign'] for h in notes] == [sign]
+
+
+def test_sharp_above_a_whole_note_does_not_create_a_natural():
+    layers = _scene()
+    ink = layers['bare']
+    notes = [dict(_head(140, None), y0=110, y1=150, hollow=True, stems=[])]
+    cv2.ellipse(ink, (180, 140), (15, 10), 0, 0, 360, 1, 3)
+    cv2.ellipse(ink, (176, 120), (12, 10), 0, 0, 360, 1, -1)
+    cv2.line(ink, (187, 50), (187, 120), 1, 2)
+    _sharp(ink, 150, 120)
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == [None]
 
 
 @pytest.mark.parametrize('count', [1, 2, 3])
