@@ -13,6 +13,7 @@ import multiprocessing as mp
 import os
 import sys
 from collections import Counter, defaultdict
+from itertools import chain
 from pathlib import Path
 
 os.environ.setdefault('SCOREREADER_THREADS', '1')
@@ -77,8 +78,9 @@ def page_marks(result: dict) -> list[dict]:
     marks = list(result.get('dynamics', ())) + list(result.get('markings', ()))
     seen = set()
     staves = result.get('vec_staves') or (result.get('layers') or {}).get('staves', ())
-    for note in result.get('notes', ()):
-        if note.get('ison') or note.get('staff') is None or not staves:
+    graces = (g for part in result.get('parts', ()) for bar in part for g in bar.get('graces', ()))
+    for note in chain(result.get('notes', ()), graces):
+        if note.get('staff') is None or not staves:
             continue
         staff = staves[note['staff']]
         rows = staff.get('rows', staff.get('lines'))

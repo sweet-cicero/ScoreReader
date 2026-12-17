@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bench.audit_markings import page_marks
 from bench.compare_markings import compare, evaluate
 
 
@@ -20,6 +21,14 @@ class ReferenceTest(unittest.TestCase):
         for field in ('x2', 'onset', 'bar', 'end_onset'):
             other = dict(mark, **{field: 50})
             self.assertEqual(compare([mark], [other]), ([mark], [other]))
+
+    def test_accidentals_on_shared_heads_ison_and_graces(self):
+        note = dict(x=140, staff=0, place=-7, bar=1, voice=1, onset=2, accidental='natural')
+        grace = dict(note, x=120, place=0, accidental='sharp')
+        page = dict(vector=True, vec_staves=[dict(rows=[40, 50, 60, 70, 80])],
+                    parts=[[dict(graces=[grace])]], notes=[dict(note, ison=True), dict(note, ison=True, voice=2)])
+        self.assertEqual([(m['mark'], m['x'], m['y']) for m in page_marks(page)],
+                         [('natural', 140, 95), ('sharp', 120, 60)])
 
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:
