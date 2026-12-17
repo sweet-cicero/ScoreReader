@@ -24,10 +24,10 @@ def _feature(crop: np.ndarray) -> np.ndarray:
     return image.ravel() / max(0.01, np.linalg.norm(image))
 
 
-def _boxes(ink: np.ndarray, space: float, staves: list[dict]):
+def _boxes(ink: np.ndarray, space: float, staves: list[dict], *, separate: bool = False):
     # Join adjacent letters in a mark. Vertical dilation would join a descender to the next staff.
-    radius = max(1, round(0.22 * space))
-    joined = cv2.dilate(ink, np.ones((1, 2 * radius + 1), np.uint8))
+    radius = 0 if separate else max(1, round(0.22 * space))
+    joined = ink if separate else cv2.dilate(ink, np.ones((1, 2 * radius + 1), np.uint8))
     contours, _ = cv2.findContours(joined, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     for contour in contours:
         x, y, width, height = cv2.boundingRect(contour)
@@ -44,7 +44,7 @@ def _boxes(ink: np.ndarray, space: float, staves: list[dict]):
             # A straight slash has no crossbar or curved foot.
             if width <= 1.1 * height and crop.sum(axis=1).max() < 1.30 * crop.sum() / height:
                 continue
-            yield cx, cy, width / height, _feature(crop)
+            yield cx, cy, width, height, _feature(crop)
 
 
 def _parenthesis_pairs(ink: np.ndarray, space: float):
@@ -153,6 +153,44 @@ def _repeat_parentheses(ink: np.ndarray, space: float, staves: list[dict], seeds
     return found
 
 
+def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
+    """Check letters that touch a long staff line, barline, or note stem."""
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, round(2.5 * space)), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((round(3.2 * space), 1), np.uint8))
+    rules = cv2.dilate(horizontal | vertical, np.ones((3, 3), np.uint8))
+    clean = ink & ~rules
+    boxes = [(x, y, w, h, f) for separate in (False, True)
+             for x, y, w, h, f in _boxes(clean, space, staves, separate=separate)
+             if 1.4 * space < h < 3.4 * space and 0.55 < w / h < 3.8]
+    if not boxes:
+        return
+    names, ratios, features, _ = _templates()
+    _, _, widths, heights, vectors = zip(*boxes)
+    aspects = np.divide(widths, heights)
+    scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    scores -= 0.21 * np.abs(np.log(aspects[:, None] / ratios))
+    matches = []
+    for i, j in enumerate(scores.argmax(axis=1)):
+        if scores[i, j] >= 0.72 and names[j] in ('p', 'pp', 'ppp', 'mp', 'mf', 'f', 'ff', 'fff'):
+            x, y, w, h, _ = boxes[i]
+            matches.append((x, y, w, h, str(names[j]), scores[i, j]))
+    for x, y, w, h, mark, score in sorted(matches, key=lambda m: (-len(m[4]), -m[5])):
+        if score < 0.75:
+            continue
+        # A fermata or a barline can touch the final letter of a pp symbol.
+        if mark == 'p' and score > 0.79:
+            other = [m for m in matches if m[4] == 'p' and 0.62 * w < abs(m[0] - x) < 1.18 * w
+                     and abs(m[1] - y) < 0.28 * h and abs(m[3] - h) < 0.33 * h]
+            if other:
+                neighbor = max(other, key=lambda m: m[5])
+                w += abs(neighbor[0] - x)
+                x, mark = (x + neighbor[0]) / 2, 'pp'
+        # Single lyric letters can have the same shape but are typically narrower.
+        if len(mark) == 1 and (min(w, h) < 1.55 * space or score < 0.87):
+            continue
+        yield x, y, w, mark
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
@@ -161,16 +199,19 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     seeds = list(_parenthesized(ink, space, staves))
     found = _repeat_parentheses(ink, space, staves, seeds)
     boxes = list(_boxes(ink, space, staves))
-    if not boxes:
-        return found
-    names, ratios, features, limits = _templates()
-    xs, ys, aspects, vectors = zip(*boxes)
-    # Retain the aspect ratio separately. A stretched single p can resemble a pair of letters.
-    scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
-    scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
-    for i, j in enumerate(scores.argmax(axis=1)):
-        if scores[i, j] < limits[j]:
-            continue
-        if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
-            found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
+    if boxes:
+        names, ratios, features, limits = _templates()
+        xs, ys, widths, heights, vectors = zip(*boxes)
+        aspects = np.divide(widths, heights)
+        # Retain the aspect ratio separately. A stretched single p can resemble a pair of letters.
+        scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
+        scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
+        for i, j in enumerate(scores.argmax(axis=1)):
+            if scores[i, j] < limits[j]:
+                continue
+            if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
+                found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
+    for x, y, w, mark in _unruled_marks(ink, space, staves):
+        if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
+            found.append({'x': x, 'y': y, 'mark': mark})
     return found

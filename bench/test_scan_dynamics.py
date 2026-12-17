@@ -50,6 +50,17 @@ def test_text() -> None:
             assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
 
 
+def test_staff_contact() -> None:
+    staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
+    for mark in ('ff', 'pp', 'mf'):
+        ink = np.zeros((280, 500), np.uint8)
+        cv2.putText(ink, mark, (65, 80), FONT, 1.5, 1, 3)
+        _, top, _, height = cv2.boundingRect(ink)
+        cv2.line(ink, (0, top + height), (480, top + height), 1, 2)
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        assert [m['mark'] for m in found] == [mark], (mark, found)
+
+
 def test_parentheses() -> None:
     # Use an independent font weight when the optional rendering tools are available.
     font_path = Path('/usr/share/fonts/liberation/LiberationMono-Regular.ttf')
@@ -73,4 +84,5 @@ def test_parentheses() -> None:
 if __name__ == '__main__':
     test_score()
     test_text()
+    test_staff_contact()
     test_parentheses()
