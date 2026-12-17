@@ -15,8 +15,20 @@ def annotations(page) -> list[dict]:
         if int(data.get('F') or 0) & (1 | 2 | 32):
             continue
         text = item.get('contents')
-        if isinstance(text, str) and expression.normalize(text) == 'repeat':
-            words.append(dict(text=text, x0=item['x0'], x1=item['x1'], top=item['top'], bottom=item['bottom']))
+        if not isinstance(text, str) or not text.strip():
+            continue
+        # A verse and a repeat can share a FreeText annotation. Empty lines affect the printed position.
+        lines = text.splitlines()
+        height = (item['bottom'] - item['top']) / len(lines)
+        for i, line in enumerate(lines):
+            command = expression._quotes(line.strip())
+            if i + 1 < len(lines) and command:
+                joined = expression._quotes(line.strip() + ' ' + lines[i + 1].strip())
+                if expression.normalize(joined) == 'repeat':
+                    command = joined
+            if expression.normalize(command) == 'repeat':
+                top = item['top'] + i * height
+                words.append(dict(text=command, x0=item['x0'], x1=item['x1'], top=top, bottom=top + height))
     return words
 
 

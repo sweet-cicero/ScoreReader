@@ -72,6 +72,19 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [])
         self.assertEqual(marks[0]['text'], text)
 
+    def test_repeat_after_a_verse_in_the_same_annotation(self):
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)
+        text = ('Verse 2. Praise Him.\r\r(Repeat the preceding sticheron, "We sing..." '
+                '\rand then continue with the following.)')
+        item = dict(contents=text, x0=40, x1=240, top=100, bottom=148, data=data)
+        words = byz_repeats.annotations(SimpleNamespace(annots=[item]))
+        lyrics, marks = byz_repeats.read(words, [dict(y=65), dict(y=180)], [dict(row=0), dict(row=1)])
+        self.assertEqual(lyrics, [])
+        mark, = marks
+        self.assertEqual((mark['staff'], mark['x'], mark['y']), (0, 140, 130))
+        self.assertEqual(mark['text'], '(Repeat the preceding sticheron, “We sing...” '
+                                       'and then continue with the following.)')
+
 
 if __name__ == '__main__':
     unittest.main()
