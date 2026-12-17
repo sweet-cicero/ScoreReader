@@ -36,7 +36,9 @@ def melody_rows(spans: list[dict], size: float) -> list[list[tuple]]:
                 continue
             if _neanes(font):
                 printed = (box[0], origin[1] - (box[3] - box[1]), box[2], origin[1])
-                if 0xe000 <= code <= 0xe08b and gid in _NEANES_QUANTITIES and box[2] > box[0]:
+                quantity = 0xe000 <= code <= 0xe08b and gid in _NEANES_QUANTITIES
+                # The combined yporroi and gorgon use a separate Type 3 glyph.
+                if (quantity or (code, gid) == (0xf009, 132)) and box[2] > box[0]:
                     boxes.add(printed)
                 elif code == 0xe2f1 and gid == 113:
                     # The Neanes mode heading can end with one quantity sign.
@@ -47,6 +49,9 @@ def melody_rows(spans: list[dict], size: float) -> list[list[tuple]]:
                 pitches.append(box)
             elif font == 'EZSpecialII' and gid == 35:
                 modes.append(box)
+            elif font == 'EZSpecialII' and gid == 57 and box[2] > box[0]:
+                # The ison on an oligon starts a new note.
+                boxes.add(tuple(box))
             elif font == 'EZFthora':
                 scales.append(box)
     rows = []

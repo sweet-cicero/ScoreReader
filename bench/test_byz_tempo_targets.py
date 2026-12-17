@@ -45,6 +45,22 @@ class ByzantineTempoTargetTest(unittest.TestCase):
                  _span(76), _span(76), _span(76, font='Times', top=80)]
         self.assertEqual(melody_rows(spans, 20), [[(100, 40, 120, 60)]])
 
+    def test_ison_on_oligon_can_start_the_new_tempo(self):
+        signs = [_span(57, font='EZSpecialII'), _span(76, left=145)]
+        notes = [_note(), _note(155, onset=1)]
+        rows = melody_rows(signs, 20)
+        item, = check(rows, [self.label], _result(notes, self.label))
+        self.assertEqual(item['status'], 'note')
+        self.assertEqual(item['target'], (0, self.rows[0][0]))
+        self.assertEqual(melody_rows([_span(57), _span(57, width=0, font='EZSpecialII')], 20), [])
+
+    def test_yporroi_with_gorgon_is_one_printed_group(self):
+        glyph = (0xf009, 132, (100, 60), (100, 45, 120, 65))
+        group = dict(font='Type3 (332 0 R)', chars=[glyph])
+        self.assertEqual(melody_rows([group], 20), self.rows)
+        self.assertEqual(melody_rows([dict(group, font='Times')], 20), [])
+        self.assertEqual(melody_rows([dict(group, chars=[(0xe0a0, *glyph[1:])])], 20), [])
+
     def test_mode_and_small_pitch_cue(self):
         row = _span(76)
         cue = _span(11, left=210, top=10, size=14)
