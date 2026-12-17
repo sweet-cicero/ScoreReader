@@ -305,6 +305,9 @@ def _digit_boxes(rects, left, y, space):
     digits = []
     right = left
     for x, top, w, h, _ in candidates:
+        # A comma or the lower part of a semicolon can follow the speed.
+        if len(digits) >= 2 and h < 0.65 * digits[0][3] and top >= y:
+            break
         if digits and x - right > 0.6 * space:
             if not any(right <= px < x and abs(py - y) < 0.4 * space and pw >= 2 * ph
                        for px, py, pw, ph, _ in rects):
@@ -467,13 +470,8 @@ def _scan_limits(ink, space, rects, words, staves):
                     break
 
 
-def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> list[dict]:
-    """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
-    import cv2
-
-    ink, space = layers['ink'], layers['space']
-    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    marks = list(_scan_limits(ink, space, rects, words, staves)) if words else []
+def _scan_equations(ink, space, rects, staves):
+    marks = []
     seen = set()
     for beat, left, _, x, y, w in _scan_beats(ink, space, rects):
         if (x, y) in seen:
@@ -488,4 +486,22 @@ def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> l
                     mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
                 marks.append(mark)
                 seen.add((x, y))
+    return marks
+
+
+def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> list[dict]:
+    """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
+    import cv2
+
+    ink, space = layers['ink'], layers['space']
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    marks = list(_scan_limits(ink, space, rects, words, staves)) if words else []
+    marks.extend(_scan_equations(ink, space, rects, staves))
+    if staves and layers.get('grey') is not None and not any(m['staff'] == 0 for m in marks):
+        # A light green equals sign can disappear from the binary image of the heading.
+        top = round((staves[0].get('rows') or staves[0]['lines'])[0])
+        if top > 0:
+            heading = (layers['grey'][:top] < 160).astype('uint8')
+            rects = cv2.connectedComponentsWithStats(heading)[2][1:]
+            marks.extend(_scan_equations(heading, space, rects, staves[:1]))
     return _paired_beats(marks)

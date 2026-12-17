@@ -108,6 +108,17 @@ class MetronomeTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('76', 2, 49, 95)]):
             mark, = metronome.scan(layers, staves)
             self.assertEqual(mark['text'], '♩ = 76')
+            faded = ink.copy()
+            faded[48:59, 80:98] = 0
+            grey = 255 - ink * 255
+            grey[ink != faded] = 155
+            mark, = metronome.scan(dict(layers, ink=faded, grey=grey), staves)
+            self.assertEqual(mark['text'], '♩ = 76')
+            punctuation = ink.copy()
+            punctuation[54:70, 155:163] = 1
+            punctuation[40:48, 155:163] = 1
+            mark, = metronome.scan(dict(layers, ink=punctuation), staves)
+            self.assertEqual(mark['text'], '♩ = 76')
             shifted = np.pad(ink, ((0, 0), (130, 0)))
             for x in range(34, 119, 18):
                 shifted[44:68, x:x + 12] = 1
