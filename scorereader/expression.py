@@ -1293,6 +1293,54 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
             cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
 
 
+def _bracketed_changes(ink, grey, staves: list[dict], space: float):
+    """Read tempo changes in angle brackets that touch the upper staff line."""
+    import cv2
+
+    from .ocr import _line
+
+    for staff in staves:
+        top = staff['rows'][0]
+        start = max(0, round(top - 3.5 * space))
+        stop = round(top - 0.25 * space)
+        if stop <= start:
+            continue
+        band = ink[start:stop]
+        parts = cv2.connectedComponentsWithStats(band)[2][1:].tolist()
+        for x, y, w, h, area in parts:
+            if not (1.5 * space < h < 3 * space and 0.4 * h < w < h and y + h == len(band)
+                    and 0.07 * w * h < area < 0.3 * w * h):
+                continue
+            # The opening bracket has a left point between two strokes that extend to the right.
+            contour = band[y:y + h, x:x + w]
+            if (not contour[:h // 4, 3 * w // 4:].any() or not contour[-h // 4:, w // 2:].any()
+                    or not contour[h // 4:4 * h // 5, :w // 5].any() or contour[:h // 3, :w // 3].any()):
+                continue
+            left = x + w + round(0.15 * space)
+            for rx, ry, rw, rh, _ in parts:
+                if not (2 * space < rx - left < 9 * space and abs(ry - y) < 0.35 * space
+                        and 0.5 * space < rw < 2 * space and 0.6 * space < rh <= h):
+                    continue
+                # The lower stroke can separate from the upper stroke near the point.
+                if ry + rh < len(band) and not any(
+                        rx < a < rx + 1.5 * space and b > ry + 0.4 * h and b + high == len(band)
+                        and width >= 0.5 * space for a, b, width, high, _ in parts):
+                    continue
+                right = rx + 1
+                begin = start + max(y, ry)
+                end = round(top - 0.1 * space)
+                raw = cv2.copyMakeBorder(grey[begin:end, left:right], 12, 12, 12, 12,
+                                         cv2.BORDER_CONSTANT, value=255)
+                try:
+                    result = _line(raw, lang='eng', psm='7')
+                except OSError:
+                    continue
+                if (len(result) == 1 and result[0][3] >= 50
+                        and normalize(result[0][0]) in ('ritardando', 'accelerando', 'rallentando', 'ritenuto')):
+                    yield dict(text=result[0][0], x0=left, x1=right, top=begin, bottom=end)
+                    break
+
+
 def _highlighted_counts(grey, staves: list[dict], space: float):
     """Read dark letters on a gray highlight that the ink mask turns into one large shape."""
     import cv2
@@ -1378,6 +1426,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             if word['text'] == 'twice':
                 word = dict(word, text='- twice')
         phrases.append(word)
+    if exe and layers.get('grey') is not None:
+        phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
     _cue_words(ink, phrases)
     directions = vector(phrases, staves)
     if exe and layers.get('grey') is not None:

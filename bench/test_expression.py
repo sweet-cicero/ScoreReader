@@ -772,6 +772,23 @@ class ScanTest(unittest.TestCase):
                 ink[64:77, left + 4:left + 11] = 0
         self.assertEqual(expression._crops(ink, 20, staves), [(x, 63, 61, 19) for x in (75, 165, 255)])
 
+    def test_tempo_in_brackets_on_a_staff_line(self):
+        ink = np.zeros((210, 580), np.uint8)
+        staves = [dict(x0=20, x1=570, rows=[90, 110, 130, 150, 170])]
+        cv2.line(ink, (60, 38), (34, 69), 1, 2)
+        cv2.line(ink, (34, 69), (55, 90), 1, 2)
+        cv2.putText(ink, 'rit', (69, 89), cv2.FONT_HERSHEY_SIMPLEX, 1.3, 1, 2)
+        with patch('scorereader.ocr._line', return_value=[('rit', 12, 70, 87)]) as read:
+            self.assertEqual(list(expression._bracketed_changes(ink, 255 - ink * 255, staves, 20)), [])
+            read.assert_not_called()
+            cv2.line(ink, (134, 38), (160, 69), 1, 2)
+            cv2.line(ink, (160, 69), (139, 90), 1, 2)
+            word, = expression._bracketed_changes(ink, 255 - ink * 255, staves, 20)
+            self.assertEqual(expression.vector([word], staves)[0]['mark'], 'ritardando')
+            for result in [('it', 12, 70, 87), ('rit', 12, 70, 10)]:
+                read.return_value = [result]
+                self.assertEqual(list(expression._bracketed_changes(ink, 255 - ink * 255, staves, 20)), [])
+
     def test_short_rit_above_a_stem(self):
         crop = np.zeros((60, 96), np.uint8)
         cv2.putText(crop, 'Rit', (0, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 4)
