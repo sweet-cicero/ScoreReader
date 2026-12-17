@@ -26,7 +26,8 @@ _NAMES.update({
 })
 _ENDING_STARTS = {
     '1st', '2nd', '3rd', 'alternate', 'alternative', 'at', 'choir', 'clergy', 'final', 'finale', 'first',
-    'for', 'if', 'ikos', 'intermediate', 'last', 'oikos', 'optional', 'original', 'prior', 'third', 'typical',
+    'for', 'if', 'ikos', 'intermediate', 'last', 'oikos', 'optional', 'original', 'prior', 'second', 'the',
+    'third', 'typical',
 }
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
@@ -77,21 +78,29 @@ _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.
 _SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
 _ENDING_LABEL = re.compile(
     r'(?:(?:intermediate|final|original|alternate|alternative|typical|optional|o?ikos|for the|prior to final|'
-    r'optional third|final refrain|2nd|3rd) ending|final (?:time|refrain|phrase|cadence)|finale|'
-    r'(?:last|first) time only|last time|third and final time|at the third time, end with the following|'
+    r'optional third|final refrain|alternate first|third|final & third|for the final|2nd|3rd) ending|'
+    r'final (?:time|refrain|phrase|cadence|response)|finale|first time endings|'
+    r'alternate melody [(]for the third time[)]|alternat(?:e|ive) ending (?:- sticheron [1-9]|'
+    r'[1-9] [(][a-z .’‘-]+[)]|by [a-z .’‘-]+)|'
+    r'(?:last|first) time only|last time|(?:second|third) and final time|(?:at )?the third time, end with the following|'
     r'if repeated|third time: (?:clergy|choir|people)|choir: first and third time|clergy: second and fourth time|'
     r'1st ending (?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)):?', re.I)
 
 
 def ending_label(text: str) -> bool:
     """Identify a direction above the start of a repeated passage or its alternate ending."""
-    if text.startswith('*'):
-        text = text[1:].removeprefix(')').strip()
     if text.startswith('(') and text.endswith(')'):
         text = text[1:-1].strip()
+    if text.startswith('*'):
+        text = text[1:].removeprefix(')').strip()
+        if text.startswith('(') and text.endswith(')'):
+            text = text[1:-1].strip()
     return text in ('Final', 'Final:', 'FINAL:') or bool(_ENDING_LABEL.fullmatch(text))
 
 
+_MARGIN_REPEAT = re.compile(
+    r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
+_NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
 _RUBRIC = re.compile(
     r'\[repeat (?:the above|[\w ]+…|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
     r'|\(twice, without a verse in between\)'
@@ -122,7 +131,8 @@ _RUBRIC = re.compile(
 
 
 def repeat_rubric(text: str) -> bool:
-    return bool(ending_label(text) or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
+    return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
+                or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
                 or text.lower() == '(repeat).')
 
 
@@ -268,6 +278,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
                            and token != '&'
                            and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
+                           and not (token == '-' and ending_label(' '.join(words)))
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
         else:
@@ -365,13 +376,17 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark == 'repeat':
+        if before and after and before['text'] == '[' and after['text'] == ']':
+            if _NEXT_ENDING.fullmatch(' '.join(w['text'] for w in row[i:end])):
+                return False
         # A modifier of a tempo change must not start another instruction.
         if (word['text'].lower() in ('last', 'final') and row[end - 1]['text'].lower() == 'time'
                 and any(normalize(w['text']) in _TEMPO_CHANGES for w in row[:i])):
             return True
         # A drone pitch, reference star, or pass number can sit beside an ending label.
         if (ending_label(' '.join(w['text'] for w in row[i:end]))
-                and all(not w or re.fullmatch(r'[A-G][♯♭♮]?|Un[.]|[*][)]?|[1-9][.]', w['text']) for w in (before, after))):
+                and all(not w or normalize(w['text']) in _TEMPO_CHANGES or re.fullmatch(
+                    r'[A-G][♯♭♮]?|Un[.]|[*][)]?|[1-9][.]', w['text']) for w in (before, after))):
             return False
         # A direction to read a verse can end with a separate repeat command.
         if (before and before['text'].endswith(('"', '”')) and not after
@@ -451,6 +466,14 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
+    if _NEXT_ENDING.fullmatch(text):
+        for i in reversed(range(len(staves))):
+            staff = staves[i]
+            lines = staff.get('lines', staff.get('rows'))
+            space = (lines[4] - lines[0]) / 4
+            if (lines[4] < y < lines[4] + 10 * space and staff['x0'] - space <= x0 < staff['x1']):
+                return dict(target_x=staff['x1'], staff=i, section_repeat=True)
+        return None
     section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the (?:previous|preceding) '
                              r'|(?:the )?(?:first|second|third|fourth) (?:sticheron|idiomelon)\b)'
                              r'|with the refrain\]', text, re.I))
@@ -666,6 +689,55 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[dict]) -> dict | None:
+    """Check two or three lines of instructions beside a short staff."""
+    opening = word['text'].lower()
+    if opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
+        return None
+    left, top = word['x0'], word['top']
+    height = word['bottom'] - top
+    for i, staff in enumerate(staves):
+        if 'lines' not in staff:
+            continue
+        lines = staff['lines']
+        space = (lines[4] - lines[0]) / 4
+        if not (lines[0] - 3 * space <= top <= lines[4] + 6 * space):
+            continue
+        repeat = opening.startswith('repeat')
+        if repeat:
+            if not staff['x1'] - 6 * space <= left <= staff['x1'] + 6 * space:
+                continue
+        elif not 0 < staff['x0'] - word['x1'] <= 8 * space:
+            continue
+        block = []
+        baseline = word['bottom']
+        for row in rows[start:start + 3]:
+            line = sorted((w for w in row if left - height <= w['x0'] < left + 12 * height),
+                          key=lambda w: w['x0'])
+            if not line:
+                continue
+            if (abs(line[0]['x0'] - left) > height or line[0]['bottom'] - baseline > 1.6 * height
+                    or (not block and line[0] is not word)):
+                break
+            baseline = line[0]['bottom']
+            block.extend(line)
+            if len(block) == len(line):
+                first_line = line
+                continue
+            text = ' '.join(w['text'] for w in block)
+            if not (_MARGIN_REPEAT.fullmatch(text) if repeat else ending_label(text)):
+                continue
+            x0, x1 = min(w['x0'] for w in block), max(w['x1'] for w in block)
+            if (repeat and x1 < staff['x1']) or (not repeat and x1 > staff['x0']):
+                continue
+            # Keep the anchor on the command. The box must include all lines for lyric removal.
+            x = (left + first_line[-1]['x1']) / 2 if repeat else (x0 + x1) / 2
+            y = (top + (word['bottom'] if repeat else baseline)) / 2
+            return dict(mark='repeat', text=text, x=x, y=y, staff=i,
+                        target_x=staff['x1'] if repeat else staff['x0'], box=[x0, top, x1, baseline])
+    return None
+
+
 def _margin_fine(word: dict, staves: list[dict]) -> dict | None:
     """Check for a lowercase Fine in the margin between two choral staves."""
     if word['text'] != 'fine' or not re.search('italic|oblique', word.get('fontname', ''), re.I):
@@ -711,10 +783,15 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if i < end:
                 continue
             key = _key(word['text']).split(' ')[0]
+            if key == 'the' and (i + 1 == len(row) or _key(row[i + 1]['text']) != 'third'):
+                continue
             if key == 'alleluia' and (i + 1 == len(row) or not _COUNT.fullmatch(row[i + 1]['text'])):
                 continue
             if key not in _STARTS and not _numeric_start(word['text'], row, i):
                 continue
+            if margin := _margin_repeat(rows, row_num, word, staves):
+                marks.append(margin)
+                break
             phrase = _phrase(row, i)
             if not phrase:
                 continue

@@ -233,7 +233,8 @@ class ByzantineRepeatTest(unittest.TestCase):
         rows = [dict(y=60), dict(y=135)]
         events = [dict(row=0), dict(row=0), dict(row=1)]
         for text in ('Final ending:', '* Finale:', 'For the ending:', 'Alternate ending:', 'Final time:',
-                     'At the third time, end with the following:'):
+                     'At the third time, end with the following:', 'The third time, end with the following:',
+                     'Alternate Melody (for the third time):', 'Alternate first ending:'):
             with self.subTest(text=text):
                 words = [_word(t, 22 * i, 94) for i, t in enumerate(text.split())]
                 lyrics, marks = byz_repeats.read(words, rows, events)

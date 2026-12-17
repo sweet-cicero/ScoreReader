@@ -69,12 +69,38 @@ class NavigationPositionTest(unittest.TestCase):
         event, = markings.attach([_staff()], {0: bars}, signs)
         self.assertEqual((event['bar'], event['onset']), (0, 4))
 
+    def test_margin_instructions_across_two_or_three_lines(self):
+        staff = _staff()
+        staff['x0'] = 120
+        for lines, x, target in [
+                (['Alternate', 'ending:'], 45, 120),
+                (['Repeat,', 'except last time move on'], 485, 500),
+                (['Repeat twice, then', 'the third time with', 'the 3rd ending:'], 520, 500)]:
+            with self.subTest(lines=lines):
+                words = [w for i, line in enumerate(lines) for w in _words(line, x, 103 + i * 17)]
+                sign, = expression.vector(words, [staff])
+                self.assertEqual((sign['text'], sign['target_x']), (' '.join(lines), target))
+                self.assertEqual(expression.without_markings(words, [sign]), [])
+                if target == 500:
+                    self.assertEqual(sign['y'], 103)
+
+    def test_next_page_footnote_follows_the_release(self):
+        for text in ('*Alternate ending on next page', '[ *ALTERNATIVE ENDING NEXT PAGE ]'):
+            staves = [_staff(), _staff(230, 1)]
+            signs = expression.vector(_words(text, 260, 182), staves)
+            event, = markings.attach(staves, {0: [dict(notes=[_note(180, 3)])]}, signs)
+            self.assertEqual((event['staff'], event['onset'], event['placement']), (0, 4, 'below'))
+            self.assertEqual(event['text'], text.strip('[] '))
+
     def test_printed_directions_for_alternate_endings(self):
         for text in ('Final ending:', '(if repeated)', '(Last time only)', 'Original Ending',
                      'Final refrain ending:', 'Alternate Ending', '1st Ending Monday', '2nd Ending',
                      'For the ending:', 'At the third time, end with the following:', 'Optional Third Ending',
                      'Third and final time', 'THIRD TIME: Clergy', 'Choir: First and third time',
-                     'Prior to final ending', 'Clergy: Second and fourth time', 'Final Cadence'):
+                     'Prior to final ending', 'Clergy: Second and fourth time', 'Final Cadence',
+                     'Alternate ending by A. Singer:', 'Alternative ending 1 (Author):', 'Second and final time',
+                     'Alternative ending - Sticheron 2', 'Third Ending', 'Final & Third Ending:',
+                     'First time endings:', '(Final response)', 'For the final ending:', '(*Final ending)'):
             with self.subTest(text=text):
                 staves = [_staff(), _staff(200, 1)]
                 signs = expression.vector(_words(text, 58, 171), staves)
