@@ -339,3 +339,38 @@ def test_sharps_that_share_a_crossbar(both, second):
     resolve(layers, notes)
     resolve(layers, notes)
     assert [n['sign'] for n in notes] == [1 if both else None, 1]
+
+
+@pytest.mark.parametrize('lower_y', [130, 140])
+@pytest.mark.parametrize('missing', [None, 'shared stem', 'lower opening', 'staff line', 'wide head',
+                                     'upper stem position', 'lower stem end'])
+def test_natural_touching_a_pair_of_half_notes(lower_y, missing):
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 120, divided=missing != 'staff line')
+    ink[:, 7:] = ink[:, :-7].copy()
+    for y in (120, 140):
+        cv2.ellipse(ink, (180, y), (11, 8), -20, 0, 360, 1, -1)
+        if y == 120 or missing != 'lower opening':
+            ink[y - 2:y + 3, 176:185] = 0
+    stem = dict(direction='up', x=190, end=40)
+    notes = [dict(_head(y, sign, 173), crisp_page=True, hollow=True, stems=[stem], tails={'up': 0},
+                  x0=152, x1=191, y0=y - 15, y1=y + 15)
+             for y, sign in ((110, 0), (lower_y, None))]
+    if missing == 'shared stem':
+        notes[1]['stems'] = [dict(stem, x=182)]
+    if missing == 'upper stem position':
+        notes[0]['stems'] = [dict(direction='up', end=40)]
+    if missing == 'lower stem end':
+        notes[1]['stems'] = [dict(direction='up', x=190)]
+    if missing == 'wide head':
+        for note in notes:
+            note['x0'] = 166
+    resolve(layers, notes)
+    resolve(layers, notes)
+    assert [n['sign'] for n in notes] == [0, None]
+    if missing is None:
+        assert [n['place'] for n in notes] == [0, -2]
+        assert [n['stems'][0]['length'] for n in notes] == [80, 100]
+    else:
+        assert [n['place'] for n in notes] == [1, (120 - lower_y) / 10]

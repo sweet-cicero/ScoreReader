@@ -422,6 +422,49 @@ def _move_head(note, staff, x, place):
     note['stems'] = [dict(s, length=abs(y - s['end'])) for s in note['stems']]
 
 
+def _joined_half_notes(bare, staff, note, heads):
+    """Find the natural when its lower stroke touches a half note in a chord."""
+    from .scan_chords import _openings
+
+    space = staff['space']
+    place = round(note['place'])
+    if (not note.get('hollow') or place % 2 == 0 or len(note['stems']) != 1
+            or note['stems'][0].get('direction') != 'up' or note['stems'][0].get('end') is None):
+        return
+    stem = note['stems'][0].get('x')
+    if stem is None or not 0.68 * space < stem - note['cx'] < 1.08 * space:
+        return
+    # The merged head extends to the left. Measure from the shared stem.
+    x = stem - 0.46 * space
+    y = staff['rows'][2] - place * space / 2
+    column = [h for h in heads if h is not note and h['staff'] == note['staff']
+              and abs(h['cx'] - x) < 0.55 * space and place - 3 <= round(h['place']) <= place - 1]
+    if len(column) != 1:
+        return
+    lower = column[0]
+    if (not lower.get('hollow') or lower.get('sign') is not None or round(lower['place']) == place - 1
+            or len(lower.get('stems', ())) != 1 or lower['stems'][0].get('direction') != 'up'
+            or lower['stems'][0].get('x') is None or lower['stems'][0].get('end') is None
+            or abs(lower['stems'][0]['x'] - stem) > 0.12 * space
+            or not any(h.get('x1', 0) - h.get('x0', 0) > 1.85 * space
+                       and h.get('y1', 0) - h.get('y0', 0) > 1.38 * space
+                       for h in (note, lower))):
+        return
+    marks = _marks(bare, x, y - 2 * space, space, 0, 4, 0.8)
+    if len(marks) != 1:
+        return
+    dx, dy, width, height = marks[0]
+    if not (1.0 < dx < 1.5 and 2.34 < dy < 2.66 and 0.5 < width < 1.1 and 2.2 < height < 2.9):
+        return
+    # Ink divides the opening of the natural at the staff line. Find the lower head below that line.
+    holes = [((x - u) / space, (v - y) / space) for u, v, w, h, _ in _openings(bare, note, space)
+             if 0.18 < w < 0.56 and 0.05 < h < 0.36]
+    if (all(any(abs(u - dx) < 0.2 and abs(v - row) < 0.13 for u, v in holes) for row in (0.33, 0.7))
+            and any(abs(u) < 0.45 and 1.22 < v < 1.78 for u, v in holes)):
+        _move_head(note, staff, x, place - 1)
+        _move_head(lower, staff, x, place - 3)
+
+
 def _printed_natural(bare, staff, note, heads):
     """Use the center of a printed natural to separate notes in a chord."""
     from .scan_chords import _openings
@@ -439,6 +482,9 @@ def _printed_natural(bare, staff, note, heads):
             return
         x = (stems['up']['x'] + stems['down']['x']) / 2
     marks = _marks(bare, x, y - 2 * space, space, 0, 4, 0.8)
+    if not marks:
+        _joined_half_notes(bare, staff, note, heads)
+        return
     if len(marks) != 1:
         return
     dx, dy, width, height = marks[0]
