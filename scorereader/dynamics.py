@@ -1269,10 +1269,20 @@ def _choir_targets(events: list, staves: list[dict], anchors: dict[int, list[_An
         center = median(level['x'] for level, _ in group.values())
         # A short tip can stop before the shared attack to leave room for a level or a slur.
         for j, (i, wedge, start, end, side, space) in enumerate(original):
-            if (end is None or staves[i].get('system') != system or end.bar != time[0]
-                    or end.time >= time or end.rest or not 0 < center - wedge['x2'] <= 6 * space):
+            if (end is None or staves[i].get('system') != system or end.time >= time
+                    or end.rest or center <= wedge['x2']):
                 continue
-            if time[1] == end.onset + end.length and end.length == 1:
+            # A meter change can leave a wide gap before the same level in several parts.
+            across = (time == (end.bar + 1, 0) and i in group and wedge['mark'] == 'crescendo'
+                      and end.length == 0.5 and not any(
+                          p.voice == end.voice and p.bar == end.bar and p.onset > end.onset + end.length
+                          for p in anchors[i]) and any(
+                          p.voice == end.voice and p.bar == end.bar and p.onset == end.onset + end.length
+                          and p.length == end.length and not p.rest and 0 < p.x - wedge['x2'] < 3 * space
+                          for p in anchors[i]))
+            if not across and (end.bar != time[0] or center - wedge['x2'] > 6 * space):
+                continue
+            if across or (time[1] == end.onset + end.length and end.length == 1):
                 peers = {k for k, other, a, z, _, _ in original if k in group and z is not None and k != i
                          and other['mark'] == wedge['mark'] and a.time == start.time and z.time == time
                          and abs(other['x'] - wedge['x']) <= 3 * space

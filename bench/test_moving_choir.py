@@ -34,3 +34,18 @@ def test_taper_below_the_second_eighth_after_fortissimo():
     marks[1]['x'] = 102
     _, taper, _ = attach([staff], {0: bars}, marks)
     assert taper['onset'] == 0
+
+
+def test_short_crescendo_before_a_shared_downbeat():
+    staves = [dict(rows=[100 + 120 * i + 10 * n for n in range(5)], x0=10, x1=400,
+                   system=0, number=i, barlines=[10, 190, 400]) for i in range(4)]
+    notes = _bar(*[(80 + 30 * t, t / 2, 0.5, 1) for t in range(4)])
+    bars = {i: [_bar((80, 0, 2, 1)), _bar((280, 0, 2, 1))] for i in range(4)}
+    bars[0][0] = notes
+    marks = [dict(x=280, y=80 + 120 * i, mark='f', staff=i) for i in range(4)]
+    marks += [dict(x=70, x2=146 if i == 0 else 186, y=80 + 120 * i, mark='crescendo', staff=i)
+              for i in range(4)]
+    for count, expected in [(7, (0, 1)), (8, (1, 0))]:
+        events = attach(staves, bars, marks[:count])
+        tip = next(m for m in events if m['mark'] == 'crescendo' and not m['staff'])
+        assert (tip['end_bar'], tip['end_onset']) == expected
