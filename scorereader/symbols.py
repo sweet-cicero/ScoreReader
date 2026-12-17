@@ -10511,6 +10511,46 @@ def faint_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) ->
     return out
 
 
+def _dashed_bars(ink: np.ndarray, staff: dict) -> list[float]:
+    """Match three or four regular dashes between the staff lines."""
+    space = staff['space']
+    y0, y1 = int(round(staff['rows'][0])), int(round(staff['rows'][4]))
+    x0, x1 = max(0, int(staff['x0'])), min(ink.shape[1], int(staff['x1'] + 1))
+    if y0 < 0 or y1 >= ink.shape[0] or y1 - y0 < 24 or x1 <= x0:
+        return []
+    # Exclude the staff lines from the test. A line can cross a dash or a gap.
+    y = (np.arange(y0, y1 + 1) - y0) * 4 / (y1 - y0)
+    off = np.abs(y - np.rint(y)) > 0.15
+    band = ink[y0:y1 + 1, x0:x1][off] > 0
+    reach = max(1, round(0.10 * space))
+    wide = cv2.dilate(band.astype(np.uint8), np.ones((1, reach * 2 + 1), np.uint8))
+    # Alternate a dash and a gap, starting at the top line or just below it.
+    candidates = np.zeros(wide.shape[1], bool)
+    for count in (3, 4):
+        for offset in (0, 0.25):
+            phase = y[off] * count / 4 - offset
+            on = phase % 1 < 0.50
+            match = (wide[on].mean(axis=0) >= 0.70) & (wide[~on].mean(axis=0) <= 0.25)
+            if not match.any():
+                continue
+            # A short stem can match the first two dashes.
+            for n in range(count):
+                dash = (phase >= n) & (phase < n + 0.5)
+                match &= wide[dash].mean(axis=0) >= 0.40
+            candidates |= match
+    edges = np.flatnonzero(np.diff(candidates, prepend=False, append=False))
+    out = []
+    for begin, end in edges.reshape(-1, 2):
+        x = int((begin + end) / 2)
+        if not 3 * space < x < band.shape[1] - space:
+            continue
+        near, far = round(0.20 * space), round(0.50 * space)
+        if max(band[:, x - far:x - near].mean(), band[:, x + near + 1:x + far + 1].mean()) > 0.06:
+            continue
+        out.append(float(x0 + x))
+    return out
+
+
 def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
@@ -10525,6 +10565,17 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
             else:
                 merged.append(x)
         out[index] = merged
+    # Two staves must agree. Dots on a chord can form a column on one staff.
+    staves = layers['staves']
+    dashed = [_dashed_bars(layers['ink'], staff) for staff in staves]
+    for i, staff in enumerate(staves):
+        for x in dashed[i]:
+            if any(abs(x - edge) < 0.9 * space for edge in out[i]):
+                continue
+            if any(i != j and staff['system'] == other['system'] and abs(x - edge) <= 0.45 * space
+                   for j, other in enumerate(staves) for edge in dashed[j]):
+                out[i].append(x)
+        out[i].sort()
     return out
 
 
