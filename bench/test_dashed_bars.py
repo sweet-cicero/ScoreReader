@@ -47,6 +47,20 @@ class DashedBarsTest(unittest.TestCase):
             self.ink[y:y + 36, 300:302] = 1
         self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
 
+    def test_dashes_between_staves(self):
+        # A tilted line changes columns as it crosses the gap between staves.
+        for i, y in enumerate(range(99, 199, 20)):
+            self.ink[y:y + 9, 300 + i:302 + i] = 1
+        edges = bar_lines(self.layers, [])
+        self.assertEqual([len(edges[i]) for i in (0, 1)], [1, 1])
+        self.assertAlmostEqual(edges[0][0], 298, delta=1)
+        self.assertAlmostEqual(edges[1][0], 307, delta=1)
+
+    def test_irregular_marks_between_staves(self):
+        for y in (99, 110, 140, 151, 183):
+            self.ink[y:y + 9, 300:302] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+
     def test_different_systems(self):
         self.staves[1]['system'] = 1
         self.draw(0, 180)

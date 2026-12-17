@@ -10551,6 +10551,46 @@ def _dashed_bars(ink: np.ndarray, staff: dict) -> list[float]:
     return out
 
 
+def _joining_dashes(ink: np.ndarray, upper: dict, lower: dict) -> list[tuple[float, float]]:
+    """Find a dashed line that continues through the gap between two staves."""
+    space = (upper['space'] + lower['space']) / 2
+    y0 = round(upper['rows'][4] + 0.2 * space)
+    y1 = round(lower['rows'][0] - 0.2 * space)
+    if y0 < 0 or y1 > ink.shape[0] or y1 - y0 < 5 * space:
+        return []
+    _, _, boxes, centers = cv2.connectedComponentsWithStats(ink[y0:y1])
+    keep = ((boxes[:, 3] >= 0.35 * space) & (boxes[:, 3] <= 1.15 * space)
+            & (boxes[:, 2] <= 0.3 * space) & (boxes[:, 3] >= 2 * boxes[:, 2]))
+    dashes = centers[keep]
+    if len(dashes) < 5:
+        return []
+    # The two ends of a tilted barline can differ by more than half a staff space.
+    groups = []
+    for x, y in sorted(map(tuple, dashes)):
+        if not groups or x - groups[-1][-1][0] > 0.25 * space:
+            groups.append([])
+        groups[-1].append((x, y))
+    found = []
+    for group in groups:
+        if len(group) < 5:
+            continue
+        x, y = np.array(sorted(group, key=lambda p: p[1])).T
+        if y[0] > 2 * space or y[-1] < y1 - y0 - 2 * space:
+            continue
+        gaps = np.diff(y)
+        period = np.median(gaps)
+        if not 0.8 * space <= period <= 2.2 * space or np.mean(abs(gaps - period) < 0.2 * period) < 0.7:
+            continue
+        slope, left = np.polyfit(y, x, 1)
+        if abs(slope) > 0.08 or np.max(abs(x - left - slope * y)) > 0.15 * space:
+            continue
+        a = float(left + slope * (upper['rows'][2] - y0))
+        b = float(left + slope * (lower['rows'][2] - y0))
+        if all(s['x0'] + 3 * space < edge < s['x1'] - space for s, edge in ((upper, a), (lower, b))):
+            found.append((a, b))
+    return found
+
+
 def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
@@ -10575,7 +10615,15 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
             if any(i != j and staff['system'] == other['system'] and abs(x - edge) <= 0.45 * space
                    for j, other in enumerate(staves) for edge in dashed[j]):
                 out[i].append(x)
-        out[i].sort()
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if upper['system'] != lower['system']:
+            continue
+        for a, b in _joining_dashes(layers['ink'], upper, lower):
+            for j, x in ((i, a), (i + 1, b)):
+                if all(abs(x - edge) >= 0.9 * space for edge in out[j]):
+                    out[j].append(x)
+    for edges in out.values():
+        edges.sort()
     return out
 
 
