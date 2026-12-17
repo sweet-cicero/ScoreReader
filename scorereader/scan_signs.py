@@ -227,6 +227,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             if note['sign'] is None:
                 continue
         if note.get('sign') == 0 and not note.get('parentheses'):
+            if note['hollow'] and not note['stems'] and _touching_flat(bare, note, space):
+                note['sign'] = -1
+                continue
             _caution(bare, note, staff, heads)
         if note.get('sign') is not None or note.get('crisp_page') or not note.get('stems'):
             continue
@@ -343,6 +346,26 @@ def _split_half_notes(layers, note, heads, staff):
                       ledgers=[], flag_ink=[], sign=None, paired_attack=x))
     note.update(cy=low, y0=round(low) - pad, y1=round(low) + pad, thin=False, hole=float(other),
                 stems=[down], tails={'down': 0}, paired_attack=x)
+
+
+def _touching_flat(bare, note, space):
+    """Check for a small flat when the bowl touches a whole note."""
+    x, y = note['cx'], note['cy']
+    for u, v, w, h, fill in _openings(bare, note, space):
+        if not (0.18 < w < 0.58 and 0.22 < h < 0.60 and 0.36 < fill < 0.80
+                and 0.70 * space < x - u < 1.35 * space and abs(y - v) < 0.24 * space):
+            continue
+        top, bottom = round(v - 0.82 * space), round(v + 0.85 * space)
+        left, right = round(u - 0.5 * space), round(u + 0.34 * space)
+        if left < 0 or top < 0 or right > bare.shape[1] or bottom > bare.shape[0]:
+            continue
+        stem = bare[top:round(v - 0.36 * space), left:round(u)]
+        tail = bare[round(v + 0.48 * space):bottom, left:right]
+        # The right stroke of a natural continues below the opening.
+        if (stem.size and tail.size and np.count_nonzero(stem, axis=0).max() > 0.37 * space
+                and np.count_nonzero(tail, axis=0).max() < 0.14 * space):
+            return True
+    return False
 
 
 def _tapered_flat(bare, note, staff):

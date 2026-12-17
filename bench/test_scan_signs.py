@@ -213,3 +213,20 @@ def test_meter_digits_do_not_form_a_sloped_natural():
     cv2.polylines(ink, [four], False, 1, 6)
     recover(layers, [note])
     assert note.get('sign') is None
+
+
+def test_flat_touching_a_whole_note_has_no_lower_right_stroke():
+    layers = _scene()
+    ink = layers['bare']
+    notes = []
+    for x in (150, 350):
+        note = _note(layers, x, 96, 'up', True)
+        note.update(sign=0, stems=[], tails={})
+        notes.append(note)
+        cv2.ellipse(ink, (x, 96), (21, 12), 0, 0, 360, 1, 5)
+        cv2.line(ink, (x - 38, 65), (x - 38, 105), 1, 4)
+        bowl = np.array([(x - 38, 86), (x - 20, 90), (x - 38, 105)])
+        cv2.polylines(ink, [bowl], False, 1, 4)
+    cv2.line(ink, (330, 90), (330, 130), 1, 4)
+    recover(layers, notes)
+    assert [n['sign'] for n in notes] == [-1, 0]
