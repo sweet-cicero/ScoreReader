@@ -113,6 +113,49 @@ def scanned_header(grey) -> list[dict]:
     return visible_words(grey[:round(0.6 * height)], [band], 1, 1)
 
 
+def scanned_words(grey) -> list[dict]:
+    """Find the opening rate and the separate tempo signs in a scanned melody."""
+    import cv2
+
+    words = scanned_header(grey)
+    ink = (grey < 190).astype('uint8')
+    width = grey.shape[1]
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:].tolist()
+    strokes = [(x, y, w, h) for x, y, w, h, _ in rects
+               if 0.003 * width <= h <= 0.015 * width and 0.004 * width <= w <= 0.025 * width]
+    for x, y, w, h, area in rects:
+        if not (0.012 * width < h < 0.026 * width and 0.57 * h < w < 0.83 * h
+                and 0.18 * w * h < area < 0.55 * w * h):
+            continue
+        if any(word['x0'] <= x + w / 2 <= word['x1'] and word['top'] <= y < word['bottom'] for word in words):
+            continue
+        # Chi has four terminals and a crossing away from both edges.
+        grid = cv2.resize(ink[y:y + h, x:x + w].astype('float32'), (5, 5), interpolation=cv2.INTER_AREA)
+        if (min(grid[0, 0], grid[0, 3], grid[2, 2], grid[4, 0], grid[4, 4]) < 0.3
+                or max(grid[2, 0], grid[2, 4]) > 0.25 or max(grid[0, 2], grid[4, 2]) > 0.42):
+            continue
+        ticks = sorted((a, b, u, v) for a, b, u, v in strokes if y - 0.8 * h <= b < y
+                       and 0 < y - b - v < 0.26 * h and abs(a + u / 2 - x - w / 2) < 0.76 * w
+                       and 0.45 * w <= u <= 1.4 * w and 0.22 * h <= v <= 0.58 * h)
+        if len(ticks) == 2:
+            if abs(ticks[0][1] - ticks[1][1]) > 0.1 * h or ticks[0][0] + ticks[0][2] >= ticks[1][0]:
+                continue
+            text = '𝂝'
+        elif len(ticks) == 1:
+            left, _, tw, _ = ticks[0]
+            if tw > w and left > x:
+                text = '𝂠'
+            elif tw < 0.95 * w:
+                text = '𝂟' if left > x else '𝂜'
+            else:
+                continue
+        else:
+            continue
+        words.append(dict(text=text, x0=min(x, ticks[0][0]), x1=max(x + w, ticks[-1][0] + ticks[-1][2]),
+                          top=min(t[1] for t in ticks), bottom=y + h))
+    return words
+
+
 def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> list[dict]:
     """Apply a header tempo to the next row. Apply an inline sign to the next neume."""
     tempos = {}

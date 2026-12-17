@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+import cv2
 import numpy as np
 
 from bench.audit_markings import check_exports
@@ -69,6 +70,27 @@ class ByzantineTempoTest(unittest.TestCase):
             self.assertEqual((mark['text'], mark['x0'], mark['top']), ('♩ = 88', 508, 345))
             self.assertEqual(byz_tempo.scanned_header(np.roll(grey, 300, axis=0)), [])
             self.assertEqual(byz_tempo.scanned_header(np.roll(grey, -300, axis=1)), [])
+
+    def test_separate_tempo_signs_in_a_scan(self):
+        grey = np.full((980, 1200), 255, np.uint8)
+        cv2.line(grey, (300, 300), (315, 325), 0, 3)
+        cv2.line(grey, (313, 300), (300, 325), 0, 3)
+        self.assertEqual(byz_tempo.scanned_words(grey), [])
+        cases = [
+            ('𝂜', [[(298, 285), (309, 285), (309, 292)]]),
+            ('𝂟', [[(305, 292), (305, 285), (316, 285)]]),
+            ('𝂠', [[(304, 292), (304, 287), (314, 287), (314, 282), (324, 282)]]),
+            ('𝂝', [[(293, 285), (303, 285), (303, 292)], [(311, 292), (311, 285), (321, 285)]]),
+        ]
+        for symbol, strokes in cases:
+            image = grey.copy()
+            cv2.polylines(image, [np.array(s) for s in strokes], False, 0, 3)
+            mark, = byz_tempo.scanned_words(image)
+            self.assertEqual(mark['text'], symbol)
+            # A printed rate already includes the sign beside the number.
+            rate = dict(text='♩ = 88', x0=290, x1=370, top=280, bottom=330)
+            with patch.object(byz_tempo, 'scanned_header', return_value=[rate]):
+                self.assertEqual(byz_tempo.scanned_words(image), [rate])
 
     def test_staffless_page_keeps_original_image(self):
         original, flat = object(), object()
