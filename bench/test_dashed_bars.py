@@ -5,7 +5,7 @@ from bisect import bisect_right
 import numpy as np
 
 from scorereader.dynamics import attach
-from scorereader.symbols import bar_lines
+from scorereader.symbols import apply_bar_styles, bar_lines
 
 
 class DashedBarsTest(unittest.TestCase):
@@ -39,6 +39,18 @@ class DashedBarsTest(unittest.TestCase):
         mark, = attach(self.staves, bars, [dict(x=300, y=5, mark='mf')])
         self.assertEqual((mark['bar'], mark['onset']), (2, 0))
 
+    def test_style_after_bar_filtering(self):
+        for i in (0, 1):
+            self.draw(i, 150)
+            self.draw(i, 400)
+        edges = bar_lines(self.layers, [])
+        bars = [{}, {}, {}]
+        apply_bar_styles(self.staves[0], [100, *edges[0], 440], [1, 2, 3], bars)
+        self.assertEqual(bars, [{'bar_style': 'dashed'}, {'bar_style': 'dashed'}, {}])
+        bars = [{}, {'repeat_backward': True}, {}]
+        apply_bar_styles(self.staves[0], [150, 400], [0, 1, 2], bars)
+        self.assertEqual(bars, [{'bar_style': 'dashed'}, {'repeat_backward': True}, {}])
+
     def test_unrelated_marks(self):
         self.draw(0, 150)
         self.draw(1, 200)
@@ -55,6 +67,8 @@ class DashedBarsTest(unittest.TestCase):
         self.assertEqual([len(edges[i]) for i in (0, 1)], [1, 1])
         self.assertAlmostEqual(edges[0][0], 298, delta=1)
         self.assertAlmostEqual(edges[1][0], 307, delta=1)
+        for i in (0, 1):
+            self.assertEqual(self.staves[i]['dashed_barlines'], edges[i])
 
     def test_irregular_marks_between_staves(self):
         for y in (99, 110, 140, 151, 183):

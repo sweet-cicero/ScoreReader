@@ -10609,12 +10609,14 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     staves = layers['staves']
     dashed = [_dashed_bars(layers['ink'], staff) for staff in staves]
     for i, staff in enumerate(staves):
+        staff['dashed_barlines'] = []
         for x in dashed[i]:
             if any(abs(x - edge) < 0.9 * space for edge in out[i]):
                 continue
             if any(i != j and staff['system'] == other['system'] and abs(x - edge) <= 0.45 * space
                    for j, other in enumerate(staves) for edge in dashed[j]):
                 out[i].append(x)
+                staff['dashed_barlines'].append(x)
     for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
         if upper['system'] != lower['system']:
             continue
@@ -10622,9 +10624,22 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
             for j, x in ((i, a), (i + 1, b)):
                 if all(abs(x - edge) >= 0.9 * space for edge in out[j]):
                     out[j].append(x)
+                    staves[j]['dashed_barlines'].append(x)
     for edges in out.values():
         edges.sort()
     return out
+
+
+def apply_bar_styles(staff: dict, edges: list[float], slots: list[int], bars: list[dict]) -> None:
+    """Identify the right barline after the reader removes empty bars and false stems."""
+    dashed = staff.get('dashed_barlines')
+    if not dashed:
+        return
+    for slot, bar in zip(slots, bars):
+        if slot < 0 or slot >= len(edges) or bar.get('repeat_backward'):
+            continue
+        if any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in dashed):
+            bar['bar_style'] = 'dashed'
 
 
 BAR_STEM = (0.2, 0.6, 0.5, 1.1, 0.5, 0.95)   # a bar line that is the stem of a half note: the inside of a head (this many
