@@ -1343,7 +1343,8 @@ def _choir_releases(events: list, staves: list[dict], anchors: dict[int, list[_A
             continue
         held = next((p for p in anchors[i] if p.voice == start.voice and not p.rest and p.length >= 3
                      and p.bar == end.bar and p.onset + p.length == end.onset), None)
-        if not held:
+        # A new attack in the same part gives a local target for the level.
+        if not held or any(not p.rest and p.time == end.time for p in anchors[i]):
             continue
         for k, (staff, level, point, _, position, _) in enumerate(events):
             if (staff == i and position == side and point.time == end.time and level['mark'] in ('p', 'pp', 'ppp')

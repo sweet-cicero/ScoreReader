@@ -22,6 +22,11 @@ def test_fade_to_piano_before_the_release_of_a_dotted_half():
         assert len(events) == 6
         assert all(m.get('end_onset', m['onset']) == beat for m in events)
 
+    for i in range(3):
+        bars[i][0] = _bar((80, 0, 3, 1), (180, 3, 1, 1))
+    events = attach(staves, bars, marks)
+    assert all(m.get('end_onset', m['onset']) == 3 for m in events)
+
 
 def test_taper_below_the_second_eighth_after_fortissimo():
     staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 172, 290, 400])
