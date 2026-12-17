@@ -66,6 +66,25 @@ class ArticulationTest(unittest.TestCase):
         cv2.polylines(self.bare, [np.int32([(475, 43), (595, 73), (475, 103)])], False, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_small_breath_mark_crossing_staff_line(self):
+        cv2.circle(self.bare, (620, 93), 5, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
+        self.bare[99:102, :] = 0
+        self.assertEqual(self.read(), [(580, 'breath-mark')])
+
+    def test_breath_mark_after_a_long_note(self):
+        self.heads = self.heads[:2]
+        self.bare[:, 300:] = 0
+        cv2.circle(self.bare, (620, 65), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(626, 65), (625, 74), (622, 79), (616, 83)])], False, 1, 2)
+        self.assertEqual(self.read(), [(220, 'breath-mark')])
+
+    def test_no_breath_mark_for_semicolon(self):
+        cv2.circle(self.bare, (505, 75), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 75), (510, 84), (507, 89), (501, 93)])], False, 1, 2)
+        cv2.circle(self.bare, (505, 62), 5, 1, -1)
+        self.assertEqual(self.read(), [])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 

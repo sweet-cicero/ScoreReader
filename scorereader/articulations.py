@@ -32,14 +32,29 @@ def _comma(piece: np.ndarray) -> bool:
         return False
     upper = piece[:round(h * 0.5)]
     lower = piece[round(h * 0.63):]
-    if upper.mean() < 0.67 or not 0.08 < lower.mean() < 0.48:
+    if upper.mean() < 0.65 or not 0.08 < lower.mean() < 0.55:
         return False
     if piece[round(h * 0.55):round(h * 0.75), :w // 3].mean() > 0.12:
         return False
     cols = np.arange(w) / w
     centers = (piece @ cols) / np.maximum(piece.sum(axis=1), 1)
     mid = centers[round(h * 0.6):round(h * 0.8)].mean()
-    return bool(mid > 0.6 and mid - centers[-max(1, h // 7):].mean() > 0.19)
+    return bool(mid > 0.56 and mid - centers[-max(1, h // 7):].mean() > 0.15)
+
+
+def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
+    """Reject a semicolon, an exclamation point, or the curved end of a letter."""
+    def area(x0, x1, y0, y1):
+        sample = bare[max(0, round(y + y0 * sp)):max(0, round(y + y1 * sp)),
+                      max(0, round(x + x0 * sp)):max(0, round(x + x1 * sp))]
+        return sample.sum() / sp ** 2
+
+    if max(area(-0.45, 0.45, -1.1, -0.74), area(-0.45, 0.45, 0.74, 1.1)) > 0.065:
+        return False
+    if area(0.46, 1.05, -0.65, 0.3) > 0.12:
+        return False
+    # The preceding note can overlap the left margin near the top staff line.
+    return y >= top - sp or area(-1.05, -0.46, -0.65, 0.3) <= 0.12
 
 
 def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], out: list[dict]) -> None:
@@ -109,7 +124,8 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
         cv2.line(slashes, (x, 26), (x + 11, 3), 255, 1, cv2.LINE_AA)
     for mark, template, threshold in (('caesura', slashes, 0.55),
                                       ('breath-mark', comma, 0.76),
-                                      ('breath-mark', cv2.resize(comma, (12, 18)), 0.78)):
+                                      ('breath-mark', cv2.resize(comma, (12, 18)), 0.755),
+                                      ('breath-mark', cv2.resize(comma, (10, 15)), 0.77)):
         scores = cv2.matchTemplate(band, template, cv2.TM_CCOEFF_NORMED)
         for row, col in zip(*np.where((scores >= threshold) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8))))):
             x = x0 + (int(col) + template.shape[1] / 2) / scale
@@ -122,12 +138,12 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                     continue
             if mark == 'breath-mark':
                 # A round dot can match the lobe. Require the descending tail as well.
-                if y > top + 0.65 * sp:
+                if y > top + 0.4 * sp:
                     continue
                 h, w = template.shape
                 tail = band[row + round(0.53 * h):row + round(0.75 * h),
                             col + round(0.56 * w):col + round(0.88 * w)]
-                if (tail > 96).any(axis=1).mean() < 0.6 or (tail > 96).mean() > 0.8:
+                if (tail > 96).any(axis=1).mean() < 0.5 or (tail > 96).mean() > 0.8:
                     continue
             if not any(abs(px - x) < 0.4 * sp and abs(py - y) < 0.4 * sp for _, px, py in results):
                 results.append((mark, x, y))
@@ -136,7 +152,7 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
 
 def _near_head(heads: list[dict], x: float, y: float, sp: float, mark: str) -> dict | None:
     if mark in ('breath-mark', 'caesura'):
-        earlier = [h for h in heads if 0.25 * sp <= x - h['cx'] < 16 * sp]
+        earlier = [h for h in heads if 0.25 * sp <= x - h['cx'] <= 22 * sp]
         return max(earlier, key=lambda h: h['cx'], default=None)
     if mark == 'staccato' and any(0.66 * sp < x - h['cx'] < 2.5 * sp
                                   and abs(h['cy'] - y) < 0.76 * sp for h in heads):
@@ -208,6 +224,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         pauses = _pauses(bare, staff)
         for mark, cx, cy in pauses:
             target = _near_head(own, cx, cy, sp, mark)
+            if mark == 'breath-mark' and not _isolated_comma(bare, cx, cy, sp, top):
+                continue
             if target is not None and not in_words(cx, cy):
                 out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         for k in np.flatnonzero(keep):
@@ -225,6 +243,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if not _comma(labels[y:y + h, x:x + w] == k):
                     continue
                 if any(abs(px - cx) < sp * 0.65 and abs(py - cy) < sp * 0.65 for _, px, py in pauses):
+                    continue
+                if not _isolated_comma(bare, cx, cy, sp, top):
                     continue
                 mark = 'breath-mark'
             elif (0.84 <= sw <= 1.54 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.77):
