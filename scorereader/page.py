@@ -239,6 +239,30 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
     return cuts
 
 
+def _split_at_stems(previous: np.ndarray, strip: np.ndarray, under: float, over: float,
+                    space: float) -> tuple[np.ndarray, int]:
+    """Move a divided mark to the lower system. Keep the stems with the upper system."""
+    extra = round(min(6 * space - over, under - 2.5 * space))
+    if over >= 2 * space or extra < 2.5 * space or previous.shape[1] != strip.shape[1]:
+        return strip, 0
+    # Both strips contain the rows along the cut. Require ink in the same columns on both strips.
+    pad = 2 * CUT_MARGIN
+    tail = previous[-extra - pad:]
+    ink = (tail < 190).astype(np.uint8)
+    shared = ink[-pad:].any(axis=0) & (strip[:pad] < 190).any(axis=0)
+    if shared.sum() < space or not 0 < ink[0].sum() < 0.4 * space:
+        return strip, 0
+    # Move the cut only if thin stems are the only strokes that cross the new boundary.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    stems = np.unique(labels[0, ink[0] > 0])
+    if any(stats[i, cv2.CC_STAT_WIDTH] > 0.3 * space or stats[i, cv2.CC_STAT_HEIGHT] > 2 * space for i in stems):
+        return strip, 0
+    keep = cv2.dilate(np.isin(labels, stems).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    moved = np.where(keep[:-pad], 255, tail[:-pad])
+    tail[~keep] = 255
+    return np.vstack((moved, strip)), extra
+
+
 def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> tuple[np.ndarray, list[dict]]:
     """(the clean page, the place of each system on it). Each place: 'top' and 'bottom' (the rows of the system on the
     clean page), 'left' (the scan's x of the clean page's column MARGIN_X), 'staves' (staff indexes), 'lines' (for each
@@ -269,6 +293,10 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                 stop = last + 1
                 overlap[:, stop:] = 255
             strip[:extra, max(0, start - left):max(0, start + stop - left)] = 255
+        elif strips and start == left:
+            strip, moved = _split_at_stems(previous, strip, cuts[len(strips) - 1][1], over, first['space'])
+            if moved:
+                rows = [row + moved for row in rows]
         strips.append((strip, rows, left))
     first_left = min(left for _, _, left in strips)
     # A system that starts further right than the first one needs its own room on the right.

@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from scorereader.page import clean_page
+from scorereader.page import _split_at_stems, clean_page
 
 
 def _staff(image, top, right=720):
@@ -86,6 +86,19 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertFalse(result[row - 32:row - 22, col + 440:col + 515].any())
         # The wider margin must not copy the lower lines of the cue onto the next staff.
         self.assertTrue(result[second['top']:row, col:col + 160].all())
+
+    def test_move_the_mark_but_keep_the_stem_with_the_upper_staff(self):
+        previous = np.full((180, 240), 255, np.uint8)
+        strip = np.full_like(previous, 255)
+        previous[70:112, 50:52] = 0
+        previous[128:, 130:170] = 0
+        strip[:20, 130:170] = 0
+        result, moved = _split_at_stems(previous, strip, 130, 30, 20)
+        self.assertEqual(len(result), len(strip) + moved)
+        self.assertFalse(previous[70:112, 50:52].any())
+        self.assertTrue(previous[:, 130:170].all())
+        self.assertTrue(result[:, 50:52].all())
+        self.assertFalse(result[moved - 46:moved + 20, 130:170].any())
 
     def test_direction_across_the_right_edge_of_the_previous_strip(self):
         staves = [_staff(self.grey, 80, 500), _staff(self.grey, 240, 500), _staff(self.grey, 400)]
