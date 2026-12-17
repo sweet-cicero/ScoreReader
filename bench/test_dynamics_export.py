@@ -134,12 +134,16 @@ class DynamicsExport(unittest.TestCase):
         from bench.test_suite import _dummy_head, _dummy_staff
 
         heads = [_dummy_head(200 + i * 60, 0, sign=sign) for i, sign in enumerate((0, 0, 1, 1, None, -1, -2, 2))]
+        heads[1]['parentheses'] = True
         notes = build_staff(_dummy_staff(), heads, [], 'G', 0, 20.0)[0]
-        bar = dict(key=0, clef='G', notes=notes, graces=[_note(0, 0, 1, 'E', 4, accidental='natural')])
+        grace = _note(0, 0, 1, 'E', 4, accidental='natural', parentheses=True)
+        bar = dict(key=0, clef='G', notes=notes, graces=[grace])
         abc, root = self.check_score([[bar]])
         self.assertIn('{/=E}=B =B ^B ^B B _B __B ^^B', abc)
         self.assertEqual([n.text for n in root.findall('.//accidental')],
                          [ACCIDENTALS[i] for i in (0, 0, 0, 1, 1, -1, -2, 2)])
+        self.assertEqual([i for i, n in enumerate(root.findall('.//accidental')) if n.get('parentheses') == 'yes'],
+                         [0, 2])
 
     def test_bad_marks(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)], dynamics=[_mark('p/><x', 0)])

@@ -1753,6 +1753,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                             'votes': event.get('votes')}
                     if sign in ACCIDENTALS:
                         note['accidental'] = ACCIDENTALS[sign]
+                        if event['head'].get('parentheses'):
+                            note['parentheses'] = True
                     if tie_start:
                         next_tied[tie_key] = alter
                         active_ties[tie_key] = (alter, note)
@@ -1906,7 +1908,8 @@ def _accidental_xml(note: dict) -> str:
         return ''
     if name != ACCIDENTALS.get(note['alter']):
         raise ValueError(f'The accidental {name!r} does not agree with the pitch.')
-    return f'<accidental>{name}</accidental>'
+    parentheses = ' parentheses="yes"' if note.get('parentheses') else ''
+    return f'<accidental{parentheses}>{name}</accidental>'
 
 
 def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> str:
