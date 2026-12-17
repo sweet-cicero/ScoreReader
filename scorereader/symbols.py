@@ -2257,6 +2257,59 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
+def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
+    """Remove a false note when a short stroke belongs to the accidental of the next note."""
+    if not layers.get('_handwritten_page'):
+        return heads
+    from . import classify
+
+    # NoteNet identifies the accidental from the note. Check the glyph itself with SymNet.
+    candidates, points = [], []
+    for note in heads:
+        sign = note.get('sign')
+        net = note.get('notenet')
+        if sign not in (1, -1, 0) or net is None:
+            continue
+        kind = {1: 1, -1: 2, 0: 3}[sign]
+        if net['acc'][kind] < 0.9:
+            continue
+        glyph = classify.ACC_IDS[kind - 1]
+        staff = note['staff']
+        space = layers['staves'][staff]['space']
+        for head in heads:
+            if (head['staff'] != staff or head.get('sign') is not None or head.get('dot')
+                    or len(head['stems']) != 1 or head['stems'][0]['length'] > 2 * space
+                    or head.get('flag_ink')):
+                continue
+            # A crossbar can look like a flag. Require a second match at the original head position.
+            if any(head.get('tails', {}).values()):
+                scores = head.get('symnet')
+                if scores is None or scores[glyph] < 0.5:
+                    continue
+            x = head['cx']
+            if not 1.35 * space <= note['cx'] - x <= 3 * space or abs(note['cy'] - head['cy']) > 0.8 * space:
+                continue
+            if any(x <= edge <= note['cx'] for edge in bars[staff]):
+                continue
+            # Keep the heads of a chord and all notes before an intervening column.
+            if any(h is not head and h['staff'] == staff and x - 0.65 * space <= h['cx'] < note['cx'] - 0.65 * space
+                   for h in heads):
+                continue
+            # A detector can put the head on either stroke of a sharp.
+            for offset in (-0.25, 0, 0.25):
+                candidates.append((head, glyph))
+                points.append((staff, x + offset * space, note['cy']))
+    if not points:
+        return heads
+    weights = classify.load_hand_weights()
+    if weights is None:
+        return heads
+    probs = classify.classify_points(layers, points, weights)
+    rejected = {id(head) for (head, kind), scores in zip(candidates, probs)
+                if scores[kind] >= 0.55 and scores[:4].sum() < 0.35}
+    return [head for head in heads if id(head) not in rejected] if rejected else heads
+
+
 def without_split_slashes(layers: dict, heads: list[dict]) -> list[dict]:
     """Discard a floating stem match when two detections share one handwritten slash."""
     if not layers.get('_handwritten_page'):
