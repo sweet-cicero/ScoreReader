@@ -171,6 +171,15 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and any(2 * space < lower['lines'][2] - m['y'] < 7 * space
                         and m['mark'] in LEVELS for m in marks)):
             return _staff(staves, dict(symbol, staff=i + 1)) or owner
+    if (side == 'below' and symbol['mark'] in HAIRPINS and 'rows' in staves[i]
+            and i + 1 < len(staves) and 'rows' in staves[i + 1] and anchors.get(i + 1)
+            and 'system' in staves[i] and staves[i]['system'] == staves[i + 1].get('system')
+            and staves[i + 1]['rows'][2] - symbol['y'] <= symbol['y'] - staves[i]['rows'][2] + space):
+        # Two parallel wedges can appear on opposite sides of the same staff.
+        if any(m['mark'] == symbol['mark'] and abs(m['x'] - symbol['x']) <= 3 * space
+               and abs(m['x2'] - symbol['x2']) <= 3 * space
+               and 2 * space < staves[i]['rows'][2] - m['y'] < 7 * space for m in marks):
+            return _staff(staves, dict(symbol, staff=i + 1)) or owner
     if side == 'below' and i + 1 < len(staves) and (len(row) >= 2 or symbol['mark'] in HAIRPINS):
         # A row of dynamics above the next system can be closer to the preceding bass staff.
         upper, lower = staves[i:i+2]

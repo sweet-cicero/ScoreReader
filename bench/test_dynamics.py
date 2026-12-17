@@ -7,6 +7,13 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_two_parallel_wedges_near_the_center_of_the_gap(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 230))]
+        marks = [dict(x=x, x2=181, y=y, mark='diminuendo') for x, y in [(80, 60), (85, 182)]]
+        result = attach(staves, self.bars, marks)
+        self.assertEqual([(m['staff'], m['placement']) for m in result], [(0, 'above'), (1, 'above')])
+
     def test_opening_dynamic_between_two_smaller_piano_staves(self):
         staves = [dict(x0=10, x1=400, rows=[y + space * j for j in range(5)], space=space,
                        system=system, number=number)
