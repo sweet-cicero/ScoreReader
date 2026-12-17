@@ -1,0 +1,58 @@
+"""Check scan articulations against controlled shapes and common false positives."""
+import unittest
+
+import cv2
+import numpy as np
+
+from scorereader.articulations import detect
+
+
+class ArticulationTest(unittest.TestCase):
+    def setUp(self):
+        self.bare = np.zeros((300, 860), np.uint8)
+        self.staff = dict(rows=[100, 120, 140, 160, 180], space=20, x0=20, x1=830)
+        self.heads = []
+        for x in (100, 220, 340, 460, 580, 700):
+            self.heads.append(dict(cx=x, cy=130, staff=0, stems=[dict(end=200, direction='down')]))
+            cv2.ellipse(self.bare, (x, 130), (12, 9), -20, 0, 360, 1, -1)
+            cv2.line(self.bare, (x - 10, 130), (x - 10, 200), 1, 2)
+
+    def read(self, scale=1):
+        image = cv2.resize(self.bare, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        staff = dict(self.staff, rows=[y * scale for y in self.staff['rows']],
+                     x0=20 * scale, x1=830 * scale, space=20 * scale)
+        heads = [dict(h, cx=h['cx'] * scale, cy=h['cy'] * scale, stems=[dict(end=200 * scale)]) for h in self.heads]
+        marks = detect({'bare': image}, [staff], heads)
+        return sorted((m['target_x'] / scale, m['mark']) for m in marks)
+
+    def test_marks(self):
+        cv2.circle(self.bare, (100, 110), 4, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(205, 71), (235, 81), (205, 91)])], False, 1, 2)
+        cv2.rectangle(self.bare, (329, 109), (351, 111), 1, -1)
+        cv2.circle(self.bare, (505, 80), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 80), (510, 89), (507, 94), (501, 98)])], False, 1, 2)
+        for x in (619, 631):
+            cv2.line(self.bare, (x, 119), (x + 19, 79), 1, 2)
+        for scale in (1, 2, 0.8):
+            with self.subTest(scale=scale):
+                self.assertEqual(self.read(scale), [
+                    (100, 'staccato'), (220, 'accent'), (340, 'tenuto'),
+                    (460, 'breath-mark'), (580, 'caesura')])
+
+    def test_other_symbols(self):
+        # A duration dot, a fermata, a single slash, and a lyric hyphen.
+        cv2.circle(self.bare, (125, 130), 4, 1, -1)
+        cv2.circle(self.bare, (220, 80), 5, 1, -1)
+        cv2.ellipse(self.bare, (220, 85), (27, 25), 0, 180, 360, 1, 3)
+        cv2.line(self.bare, (380, 119), (399, 79), 1, 2)
+        cv2.putText(self.bare, 'Ho', (398, 227), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        cv2.putText(self.bare, 'ly', (476, 227), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        cv2.rectangle(self.bare, (449, 217), (471, 219), 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_no_marks_without_heads(self):
+        self.assertEqual(detect({}, [self.staff], []), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
