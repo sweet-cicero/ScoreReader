@@ -79,6 +79,12 @@ class AccidentalReferenceTest(unittest.TestCase):
         self.assertEqual(_pitch((100, 54, 24, 'Vivo'), clefs, staff)[:2], ('G', 4))
         self.assertIsNone(_pitch((100, 51, 24, 'Vivo'), clefs, staff))
 
+    def test_rounded_internal_line(self):
+        staff = [(20, 200, [72, 78, 84, 89.7, 96])]
+        clefs = [(40, 89.7, 24, 'G4', 'Maestro')]
+        self.assertEqual(_pitch((100, 80.5, 24, 'Maestro'), clefs, staff)[:2], ('C', 5))
+        self.assertIsNone(_pitch((100, 79.5, 24, 'Maestro'), clefs, staff))
+
     def test_clef_line_and_diatonic_steps(self):
         for clef, y, pitch in [('&', 90, 'G4'), ('&', 81, 'C5'), ('&', 108, 'A3'),
                                ('?', 90, 'F3'), ('?', 105, 'A2'), ('V', 90, 'G3')]:

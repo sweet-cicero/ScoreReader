@@ -122,7 +122,13 @@ def _pitch(head, clefs, staves=(), *, small=False):
             continue
         offset = (cy - y) * 8 / height
         if abs(offset - round(offset)) > 0.15:
-            continue
+            # A rounded internal line can be a better anchor than the outer lines.
+            # Require both measurements to give the same pitch.
+            if not rows or abs(offset - round(offset)) > 0.25:
+                continue
+            cy = rows[0][line]
+            if abs((cy - y) * 8 / height - round(offset)) > 0.15:
+                continue
         index = _NAMES.index(pitch[0]) + round(offset)
         octave, step = divmod(index, 7)
         choices.add((_NAMES[step], int(pitch[1]) + octave, pitch, round(cy, 2)))
