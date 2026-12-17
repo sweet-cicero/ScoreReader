@@ -75,6 +75,26 @@ class DashedBarsTest(unittest.TestCase):
             self.ink[y:y + 9, 300:302] = 1
         self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
 
+    def test_musicxml_style(self):
+        from xml.etree import ElementTree as ET
+
+        from bench.audit_markings import check_exports
+        from scorereader.music import explode_voices, musicxml
+
+        notes = [dict(step='C', octave=4, midi=60, alter=0, onset=0, length=1, voice=1),
+                 dict(step='G', octave=3, midi=55, alter=0, onset=0, length=1, voice=2)]
+        parts = [[dict(clef='G', key=0, notes=notes, bar_style='dashed'),
+                  dict(clef='G', key=0, notes=notes, repeat_backward=True)]]
+        xml = musicxml(parts)
+        root = ET.fromstring(xml)
+        self.assertEqual([n.text for n in root.findall(".//barline[@location='right']/bar-style")],
+                         ['dashed', 'light-heavy'])
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertIn('musicxml', check_exports(parts, {}, xml.replace('dashed', 'regular')))
+        split, names = explode_voices(parts)
+        self.assertEqual([part[0].get('bar_style') for part in split], ['dashed', 'dashed'])
+        self.assertEqual(check_exports(split, names), {})
+
     def test_different_systems(self):
         self.staves[1]['system'] = 1
         self.draw(0, 180)

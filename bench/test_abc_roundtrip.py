@@ -1091,6 +1091,8 @@ def _xml_marks(bar: dict) -> Counter:
     from scorereader.markings import DIRECTIONS
 
     marks = Counter()
+    if bar.get('bar_style'):
+        marks[('barline', bar['bar_style'])] += 1
     for step, mark in bar.get('key_accidentals', {}).items():
         marks[('key', step, mark, bar['key'])] += 1
     for field in ('markings', 'dynamics'):
@@ -1646,6 +1648,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
             bar_time = None
             rep_fwd = False
             rep_bwd = False
+            dashed = False
             pos = Fraction(0)
             last_onset = Fraction(0)
             notes: list[dict] = []
@@ -1735,6 +1738,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             continue
                         dynamics.append(item)
                 elif el.tag == 'barline':
+                    if el.get('location', 'right') == 'right' and el.findtext('bar-style') == 'dashed':
+                        dashed = True
                     rep = el.find('repeat')
                     if rep is not None:
                         d = (rep.get('direction') or '').strip().lower()
@@ -1843,6 +1848,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                 b_dict['repeat_forward'] = True
             if rep_bwd:
                 b_dict['repeat_backward'] = True
+            if dashed:
+                b_dict['bar_style'] = 'dashed'
             bars_out.append(b_dict)
         assert not wedges, f'Open wedges at the end of the part: {wedges}.'
         parts.append(bars_out)
