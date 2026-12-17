@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 
+from . import dynamics, vector_dynamics
 from .music import build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -31,7 +32,7 @@ from .scripts import (
 )
 
 # The signs of the fonts that follow Adobe's Sonata (Maestro, Petrucci, Anastasia), by their code.
-SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
+SONATA = {**vector_dynamics.SONATA, 0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
           0xCF: 'head black', 0xF6: 'head black', 0xFA: 'head half', 0x77: 'head whole', 0x57: 'head breve',
           0x23: 'sharp', 0x62: 'flat', 0x6E: 'natural', 0x4E: 'natural', 0x2E: 'dot',
           0x6A: 'flag up 1', 0x4A: 'flag down 1', 0x72: 'flag up 2', 0x52: 'flag down 2',
@@ -41,7 +42,7 @@ SONATA = {0x26: 'clef G', 0x3F: 'clef F', 0x56: 'clef G8', 0x42: 'clef C',
 ODD = {'α': 0x62, 'µ': 0x6E, 'ϖ': 0x77, '−': 0x2E, '∀': 0x23, 'Ι': 0x4A, 'ι': 0x6A}
 ODD_CLEFS = {'%': 'clef G', '>': 'clef F'}     # these two only where a clef stands: at the start of a staff
 # The signs of a SMuFL font (Leland, Bravura, FinaleMaestro), by their code point.
-SMUFL = {0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
+SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
          0xE0A4: 'head black', 0xE0A3: 'head half', 0xE0A2: 'head whole', 0xE0A0: 'head breve',
          0xF4BE: 'head black', 0xF4BD: 'head half', 0xF4BC: 'head whole', 0xF4BA: 'head breve', 0xF4BB: 'head breve',
          0xE262: 'sharp', 0xE260: 'flat', 0xE261: 'natural', 0xE1E7: 'dot',
@@ -99,6 +100,7 @@ _STD_ENC_REV = {
 
 # GenieSoft Overture / ScoreWriter `Aloisen` / `AloisenNew` music font glyph table
 ALOISEN = {
+    0x2022: 'dynamic f', 0xF095: 'dynamic f', 0xF090: 'dynamic p',
     0x74: 'head black', 0x7C: 'head half', 0x41: 'head whole', 0x77: 'head whole', 0x57: 'head breve',
     0x63: 'rest 1', 0x62: 'rest 2', 0x61: 'rest 4', 0x64: 'rest 1/2', 0x65: 'rest 1/4',
     0xC7: 'dot', 0x49: 'flag up 1', 0x59: 'flag down 1', 0x4A: 'flag up 2', 0x5A: 'flag down 2',
@@ -136,11 +138,16 @@ GLYF_HASH_MAP = {
     '2f40ce320c90': 'rest 1/2',
     '0adceb88329d': 'sharp', '1e9ee83fb5b5': 'sharp', '42e270547743': 'sharp', 'a2a9d524fb9f': 'sharp',
     '9017c8ce8599': 'stem down',
+    '82f0729b3ca6': 'dynamic mf', 'bb2ccc9048e7': 'dynamic mp', '854add828e2e': 'dynamic f',
+    '5da39a64d00e': 'dynamic p', 'd8d44e6bcc3d': 'dynamic sfz', '1d416bb9ac79': 'dynamic mf',
+    '1fe2a2a9afd4': 'dynamic mp', '6383285de0d4': 'dynamic f', '6b528d2f854f': 'dynamic p',
+    'd3736def8305': 'dynamic ff', 'd78d3e144670': 'dynamic pp',
 }
 
 # Fixed TrueType GID -> sign maps for Type0 Identity-H fonts whose /ToUnicode CMap was stripped (verified by
 # full-font TrueType `loca` table length: 828 bytes for Maestro.ttf, 864 bytes for Anastasia.ttf).
 MAESTRO_GID = {
+    36: 'dynamic mf', 46: 'dynamic mp', 67: 'dynamic f', 77: 'dynamic p', 116: 'dynamic sfz',
     6: 'sharp', 9: 'clef G', 17: 'dot', 34: 'clef F', 44: 'flag down 1', 52: 'flag down 2',
     57: 'head breve', 68: 'flat', 75: 'flag up 1', 79: 'natural', 88: 'head whole',
     160: 'rest 1', 161: 'head black', 182: 'rest 1/2', 192: 'rest 2', 204: 'head half',
@@ -457,6 +464,12 @@ def _font_glyph_maps(page) -> dict[str, tuple[dict[int, str], str | None]]:
                 out[fname] = (son_map, 'standard')
                 continue
         fchars = chars_by_font.get(fname, set())
+        if sub_name == 'Type0' and fchars and all(ch.startswith('(cid:') for ch in fchars) and _is_sonata(fname):
+            # An empty ToUnicode table can leave a separate subset for just one dynamic mark.
+            gmap = _ttf_glyf_map({k: v for k, v in fobj.items() if k != 'ToUnicode'}, is_type0=True)
+            if gmap:
+                out[fname] = (gmap, None)
+                continue
         if sub_name == 'Type0' and fchars and all(len(ch) == 1 and 0xF001 <= ord(ch) <= 0xF04F for ch in fchars):
             gmap = _ttf_glyf_map(fobj, is_type0=True)
             if gmap:
@@ -1455,6 +1468,12 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if text.strip() and not _is_byzantine(name):
                 plain.append(char)
             continue
+        if kind is None and name in codecs:
+            # Some ToUnicode entries give both the Mac Roman and private-use forms of one sign.
+            if len(text) == 2 and 0xF000 <= ord(text[1]) <= 0xF0FF:
+                kind = vector_dynamics.SONATA.get(ord(text[1]) - 0xF000)
+            if 'Maestro' in name and (text == '\uf0a7' or _raw_code(text, codecs[name]) == 0xA7):
+                kind = 'dynamic sfz'
         if kind:
             music.append(dict(sign, kind=kind))
     # Upgrade NoteWorthy Composer treble clefs paired with a small '8' below them (`clef 8vb`) to `clef G8` (G8vb).
@@ -1756,6 +1775,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         level, upright, shapes = _strokes(page)
         n_curves = len(getattr(page, 'curves', ()) or ())
         words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
+        wedges = vector_dynamics.hairpins(page)
         pw = float(getattr(page, 'width', 0) or 0)
         ph = float(getattr(page, 'height', 0) or 0)
         page_size = (pw, ph) if (pw > 0 and ph > 0) else None
@@ -1772,7 +1792,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
                 and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
             return None
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
-                 unmapped_chars=unmapped_chars, page_size=page_size)
+                 unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -1942,7 +1962,7 @@ def _detect_unmapped_lyric_rows(
 
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
-          page_size: tuple[float, float] | None = None) -> dict:
+          page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -2231,6 +2251,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
         for staff in staves:
             if staff['number'] == width - 2 and clefs[staff['index']] == 'G' and low.get(staff['system']) == 'F':
                 clefs[staff['index']] = 'G8vb'
+    text_dynamics, words = vector_dynamics.text_marks(words)
+    staff_bars: dict[int, list[dict]] = {}
     # On 1-staff chant pages, words that act as Ison drone marks over a lower staff belong to that staff's Ison
     # rather than as a second verse of lyrics under the staff above.
     ison_word_ids: set[int] = set()
@@ -2311,10 +2333,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
             built_slot: list[dict] = []
             if not melody and rests.get(index):
-                for _ in rests[index]:
+                for rest_x in sorted(rests[index]):
                     built_slot.append({
                         'notes': [],
-                        'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}],
+                        'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'x': rest_x}],
                         'clef': clef,
                         'key': keys[index],
                         'system': sys_id,
@@ -2361,6 +2383,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     'x': float(g['cx']),
                 })
             slot_bars[dst_slot] = built_slot
+            staff_bars[index] = built_slot
             if width == 1:
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
@@ -2442,7 +2465,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
         lyric_cols = sum(1 for col in cols_s if any(h.get('lyrics_all') or h.get('lyric') for h in col))
         if lyric_cols < 0.35 * len(cols_s):
             ocr_target_staves.append(s_idx)
+    dynamic_marks = vector_dynamics.glyphs(signs) + text_dynamics + (wedges or [])
+    timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     res_out = {
+        'dynamics': timed_marks,
         'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names,
         'notes': notes, 'part_notes': [pn for pn, _ in note_pairs],
         'staves': len(staves), 'systems': len({staff['system'] for staff in staves}),

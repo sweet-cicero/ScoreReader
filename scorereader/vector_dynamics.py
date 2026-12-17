@@ -1,0 +1,118 @@
+"""Read dynamic marks from music fonts, text, and straight PDF strokes."""
+from __future__ import annotations
+
+from itertools import chain
+
+from .dynamics import HAIRPINS, LEVELS
+
+# SMuFL uses separate letters and complete marks. A font can use both forms on one page.
+_SMUFL_NAMES = (
+    'p', 'm', 'f', 'r', 's', 'z', 'n', 'pppppp', 'ppppp', 'pppp', 'ppp', 'pp',
+    'mp', 'mf', 'pf', 'ff', 'fff', 'ffff', 'fffff', 'ffffff', 'fp', 'fz', 'sf', 'sfp',
+    'sfpp', 'sfz', 'sfzp', 'sffz', 'rf', 'rfz', 'crescendo', 'diminuendo',
+)
+SMUFL = {0xE520 + i: 'dynamic ' + name for i, name in enumerate(_SMUFL_NAMES)}
+SMUFL.update({0x1D18C + i: 'dynamic ' + name for i, name in enumerate(
+    ('r', 's', 'z', 'p', 'm', 'f', 'crescendo', 'diminuendo'))})
+SONATA = {
+    0x70: 'dynamic p', 0x50: 'dynamic mp', 0x66: 'dynamic f', 0x46: 'dynamic mf',
+    0xB9: 'dynamic pp', 0xB8: 'dynamic ppp', 0xC4: 'dynamic ff', 0xEC: 'dynamic fff',
+}
+_WORDS = {
+    'cresc': 'cresc.', 'crescendo': 'cresc.', 'decresc': 'decresc.', 'decrescendo': 'decresc.',
+    'dim': 'dim.', 'dimin': 'dim.', 'diminuendo': 'dim.',
+}
+
+
+def glyphs(signs: list[dict]) -> list[dict]:
+    """Join adjacent letters on the same baseline before assigning a mark to a staff."""
+    pieces = sorted((s for s in signs if s['kind'].startswith('dynamic ')), key=lambda s: s['x'])
+    runs = []
+    for s in pieces:
+        mark = s['kind'].split()[1]
+        x, y, size = s['x'], s['y'], s['size']
+        right = x + s['wide']
+        for run in reversed(runs):
+            combined = run['mark'] + mark
+            if (abs(y - run['y']) <= 0.08 * size and abs(x - run['right']) <= 0.1 * size
+                    and any(level.startswith(combined) for level in LEVELS)):
+                run['mark'] = combined
+                run['right'] = right
+                break
+        else:
+            runs.append(dict(x=x, y=y, size=size, right=right, mark=mark))
+
+    marks = []
+    for run in runs:
+        mark = run['mark']
+        if mark in HAIRPINS:
+            marks.append(dict(mark=mark, x=run['x'], x2=run['right'], y=run['y']))
+        elif mark in LEVELS:
+            # The music font baseline passes through the bottom of the letter body.
+            marks.append(dict(mark=mark, x=(run['x'] + run['right']) / 2, y=run['y'] - 0.13 * run['size']))
+    return marks
+
+
+def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Separate performance directions from lyrics and ison pitch names."""
+    marks, other = [], []
+    for w in words:
+        raw = w['text'].strip('()[]')
+        word = raw.lower().rstrip('.')
+        mark = _WORDS.get(word)
+        if mark is None and raw in LEVELS and raw != 'n':
+            mark = raw
+        if mark:
+            # A single letter in a syllable row and the English word "dim" are ambiguous.
+            if (len(raw) == 1 or raw.lower() == 'dim') and 'italic' not in w.get('fontname', '').lower():
+                size = float(w.get('size') or w['bottom'] - w['top'])
+                if any(k is not w and abs(k['bottom'] - w['bottom']) < 0.3 * size
+                       and max(k['x0'] - w['x1'], w['x0'] - k['x1']) < 2 * size
+                       and k['text'] not in LEVELS for k in words):
+                    mark = None
+        if mark:
+            marks.append(dict(mark=mark, x=(w['x0'] + w['x1']) / 2, y=(w['top'] + w['bottom']) / 2))
+        else:
+            other.append(w)
+    return marks, other
+
+
+def hairpins(page) -> list[dict]:
+    """Find pairs of opposite slopes with one closed end and one open end."""
+    arms = []
+    for obj in chain(page.lines, page.curves):
+        # The PDF line width can use local units. Test the page coordinates instead.
+        if any(step[0] in ('c', 'v', 'y') for step in obj.get('path') or ()):
+            continue
+        points = obj.get('pts') or []
+        if obj.get('fill') and not obj.get('stroke'):
+            # In a filled hairpin, the two inner edges meet at a second, false tip.
+            if len(points) != 7 or abs(points[0][0] - points[1][0]) < 11:
+                continue
+            edges = [(points[0], points[1]), (points[-2], points[-1])]
+        else:
+            edges = zip(points, points[1:])
+        for a, b in edges:
+            (x, y), (x2, y2) = sorted((a, b))
+            if x2 - x >= 8 and 0.25 < abs(y2 - y) <= min(14, 0.5 * (x2 - x)):
+                arms.append((x, x2, y, y2))
+    arms.sort()
+    found = []
+    for i, (x, x2, y, y2) in enumerate(arms):
+        for j in range(i + 1, len(arms)):
+            a, a2, b, b2 = arms[j]
+            if a - x > 1.5:
+                break
+            if abs(a2 - x2) > 1.5 or (b2 - b) * (y2 - y) >= 0:
+                continue
+            left, right = abs(y - b), abs(y2 - b2)
+            if min(left, right) > 1.6 or not 2.4 <= max(left, right) <= 20:
+                continue
+            mark = 'crescendo' if left < right else 'diminuendo'
+            mid = (y + y2 + b + b2) / 4
+            # Some drivers print both arms repeatedly with small offsets.
+            if any(m['mark'] == mark and abs(m['y'] - mid) <= 1.5 and abs(m['x'] - x) <= 1.5
+                   and abs(m['x2'] - x2) <= 1.5 for m in found):
+                continue
+            found.append(dict(mark=mark, x=(x + a) / 2, x2=(x2 + a2) / 2, y=mid))
+    return found
