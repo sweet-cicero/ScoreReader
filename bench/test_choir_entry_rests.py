@@ -7,6 +7,35 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_alternate_ending_over_a_dotted_rest_and_a_whole_rest(self):
+        staves = [dict(x0=30, x1=280, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=30, top=80, bottom=194)]
+        signs = [dict(kind='rest 2', x=80, y=92, wide=6, size=24),
+                 dict(kind='dot', x=89, y=89, wide=3, size=24),
+                 dict(kind='rest 4', x=155, y=80, wide=6, size=24),
+                 dict(kind='rest 1', x=80, y=182, wide=6, size=24)]
+        for x, y, up in [(230, 107, False), (80, 164, True), (130, 176, False),
+                         (180, 164, True), (180, 170, False), (230, 167, True), (230, 173, False)]:
+            signs.append(dict(kind='head half' if x == 80 else 'head black', x=x, y=y, wide=6, size=24))
+            lines.append(dict(x=x + 6, top=y - 21, bottom=y) if up else dict(x=x, top=y, bottom=y + 21))
+        words = [dict(text=t, x0=x, x1=x + 40, top=55, bottom=67) for x, t in [(83, 'Alternate'), (127, 'Ending')]]
+        result = vector._read(staves, signs, [], lines, [], words, '')
+        upper, lower = (part[0] for part in result['parts'])
+        self.assertEqual([(n['voice'], n['onset']) for n in upper['notes']], [(2, 3)])
+        self.assertEqual(sorted((r['voice'], r['length']) for r in upper['rests']), [(1, 4), (2, 3)])
+        self.assertEqual([n['onset'] for n in lower['notes']], [0, 1, 2, 2, 3, 3])
+        self.assertEqual([(m['text'], m['onset'], m['voice']) for m in result['markings']],
+                         [('Alternate Ending', 0, 1)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_dotted_rest_needs_a_matching_measure(self):
+        bar = dict(notes=[dict(x=230, voice=2, onset=0, length=1)])
+        for rest, edges, starts in [((150, 2), [], [80]), ((150, 1), [180], [80]), ((150, 1), [], [130])]:
+            self.assertFalse(vector._dotted_entry(bar, 4, 3, {80: 0}, [rest], edges, 6, starts))
+        self.assertEqual(bar['notes'][0]['onset'], 0)
+
     def test_opening_eighth_rest_opposite_a_silent_measure(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

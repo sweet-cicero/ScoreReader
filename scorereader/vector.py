@@ -2455,6 +2455,23 @@ def _entry_under_chord(bar: list, length: Fraction, voice: int) -> bool:
     return False
 
 
+def _centered_entry(plan, centered, space):
+    """Use a central rest when the opposite stem and the following notes confirm its voice."""
+    for bar in plan:
+        if len(bar) < 2 or len(bar[0]) != 1 or len(bar[1]) != 1:
+            continue
+        held, entry = bar[0][0], bar[1][0]
+        if held.get('rest') or entry.get('rest') or not held['head'].get('hollow'):
+            continue
+        voice = entry['voice']
+        if held['voice'] == voice or held['head'].get('whole'):
+            continue
+        for x, length in centered.items():
+            if abs(held['x'] - x) < 0.5 * space and _entry_under_chord(bar, length, voice):
+                bar[0].append(_voice_rest(x, length, voice))
+                break
+
+
 def _voice_rest(x, length, voice):
     return dict(x=x, length=length, voice=voice, rest=True, head={}, stem_x=None, place=0)
 
@@ -2754,6 +2771,24 @@ def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[floa
             bar['rests'] = pauses
             for grace in bar.get('graces', ()):
                 grace['onset'] += length
+            return True
+    return False
+
+
+def _dotted_entry(bar, duration, missing, dotted, wholes, edges, space, starts):
+    """Check a dotted half rest against the whole rest in the other voice."""
+    if missing != 3 or not dotted or not wholes or not bar['notes']:
+        return False
+    first = min(n['x'] for n in bar['notes'])
+    for x, voice in wholes:
+        if any(n['voice'] == voice for n in bar['notes']):
+            continue
+        if any(min(first, x) < edge < max(first, x) for edge in edges):
+            continue
+        pauses = {rx: Fraction(3) for rx, offset in dotted.items()
+                  if abs(offset) < 0.55 or (offset > 0) == (voice == 1)}
+        if _leading_rest(bar, missing, pauses, edges, space, starts):
+            bar['rests'].append(dict(x=x, voice=voice, onset=Fraction(0), length=duration))
             return True
     return False
 
@@ -3639,10 +3674,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             measure_keys = [key_at(bar[0][0]['x']) if bar else keys[index] for bar in plan]
             marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
             cues = [cue for cue in diamonds if cue['staff'] == index] if width == 1 and plan else []
-            if width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar) and not any(
-                abs(rx - col[0]['x']) <= 0.8 * gap
-                for rx in rests.get(index, ()) for bar in plan for col in bar if not col[0].get('rest')
-            ):
+            if (width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar)
+                    and not (index in voice_wholes and index in dotted_halves)
+                    and not any(abs(rx - col[0]['x']) <= 0.8 * gap for rx in rests.get(index, ())
+                                for bar in plan for col in bar if not col[0].get('rest'))):
                 # On a purely monophonic staff, stems flip up and down by pitch height while whole notes have
                 # no stem: keep the single melodic/bass line in voice 1 so intra-staff ties are never split.
                 for bar in plan:
@@ -3680,6 +3715,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if sys_id in offsets:
                 peers = [centered[s['index']] for s in sys_st if s is not staff and s['index'] in centered]
                 _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id], peers, centered.get(index))
+            if width > 1 and index in centered:
+                _centered_entry(plan, centered[index], gap)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             opening = []
             if len(sys_st) > 1 and melody and melody[0]:
@@ -3711,7 +3748,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         if left < x < opening[number]:
                             pauses.append(dict(x=x, voice=1, onset=onset, length=length))
                             onset += length
-                if sys_id in offsets or silent:
+                if any(n.get('rest') for n in bar):
                     pauses.extend(n for n in bar if n.get('rest'))
                     bar = [n for n in bar if not n.get('rest')]
                 built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
@@ -3841,7 +3878,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             leading = pauses
                             if index in voice_leading and len({n['voice'] for n in b_entry['notes']}) == 1:
                                 leading = {**pauses, **voice_leading[index]}
-                            if not (_leading_rest(b_entry, missing, leading, bars[index], staff['gap'], starts)
+                            if not (_dotted_entry(b_entry, ref_dur, missing, dotted_halves.get(index),
+                                                  voice_wholes.get(index), bars[index], staff['gap'], starts)
+                                    or _leading_rest(b_entry, missing, leading, bars[index], staff['gap'], starts)
                                     or _entry_rests(b_entry, missing, leading, bars[index], staff['gap'], peers)):
                                 b_entry['pad_to'] = ref_dur
                     parts[slot].append(b_entry)
