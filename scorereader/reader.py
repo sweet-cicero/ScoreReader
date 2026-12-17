@@ -24,6 +24,7 @@ from .meter import COMMON_ROWS, mid_signs, page_meter
 from . import meter as _meter_mod
 from . import piano
 from .music import MIDDLE, agree_lengths, bar_sums, build_staff, full_sum, held, key_alters, musicxml, pitch_of, staff_columns
+from .music import meter_change_bar as _meter_change_bar
 from . import music as _music
 from . import classify
 from . import grammar as _grammar
@@ -320,18 +321,6 @@ def _rest_length(rest: dict, empty_bar: bool, bar_beats: Fraction | None, solo_e
         if rest.get('hangs') and not rest.get('sits'):
             return bar_beats if (bar_beats is not None and empty_bar) else Fraction(4)
     return length
-
-
-def _meter_change_bar(cx: float, edges: list[float], note_xs: list[float], space: float) -> int:
-    """Maps a mid-staff meter change x-center to its governed bar index, advancing across an adjacent barline."""
-    m_idx = sum(1 for x in edges if x < cx)
-    if m_idx < len(edges):
-        next_bx = edges[m_idx]
-        prev_bx = edges[m_idx - 1] if m_idx > 0 else -1e9
-        if (next_bx - cx <= 1.25 * space and cx - prev_bx >= 3.0 * space
-                and not any(cx < nx < next_bx for nx in note_xs)):
-            m_idx += 1
-    return m_idx
 
 
 def _voice_free_before(cols: list[list[dict]], target_x: float) -> dict[int, Fraction]:
@@ -9480,9 +9469,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             letters = cues
             layers['ocr_breves'].extend(dict(m['head'], is_breve=True) for row in cues.values()
                                          for m in row if not m.get('unison'))
-    plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
-                                  bar_beats=prelim_beats)
-             for index, staff in enumerate(staves)}
+    def column_plan(index: int) -> list[list[list[dict]]]:
+        staff_heads = [head for head in heads if head['staff'] == index]
+        return staff_columns(staves[index], staff_heads, bars[index], space, bar_beats=prelim_beats,
+                             meter_changes=meter_changes.get(index))
+
+    plans = {index: column_plan(index) for index in range(len(staves))}
     # Guard against marks-free StemNet 0->1 flips caused by slurs/hairpins grazing a quarter-note stem tip:
     # if a metered integer-beat bar's voice total has an impossible 1/2-beat parity and holds a unique
     # marks-free StemNet 0->1 flip with no other fractional-beat notes or rests, revert it back to a quarter note.
@@ -9687,8 +9679,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             asym_unisons[0].setdefault('tails', {})[over_dir] = 1
                             reverted = True
             if reverted:
-                plans[index] = staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
-                                             bar_beats=prelim_beats)
+                plans[index] = column_plan(index)
     elif prelim_beats is None and not crisp_engraved_page and not _printed_photocopy_page:
         for index, staff in enumerate(staves):
             reverted_u = False
@@ -9714,8 +9705,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         h0.pop('stemnet_flip', None)
                         reverted_u = True
             if reverted_u:
-                plans[index] = staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
-                                             bar_beats=prelim_beats)
+                plans[index] = column_plan(index)
     # In metered 3/4 or 4/4 scores, an interior full bar with zero rests whose voice is 1 beat short of the
     # measure (2 beats in 3/4 or 3 beats in 4/4) with a unique undotted hollow half-note column while a sibling
     # voice or staff in the same system+measure sums to prelim_beats is a missed/faded dot when supported by
@@ -9848,8 +9838,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                     ev['head']['dot'] = True
                                 dotted_any = True
                 if dotted_any:
-                    plans[idx_s] = staff_columns(staff_s, [h for h in heads if h['staff'] == idx_s], bars[idx_s], space,
-                                                 bar_beats=prelim_beats)
+                    plans[idx_s] = column_plan(idx_s)
     # Normalize single-stem homophonic part slots across all systems on the page to voice 1.
     for slot in range(width):
         slot_indices = [idx for idx, st in enumerate(staves) if st['number'] == slot]

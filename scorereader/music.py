@@ -549,8 +549,21 @@ def _lower_chord_continues(previous: list[dict], whole: list[dict]) -> bool:
             and whole[0]['place'] > whole[1]['place'] > whole[2]['place'])
 
 
+def meter_change_bar(cx: float, edges: list[float], note_xs: list[float], space: float) -> int:
+    """Find the first bar of a new meter. The time signature can overlap the barline."""
+    m_idx = sum(1 for x in edges if x < cx)
+    if m_idx < len(edges):
+        next_bx = edges[m_idx]
+        prev_bx = edges[m_idx - 1] if m_idx > 0 else -1e9
+        if (next_bx - cx <= 1.25 * space and cx - prev_bx >= 3.0 * space
+                and not any(cx < nx < next_bx for nx in note_xs)):
+            m_idx += 1
+    return m_idx
+
+
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
-                  rests: list[dict] | None = None, bar_beats: Fraction | None = None) -> list[list[list[dict]]]:
+                  rests: list[dict] | None = None, bar_beats: Fraction | None = None,
+                  meter_changes: list[tuple[float, tuple[int, int, str | None]]] | None = None) -> list[list[list[dict]]]:
     """The notes and optional rests of a staff in bars and columns: each event has 'x', 'place', 'voice', 'head',
     'length', 'stem_x', and optional 'rest'. The events of a column begin together."""
     events = []
@@ -603,10 +616,20 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
     measures = [[] for _ in range(len(edges) + 1)]
     for event in events:
         measures[sum(1 for x in edges if x < event['x'])].append(event)
+    changes = {}
+    if meter_changes:
+        note_xs = [event['x'] for event in events if not event.get('rest')]
+        for cx, meter in meter_changes:
+            if meter and meter[1]:
+                changes[meter_change_bar(cx, edges, note_xs, space)] = Fraction(meter[0] * 4, meter[1])
     out = []
-    for measure in measures:
+    # Apply meter changes before we skip empty measures. Keep the meter for each set of columns.
+    targets = []
+    for slot, measure in enumerate(measures):
+        bar_beats = changes.get(slot, bar_beats)
         if not measure:
             continue
+        targets.append(bar_beats)
         # Columns: notes of two voices that stand at the same place along the staff, and the heads on one stem.
         columns = []
         for event in measure:
@@ -847,6 +870,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
             and staff_med_dx >= 2.5 * space
         )
         for bar_index, columns in enumerate(out):
+            bar_beats = targets[bar_index]
             for column in columns:
                 notes_col = [ev for ev in column if not ev.get('rest')]
                 voices_col = {ev['voice'] for ev in notes_col}
