@@ -1221,11 +1221,20 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
         med_gap = float(np.median(gaps)) if gaps else 0.0
         if med_gap > 0:
             split_i = 1 + int(np.argmax(gaps))
-            if gaps[split_i - 1] >= 1.65 * med_gap and split_i >= 2 and len(rows) - split_i >= 2:
+            gap = gaps[split_i - 1]
+            if gap >= 1.25 * med_gap and split_i >= 2 and len(rows) - split_i >= 2:
                 pref_r, suff_r = rows[:split_i], rows[split_i:]
                 n_pref = sum(1 for r in pref_r if r['key'] == key and r['miss'] <= 1.15)
-                if n_pref >= 2 and all(r['key'] == 0 for r in suff_r) and (
-                        suff_r[0].get('time') or gaps[split_i - 1] >= 1.9 * med_gap):
+                wide_break = gap >= 1.9 * med_gap or (gap >= 1.65 * med_gap and suff_r[0].get('time'))
+                # A short final staff can separate two hymns even when the vertical gap is small.
+                # An assumed key signature on the next hymn can hide its first note.
+                last, first = staves[split_i - 1], staves[split_i]
+                short_end = (
+                    len(suff_r) >= 3 and all(r.get('clef') and not r.get('signs') for r in suff_r)
+                    and all(r['key'] == key and r['miss'] <= KEY_SYSTEM and not r.get('weak') for r in pref_r[-2:])
+                    and 0 < last['x1'] - last['x0'] <= 0.72 * (first['x1'] - first['x0'])
+                )
+                if n_pref >= 2 and all(r['key'] == 0 for r in suff_r) and (wide_break or short_end):
                     for idx in range(split_i, len(rows)):
                         keys[idx] = 0
         # Evenly-spaced pre-lined manuscript paper where a new C-major section opens mid-page with an explicit
