@@ -77,8 +77,8 @@ import numpy as np
 
 from . import setting
 from .page import clean_page, flat_paper
-from .staves import draw, find_staves
-from .systems import find_systems, lost_staves
+from .staves import draw, find_staves, ink_mask
+from .systems import find_systems, joined, lost_staves
 
 
 PAGE_MAX = 17.0     # inches: a longer PDF page is a picture that was kept with no size of its own
@@ -189,6 +189,14 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
             img_area = sum(max(0.0, float(im.get('width', 0.0))) * max(0.0, float(im.get('height', 0.0))) for im in pg.images)
             n_strokes = len(pg.lines) + len(pg.rects) + len(pg.curves)
             if narrow_only and img_area < 0.45 * pg_area and n_strokes < 20:
+                # A short choral response can occupy one small image on a page of text.
+                # Require a common opening barline and aligned notes after the clefs.
+                if len(staves) == 2:
+                    upper, lower = staves
+                    if abs(upper['left'] - lower['left']) <= min(upper['space'], lower['space']):
+                        link = joined(ink_mask(grey), upper, lower)
+                        if link['opening'] >= 0.8 and (link['step'] or 0) >= 0.5:
+                            return False
                 return True
             if page == 1 and len(pdf.pages) >= 4 and len(staves) == 1 and img_area < 0.40 * pg_area and len(pg.rects) >= 100:
                 sy = gh / max(1.0, float(pg.height))
