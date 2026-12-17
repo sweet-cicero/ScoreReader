@@ -43,6 +43,16 @@ class NavigationPositionTest(unittest.TestCase):
         event, = markings.attach([_staff()], {0: bars}, signs)
         self.assertEqual((event['bar'], event['onset']), (0, 0))
 
+    def test_ending_description_beside_a_coda_caption(self):
+        bars = [dict(notes=[_note(95), _note(150, 1)])]
+        coda = dict(mark='coda', text='Coda', staff=0, x=75, y=66, box=[55, 60, 95, 72])
+        label = dict(mark='repeat', text='(Final ending)', staff=0, x=155, y=67,
+                     box=[123, 60, 187, 74], target_x=133)
+        for caption, onset in [(coda, 0), (dict(coda, y=48), 1)]:
+            events = markings.attach([_staff()], {0: bars}, [caption, label])
+            self.assertEqual(events[-1]['onset'], onset)
+            self.assertEqual(events[-1]['text'], '(Final ending)')
+
     def test_capitals_between_staves(self):
         staves = [_staff(), _staff(240)]
         sign, = expression.vector(_words('TWICE', 490, 191), staves)

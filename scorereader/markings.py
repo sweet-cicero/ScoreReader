@@ -461,6 +461,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
                 left, _, right, _ = symbol['box']
                 first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)
+                # An ending description beside a Coda caption starts at the same note.
+                if symbol.get('text', '').lower() in ('(final ending)', '(alternate ending)', '(last time)'):
+                    caption = next((m for m in symbols if m['mark'] == 'coda' and 'box' in m
+                                    and m.get('staff') == i and 0 <= left - m['box'][2] <= 4 * space
+                                    and abs(m['y'] - symbol['y']) < space), None)
+                    if caption:
+                        symbol = dict(symbol, target_x=caption.get('target_x', caption['x']))
                 if (first is not None and symbol.get('after_note') and left <= first <= right
                         and abs(symbol['target_x'] - first) <= space):
                     # A count above the first sung note can follow a silent measure.
