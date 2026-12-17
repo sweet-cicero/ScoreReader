@@ -144,6 +144,19 @@ def test_slur_over_lyric_extension() -> None:
         assert detect(layers, staves) == []
 
 
+def test_nested_slurs() -> None:
+    # A long slur and two short slurs can look like a pair of hairpins.
+    grey = np.full((400, 1100), 255, np.uint8)
+    for start, end, height in ((100, 900, 45), (100, 470, 25), (470, 900, 25)):
+        x = np.arange(start, end + 1)
+        t = (x - start) / (end - start)
+        y = 220 + 4 * height * t * (1 - t)
+        points = np.column_stack((x, y)).astype(np.int32)
+        cv2.polylines(grey, [points], False, 0, 4, cv2.LINE_AA)
+    layers = dict(ink=(grey < 140).astype(np.uint8), space=22, grey=grey)
+    assert detect(layers, [dict(rows=[40, 60, 80, 100, 120])]) == []
+
+
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
@@ -154,4 +167,5 @@ if __name__ == '__main__':
     test_hairpin_through_meter()
     test_open_tip_and_slurs()
     test_slur_over_lyric_extension()
+    test_nested_slurs()
     print('Hairpin tests passed.')

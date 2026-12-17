@@ -247,6 +247,10 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     # A lyric extension and part of a slur can give one horizontal edge.
     if tilt > 0.77 and (coverage < 0.50 or span < 0.85 * width):
         return None
+    # A segment of two long slurs can form a narrow angle far from both ends of the component.
+    inset = min(tip, width - 1 - tip, end, width - 1 - end)
+    if inset > space and coverage < 0.70:
+        return None
     if density > 0.50 or support.min() < 0.48:
         return None
     if span < 12 * space:
