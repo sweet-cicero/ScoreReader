@@ -145,6 +145,15 @@ def _reach(ink: np.ndarray, staff: dict, down: bool, limits: tuple[float, float]
     return float(most)
 
 
+def _clear_cut(ink: np.ndarray, line: list, left: int, right: int, cut: int) -> bool:
+    """Check for thin stems between the sampled columns before a large change to the cut."""
+    for x in range(int(left), int(right)):
+        row = round(line_y(line, x)) + cut
+        if ink[max(0, row - CUT_MARGIN):row + CUT_MARGIN + 1, x].any():
+            return False
+    return True
+
+
 def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> list[tuple[float, float]]:
     """For each system: the px to keep over its first line and under its last line. Between two systems, the cut is
     the emptiest row in the lower part of the gap (the words under a staff belong to the staff over them)."""
@@ -184,12 +193,13 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
                 if smooth[earlier] == 0 or (wide_gap and smooth[earlier] < smooth[cut]):
                     cut = earlier
                 elif not wide_gap:
-                    # A dot above a letter can leave very little ink near the middle.
-                    # Look back one staff space for a blank row before the dot.
-                    lower = max(first, start - int(following['space']))
+                    # A dot or a thin hairpin can leave very little ink near the middle.
+                    lower = max(first, start - round(2 * following['space']))
                     blank = np.flatnonzero(smooth[lower:start] == 0)
                     if blank.size:
-                        cut = lower + int(blank[-1])
+                        candidate = lower + int(blank[-1])
+                        if start - candidate <= following['space'] or _clear_cut(ink, last['lines'][4], x0, x1, candidate):
+                            cut = candidate
         keep_under.append((float(cut), gap))
     cuts = []
     for number, system in enumerate(systems):

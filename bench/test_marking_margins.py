@@ -50,6 +50,20 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertGreaterEqual(first['bottom'], row + 65)
         self.assertLess(second['lines'][0][0] - second['top'], 80)
 
+    def test_high_direction_and_thin_stem(self):
+        staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
+        self.grey[211:225, 360:364] = 0
+        self.grey[230:292, 360:372] = 0
+        result, (_, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0] + 300
+        row = round(second['lines'][0][0])
+        self.assertFalse(result[row - 89:row - 75, col:col + 4].any())
+        # A stem between the sampled columns must stay with the first staff.
+        self.grey[158:215, 301] = 0
+        result, (first, _) = clean_page(self.grey, staves, [[0], [1]])
+        row = round(first['lines'][0][-1])
+        self.assertFalse(result[row:row + 55, first['x'][0][0] + 241].any())
+
     def test_direction_beside_a_short_cue(self):
         staves = [_staff(self.grey, 80, 220), _staff(self.grey, 200)]
         self.grey[168:178, 500:575] = 0
