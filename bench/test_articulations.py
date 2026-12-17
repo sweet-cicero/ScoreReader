@@ -163,6 +163,36 @@ class ArticulationTest(unittest.TestCase):
         cv2.circle(self.bare, (505, 62), 5, 1, -1)
         self.assertEqual(self.read(), [])
 
+    def test_tenutos_above_upstems(self):
+        for head in self.heads:
+            head['stems'] = [dict(direction='up', end=76)]
+        # Three handwritten strokes have different widths. One touches the end of the stem.
+        cv2.rectangle(self.bare, (95, 59), (114, 62), 1, -1)
+        cv2.rectangle(self.bare, (211, 72), (232, 78), 1, -1)
+        cv2.rectangle(self.bare, (328, 57), (357, 63), 1, -1)
+        cv2.rectangle(self.bare, (454, 56), (469, 60), 1, -1)
+        row = dict(x0=430, x1=500, top=53, bottom=71)
+        layers = dict(bare=self.bare, words=[row])
+        marks = detect(layers, [self.staff], self.heads)
+        self.assertCountEqual([(m['mark'], m['target_x']) for m in marks],
+                              [('tenuto', 100), ('tenuto', 220), ('tenuto', 340)])
+        self.bare[:80, :130] = 0
+        self.assertEqual(detect(layers, [self.staff], self.heads), [])
+
+    def test_sparse_hyphens_and_lyric_overline(self):
+        for x in (100, 220, 340):
+            cv2.rectangle(self.bare, (x - 8, 224), (x + 8, 227), 1, -1)
+        cv2.rectangle(self.bare, (450, 224), (470, 227), 1, -1)
+        cv2.ellipse(self.bare, (460, 242), (8, 8), 0, 0, 360, 1, 3)
+        words = [dict(x0=80, x1=365, top=210, bottom=243, few=True)]
+        self.assertEqual(detect(dict(bare=self.bare, words=words), [self.staff], self.heads), [])
+
+    def test_staff_and_ledger_fragments(self):
+        cv2.rectangle(self.bare, (90, 99), (110, 100), 1, -1)
+        cv2.rectangle(self.bare, (204, 198), (236, 201), 1, -1)
+        cv2.rectangle(self.bare, (325, 227), (355, 228), 1, -1)
+        self.assertEqual(self.read(), [])
+
     def test_cue_tenuto(self):
         self.bare[:, 60:140] = 0
         cv2.ellipse(self.bare, (100, 130), (5, 4), -20, 0, 360, 1, -1)

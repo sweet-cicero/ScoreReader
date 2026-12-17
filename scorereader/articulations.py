@@ -666,6 +666,51 @@ def _choir_dots(bare: np.ndarray, stats: np.ndarray, staves: list[dict],
                 out.extend(m for m in c if (m['staff'], m['target_x']) not in known)
 
 
+def _written_tenutos(bare: np.ndarray, stats: np.ndarray, staff: dict, heads: list[dict],
+                     words: list[dict] | tuple, index: int) -> list[dict]:
+    """Find short strokes above upstems on a page with a clear tenuto."""
+    sp = staff['space']
+    top = staff['rows'][0]
+    left, row, width, height, area = stats.T
+    keep = ((left >= staff['x0']) & (left <= staff['x1']) & (row >= top - 3.5 * sp) & (row <= top - 0.6 * sp)
+            & (width >= 0.72 * sp) & (width <= 1.9 * sp) & (height >= 0.17 * sp) & (height <= 0.36 * sp)
+            & (width >= 3 * height) & (area >= 0.5 * width * height))
+    out = []
+    for x, y, w, h, _ in stats[keep]:
+        cx, cy = float(x + w / 2), float(y + h / 2)
+        if any(r['x0'] <= cx <= r['x1'] and r['top'] <= cy <= r['bottom'] for r in words):
+            continue
+        target = _near_head(heads, cx, cy, sp, 'tenuto')
+        if (target is None or abs(target['cx'] - cx) > 0.7 * sp
+                or not 2.5 * sp < target['cy'] - cy < 4.5 * sp):
+            continue
+        if not any(s.get('direction') == 'up' and -0.2 * sp < s['end'] - cy < 1.15 * sp
+                   for s in target.get('stems', ())):
+            continue
+        if _clear(bare, x, y, w, h, sp):
+            out.append(dict(mark='tenuto', x=cx, y=cy, staff=index, target_x=float(target['cx'])))
+    return out
+
+
+def _tenuto_fragment(bare: np.ndarray, staff: dict, x: int, y: int, w: int, h: int, fill: float) -> bool:
+    """Reject staff lines, page edges, and text strokes that overlap a note column."""
+    sp = staff['space']
+    cy = y + h / 2
+    top, bottom = staff['rows'][0], staff['rows'][4]
+    if any(abs(cy - line) < 0.07 * sp for line in staff['rows']):
+        return True
+    if h < 0.14 * sp and (w < 0.94 * sp or w > 1.3 * sp or fill < 0.9):
+        return True
+    if h < 0.17 * sp and fill < 0.77 and (cy < top or cy > bottom):
+        return True
+    # An overline on a lyric vowel sits immediately above the letter.
+    if cy > bottom + sp:
+        below = bare[y + h + round(0.25 * sp):y + h + round(1.25 * sp), x:x + w]
+        if below.size and below.mean() > 0.27 and below.any(axis=0).mean() > 0.75:
+            return True
+    return False
+
+
 def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
     """Return the printed symbols and the note positions on the clean page."""
     if not heads or not staves:
@@ -682,10 +727,11 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
     left, row, width, height, _ = stats.T
     words = layers.get('words') or ()
 
-    def in_words(cx: float, cy: float, mark: str, fill: float = 1.0) -> bool:
+    def in_words(cx: float, cy: float, mark: str, fill: float = 1.0, span: float = 1.0) -> bool:
         # A group of tenuto marks can produce a sparse text row without a single letter.
         for row in words:
-            if row.get('few') and (mark == 'breath-mark' or (mark == 'tenuto' and fill >= 0.75)):
+            if row.get('few') and (mark == 'breath-mark' or
+                                   (mark == 'tenuto' and fill >= 0.95 and 0.95 <= span <= 1.3)):
                 continue
             if row['x0'] <= cx <= row['x1'] and row['top'] <= cy <= row['bottom']:
                 return True
@@ -715,7 +761,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         for cx, cy, target_x in _between_heads(bare, own, sp):
             # The two edges of a printed staff line can survive the removal of its center.
-            if min(abs(line - cy) for line in staff['rows']) <= max(1, staff.get('thick', 0.1 * sp) / 2):
+            if min(abs(line - cy) for line in staff['rows']) <= max(1, staff.get('thick', 0.1 * sp) / 2, 0.08 * sp):
                 continue
             out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=target_x))
         joined = ((left >= staff['x0']) & (left <= staff['x1']) & (row > top - 5 * sp)
@@ -771,7 +817,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     continue
                 mark = 'breath-mark'
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:
-                if sw > 1.54 and sh < 0.13:
+                if _tenuto_fragment(bare, staff, x, y, w, h, fill):
                     continue
                 if fill < 0.77:
                     # A slur can add a short spur to a horizontal stroke.
@@ -785,12 +831,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 continue
             stem_dot = dots.get((cx, cy)) if mark == 'staccato' else None
             target = stem_dot or _near_head(own, cx, cy, sp, mark)
-            if target is None or (not stem_dot and mark != 'accent' and in_words(cx, cy, mark, fill)):
+            if target is None or (not stem_dot and mark != 'accent' and in_words(cx, cy, mark, fill, sw)):
                 continue
             if mark in ('staccato', 'tenuto'):
                 if mark == 'tenuto' and abs(target['cx'] - cx) > 0.4 * sp and abs(target['cy'] - cy) < 2.1 * sp:
                     continue
-                if mark == 'tenuto' and sw > 1.54 and (abs(rel + 1) < 0.18 or abs(rel - 5) < 0.18):
+                if mark == 'tenuto' and sw > 1.45 and (-1.2 < rel < -0.4 or 4.4 < rel < 5.2):
                     continue
                 if mark == 'staccato':
                     if cy > bottom and _lyric_dot(bare, cx, cy, sp, words):
@@ -834,6 +880,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         _quarter_dots(stats[keep], staff, own, out, i)
         if len(own) >= 3:
             _accent_rows(labels, stats, keep, staff, own, i, out)
+    known = {(m['staff'], m['target_x']) for m in out if m['mark'] == 'tenuto'}
+    if known:
+        strokes = [m for i, staff in enumerate(staves)
+                   for m in _written_tenutos(bare, stats, staff, by_staff[i], words, i)]
+        if any((m['staff'], m['target_x']) in known for m in strokes):
+            out.extend(m for m in strokes if (m['staff'], m['target_x']) not in known)
     _choir_dots(bare, stats, staves, by_staff, out)
     _accents(bare, staves, by_staff, out)
     return out
