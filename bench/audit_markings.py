@@ -27,7 +27,7 @@ import numpy as np
 
 from bench.check_accidental_exports import compare as compare_pitches
 from bench.test_abc_roundtrip import (
-    _parts_strict_flags, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
+    _parts_strict_flags, _xml_marks, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
 )
 from scorereader import cli
 from scorereader.abc_export import to_abc
@@ -56,6 +56,41 @@ def check_exports(parts: list, names: dict, xml: str | None = None, *, parsed_ab
     except Exception as exc:
         failures['abc'] = repr(exc)
     return failures
+
+
+def _page_profiles(parts: list, width: int) -> list:
+    """Keep the order of the marked parts when a page omits a staff."""
+    profiles = []
+    for part in parts:
+        marks = Counter()
+        for index, bar in enumerate(part):
+            for key, count in _xml_marks(bar).items():
+                # The join copies common repeat barlines to empty padding bars.
+                if key not in (('barline', 'repeat_forward'), ('barline', 'repeat_backward')):
+                    marks[index, key] = count
+        if marks or len(parts) == width:
+            profiles.append(marks)
+    return profiles
+
+
+def _checked_join(pages: list) -> tuple:
+    """Check for lost marks before the export can hide a change in the joined parts."""
+    width = max(len(page['parts']) for page in pages)
+    expected = [(max(map(len, page['parts']), default=0), _page_profiles(page['parts'], width))
+                for page in pages]
+    parts, names = join_pages(pages)
+    total = sum(length for length, _ in expected)
+    if len(parts) != width or any(len(part) != total for part in parts):
+        raise ValueError(f'The joined score must have {width} parts and {total} bars per part.')
+    offset = 0
+    for length, source in expected:
+        actual = _page_profiles([part[offset:offset + length] for part in parts], width)
+        if len(source) < width:
+            actual = [marks for marks in actual if marks]
+        if source != actual:
+            raise ValueError(f'The join changed marks in bars {offset} through {offset + length - 1}.')
+        offset += length
+    return parts, names
 
 
 def _directions(parts: list) -> Counter:
@@ -254,7 +289,7 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
         if len(results) < 2:
             continue
         try:
-            parts, names = join_pages(results)
+            parts, names = _checked_join(results)
             failures = check_exports(parts, names)
             if split_voices:
                 failures.update(check_split(parts, names))

@@ -40,6 +40,8 @@ python -m bench.audit_markings out/oca-music out/antiochian-music --jobs 4 --out
 ```
 
 The audit uses each page reader and checks both MusicXML and ABC. It also checks the joined parts of each multipage score.
+The audit compares marks before and after the join. It allows the join to copy repeat barlines to padding bars.
+If a page omits a part, the check uses the order of the marked parts.
 The checks compare the export with the marks that the reader assigned to events.
 An export can pass when the reader misses a mark or selects the wrong staff.
 Review pages with no detected staff separately. The audit records those pages and returns a nonzero exit code.
