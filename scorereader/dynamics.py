@@ -117,6 +117,22 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     row = [m['y'] for m in marks if abs(m['y'] - symbol['y']) <= 0.65 * space]
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
+    i, side, space = owner
+    if side == 'above' and i >= 2 and 'rows' in staves[i]:
+        # A smaller pair of staves below the choir shares one row of piano dynamics.
+        choir, upper, lower = staves[i - 2:i + 1]
+        system = lower.get('system')
+        if (system is not None and choir.get('system') == upper.get('system') == system
+                and (i + 1 == len(staves) or staves[i + 1].get('system') != system)
+                and 0.95 * space <= upper.get('space', 0) <= 1.05 * space
+                and choir.get('space', 0) >= 1.1 * space
+                and upper['rows'][2] < lower['rows'][2]
+                and 0.38 <= (lower['rows'][2] - symbol['y']) /
+                    (lower['rows'][2] - upper['rows'][2]) <= 0.55
+                and anchors.get(i - 1)
+                and not any(m['mark'] in LEVELS and abs(m['x'] - symbol['x']) <= 2 * space
+                            and 2 * space < upper['rows'][2] - m['y'] < 8 * space for m in marks)):
+            owner = _staff(staves, dict(symbol, staff=i - 1)) or owner
     if symbol['mark'] not in HAIRPINS:
         return owner
     i, side, space = owner

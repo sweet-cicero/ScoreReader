@@ -118,6 +118,19 @@ class DynamicsTest(unittest.TestCase):
         separate, = staff_columns(staff, heads, [], 10)
         self.assertEqual(len(separate), 3)
 
+    def test_piano_dynamics_below_choir(self):
+        staves = [dict(rows=[top + i * space for i in range(5)], space=space,
+                       x0=10, x1=400, system=0) for top, space in [(10, 12), (170, 10), (310, 10)]]
+        marks = [dict(mark='mf', x=80, y=270), dict(mark='p', x=130, y=295)]
+        bars = {1: self.bars[0], 2: self.bars[1]}
+        result = attach(staves, bars, marks)
+        self.assertEqual([(r['staff'], r['placement']) for r in result], [(1, 'below'), (2, 'above')])
+        separate = attach(staves, bars, [marks[0], dict(mark='f', x=82, y=152)])
+        self.assertEqual([(r['staff'], r['mark']) for r in separate], [(1, 'f'), (2, 'mf')])
+        staves[0]['system'] = -1
+        result = attach(staves, bars, marks[:1])
+        self.assertEqual(result[0]['staff'], 2)
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)
