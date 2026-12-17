@@ -41,3 +41,35 @@ def test_matching_levels_on_opposite_voices_under_sustained_notes():
     levels[1]['mark'] = 'mf'
     result = attach(_staves(2), bars, levels)
     assert [(m['voice'], m['onset']) for m in result] == [(1, 1), (1, 2)]
+
+
+def test_shared_level_after_a_full_bar_of_rests():
+    first = dict(notes=[], rests=[dict(x=70, onset=0, length=4, voice=1)])
+    chord = _bar((155, 0, 1, 1), (155, 0, 1, 2), (220, 1, 0.5, 1), (220, 1, 0.5, 2))
+    mark = dict(mark='mf', x=183, y=75)
+    staves = _staves(1)
+    staves[0]['barlines'] = [130, 290]
+    result, = attach(staves, {0: [first, chord]}, [mark])
+    assert (result['bar'], result['onset'], result['voice']) == (1, 0, 1)
+    # A level near the second attack still applies to that attack.
+    assert attach(staves, {0: [first, chord]}, [dict(mark, x=215)])[0]['onset'] == 1
+    # A sounding part in the preceding bar changes the interpretation.
+    first['notes'] = _bar((70, 0, 4, 2))['notes']
+    assert attach(staves, {0: [first, chord]}, [mark])[0]['onset'] == 1
+
+
+def test_shared_level_during_a_sustained_soprano_note():
+    top = _bar((50, 0, 1, 1), (50, 0, 1, 2), (120, 1, 4, 1), (120, 1, 2, 2), (220, 3, 2, 2))
+    lower = _bar((50, 0, 1, 1), (50, 0, 1, 2), (120, 1, 2, 1), (120, 1, 2, 2),
+                 (220, 3, 2, 1), (220, 3, 2, 2))
+    bars = {0: [top], 1: [lower]}
+    mark = dict(mark='mf', x=210, y=75)
+    staves = _staves(2)
+    result, = attach(staves, bars, [mark])
+    assert (result['staff'], result['onset'], result['voice']) == (0, 3, 1)
+    assert attach(staves, bars, [dict(mark, y=155)])[0]['voice'] == 2
+    staves[1]['system'] = 1
+    assert attach(staves, bars, [mark])[0]['voice'] == 2
+    staves[1]['system'] = 0
+    lower['notes'].pop()
+    assert attach(staves, bars, [mark])[0]['voice'] == 2

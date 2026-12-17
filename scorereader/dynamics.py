@@ -619,6 +619,12 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     passing = scan and x - first.x > space and len({p.voice for p in shared}) == 1
     between = not scan and x - first.x > (1.25 if first.length < 1 else 2) * space
     if symbol['mark'] in LEVELS and (passing or between):
+        # A level above the first chord after a full bar of rests can clear an upward stem.
+        if (between and not first.onset and first.bar and symbol['y'] < staff['lines'][0]
+                and len({p.voice for p in shared}) > 1):
+            previous = [p for p in points if p.bar == first.bar - 1]
+            if previous and all(p.rest for p in previous):
+                return min(shared, key=lambda p: p.voice)
         # Near the midpoint, prefer a shared entry after the preceding note.
         after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)
         if (after and after.x - x <= x - first.x + (0.25 if scan or first.length > 2 else 1.25) * space
@@ -1498,6 +1504,16 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
             paired = _paired_entry(i, symbol, first, space, original, staves, anchors[i])
             if paired is not None:
                 events[j] = i, symbol, paired, None, side, space
+                continue
+            # A level above a held soprano note can mark an attack in the other three voices.
+            if (side == 'above' and first.voice == 2 and i + 1 in anchors and not symbol.get('repeat')
+                    and staves[i + 1].get('system') == staves[i]['system']
+                    and any(p.bar == first.bar and p.voice == 1 and not p.rest and p.onset < first.onset
+                            and p.length == 2 * first.length and p.onset + p.length == first.onset + first.length
+                            for p in anchors[i])
+                    and len({p.voice for p in anchors[i + 1] if p.time == first.time and not p.rest
+                             and abs(p.x - first.x) <= space}) >= 2):
+                events[j] = i, symbol, replace(first, voice=1), None, side, space
                 continue
         # Piano dynamics can sit before a shared entrance after a dotted half note.
         if (side == 'below' and 'rows' in staves[i] and i + 1 in anchors and first.length == Fraction(1, 2)
