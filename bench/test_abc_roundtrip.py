@@ -647,7 +647,13 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif deco in _DIRECTIONS:
                             markings.append({'onset': pos, 'mark': _DIRECTIONS[deco]})
                         elif deco in {'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'}:
-                            dynamics.append({'onset': pos, 'mark': deco})
+                            level = {'onset': pos, 'mark': deco}
+                            # The pass instruction must immediately precede the printed level.
+                            if markings and markings[-1]['onset'] == pos and markings[-1]['mark'] == 'repeat':
+                                ordinal = re.search(r'"[\^_](\d+)(?:st|nd|rd|th) time:"$', b_content[:i], re.I)
+                                if ordinal:
+                                    level['pass_number'] = int(ordinal[1])
+                            dynamics.append(level)
                         elif deco in {'crescendo(', 'crescendo)', 'diminuendo(', 'diminuendo)'}:
                             kind = deco[:-1]
                             stop = deco.endswith(')')
@@ -1091,6 +1097,12 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
                           for d in parsed['dynamics'])
     assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
 
+    passes = sorted((_frac(d['onset']), d['pass_number'], d['mark']) for d in bar.get('dynamics', ())
+                    if 'pass_number' in d and int(d.get('voice', 1)) == voice)
+    if passes:
+        actual = sorted((d['onset'], d['pass_number'], d['mark']) for d in parsed['dynamics'] if 'pass_number' in d)
+        assert actual == passes, f'{label} repeat levels {actual} != {passes}'
+
     expected = []
     for item in bar.get('markings', ()):
         if int(item.get('voice', 1)) != voice:
@@ -1245,7 +1257,8 @@ def _xml_marks(bar: dict) -> Counter:
             text = '' if mark in ('segno', 'coda') else item.get('text') or DIRECTIONS.get(mark, '')
             if field == 'dynamics' and word_mark(mark):
                 text = item.get('text', mark)
-            marks[(mark, int(item.get('voice', 1)), _frac(item['onset']), side, text, item.get('number', 1))] += 1
+            marks[(mark, int(item.get('voice', 1)), _frac(item['onset']), side, text,
+                   item.get('number', 1), item.get('pass_number'))] += 1
     for field in ('notes', 'rests', 'graces'):
         for n in bar.get(field, ()):
             time = int(n.get('voice', 1)), _frac(n['onset'])
@@ -1854,6 +1867,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     for symbol in el.findall('direction-type/*'):
                         item = {'onset': onset, 'voice': int(el.findtext('voice') or 1),
                                 'placement': el.get('placement', 'below')}
+                        sound = el.find('sound')
+                        if sound is not None and sound.get('time-only', '').isdigit():
+                            item['pass_number'] = int(sound.get('time-only'))
                         if symbol.tag == 'wedge':
                             number = int(symbol.get('number', 1))
                             item['number'] = number

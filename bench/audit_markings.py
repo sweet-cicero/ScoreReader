@@ -61,7 +61,7 @@ def check_exports(parts: list, names: dict, xml: str | None = None, *, parsed_ab
 def _directions(parts: list) -> Counter:
     # A split can change the part and voice. Each direction must keep its bar and onset.
     return Counter((index, group, item['mark'], item['onset'], item.get('text'), item.get('placement'),
-                    item.get('number', 1))
+                    item.get('number', 1), item.get('pass_number'))
                    for part in parts for index, bar in enumerate(part)
                    for group in ('dynamics', 'markings') for item in bar.get(group, ()))
 

@@ -42,8 +42,17 @@ class ExpressionTest(unittest.TestCase):
         xml = musicxml(parts)
         root = ElementTree.fromstring(xml)
         self.assertEqual([s.get('time-only') for s in root.findall('.//direction/sound')], list('112233'))
-        self.assertIn('"^1st time:"!p!"^2nd time:"!mp!"^3rd time:"!mf!', to_abc(parts))
+        from bench.test_abc_roundtrip import assert_abc_markings, parse_abc
+
+        abc = to_abc(parts)
+        self.assertIn('"^1st time:"!p!"^2nd time:"!mp!"^3rd time:"!mf!', abc)
         self.assertEqual(check_exports(parts, {}, xml), {})
+        # Swapping levels keeps the set of marks and their onsets unchanged.
+        swapped = abc.replace('!p!"^2nd time:"!mp!', '!mp!"^2nd time:"!p!')
+        with self.assertRaisesRegex(AssertionError, 'repeat levels'):
+            assert_abc_markings(parts, parse_abc(swapped, strict_meter=False))
+        wrong_pass = xml.replace('time-only="1"', 'time-only="3"')
+        self.assertIn('musicxml', check_exports(parts, {}, wrong_pass))
         self.assertEqual(check_split(parts, {}), {})
         words[4]['x0'] = 116
         self.assertFalse(expression._refrain_passes(words, _STAVES))
