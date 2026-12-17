@@ -31,6 +31,8 @@ def _shape(piece: np.ndarray, space: float) -> tuple[str, float] | None:
     if not (-0.12 * space <= min(left, right) <= 0.70 * space and 0.34 * space < spread < 4.4 * space):
         return None
     tilt = 0.53 if width > 5 * space and keep.mean() > 0.90 else 0.40
+    if tilt > 0.40 and error[keep].mean() > 0.035 * space:
+        tilt = 0.40
     if abs(ends[0].mean() - ends[1].mean()) > tilt * spread:
         return None
 
@@ -87,6 +89,15 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         for item in _detect(pale[rows], space, rows):
             if not any(_overlap(m, item, space) for m in found):
                 found.append(item)
+    for item in _paired(ink[rows], space, rows):
+        conflicts = [m for m in found if _overlap(m, item, 1.1 * space)]
+        if not conflicts:
+            found.append(item)
+        elif all(old['mark'] == item['mark'] and item['x2'] - item['x'] > old['x2'] - old['x'] + space
+                 and item['x'] <= old['x'] + space and item['x2'] >= old['x2'] - space for old in conflicts):
+            for old in conflicts:
+                found.remove(old)
+            found.append(item)
     return found
 
 
@@ -131,6 +142,14 @@ def _detect(ink: np.ndarray, space: float, rows: np.ndarray) -> list[dict]:
             item = dict(mark=mark, x=float(x + left), x2=float(x + right), y=float(rows[top + round(center)]))
             if not any(_overlap(m, item, 1.2 * space) for m in found):
                 found.append(item)
+            # An outward and an inward wedge can share a slur.
+            if mark == 'diminuendo' and left > 6 * space:
+                other = _crossed(ink[top:y + h + margin, x:x + round(left)], space)
+                if other and other[3] == 'crescendo':
+                    a, b, cy, name = other
+                    item = dict(mark=name, x=float(x + a), x2=float(x + b), y=float(rows[top + round(cy)]))
+                    if not any(_overlap(m, item, 1.2 * space) for m in found):
+                        found.append(item)
     return found
 
 
@@ -192,7 +211,8 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     if abs(slope) < 0.017:
         return None
     tip = (fit[0, 0] - fit[0, 1]) / slope
-    if not -0.68 * space <= tip <= width + 0.68 * space:
+    allowance = space if width > 15 * space else 0.68 * space
+    if not -allowance <= tip <= width + allowance:
         return None
     x = np.arange(width)
     lines = x[:, None] * fit[1] + fit[0]
@@ -224,14 +244,26 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     density = piece[center[outer].round().astype(int).clip(0, height - 1), x[outer]].mean()
     support = hit[inside].mean(axis=0)
     coverage = len(matched) / span
-    if density > 0.20 or support.min() < 0.48:
+    if density > 0.50 or support.min() < 0.48:
         return None
+    if span < 12 * space:
+        # Two slurs can appear to meet inside a larger component.
+        if span < 8 * space and min(tip, width - 1 - tip) > 0.40 * space:
+            return None
+        if opening < 2 * space and support.max() < 0.995:
+            return None
+        if 1.1 * space < opening < 2 * space and (tilt > 0.55 or span < 0.75 * width):
+            return None
     if support.min() >= 0.93 or (support.min() > 0.85 and opening > 2.8 * space and coverage > 0.45):
-        if coverage < 0.27 or density > 0.11:
+        # A slur between the arms can cover the center of a wide hairpin.
+        crossed = opening > 2 * space and support.min() > 0.97 and span > 10 * space
+        if coverage < (0.45 if opening > 1.5 * space and not crossed else 0.27):
+            return None
+        if density > 0.11 and not crossed:
             return None
     else:
         # A broken arm needs a continuous opposite arm and ink at both ends.
-        if span < 3.8 * space or support.max() < 0.98 or tilt > 0.5 or coverage < 0.18:
+        if span < 3.8 * space or support.max() < 0.98 or tilt > 0.5 or coverage < 0.20:
             return None
         if span < 6 * space:
             if opening > 1.35 * space or span < 8:
@@ -259,7 +291,7 @@ def _pencil(grey: np.ndarray, smooth: np.ndarray, space: float, staves: list[dic
             continue
         patch = pale[y:y + h, x:x + w] > 0
         valid = patch.any(axis=0)
-        if valid.mean() < 0.86:
+        if valid.mean() < 0.86 or patch.mean() < 0.09:
             continue
         # A curved slur can span the box, but it seldom puts ink on both sides of the center.
         paired = patch[:h // 2].any(axis=0) & patch[h // 2:].any(axis=0)
@@ -281,6 +313,8 @@ def _pencil(grey: np.ndarray, smooth: np.ndarray, space: float, staves: list[dic
             continue
         if opening.min() > 2.1 * space or opening.max() < 2.7 * space:
             continue
+        if np.max(np.abs(np.diff(opening))) > 0.9 * abs(change):
+            continue
         if np.abs(np.diff(opening)).sum() > 1.8 * abs(change):
             continue
         outer = patch[:, :w // 2] if change < 0 else patch[:, w // 2:]
@@ -289,3 +323,118 @@ def _pencil(grey: np.ndarray, smooth: np.ndarray, space: float, staves: list[dic
             found.append(dict(mark='crescendo' if change > 0 else 'diminuendo',
                               x=float(x), x2=float(x + w - 1), y=float(rows[y + center])))
     return found
+
+
+def _paired(ink: np.ndarray, space: float, rows: np.ndarray) -> list[dict]:
+    """Find paired strokes that a meter digit or a bar line divides into separate components."""
+    vertical = np.ones((round(0.52 * space) | 1, 1), np.uint8)
+    horizontal = np.ones((1, max(3, round(0.45 * space) | 1)), np.uint8)
+    thin = ink - cv2.morphologyEx(ink, cv2.MORPH_OPEN, vertical)
+    strokes = cv2.morphologyEx(thin, cv2.MORPH_OPEN, horizontal)
+    columns, edges = np.nonzero(np.diff(strokes.T, axis=1, prepend=np.uint8(0), append=np.uint8(0)))
+    x = columns[::2]
+    y = (edges[::2] + edges[1::2]) / 2
+    gap = np.diff(y)
+    pairs = (x[:-1] == x[1:]) & (gap < 2 * space) & (gap > 0.08 * space)
+    x = x[:-1][pairs]
+    if len(x) < space:
+        return []
+    mid = ((y[:-1] + y[1:]) / 2)[pairs]
+    gap = gap[pairs]
+
+    # A horizontal hairpin has a constant center row and a linear opening.
+    counts = np.bincount(mid.round().astype(int), minlength=len(ink)).astype(np.float32)
+    counts = np.convolve(counts, np.ones(round(0.14 * space) | 1, np.float32), mode='same')
+    high = cv2.dilate(counts, np.ones((round(0.28 * space) | 1, 1), np.uint8)).ravel()
+    peaks = np.flatnonzero((counts > 1.5 * space) & (counts == high))
+    found = []
+    last = -space
+    for peak in peaks:
+        if peak - last < 0.14 * space:
+            continue
+        last = peak
+        center = np.median(mid[abs(mid - peak) < 0.16 * space])
+        band = np.flatnonzero(abs(mid - center) < 0.15 * space)
+        for group in np.split(band, np.flatnonzero(np.diff(x[band]) > 5.8 * space) + 1):
+            if len(group) < 1.5 * space:
+                continue
+            pair = _trace_pair(ink, strokes, space, center, x[group], mid[group], gap[group])
+            pairs = [pair] if pair else []
+            if not pairs:
+                # A nearby digit can supply an unrelated pair. Split the band at shorter gaps.
+                cuts = np.flatnonzero(np.diff(x[group]) > 2.8 * space) + 1
+                if cuts.size:
+                    for part in np.split(group, cuts):
+                        if len(part) >= 1.5 * space:
+                            pair = _trace_pair(ink, strokes, space, center, x[part], mid[part], gap[part])
+                            if pair:
+                                pairs.append(pair)
+            for left, right, mark in pairs:
+                found.append(dict(mark=mark, x=float(left), x2=float(right), y=float(rows[round(center)])))
+    return found
+
+
+def _trace_pair(ink: np.ndarray, strokes: np.ndarray, space: float, center: float,
+                x: np.ndarray, mid: np.ndarray, gap: np.ndarray) -> tuple | None:
+    """Fit the opening of a hairpin. Follow the ink to the last visible point of the narrow end."""
+    basis = np.column_stack((np.ones(len(x)), x))
+    keep = np.ones(len(x), dtype=bool)
+    for _ in range(3):
+        offset, slope = np.linalg.lstsq(basis[keep], gap[keep], rcond=None)[0]
+        error = abs(offset + slope * x - gap)
+        keep = error < max(1.5, 0.10 * space)
+        if keep.sum() < 0.42 * len(x):
+            return None
+    x = x[keep]
+    if len(x) < 1.5 * space or not 0.003 < abs(slope) < 0.47:
+        return None
+    direction = 1 if slope > 0 else -1
+    near, end = (x[0], x[-1]) if slope > 0 else (x[-1], x[0])
+    tip = -offset / slope
+    span = (end - tip) * direction
+    opening = abs(slope) * span
+    if not 3 * space < span < 120 * space or not 0.55 * space < opening < 1.95 * space:
+        return None
+    if len(x) < 0.30 * span or error[keep].mean() > 0.040 * space or np.std(mid[keep]) > 0.065 * space:
+        return None
+
+    # Some engravings leave the narrow end open. Other engravings print both strokes through a meter digit.
+    band = ink[max(0, round(center - 0.25 * space)):round(center + 0.25 * space) + 1]
+    search = np.arange(near, round(tip - direction * min(4 * space, 0.20 * span)), -direction)
+    search = search[(search >= 0) & (search < ink.shape[1])]
+    visible = search[band[:, search].any(axis=0)]
+    breaks = np.flatnonzero(abs(np.diff(np.r_[near, visible])) > 0.40 * space)
+    if breaks.size:
+        visible = visible[:breaks[0]]
+    if visible.size:
+        near = visible[-1]
+    width = abs(end - near) + 1
+    if width < 3 * space or width > 1.13 * span or abs(offset + slope * near) > 0.65 * space:
+        return None
+    if len(x) < (0.77 if opening > 1.10 * space else 0.48) * width:
+        return None
+    if width < 0.8 * span and len(x) < 0.76 * width:
+        return None
+
+    # A slur often continues past the apparent open end.
+    radius = max(1, round(0.09 * space))
+    offsets = np.arange(-radius, radius + 1)[:, None, None]
+
+    def support(columns: np.ndarray) -> np.ndarray:
+        lines = center + np.array([-1, 1])[:, None] * (offset + slope * columns) / 2
+        y = (lines.round().astype(int) + offsets).clip(0, len(strokes) - 1)
+        return strokes[y, columns].any(axis=0).mean(axis=1)
+
+    beyond = np.arange(end + direction * round(0.18 * space), end + direction * round(0.72 * space), direction)
+    beyond = beyond[(beyond >= 0) & (beyond < strokes.shape[1])]
+    if beyond.size:
+        more = support(beyond)
+        if more.min() > 0.35 or (more.max() > 0.5 and (opening > 1.1 * space or np.std(mid[keep]) > 0.03 * space)):
+            return None
+    columns = np.arange(near, end + direction, direction)
+    if strokes[round(center), columns[width // 2:]].mean() > 0.32:
+        return None
+    hit = support(columns)
+    if hit.min() < 0.7 or hit.mean() < 0.8:
+        return None
+    return min(near, end), max(near, end), 'crescendo' if slope > 0 else 'diminuendo'

@@ -104,6 +104,36 @@ def test_system_cut() -> None:
     assert np.array_equal(split, before)
 
 
+def test_hairpin_through_meter() -> None:
+    staves = [dict(rows=[50, 70, 90, 110, 130])]
+    for digit in (False, True):
+        grey = np.full((400, 1100), 255, np.uint8)
+        for y in (216, 234):
+            cv2.line(grey, (100, 225), (930, y), 0, 2, cv2.LINE_AA)
+        if digit:
+            cv2.putText(grey, '2', (430, 295), cv2.FONT_HERSHEY_SIMPLEX, 5, 0, 15)
+        else:
+            cv2.line(grey, (480, 160), (480, 290), 0, 8)
+        for image, mark in ((grey, 'crescendo'), (cv2.flip(grey, 1), 'diminuendo')):
+            found = detect(dict(ink=(image < 140).astype(np.uint8), space=20, grey=image), staves)
+            assert len(found) == 1 and found[0]['mark'] == mark, found
+            assert abs(found[0]['x2'] - found[0]['x'] - 830) < 6, found
+            assert abs(found[0]['y'] - 225) < 3, found
+
+
+def test_open_tip_and_slurs() -> None:
+    staves = [dict(rows=[50, 70, 90, 110, 130])]
+    grey = np.full((400, 1100), 255, np.uint8)
+    # The two slurs approach each other and then separate.
+    cv2.ellipse(grey, (620, 325), (360, 100), 0, 180, 360, 0, 2, cv2.LINE_AA)
+    cv2.ellipse(grey, (620, 110), (360, 100), 0, 0, 180, 0, 2, cv2.LINE_AA)
+    for sign in (-1, 1):
+        cv2.line(grey, (60, 225 + sign * 5), (220, 225 + sign * 15), 0, 2, cv2.LINE_AA)
+    found = detect(dict(ink=(grey < 140).astype(np.uint8), space=20, grey=grey), staves)
+    assert len(found) == 1 and found[0]['mark'] == 'crescendo', found
+    assert abs(found[0]['x'] - 60) < 4 and abs(found[0]['x2'] - 220) < 4, found
+
+
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
@@ -111,4 +141,6 @@ if __name__ == '__main__':
     test_pencil_over_slur()
     test_crossed_strokes()
     test_system_cut()
+    test_hairpin_through_meter()
+    test_open_tip_and_slurs()
     print('Hairpin tests passed.')
