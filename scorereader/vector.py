@@ -1410,6 +1410,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     codecs = {name: _codec(texts) for name, texts in fonts.items()}
     music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata | auto_nwc
     parentheses = []
+    pitch_descents = {}
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
@@ -1517,6 +1518,17 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if 'Maestro' in name and (text == '\uf0a7' or _raw_code(text, codecs[name]) == 0xA7):
                 kind = 'dynamic sfz'
         if kind:
+            # A PDF text rise can lift a note and its sign above the lyrics. The matrix omits the rise.
+            if (kind in HEADS or kind in ('flat', 'sharp', 'natural')) and char.get('upright') \
+                    and char['matrix'][5] < char['y0']:
+                key = name, round(sign['size'], 2)
+                if key not in pitch_descents:
+                    descents = Counter(round(c['matrix'][5] - c['y0'], 4) for c in page.chars
+                                       if c['fontname'] == name and c.get('upright') and round(c['size'], 2) == key[1])
+                    descent, count = descents.most_common(1)[0]
+                    pitch_descents[key] = descent if descent >= 0 and count > sum(descents.values()) / 2 else None
+                if pitch_descents[key] is not None:
+                    sign['y'] = float(char['bottom'] - pitch_descents[key])
             # Finale can draw each voice separately. Two adjacent heads on one line can have different signs.
             if music and kind in ('sharp', 'flat', 'natural') and music[-1]['kind'] in HEADS:
                 previous = music[-1]

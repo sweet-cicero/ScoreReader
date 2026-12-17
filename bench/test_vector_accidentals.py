@@ -18,6 +18,17 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_raised_note_and_flat_use_font_descent(self):
+        chars = [dict(text=ch, fontname='Maestro', x0=x, x1=x + 6, size=20, upright=True,
+                      bottom=124, y0=0, matrix=(1, 0, 0, 1, 0, descent))
+                 for ch, x, descent in [('œ', 64, 14), ('œ', 82, 14), ('b', 95, -6),
+                                        ('œ', 102, -6), ('œ', 140, 14)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        self.assertEqual([s['y'] for s in signs], [110] * 5)
+        result = _page(signs)
+        note, = [n for n in result['notes'] if n.get('accidental')]
+        self.assertEqual((note['x'], note['step'], note['accidental']), (105, 'B', 'flat'))
+
     def test_incomplete_maestro_glyph_map(self):
         font = 'ABCDEF+Maestro'
         char = dict(text='A', fontname=font, x0=70, x1=78.72, size=20, y0=0, bottom=110,
