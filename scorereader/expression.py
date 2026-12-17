@@ -522,6 +522,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
                   and text.lower().startswith('repeat '))
         if ending and not (lines[0] - 9 * space <= y < lines[0]):
             continue
+        # At the clef, "Last time" qualifies the tempo on the next line.
+        if text.lower() == 'last time' and x0 < staff['x0'] + 2 * space:
+            continue
         if text.lower() in ('2nd ending', '3rd ending') and x0 > staff['x0'] + 14 * space:
             continue
         if third:
@@ -1007,8 +1010,14 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                             and 0 < top - prior[0]['top'] < 2 * height):
                         bounds = [prior[0]['x0'], min(w['top'] for w in prior),
                                   prior[-1]['x1'], max(w['bottom'] for w in prior)]
-                        marks.append(dict(mark='repeat', text=label, x=(bounds[0] + bounds[2]) / 2,
-                                          y=(bounds[1] + bounds[3]) / 2, target_x=target, staff=index, box=bounds))
+                        # A heading over a later measure can also match an independent ending.
+                        existing = next((m for m in reversed(marks)
+                                         if m['mark'] == 'repeat' and m.get('box') == bounds), None)
+                        if existing:
+                            existing.update(target_x=target, staff=index)
+                        else:
+                            marks.append(dict(mark='repeat', text=label, x=(bounds[0] + bounds[2]) / 2,
+                                              y=(bounds[1] + bounds[3]) / 2, target_x=target, staff=index, box=bounds))
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
                     target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,

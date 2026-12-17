@@ -81,6 +81,15 @@ class TempoWordsTest(unittest.TestCase):
         _export(marks)
         self.assertEqual(expression.vector(words[:2], [_STAFF]), [])
 
+    def test_last_pass_inside_the_staff(self):
+        words = [_word('Last', 172, 57), _word('time', 196, 57)]
+        heading, = expression.vector(words, [_STAFF])
+        self.assertEqual(heading['text'], 'Last time')
+        repeat, tempo = expression.vector(words + [_word('Quickly', 180)], [_STAFF])
+        self.assertEqual([repeat['text'], tempo['text']], ['Last time', 'Quickly'])
+        self.assertEqual(repeat['target_x'], tempo['target_x'])
+        _export([repeat, tempo])
+
     def test_suggested_tempo_belongs_to_the_beat(self):
         words = [_word('Not', 40), _word('too', 64), _word('fast', 88), _word('(suggested', 112),
                  _word('tempo', 136)]
