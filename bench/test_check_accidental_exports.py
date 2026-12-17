@@ -2,7 +2,7 @@
 from fractions import Fraction
 import unittest
 
-from bench.check_accidental_exports import _xml_signs, compare
+from bench.check_accidental_exports import _routes, _xml_signs, compare
 from bench.test_abc_roundtrip import parse_abc
 
 
@@ -61,6 +61,10 @@ class ExportPitchTest(unittest.TestCase):
         counts, errors = compare([self.label, self.label], self.page, _abc('^F'))
         self.assertEqual(counts['both'], 1)
         self.assertEqual(errors[0]['observed'], dict(xml=[], abc=[]))
+
+    def test_single_staff_with_separate_ison_part(self):
+        self.page['parts'].insert(0, [])
+        self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0))])
 
     def test_xml_chord_and_backup(self):
         xml = _xml('<attributes><divisions>2</divisions></attributes>' + _note('C', 4, 0, 'natural')

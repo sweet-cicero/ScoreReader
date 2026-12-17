@@ -57,10 +57,14 @@ def _abc_signs(parsed):
 
 def _routes(page):
     """Index the reader's proposed note locations without using the decoded pitch."""
-    staff = {(s['system'], s['number']): s['lines'] for s in page['vec_staves']}
+    systems = defaultdict(dict)
+    for staff in page['vec_staves']:
+        systems[staff['system']][staff['number']] = staff['lines']
     for i, part in enumerate(page['parts']):
         for j, bar in enumerate(part):
-            lines = staff.get((bar.get('system'), i))
+            staves = systems[bar.get('system')]
+            # An ison can use a separate part on the same printed staff.
+            lines = next(iter(staves.values())) if len(staves) == 1 else staves.get(i)
             if not lines:
                 continue
             for note in bar['notes']:
