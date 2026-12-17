@@ -87,6 +87,19 @@ class TempoTest(unittest.TestCase):
         self.assertEqual([m['text'] for m in result], ['rit', 'rit.'])
         self.assertEqual([m['staff'] for m in result], [0, 0])
 
+    def test_tempo_over_a_clef(self):
+        ink = np.zeros((160, 240), np.uint8)
+        staff = dict(x0=10, x1=225, rows=[100, 120, 140, 160, 180])
+        ink[65:101, 35:47] = 1
+        for x in range(54, 150, 16):
+            ink[53:75, x:x + 11] = 1
+        self.assertFalse(list(changes(ink, [staff])))
+        with patch('scorereader.ocr._line', return_value=[('Slowly', 0, 90, 95)]):
+            mark, = changes(ink, [staff], read_words=True)
+            self.assertEqual((mark['text'], mark['staff']), ('Slowly', 0))
+        with patch('scorereader.ocr._line', return_value=[('Choir', 0, 90, 95)]):
+            self.assertFalse(list(changes(ink, [staff], read_words=True)))
+
     def test_rit_at_the_staff_line(self):
         ink = np.zeros((140, 220), np.uint8)
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])

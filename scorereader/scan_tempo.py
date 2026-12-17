@@ -241,7 +241,49 @@ def _italic_rit(strip, parts, space, left, top, staff):
             break
 
 
-def changes(ink, staves: list[dict], dynamics=()):
+def _above_clef(strip, parts, space):
+    """Separate a tempo word from a tall clef and any pen strokes above the letters."""
+    edge = strip.shape[0]
+    letters = sorted((x, y, w, h) for x, y, w, h, _ in parts if x < 18 * space
+                     and 0.25 * space < w < 1.4 * space and 0.55 * space < h < 1.8 * space
+                     and 0.48 * space < edge - y - h < 2.4 * space)
+    for i, (x, y, w, h) in enumerate(letters):
+        if x > 7 * space:
+            break
+        if not any(0 < x - a - k < space and b + j == edge and b < y + h
+                   for a, b, k, j, _ in parts):
+            continue
+        run = letters[i:i + 1]
+        for a, b, k, j in letters[i + 1:]:
+            if a - run[-1][0] - run[-1][2] > 0.45 * space or abs(b + j - y - h) > 0.5 * space:
+                break
+            run.append((a, b, k, j))
+        if len(run) >= 5 and sum(abs(b + j - y - h) < 0.18 * space for a, b, k, j in run) >= 4:
+            return x, min(b for _, b, _, _ in run), max(a + k for a, _, k, _ in run), max(b + j for _, b, _, j in run)
+    return None
+
+
+def _clef_tempo(strip, box, left, top, staff, space):
+    from .expression import _TEMPOS, normalize
+    from .ocr import _line
+
+    x, y, a, b = box
+    raw = cv2.copyMakeBorder(255 - 255 * strip[y:b, x:a], 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        result = _line(raw, lang='eng', psm='7')
+    except OSError:
+        return None
+    if len(result) != 1 or result[0][3] < 65:
+        return None
+    text = result[0][0]
+    mark = normalize(text)
+    if mark in _TEMPOS and text.istitle():
+        return dict(mark=mark, text=text, staff=staff, target_x=left + x + space,
+                    x=left + (x + a) / 2, y=top + (y + b) / 2, box=[left + x, top + y, left + a, top + b])
+    return None
+
+
+def changes(ink, staves: list[dict], dynamics=(), *, read_words=False):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
         rows = staff.get('rows') or staff['lines']
@@ -254,6 +296,9 @@ def changes(ink, staves: list[dict], dynamics=()):
         if not strip.size:
             continue
         parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+        if read_words and (box := _above_clef(strip, parts, space)):
+            if tempo := _clef_tempo(strip, box, left, top, i, space):
+                yield tempo
         yield from _italic_rit(strip, parts, space, left, top, i)
         # The last part can repeat the tempo below its staff.
         if i == len(staves) - 1:
