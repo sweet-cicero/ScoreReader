@@ -246,7 +246,15 @@ def _retry_change(ink, box: tuple, program: str, text: str) -> str:
     # A period often stands apart from the last handwritten letter.
     crop = ink[y:y + h, x:x + w + round(h * 1.15)]
     raw = np.where(crop, 0, 255).astype(np.uint8)
-    raw = cv2.resize(raw, None, fx=1.4, fy=1)
+    # A distant period can fall outside the OCR box. Verify its size and alignment separately.
+    tail = ink[y:y + h, x + w:x + w + round(1.8 * h)]
+    detached = False
+    if tail.size:
+        dots = cv2.connectedComponentsWithStats(tail)[2][1:]
+        detached = any(dx >= h and dy >= 0.35 * h and 0.12 * h <= dw <= 0.4 * h
+                       and 0.12 * h <= dh <= 0.4 * h for dx, dy, dw, dh, _ in dots.tolist())
+    if not detached:
+        raw = cv2.resize(raw, None, fx=1.4, fy=1)
     raw = cv2.copyMakeBorder(raw, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
     try:
         proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '7', '-l', 'eng',
@@ -257,6 +265,8 @@ def _retry_change(ink, box: tuple, program: str, text: str) -> str:
         return text
     result = proc.stdout.decode('utf-8', errors='replace').strip()
     expected = 'decresc.' if text.lower().startswith('de') else 'cresc.'
+    if detached and result + '.' == expected:
+        return expected
     return result if result.endswith('.') and word_mark(result) == expected else text
 
 
@@ -380,8 +390,8 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
             continue
         x, y, w, h = boxes[i]
         text = fields[11].strip()
-        if (width >= 0.8 * widths[i] and 'res' in text.lower() and not word_mark(text)
-                and re.fullmatch(r'(?:de)?c[a-z]{3,7}', text, re.I)):
+        if (width >= 0.8 * widths[i] and not word_mark(text)
+                and re.fullmatch(r'(?:de)?cre[a-z]{1,5}', text, re.I)):
             text = _retry_change(ink, boxes[i], program, text)
         # Italic r can look like an f. Require a second reading before changing the word.
         if re.fullmatch(r'[fFtTnN]it\.', text) and width >= 0.8 * widths[i]:

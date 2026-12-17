@@ -112,8 +112,10 @@ class ScanTest(unittest.TestCase):
             run.return_value.stdout = b'cresc.\n'
             self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'cresc.')
             self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'decrease'), 'decrease')
-            run.return_value.stdout = b'cres\n'
+            run.return_value.stdout = b'cresc\n'
             self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'crest')
+            cv2.circle(ink, (230, 30), 4, 1, -1)
+            self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'cresc.')
 
     def test_printed_instructions(self):
         from scorereader import ocr
