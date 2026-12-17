@@ -47,12 +47,14 @@ _OTHER = {
                  'f': 'flat', 'a': 'treble', 'b': 'bass', 'i': 'head', 'j': 'head', 'k': 'head'},
     'Sonata': {'♭': 'flat', '♯': 'sharp', '♮': 'natural'},
 }
-# These subsets use U+FFFD for all glyphs. Use measured advances in thousandths
-# of an em only after a clef and noteheads identify the font.
+# These subsets use U+FFFD for all glyphs. Advances are in thousandths of an em.
+# For anonymous fonts, require a clef and noteheads before using these values.
 _SUBSET_WIDTHS = {
     'MaestroSubset': {708: 'treble', 709: 'treble', 723: 'bass', 319: 'head', 328: 'head',
                       209: 'flat', 210: 'flat', 236: 'sharp', 198: 'natural', 435: 'natural'},
     'Emmentaler': {641: 'treble', 670: 'bass', 329: 'head', 346: 'head', 498: 'head', 274: 'sharp'},
+    'Anastasia': {611: 'treble', 687: 'bass', 300: 'head', 412: 'head', 198: 'flat',
+                  224: 'sharp', 658: 'fermata'},
 }
 _FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys() | _SUBSET_WIDTHS.keys()
 _ARROWS = {'flat-up': 'flat', 'sharp-down': 'sharp'}
@@ -440,8 +442,12 @@ def _subset_fonts(spans: list[dict]) -> dict:
         elif widths.keys() & {0xF026, 0xF03F} and 0.28 < widths.get(0xF0CF, 0) < 0.34:
             aliases[name] = 'Petrucci' if widths[0xF0CF] < 0.30 else 'Maestro'
         elif (abs(widths.get(ord('&'), 0) - 0.709) < 0.002
-              and abs(widths.get(ord('œ'), 0) - 0.319) < 0.002):
+              and (abs(widths.get(ord('œ'), 0) - 0.319) < 0.002
+                   or abs(widths.get(ord('˙'), 0) - 0.328) < 0.002)):
             aliases[name] = 'Maestro'
+        elif (abs(widths.get(ord('&'), 0) - 0.676) < 0.002
+              and abs(widths.get(ord('œ'), 0) - 0.291) < 0.002):
+            aliases[name] = 'Petrucci'
         elif (abs(widths.get(ord('&'), 0) - 0.681) < 0.002
               and abs(widths.get(ord('œ'), 0) - 0.358) < 0.002):
             aliases[name] = 'EngraverFontSet'

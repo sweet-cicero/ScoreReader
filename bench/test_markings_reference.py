@@ -144,6 +144,14 @@ class ReferenceTest(unittest.TestCase):
         spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
         self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
 
+    def test_music_subsets_with_distinct_clef_widths(self):
+        for clef, head, width in [(0.676, 'œ', 0.291), (0.708, '˙', 0.328)]:
+            row = _page([_run('TT1', '&', width=clef * 20), _run('TT1', '#', x=56),
+                         _run('TT1', head, x=63, width=width * 20)])
+            self.assertEqual(row['marks'][0]['mark'], 'sharp')
+        self.assertEqual(_glyph('Anastasia', 0xFFFD, 0.224), 'sharp')
+        self.assertEqual(_glyph('Anastasia', 0xFFFD, 0.658), 'fermata')
+
     def test_staccato_and_duration_dots(self):
         heads = [_run('Maestro', 'œ', x=x) for x in (50, 75, 100)]
         rhythm = [_run('Maestro', '.', x=x) for x in (58, 83, 108)]
