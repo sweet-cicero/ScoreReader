@@ -22,6 +22,7 @@ from .hymn import _page_ties
 from .layers import read_layers
 from .meter import COMMON_ROWS, mid_signs, page_meter
 from . import meter as _meter_mod
+from . import piano
 from .music import MIDDLE, agree_lengths, bar_sums, build_staff, full_sum, held, key_alters, musicxml, pitch_of, staff_columns
 from . import music as _music
 from . import classify
@@ -7712,6 +7713,18 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if _drop_open_ferm:
             heads = [h for h in heads if id(h) not in _drop_open_ferm]
 
+    piano_pairs = piano.reduced_pairs(staves, clefs)
+    piano_heads = piano.whole_notes(layers, heads, piano_pairs)
+    if piano_heads:
+        dots(layers, piano_heads)
+        if 'strokes' in SIGNS:
+            for index in {head['staff'] for head in piano_heads}:
+                for sign in note_signs(layers, index, piano_heads, ends[index], staff_bars=bars.get(index)):
+                    if not any(t['x0'] <= sign['x0'] <= t['x1'] for t in times.get(index, ())):
+                        sign['head']['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+                        found.append(sign)
+        heads.extend(piano_heads)
+
     # A tie: a bow from a head to the next head of its pitch.
     layers['_handwritten_page'] = not crisp_engraved_page
     layers['tie_bars'] = bars
@@ -7929,7 +7942,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     page_repeats = read_repeats_fn(layers, bars) if read_repeats_fn is not None else {}
     # Choir rule: in a system of three or more staves, a treble staff over the bass staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
-    if width >= 3:
+    if width >= 3 and (width == 6 or not piano_pairs):
         # In a 6-staff S / A / T / B + Piano RH / LH open choral score ([G, G, G, F, G, F]),
         # the choral bass staff is slot 3 (Tenor G8vb = slot 2), while slot 4 is Piano RH (G).
         is_satb_piano = (
