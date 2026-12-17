@@ -75,6 +75,29 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"_più cres."C', abc)
         self.assertEqual([n.text for n in root.findall('.//words')], ['più cres.', 'diminuendo'])
 
+    def test_split_dynamic_modifier(self):
+        from scorereader.vector_dynamics import text_marks
+
+        words = [dict(text=t, x0=x, x1=x + width, top=40, bottom=50)
+                 for x, width, t in [(10, 22, 'poco'), (37, 5, 'a'), (47, 22, 'poco'), (74, 24, 'cresc.')]]
+        changes, lyrics = text_marks(words)
+        self.assertEqual(lyrics, [])
+        change, = changes
+        self.assertEqual(change['text'], 'poco a poco cresc.')
+        self.assertEqual(change['box'], [10, 40, 98, 50])
+        self.assertEqual(change['x'], 86)
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'C', 4)],
+                   dynamics=[_mark(change['mark'], 0, text=change['text'])])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('"_poco a poco cresc."C', abc)
+        self.assertEqual(root.findtext('.//words'), 'poco a poco cresc.')
+
+        # A word on another staff cannot extend the modifier.
+        words[0].update(top=20, bottom=30)
+        changes, lyrics = text_marks(words)
+        self.assertEqual([m['text'] for m in changes], ['poco cresc.'])
+        self.assertEqual(lyrics, words[:2])
+
     def test_time_across_bars_and_voices(self):
         first = dict(key=0, clef='G', system=0,
                      notes=[_note(0, 1, 1, 'G', 4), _note(0, 1, 1, 'B', 4, fermata=True)]

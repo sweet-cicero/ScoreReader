@@ -74,14 +74,25 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
             if mark in WORDS:
                 left = w['x0']
                 height = w['bottom'] - w['top']
-                previous = max((p for p in words if p is not w and -0.1 * height <= left - p['x1'] < height
-                                and abs(w['bottom'] - p['bottom']) < 0.35 * height),
-                               key=lambda p: p['x1'], default=None)
-                if previous and word_mark(previous['text'] + ' ' + raw) == mark:
-                    modifiers.add(id(previous))
-                    raw = previous['text'] + ' ' + raw
+                # OCR can split "poco a poco" into three words. Keep the longest valid modifier.
+                prefix = []
+                start = left
+                text = raw
+                for _ in range(3):
+                    previous = max((p for p in words if p['x0'] < left
+                                    and -0.1 * height <= left - p['x1'] < height
+                                    and abs(w['bottom'] - p['bottom']) < 0.35 * height),
+                                   key=lambda p: p['x1'], default=None)
+                    if previous is None:
+                        break
                     left = previous['x0']
-                item.update(text=raw, box=[left, w['top'], w['x1'], w['bottom']])
+                    prefix.append(id(previous))
+                    text = previous['text'] + ' ' + text
+                    if word_mark(text) == mark:
+                        modifiers.update(prefix)
+                        raw = text
+                        start = left
+                item.update(text=raw, box=[start, w['top'], w['x1'], w['bottom']])
             marks.append(item)
         else:
             other.append(w)
