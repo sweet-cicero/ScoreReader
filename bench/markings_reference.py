@@ -53,7 +53,8 @@ _OTHER = {
 # For anonymous fonts, require a clef and noteheads before using these values.
 _SUBSET_WIDTHS = {
     'MaestroSubset': {708: 'treble', 709: 'treble', 723: 'bass', 319: 'head', 328: 'head',
-                      209: 'flat', 210: 'flat', 236: 'sharp', 198: 'natural', 435: 'natural'},
+                      209: 'flat', 210: 'flat', 236: 'sharp', 198: 'natural', 435: 'natural',
+                      662: 'fermata'},
     'Emmentaler': {641: 'treble', 670: 'bass', 671: 'bass', 329: 'head', 346: 'head',
                    498: 'head', 501: 'head', 274: 'sharp', 275: 'sharp'},
     'Anastasia': {611: 'treble', 687: 'bass', 300: 'head', 412: 'head', 198: 'flat',
@@ -227,17 +228,17 @@ def _text_marks(span: dict, spans: list[dict]):
     yield from _line_marks(run, span['size'], span['font'], spans)
 
 
-def _inline_repeat(x: float, y: float, size: float, spans: list[dict]) -> bool:
-    """Exclude a verb in the lyrics and a repeat at the end of a spoken verse."""
+def _inline_word(x: float, y: float, size: float, spans: list[dict]) -> bool:
+    """Check for the end of a word or sentence just before the candidate."""
     for span in spans:
         if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
-                or abs(span['size'] - size) > 0.05 * size):
+                or abs(span['size'] - size) > 0.2 * size):
             continue
         for code, _, (_, baseline), box in reversed(span['chars']):
             if chr(code).isspace():
                 continue
             if (abs(y - baseline) < 0.1 * size and -0.05 * size <= x - box[2] < size
-                    and (chr(code).isalpha() or chr(code) in '.!?')):
+                    and (chr(code).isalpha() or chr(code) in '.!?"”')):
                 return True
             break
     return False
@@ -275,7 +276,18 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
                      and ((s['chars'][0][0] == ord('(') and abs(s['chars'][0][3][2] - x0) < 0.1 * size)
                           or (s['chars'][0][0] == ord(')') and abs(s['chars'][0][2][0] - x1) < 0.1 * size))}
             command = edges == {'(', ')'}
-        if command and not _inline_repeat(x0, y, size, spans):
+        if font == 'EZOmega':
+            # In these editions, a sung repeat has neumes above the text.
+            command = command and any(
+                s['font'].startswith('EZ-') and any(0 < y - a[2][1] < size * 6 for a in s['chars'])
+                for s in spans)
+        elif count.isupper() and not count.startswith('('):
+            # A lyric can divide "THRICE-HOLY" between two notes.
+            command = command and not any(
+                s['font'] == font and s['chars'] and s['chars'][0][0] == ord('-')
+                and abs(s['chars'][0][2][1] - y) < size * 0.1
+                and 0 <= s['chars'][0][2][0] - x1 < size * 5 for s in spans)
+        if command and (font == 'EZOmega' or not _inline_word(x0, y, size, spans)):
             yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     if 'bold' in font.lower() and re.fullmatch(r'(?:Un\.|[A-G][#♯♮b♭]?|\s)+', text):
         # A printed ison cue has no notehead. Use the center of the pitch name.
@@ -301,7 +313,7 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
         start = len(text) - len(text.lstrip())
         x0, y = chars[start][2]
         end = chars[len(text.rstrip()) - 1][3][2]
-        if text.strip().lower() not in ('repeat', '(repeat)') or not _inline_repeat(x0, y, size, spans):
+        if text.strip().lower() not in ('repeat', '(repeat)') or not _inline_word(x0, y, size, spans):
             x1 = _instruction_end(end, y, size, spans)
             yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
@@ -314,6 +326,11 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
         # Short abbreviations and common words can be syllables in the lyrics.
         if key in ('accel', 'espr', 'espress') and not match[0].endswith('.'):
             continue
+        if key == 'ritard' and not match[0].endswith('.'):
+            # Prose can refer to a ritard at a different point in the score.
+            if ((text[:match.start()].strip() and not _MODIFIER.search(text[:match.start()]))
+                    or _inline_word(*chars[match.start()][2], size, spans)):
+                continue
         if key == 'rit':
             # A separate text run can end with the hyphen in "SPI - RIT".
             x, y = chars[match.start()][2]

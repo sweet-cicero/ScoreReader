@@ -47,11 +47,18 @@ class ReferenceTest(unittest.TestCase):
 
     def test_repeat_counts(self):
         row = _page([_run('Helvetica', 'TWICE'), _run('Times', 'Twice:', y=120),
-                     _run('EZOmega', '(Thrice)', y=160), _run('Times', 'twice as fast', y=200),
+                     _run('EZ-Psaltica-Regular', 'a', y=132), _run('EZOmega', '(Thrice)', y=160),
+                     _run('Times', 'twice as fast', y=200), _run('EZOmega', '(Thrice)', y=390),
                      _run('Geneva', 'THE', y=240), _run('Geneva', 'THRICE', x=23, y=240),
+                     _run('Geneva', 'THRICE', y=360), _run('Geneva', '-', x=50, y=360),
                      _run('Type3 (1)', '(', y=280), _run('Type3 (2)', 'Twice', x=5, y=280),
                      _run('Type3 (1)', ')', x=30, y=280), _run('Times', 'twice', y=320)])
         self.assertEqual([m['y'] for m in row['marks']], [73.4, 113.4, 153.4, 273.4])
+
+    def test_inline_ritard(self):
+        row = _page([_run('Times-Bold', 'rit.'), _run('Times-Italic', '(repeat and ritard)', x=30),
+                     _run('Arial', 'Do the ', y=170), _run('Arial-Bold', 'ritard', x=35, y=170)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['ritardando'])
 
     def test_printed_ison_position(self):
         row = _page([_run('Edwin-Bold', 'C#', x=110, size=10), _run('Times-Bold', 'Above'),
@@ -169,6 +176,7 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(row['marks'][0]['mark'], 'sharp')
         self.assertEqual(_glyph('Anastasia', 0xFFFD, 0.224), 'sharp')
         self.assertEqual(_glyph('Anastasia', 0xFFFD, 0.658), 'fermata')
+        self.assertEqual(_glyph('MaestroSubset', 0xFFFD, 0.662), 'fermata')
 
     def test_staccato_and_duration_dots(self):
         heads = [_run('Maestro', 'œ', x=x) for x in (50, 75, 100)]
