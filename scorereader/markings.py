@@ -306,6 +306,103 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
     return None
 
 
+_TEMPO_CHANGES = frozenset(('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo'))
+
+
+def _change_x(staff: dict, bars: list[dict], symbol: dict, space: float) -> float:
+    """Locate a printed tempo change near a phrase or a barline."""
+    x = symbol['x']
+    left = symbol['target_x']
+    if symbol['mark'] == 'a-tempo':
+        # A return to tempo can extend over the second syllable after a held note.
+        notes = [n for bar in bars for n in bar['notes'] if 'x' in n and n.get('voice', 1) == 1]
+        entries = [n['x'] for j, n in enumerate(notes)
+                   if abs(n['x'] - left) <= 5 * space and (not j or notes[j - 1]['length'] >= 2)]
+        if entries:
+            return min(entries, key=lambda nx: abs(nx - x))
+        # A centered instruction between two syllables can cover only one beat.
+        inside = [n['x'] for n in notes if abs(n['x'] - x) <= x - left + space]
+        return inside[0] if len(inside) == 1 and not symbol['text'].startswith('(') else left
+    # A change can start over the meter sign or immediately before the next bar.
+    for boundary in staff.get('barlines', ()):
+        if not -2.25 * space <= x - boundary <= 2 * space:
+            continue
+        if any(abs(n['x'] - x) <= space for bar in bars for n in bar['notes'] if 'x' in n):
+            break
+        start = min((n['x'] for bar in bars for n in bar['notes']
+                     if not n['onset'] and n.get('x', 0) > boundary), default=None)
+        if start is not None and 0 < start - x <= 7 * space:
+            return start
+    # A long instruction extends to the right of the affected note.
+    return x if x - left <= space or symbol['text'].lower().startswith('poco a poco') else left
+
+
+def _tempo_match(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict],
+                 symbol: dict, index: int, side: str, space: float) -> tuple[int, dict] | None:
+    """Use a repeated direction to time a change over a sustained note."""
+    staff = staves[index]
+    bars = staff_bars.get(index, [])
+    x = _change_x(staff, bars, symbol, space)
+    column = []
+    if staff.get('system') is not None:
+        for other in symbols:
+            j = other.get('staff')
+            if (other['mark'] == symbol['mark'] and isinstance(j, int) and 0 <= j < len(staves)
+                    and j != index and staves[j].get('system') == staff['system']
+                    and abs(other['x'] - symbol['x']) <= 2 * space):
+                column.append(other)
+    if column and x == symbol['x']:
+        x = (x + sum(m['x'] for m in column)) / (len(column) + 1)
+    match = _target(bars, dict(symbol, target_x=x), side, space)
+    if not match:
+        return None
+    bi, event = match
+    if event in bars[bi].get('rests', ()):
+        entry = min((n for n in bars[bi]['notes'] if 'x' in n and n['x'] > event['x']),
+                    key=lambda n: (n['onset'], n.get('voice', 1)), default=None)
+        if entry and abs(entry['x'] - symbol['x']) <= abs(event['x'] - symbol['x']) + 0.5 * space:
+            event = entry
+    # In unmeasured chant a change can cover both notes of one syllable.
+    if (len(bars) == 1 and symbol['mark'] == 'ritardando' and not event.get('lyrics')
+            and all(n.get('voice', 1) == 1 for n in bars[bi]['notes'])):
+        sung = [n for n in bars[bi]['notes'] if 'x' in n and n.get('lyrics')]
+        nearby = min(sung, key=lambda n: abs(n['x'] - x), default=None)
+        left = symbol['target_x']
+        if nearby:
+            tied = event.get('tie_stop') and nearby.get('tie_start')
+            close = abs(nearby['x'] - x) <= 3 * space or abs(nearby['x'] - left) < abs(event['x'] - left)
+            if tied or event['length'] <= 0.5 and close:
+                event = nearby
+    # A short change halfway between two eighths usually starts on the quarter beat.
+    if (symbol['mark'] == 'ritardando' and event['length'] == 0.5
+            and event['onset'] % 1 == 0.5 and event['x'] < x):
+        for note in bars[bi]['notes']:
+            if (note.get('voice', 1) == event.get('voice', 1) and 'x' in note
+                    and note['onset'] == event['onset'] + 0.5 and note['length'] == 0.5
+                    and 0 < note['x'] - x <= 1.2 * space
+                    and abs(note['x'] + event['x'] - 2 * x) <= 0.25 * space):
+                event = note
+                break
+    for other in column:
+        sibling = staff_bars.get(other['staff'], [])
+        owner = _staff(staves, other)
+        if not owner:
+            continue
+        alt = _target(sibling, dict(other, target_x=x), owner[1], owner[2])
+        if alt and alt[0] < len(bars) and abs(alt[1]['x'] - x) + space < abs(event['x'] - x):
+            bar, note = alt
+            # The direction can start while this staff sustains a longer note.
+            voices = [n.get('voice', 1) for n in bars[bar]['notes']
+                      if n['onset'] <= note['onset'] < n['onset'] + n['length']]
+            if voices:
+                bi, event = bar, dict(note, voice=min(voices))
+    # For simultaneous entries, the tempo applies to both voices. Keep a separate lower entry.
+    if side == 'below' and event.get('voice', 1) != 1:
+        event = next((n for n in bars[bi]['notes'] if n.get('voice', 1) == 1
+                      and n['onset'] == event['onset'] and not n.get('rest')), event)
+    return bi, event
+
+
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> list[dict]:
     """Keep the printed location for review and the musical time for export."""
     records = []
@@ -341,7 +438,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
-            match = _target(bars, symbol, side, space, scanned='rows' in staves[i])
+            if (mark in _TEMPO_CHANGES and 'lines' in staves[i] and symbol.get('text')
+                    and not symbol.get('opening') and 'target_x' in symbol):
+                match = _tempo_match(staves, staff_bars, symbols, symbol, i, side, space)
+            else:
+                match = _target(bars, symbol, side, space, scanned='rows' in staves[i])
             if (mark in ('breath-mark', 'caesura') and match and 'number' in staves[i]
                     and match[1]['x'] > symbol['x'] + space):
                 # A pause printed before the first note follows the last note of the preceding system.

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES
+from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES, _TEMPO_CHANGES
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
@@ -706,6 +706,15 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     choices.append((distance, index, space, opening))
             if choices:
                 _, index, space, opening = min(choices)
+                # A tempo change between systems normally belongs above the next system.
+                if mark in _TEMPO_CHANGES and 'lines' in staves[index] and index + 1 < len(staves):
+                    following = staves[index + 1]
+                    if 'lines' in following and staves[index].get('system') != following.get('system'):
+                        for distance, j, gap, first in choices:
+                            if (j == index + 1 and following['lines'][0] > y
+                                    and distance <= min(9, min(choices)[0] + 1.6)):
+                                index, space, opening = j, gap, first
+                                break
                 # A long phrase starts at the affected note. Navigation commands end at the jump.
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)

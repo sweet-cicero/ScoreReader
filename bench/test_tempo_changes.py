@@ -1,0 +1,94 @@
+"""Test the staff, voice and onset of printed tempo changes."""
+import unittest
+
+from scorereader import expression, markings
+
+
+def _staff(top, system=0, number=0):
+    return dict(lines=[top + j * 10 for j in range(5)], x0=0, x1=400, number=number, system=system)
+
+
+def _note(x, onset=0, length=1, voice=1, **fields):
+    return dict(x=x, onset=onset, length=length, voice=voice, **fields)
+
+
+def _change(x, y=65, staff=0, mark='ritardando', text='rit.', left=None):
+    return dict(mark=mark, text=text, staff=staff, x=x, y=y, target_x=x if left is None else left)
+
+
+class TempoChangeTest(unittest.TestCase):
+    def test_between_systems(self):
+        word = dict(text='rit.', x0=83, x1=103, top=162, bottom=178)
+        staves = [_staff(100), _staff(205, system=1)]
+        mark, = expression.vector([word], staves)
+        self.assertEqual(mark['staff'], 1)
+        staves[1] = _staff(205, number=1)
+        mark, = expression.vector([word], staves)
+        self.assertEqual(mark['staff'], 0)
+
+    def test_below_a_shared_chord(self):
+        notes = [_note(98), _note(105, voice=2)]
+        record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [_change(105, 160)])
+        self.assertEqual((record['voice'], record['placement']), (1, 'below'))
+
+    def test_change_over_the_meter(self):
+        staff = dict(_staff(100), barlines=[0, 120, 400])
+        bars = [dict(notes=[_note(85, 2, 2)]), dict(notes=[_note(165)])]
+        record, = markings.attach([staff], {0: bars}, [_change(117)])
+        self.assertEqual((record['bar'], record['onset']), (1, 0))
+        # A notehead under a direction before the barline takes precedence.
+        record, = markings.attach([staff], {0: bars}, [_change(89)])
+        self.assertEqual((record['bar'], record['onset']), (0, 2))
+
+    def test_return_after_a_held_note(self):
+        notes = [_note(70, length=2), _note(110, 2), _note(146, 3)]
+        change = _change(143, mark='a-tempo', text='(a tempo)', left=130)
+        record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [change])
+        self.assertEqual(record['onset'], 2)
+
+    def test_first_sung_note_after_a_rest(self):
+        bar = dict(notes=[_note(118, 1)], rests=[_note(87)])
+        record, = markings.attach([_staff(100)], {0: [bar]}, [_change(102)])
+        self.assertEqual(record['onset'], 1)
+
+    def test_change_over_a_tied_syllable(self):
+        notes = [_note(90, length=2, tie_start=True, lyrics=[(1, 'us', 'single')]),
+                 _note(135, 2, tie_stop=True)]
+        record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [_change(118)])
+        self.assertEqual(record['onset'], 0)
+
+    def test_shared_time_during_a_sustained_note(self):
+        staves = [_staff(100), _staff(240, number=1)]
+        bars = {0: [dict(notes=[_note(72, length=4)])],
+                1: [dict(notes=[_note(72, length=2), _note(128, 2, 2)])]}
+        marks = [_change(126), _change(128, 201, 1)]
+        records = markings.attach(staves, bars, marks)
+        self.assertEqual([(m['staff'], m['onset']) for m in records], [(0, 2), (1, 2)])
+        self.assertEqual(bars[0][0]['notes'][0]['length'], 4)
+        staves[1]['system'] = 1
+        records = markings.attach(staves, bars, marks)
+        self.assertEqual([m['onset'] for m in records], [0, 2])
+
+    def test_below_a_separate_entry(self):
+        notes = [_note(82, length=2), _note(82, voice=2), _note(113, 1, voice=2)]
+        record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [_change(113, 160)])
+        self.assertEqual((record['voice'], record['onset'], record['placement']), (2, 1, 'below'))
+
+    def test_ignore_bad_staff_numbers(self):
+        marks = [_change(105), _change(100, staff=-1), _change(105, staff=1), _change(107, staff=None)]
+        record, = markings.attach([_staff(100)], {0: [dict(notes=[_note(105)])]}, marks)
+        self.assertEqual(record['staff'], 0)
+
+    def test_between_eighth_note_groups(self):
+        notes = [_note(60, 0, 0.5), _note(85, 0.5, 0.5), _note(103, 1, 0.5)]
+        bars = {0: [dict(notes=notes)]}
+        record, = markings.attach([_staff(100)], bars, [_change(93)])
+        self.assertEqual(record['onset'], 1)
+        record, = markings.attach([_staff(100)], bars, [_change(87)])
+        self.assertEqual(record['onset'], 0.5)
+
+    def test_change_over_a_sustained_syllable(self):
+        notes = [_note(90, length=1.5, lyrics=[(1, 'us', 'single')]), _note(170, 1.5, 0.5)]
+        mark = _change(131, left=129)
+        record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [mark])
+        self.assertEqual(record['onset'], 0)
