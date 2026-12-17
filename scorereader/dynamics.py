@@ -110,8 +110,29 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
     return None
 
 
+def _levels_below_choir(staves: list[dict], marks: list[dict]) -> bool:
+    """Check whether several systems put levels below the last line of lyrics."""
+    if not any('rows' in s and s.get('number', 0) >= 3 for s in staves):
+        return False
+    bottoms = set()
+    for mark in marks:
+        if mark['mark'] not in LEVELS:
+            continue
+        owner = _staff(staves, mark)
+        if not owner:
+            continue
+        i, side, _ = owner
+        staff = staves[i]
+        if staff.get('number') == 0 and side == 'above':
+            return False
+        if (side == 'below' and staff.get('number', 0) >= 3
+                and (i + 1 == len(staves) or staves[i + 1].get('system') != staff.get('system'))):
+            bottoms.add(i)
+    return len(bottoms) >= 2
+
+
 def _owner(staves: list[dict], symbol: dict, marks: list[dict],
-           anchors: dict[int, list[_Anchor]]) -> tuple[int, str, float] | None:
+           anchors: dict[int, list[_Anchor]], below_choir: bool) -> tuple[int, str, float] | None:
     owner = _staff(staves, symbol)
     if not owner or 'staff' in symbol:
         return owner
@@ -160,6 +181,19 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and any(not p.rest and p.bar == nearest.bar and abs(p.x - x) <= 2.5 * space
                         for p in anchors.get(other, ()))):
             return _staff(staves, dict(symbol, staff=other)) or owner
+    if side == 'above' and i and 'rows' in staves[i] and symbol['mark'] in LEVELS:
+        upper, lower = staves[i - 1:i+1]
+        if (upper.get('system') is not None and upper.get('system') == lower.get('system')
+                and 'rows' in upper and upper['rows'][2] < symbol['y'] and anchors.get(i - 1)):
+            gap = lower['rows'][2] - upper['rows'][2]
+            offset = (symbol['y'] - upper['rows'][2]) / gap
+            # A shared opening level between two staves belongs to the upper staff.
+            if (lower.get('number') == 1 and offset <= 0.55
+                    and (i + 1 == len(staves) or staves[i + 1].get('system') != lower['system'])
+                    and symbol['x'] < min(p.x for j in (i - 1, i) for p in anchors.get(j, ())) - 2 * space):
+                return _staff(staves, dict(symbol, staff=i - 1)) or owner
+            if below_choir and offset <= 0.70 and gap >= 8 * space:
+                return _staff(staves, dict(symbol, staff=i - 1)) or owner
     if side == 'above' and i >= 2 and 'rows' in staves[i]:
         # A smaller pair of staves below the choir shares one row of piano dynamics.
         choir, upper, lower = staves[i - 2:i + 1]
@@ -425,11 +459,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     seen = set()
     wedges = {}
     events = []
+    below_choir = _levels_below_choir(staves, marks)
     for symbol in sorted(marks, key=lambda m: (m['x'], m['y'])):
         mark = symbol['mark']
         if mark not in LEVELS and mark not in WORDS and mark not in HAIRPINS:
             continue
-        owner = _owner(staves, symbol, marks, anchors)
+        owner = _owner(staves, symbol, marks, anchors, below_choir)
         if owner is None:
             continue
         i, side, space = owner

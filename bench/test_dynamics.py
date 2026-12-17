@@ -279,6 +279,24 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, marks)
         self.assertEqual(level['staff'], 0)
 
+    def test_shared_opening_level(self):
+        self.staves[0].update(system=0, number=0)
+        self.staves[1].update(system=0, number=1, rows=self.staves[1].pop('lines'))
+        mark = dict(mark='p', x=40, y=194)
+        level, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((level['staff'], level['placement']), (0, 'below'))
+
+    def test_levels_below_the_choir(self):
+        staves = [dict(rows=[100 * i + 10 * j for j in range(5)], x0=10, x1=400,
+                       system=i // 4, number=i % 4) for i in range(8)]
+        bars = {i: [dict(notes=[dict(x=70, onset=0, length=2)])] for i in range(8)}
+        marks = [dict(mark='mf', x=70, y=y) for y in (180, 360, 760)]
+        levels = attach(staves, bars, marks)
+        self.assertIn((1, 'below'), [(m['staff'], m['placement']) for m in levels])
+        # A level above the top staff contradicts the pattern.
+        levels = attach(staves, bars, marks + [dict(mark='mp', x=70, y=-40)])
+        self.assertIn((2, 'above'), [(m['staff'], m['placement']) for m in levels])
+
     def test_level_during_opening_rest(self):
         bar = dict(rests=[dict(x=100, onset=0, length=2)], notes=[dict(x=164, onset=2, length=2)])
         levels = attach(self.staves, {0: [bar]}, [dict(x=117, y=80, mark='mf'), dict(x=90, y=80, mark='p')])
