@@ -35,6 +35,19 @@ class ScanVoiceTest(unittest.TestCase):
         normalize_choral_voice([self.events, [dict(voice=1, onset=0, length=1, rest=True)]], 0, 4)
         self.assertEqual(self.events[1]['voice'], 2)
 
+    def test_slurred_entry(self):
+        first = dict(x=50, onset=0, length=2, place=0, voice=2, slur_start=True)
+        whole = dict(x=100, onset=2, length=4, place=1, voice=1, slur_stop=True)
+        next_note = dict(x=150, onset=0, length=1, place=-1, voice=1)
+        for change in [dict(onset=1), dict(voice=2), dict(slur_stop=False), dict(tie_start=True)]:
+            bars = [[first, dict(whole, **change)], [next_note]]
+            normalize_choral_voice(bars, 2, 10)
+            self.assertEqual(first['voice'], 2)
+        rest = dict(x=10, onset=0, length=4, voice=1, rest=True)
+        normalize_choral_voice([[rest], [first, whole], [next_note]], 2, 10)
+        self.assertEqual(first['voice'], 1)
+        self.assertEqual((whole['onset'], whole['length']), (2, 4))
+
     def test_opposite_unison_stems(self):
         left = dict(x=94, direction='down', slim=26)
         right = dict(x=106, direction='up', slim=21)

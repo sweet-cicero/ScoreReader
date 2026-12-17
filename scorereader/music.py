@@ -269,24 +269,39 @@ def has_unison_stems(head: dict, space: float, staff_heads: list[dict] | None = 
 
 
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
-    """Use voice 1 for a single high melody on an open choral staff."""
+    """Keep one melody on an open choral staff in voice 1."""
     # Later systems can contain divisi even when this staff has one melody.
     if width < 4 or slot >= 4:
         return
     notes = []
+    lower_only = True
+    lower_rest = False
     for bar in bars:
         end = 0
         for event in bar:
-            if event['voice'] != 2 or event['onset'] != end:
+            if event['onset'] != end:
                 return
+            lower_only &= event['voice'] == 2
             end += event['length']
             if event.get('rest'):
+                lower_rest |= event['voice'] == 2
                 continue
-            if event['place'] < 0 or event.get('tie_start') or event.get('tie_stop'):
+            if event.get('tie_start') or event.get('tie_stop'):
                 return
             notes.append(event)
     if len(notes) < 2 or notes[0].get('slur_stop') or notes[-1].get('slur_start'):
         return
+    if lower_only:
+        if any(note['place'] < 0 for note in notes):
+            return
+    else:
+        # A single downstem can start a slur into voice 1 without a second melody.
+        first, second = notes[:2]
+        if (lower_rest or len(notes) < 3 or first['voice'] != 2 or first['place'] < 0
+                or not first.get('slur_start') or not second.get('slur_stop')
+                or second['onset'] != first['onset'] + first['length']
+                or any(note['voice'] != 1 for note in notes[1:])):
+            return
     for bar in bars:
         for event in bar:
             event['voice'] = 1
