@@ -925,7 +925,7 @@ def _phrase_tip(bars: list[dict], points: list[_Anchor], first: _Anchor, end: _A
 
 
 def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
-                      levels: list) -> tuple[_Anchor, _Anchor]:
+                      levels: list, points: list[_Anchor]) -> tuple[_Anchor, _Anchor]:
     """A wide fortissimo on the downbeat can push a diminuendo over the next note."""
     for level, attack, placement in levels:
         if (placement != side or level['mark'] not in ('ff', 'fff') or attack.rest or attack.onset != 0
@@ -941,6 +941,11 @@ def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, sp
                     m['mark'] in ('p', 'pp', 'ppp') and pos == side and event.voice == 1
                     and last.time < event.time and 0 < m['x'] - symbol['x2'] < 6 * space
                     for m, event, pos in levels)):
+            # A taper under a run of eighths can start exactly on the second lower note.
+            if (side == 'below' and abs(symbol['x'] - first.x) < 0.5 * space and any(
+                    not p.rest and p.voice == first.voice and p.time == attack.time
+                    and p.length == first.length == first.onset for p in points)):
+                return replace(first, voice=attack.voice), replace(last, voice=attack.voice)
             return attack, replace(last, voice=attack.voice)
     return first, last
 
@@ -2313,7 +2318,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                         first = attack
                         break
             if 'rows' in staves[i] and symbol['mark'] == 'diminuendo':
-                first, last = _after_fortissimo(symbol, first, last, side, space, levels)
+                first, last = _after_fortissimo(symbol, first, last, side, space, levels, anchors[i])
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
             if 'rows' in staves[i]:
                 # A later level cannot extend a wedge past the start of the opposite wedge.

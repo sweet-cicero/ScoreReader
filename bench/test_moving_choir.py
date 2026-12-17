@@ -21,3 +21,16 @@ def test_fade_to_piano_before_the_release_of_a_dotted_half():
         events = attach(staves, bars, marks)
         assert len(events) == 6
         assert all(m.get('end_onset', m['onset']) == beat for m in events)
+
+
+def test_taper_below_the_second_eighth_after_fortissimo():
+    staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 172, 290, 400])
+    first = _bar((80, 0, 2, 1), (80, 0, 0.5, 2), (113, 0.5, 0.5, 2))
+    bars = [first, _bar((200, 0, 4, 1), (260, 3.5, 0.5, 2)), _bar((310, 0, 1, 1))]
+    marks = [dict(x=80, y=165, mark='ff'), dict(x=113, x2=261, y=166, mark='diminuendo'),
+             dict(x=310, y=165, mark='p')]
+    _, taper, _ = attach([staff], {0: bars}, marks)
+    assert (taper['onset'], taper['voice'], taper['end_bar'], taper['end_onset']) == (0.5, 1, 2, 0)
+    marks[1]['x'] = 102
+    _, taper, _ = attach([staff], {0: bars}, marks)
+    assert taper['onset'] == 0
