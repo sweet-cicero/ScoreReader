@@ -108,9 +108,16 @@ def _caution(bare, note, staff, heads):
             return
 
 
-def recover(layers: dict, heads: list[dict]) -> None:
-    """Check the printed natural before pitch calculation."""
+def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
+    """Check the printed accidentals before pitch calculation."""
     bare, staves = layers['bare'], layers['staves']
+    for st, staff in enumerate(staves):
+        if staff['space'] < 10 or not np.isfinite(staff['space']):
+            continue
+        own = [h for h in heads if h['staff'] == st]
+        for note in list(_unprinted_sharps(bare, own, staff['space'], (bars or {}).get(st, ()))):
+            note['sign'] = None
+        _flat_chords(layers, own, staff)
     for note in heads[:]:
         staff = staves[note['staff']]
         space = staff['space']
@@ -126,3 +133,120 @@ def recover(layers: dict, heads: list[dict]) -> None:
             continue
         if _sloped_natural(bare, note['cx'], note['cy'], space):
             note['sign'] = 0
+
+
+def _unprinted_sharps(bare, heads, space, edges):
+    """Retain the pitch change in the bar. Count a repeated sign only if the paper has ink for it."""
+    last = {}
+    for note in sorted(heads, key=lambda h: h['cx']):
+        place = round(note['place'])
+        prev = last.get(place)
+        last[place] = note
+        if (not prev or note.get('sign') != 1 or prev.get('sign') != 1
+                or note.get('crisp_page') or note['cx'] - prev['cx'] > 5 * space
+                or any(prev['cx'] < edge <= note['cx'] for edge in edges)):
+            continue
+        left = round(max(prev['x1'] + 0.12 * space, note['cx'] - 3.2 * space))
+        right = round(note['x0'] - 0.12 * space)
+        y = note['cy']
+        if right - left < 0.4 * space:
+            continue
+        # A sharp extends above the beam between two notes with down stems.
+        if not bare[max(0, round(y - 1.2 * space)):round(y), left:right].any():
+            yield note
+
+
+def _flat_place(layers, note, staff):
+    """Check the upright stroke and the enclosed bowl of a flat against two symbol models."""
+    from . import classify
+
+    space, x, y = staff['space'], note['cx'], note['cy']
+    left, top = max(0, round(x - 4 * space)), max(0, round(y - space))
+    bare = layers['bare']
+    box = bare[top:round(y + space), left:max(0, round(x - 0.5 * space))]
+    if not box.size:
+        return
+    _, _, stats, centers = cv2.connectedComponentsWithStats((box == 0).astype(np.uint8))
+    for (a, b, w, h, area), (u, v) in zip(stats[1:], centers[1:]):
+        if not (a and b and a + w < box.shape[1] and b + h < box.shape[0]
+                and 0.25 < w / space < 0.75 and 0.25 < h / space < 0.75 and area > 0.35 * w * h):
+            continue
+        cx, cy = left + u, top + v
+        shaft = bare[max(0, round(cy - 1.9 * space)):round(cy), max(0, round(cx - 0.6 * space)):round(cx)]
+        if not shaft.size or np.count_nonzero(shaft, axis=0).max() < space:
+            continue
+        pos = [(note['staff'], cx, cy - 0.5 * space)]
+        for weights in (classify.load_hand_weights(), classify.load_weights()):
+            if weights is None or classify.classify_points(layers, pos, weights)[0, 10] < 0.96:
+                break
+        else:
+            return round(2 * (staff['rows'][2] - cy) / space)
+
+
+def _raise_note(note, staff, place):
+    delta = staff['rows'][2] - place * staff['space'] / 2 - note['cy']
+    note.update(place=place, cy=note['cy'] + delta,
+                y0=note['y0'] + round(delta), y1=note['y1'] + round(delta))
+
+
+def _opposite_stem(layers, upper, lower, staff):
+    """Check the up stem of two heads that the reader put on one down stem."""
+    if (any(h['hollow'] or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down'
+            or h['tails'].get('down') for h in (upper, lower))
+            or abs(upper['stems'][0]['x'] - lower['stems'][0]['x']) > 0.1 * staff['space']):
+        return
+    space = staff['space']
+    misplaced = upper.get('sign') == lower.get('sign') == 1 and upper.get('from_orphan_stem', False)
+    shifted = (upper.get('sign') == -1 and lower.get('sign') is None and upper.get('from_handdet')
+               and 0.55 * space < lower['cx'] - upper['cx'] < space)
+    if not (misplaced or shifted):
+        return
+    target = lower if misplaced else upper
+    place = _flat_place(layers, target, staff)
+    if place != round(target['place']) + int(misplaced):
+        return
+    x = upper['cx']
+    y = staff['rows'][2] - (place + (2 if misplaced else 0)) * space / 2
+    top, left = max(0, round(y - 3 * space)), round(x + 0.3 * space)
+    patch = layers['bare'][top:round(y - 0.4 * space), left:round(x + 2 * space)]
+    if not patch.size:
+        return
+    counts = np.count_nonzero(patch, axis=0)
+    if counts.max() < 1.35 * space:
+        return
+    stem_x = left + round(np.flatnonzero(counts >= 0.95 * counts.max()).mean())
+    end = top + int(np.flatnonzero(patch[:, stem_x - left])[0])
+    if not 0.4 * space < stem_x - lower['cx'] < 1.1 * space:
+        return
+    if misplaced:
+        _raise_note(upper, staff, place + 2)
+        _raise_note(lower, staff, place)
+        upper['sign'], lower['sign'] = None, -1
+        lower['stems'][0]['length'] = lower['stems'][0]['end'] - lower['cy']
+    else:
+        delta = round(lower['cx'] - x)
+        upper.update(cx=lower['cx'], x0=upper['x0'] + delta, x1=upper['x1'] + delta)
+    upper.update(stems=[dict(direction='up', x=stem_x, end=end, length=y - end,
+                             marks=[], beam_only=False)], tails={'up': 0})
+
+
+def _flat_chords(layers, heads, staff):
+    space = staff['space']
+    flats = {round(h['place']) for h in heads if h.get('sign') == -1}
+    for upper in heads:
+        if upper.get('crisp_page') or not upper['stems']:
+            continue
+        below = [h for h in heads if abs(h['cx'] - upper['cx']) < space
+                 and 0.65 * space < h['cy'] - upper['cy'] < 1.35 * space]
+        if len(below) != 1:
+            continue
+        if upper.get('sign') is not None:
+            _opposite_stem(layers, upper, below[0], staff)
+            continue
+        # A pitch model can spell a flat as a sharp on the note below.
+        nn = upper.get('notenet')
+        pitch = round(upper['place']) + 1
+        if (nn is not None and nn['acc'][1] > 0.90 and pitch in flats
+                and upper['stems'][0]['direction'] == 'up' and _flat_place(layers, upper, staff) == pitch):
+            _raise_note(upper, staff, pitch)
+            upper['sign'] = -1

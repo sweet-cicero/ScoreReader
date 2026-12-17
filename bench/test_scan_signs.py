@@ -74,3 +74,39 @@ def test_parenthesized_natural_on_lower_second():
     recover(layers, [upper, lower])
     assert upper['sign'] is None
     assert lower['sign'] == 0 and lower['parentheses']
+
+
+def test_repeated_sharps_require_ink_inside_one_bar():
+    layers = _scene()
+    notes = [_note(layers, x, 144, 'down') for x in (90, 190, 290, 390)]
+    for note in notes:
+        note.update(x0=note['cx'] - 20, x1=note['cx'] + 20, sign=1)
+    for x in (234, 246):
+        cv2.line(layers['bare'], (x, 108), (x, 180), 1, 3)
+    for y in (132, 156):
+        cv2.line(layers['bare'], (224, y), (256, y - 4), 1, 5)
+    recover(layers, notes, {0: [350]})
+    assert [n['sign'] for n in notes] == [1, None, 1, 1]
+
+
+def test_flat_and_up_stem_correct_a_misspelled_third():
+    from unittest.mock import patch
+
+    layers = _scene()
+    ink = layers['bare']
+    cv2.line(ink, (150, 95), (150, 153), 1, 4)
+    cv2.ellipse(ink, (160, 144), (10, 10), 0, 0, 360, 1, 4)
+    pair = [_note(layers, 205, y, 'down') for y in (128, 160)]
+    for note in pair:
+        note.update(x0=185, x1=225, y0=note['cy'] - 15, y1=note['cy'] + 15, sign=1, from_orphan_stem=True)
+    scores = np.eye(19)[[10]]
+    with patch('scorereader.classify.load_hand_weights', return_value={}), \
+            patch('scorereader.classify.load_weights', return_value={}), \
+            patch('scorereader.classify.classify_points', return_value=scores):
+        recover(layers, pair)
+        assert [n['sign'] for n in pair] == [1, 1]
+        cv2.line(ink, (226, 32), (226, 112), 1, 4)
+        recover(layers, pair)
+    assert [n['sign'] for n in pair] == [None, -1]
+    assert [n['place'] for n in pair] == [1, -1]
+    assert [n['stems'][0]['direction'] for n in pair] == ['up', 'down']
