@@ -964,7 +964,18 @@ def _is_header_row(row: dict, family: str) -> bool:
     """True when a row is a mode-signature / title line rather than a melody line."""
     if _is_mid_header_row(row, family):
         return True
-    return sum(1 for it in row['items'] if _is_quantity(it, family)) == 0
+    quantities = [it for it in row['items'] if _is_quantity(it, family)]
+    if family == 'EZ' and len(quantities) == 1:
+        # A small pitch cue can precede the tempo and martyria in a verse heading.
+        cue = quantities[0]
+        items = row['items']
+        if (any(it['font'] == 'EZFthora' and it['code'] in EZ_FTHORA for it in items)
+                and any(it['font'] == 'EZSpecialI' and chr(it['code']) in 'SaszxX'
+                        and it['x0'] > cue['x1'] for it in items)
+                and any(it['font'] == 'EZPsaltica' and it['code'] in EZ_MARTYRIA
+                        and it['size'] > 1.25 * cue['size'] and it['x0'] > cue['x1'] for it in items)):
+            return True
+    return not quantities
 
 
 def _has_ez_mode_signature(items: list[dict]) -> bool:
