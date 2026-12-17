@@ -1255,6 +1255,46 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
     return keys
 
 
+def _section_clefs(starts: list[dict], staves: list[dict], clefs: list[str]) -> None:
+    """Keep a printed bass clef above another choir or a piano."""
+    width = len(clefs)
+    if width < 5:
+        return
+
+    def same_size(first, second):
+        return all(abs(first[k] - second[k]) < 0.2 for k in ('over', 'under', 'wide'))
+
+    for i, (staff, start) in enumerate(zip(staves, starts)):
+        slot = staff['number']
+        if not (2 <= slot <= width - 3 and start['clef'] == 'F'
+                and -0.4 <= start['over'] <= 0.4 and -1.4 <= start['under'] <= -0.35
+                and i and staves[i - 1]['system'] == staff['system'] and staves[i - 1]['number'] == slot - 1):
+            continue
+        if any(s['number'] == slot and other['clef'] == 'G' and other['over'] < 3.1
+               for s, other in zip(staves, starts)):
+            continue
+        tenor = starts[i - 1]
+        if tenor['clef'] != 'G':
+            continue
+        # A scan can close one hole in the small 8. Check the size against another octave clef.
+        if (not tenor['eight'] and 2 <= tenor['under'] <= 2.5
+                and any(s['system'] == staff['system'] and other['eight']
+                        and same_size(tenor, other)
+                        for s, other in zip(staves, starts))):
+            tenor['eight'] = True
+        if tenor['eight'] or start['key_clef'] == 'F':
+            clefs[slot] = 'F'
+    # The last two piano staves can both use treble clefs, even in a key without accidentals.
+    if clefs[-3:-1] == ['F', 'G'] and clefs[-1] == 'F':
+        pairs = [(starts[i - 1], starts[i]) for i, s in enumerate(staves) if s['number'] == width - 1
+                 and i and staves[i - 1]['system'] == s['system']]
+        if pairs and all(upper['clef'] == lower['clef'] == 'G' and lower['key_clef'] != 'F'
+                         and 0.7 <= lower['over'] <= 1.8 and 0.8 <= lower['under'] <= 1.8
+                         and same_size(upper, lower)
+                         for upper, lower in pairs):
+            clefs[-1] = 'G'
+
+
 def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[str] | None = None,
                 key_hymn: int | None = None) -> dict:
     """The clefs and the key of a page: {'key', 'clefs' (one for each staff: 'G' or 'F'), 'ends' (for each staff, the
@@ -1400,11 +1440,12 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             if base_clef in tally[number]:
                 tally[number][base_clef] += CLEF_BEFORE
     slot_clefs = ['G' if tally[n]['G'] > tally[n]['F'] else 'F' for n in range(width)]
-    # In choral/keyboard systems, treble (G) staves never sit strictly below bass (F) staves.
+    # A weak bass clef above a treble clef needs support from the key or the tenor part.
     for n in range(width - 1):
         if slot_clefs[n] == 'F' and any(slot_clefs[m] == 'G' for m in range(n + 1, width)):
             if tally[n]['F'] - tally[n]['G'] < 3.0:
                 slot_clefs[n] = 'G'
+    _section_clefs(starts, staves, slot_clefs)
     clefs, ends = [], []
     # A clef that the copy lost still takes its room: as much as the clefs that the page shows, from the staff's left end.
     rooms = [(start['x1'] - start['left']) / staff['space'] for start, staff in zip(starts, staves) if start['clef']]
