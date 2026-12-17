@@ -89,7 +89,7 @@ _PHRASE = re.compile(
 _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
 _REPEAT = re.compile(
     r'[\[(]?\s*repeat(?:\s+(?:as\s+(?:needed|necessary)|(?:two|three|four|\d+)(?: more)? times|'
-    r'first verse and refrain|after each of the following verses|after the next two petitions|'
+    r'first verse and refrain|after each (?:verse|of the following verses)|after the next two petitions|'
     r'the (?:previous|same|first) (?:sticheron|idiomelon)))?[.,:]?\s*[\])]?', re.I,
 )
 _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?', re.I)

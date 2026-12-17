@@ -34,6 +34,12 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times', 'Title', x=170, y=155)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=85, y=73.4, size=20)])
 
+    def test_repeat_after_each_verse_beside_a_lyric(self):
+        cue = '(Repeat after each verse)'
+        row = _page([_run('Times', 'es.', x=35), _run('Helvetica-Oblique', cue, x=70),
+                     _run('Times', 'The choir can repeat after each verse.', y=140)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=70 + len(cue) * 2.5, y=73.4, size=20)])
+
     def test_repeat_cues_and_inline_words(self):
         row = _page([_run('Times', 'alone. '), _run('Times-BoldItalic', '(repeat)', x=35),
                      _run('Times-Bold', 'us', y=100), _run('Times-Bold', 'repeat', x=22, y=100),
