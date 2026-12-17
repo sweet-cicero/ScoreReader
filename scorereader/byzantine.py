@@ -660,6 +660,16 @@ def _detect_family(chars: list[dict]) -> str | None:
             n_ez += 1
             if fn.startswith('EZPsaltica'):
                 n_ez_psaltica += 1
+    # A final syllable can occupy a page. Require a note, a duration sign and a martyria.
+    if 4 <= n_neanes < 10:
+        codes = {ord(c['text']) for c in chars if 'Neanes' in _norm_font(c.get('fontname', ''))
+                 and len(c.get('text') or '') == 1}
+        if codes.intersection(NEANES_STEPS) and codes.intersection(NEANES_TIME) and codes.intersection(NEANES_MARTYRIA):
+            return 'Neanes'
+    if 4 <= n_ez_psaltica <= n_ez < 10:
+        codes = {_ez_code(c.get('text') or '') for c in chars if _norm_font(c.get('fontname', '')) == 'EZPsaltica'}
+        if codes.intersection(EZ_STEPS) and codes.intersection(EZ_TIME) and codes.intersection(EZ_MARTYRIA):
+            return 'EZ'
     if n_neanes >= 10:
         return 'Neanes'
     if n_ez >= 10 and n_ez_psaltica >= 3:
