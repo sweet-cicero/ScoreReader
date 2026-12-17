@@ -2304,6 +2304,24 @@ def _shared_rests(staves: list[dict], centered: dict[int, dict]) -> dict[int, di
     return shared
 
 
+def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]) -> list[dict]:
+    """Keep a whole rest in a silent measure. The other staves determine its duration."""
+    if not positions:
+        return []
+
+    def measure(x):
+        return sum(edge < x for edge in edges)
+
+    occupied = {measure(head['cx']) for head in heads}
+    rests = []
+    for x in sorted(positions):
+        bar = measure(x)
+        if bar not in occupied:
+            rests.append(dict(x=x, voice=1, length=Fraction(4)))
+            occupied.add(bar)
+    return rests
+
+
 def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict) -> None:
     """Use matching rests in two voices or on two staves to confirm a rest column."""
     for (x, length), voices in sorted(offsets.get(index, {}).items()):
@@ -2783,6 +2801,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 holds.setdefault(owner[0], []).append(symbol['x'])
     held_rests = {}
     centered = {}
+    whole_rests = {}
     offsets = {}
     for sign in signs:
         if sign['kind'].startswith('rest'):
@@ -2797,6 +2816,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     # An offset rest can belong to only one voice. A whole rest can fill an entire bar.
                     if length < 4 and abs(offset) < 0.55:
                         centered.setdefault(index, {})[x] = length
+                    elif width >= 2 and length == 4 and abs(offset) <= 1.1:
+                        whole_rests.setdefault(index, []).append(x)
                     elif width >= 2 and length < 4 and abs(offset) >= 1.5:
                         columns = offsets.setdefault(staff['system'], {}).setdefault(index, {})
                         columns.setdefault((x, length), set()).add(1 if offset < 0 else 2)
@@ -2831,7 +2852,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             index, gap = staff['index'], staff['gap']
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
-            plan = staff_columns(staff, own, bars[index], gap)
+            silent = _measure_rests(whole_rests.get(index, []), own, bars[index])
+            plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             if any('voice_signs' in h for h in own):
                 for event in (e for bar in plan for column in bar for e in column):
                     head = event['head']
@@ -2891,7 +2913,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
                 pauses = _held_rests(bar, bars[index], held_rests.get(index, {}), gap)
-                if sys_id in offsets:
+                if sys_id in offsets or silent:
                     pauses.extend(n for n in bar if n.get('rest'))
                     bar = [n for n in bar if not n.get('rest')]
                 built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
@@ -2965,8 +2987,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
         uniform_active = len(slot_bars) >= 2 and len({len(bs) for bs in slot_bars.values()}) == 1
         for bi in range(sys_nbars):
             active_durs = []
+            measure_rests = []
             for bs in slot_bars.values():
                 if bi < len(bs):
+                    pauses = bs[bi].get('rests', ())
+                    if not bs[bi]['notes'] and len(pauses) == 1 and pauses[0]['length'] == 4:
+                        measure_rests.append(pauses[0])
+                        continue
                     d = max(
                         (Fraction(ev['onset']) + Fraction(ev['length'])
                          for ev in (*bs[bi].get('notes', ()), *bs[bi].get('rests', ()))),
@@ -2975,6 +3002,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     if d > 0:
                         active_durs.append(d)
             ref_dur = max(active_durs) if active_durs else Fraction(4)
+            for rest in measure_rests:
+                rest['length'] = ref_dur
             for slot in range(width):
                 if slot in slot_bars and bi < len(slot_bars[slot]):
                     b_entry = slot_bars[slot][bi]

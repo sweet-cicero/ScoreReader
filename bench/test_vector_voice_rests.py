@@ -7,6 +7,29 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_whole_rest_before_choir_entry(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        signs = [
+            dict(kind='rest 4', x=100, y=92, wide=6, size=24),
+            dict(kind='head whole', x=240, y=92, wide=6, size=24),
+            dict(kind='dynamic f', x=240, y=68, wide=6, size=24),
+            dict(kind='head half', x=85, y=182, wide=6, size=24),
+            dict(kind='head whole', x=240, y=182, wide=6, size=24),
+        ]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 190, 193)]
+        lines.append(dict(x=91, top=161, bottom=182))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        self.assertEqual([len(part) for part in result['parts']], [2, 2])
+        self.assertEqual(result['parts'][0][0]['rests'][0]['length'], 2)
+        self.assertEqual([(m['mark'], m['bar'], m['onset']) for m in result['dynamics']], [('f', 1, 0)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_one_whole_rest_for_each_silent_bar(self):
+        rests = vector._measure_rests([70, 170, 170, 270], [dict(cx=50)], [100, 200])
+        self.assertEqual([r['x'] for r in rests], [170, 270])
+
     def test_quarter_rest_under_whole_note(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]
