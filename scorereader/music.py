@@ -2088,7 +2088,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 out.append(''.join(b_parts))
             # Some importers ignore offsets for hairpins. Write directions at the first voice's event boundaries.
             # Keep them in time order so consecutive hairpins can reuse a number across voices.
-            directions = deque(sorted((*bar.get('dynamics', ()), *bar.get('markings', ())),
+            directions = deque(sorted((*bar.get('markings', ()), *bar.get('dynamics', ())),
                                       key=lambda d: (d['onset'], not d['mark'].endswith('-stop'))))
             any_written = False
             cur_pos = Fraction(0)

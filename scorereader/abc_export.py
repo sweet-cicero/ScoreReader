@@ -546,7 +546,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         pos = target_dur
 
     directions: dict[Fraction, str] = {}
-    for group, render in (('dynamics', _dynamic_abc), ('markings', _marking_abc)):
+    for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc)):
         for item in bar.get(group, ()):
             if int(item.get('voice', 1)) == voice:
                 onset = _frac(item['onset'])
@@ -611,7 +611,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         tokens.append(part)
         idx += 1
 
-    # A closing hairpin can follow the last event in the measure.
+    # A closing hairpin or a repeat instruction can follow the last event in the measure.
     if target_dur in directions:
         tokens.append(directions.pop(target_dur))
     state['tied_alters'] = tied_in

@@ -83,9 +83,19 @@ class MarkingParserTest(unittest.TestCase):
             with self.subTest(change=new), self.assertRaises(AssertionError):
                 assert_abc_markings([[bar]], parse_abc(abc.replace(old, new, 1)))
 
+    def test_dynamic_with_jump_after_last_note(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)],
+                   markings=[dict(mark='da-capo', onset=1)], dynamics=[dict(mark='f', onset=1)])
+        abc, xml = self.check_score(bar)
+        self.assertIn('B !D.C.!!f! |]', abc)
+        self.assertLess(xml.index('</note>'), xml.index('<words>D.C.</words>'))
+        self.assertLess(xml.index('</words>'), xml.index('<dynamics><f/>'))
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[bar]], parse_abc(abc.replace('B !D.C.!!f!', '!f!B !D.C.!')))
+
     def test_invalid_decorations(self):
         abc = to_abc([[dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)])]])
-        for symbol in ('!unknown!', '!accent!', '!trill!', '"^unknowntempo"', '"^Allegro"', '.', '!coda!'):
+        for symbol in ('!unknown!', '!accent!', '!trill!', '"^unknowntempo"', '"^Allegro"', '.', '!coda!', '"_dim."'):
             with self.subTest(symbol=symbol), self.assertRaises(AssertionError):
                 parse_abc(abc.replace('B |]', f'B {symbol} |]'))
 

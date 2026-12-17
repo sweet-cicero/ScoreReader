@@ -813,9 +813,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     raise AssertionError(f'Dangling slur ( at bar end in {b_content!r}')
                 if pending_fermata:
                     raise AssertionError(f'Dangling !fermata! at bar end in {b_content!r}')
-                if articulations or ornaments or any(m['onset'] == pos for m in markings):
+                # A jump or a repeat instruction can specify a dynamic level at the barline.
+                if articulations or ornaments or any(
+                    m['onset'] == pos and m['mark'] not in ('repeat', 'fine', 'to-coda')
+                    and not m['mark'].startswith(('da-capo', 'dal-segno')) for m in markings
+                ):
                     raise AssertionError(f'A marking has no event in {b_content!r}.')
-                if any(d['onset'] == pos and not d['mark'].endswith('-stop') for d in dynamics):
+                if any(d['onset'] == pos and d['mark'] in ('crescendo', 'diminuendo', 'cresc.', 'decresc.', 'dim.')
+                       for d in dynamics):
                     raise AssertionError(f'A dynamic mark has no event in {b_content!r}.')
                 if pending_graces:
                     raise AssertionError(f'Dangling grace notes at bar end in {b_content!r}')
