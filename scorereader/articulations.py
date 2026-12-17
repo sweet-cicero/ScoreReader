@@ -264,6 +264,63 @@ def _written_accent(piece: np.ndarray) -> bool:
     return bool(np.abs(edge - fit).mean() < 0.13)
 
 
+def _steep_accent(piece: np.ndarray) -> bool:
+    """A steep lower arm can make a handwritten accent look like the digit seven."""
+    h, w = piece.shape
+    if min(h, w) < 10:
+        return False
+    # The short upper arm has ink across most of the width. The lower arm ends on the left.
+    top = piece[:round(0.32 * h)]
+    if (top.sum(axis=1).max() < 0.63 * w or top[:, -2:].sum() < 2
+            or piece[round(0.42 * h):round(0.58 * h), :w // 6].mean() > 0.14):
+        return False
+    start = round(0.3 * h)
+    edge = piece[start:, ::-1].argmax(axis=1) / (w - 1)
+    return (edge[:2].mean() < 0.28 and edge[-2:].mean() > 0.58
+            and np.abs(edge - np.linspace(edge[0], edge[-1], len(edge))).mean() < 0.1)
+
+
+def _compact_accents(labels: np.ndarray, stats: np.ndarray, staves: list[dict],
+                     by_staff: list[list[dict]], out: list[dict]) -> None:
+    """Check small accents near the tips of upstems."""
+    left, row, width, height, area = stats.T
+    repeated = []
+    for i, (staff, heads) in enumerate(zip(staves, by_staff)):
+        sp = staff['space']
+        top = staff['rows'][0]
+        above = (row >= top - 3 * sp) & (row + height <= top)
+        # The cut between systems can put an accent and the tip of its stem on different strips.
+        cut = staff.get('top')
+        previous = staves[i - 1].get('bottom') if i else None
+        if cut is not None and previous is not None and previous < cut and top - cut < 2 * sp:
+            above |= (row + height <= previous) & (row + height >= previous - 0.25 * sp)
+        small = (above & (width >= 0.75 * sp) & (width < 1.1 * sp) & (height >= 0.6 * sp)
+                 & (height <= sp) & (width >= height) & (width < 1.65 * height)
+                 & (area >= 0.3 * width * height) & (area <= 0.6 * width * height))
+        for k in np.flatnonzero(small):
+            x, y, w, h, _ = map(int, stats[k])
+            cx, cy = x + w / 2, y + h / 2
+            split = cut is not None and cy < cut
+            nearby = heads if split else [h for h in heads if any(0.25 * sp < s['end'] - cy < 1.5 * sp
+                                                                 for s in h.get('stems', ()))]
+            head = _near_head(nearby, cx, cy, sp, 'accent')
+            if head is None or abs(head['cx'] - cx) > 0.62 * sp:
+                continue
+            if split:
+                band = labels[cut:cut + round(1.3 * sp), x + w:x + w + round(0.6 * sp)]
+                if not band.size or (band > 0).sum(axis=0).max() < 0.9 * sp:
+                    continue
+            piece = labels[y:y + h, x:x + w] == k
+            mark = dict(mark='accent', x=cx, y=cy, staff=i, target_x=float(head['cx']))
+            if not split and _written_accent(piece) and w > 1.3 * h:
+                out.append(mark)
+            elif _steep_accent(piece):
+                repeated.append((mark, split))
+    # Two complete examples distinguish a repeated accent from an isolated number or letter.
+    if sum(not split for _, split in repeated) >= 2:
+        out.extend(mark for mark, _ in repeated)
+
+
 def _accent_rows(labels: np.ndarray, stats: np.ndarray, keep: np.ndarray, staff: dict,
                  heads: list[dict], index: int, out: list[dict]) -> None:
     """Check three consecutive attacks for a row of handwritten accents."""
@@ -629,6 +686,35 @@ def _lyric_dot(bare: np.ndarray, x: float, y: float, sp: float, words: list[dict
                 and stroke.mean(axis=0).max() >= 0.5):
             return True
     return False
+
+
+def _paired_tenutos(stats: np.ndarray, staff: dict, heads: list[dict], words: list[dict] | tuple,
+                    index: int, out: list[dict]) -> None:
+    """A heavy print can shorten two tenutos above consecutive upstems."""
+    sp = staff['space']
+    left, row, width, height, area = stats.T
+    short = ((width >= 0.72 * sp) & (width <= 1.1 * sp) & (height >= 0.17 * sp)
+             & (height <= 0.33 * sp) & (width >= 2.7 * height) & (area >= 0.65 * width * height))
+    strokes = []
+    for x, y, w, h, _ in stats[short]:
+        cx, cy = float(x + w / 2), float(y + h / 2)
+        # A lyric hyphen or a fragment of a staff line can lie above an upstem.
+        if (any(abs(cy - line) <= 0.2 * sp for line in staff['rows'])
+                or any(r['x0'] <= cx <= r['x1'] and r['top'] <= cy <= r['bottom'] for r in words)):
+            continue
+        for head in heads:
+            if abs(head['cx'] - cx) > 0.15 * sp or not 2.5 * sp < head['cy'] - cy < 4.5 * sp:
+                continue
+            if any(0.4 * sp < s['end'] - cy < 1.05 * sp for s in head.get('stems', ())):
+                strokes.append((cx, cy, w, float(head['cx'])))
+                break
+    for cx, cy, w, target in strokes:
+        if any(m['mark'] == 'tenuto' and m['staff'] == index and m['target_x'] == target for m in out):
+            continue
+        if any(1.5 * sp < abs(nx - cx) < 8 * sp and abs(ny - cy) < 1.8 * sp and abs(nw - w) < 0.16 * sp
+               and not any(min(cx, nx) + sp < h['cx'] < max(cx, nx) - sp for h in heads)
+               for nx, ny, nw, _ in strokes):
+            out.append(dict(mark='tenuto', x=cx, y=cy, staff=index, target_x=target))
 
 
 def _stem_dots(stats: np.ndarray, heads: list[dict], sp: float) -> dict:
@@ -1089,6 +1175,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'staccato' and abs(target['cy'] - cy) > 2.1 * sp and (w >= 0.49 * sp or fill < 0.66):
                     continue
             out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+        _paired_tenutos(stats[keep], staff, own, words, i, out)
         _quarter_dots(stats[keep], staff, own, out, i)
         if len(own) >= 3:
             _accent_rows(labels, stats, keep, staff, own, i, out)
@@ -1120,5 +1207,6 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                                      and abs(m['x'] - cx) < sp for m in out):
                 continue
             out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+    _compact_accents(labels, stats, staves, by_staff, out)
     _accents(bare, staves, by_staff, out)
     return out

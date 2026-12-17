@@ -53,6 +53,41 @@ class ArticulationTest(unittest.TestCase):
             cv2.polylines(self.bare, [np.int32([(x - 10, 60), (x + 10, 60), (x + 10, 80)])], False, 1, 3)
         self.assertEqual(self.read(), [])
 
+    def test_small_accent_above_an_upstem(self):
+        cv2.polylines(self.bare, [np.int32([(92, 62), (108, 70), (92, 73)])], False, 1, 3)
+        self.heads[0]['stems'] = [dict(end=90, direction='up')]
+        self.assertEqual([m['mark'] for m in detect({'bare': self.bare}, [self.staff], self.heads)], ['accent'])
+        self.heads[0]['stems'] = [dict(end=200, direction='down')]
+        self.assertEqual(detect({'bare': self.bare}, [self.staff], self.heads), [])
+
+    def test_steep_accents_across_a_system_cut(self):
+        bare = np.zeros((500, 860), np.uint8)
+        first = dict(self.staff, top=0, bottom=255)
+        second = dict(self.staff, top=335, bottom=500, rows=[360, 380, 400, 420, 440])
+        heads = []
+        for x, y, i in [(100, 64, 0), (220, 64, 0), (340, 238, 1), (460, 238, 1)]:
+            cv2.polylines(bare, [np.int32([(x - 10, y), (x + 4, y + 1), (x - 10, y + 13)])], False, 1, 3)
+            heads.append(dict(cx=x, cy=130 + i * 260, staff=i, stems=[dict(end=80 + i * 255, direction='up')]))
+        cv2.line(bare, (350, 335), (350, 390), 1, 2)
+        marks = detect({'bare': bare}, [first, second], heads)
+        self.assertEqual(sorted((m['staff'], m['target_x']) for m in marks), [(0, 100), (0, 220), (1, 340)])
+        # A single complete shape can be a number above the music.
+        bare[:85, 205:235] = 0
+        self.assertEqual(detect({'bare': bare}, [first, second], heads), [])
+
+    def test_short_tenutos_on_two_upstems(self):
+        for x, y, head in zip((100, 220), (55, 75), self.heads):
+            head['stems'] = [dict(end=y + 15, direction='up')]
+            cv2.rectangle(self.bare, (x - 8, y - 2), (x + 7, y + 2), 1, -1)
+        layers = {'bare': self.bare}
+        marks = detect(layers, [self.staff], self.heads)
+        self.assertEqual(sorted((m['mark'], m['target_x']) for m in marks), [('tenuto', 100), ('tenuto', 220)])
+        layers['words'] = [dict(x0=90, x1=120, top=45, bottom=65)]
+        self.assertEqual(detect(layers, [self.staff], self.heads), [])
+        del layers['words']
+        self.heads.append(dict(cx=160, cy=130, staff=0))
+        self.assertEqual(detect(layers, [self.staff], self.heads), [])
+
     def test_marks(self):
         self.draw_marks()
         for scale in (1, 2, 0.8):
