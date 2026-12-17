@@ -283,6 +283,39 @@ def _split_at_stems(previous: np.ndarray, strip: np.ndarray, under: float, over:
     return np.vstack((moved, strip)), extra
 
 
+def _join_mark(previous: np.ndarray, strip: np.ndarray, shift: int, under: float, over: float,
+               space: float) -> tuple[np.ndarray, int]:
+    """Move a detached letter across the cut if its lower stroke ends above the next staff."""
+    if not (3 * space < over < 5 * space and 4 * space < under):
+        return strip, 0
+    # The two strips can have different left margins. Compare strokes in the upper strip's coordinates.
+    bottom = cv2.connectedComponentsWithStats((strip[:round(2 * space)] < 190).astype(np.uint8))[2]
+    ends = [x + w // 2 - shift for x, y, w, h, _ in bottom[1:] if y == 0 and 0.5 * space < h < 1.6 * space
+            and w < min(0.7 * h, 0.7 * space)]
+    if not ends:
+        return strip, 0
+    span = min(round(3.5 * space), round(under - 0.8 * space))
+    tail = previous[-span:]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((tail < 190).astype(np.uint8))
+    for idx, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        # Exclude notes, stems and slurs that cross the same cut.
+        if not (y > 0 and y + h == span and 1.45 * space < h and 0.7 * space < w < min(2.6 * space, h)
+                and 0.09 < area / (w * h) < 0.58 and 1 < x + shift and x + w + shift + 1 < strip.shape[1]):
+            continue
+        if not any(np.any(labels[-1, max(0, q - 3):q + 4] == idx) for q in ends if x <= q < x + w):
+            continue
+        move = cv2.dilate((labels == idx).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        move &= (labels == idx) | (labels == 0)
+        # Both strips already contain the rows within CUT_MARGIN of the cut.
+        extra = span - 2 * CUT_MARGIN
+        patch = np.full((extra, strip.shape[1]), 255, np.uint8)
+        i, j = np.nonzero(move[:extra])
+        patch[i, j + shift] = tail[i, j]
+        tail[move] = 255
+        return np.vstack((patch, strip)), extra
+    return strip, 0
+
+
 def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> tuple[np.ndarray, list[dict]]:
     """(the clean page, the place of each system on it). Each place: 'top' and 'bottom' (the rows of the system on the
     clean page), 'left' (the scan's x of the clean page's column MARGIN_X), 'staves' (staff indexes), 'lines' (for each
@@ -313,8 +346,12 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                 stop = last + 1
                 overlap[:, stop:] = 255
             strip[:extra, max(0, start - left):max(0, start + stop - left)] = 255
-        elif strips and start == left:
-            strip, moved = _split_at_stems(previous, strip, cuts[len(strips) - 1][1], over, first['space'])
+        elif strips:
+            previous_under = cuts[len(strips) - 1][1]
+            if start == left and over < 2 * first['space']:
+                strip, moved = _split_at_stems(previous, strip, previous_under, over, first['space'])
+            else:
+                strip, moved = _join_mark(previous, strip, start - left, previous_under, over, first['space'])
             if moved:
                 rows = [row + moved for row in rows]
         strips.append((strip, rows, left))

@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from scorereader.page import _split_at_stems, clean_page
+from scorereader.page import _join_mark, _split_at_stems, clean_page
 
 
 def _staff(image, top, right=720):
@@ -112,6 +112,23 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertTrue(previous[:, 130:170].all())
         self.assertTrue(result[:, 50:52].all())
         self.assertFalse(result[moved - 46:moved + 20, 130:170].any())
+
+    def test_join_handwritten_letter_across_different_margins(self):
+        previous = np.full((160, 240), 255, np.uint8)
+        strip = np.full_like(previous, 255)
+        previous[80:, 50:54] = 0
+        previous[110:, 134:138] = 0
+        previous[110:114, 134:158] = 0
+        previous[143:147, 125:146] = 0
+        strip[:21, 150:154] = 0
+        # A different horizontal position indicates a separate stroke.
+        _, moved = _join_mark(previous, strip, 0, 120, 80, 20)
+        self.assertEqual(moved, 0)
+        result, moved = _join_mark(previous, strip, 16, 120, 80, 20)
+        self.assertGreater(moved, 0)
+        self.assertFalse(result[moved - 44:moved + 21, 150:154].any())
+        self.assertFalse(previous[80:, 50:54].any())
+        self.assertTrue(previous[:, 125:158].all())
 
     def test_direction_across_the_right_edge_of_the_previous_strip(self):
         staves = [_staff(self.grey, 80, 500), _staff(self.grey, 240, 500), _staff(self.grey, 400)]
