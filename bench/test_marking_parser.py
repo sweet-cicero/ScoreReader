@@ -1,0 +1,86 @@
+"""Verify the symbols and positions in both score formats."""
+from __future__ import annotations
+
+import sys
+import unittest
+from fractions import Fraction
+from io import StringIO
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from bench.test_abc_roundtrip import (
+    _note, assert_abc_markings, assert_marking_roundtrip, assert_roundtrip, musicxml_to_parts, parse_abc,
+)
+from scorereader.abc_export import to_abc
+from scorereader.markings import ACCIDENTALS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
+from scorereader.music import musicxml
+
+
+class MarkingParserTest(unittest.TestCase):
+    def check_score(self, bar):
+        parts = [[bar]]
+        abc = to_abc(parts)
+        parsed = parse_abc(abc)
+        assert_abc_markings(parts, parsed)
+        assert_roundtrip(parts, parsed)
+        xml = musicxml(parts)
+        restored = musicxml_to_parts(StringIO(xml))[0]
+        assert_marking_roundtrip(parts, restored)
+        return abc, xml
+
+    def test_directions(self):
+        marks = [dict(mark=kind, onset=i, voice=1, placement='below' if i % 2 else 'above')
+                 for i, kind in enumerate(DIRECTIONS)]
+        marks.append(dict(mark='ritardando', text='poco rit.', onset=0, voice=2, placement='below'))
+        notes = [_note(i, 1, 1, 'G', 4) for i in range(len(DIRECTIONS))] + [_note(0, 1, 2, 'E', 4)]
+        abc, xml = self.check_score(dict(key=0, clef='G', markings=marks, notes=notes))
+        self.assertIn('"_poco rit."', abc)
+        self.assertIn('<words>poco rit.</words>', xml)
+        self.assertIn('!D.S.!', abc)
+        self.assertIn('<coda/>', xml)
+
+    def test_chord_rest_and_grace(self):
+        marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
+        bar = dict(key=1, clef='G', notes=[
+            _note(0, 1, 1, 'C', 4, accidental='natural', fermata=True, **marks),
+            _note(0, 1, 1, 'F', 4, alter=1, accidental='sharp', articulations=['accent']),
+        ], graces=[_note(0, 1, 1, 'B', 4, accidental='natural')],
+            rests=[dict(onset=1, length=1, voice=1, articulations=['breath-mark', 'caesura'], fermata=True)])
+        abc, xml = self.check_score(bar)
+        self.assertEqual(abc.count('!accent!'), 1)
+        self.assertIn('[=C^F]', abc)
+        self.assertIn('{/=B}', abc)
+        self.assertEqual(xml.count('<fermata/>'), 2)
+        for name in ARTICULATIONS | ORNAMENTS:
+            self.assertIn(f'<{name}/>', xml)
+
+    def test_explicit_accidentals(self):
+        notes = [_note(i, 1, 1, 'A', 4, alter=alt, accidental=name)
+                 for i, (alt, name) in enumerate(ACCIDENTALS.items())]
+        self.check_score(dict(key=0, clef='G', notes=notes))
+
+    def test_wrong_position_and_missing_marks(self):
+        notes = [_note(Fraction(i, 3), Fraction(1, 3), 1, 'B', 4, accidental='natural') for i in range(3)]
+        notes[1].update(articulations=['tenuto'], ornaments=['turn'])
+        parts = [[dict(key=0, clef='G', notes=notes,
+                       dynamics=[dict(mark='mf', onset=Fraction(1, 3))],
+                       markings=[dict(mark='dolce', onset=Fraction(1, 3))])]]
+        abc, xml = self.check_score(parts[0][0])
+        for old, new in [('!tenuto!', ''), ('!turn!', ''), ('=B', 'B'), ('!mf!', ''), ('"^dolce"', '"_dolce"')]:
+            with self.subTest(abc=old), self.assertRaises(AssertionError):
+                assert_abc_markings(parts, parse_abc(abc.replace(old, new, 1)))
+        for old, new in [('<tenuto/>', ''), ('<turn/>', ''), ('<accidental>natural</accidental>', ''),
+                         ('>8</offset>', '>0</offset>'), ('<words>dolce</words>', '<words>legato</words>')]:
+            with self.subTest(xml=old), self.assertRaises(AssertionError):
+                assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(xml.replace(old, new, 1)))[0])
+
+    def test_invalid_decorations(self):
+        abc = to_abc([[dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)])]])
+        for symbol in ('!unknown!', '!accent!', '!trill!', '"^unknowntempo"', '"^Allegro"', '.', '!coda!'):
+            with self.subTest(symbol=symbol), self.assertRaises(AssertionError):
+                parse_abc(abc.replace('B |]', f'B {symbol} |]'))
+
+
+if __name__ == '__main__':
+    unittest.main()
