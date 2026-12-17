@@ -30,8 +30,8 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float):
         else:
             cx = x + (u - 128 - (v - 56) / 2) * step
             cy = y + (v - 56) * step
-            # A tall vertical stroke through the box can be part of a meter digit.
-            core = bare[max(0, round(cy - 1.85 * space)):round(cy + 1.85 * space),
+            # Include both digits of a meter when the lower digit has an opening.
+            core = bare[max(0, round(cy - 2.4 * space)):round(cy + 2.4 * space),
                         max(0, round(cx - 0.6 * space)):round(cx + 0.6 * space)]
             if core.size and np.count_nonzero(core, axis=0).max() < 2.6 * space:
                 return cx, cy

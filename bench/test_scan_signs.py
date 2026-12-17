@@ -200,3 +200,16 @@ def test_accent_above_sharp_and_upstem():
     assert note['stems'][0]['direction'] == 'up'
     marks = detect(layers, [staff], [note])
     assert [(m['mark'], m['target_x']) for m in marks] == [('accent', note['cx'])]
+
+
+def test_meter_digits_do_not_form_a_sloped_natural():
+    layers = _scene()
+    ink = layers['bare']
+    note = _note(layers, 209, 144, 'up')
+    # The lower curve of the three and the diagonal of the four can look like a natural.
+    three = np.array([(91, 71), (109, 71), (109, 83), (100, 95), (109, 98), (109, 108), (91, 112)])
+    four = np.array([(110, 196), (123, 129), (110, 129), (95, 158), (114, 158)])
+    cv2.polylines(ink, [three], False, 1, 11)
+    cv2.polylines(ink, [four], False, 1, 6)
+    recover(layers, [note])
+    assert note.get('sign') is None
