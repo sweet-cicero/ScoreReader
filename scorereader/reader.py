@@ -9319,6 +9319,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     if not crisp_engraved_page and len(heads) >= 2:
         _post_ledg_drop: set[int] = set()
         for h_ld in heads:
+            if _symbols_mod.ledger_fragment(h_ld, heads, float(staves[int(h_ld['staff'])].get('space') or space)):
+                _post_ledg_drop.add(id(h_ld))
+                continue
             if h_ld.get('hollow') or h_ld.get('from_handdet') or len(h_ld.get('stems') or ()) != 1:
                 continue
             pl_ld = float(h_ld['place'])
