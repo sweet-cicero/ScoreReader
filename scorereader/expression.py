@@ -243,7 +243,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
                 # A name in a distant credit can share the font and baseline of the opening tempo.
                 if (not before and after and word['text'][0].isupper()
                         and after['x0'] - row[end - 1]['x1'] > 6 * height
-                        and all(w['text'].istitle() for w in row[end:])
+                        and all(w['text'].istitle() for w in row[end + (after['text'].lower() == 'by'):])
                         and all(b['x0'] - a['x1'] < height for a, b in zip(row[end:], row[end + 1:]))):
                     return False
                 return True

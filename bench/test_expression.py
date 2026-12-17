@@ -246,6 +246,10 @@ class ExpressionTest(unittest.TestCase):
         tempo, = expression.vector(words, _STAVES)
         self.assertEqual((tempo['text'], tempo['target_x']), ('Joyfully', _STAVES[0]['x0']))
         self.assertEqual(expression.without_markings(words, [tempo]), words[1:])
+        words[0] = _word('Slow', 130)
+        words[1] = _word('by', 380)
+        tempo, = expression.vector(words, _STAVES)
+        self.assertEqual((tempo['text'], tempo['x']), ('Slow', 140))
         words[1:] = [_word('sing', 380), _word('to', 406), _word('God', 432)]
         self.assertEqual(expression.vector(words, _STAVES), [])
 
