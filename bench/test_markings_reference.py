@@ -65,6 +65,11 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times-Italic', cue, y=180)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=len(cue) * 2.5, y=173.4, size=20)])
 
+    def test_quoted_repeat_of_the_stichera_above(self):
+        for cue in ('Repeat the above sticheron, "We sing . . ."', '(Repeat the above stichera: “We sing...”'):
+            row = _page([_run('Times-Italic', cue + ' and then continue with the following.)')])
+            self.assertEqual(row['marks'], [dict(mark='repeat', x=len(cue) * 2.5, y=73.4, size=20)])
+
     def test_numbered_repeat_without_a_quotation(self):
         prefix = 'After singing Verse 6,  '
         command = 'repeat Prosomion 5.'
