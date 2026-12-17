@@ -188,9 +188,7 @@ def _speed(crop):
     return rate
 
 
-def _scan_rate(ink, rects, left, y, space):
-    import numpy as np
-
+def _digit_boxes(rects, left, y, space):
     candidates = sorted(tuple(row) for row in rects if 0.25 * space < row[2] < 3 * space
                         and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.56 * space)
     digits = []
@@ -206,12 +204,22 @@ def _scan_rate(ink, rects, left, y, space):
         right = x + w
     if len(digits) >= 4 and digits[-1][3] > 1.10 * digits[0][3] and digits[-1][2] < 0.55 * digits[0][3]:
         # A closing bracket can share the upper edge of the first digit.
-        right = digits[-2][0] + digits[-2][2]
         digits.pop()
     # Two adjacent digits can share one connected component.
     joined = len(digits) == 1 and digits[0][2] > digits[0][3]
     if not joined and not 2 <= len(digits) <= 6:
         return None
+    return digits
+
+
+def _scan_rate(ink, rects, left, y, space):
+    import numpy as np
+
+    digits = _digit_boxes(rects, left, y, space)
+    if not digits:
+        return None
+    joined = len(digits) == 1
+    right = digits[-1][0] + digits[-1][2]
     left = digits[0][0]
     top = min(t for _, t, _, _ in digits)
     bottom = max(t + h for _, t, _, h in digits)
@@ -284,6 +292,33 @@ def _scan_beats(ink, space, rects):
                    and 0.08 * space <= pw <= 0.45 * space and 0.6 * pw < ph < 1.5 * pw for px, py, pw, ph, _ in before):
                 beat += '.'
             yield beat, left, btop, x, y, w
+
+
+def without_beats(layers: dict, heads: list[dict]) -> list[dict]:
+    """Exclude metronome beats from the notes before the reader measures bar durations."""
+    import cv2
+
+    ink, space = layers['ink'], layers['space']
+
+    def is_beat(head):
+        if head.get('place', 0) <= 4 or head.get('ledgers'):
+            return False
+        # Only inspect ink around a possible beat. A tight equals sign can resemble two ledger lines.
+        cx, cy = head['cx'], head['cy']
+        x0, y0 = max(0, round(cx - 1.5 * space)), max(0, round(cy - 5 * space))
+        crop = ink[y0:round(cy + 2 * space), x0:round(cx + 16 * space)]
+        if not crop.size:
+            return False
+        rects = cv2.connectedComponentsWithStats(crop)[2][1:]
+        xs = rects[:, 0]
+        for _, left, _, x, y, w in _scan_beats(crop, space, rects):
+            if left <= cx - x0 <= min(x, left + 1.6 * space) and abs(cy - y0 - y) < 1.3 * space:
+                after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
+                if _digit_boxes(after, x + w, y, space):
+                    return True
+        return False
+
+    return [head for head in heads if not is_beat(head)]
 
 
 def beat_tops(ink, space: float) -> list[tuple[int, int]]:

@@ -120,6 +120,25 @@ class MetronomeTest(unittest.TestCase):
             ink[56:59, 80:98] = 0
             self.assertEqual(metronome.scan(layers, staves), [])
 
+    def test_tempo_beat_above_staff_is_no_note(self):
+        import numpy as np
+
+        ink = np.zeros((180, 400), np.uint8)
+        ink[30:79, 44:46] = 1
+        ink[67:79, 31:46] = 1
+        ink[68:71, 50:65] = 1
+        ink[73:76, 50:65] = 1
+        layers = dict(ink=ink, space=24)
+        beat = dict(cx=38, cy=73, place=6)
+        note = dict(cx=149, cy=106, place=3)
+        heads = [beat, note]
+        self.assertEqual(metronome.without_beats(layers, heads), heads)
+        ink[47:79, 75:97] = 1
+        ink[47:79, 99:125] = 1
+        self.assertEqual(metronome.without_beats(layers, heads), [note])
+        beat['ledgers'] = [72]
+        self.assertEqual(metronome.without_beats(layers, heads), heads)
+
     def test_joined_digits(self):
         import numpy as np
 
