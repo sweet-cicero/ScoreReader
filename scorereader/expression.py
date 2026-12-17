@@ -165,18 +165,19 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':
             return False
-        if mark in ('fast', 'slow'):
+        if mark in ('fast', 'slow', 'with-joy', 'joyous', 'joyfully', 'joyously',
+                    'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly'):
             # A long melisma can put the hyphen several notes after the lyric.
             if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
                 return True
-            neighbors = [w for w in row if w is not word and w.get('fontname') == word.get('fontname')
-                         and abs(w['x0'] - word['x0']) < 8 * height and re.search('[a-z]{2}', w['text'])]
+            neighbors = [w for w in row[:i] + row[end:] if w.get('fontname') == word.get('fontname')
+                         and re.search('[a-z]{2}', w['text']) and _key(w['text']) not in _NAMES]
             if len(neighbors) >= 3:
                 return True
         # A lyric such as "gently flowing" can have the same words as a tempo instruction.
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
-            if not neighbor or gap > 1.5 * height:
+            if not neighbor or gap > 1.5 * height or neighbor['text'] == 'Un.':
                 continue
             if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
                 return True

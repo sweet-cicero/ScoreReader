@@ -151,6 +151,10 @@ class ExpressionTest(unittest.TestCase):
         words = [_word(t, 20 + i * 25) for i, t in enumerate(('Glory,', 'Slow,', 'Tone', '8'))]
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(mark['mark'], 'slow')
+        words = [_word(t, x) for t, x in zip(('we', 'sing', 'today', 'with', 'joy'), (0, 75, 150, 225, 250))]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+        mark, = expression.vector([_word('Un.', 75), _word('quicker', 100)], _STAVES)
+        self.assertEqual(mark['mark'], 'quicker')
 
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
