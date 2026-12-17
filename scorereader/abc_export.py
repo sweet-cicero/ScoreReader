@@ -287,7 +287,8 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 for n in chord_notes:
                     cn = {
                         k: v for k, v in n.items()
-                        if is_first or k not in ('lyrics', 'lyric', 'syllabic', 'articulations', 'ornaments', 'accidental')
+                        if is_first or k not in ('lyrics', 'lyric', 'syllabic', 'articulations', 'ornaments',
+                                                 'accidental', 'accidental_marks')
                     }
                     cn['onset'] = cur_on
                     cn['length'] = piece_len
@@ -479,6 +480,24 @@ def _symbols_abc(events: list[dict]) -> str:
             if event.get(group):
                 marks |= Counter(event[group])
     return ''.join(_ABC_SYMBOLS[mark] * count for mark, count in marks.items())
+
+
+def _editorial_abc(notes: list[dict]) -> str:
+    """An annotation preserves the printed sign without changing the pitch."""
+    labels = []
+    for note in notes:
+        for item in note.get('accidental_marks', ()):
+            name, placement = item['mark'], item['placement']
+            if name not in ('flat', 'sharp', 'natural') or placement not in ('above', 'below'):
+                raise ValueError(f'Invalid editorial accidental {item!r}.')
+            side = '^' if placement == 'above' else '_'
+            sign = {'flat': '♭', 'sharp': '♯', 'natural': '♮'}[name]
+            if item.get('parentheses'):
+                sign = f'({sign})'
+            if len(notes) > 1:
+                sign = f"{note['step']}{int(note['octave'])} {sign}"
+            labels.append(f'"{side}{sign}"')
+    return ''.join(labels)
 
 
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
@@ -696,6 +715,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
 
     notes = ev['notes']
     directions += _arrow_accidentals(notes, ev['graces'])
+    directions += _editorial_abc(notes)
     slur_start = any(n.get('slur_start') for n in notes)
     slur_stop = any(n.get('slur_stop') for n in notes)
     is_tied_cont = all(

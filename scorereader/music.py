@@ -2036,6 +2036,12 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
         items.append('<slur type="start" number="1"/>')
     if note.get('fermata') and not chord:
         items.append('<fermata type="inverted"/>' if note.get('fermata_inverted') else '<fermata/>')
+    for item in note.get('accidental_marks', ()):
+        name, side = item['mark'], item['placement']
+        if name not in ('flat', 'sharp', 'natural') or side not in ('above', 'below'):
+            raise ValueError(f'Invalid editorial accidental {item!r}.')
+        parens = ' parentheses="yes"' if item.get('parentheses') else ''
+        items.append(f'<accidental-mark placement="{side}"{parens}>{name}</accidental-mark>')
     for group, allowed in (('articulations', ARTICULATIONS), ('ornaments', ORNAMENTS)):
         marks = note.get(group)
         if marks:

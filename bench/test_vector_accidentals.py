@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 
 from scorereader import vector
 from scorereader.abc_export import to_abc
+from bench.audit_markings import check_exports
 
 
 def _sign(kind, x, y, width=6, size=20, **attrs):
@@ -18,6 +19,20 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_editorial_accidentals_keep_the_pitch(self):
+        result = _page([_sign('head black', 90, 110), _sign('head black', 90, 115),
+                        _sign('head black', 125, 110)])
+        parts = result['parts']
+        notes = parts[0][0]['notes']
+        notes[0]['accidental_marks'] = [dict(mark='flat', placement='above')]
+        notes[-1]['accidental_marks'] = [dict(mark='sharp', placement='below', parentheses=True)]
+        xml = vector.musicxml(parts)
+        self.assertIn('<accidental-mark placement="above">flat</accidental-mark>', xml)
+        self.assertIn('<accidental-mark placement="below" parentheses="yes">sharp</accidental-mark>', xml)
+        self.assertNotIn('<alter>', xml)
+        self.assertIn('"_(♯)"', to_abc(parts))
+        self.assertEqual(check_exports(parts, result['names'], xml), {})
+
     def test_accidentals_outside_clip(self):
         import pdfplumber.page
         from pdfminer.converter import PDFPageAggregator

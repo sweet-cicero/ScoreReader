@@ -493,6 +493,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_fermata = False
                 pending_graces: list[dict] = []
                 arrows = Counter()
+                editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
                 articulations: list[str] = []
@@ -564,12 +565,19 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         text = annotation[2]
                         arrow = re.fullmatch(r'(\()?([A-G])(♭↑|♯↓)(-?\d+)(?(1)\))', text)
                         signature = re.fullmatch(r'Key ([A-G])(♭↑|♯↓)', text)
+                        sign = re.fullmatch(r'(?:([A-G])(-?\d+) )?(\()?([♭♯♮])(?(3)\))', text)
                         if signature and annotation[1] == '^':
                             assert pos == 0 and signature[1] not in key_arrows
                             key_arrows[signature[1]] = 'flat-up' if signature[2] == '♭↑' else 'sharp-down'
                         elif arrow and annotation[1] == '^':
                             base = 'flat' if arrow[3] == '♭↑' else 'sharp'
                             arrows[(pos, 'graces' if arrow[1] else 'notes', arrow[2], int(arrow[4]), base)] += 1
+                        elif sign:
+                            pitch = (sign[1], int(sign[2])) if sign[1] else None
+                            item = dict(mark={'♭': 'flat', '♯': 'sharp', '♮': 'natural'}[sign[4]],
+                                        placement='above' if annotation[1] == '^' else 'below',
+                                        parentheses=bool(sign[3]))
+                            editorial.append((pos, pitch, item))
                         elif text == '//':
                             articulations.append('caesura')
                         elif text == 'Tremblement':
@@ -878,6 +886,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 note['accidental'] = 'flat-up' if note['accidental'] == 'flat' else 'sharp-down'
                                 arrows[key] -= 1
                 assert not +arrows, f'Unmatched arrow accidental in {b_content!r}.'
+                for onset, pitch, item in editorial:
+                    targets = [note for event in events if event['onset'] == onset for note in event['notes']
+                               if pitch is None or pitch == (note['step'], note['octave'])]
+                    assert len(targets) == 1, f'Unmatched editorial accidental in {b_content!r}.'
+                    targets[0].setdefault('accidental_marks', []).append(item)
                 tied_in = active_tied
                 line_pitched_counts.append(len(pitched_evs))
                 line_pitched_events.append(pitched_evs)
@@ -1017,6 +1030,13 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
 
     # ABC writes a shared chord decoration once. A prefix can also be necessary to spell a pitch.
     source = [n for n in (*bar['notes'], *bar.get('rests', ())) if int(n.get('voice', 1)) == voice]
+    def editorial_marks(note, onset):
+        return [(onset, note['step'], note['octave'], note.get('alter', 0), item['mark'],
+                 item['placement'], bool(item.get('parentheses'))) for item in note.get('accidental_marks', ())]
+
+    want = sorted(m for n in source for m in editorial_marks(n, _frac(n['onset'])))
+    got = sorted(m for e in parsed['events'] for n in e['notes'] for m in editorial_marks(n, e['onset']))
+    assert got == want, f'{label} editorial accidentals {got} != {want}'
     for key in ('articulations', 'ornaments'):
         repeated = Counter()
         for n in source:
@@ -1122,6 +1142,8 @@ def _xml_marks(bar: dict) -> Counter:
                     marks[(mark, time, pitch, n.get('mark_placement', {}).get(mark))] += 1
             if n.get('accidental'):
                 marks[(n['accidental'], time, pitch, bool(n.get('parentheses')))] += 1
+            for item in n.get('accidental_marks', ()):
+                marks[('editorial', item['mark'], time, pitch, item['placement'], bool(item.get('parentheses')))] += 1
     return marks
 
 
@@ -1788,6 +1810,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             graces.append(g)
                     pending_graces = [g for g in pending_graces if g['voice'] != voice]
                     symbols = {}
+                    for sign in el.findall('notations/accidental-mark'):
+                        symbols.setdefault('accidental_marks', []).append(dict(
+                            mark=sign.text, placement=sign.get('placement'), parentheses=sign.get('parentheses') == 'yes'))
                     hold = el.find('notations/fermata')
                     if hold is not None:
                         symbols['fermata'] = True
