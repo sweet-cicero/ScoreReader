@@ -7,6 +7,13 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_diminuendo_before_a_separate_forte(self):
+        bars = [dict(notes=[dict(x=x, onset=0, voice=1, length=2)]) for x in (80, 160, 240)]
+        bars[1]['notes'].append(dict(x=190, onset=2, voice=1, length=2))
+        marks = [dict(x=80, x2=196, y=80, mark='diminuendo'), dict(x=239, y=80, mark='f')]
+        fall, level = attach(self.staves, {0: bars}, marks)
+        self.assertEqual((fall['end_bar'], fall['end_onset'], level['bar']), (1, 2, 2))
+
     def test_two_parallel_wedges_near_the_center_of_the_gap(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 230))]

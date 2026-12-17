@@ -636,6 +636,11 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
         return last
     for level, event, placement in levels:
+        # A forte on the next word need not extend a diminuendo past the last half note.
+        if ('rows' in staff and symbol['mark'] == 'diminuendo' and level['mark'] in ('f', 'ff', 'fff')
+                and first.bar < last.bar and last.length == 2 and abs(last.x - x) <= space
+                and event.bar == last.bar + 1 and level['x'] - x > 4 * space):
+            continue
         # A barline can separate the tip from a level on the next downbeat.
         if (side == placement and x < level['x'] <= x + 10 * space and last.x <= x + 0.5 * space
                 and abs(level['y'] - symbol['y']) <= 2.25 * space and event.x <= x + 10 * space
