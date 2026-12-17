@@ -51,7 +51,8 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
     seen = set()
     printed = [_single_print(w) for w in words]
     for word in printed:
-        if expression._key(word['text']).split(' ')[0] not in expression._REPEAT_STARTS:
+        if (expression._key(word['text']).split(' ')[0] not in expression._REPEAT_STARTS
+                and not expression._COUNT.fullmatch(word['text'])):
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in printed if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
@@ -67,7 +68,10 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         count = expression._COUNT.fullmatch(text)
         # A second instruction can follow the count on the same line.
         adjacent = count and end < len(line) and line[end]['text'].startswith('(')
-        if not adjacent and expression._in_lyrics(line, start, end, 'repeat', height):
+        # A complete instruction in parentheses can touch the last syllable of a verse.
+        after_verse = (start and end == len(line) and text.startswith('(') and text.endswith(')')
+                       and line[start - 1]['text'].endswith(('.', '!', '?')))
+        if not adjacent and not after_verse and expression._in_lyrics(line, start, end, 'repeat', height):
             continue
         x0, x1 = line[start]['x0'], line[end - 1]['x1']
         top = min(w['top'] for w in line[start:end])
@@ -76,7 +80,7 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         # Some instructions follow a block of verses. A mode signature can occupy a row without notes.
         # A count can sit beside the neumes, above the lyrics.
         def precedes(row):
-            return (row.get('top', row['y']) if count else row['y']) <= y
+            return (row.get('top', row['y']) if count or after_verse else row['y']) <= y
 
         row = max((e['row'] for e in events if precedes(rows[e['row']])), default=None)
         if row is None or (row, text) in seen:

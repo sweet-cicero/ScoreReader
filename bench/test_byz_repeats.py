@@ -43,6 +43,15 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [words[0], words[2]])
         self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Thrice)', 0)])
 
+    def test_repeat_after_the_last_syllable_on_the_melody_row(self):
+        rows = [dict(top=30, y=50), dict(top=80, y=100)]
+        events = [dict(row=0), dict(row=1)]
+        for text in ('(Repeat the previous Sticheron)', '(Repeat the one above)', '(x2)'):
+            words = [_word('Lord.', 45, 102), *[_word(t, 68 + 23 * i, 102) for i, t in enumerate(text.split())]]
+            lyrics, marks = byz_repeats.read(words, rows, events)
+            self.assertEqual(lyrics, words[:1])
+            self.assertEqual([(m['text'], m['staff']) for m in marks], [(text, 1)])
+
     def test_count_beside_the_neumes(self):
         rows = [dict(y=50, top=30), dict(y=100, top=80)]
         events = [dict(row=0), dict(row=1)]
