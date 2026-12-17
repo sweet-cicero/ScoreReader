@@ -42,6 +42,16 @@ def main() -> None:
                 crop = np.pad(ink[y:y + height, x:x + width], pad)
                 kernel = np.ones((2 * pad + 1, 2 * pad + 1), np.uint8)
                 samples.append((mark, crop.shape[1] / crop.shape[0], _feature(cv2.dilate(crop, kernel))))
+    # The bundled fonts omit U+E589. The Couperin tremblement has three rounded peaks.
+    phase = np.linspace(0, 5 * np.pi, 100)
+    for height in (7, 9, 11):
+        wave = np.zeros((32, 100), np.uint8)
+        center = 19 - height * np.sin(phase)
+        half = 1.5 + 5 * np.sin(phase / 5)
+        for x in range(100):
+            wave[round(center[x] - half[x]):round(center[x] + half[x]) + 1, x] = 1
+        wave = wave[wave.any(axis=1)]
+        samples.append(('tremblement', wave.shape[1] / wave.shape[0], _feature(wave)))
     names, ratios, features = zip(*samples)
     np.savez_compressed(ROOT / 'scorereader' / 'ornament_templates.npz', names=names, ratios=np.float32(ratios),
                         features=np.rint(np.stack(features) * 700).astype(np.int8))
