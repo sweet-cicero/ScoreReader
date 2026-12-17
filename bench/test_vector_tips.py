@@ -61,3 +61,25 @@ def test_short_crescendo_before_a_new_section():
     level = dict(mark='mf', x=185, y=75)
     result = attach(_staves(1), bars, [_rise(0, 50, 120), level])
     assert (result[0]['end_bar'], result[0]['end_onset']) == (0, 1)
+
+
+def _cadence(lines, tip=139, level=174, moving=False):
+    staves = _staves(1)
+    staves[0]['barlines'] = [10, 100, *lines, 300]
+    held = _bar((120, 0, 3, 1), (120, 0, 3, 2))
+    if moving:
+        held = _bar((120, 0, 3, 1), (120, 0, 2, 2), (155, 2, 1, 2))
+    bars = {0: [_bar((46, 0, 2, 1), (68, 2, 1, 1), (68, 2, 1, 2)), held, _bar((212, 0, 1, 1), (247, 1, 2, 1))]}
+    marks = [dict(mark='mp', x=level, y=75)]
+    if tip:
+        marks.append(dict(mark='diminuendo', x=50, x2=tip, y=76))
+    result = attach(staves, bars, marks)
+    return next(m for m in result if m['mark'] == 'mp')['bar']
+
+
+def test_diminuendo_before_double_barline():
+    assert _cadence([188, 193]) == 1
+    assert _cadence([188]) == 2
+    assert _cadence([188, 193], tip=None) == 2
+    assert _cadence([188, 193], level=200) == 2
+    assert _cadence([188, 193], moving=True) == 2

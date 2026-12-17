@@ -1307,6 +1307,26 @@ def _choir_targets(events: list, staves: list[dict], anchors: dict[int, list[_An
                 events[j] = i, wedge, start, target, side, space
 
 
+def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """Keep the level at the end of a diminuendo before a double barline."""
+    for j, (i, level, point, _, side, space) in enumerate(events):
+        if ('rows' in staves[i] or level['mark'] not in LEVELS or point.onset or point.rest
+                or level.get('repeat')):
+            continue
+        x = level['x']
+        edges = [e for e in staves[i].get('barlines', ()) if x < e < point.x]
+        if len(edges) != 2 or not 0.2 * space < edges[1] - edges[0] < space:
+            continue
+        for k, wedge, _, end, position, _ in events:
+            if (k == i and side == position and wedge['mark'] == 'diminuendo'
+                    and abs(level['y'] - wedge['y']) <= space and 0 < x - wedge['x2'] < 5 * space
+                    and end.time == (point.bar - 1, 0) and end.voice == point.voice
+                    and not end.rest and end.length >= 3 and end.x <= wedge['x2']
+                    and not any(p.bar == end.bar and p.onset for p in anchors[i])):
+                events[j] = i, level, end, None, side, space
+                break
+
+
 def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """A diminuendo can reach piano at the release of a held chord before a barline."""
     for j, (i, level, point, _, side, space) in enumerate(events):
@@ -2381,6 +2401,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _vector_tips(events, staves, anchors)
     _continued_wedges(events, staves, staff_bars)
     _choir_targets(events, staves, anchors)
+    _cadence_levels(events, staves, anchors)
     _release_levels(events, staves, anchors)
     _choir_releases(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
