@@ -763,10 +763,19 @@ def _peak(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
     return last
 
 
-def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
+def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
         other, start, end, placement, gap = wedges[j + 1]
+        # Keep the peak on the eighth note before a sixteenth note.
+        if (scan and symbol['mark'] == 'crescendo' and other['mark'] == 'diminuendo' and side == placement
+                and first.voice == start.voice and last.bar == start.bar and not last.rest and not start.rest
+                and last.length == Fraction(1, 2) and start.length == Fraction(1, 4)
+                and last.onset + last.length == start.onset and abs(symbol['y'] - other['y']) < space
+                and abs(symbol['x2'] - last.x) <= 0.5 * space and 0 < other['x'] - symbol['x2'] < 3 * space
+                and other['x'] < start.x):
+            wedges[j + 1] = other, last, end, placement, gap
+            continue
         if (symbol['mark'] == other['mark'] or side != placement or first.voice != start.voice
                 or first.time != start.time or last.time != end.time or first.bar != last.bar
                 or last.onset != first.onset + first.length
@@ -826,7 +835,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _align_levels(events, staves, anchors)
     _align_wedges(wedges, staves, anchors)
     for i, group in wedges.items():
-        _swells(group)
+        _swells(group, 'rows' in staves[i])
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:

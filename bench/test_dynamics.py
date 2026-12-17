@@ -7,6 +7,15 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_swell_peak_before_a_sixteenth(self):
+        notes = [dict(x=x, onset=Fraction(t, 4), voice=1, length=Fraction(d, 4))
+                 for x, t, d in [(60, 0, 4), (110, 4, 2), (143, 6, 1), (165, 7, 1), (190, 8, 4)]]
+        for x, expected in [(134, 1), (144, 1.5)]:
+            marks = [dict(x=60, x2=112, y=80, mark='crescendo'),
+                     dict(x=x, x2=191, y=81, mark='diminuendo')]
+            rise, fall = attach(self.staves, {0: [dict(notes=notes)]}, marks)
+            self.assertEqual((rise['end_onset'], fall['onset']), (1, expected))
+
     def setUp(self):
         self.staves = [
             dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140]),
