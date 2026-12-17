@@ -2426,8 +2426,44 @@ def _entry_under_chord(bar: list, length: Fraction, voice: int) -> bool:
     return False
 
 
+def _voice_rest(x, length, voice):
+    return dict(x=x, length=length, voice=voice, rest=True, head={}, stem_x=None, place=0)
+
+
+def _split_pauses(bar: list, offsets: dict, centered: dict, space: float) -> None:
+    """Check two rests of different lengths against the notes in each voice."""
+    if len(bar) < 2 or any(e.get('rest') for col in bar for e in col):
+        return
+    first, second = bar[:2]
+    start, end = first[0]['x'], second[0]['x']
+    for (x, length), voices in offsets.items():
+        if len(voices) != 1:
+            continue
+        voice = next(iter(voices))
+        # One voice sings a short note and then rests until the next chord.
+        if (len(first) == 1 and first[0]['voice'] != voice and abs(start - x) < 0.75 * space
+                and {e['voice'] for e in second} == {1, 2}):
+            for rx, size in centered.items():
+                if start + space < rx < end - space and size + first[0]['length'] == length:
+                    first.append(_voice_rest(x, length, voice))
+                    bar.insert(1, [_voice_rest(rx, size, 3 - voice)])
+                    return
+        # After a chord, the shorter rest and the last notes fill the longer rest.
+        if not (start + space < x < end - space and {e['voice'] for e in first} == {1, 2}
+                and len({e['length'] for e in first}) == 1
+                and all(len(col) == 1 and col[0]['voice'] == voice for col in bar[1:])):
+            continue
+        span = length + sum(col[0]['length'] for col in bar[1:])
+        other = [rx for (rx, size), pair in offsets.items() if size == span and pair == {3 - voice}]
+        other.extend(rx for rx, size in centered.items() if size == span)
+        for rx in other:
+            if abs(rx - x) < 1.2 * space and start + space < rx < end - space:
+                bar.insert(1, [_voice_rest(x, length, voice), _voice_rest(rx, span, 3 - voice)])
+                return
+
+
 def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict,
-                     peer_rests=()) -> None:
+                     peer_rests=(), centered=None) -> None:
     """Use matching rests in two voices or on two staves to confirm a rest column."""
     for (x, length), voices in sorted(offsets.get(index, {}).items()):
         paired = len(voices) == 2
@@ -2463,8 +2499,11 @@ def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float
             else:
                 continue
             for voice in sorted(voices):
-                column.append(dict(x=x, length=length, voice=voice, rest=True, head={}, stem_x=None, place=0))
+                column.append(_voice_rest(x, length, voice))
             break
+    if index in offsets:
+        for bar in plan:
+            _split_pauses(bar, offsets[index], centered or {}, space)
 
 
 def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, centered: dict, space: float) -> list[dict]:
@@ -3213,6 +3252,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     centered = {}
     printed_rests = {}
     whole_rests = {}
+    voice_wholes = {}
     whole_entries = []
     dotted_halves = {}
     dotted_bars = []
@@ -3243,6 +3283,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         whole_rests.setdefault(index, []).append(x)
                         if abs(offset) < 0.55:
                             whole_entries.append((index, x, staff['gap']))
+                    elif width >= 2 and length == 4 and abs(offset) >= 1.49:
+                        voice_wholes.setdefault(index, []).append((x, 1 if offset < 0 else 2))
                     elif width >= 2 and length < 4 and abs(offset) >= 1.49:
                         columns = offsets.setdefault(staff['system'], {}).setdefault(index, {})
                         columns.setdefault((x, length), set()).add(1 if offset < 0 else 2)
@@ -3252,6 +3294,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
         xs = [head['cx'] for head in heads if head['staff'] == index]
         if _whole_entry(x, xs, rests[index], bars[index], gap):
             centered.setdefault(index, {})[x] = Fraction(4)
+    # A whole rest in the silent voice leaves the shorter rest for the singers.
+    voice_leading = {}
+    for system in offsets.values():
+        for index, columns in system.items():
+            for rx, voice in voice_wholes.get(index, ()):
+                for (x, size), voices in columns.items():
+                    if voices == {3 - voice} and not any(min(x, rx) < edge < max(x, rx) for edge in bars[index]):
+                        voice_leading.setdefault(index, {})[x] = size
     for index, shared in _shared_rests(staves, centered).items():
         held_rests.setdefault(index, {}).update(shared)
     notes = []
@@ -3334,7 +3384,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 marks[target].append(cue)
             if sys_id in offsets:
                 peers = [centered[s['index']] for s in sys_st if s is not staff and s['index'] in centered]
-                _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id], peers)
+                _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id], peers, centered.get(index))
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             opening = []
             if len(sys_st) > 1 and melody and melody[0]:
@@ -3492,7 +3542,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             starts = [n['x'] for peer in peers for n in peer['notes'] if n['onset'] == 0]
                             missing = ref_dur - d_cur
                             pauses = centered.get(index, {})
-                            if not (_leading_rest(b_entry, missing, pauses, bars[index], staff['gap'], starts)
+                            leading = pauses
+                            if index in voice_leading and len({n['voice'] for n in b_entry['notes']}) == 1:
+                                leading = {**pauses, **voice_leading[index]}
+                            if not (_leading_rest(b_entry, missing, leading, bars[index], staff['gap'], starts)
                                     or _entry_rests(b_entry, missing, pauses, bars[index], staff['gap'], peers)):
                                 b_entry['pad_to'] = ref_dur
                     parts[slot].append(b_entry)

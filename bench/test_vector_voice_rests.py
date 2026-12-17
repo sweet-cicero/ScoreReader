@@ -7,6 +7,51 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_two_rest_lengths_after_a_chord(self):
+        bar = [[dict(x=80, length=2, voice=v) for v in (1, 2)],
+               [dict(x=180, length=1, voice=2)]]
+        vector._split_pauses(bar, {(150, 1): {2}}, {152: 1}, 6)
+        self.assertEqual(len(bar), 2)
+        vector._split_pauses(bar, {(150, 1): {2}}, {152: 2}, 6)
+        self.assertEqual([(e['voice'], e['length']) for e in bar[1] if e['rest']], [(2, 1), (1, 2)])
+
+    def test_offset_rests_before_two_eighth_notes(self):
+        bar = [[dict(x=80, length=2, voice=v) for v in (1, 2)],
+               [dict(x=180, length=Fraction(1, 2), voice=1)],
+               [dict(x=210, length=Fraction(1, 2), voice=1)]]
+        vector._split_pauses(bar, {(150, 1): {1}, (145, 2): {2}}, {}, 6)
+        self.assertEqual([(e['voice'], e['length']) for e in bar[1] if e['rest']], [(1, 1), (2, 2)])
+
+    def test_rest_in_one_voice_during_a_short_note_and_rest(self):
+        bar = [[dict(x=80, length=Fraction(1, 2), voice=2)],
+               [dict(x=120, length=1, voice=v) for v in (1, 2)]]
+        vector._split_pauses(bar, {(81, 1): {1}}, {100: 1}, 6)
+        self.assertEqual(len(bar), 2)
+        vector._split_pauses(bar, {(81, 1): {1}}, {100: Fraction(1, 2)}, 6)
+        self.assertEqual([(e['voice'], e['length']) for col in bar for e in col if e.get('rest')],
+                         [(1, 1), (2, Fraction(1, 2))])
+
+    def test_lower_quarter_rest_under_a_whole_rest(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=30, top=80, bottom=194)]
+        signs = [dict(kind='rest 1', x=80, y=200, wide=6, size=24),
+                 dict(kind='rest 4', x=160, y=164, wide=6, size=24),
+                 dict(kind='dynamic f', x=230, y=151, wide=6, size=24)]
+        for y in (92, 182):
+            for x in (80, 130, 180, 230):
+                if x == 80 and y == 182:
+                    continue
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+                lines.append(dict(x=x + 6, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        bass = result['parts'][1][0]
+        self.assertEqual([n['onset'] for n in bass['notes']], [1, 2, 3])
+        self.assertEqual([r['length'] for r in bass['rests']], [1])
+        self.assertEqual([m['onset'] for m in result['dynamics']], [3])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
     def test_silent_treble_bar_before_choir_entry(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]
