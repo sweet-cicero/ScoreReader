@@ -65,9 +65,21 @@ def test_hairpin_paths() -> None:
     ]
 
 
+def test_skewed_hairpins() -> None:
+    # Rotation shifts the open ends horizontally. One arm can be steeper than the other.
+    lines = [dict(pts=[(20, 22), (156, 31)]), dict(pts=[(21, 45.5), (156, 31)]),
+             dict(pts=[(30, 86), (150, 91)]), dict(pts=[(31.8, 96), (150, 91)]),
+             dict(pts=[(45, 150), (165, 146)]), dict(pts=[(45, 150), (166.9, 156)])]
+    marks = vector_dynamics.hairpins(SimpleNamespace(lines=lines, curves=[]))
+    assert [m['mark'] for m in marks] == ['diminuendo', 'diminuendo', 'crescendo']
+    assert (marks[0]['x'], marks[0]['x2']) == (20.5, 156)
+    assert marks[2]['x2'] == 165.95
+
+
 if __name__ == '__main__':
     test_music_fonts()
     test_separate_letters()
     test_performance_text()
     test_hairpin_paths()
+    test_skewed_hairpins()
     print('All vector dynamics tests passed.')

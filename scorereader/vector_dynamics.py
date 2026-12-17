@@ -96,17 +96,19 @@ def hairpins(page) -> list[dict]:
             edges = zip(points, points[1:])
         for a, b in edges:
             (x, y), (x2, y2) = sorted((a, b))
-            if x2 - x >= 8 and 0.25 < abs(y2 - y) <= min(14, 0.5 * (x2 - x)):
+            if x2 - x >= 8 and 0.25 < abs(y2 - y) <= 0.5 * (x2 - x):
                 arms.append((x, x2, y, y2))
     arms.sort()
     found = []
     for i, (x, x2, y, y2) in enumerate(arms):
         for j in range(i + 1, len(arms)):
             a, a2, b, b2 = arms[j]
-            if a - x > 1.5:
+            if a - x > 2.0:
                 break
-            if abs(a2 - x2) > 1.5 or (b2 - b) * (y2 - y) >= 0:
+            if abs(a2 - x2) > 2.0 or (b2 - b) * (y2 - y) >= 0:
                 continue
+            # On a tilted wedge, the arms meet at the tip and have unequal vertical spans.
+            # Limit the total opening below instead of limiting each arm separately.
             left, right = abs(y - b), abs(y2 - b2)
             # At a system break, a hairpin can continue with a partially open tip.
             opening = max(left, right)
