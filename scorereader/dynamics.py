@@ -382,14 +382,21 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                         and not any(not p.rest and x - 1.25 * space <= p.x <= edge - 0.5 * space for p in points)):
                     points = after
                     break
-    # A dynamic can follow a sustained note in the space before a double barline.
     if 'rows' not in staff and symbol['mark'] in LEVELS:
         for edge, following in zip(edges, edges[1:]):
-            if x < edge <= x + 2 * space and 0 < following - edge <= space:
+            if x < edge <= x + 2.5 * space and 0.2 * space <= following - edge <= space:
                 before = [p for p in points if x - 6 * space <= p.x < edge and p.length >= 2]
-                if before:
+                if not before:
+                    continue
+                # A new phrase can have its level just before the double barline.
+                prev = max(before, key=lambda p: p.x)
+                after = [p for p in points if p.bar == prev.bar + 1 and p.onset == 0 and not p.rest
+                         and following < p.x <= 2 * x - prev.x + 0.5 * space]
+                if any(p.voice == prev.voice for p in after):
+                    points = after
+                elif edge - x <= 2 * space:
                     points = before
-                    break
+                break
     if edges and any(abs(rx - x) <= 3 * space for rx in rests):
         local = [p for p in points if not any(min(p.x, x) < bx < max(p.x, x) for bx in edges)]
         if local:

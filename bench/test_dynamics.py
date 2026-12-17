@@ -632,6 +632,19 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, [mark])
         self.assertEqual(level['bar'], 1)
 
+    def test_level_before_a_double_bar_and_a_new_phrase_in_the_same_voice(self):
+        self.staves[1]['barlines'] = [240, 245]
+        mark = dict(x=225, y=220, mark='pp')
+        notes = self.bars[1][0]['notes']
+        notes[-1].update(x=185, length=2)
+        entry = self.bars[1][1]['notes'][0]
+        entry.update(x=266, voice=1)
+        level, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((level['bar'], level['onset'], level['voice']), (1, 0, 1))
+        entry.update(x=300)
+        level, = attach(self.staves, self.bars, [mark])
+        self.assertEqual((level['bar'], level['onset']), (0, 1))
+
     def test_level_between_a_held_chord_and_a_shared_entry(self):
         bar = dict(notes=[dict(x=x, onset=t, length=2, voice=v) for x, t in [(100, 0), (160, 2)] for v in (1, 2)])
         level = dict(x=129, y=220, mark='pp')
