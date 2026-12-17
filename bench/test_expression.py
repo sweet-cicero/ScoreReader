@@ -108,6 +108,7 @@ class ExpressionTest(unittest.TestCase):
         for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo'),
                            ('(optional solo)', 'solo'), ('(may be sung as a solo)', 'solo'),
                            ('Chanter (solo)', 'solo'), ('( tutti )', 'tutti'),
+                           ('(stagger breathing)', 'stagger-breathing'),
                            ('(Optional; if the Alto part is sung as a solo, may be hummed.)', 'may-be-hummed')]:
             words = [_word(t, 123 + i * 25) for i, t in enumerate(text.split())]
             mark, = expression.vector(words, _STAVES)

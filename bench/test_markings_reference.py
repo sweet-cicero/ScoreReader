@@ -27,6 +27,7 @@ class ReferenceTest(unittest.TestCase):
     def test_optional_singer_cues(self):
         staff = _run('Maestro', '%', y=110)
         for text, mark in [('(solo)', 'solo'), ('tutti', 'tutti'), ('(Tutti)', 'tutti'), ('( tutti )', 'tutti'),
+                           ('(stagger breathing)', 'stagger-breathing'),
                            ('(optional solo)', 'solo'), ('Chanter (solo)', 'solo'),
                            ('(may be sung as a solo)', 'solo'),
                            ('(Optional; if the Alto part is sung as a solo, may be hummed.)', 'may-be-hummed')]:

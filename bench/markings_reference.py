@@ -402,6 +402,8 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
     name = None
     if cue in ('tutti', '(tutti)', '( tutti )'):
         name = 'tutti'
+    elif cue in ('(stagger breathing)', 'stagger breathing'):
+        name = 'stagger-breathing'
     elif cue in ('(solo)', '(optional solo)', 'chanter (solo)', '(may be sung as a solo)'):
         name = 'solo'
     elif (cue == 'chanter' and re.search('italic|oblique', font, re.I)
