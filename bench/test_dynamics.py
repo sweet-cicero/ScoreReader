@@ -317,6 +317,9 @@ class DynamicsTest(unittest.TestCase):
         bar = dict(rests=[dict(x=100, onset=0, length=2)], notes=[dict(x=164, onset=2, length=2)])
         levels = attach(self.staves, {0: [bar]}, [dict(x=117, y=80, mark='mf'), dict(x=90, y=80, mark='p')])
         self.assertEqual([(m['mark'], m['onset']) for m in levels], [('p', 0), ('mf', 2)])
+        bar['notes'][0]['x'] = 145
+        level, = attach(self.staves, {0: [bar]}, [dict(x=101, y=80, mark='p')])
+        self.assertEqual(level['onset'], 0)
 
     def test_level_on_final_rest_of_a_sequence(self):
         bar = dict(rests=[dict(x=55, onset=0, length=2), dict(x=100, onset=2, length=1)],

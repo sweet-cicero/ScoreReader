@@ -259,6 +259,10 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     if 'rows' in staff and symbol['mark'] in LEVELS:
         # The singer can see the dynamic over a rest just before the first sung syllable.
         nearest = min(points, key=lambda p: abs(p.x - x))
+        # A level centered on the opening half rest applies from the start of the part.
+        if (nearest.rest and nearest.bar == 0 and nearest.onset == 0 and nearest.length >= 2
+                and abs(x - nearest.x) <= 0.25 * space):
+            return nearest
         if nearest.rest and -space <= x - nearest.x <= 2.5 * space:
             # An entry can follow several rests in the same bar.
             end = nearest.onset + nearest.length
