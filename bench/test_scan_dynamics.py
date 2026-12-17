@@ -341,6 +341,23 @@ def test_staff_contact() -> None:
         assert [m['mark'] for m in found] == [mark], (mark, found)
 
 
+def test_opening_level() -> None:
+    staff = {'rows': [610, 636, 662, 688, 714], 'x0': 20, 'x1': 1220}
+    for complete in (False, True):
+        grey = np.full((810, 1280), 255, np.uint8)
+        paths = [[(88, 241), (104, 236)], [(113, 236), (120, 234), (122, 244), (113, 260)],
+                 [(132, 236), (144, 230), (145, 245), (140, 258)],
+                 [(158, 237), (174, 233), (182, 242), (177, 264)], [(205, 242), (181, 310)]]
+        if complete:
+            paths.extend([[(224, 228), (228, 222), (245, 230), (250, 242)],
+                          [(222, 252), (234, 255), (242, 252)]])
+        cv2.polylines(grey, [np.int32(path) for path in paths], False, 75, 3)
+        found = detect(dict(ink=(grey < 140).astype(np.uint8), grey=grey, space=26), [staff])
+        assert [m['mark'] for m in found] == (['mp'] if complete else []), found
+        if complete:
+            assert found[0]['opening'] and found[0]['staff'] == 0
+
+
 def test_parentheses() -> None:
     # Use an independent font weight when the optional rendering tools are available.
     font_path = Path('/usr/share/fonts/liberation/LiberationMono-Regular.ttf')
@@ -352,12 +369,12 @@ def test_parentheses() -> None:
         return
     font = ImageFont.truetype(str(font_path), 36)
     staff = {'rows': [110, 130, 150, 170, 190], 'x0': 0, 'x1': 400}
-    for mark in ('p', 'f', 'mp', 'mf', 'pp', 'dim.', 'cresc.', 's', 'rit.', 'Rit', 'A', 'B', 'C'):
+    for mark in ('p', 'f', 'mp', 'mf', 'pp', 'dim.', 'cresc.', 's', 'rit.', 'Rit', 'A', 'B', 'C', '7'):
         image = Image.new('L', (400, 280))
         ImageDraw.Draw(image).text((40, 35), f'({mark})', font=font, fill=255)
         ink = (np.asarray(image) > 110).astype(np.uint8)
         found = detect({'ink': ink, 'space': 20}, [staff])
-        expected = [] if mark in ('s', 'rit.', 'Rit', 'A', 'B', 'C') else [mark]
+        expected = [] if mark in ('s', 'rit.', 'Rit', 'A', 'B', 'C', '7') else [mark]
         assert [m['mark'] for m in found] == expected, (mark, found)
 
 
@@ -384,4 +401,5 @@ if __name__ == '__main__':
     test_small_abbreviations()
     test_italic_lyric()
     test_staff_contact()
+    test_opening_level()
     test_parentheses()

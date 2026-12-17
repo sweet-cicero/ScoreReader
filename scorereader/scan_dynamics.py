@@ -102,6 +102,12 @@ def _parenthesized(ink: np.ndarray, space: float, staves: list[dict]):
                 if value > score:
                     score, mark = value, label
         if score >= 0.72 and (mark in LEVELS or mark in WORDS):
+            if mark == 'f':
+                # A parenthesized verse number 7 has no crossbar across the stem.
+                radius = round(0.32 * h)
+                middle = ink[y - round(0.22 * h):y + round(0.16 * h), x - radius:x + radius]
+                if middle.sum(axis=1).max() < 0.22 * h:
+                    continue
             if mark == 'p':
                 # A section letter A has two separate feet. A lowercase p has one descender.
                 radius = round(0.32 * h)
@@ -608,6 +614,46 @@ def _pale_marks(grey: np.ndarray, space: float, staves: list[dict], paper: int):
                                    for n, _, a, b, width, _ in hits):
                 continue
             yield x, y, w, mark
+
+
+def _opening_mp(grey: np.ndarray, space: float, staff: dict):
+    """Read an isolated handwritten mp above the title of a choral response."""
+    ceiling = round(staff['rows'][2] - 10 * space)
+    if ceiling <= 2.5 * space:
+        return
+    left = max(0, int(staff['x0']))
+    right = round(left + (staff['x1'] - left) * 0.45)
+    ink = (grey[:ceiling, left:right] < 235).astype(np.uint8)
+    # The nib can leave gaps between the separate downstrokes of the m.
+    joined = cv2.dilate(ink, np.ones((round(0.50 * space), round(1.02 * space)), np.uint8))
+    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        a, b, w, h = cv2.boundingRect(ink[y:y + h, x:x + w])
+        x += a
+        y += b
+        if not (2.5 * space < h < 4.6 * space and 4.5 * space < w < 7.5 * space and 1.35 < w / h < 2.45):
+            continue
+        crop = ink[y:y + h, x:x + w]
+        if not 0.04 < crop.mean() < 0.18:
+            continue
+        # Only the long stem of the p extends below the m. It slopes down to the left.
+        foot = crop[round(0.55 * h):]
+        ys, xs = np.nonzero(foot)
+        if len(xs) < 0.5 * h or len(np.unique(ys)) < 0.35 * h:
+            continue
+        slope, offset = np.polyfit(ys, xs, 1)
+        if not (-0.65 < slope < -0.10 and 0.65 * w < offset < 0.85 * w
+                and np.std(xs - slope * ys) < 0.045 * w):
+            continue
+        upper = crop[:round(0.5 * h)]
+        # Require three separate short strokes and both parts of the bowl of the p.
+        components, _ = cv2.findContours(upper[:, :round(0.62 * w)], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if sum(dy > 0.24 * h for _, _, _, dy in map(cv2.boundingRect, components)) != 3:
+            continue
+        bowl = upper[:, round(0.86 * w):]
+        if not (bowl[:round(0.17 * h)].any() and bowl[round(0.28 * h):].any()):
+            continue
+        yield dict(mark='mp', x=left + x + w / 2, y=y + h / 2, staff=0, opening=True)
 
 
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
@@ -1258,6 +1304,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
     if layers.get('grey') is not None:
+        found.extend(_opening_mp(layers['grey'], space, staves[0]))
         for x, y, w, mark in _pen_marks(layers['grey'], space, staves):
             if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
                 found.append({'x': x, 'y': y, 'mark': mark})
