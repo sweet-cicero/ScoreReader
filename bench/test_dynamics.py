@@ -500,6 +500,22 @@ class DynamicsTest(unittest.TestCase):
         levels = attach(staves, bars, marks + [dict(mark='mp', x=70, y=-40)])
         self.assertIn((2, 'above'), [(m['staff'], m['placement']) for m in levels])
 
+    def test_solo_after_rests_with_a_matching_piano_entry(self):
+        staves = [dict(rows=[100 * i + 10 * j for j in range(5)], x0=10, x1=400,
+                       barlines=[220], system=0, number=i) for i in range(6)]
+        bars = {
+            2: [dict(notes=[dict(x=120, onset=0, length=2, rest=True), dict(x=145, onset=2, length=1, rest=True),
+                            dict(x=184, onset=3, length=1)]), dict(notes=[dict(x=250, onset=0, length=4)])],
+            4: [dict(notes=[dict(x=90, onset=0, length=3), dict(x=150, onset=2, length=2, voice=2)])],
+            5: [dict(notes=[dict(x=90, onset=0, length=3), dict(x=190, onset=3, length=1)])],
+        }
+        marks = [dict(x=195, y=180, mark='ff'), dict(x=190, y=455, mark='ff')]
+        result = attach(staves, bars, marks)
+        self.assertEqual([(m['staff'], m['bar'], m['onset'], m['voice']) for m in result],
+                         [(2, 0, 3, 1), (4, 0, 3, 1)])
+        piano, = attach(staves, bars, marks[1:])
+        self.assertEqual((piano['onset'], piano['voice']), (2, 2))
+
     def test_level_during_opening_rest(self):
         bar = dict(rests=[dict(x=100, onset=0, length=2)], notes=[dict(x=164, onset=2, length=2)])
         levels = attach(self.staves, {0: [bar]}, [dict(x=117, y=80, mark='mf'), dict(x=90, y=80, mark='p')])

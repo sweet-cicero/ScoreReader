@@ -318,7 +318,7 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                 after = [p for p in points if not p.rest and edge + 0.5 * space < p.x <= edge + 5 * space]
                 if (after and min(p.onset for p in after) == 0
                         and any(p.rest and edge - 10 * space <= p.x < edge for p in points)
-                        and not any(not p.rest and x - space <= p.x <= edge - 0.5 * space for p in points)):
+                        and not any(not p.rest and x - 1.25 * space <= p.x <= edge - 0.5 * space for p in points)):
                     points = after
                     break
     # A dynamic can follow a sustained note in the space before a double barline.
@@ -573,6 +573,19 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
     repeated = {k: (m['x'], other) for k, m, other, _, _, _ in events
                 if staves[k].get('system') == system and m['mark'] == symbol['mark']
                 and abs(m['x'] - symbol['x']) <= 2 * space}
+    # A solo entrance can align with an attack on the lower piano staff and a release on the upper staff.
+    if (len(repeated) == 2 and staves[i].get('number', 0) >= 4 and symbol['y'] > staves[i]['rows'][-1]
+            and i + 1 in anchors and staves[i + 1].get('system') == system
+            and (i + 2 == len(staves) or staves[i + 2].get('system') != system)
+            and symbol['x'] - first.x > 2 * space):
+        for p in anchors[i + 1]:
+            if (p.rest or p.bar != first.bar or not first.onset < p.onset < first.onset + first.length
+                    or abs(p.x - symbol['x']) > space or not any(
+                        k < i and not q.rest and q.time == p.time for k, (_, q) in repeated.items())):
+                continue
+            for q in anchors[i]:
+                if q.bar == p.bar and q.voice == 1 and not q.rest and q.onset + q.length == p.onset:
+                    return replace(q, onset=p.onset, x=p.x, length=Fraction(0))
     if len(repeated) < 3:
         return None
     # A level between two attacks can apply to the held downbeat in all parts.
