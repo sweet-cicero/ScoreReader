@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from .metronome import beat_tops
-from .staves import ink_mask, line_y
+from .staves import _line_ys, ink_mask, line_y
 
 MARGIN_X = 150       # white at the left and right of the clean page, px
 MARGIN_Y = 200       # white over the first and under the last system
@@ -180,6 +180,23 @@ def _clear_cut(ink: np.ndarray, line: list, left: int, right: int, cut: int) -> 
     return True
 
 
+def _faint_cut(grey: np.ndarray, line: list, left: int, right: int, cut: int, space: float) -> int:
+    """Keep both strokes of a pencil mark if the ink mask misses the line between them."""
+    xs = np.arange(int(left), int(right))
+    height = round(1.5 * space)
+    ys = np.rint(_line_ys(line, xs)).astype(int) + cut
+    rows = ys + np.arange(-height, height + 1)[:, None]
+    ink = (grey[rows.clip(0, len(grey) - 1), xs] < 220).astype(np.uint8)
+    for _, top, width, h, _ in cv2.connectedComponentsWithStats(ink)[2][1:]:
+        if (5 <= top < height - 0.4 * space and top + h > height + 0.3 * space
+                and 0.5 * space < width < 3 * space):
+            # Keep a clear band between the mark and the stems of the preceding system.
+            blank = np.flatnonzero(np.convolve(ink[:top].any(axis=1), np.ones(5), mode='valid') == 0)
+            if len(blank):
+                return cut - height + int(blank[-1]) + 2
+    return cut
+
+
 def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> list[tuple[float, float]]:
     """For each system: the px to keep over its first line and under its last line. Between two systems, the cut is
     the emptiest row in the lower part of the gap (the words under a staff belong to the staff over them)."""
@@ -226,6 +243,9 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
                         candidate = lower + int(blank[-1])
                         if start - candidate <= following['space'] or _clear_cut(ink, last['lines'][4], x0, x1, candidate):
                             cut = candidate
+        if (not wide_gap and gap >= 5 * following['space'] and cut > start
+                and smooth[cut] == 0 and smooth[start] > 0):
+            cut = _faint_cut(grey, last['lines'][4], x0, x1, cut, following['space'])
         keep_under.append((float(cut), gap))
     cuts = []
     for number, system in enumerate(systems):

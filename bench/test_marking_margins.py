@@ -41,6 +41,19 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertFalse(result[row - 84:row - 8, col:col + 8].any())
         self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 8].all())
 
+    def test_faint_line_between_pencil_strokes(self):
+        staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
+        self.grey[158:206, 395:398] = 0
+        self.grey[221:270, 360:363] = 210
+        self.grey[220:234, 360:385] = 0
+        self.grey[252:256, 360:382] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0] + 300
+        row = round(second['lines'][0][0])
+        np.testing.assert_array_equal(result[row - 80:row - 30, col:col + 25], self.grey[220:270, 360:385])
+        self.assertTrue(result[second['top']:row, col + 35:col + 38].all())
+        self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 25].all())
+
     def test_dot_above_a_direction(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
         self.grey[220:225, 360:364] = 0
