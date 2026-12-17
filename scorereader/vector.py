@@ -1759,6 +1759,32 @@ def _whole_spacing():
         PDFTextDevice.render_string_horizontal = plain
 
 
+def covered_score(page) -> bool:
+    """Use the visible scan if a large opaque image covers earlier PDF text or music."""
+    if not page.images:
+        return False
+    from pdfminer.layout import LTChar, LTContainer, LTImage
+
+    def objects(container):
+        for item in container:
+            if isinstance(item, LTContainer):
+                yield from objects(item)
+            else:
+                yield item
+
+    # PDF drawing order distinguishes a scan over old notation from a background under the score.
+    centers = []
+    for item in objects(page.layout):
+        if isinstance(item, LTChar):
+            centers.append(((item.x0 + item.x1) / 2, (item.y0 + item.y1) / 2))
+        elif (isinstance(item, LTImage) and not item.imagemask
+              and item.width >= page.width * 0.5 and item.height >= page.height * 0.15
+              and not item.stream.get_any(('SMask', 'Mask'))):
+            if sum(item.x0 <= x <= item.x1 and item.y0 <= y <= item.y1 for x, y in centers) >= 8:
+                return True
+    return False
+
+
 def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     """Reads page `number` (from 1) of a PDF that notation software wrote. None when the page is not such a page:
     it has no signs of a music font, or no staff. The result is as reader.read_page() gives it; each note has its
@@ -1771,6 +1797,8 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if not 1 <= number <= len(pdf.pages):
             return None
         page = pdf.pages[number - 1]
+        if covered_score(page):
+            return None
         signs, plain, music_fonts = _signs(page)
         has_heads = any(sign['kind'] in HEADS for sign in signs)
         has_tacet = (sum(1 for sign in signs if sign['kind'].startswith('rest ')) >= 2

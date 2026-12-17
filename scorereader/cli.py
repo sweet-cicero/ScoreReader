@@ -765,7 +765,9 @@ def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_i
             if not (1 <= page <= len(pdf.pages)):
                 return 0
             pg = pdf.pages[page - 1]
-            from .vector import extract_decoded_pdf_words  # noqa: PLC0415
+            from .vector import covered_score, extract_decoded_pdf_words  # noqa: PLC0415
+            if covered_score(pg):
+                return 0
             raw_words, _ = extract_decoded_pdf_words(pg)
             if len(raw_words) < 2:
                 return 0
