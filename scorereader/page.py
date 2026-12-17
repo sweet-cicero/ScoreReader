@@ -23,7 +23,8 @@ from .staves import ink_mask, line_y
 MARGIN_X = 150       # white at the left and right of the clean page, px
 MARGIN_Y = 200       # white over the first and under the last system
 BETWEEN = 80         # white between two systems
-SIDE = 0.8           # how far outside the staves a system is cut, in staff spaces (room for the opening line)
+SIDE = 0.8           # space before the opening line, in staff spaces
+RIGHT = 2.25         # a handwritten dynamic can extend past the closing barline
 OVER = (3.0, 9.0)    # rows kept over the page's first staff: at least and at most, in staff spaces
 UNDER = (4.0, 14.0)  # rows kept under the page's last staff: at least and at most
 EMPTY = 1.8          # a band of paper this many staff spaces high ends the music of the first or the last system
@@ -35,7 +36,7 @@ def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: f
     height, width = grey.shape
     space = float(np.mean([staff['space'] for staff in staves]))
     left = int(max(0, min(staff['left'] for staff in staves) - SIDE * space))
-    right = int(min(width, max(staff['right'] for staff in staves) + SIDE * space))
+    right = int(min(width, max(staff['right'] for staff in staves) + RIGHT * space))
     targets = []       # the mean height of each staff line of the system
     sources = []       # for each line: its height in each column of the strip
     xs = np.arange(left, right)
@@ -139,6 +140,16 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
         start, end = int(0.5 * gap), max(int(0.5 * gap) + 1, int(0.9 * gap))
         # Two systems that stand side by side have no rows between them.
         cut = start + int(np.argmin(smooth[start:end])) if 0 <= start < min(end, len(smooth)) else max(0, int(gap / 2))
+        # A mark above the next staff can cross the cut. A wide gap can contain a separate row of directions.
+        wide_gap = gap >= 9 * following['space']
+        if gap >= 3 * following['space'] and (smooth[cut] > 0.5 or (wide_gap and cut > 0.65 * gap)):
+            # Favor paper near the middle. In a narrow gap keep the lyric row unless there is a clear cut.
+            first = int(0.2 * gap)
+            cost = smooth[first:start] + 0.1 * np.arange(start - first, 0, -1)
+            if len(cost):
+                earlier = first + int(np.argmin(cost))
+                if smooth[earlier] == 0 or (wide_gap and smooth[earlier] < smooth[cut]):
+                    cut = earlier
         keep_under.append((float(cut), gap))
     cuts = []
     for number, system in enumerate(systems):
@@ -161,7 +172,19 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
     cuts = _cuts(grey, staves, systems)
     strips = []
     for system, (over, under) in zip(systems, cuts):
-        strips.append(_level(grey, [staves[index] for index in system], over, under))
+        group = [staves[index] for index in system]
+        # A short cue above a full system must not hide marks outside the width of the cue.
+        extra = 0
+        if strips:
+            previous, _, start = strips[-1]
+            first = group[0]
+            if first['right'] - first['left'] > 1.5 * previous.shape[1]:
+                extra = max(0, round(3.5 * first['space'] - over))
+        strip, rows, left = _level(grey, group, over + extra, under)
+        if extra:
+            # Only keep the extra rows where the previous strip had no columns.
+            strip[:extra, max(0, start - left):max(0, start + previous.shape[1] - left)] = 255
+        strips.append((strip, rows, left))
     first_left = min(left for _, _, left in strips)
     # A system that starts further right than the first one needs its own room on the right.
     width = max(left - first_left + strip.shape[1] for strip, _, left in strips) + 2 * MARGIN_X

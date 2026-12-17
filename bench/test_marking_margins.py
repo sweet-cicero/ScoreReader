@@ -1,0 +1,53 @@
+"""Check that the clean image retains marks near system boundaries."""
+import unittest
+
+import numpy as np
+
+from scorereader.page import clean_page
+
+
+def _staff(image, top, right=720):
+    lines = []
+    for y in range(top, top + 81, 20):
+        image[y:y + 2, 60:right] = 0
+        lines.append([(60, y), (right, y)])
+    return dict(left=60, right=right, space=20, lines=lines)
+
+
+class MarkingMarginsTest(unittest.TestCase):
+    def setUp(self):
+        self.grey = np.full((600, 800), 255, np.uint8)
+
+    def test_mark_above_the_next_staff(self):
+        staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
+        # A mark above the second staff crosses every row in the lower half of the gap.
+        self.grey[216:292, 360:368] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0] + 300
+        row = round(second['lines'][0][0])
+        self.assertFalse(result[row - 84:row - 8, col:col + 8].any())
+        self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 8].all())
+
+    def test_direction_beside_a_short_cue(self):
+        staves = [_staff(self.grey, 80, 220), _staff(self.grey, 200)]
+        self.grey[168:178, 500:575] = 0
+        result, (_, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0]
+        row = round(second['lines'][0][0])
+        self.assertFalse(result[row - 32:row - 22, col + 440:col + 515].any())
+        # The wider margin must not copy the lower lines of the cue onto the next staff.
+        self.assertTrue(result[second['top']:row, col:col + 160].all())
+
+    def test_mark_after_the_final_barline(self):
+        staff = _staff(self.grey, 200)
+        self.grey[185:225, 746:751] = 0
+        self.grey[202:206, 737:758] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][1]
+        row = round(place['lines'][0][0])
+        self.assertFalse(result[row - 15:row + 25, col + 26:col + 31].any())
+        self.assertFalse(result[row + 2:row + 6, col + 17:col + 38].any())
+
+
+if __name__ == '__main__':
+    unittest.main()
