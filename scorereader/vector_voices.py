@@ -15,6 +15,28 @@ def add_stem(head: dict, direction: str, x: float, end: float, tails: int) -> No
     head['tails'][direction] = tails
 
 
+def _offset_stems(bar: list, gap: float) -> None:
+    """Join displaced entries that fill the same time before the next chord."""
+    if len(bar) < 4 or len(bar[0]) != 1 or len(bar[1]) != 1:
+        return
+    lower, upper = bar[0][0], bar[1][0]
+    if (lower['voice'] != 2 or upper['voice'] != 1
+            or lower.get('stem_x') is None or upper.get('stem_x') is None
+            or upper['place'] - lower['place'] not in (0, 1)
+            or not 0 < upper['x'] - lower['x'] <= 1.8 * gap):
+        return
+    beats = {1: upper['length'], 2: lower['length']}
+    for column in bar[2:]:
+        if any(n.get('rest') for n in column):
+            return
+        if len(column) > 1:
+            if beats[1] == beats[2] and {n['voice'] for n in column} == {1, 2}:
+                bar[0].extend(bar.pop(1))
+            return
+        note = column[0]
+        beats[note['voice']] += note['length']
+
+
 def _attacks(bar: list, gap: float) -> None:
     if len(bar) == 2 and all(len(col) == 1 for col in bar):
         a, b = (col[0] for col in bar)
@@ -65,5 +87,6 @@ def _ties(plan: list) -> None:
 
 def align(plan: list, gap: float) -> None:
     for bar in plan:
+        _offset_stems(bar, gap)
         _attacks(bar, gap)
     _ties(plan)
