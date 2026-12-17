@@ -206,8 +206,19 @@ class ReferenceTest(unittest.TestCase):
                      _run('Petrucci', '-', x=20, y=68), _run('Times', 'e', x=20, y=80, size=12)])
         self.assertEqual([m['x'] for m in row['marks']], [22.5])
 
+    def test_clipped_system(self):
+        page = Mock()
+        page.read_contents.return_value = b'q 0 0 100 90 re W n'
+        page.get_images.return_value = []
+        page.get_texttrace.return_value = [dict(_run('Maestro', 'U', x=2), seqno=0),
+                                           dict(_run('Maestro', 'U', x=2, y=180), seqno=1)]
+        span = dict(chars=[dict(origin=(2, 80))])
+        page.get_text.return_value = dict(blocks=[dict(lines=[dict(spans=[span])])])
+        self.assertEqual(len(_page(_visible_spans(page))['marks']), 1)
+
     def test_later_image_covers_text(self):
         page = Mock()
+        page.read_contents.return_value = b''
         page.get_images.return_value = [1]
         page.get_texttrace.return_value = [
             dict(_run('Times', 'Allegro'), seqno=0),

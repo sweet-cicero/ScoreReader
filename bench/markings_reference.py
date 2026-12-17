@@ -553,24 +553,33 @@ def _page(spans: list[dict]) -> dict:
 
 
 def _visible_spans(page) -> list[dict]:
-    """Omit text under a later image. An image of a replacement score can cover older glyphs."""
+    """Omit glyphs outside a clipping path or under a later image."""
     spans = page.get_texttrace()
-    if not spans or not page.get_images():
+    if not spans:
         return spans
-    images = [(i, box) for i, (kind, box) in enumerate(page.get_bboxlog()) if kind == 'fill-image']
-    if not images:
+    # The trace can include a complete score behind a clip that shows one system.
+    # MuPDF applies the active clip when it extracts structured text.
+    origins = None
+    if re.search(rb'(?:^|\s)W\*?\s', page.read_contents()):
+        blocks = page.get_text('rawdict')['blocks']
+        origins = {(round(x, 1), round(y, 1)) for block in blocks for line in block.get('lines', ())
+                   for run in line['spans'] for char in run['chars'] for x, y in [char['origin']]}
+    images = ([(i, box) for i, (kind, box) in enumerate(page.get_bboxlog()) if kind == 'fill-image']
+              if page.get_images() else [])
+    if not images and origins is None:
         return spans
     visible = []
     for span in spans:
         covers = [box for i, box in images if i > span['seqno']]
-        if not covers:
+        if not covers and origins is None:
             visible.append(span)
             continue
         chars = []
         for char in span['chars']:
             x0, y0, x1, y1 = char[3]
             x, y = (x0 + x1) / 2, (y0 + y1) / 2
-            if not any(left <= x <= right and top <= y <= bottom for left, top, right, bottom in covers):
+            clipped = origins is not None and (round(char[2][0], 1), round(char[2][1], 1)) not in origins
+            if not clipped and not any(left <= x <= right and top <= y <= bottom for left, top, right, bottom in covers):
                 chars.append(char)
             elif chars:
                 visible.append(dict(span, chars=chars))
