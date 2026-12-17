@@ -74,3 +74,11 @@ class PrintedHeadingsTest(unittest.TestCase):
         self.bars = [dict(notes=[note(90, 0, 2), note(90, 0, 2)])]
         self.check('andante', 90, (0, 0, 1))
         self.assertEqual([n['voice'] for n in self.bars[0]['notes']], [2, 2])
+
+    def test_scanned_tempo_above_shifted_chord_heads(self):
+        staff = dict(x0=0, x1=500, rows=self.staff['lines'])
+        notes = [note(91, 0), note(90, 0, 2)]
+        for y, voice in [(75, 1), (165, 2)]:
+            tempo = dict(mark='moderato', staff=0, x=104, y=y, target_x=90)
+            record, = attach([staff], {0: [dict(notes=notes)]}, [tempo])
+            self.assertEqual((record['onset'], record['voice']), (0, voice))

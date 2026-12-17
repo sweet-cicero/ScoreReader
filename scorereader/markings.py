@@ -263,7 +263,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             return bi, event
         if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS
                 or mark.startswith(('da-capo', 'dal-segno'))
-                or not scanned and (mark in _ITALIAN_TEMPOS or mark == 'tutti')
+                or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
+                or not scanned and mark == 'tutti'
                 or side == 'above' and mark in ('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo')):
             # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
