@@ -104,8 +104,33 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
         note['voice'] = 1
 
 
+def _melody_to_chord(bar: list[dict]) -> None:
+    """Keep a single rhythm together when the stems change before a shared chord."""
+    groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]
+    if len(groups) < 3 or len(groups[-1]) < 2 or not _one_stem(groups[-1]):
+        return
+    if any(n['voice'] != 1 for n in groups[-1]) or any(len(g) != 1 for g in groups[:-1]):
+        return
+    end = 0
+    for group in groups:
+        note = group[0]
+        if note['onset'] != end or any(n['length'] != note['length'] for n in group):
+            return
+        if any(n.get('rest') or _tied(n) or len(_stems(n)) > 1 for n in group):
+            return
+        end += note['length']
+    # An undetected stem can split a sequence of downward stems into two voices.
+    if any(a[0]['voice'] == c[0]['voice'] == 2 and b[0]['voice'] == 1 and not _stems(b[0])
+           for a, b, c in zip(groups, groups[1:], groups[2:])):
+        for note in bar:
+            note['voice'] = 1
+
+
 def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]]) -> None:
     """Keep solo lines in voice 1 in large choir systems with a piano reduction."""
+    if width >= 3 and not piano_pairs:
+        for bar in bars:
+            _melody_to_chord(bar)
     if width < 8:
         return
     for upper, lower in piano_pairs:

@@ -23,6 +23,22 @@ class ChoirVoiceTest(unittest.TestCase):
         self.entry = [rest(0, 2, eighth)] + [note(i * eighth, 2, eighth) for i in range(1, 4)]
         self.chord = [note(2, length=2), note(2, length=2)]
 
+    def test_missing_stem_before_a_shared_chord(self):
+        bar = [note(0), note(1, length=2), note(3, 1), note(4), note(5, 1, direction='up'),
+               note(5, 1, direction='up')]
+        bar[2]['head']['stems'].clear()
+        for index, change in [(1, dict(length=3)), (2, dict(tie_start=True)), (0, dict(rest=True)),
+                              (3, dict(onset=3)), (4, dict(voice=2)), (5, dict(length=2)),
+                              (5, dict(head=note(5)['head'])), (2, dict(head=note(3)['head']))]:
+            with self.subTest(index=index, change=change):
+                second = deepcopy(bar)
+                second[index].update(change)
+                before = deepcopy(second)
+                normalize([second], 1, 3, [])
+                self.assertEqual(second, before)
+        normalize([bar], 1, 3, [])
+        self.assertEqual([n['voice'] for n in bar], [1] * len(bar))
+
     def test_keep_the_rest_with_the_solo_line(self):
         normalize([self.line, self.entry], 6, 10, [(8, 9)])
         self.assertEqual([n['voice'] for n in self.entry], [1] * 4)
