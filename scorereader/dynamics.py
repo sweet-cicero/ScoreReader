@@ -481,6 +481,10 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
             if start.time != first.time or end.time != last.time:
                 continue
             tolerance = (0.5 if 'rows' in staff and end in points else 0.35) * space
+            # Two simultaneous whole notes can occupy adjacent columns.
+            if ('rows' in staff and start.length == end.length == first.length == last.length == 4
+                    and not (start.rest or end.rest or first.rest or last.rest)):
+                tolerance = 1.8 * space
             if max(abs(start.x - first.x), abs(end.x - last.x)) <= tolerance or score <= distance + tolerance:
                 choices.append((start, end))
         first, last = min(choices, key=lambda pair: (pair[0].rest or pair[1].rest, pair[0].voice))
@@ -488,6 +492,35 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
             return _scan_span(first, last, points, x, x2, space, staff['x1'])
         return first, last
     return None
+
+
+def _upper_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float, x2: float,
+                space: float) -> tuple[_Anchor, _Anchor]:
+    """Keep an upper hairpin with the sustained voice over moving eighth notes."""
+    first, last = pair
+    if first.voice != 2 or first.length != 0.5 or first.rest:
+        return pair
+    upper = [p for p in points if p.voice == 1 and not p.rest]
+    if first.bar + 1 == last.bar and last.onset == 0:
+        # The moving voice gives the start time inside a held note.
+        if (any(p.bar == first.bar and p.onset < first.onset < p.onset + p.length
+                and p.length >= 4 for p in upper)
+                and any(p.time == last.time and abs(p.x - last.x) < space for p in upper)):
+            return replace(first, voice=1), replace(last, voice=1)
+    if first.bar != last.bar:
+        return pair
+    eighths = {p.onset for p in points if p.bar == first.bar and p.voice == 2 and p.length == 0.5 and not p.rest}
+    for start in upper:
+        if (start.bar != first.bar or start.length != 2 or abs(start.x - x) > 1.6 * space
+                or not start.onset <= first.onset <= start.onset + 0.5):
+            continue
+        if not all(start.onset + Fraction(t, 2) in eighths for t in range(4)):
+            continue
+        for end in upper:
+            if (end.bar == start.bar and end.onset == start.onset + start.length
+                    and abs(end.x - x2) <= 2 * space and abs(end.onset - last.onset) <= 0.5):
+                return start, end
+    return pair
 
 
 def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x2: float,
@@ -780,6 +813,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             x2 = float(symbol['x2'])
             pair = _span(points, x, x2, space, staves[i]) if x2 > x else None
             if pair is not None:
+                if side == 'above' and 'rows' in staves[i]:
+                    pair = _upper_span(points, pair, x, x2, space)
                 wedges.setdefault(i, []).append((symbol, *pair, side, space))
         elif symbol.get('repeat'):
             first = _end(staff_bars[i])

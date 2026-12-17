@@ -131,6 +131,29 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual(check_exports([bars], {}), {})
             self.assertEqual(check_split([bars], {}), {})
 
+    def test_displaced_whole_notes_at_a_shared_tip(self):
+        bars = [dict(notes=[dict(x=x, onset=0, voice=v, length=4) for v, x in enumerate(pair, 1)])
+                for pair in [(80, 80), (180, 196)]]
+        mark = dict(x=80, x2=196, y=160, mark='diminuendo')
+        result, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((result['voice'], result['end_bar'], result['end_onset']), (1, 1, 0))
+
+    def test_upper_wedge_over_four_eighth_notes(self):
+        notes = [dict(x=80, onset=0, voice=1, length=2), dict(x=160, onset=2, voice=1, length=1)]
+        notes.extend(dict(x=80 + 20 * i, onset=Fraction(i, 2), voice=2, length=Fraction(1, 2)) for i in range(4))
+        for y, expected in [(80, (1, 0, 2)), (160, (2, 0.5, 1.5))]:
+            mark = dict(x=94, x2=143, y=y, mark='diminuendo')
+            result, = attach(self.staves, {0: [dict(notes=notes)]}, [mark])
+            self.assertEqual((result['voice'], result['onset'], result['end_onset']), expected)
+
+    def test_upper_wedge_inside_a_whole_note(self):
+        notes = [dict(x=80, onset=0, voice=1, length=4),
+                 dict(x=140, onset=Fraction(5, 2), voice=2, length=Fraction(1, 2))]
+        bars = [dict(notes=notes), dict(notes=[dict(x=210, onset=0, voice=v, length=1) for v in (1, 2)])]
+        mark = dict(x=140, x2=210, y=80, mark='diminuendo')
+        result, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((result['voice'], result['onset'], result['end_bar'], result['end_onset']), (1, 2.5, 1, 0))
+
     def test_shared_tip_on_last_eighth_before_barline(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0, barlines=[215])
                   for y in (100, 220, 340, 460)]
