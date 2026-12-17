@@ -10,7 +10,8 @@ import re
 from fractions import Fraction
 
 from .dynamics import HAIRPINS, LEVELS, WORDS
-from .music import STEPS, key_alters
+from .markings import ACCIDENTALS, DIRECTIONS
+from .music import STEPS, direction_text, key_alters
 
 KEY_NAMES: dict[int, str] = {
     -7: 'Cb', -6: 'Gb', -5: 'Db', -4: 'Ab', -3: 'Eb', -2: 'Bb', -1: 'F',
@@ -199,6 +200,9 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
         key=lambda g: (_frac(g.get('onset', 0)), float(g.get('x', 0.0))),
     )
 
+    # In a split score a hairpin can end during a sustained note. Tie the note across the mark.
+    anchors = sorted({_frac(d['onset']) for d in (*bar.get('dynamics', ()), *bar.get('markings', ()))
+                      if int(d.get('voice', 1)) == voice})
     # Group simultaneous pitched notes into chords while keeping rests separate.
     events: list[dict] = []
     idx = 0
@@ -211,6 +215,8 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'length': _frac(item['length']),
                 'rest': True,
                 'fermata': bool(item.get('fermata')),
+                'articulations': item.get('articulations', ()),
+                'ornaments': item.get('ornaments', ()),
                 'notes': [],
                 'graces': [],
             })
@@ -259,7 +265,14 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
         attached_graces = []
         while graces and _frac(graces[0].get('onset', 0)) <= onset:
             attached_graces.append(graces.pop(0))
-        if step_len > 0 and not _is_valid_abc_dur(step_len):
+        cuts = [at for at in anchors if onset < at < onset + step_len]
+        if cuts:
+            pieces = []
+            start = onset
+            for stop in cuts + [onset + step_len]:
+                pieces.extend(_split_rest_durations(stop - start))
+                start = stop
+        elif step_len > 0 and not _is_valid_abc_dur(step_len):
             pieces = _split_rest_durations(step_len)
         else:
             pieces = [step_len]
@@ -272,7 +285,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 for n in chord_notes:
                     cn = {
                         k: v for k, v in n.items()
-                        if is_first or k not in ('lyrics', 'lyric', 'syllabic')
+                        if is_first or k not in ('lyrics', 'lyric', 'syllabic', 'articulations', 'ornaments', 'accidental')
                     }
                     cn['onset'] = cur_on
                     cn['length'] = piece_len
@@ -373,10 +386,12 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
     cur = bar_alters.get(pkey, key_map.get(step_idx, 0))
     tie_stop = bool(note.get('tie_stop'))
     acc = ''
-    if alter != cur:
-        if not (tie_stop and tied_in.get(pkey) == alter and pkey not in bar_alters):
-            acc = ALTER_PREFIX.get(max(-2, min(2, alter)), '')
-            bar_alters[pkey] = alter
+    if note.get('accidental') and note['accidental'] != ACCIDENTALS.get(alter):
+        raise ValueError(f'The accidental {note["accidental"]!r} does not agree with the pitch.')
+    carry = tie_stop and tied_in.get(pkey) == alter and pkey not in bar_alters
+    if note.get('accidental') or (alter != cur and not carry):
+        acc = ALTER_PREFIX.get(max(-2, min(2, alter)), '')
+        bar_alters[pkey] = alter
     dur = _abc_duration(dur_override if dur_override is not None else _frac(note['length']))
     tie = '-' if (include_tie and note.get('tie_start')) else ''
     return f'{acc}{_abc_pitch(step, octave)}{dur}{tie}'
@@ -398,6 +413,33 @@ def _dynamic_abc(item: dict) -> str:
         side = '^' if item.get('placement') == 'above' else '_'
         return f'"{side}{mark}"'
     raise ValueError(f'Unknown dynamic mark {mark!r}.')
+
+
+_ABC_DIRECTIONS = {'segno': '!segno!', 'coda': '!coda!', 'da-capo': '!D.C.!', 'dal-segno': '!D.S.!', 'fine': '!fine!'}
+_ABC_SYMBOLS = {
+    'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!', 'caesura': '"^//"',
+    'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
+    'turn': '!turn!', 'inverted-turn': '!invertedturn!',
+}
+
+
+def _marking_abc(item: dict) -> str:
+    mark = item['mark']
+    if mark not in DIRECTIONS:
+        raise ValueError(f'Unknown direction {mark!r}.')
+    text = direction_text(item)
+    if mark in _ABC_DIRECTIONS and (mark in ('segno', 'coda') or text == DIRECTIONS[mark]):
+        return _ABC_DIRECTIONS[mark]
+    side = '_' if item.get('placement') == 'below' else '^'
+    if re.search(r'["\\|%\r\n]', text):
+        text = DIRECTIONS[mark]
+    return f'"{side}{text}"'
+
+
+def _symbols_abc(events: list[dict]) -> str:
+    # ABC applies a decoration before a chord to the entire chord.
+    marks = dict.fromkeys(mark for e in events for group in ('articulations', 'ornaments') for mark in e.get(group, ()))
+    return ''.join(_ABC_SYMBOLS[mark] for mark in marks)
 
 
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
@@ -430,19 +472,15 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     bar_alters: dict[tuple[str, int], int] = {}
     tied_in: dict[tuple[str, int], int] = dict(state['tied_alters'])
 
-    def _append_rest_span(start: Fraction, span: Fraction) -> None:
+    def _append_rest_span(start: Fraction, span: Fraction, source: dict | None = None) -> None:
         cur = start
         pieces = _split_rest_durations(span)
         if len(pieces) == 2 and _is_triplet_len(pieces[1]) and timeline and _is_triplet_len(timeline[-1]['length']):
             pieces = [pieces[1], pieces[0]]
         for piece in pieces:
-            timeline.append({
-                'onset': cur,
-                'length': piece,
-                'rest': True,
-                'notes': [],
-                'graces': [],
-            })
+            rest = dict(source) if source and cur == start else {}
+            rest.update(onset=cur, length=piece, rest=True, notes=[], graces=[])
+            timeline.append(rest)
             cur += piece
 
     # Fill leading/internal gaps, resolve same-voice overlaps, and pad trailing incomplete bars.
@@ -496,7 +534,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                     else:
                         continue
         if ev_copy['rest'] and (ev_copy['length'] > Fraction(4) or not _is_valid_abc_dur(ev_copy['length'])):
-            _append_rest_span(ev_copy['onset'], ev_copy['length'])
+            _append_rest_span(ev_copy['onset'], ev_copy['length'], ev_copy)
             pos = ev_copy['onset'] + ev_copy['length']
         else:
             timeline.append(ev_copy)
@@ -507,27 +545,28 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         _append_rest_span(pos, target_dur - pos)
         pos = target_dur
 
-    dynamics: dict[Fraction, str] = {}
-    for item in bar.get('dynamics', ()):
-        if int(item.get('voice', 1)) == voice:
-            onset = _frac(item['onset'])
-            dynamics[onset] = dynamics.get(onset, '') + _dynamic_abc(item)
-    if dynamics:
+    directions: dict[Fraction, str] = {}
+    for group, render in (('dynamics', _dynamic_abc), ('markings', _marking_abc)):
+        for item in bar.get(group, ()):
+            if int(item.get('voice', 1)) == voice:
+                onset = _frac(item['onset'])
+                directions[onset] = directions.get(onset, '') + render(item)
+    if directions:
         # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
         original = timeline
         timeline = []
         for ev in original:
             start = ev['onset']
             end = start + ev['length']
-            cuts = sorted(t for t in dynamics if start < t < end) if ev['rest'] else []
+            cuts = sorted(t for t in directions if start < t < end) if ev['rest'] else []
             if cuts:
                 for stop in cuts + [end]:
-                    _append_rest_span(start, stop - start)
+                    _append_rest_span(start, stop - start, ev if start == ev['onset'] else None)
                     start = stop
             else:
                 timeline.append(ev)
         for ev in timeline:
-            ev['dynamics'] = dynamics.pop(ev['onset'], '')
+            ev['directions'] = directions.pop(ev['onset'], '')
 
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
@@ -573,8 +612,8 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         idx += 1
 
     # A closing hairpin can follow the last event in the measure.
-    if target_dur in dynamics:
-        tokens.append(dynamics.pop(target_dur))
+    if target_dur in directions:
+        tokens.append(directions.pop(target_dur))
     state['tied_alters'] = tied_in
     return ' '.join(tokens), bar_lyrics
 
@@ -585,11 +624,11 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                          verse_nums: list[int], verse_state: dict[int, dict],
                          bar_lyrics: dict[int, list[str]]) -> str:
     """Renders a single rest, note, or chord and appends aligned lyric tokens."""
-    dynamics = ev.get('dynamics', '')
+    directions = ev.get('directions', '')
     if ev['rest']:
         tied_in.clear()
         ferm = '!fermata!' if ev.get('fermata') else ''
-        return f'{dynamics}{ferm}z{_abc_duration(draw_len)}'
+        return f'{directions}{_symbols_abc([ev])}{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
     slur_start = any(n.get('slur_start') for n in notes)
@@ -609,7 +648,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
             g_alt = int(g.get('alter', 0))
             g_idx = STEPS.index(g_step) if g_step in STEPS else 0
             g_cur = bar_alters.get((g_step, g_oct), key_map.get(g_idx, 0))
-            if g_alt != g_cur:
+            if g_alt != g_cur or g.get('accidental'):
                 g_acc = ALTER_PREFIX.get(max(-2, min(2, g_alt)), '')
                 bar_alters[(g_step, g_oct)] = g_alt
             else:
@@ -680,7 +719,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
                 bar_lyrics[vnum].append('*')
                 vinfo['hyphen'] = False
 
-    return f'{open_paren}{grace_str}{dynamics}{fermata_str}{body}{close_paren}{tie_suffix}'
+    return f'{open_paren}{grace_str}{directions}{_symbols_abc(notes)}{fermata_str}{body}{close_paren}{tie_suffix}'
 
 
 def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:

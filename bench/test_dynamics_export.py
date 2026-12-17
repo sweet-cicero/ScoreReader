@@ -11,10 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bench.test_abc_roundtrip import _note, assert_roundtrip, musicxml_to_parts, parse_abc
+from bench.test_abc_roundtrip import _note, assert_marking_roundtrip, assert_roundtrip, musicxml_to_parts, parse_abc
 from scorereader.abc_export import to_abc
 from scorereader.dynamics import LEVELS, WORDS
-from scorereader.music import explode_voices, musicxml
+from scorereader.markings import ACCIDENTALS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
+from scorereader.music import build_staff, explode_voices, musicxml
 
 
 def _mark(mark, onset, voice=1, placement='below', **extra):
@@ -32,9 +33,7 @@ class DynamicsExport(unittest.TestCase):
             path = Path(temp) / 'score.musicxml'
             path.write_text(xml, encoding='utf-8')
             restored, _, _ = musicxml_to_parts(path)
-        for src, dst in zip(parts, restored, strict=True):
-            for original, parsed in zip(src, dst, strict=True):
-                self.assertEqual(original.get('dynamics', []), parsed.get('dynamics', []))
+        assert_marking_roundtrip(parts, restored)
         return abc, ET.fromstring(xml)
 
     def test_all_levels_and_words(self):
@@ -75,6 +74,53 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('z !diminuendo)!!pp!z', abc)
         self.assertEqual(len(root.findall('.//direction')), 4)
         self.assertEqual(first['dynamics'][0]['voice'], 2)
+
+    def test_hairpins_on_a_sustained_chord(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 4, 1, 'C', 4, lyric='Peace', articulations=['tenuto']),
+                                          _note(0, 4, 1, 'E', 4, ornaments=['turn'])],
+                   dynamics=[_mark('crescendo', 0, number=1), _mark('crescendo-stop', 2, number=1),
+                             _mark('diminuendo', 2, number=1), _mark('diminuendo-stop', 4, number=1)])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('[CE]2- !crescendo)!!diminuendo(![CE]2 !diminuendo)!', abc)
+        self.assertEqual(abc.count('!tenuto!'), 1)
+        self.assertEqual(abc.count('!turn!'), 1)
+        self.assertEqual(len(root.findall('.//note')), 2)
+
+    def test_directions(self):
+        marks = [_mark(mark, i, placement='above') for i, mark in enumerate(DIRECTIONS)]
+        marks += [_mark('ritardando', len(marks), text='poco rit.')]
+        bar = dict(key=0, clef='G', markings=marks, notes=[_note(i, 1, 1, 'D', 4) for i in range(len(marks))])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('"_poco rit."D', abc)
+        self.assertIn('!segno!D', abc)
+        self.assertIn('!D.C.!D', abc)
+        self.assertEqual(len(root.findall('.//direction')), len(marks))
+        self.assertIsNotNone(root.find('.//direction-type/coda'))
+        self.assertEqual(root.findall('.//words')[-1].text, 'poco rit.')
+        bar['markings'] = [_mark('ritardando', 0, text='rit."|!ff!')]
+        self.assertIn('"_ritardando"D', to_abc([[bar]]))
+        self.assertNotIn('!ff!', musicxml([[bar]]))
+
+    def test_articulations_and_ornaments(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'F', 4, articulations=sorted(ARTICULATIONS)),
+                                          _note(0, 1, 1, 'D', 4, ornaments=sorted(ORNAMENTS))],
+                   rests=[dict(onset=1, length=5, voice=1, articulations=['breath-mark'], fermata=True)])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('!breath!!fermata!z4', abc)
+        self.assertEqual({n.tag for n in root.findall('.//articulations/*')}, ARTICULATIONS)
+        self.assertEqual({n.tag for n in root.findall('.//ornaments/*')}, ORNAMENTS)
+        self.assertEqual(len(root.findall('.//note/rest')), 1)
+
+    def test_printed_accidentals(self):
+        from bench.test_suite import _dummy_head, _dummy_staff
+
+        heads = [_dummy_head(200 + i * 60, 0, sign=sign) for i, sign in enumerate((0, 0, 1, 1, None, -1, -2, 2))]
+        notes = build_staff(_dummy_staff(), heads, [], 'G', 0, 20.0)[0]
+        bar = dict(key=0, clef='G', notes=notes, graces=[_note(0, 0, 1, 'E', 4, accidental='natural')])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('{/=E}=B =B ^B ^B B _B __B ^^B', abc)
+        self.assertEqual([n.text for n in root.findall('.//accidental')],
+                         [ACCIDENTALS[i] for i in (0, 0, 0, 1, 1, -1, -2, 2)])
 
     def test_bad_marks(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)], dynamics=[_mark('p/><x', 0)])

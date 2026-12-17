@@ -15,6 +15,7 @@ from fractions import Fraction
 from xml.sax.saxutils import escape
 
 from .dynamics import HAIRPINS, LEVELS, WORDS
+from .markings import ACCIDENTALS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
 
 STEPS = 'CDEFGAB'
 SEMITONES = [0, 2, 4, 5, 7, 9, 11]
@@ -1749,6 +1750,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                             'slur_start': slur_start,
                             'slur_stop': slur_stop,
                             'votes': event.get('votes')}
+                    if sign in ACCIDENTALS:
+                        note['accidental'] = ACCIDENTALS[sign]
                     if tie_start:
                         next_tied[tie_key] = alter
                         active_ties[tie_key] = (alter, note)
@@ -1895,6 +1898,33 @@ def _clean_xml_text(val: object) -> str:
     return _XML_STRIP_RE.sub('', str(val or ''))
 
 
+def _accidental_xml(note: dict) -> str:
+    # The pitch alone cannot distinguish a printed natural from an implied natural.
+    name = note.get('accidental')
+    if not name:
+        return ''
+    if name != ACCIDENTALS.get(note['alter']):
+        raise ValueError(f'The accidental {name!r} does not agree with the pitch.')
+    return f'<accidental>{name}</accidental>'
+
+
+def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> str:
+    items = [f'<tied type="{name}"/>' for name in ties]
+    if note.get('slur_stop'):
+        items.append('<slur type="stop" number="1"/>')
+    if note.get('slur_start'):
+        items.append('<slur type="start" number="1"/>')
+    if note.get('fermata') and not chord:
+        items.append('<fermata/>')
+    for group, allowed in (('articulations', ARTICULATIONS), ('ornaments', ORNAMENTS)):
+        marks = note.get(group)
+        if marks:
+            if not allowed.issuperset(marks):
+                raise ValueError(f'Unknown {group} in {marks!r}.')
+            items.append(f'<{group}>' + ''.join(f'<{name}/>' for name in marks) + f'</{group}>')
+    return '<notations>' + ''.join(items) + '</notations>' if items else ''
+
+
 def _note_xml(note: dict, chord: bool) -> str:
     length = note['length']
     # A note of a triplet is drawn as a note one and a half times as long.
@@ -1920,17 +1950,11 @@ def _note_xml(note: dict, chord: bool) -> str:
         parts.append(f'<type>{kind}</type>')
         if dot:
             parts.append('<dot/>' * int(dot))
-        if triplet:
-            parts.append('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>')
-    notations = [f'<tied type="{name}"/>' for name in ties]
-    if note.get('slur_stop'):
-        notations.append('<slur type="stop" number="1"/>')
-    if note.get('slur_start'):
-        notations.append('<slur type="start" number="1"/>')
-    if note.get('fermata') and not chord:
-        notations.append('<fermata/>')
-    if notations:
-        parts.append('<notations>' + ''.join(notations) + '</notations>')
+    if note.get('accidental'):
+        parts.append(_accidental_xml(note))
+    if kind and triplet:
+        parts.append('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>')
+    parts.append(_notations_xml(note, chord, ties))
     if note.get('lyrics'):
         for verse, text, syll in note['lyrics']:
             clean_t = _clean_xml_text(text).strip()
@@ -1952,14 +1976,31 @@ def _grace_xml(grace: dict) -> str:
     (scorereader.symbols.GRACE). It is written before the note that it leads to."""
     return (f"<note><grace slash=\"yes\"/><pitch><step>{grace['step']}</step>"
             + (f"<alter>{grace['alter']}</alter>" if grace['alter'] else '')
-            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type></note>")
+            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type>{_accidental_xml(grace)}</note>")
 
 
-def _dynamic_xml(item: dict) -> str:
+def direction_text(item: dict) -> str:
+    """Preserve a printed direction only when the text identifies the same mark."""
+    mark = item['mark']
+    default = DIRECTIONS[mark]
+    text = item.get('text')
+    if not isinstance(text, str) or not text or text == default:
+        return default
+    from .expression import normalize
+
+    return text if normalize(text) == mark else default
+
+
+def _direction_xml(item: dict) -> str:
     """Measure each offset from the start of the bar, before any voice advances the cursor."""
     mark = item['mark']
-    placement = 'above' if item.get('placement') == 'above' else 'below'
-    if mark in LEVELS:
+    default = 'above' if mark in DIRECTIONS else 'below'
+    placement = 'above' if item.get('placement', default) == 'above' else 'below'
+    if mark in ('segno', 'coda'):
+        symbol = f'<{mark}/>'
+    elif mark in DIRECTIONS:
+        symbol = f'<words>{escape(_clean_xml_text(direction_text(item)))}</words>'
+    elif mark in LEVELS:
         symbol = f'<dynamics><{mark}/></dynamics>'
     elif mark in WORDS:
         symbol = f'<words>{mark}</words>'
@@ -1968,7 +2009,7 @@ def _dynamic_xml(item: dict) -> str:
         number = int(item.get('number', 1))
         symbol = f'<wedge type="{kind}" number="{number}"/>'
     else:
-        raise ValueError(f'Unknown dynamic mark {mark!r}.')
+        raise ValueError(f'Unknown score direction {mark!r}.')
     offset = int(item['onset'] * DIVISIONS)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
@@ -2027,8 +2068,9 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     b_parts.append('<repeat direction="forward"/>')
                 b_parts.append('</barline>')
                 out.append(''.join(b_parts))
-            for item in sorted(bar.get('dynamics', ()), key=lambda d: d['onset']):
-                out.append(_dynamic_xml(item))
+            directions = (*bar.get('dynamics', ()), *bar.get('markings', ()))
+            for item in sorted(directions, key=lambda d: d['onset']):
+                out.append(_direction_xml(item))
             any_written = False
             cur_pos = Fraction(0)
             max_written = Fraction(0)
@@ -2065,7 +2107,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                             out.append(f'<backup><duration>{int((position - note["onset"]) * DIVISIONS)}</duration></backup>')
                         position = note['onset'] + note['length']
                     if note.get('rest'):
-                        rest_notations = '<notations><fermata/></notations>' if note.get('fermata') else ''
+                        rest_notations = _notations_xml(note)
                         out.append(f'<note><rest/><duration>{int(note["length"] * DIVISIONS)}</duration>'
                                    f'<voice>{voice}</voice>{rest_notations}</note>')
                         last_onset = None
@@ -2221,12 +2263,25 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     """Populates gap-free non-overlapping rests in `bar['rests']` for voice 1 and any active divisi voices."""
     notes = bar.get('notes') or []
     active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
-    ferm_rests = [
-        (_exp_frac(r.get('onset', 0)), _exp_frac(r.get('length', 0)))
-        for r in (src_rests or ())
-        if r.get('fermata') and _exp_frac(r.get('length', 0)) > 0
-    ]
+    marked_rests: dict[Fraction, dict] = {}
+    for rest in src_rests or ():
+        tags = {k: rest[k] for k in ('fermata', 'ornaments', 'articulations') if rest.get(k)}
+        if tags and _exp_frac(rest.get('length', 0)) > 0:
+            marked_rests.setdefault(_exp_frac(rest['onset']), {}).update(tags)
     new_rests: list[dict] = []
+
+    def add_gap(start: Fraction, end: Fraction, voice: int, prev_trip: bool) -> None:
+        # Do not combine a marked rest with the preceding gap.
+        cuts = sorted(t for t in marked_rests if start < t < end) if voice == 1 else []
+        for stop in cuts + [end]:
+            for length in _exp_split_rest_span(stop - start, prev_is_triplet=prev_trip):
+                rest = {'onset': start, 'length': length, 'voice': voice}
+                if voice == 1 and start in marked_rests:
+                    rest.update(marked_rests[start])
+                new_rests.append(rest)
+                start += length
+                prev_trip = _exp_is_triplet_len(length)
+
     for v in active_voices:
         v_notes = sorted(
             (n for n in notes if not n.get('rest') and int(n.get('voice', 1)) == v),
@@ -2238,26 +2293,11 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
             n_on = _exp_frac(n['onset'])
             n_len = _exp_frac(n['length'])
             if n_on > pos:
-                pieces = _exp_split_rest_span(n_on - pos, prev_is_triplet=prev_trip)
-                cur = pos
-                for pc in pieces:
-                    r_item: dict = {'onset': cur, 'length': pc, 'voice': v}
-                    if v == 1 and any(cur <= fo < cur + pc for fo, _ in ferm_rests):
-                        r_item['fermata'] = True
-                    new_rests.append(r_item)
-                    cur += pc
-                pos = n_on
+                add_gap(pos, n_on, v, prev_trip)
             pos = max(pos, n_on + n_len)
             prev_trip = _exp_is_triplet_len(n_len)
         if pos < target_dur:
-            pieces = _exp_split_rest_span(target_dur - pos, prev_is_triplet=prev_trip)
-            cur = pos
-            for pc in pieces:
-                r_item = {'onset': cur, 'length': pc, 'voice': v}
-                if v == 1 and any(cur <= fo < cur + pc for fo, _ in ferm_rests):
-                    r_item['fermata'] = True
-                new_rests.append(r_item)
-                cur += pc
+            add_gap(pos, target_dur, v, prev_trip)
     bar['rests'] = new_rests
     bar.pop('pad_length', None)
     bar.pop('pad_to', None)
@@ -2376,7 +2416,8 @@ def _split_staff_bars(
             for n in src_bar.get('notes', ())
             if not n.get('rest') and _exp_frac(n.get('length', 0)) > 0
         ]
-        raw_rests = src_bar.get('rests') or []
+        raw_rests = list(src_bar.get('rests') or [])
+        raw_rests.extend(n for n in src_bar.get('notes', ()) if n.get('rest'))
         raw_graces = [dict(g, onset=_exp_frac(g.get('onset', 0))) for g in (src_bar.get('graces') or ())]
 
         part_bar_notes: list[list[dict]] = [[] for _ in range(num_parts)]
@@ -2638,18 +2679,24 @@ def _split_staff_bars(
             part_bar_graces[dest[0]].append(g_copy)
 
         # A staff mark follows its anchor once. Keep both ends of a hairpin in the same part and voice.
-        part_dynamics: list[list[dict]] = [[] for _ in range(num_parts)]
-        for item in sorted(src_bar.get('dynamics', ()), key=lambda d: d['onset']):
-            source_voice = int(item.get('voice', 1))
-            onset = _exp_frac(item['onset'])
-            fallback = min(num_parts - 1, staff_v_rank.get(source_voice, 0))
-            dest = grace_routes.get((source_voice, onset), (fallback, 1))
-            number = int(item.get('number', 1))
-            if item['mark'] in HAIRPINS:
-                hairpin_routes[number] = dest
-            elif item['mark'].endswith('-stop'):
-                dest = hairpin_routes.pop(number, dest)
-            part_dynamics[dest[0]].append(dict(item, voice=dest[1], onset=onset))
+        part_directions: list[dict[str, list[dict]]] = [{} for _ in range(num_parts)]
+        for group in ('dynamics', 'markings'):
+            for item in sorted(src_bar.get(group, ()), key=lambda d: d['onset']):
+                source_voice = int(item.get('voice', 1))
+                onset = _exp_frac(item['onset'])
+                fallback = min(num_parts - 1, staff_v_rank.get(source_voice, 0))
+                dest = grace_routes.get((source_voice, onset), (fallback, 1))
+                number = int(item.get('number', 1))
+                if item['mark'] in HAIRPINS:
+                    hairpin_routes[number] = dest
+                elif item['mark'].endswith('-stop'):
+                    dest = hairpin_routes.pop(number, dest)
+                part_directions[dest[0]].setdefault(group, []).append(dict(item, voice=dest[1], onset=onset))
+
+        part_rests: list[list[dict]] = [[] for _ in range(num_parts)]
+        for rest in raw_rests:
+            slot = min(num_parts - 1, staff_v_rank.get(int(rest.get('voice', 1)), 0))
+            part_rests[slot].append(rest)
 
         # Record outgoing cross-bar ties from notes reaching `target_dur` (or end of their sub-voice without trailing gap).
         next_cross_ties: dict[int, list[tuple[int, int]]] = {}
@@ -2674,14 +2721,13 @@ def _split_staff_bars(
                 new_bar['system'] = src_bar['system']
             if 'page' in src_bar:
                 new_bar['page'] = src_bar['page']
-            if part_dynamics[ps]:
-                new_bar['dynamics'] = part_dynamics[ps]
+            new_bar.update(part_directions[ps])
             if part_bar_graces[ps]:
                 new_bar['graces'] = part_bar_graces[ps]
             for rk, rv in rep_info.items():
                 if rv:
                     new_bar[rk] = rv
-            _fill_bar_rests(new_bar, target_dur, src_rests=raw_rests if ps == 0 else None)
+            _fill_bar_rests(new_bar, target_dur, src_rests=part_rests[ps])
             out_parts[ps].append(new_bar)
 
     return out_parts
