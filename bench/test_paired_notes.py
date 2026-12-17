@@ -27,6 +27,20 @@ class PairedNotesTests(unittest.TestCase):
             cv2.circle(self.ink, (x, 120), 9, 1, 3)
         self.ink[119:122, :] = 1
 
+    def test_printed_dot_before_paired_triplets(self):
+        self.layers['_handwritten_page'] = False
+        upper = dict(_head(100, 0, 'up'), dot=True)
+        lower = _head(100, 0, 'down', staff=1)
+        lower['stems'].append(dict(direction='up'))
+        heads = [upper, lower] + [dict(_head(x, 1, 'up', False, staff=i), triplet=True)
+                                  for i in (0, 1) for x in (260, 310, 360)]
+        self.ink[229:233, :] = 1
+        paired_notes.recover(self.layers, heads, self.bars)
+        self.assertFalse(lower.get('dot'))
+        cv2.circle(self.ink, (135, 233), 5, 1, -1)
+        paired_notes.recover(self.layers, heads, self.bars)
+        self.assertTrue(lower['dot'])
+
     def test_displaced_second_and_two_whole_notes_in_unison(self):
         first, twin = paired_notes.recover(self.layers, self.top + self.lower, self.bars)
         self.assertEqual((first['cx'], first['place']), (80, -1))

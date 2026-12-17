@@ -201,8 +201,45 @@ def _displaced_whole(ink: np.ndarray, staff: dict, row: list[dict], peer: list[d
     return added
 
 
+def _triplet_dot(ink: np.ndarray, heads: list[dict], staves: list[dict]) -> None:
+    """Check a dot that touches the staff line above a half note with two stems."""
+    for i, staff in enumerate(staves):
+        if not i or staff['system'] != staves[i - 1]['system']:
+            continue
+        space = staff['space']
+        if space < 8:
+            continue
+        lower = _columns([h for h in heads if h['staff'] == i], space)
+        upper = _columns([h for h in heads if h['staff'] == i - 1], space)
+        for j, column in enumerate(lower):
+            if len(column) != 1 or j + 3 >= len(lower):
+                continue
+            h = column[0]
+            if (not h['hollow'] or h.get('dot') or {s['direction'] for s in h['stems']} != {'up', 'down'}
+                    or any(not c[0].get('triplet') for c in lower[j + 1:j + 4])):
+                continue
+            # The other staff must have a dotted note and the same three triplet attacks.
+            if not any(abs(c[0]['cx'] - h['cx']) < space and any(q.get('dot') and q['hollow'] for q in c)
+                       and all(upper[k + t][0].get('triplet')
+                               and abs(upper[k + t][0]['cx'] - lower[j + t][0]['cx']) < space
+                               for t in (1, 2, 3)) for k, c in enumerate(upper[:-3])):
+                continue
+            # The ink below the line must stop before the next notehead.
+            y = min(staff['rows'], key=lambda row: abs(row - h['cy'] + space))
+            left, right = round(h['cx'] + 1.3 * space), round(h['cx'] + 2.2 * space)
+            top, bottom = round(y + 0.16 * space), round(y + 0.43 * space)
+            if left < 0 or right > ink.shape[1] or top < 0 or bottom >= ink.shape[0]:
+                continue
+            patch = ink[top:bottom, left:right]
+            width = np.count_nonzero(np.count_nonzero(patch, axis=0) >= 0.15 * space)
+            if 0.15 * space <= width <= 0.55 * space and not ink[bottom, left:right].any():
+                h['dot'] = True
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
     """Compare paired handwritten staves before the reader assigns voices."""
+    if layers.get('ink') is not None and any(h.get('triplet') for h in heads):
+        _triplet_dot(layers['ink'], heads, layers['staves'])
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
         return []
     staves = layers['staves']
