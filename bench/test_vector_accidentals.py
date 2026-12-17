@@ -19,6 +19,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_diamond_ison_keeps_its_own_sign(self):
+        chars = [dict(text=ch, fontname='Maestro', x0=x, x1=x + width, size=20, y0=0, bottom=122.5,
+                      matrix=(1, 0, 0, 1, 0, 0)) for ch, x, width in [('O', 90, 6), ('#', 84, 5)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        result = _page([*signs, _sign('head black', 96, 120), _sign('head black', 135, 120)])
+        cue, = [n for n in result['notes'] if n['ison']]
+        self.assertEqual((cue['step'], cue['accidental'], cue['accidental_x']), ('D', 'sharp', 86.5))
+        self.assertFalse(any('accidental' in n for n in result['notes'] if not n['ison']))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_editorial_sharp_between_staves(self):
         staves = [dict(gap=5, lines=[top + i * 5 for i in range(5)], x0=45, x1=200) for top in (100, 147.5)]
         signs = [_sign('clef G', 45, 115, 13), _sign('clef G', 45, 162.5, 13),

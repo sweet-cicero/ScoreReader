@@ -1507,6 +1507,8 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                                or (name in glyph_maps and kind is None)):
             ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
             family = name.split('+')[-1]
+            if family == 'Maestro' and ch == 'O' and abs(sign['wide'] - 0.30 * sign['size']) < 0.005 * sign['size']:
+                kind = 'ison diamond'
             # A PDF can omit the Maestro name. Check the full advance of the sign and its parentheses.
             if (name in codecs or name in auto_pua_sonata) and not _is_sonata(name) and ch in ('a', 'A', 'N'):
                 width = {'a': 0.480, 'A': 0.436, 'N': 0.435}[ch]
@@ -1535,9 +1537,14 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if pitch_descents[key] is not None:
                     sign['y'] = float(char['bottom'] - pitch_descents[key])
             # Finale can draw each voice separately. Two adjacent heads on one line can have different signs.
-            if music and kind in ('sharp', 'flat', 'natural') and music[-1]['kind'] in HEADS:
+            if music and kind in ('sharp', 'flat', 'natural') and (
+                    music[-1]['kind'] in HEADS or music[-1]['kind'] == 'ison diamond'):
                 previous = music[-1]
                 if abs(previous['y'] - sign['y']) < 0.05 * sign['size'] and 0 < previous['x'] - sign['x'] <= 1.25 * sign['size']:
+                    if previous['kind'] == 'ison diamond':
+                        # The melody can have another sign beside the same column.
+                        previous['local_signs'] = [dict(sign, kind=kind)]
+                        continue
                     sign['paired_head'] = previous['x']
                     sign['paired_order'] = len(music)
             music.append(dict(sign, kind=kind))
@@ -2374,8 +2381,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
         staff['number'] = sum(1 for other in staves if other['system'] == staff['system'] and other['index'] < staff['index'])
     # Heads: each on the staff whose lines and spaces it fits, the nearest first.
     heads = []
+    diamonds = []
     for sign in signs:
-        if sign['kind'] not in HEADS:
+        if sign['kind'] not in HEADS and sign['kind'] != 'ison diamond':
             continue
         fits = []
         for staff in staves:
@@ -2388,6 +2396,18 @@ def _read(staves, signs, level, upright, shapes, words, title,
             continue
         _, _, staff, place = min(fits, key=lambda fit: fit[:2])
         gap = staff['gap']
+        if sign['kind'] == 'ison diamond':
+            x = sign['x'] + sign['wide'] / 2
+            head = dict(hollow=True, stems=[], cx=x, place=place)
+            if sign.get('local_signs'):
+                head['local_signs'] = sign['local_signs']
+                prefix = sign['local_signs'][0]
+                head['sign'] = {'flat': -1, 'sharp': 1, 'natural': 0}[prefix['kind']]
+                if prefix.get('parentheses'):
+                    head['parentheses'] = True
+            diamonds.append(dict(staff=staff['index'], place=place, x=x, head=head, voice=1,
+                                 length=Fraction(4), stem_x=None))
+            continue
         heads.append({'staff': staff['index'], 'place': place, 'x0': sign['x'], 'x1': sign['x'] + sign['wide'],
                       'cx': sign['x'] + sign['wide'] / 2, 'cy': sign['y'], 'y0': sign['y'] - gap / 2, 'y1': sign['y'] + gap / 2,
                       'hollow': sign['kind'] != 'head black', 'whole': sign['kind'] in ('head whole', 'head breve'),
@@ -2785,6 +2805,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
 
             measure_keys = [key_at(bar[0][0]['x']) if bar else keys[index] for bar in plan]
             marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
+            cues = [cue for cue in diamonds if cue['staff'] == index] if width == 1 and plan else []
             if width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar) and not any(
                 abs(rx - col[0]['x']) <= 0.8 * gap
                 for rx in rests.get(index, ()) for bar in plan for col in bar
@@ -2804,8 +2825,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                         continue
                     mark['head']['ison_y'] = float((word['top'] + word['bottom']) / 2)
-                    later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
-                    marks[later[0] if later else len(plan) - 1].append(mark)
+                    cues.append(mark)
+            for cue in cues:
+                target = next((i for i, b in enumerate(plan)
+                               if any(col[0]['x'] >= cue['x'] - 0.6 * gap for col in b)), len(plan) - 1)
+                marks[target].append(cue)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             built_slot: list[dict] = []
             if not melody and rests.get(index):
