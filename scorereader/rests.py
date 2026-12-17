@@ -54,6 +54,40 @@ OUTSIDE = 1.45                       # its middle lies in the staff or at most t
 REACH = 0.2                          # a head whose middle lies in the rest, or this many staff spaces outside it, is no note
 
 
+def align_delayed_entries(staves: list[dict], plans: dict, bars: dict, rests: list[dict],
+                          beats: Fraction | None) -> None:
+    """Infer the silent half bar before a tenor entry over a sustained bass chord."""
+    if beats != 4:
+        return
+    for rest in rests:
+        if (rest.get('kind') != 'block' or rest.get('length') != 2 or not rest.get('sits')
+                or rest.get('hangs') or rest.get('dot') or rest.get('sibling_block')):
+            continue
+        i, x = rest['staff'], rest['x']
+        top = staves[i]
+        if top['number'] != 0 or i + 1 >= len(staves) or staves[i + 1]['system'] != top['system']:
+            continue
+        if i + 2 < len(staves) and staves[i + 2]['system'] == top['system']:
+            continue
+        space = top['space']
+        for bass in plans.get(i + 1, ()):
+            if (len(bass) != 3 or len(bass[0]) < 2 or not all(bass)
+                    or any(n.get('rest') or n['voice'] != 2 or n['length'] != 4 or abs(n['x'] - x) > space
+                           for n in bass[0])
+                    or any(n.get('rest') or n['voice'] != 1 or n['length'] != 1 for col in bass[1:] for n in col)):
+                continue
+            # Both staves enter together after the rest. Keep the inferred rest out of the printed symbol list.
+            if (any(x < edge < bass[-1][0]['x'] for edge in bars.get(i, ()))
+                    or any(r['staff'] == i + 1 and x - space < r['x'] < bass[-1][0]['x'] + space for r in rests)
+                    or not any(len(bar) == 2 and all(bar)
+                               and all(n['length'] == 1 and not n.get('rest') for col in bar for n in col)
+                               and all(abs(a[0]['x'] - b[0]['x']) < space for a, b in zip(bar, bass[1:]))
+                               for bar in plans.get(i, ()))):
+                continue
+            bass[0].append(dict(x=min(n['x'] for n in bass[0]), place=0, voice=1, head={}, length=Fraction(2),
+                                stem_x=None, rest=True))
+
+
 def pickup_length(edges: dict[int, list[float]], plans: dict, rests: list[dict],
                   beats: Fraction | None) -> Fraction | None:
     """Find the pickup duration for a silent staff beside a single active staff."""
