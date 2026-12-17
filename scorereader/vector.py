@@ -194,7 +194,7 @@ TIE_END = 1.9         # a tie begins and ends at most this many gaps from the mi
 TIE_LEVEL = 0.35      # the two ends of a tie are at one height: at most this many gaps apart
 TIE_OFF = 1.2         # and passes at most this many gaps over or under them
 DRONE_REST = (2.6, 0.6)  # gaps: an open head without a stem at most this far after a rest, or before it, is the ison
-PILE = 0.2              # pt: the hair lines of one pile are at most this far apart
+PILE = 0.2              # pt: maximum spacing for thin lines that do not touch
 TWICE = 0.1             # gaps: two heads at one height this near to each other are one head, drawn twice
 LETTERS = (5.0, 1.0, 10.0)  # gaps: the letter of an ison stands at most this far over the top line of its staff, or this
 #                             far under it, and alone: no word of its row within this distance (None: off)
@@ -1626,10 +1626,14 @@ def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
     piles: list[list[tuple]] = []
     for hair in sorted(hairs):
         last = piles[-1][-1] if piles else None
-        if last and hair[:2] == last[:2] and 0 <= hair[2] - last[2] <= PILE and abs((hair[3] - hair[2]) - (last[3] - last[2])) <= PILE:
-            piles[-1].append(hair)
-        else:
-            piles.append([hair])
+        if last and hair[:2] == last[:2]:
+            # At 300 dpi, adjacent strokes touch at a spacing of 0.24 points.
+            limit = max(PILE, min(hair[4], last[4], 0.5) + 1e-6)
+            if (0 <= hair[2] - last[2] <= limit
+                    and abs((hair[3] - hair[2]) - (last[3] - last[2])) <= PILE):
+                piles[-1].append(hair)
+                continue
+        piles.append([hair])
     for pile in piles:
         (x0, x1, y0, y1, thick), last = pile[0], pile[-1]
         high = last[2] - y0 + thick
