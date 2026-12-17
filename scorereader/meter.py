@@ -1961,6 +1961,7 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
     if not staves:
         return None, {}
     sys0 = [idx for idx, staff in enumerate(staves) if staff['system'] == 0]
+    saw_key_flats = False
     votes: dict[tuple[int, int, str | None], list[float]] = {}
     for idx in sys0:
         staff = staves[idx]
@@ -1985,6 +1986,14 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
         best_here = None
         for sign in cands:
             parsed, conf = read_meter(layers, staff, sign)
+            # Two flats on a bass staff can look like a weak 6/4. Compare the ends of the other key signatures.
+            if parsed is not None and conf < 0.60 and starts[idx].get('clef') == 'F':
+                key = min(0, starts[idx].get('key', 0))
+                overlaps = sum(starts[j].get('key', 0) < key and starts[j].get('end', 0) >= sign['x0'] + 0.25 * space
+                               for j in sys0)
+                if overlaps > len(sys0) / 2:
+                    saw_key_flats = True
+                    continue
             if parsed is not None and conf >= 0.42:
                 if best_here is None or conf > best_here[1]:
                     best_here = (parsed, conf)
@@ -1997,7 +2006,8 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
         # On a single-staff system require higher confidence; on multi-staff allow 1 strong vote or >=2 votes.
         if len(votes[best_m]) >= 2 or max(votes[best_m]) >= 0.55:
             opening = best_m
-    if opening is None:
+    # A second scan of the same flats can produce another false meter.
+    if opening is None and not saw_key_flats:
         opening = _probe_sys0_meter(layers, starts, ends)
 
     raw_changes: dict[int, list[tuple[float, tuple[int, int, str | None], float]]] = {}
