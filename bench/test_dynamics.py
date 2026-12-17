@@ -190,6 +190,18 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, [dict(x=229, y=84, mark='pp')])
         self.assertEqual((level['bar'], level['onset']), (0, 3))
 
+    def test_rows_between_systems_with_added_margin(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)],
+                       system=j, number=0, top=top, bottom=bottom)
+                  for j, (y, top, bottom) in enumerate([(100, 0, 180), (290, 260, 400)])]
+        marks = [dict(x=x, y=y, mark=level) for y in (80, 175)
+                 for x, level in [(80, 'p'), (180, 'mf')]]
+        records = attach(staves, self.bars, marks)
+        self.assertEqual([(m['staff'], m['placement']) for m in records],
+                         [(0, 'above'), (0, 'above'), (1, 'above'), (1, 'above')])
+        records = attach(staves, self.bars, marks[2:])
+        self.assertEqual([m['staff'] for m in records], [0, 0])
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

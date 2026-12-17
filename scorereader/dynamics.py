@@ -121,6 +121,20 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
     i, side, space = owner
+    if (side == 'below' and i + 1 < len(staves) and 'bottom' in staves[i]
+            and 'rows' in staves[i] and 'rows' in staves[i + 1] and 'rows' in staves[0]):
+        # Page preparation inserts a white strip between systems. Compare the original distances.
+        lower = staves[i + 1]
+        padding = lower.get('top', 0) - staves[i]['bottom']
+        y = symbol['y']
+        if (padding > 0 and y < staves[i]['bottom'] and lower.get('number') == 0
+                and lower.get('system') != staves[i].get('system')
+                and lower['rows'][2] - y - padding <= y - staves[i]['rows'][2] + 1.5 * space):
+            # Confirm the convention of printing a row of dynamics above the top staff.
+            top = staves[0]['rows'][2]
+            if (len(row) >= 2 and sum(2 * space < top - m['y'] < 6 * space for m in marks) >= 2
+                    and anchors.get(i + 1)):
+                return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
     if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
         # A level above an entry can be closer to the staff with a full bar of rest.
         other = i + (1 if side == 'below' else -1)
