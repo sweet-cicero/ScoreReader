@@ -22,7 +22,7 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
-_REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
+_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
@@ -69,6 +69,8 @@ _RUBRIC = re.compile(
     r'|\(twice, without a verse in between\)'
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
     r'|then,? repeat the above\.'
+    r'|when repeated immediately'
+    r'|\(repeat (?:stichera|sticheron|troparion) [a-z] “[^”]+”\)'
     r'|\(at this point the \w+ of the [\w ]+ is chanted \w+ times with its verse after the \w+ time\.\)'
     r'|\(repeat the \w+ above\)\.'
     r'|\(on [\w -]+, the above is repeated\.\)'
@@ -419,7 +421,10 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
                   and text.lower().startswith('repeat '))
-        if x1 >= staff['x1'] - reach * space or refers_back or refrain or footer:
+        if text.lower() == 'when repeated immediately':
+            # The bracket starts at the first note of the optional ending.
+            target = x0 + space
+        elif x1 >= staff['x1'] - reach * space or refers_back or refrain or footer:
             target = staff['x1']
         elif x1 <= staff['x0']:
             target = staff['x0']

@@ -13,6 +13,13 @@ from scorereader.music import musicxml
 
 
 class FalseCountTest(unittest.TestCase):
+    def test_optional_ending_starts_before_the_repeat_bar(self):
+        staff = dict(x0=20, x1=490, rows=[100, 110, 120, 130, 140])
+        words = [dict(text=t, x0=x, x1=x + w, top=78, bottom=92)
+                 for t, x, w in [('when', 320, 35), ('repeated', 360, 50), ('immediately', 415, 72)]]
+        mark, = expression.vector(words, [staff])
+        self.assertEqual((mark['text'], mark['target_x']), ('when repeated immediately', 330))
+
     def test_widely_spaced_lyrics(self):
         staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
         count = dict(text='THRICE', x0=180, x1=257, top=175, bottom=191)
