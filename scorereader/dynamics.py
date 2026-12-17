@@ -286,12 +286,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
             if start.bar < first.bar and abs(start.x - x) <= space:
                 end = max(points, key=lambda p: (p.bar, p.onset + p.length))
                 return start, replace(end, voice=start.voice, onset=end.onset + end.length, x=x2)
-        # Scanned noteheads can shift slightly within the same column at either end.
-        if 'rows' in staff:
-            for score, start, end in pairs:
-                if (start.voice < first.voice and score <= distance + 0.35 * space
-                        and start.time == first.time and end.time == last.time):
-                    return start, end
+        # Noteheads can shift slightly within the same column at either end.
+        for score, start, end in pairs:
+            if (start.voice < first.voice and score <= distance + 0.35 * space
+                    and start.time == first.time and end.time == last.time):
+                return start, end
         return first, last
     return None
 
@@ -306,6 +305,14 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
         return last
     for level, event, placement in levels:
+        # A barline can separate the tip from a level on the next downbeat.
+        if (side == placement and x < level['x'] <= x + 10 * space and last.x <= x + 0.5 * space
+                and abs(level['y'] - symbol['y']) <= 2.25 * space and event.x <= x + 10 * space
+                and event.bar == last.bar + 1 and event.onset == 0
+                and not any(last.time < p.time < event.time for p in points)
+                and any(p.voice == event.voice and p.time == first.time
+                        and abs(p.x - first.x) <= space for p in points)):
+            return event
         if (side != placement or not x < level['x'] <= x + 6 * space
                 or abs(level['y'] - symbol['y']) > 2 * space or event.voice != first.voice
                 or event.time <= last.time or event.x > x + 8 * space):
@@ -373,6 +380,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
             end = _target_level(symbol, first, last, side, space, levels, anchors[i])
+            if end.voice != first.voice:
+                first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
     for i, symbol, first, last, side, space in events:
         bars = staff_bars[i]

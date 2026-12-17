@@ -166,6 +166,18 @@ class DynamicsTest(unittest.TestCase):
                 records = attach(self.staves, bars, [dict(marks[0], x2=x2), dict(marks[1], y=y)])
                 self.assertEqual((records[0]['end_bar'], records[0]['end_onset']), (0, 2))
 
+    def test_level_after_passing_note_in_other_voice(self):
+        notes = [dict(x=x, onset=t, length=length, voice=v) for x, t, length, v in
+                 [(60, 0, 3, 1), (60, 0, 2, 2), (160, 2, 1, 2)]]
+        bars = {0: [dict(notes=notes), dict(notes=[dict(x=250, voice=1, onset=0, length=1)])]}
+        marks = [dict(x=60, x2=180, y=80, mark='diminuendo'), dict(x=260, y=81, mark='mp')]
+        wedge, level = attach(self.staves, bars, marks)
+        self.assertEqual((wedge['voice'], wedge['end_bar'], wedge['end_onset']), (1, 1, 0))
+        self.assertEqual(level['voice'], wedge['voice'])
+        marks[0]['x2'] = 150
+        wedge, _ = attach(self.staves, bars, marks)
+        self.assertEqual((wedge['voice'], wedge['end_bar'], wedge['end_onset']), (2, 0, 2))
+
     def test_final_hairpin_across_a_voice_split(self):
         from bench.audit_markings import check_exports
 
