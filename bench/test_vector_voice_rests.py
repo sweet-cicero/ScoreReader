@@ -7,6 +7,63 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_silent_treble_bar_before_choir_entry(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 170, 173)]
+        signs = [
+            dict(kind='head half', x=80, y=182, wide=6, size=24),
+            dict(kind='rest 1', x=190, y=92, wide=6, size=24),
+            dict(kind='head black', x=190, y=182, wide=6, size=24),
+            dict(kind='dynamic f', x=240, y=66, wide=6, size=24),
+        ]
+        lines.append(dict(x=86, top=161, bottom=182))
+        lines.append(dict(x=196, top=161, bottom=182))
+        for x in (240, 280, 320):
+            for y in (92, 182):
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+                lines.append(dict(x=x + 6, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        treble, bass = result['parts']
+        self.assertEqual(treble[0]['pad_length'], 2)
+        self.assertEqual([n['onset'] for n in treble[1]['notes']], [1, 2, 3])
+        self.assertEqual([n['onset'] for n in bass[1]['notes']], [0, 1, 2, 3])
+        self.assertEqual([(m['bar'], m['onset']) for m in result['dynamics']], [(1, 1)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_shared_rest_with_horizontal_offset(self):
+        staves = [dict(index=i, system=0, gap=5) for i in range(2)]
+        rests = {0: {100: 1}, 1: {103: 1}}
+        self.assertEqual(vector._shared_rests(staves, rests), rests)
+
+    def test_tempo_over_opening_rest(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 170)]
+        lines.append(dict(x=86, top=161, bottom=182))
+        signs = [
+            dict(kind='rest 1', x=80, y=92, wide=6, size=24),
+            dict(kind='head black', x=80, y=182, wide=6, size=24),
+            dict(kind='head whole', x=210, y=92, wide=6, size=24),
+            dict(kind='head whole', x=210, y=182, wide=6, size=24),
+        ]
+        tempo = dict(mark='moderato', x=80, y=65)
+        result = vector._read(staves, signs, [], lines, [], [], '', other_marks=[tempo])
+        self.assertEqual(result['parts'][0][0]['rests'][0]['length'], 1)
+        self.assertEqual([(m['bar'], m['onset']) for m in result['markings']], [(0, 0)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_silent_opening_needs_shared_barlines_and_aligned_notes(self):
+        staves = [dict(index=i, x0=30, gap=6) for i in range(2)]
+        bars = {0: [30, 120, 220, 223], 1: [30, 120, 220, 223]}
+        heads = [dict(staff=1, cx=x) for x in (70, 90, 170, 260)]
+        self.assertEqual(vector._silent_opening(staves[0], staves, bars, heads, 260), [120, 220])
+        self.assertEqual(vector._silent_opening(staves[0], staves, bars, heads, 280), [])
+        bars[1] = [30, 220, 223]
+        self.assertEqual(vector._silent_opening(staves[0], staves, bars, heads, 260), [])
+
     def test_centered_rest_before_lower_voices(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

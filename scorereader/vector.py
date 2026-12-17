@@ -2329,10 +2329,24 @@ def _shared_rests(staves: list[dict], centered: dict[int, dict]) -> dict[int, di
         i, gap = staff['index'], staff['gap']
         others = [s['index'] for s in staves if s['system'] == staff['system'] and s['index'] != i]
         for x, length in centered.get(i, {}).items():
-            if any(abs(x - other_x) < 0.5 * gap and length == other_length
+            if any(abs(x - other_x) < 0.75 * gap and length == other_length
                    for j in others for other_x, other_length in centered.get(j, {}).items()):
                 shared.setdefault(i, {})[x] = length
     return shared
+
+
+def _silent_opening(staff: dict, system: list[dict], bars: dict, heads: list[dict], first: float) -> list[float]:
+    """A chanter can sing alone before the other staves enter after a shared barline."""
+    index, gap = staff['index'], staff['gap']
+    edges = sorted(x for x in bars[index] if staff['x0'] + 2 * gap < x < first)
+    if not edges:
+        return []
+    peers = {s['index'] for s in system if s['index'] != index and bars[s['index']] == bars[index]}
+    columns = [h['cx'] for h in heads if h['staff'] in peers]
+    if not any(abs(x - first) < 0.75 * gap for x in columns):
+        return []
+    # Use one position per occupied measure. A double barline has no notes between its strokes.
+    return sorted({next(edge for edge in edges if x < edge) for x in columns if x < edges[-1]})
 
 
 def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]) -> list[dict]:
@@ -2956,6 +2970,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if sys_id in offsets:
                 _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id])
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
+            opening = []
+            if len(sys_st) > 1 and melody and melody[0]:
+                opening = _silent_opening(staff, sys_st, bars, heads, min(n['x'] for n in melody[0]))
+                melody[:0] = [[] for _ in opening]
+                measure_keys[:0] = [key_at(edge) for edge in opening]
             built_slot: list[dict] = []
             if not melody and rests.get(index):
                 for rest_x in sorted(rests[index]):
@@ -2971,6 +2990,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
             )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
                 pauses = _held_rests(bar, bars[index], held_rests.get(index, {}), gap)
+                if number < len(opening):
+                    # A tempo can start on a printed rest before any notes on this staff.
+                    left = opening[number - 1] if number else staff['x0']
+                    onset = Fraction(0)
+                    for x, length in sorted(centered.get(index, {}).items()):
+                        if left < x < opening[number]:
+                            pauses.append(dict(x=x, voice=1, onset=onset, length=length))
+                            onset += length
                 if sys_id in offsets or silent:
                     pauses.extend(n for n in bar if n.get('rest'))
                     bar = [n for n in bar if not n.get('rest')]
@@ -3071,7 +3098,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             for slot in range(width):
                 if slot in slot_bars and bi < len(slot_bars[slot]):
                     b_entry = slot_bars[slot][bi]
-                    if uniform_active and ref_dur <= Fraction(24):
+                    if not b_entry['notes'] and not b_entry.get('rests'):
+                        b_entry['pad_length'] = ref_dur
+                    elif uniform_active and ref_dur <= Fraction(24):
                         d_cur = max(
                             (Fraction(ev['onset']) + Fraction(ev['length'])
                              for ev in (*b_entry.get('notes', ()), *b_entry.get('rests', ()))),
