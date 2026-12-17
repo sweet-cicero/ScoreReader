@@ -270,7 +270,7 @@ def _split_bar_chunks(music_line: str) -> tuple[bool, list[tuple[str, str]]]:
     i = 0
     n = len(s)
     while i < n:
-        if s[i] == '[' and (i + 1 >= n or s[i + 1] != '|'):
+        if s[i] == '[' and (i + 1 >= n or (s[i + 1] != '|' and not s[i + 1].isdigit())):
             end = s.find(']', i + 1)
             if end != -1:
                 cur.append(s[i:end + 1])
@@ -475,6 +475,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
         open_hairpins = {'crescendo': 0, 'diminuendo': 0}
         line_bar_counts: list[int] = []
         next_bar_fwd = False
+        open_ending = None
 
         for m_line, w_lines in voice_blocks[vid]:
             lead_fwd, raw_bars = _split_bar_chunks(m_line)
@@ -485,6 +486,15 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
             line_pitched_events: list[list[dict]] = []
 
             for b_content, barline in raw_bars:
+                ending = {}
+                label = re.match(r'\[([1-9][0-9]*(?:[,-][1-9][0-9]*)*)\s+', b_content)
+                if label:
+                    assert open_ending is None, f'Unclosed ending {open_ending} in {vid}.'
+                    open_ending = ending['ending_start'] = label.group(1)
+                    b_content = b_content[label.end():]
+                if open_ending and barline != '|':
+                    ending.update(ending_stop=True, ending_num=open_ending)
+                    open_ending = None
                 bar_fwd = next_bar_fwd
                 next_bar_fwd = False
                 bar_bwd = barline in (':|', '::')
@@ -960,7 +970,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time, 'key_accidentals': dict(key_arrows),
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
                     'markings': markings,
-                    'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd,
+                    'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd, **ending,
                     'bar_style': 'light-light' if barline == '||' else None,
                     'w_lines': [],
                 })
@@ -1231,8 +1241,14 @@ def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
             assert len(bars) == total, f'Wrong bar count in {vid}.'
             for j, parsed in enumerate(bars):
                 source = part[j] if j < len(part) else {'notes': []}
-                for key in ('repeat_forward', 'repeat_backward'):
+                for key in ('repeat_forward', 'repeat_backward', 'ending_stop'):
                     assert bool(source.get(key)) == bool(parsed.get(key)), f'{vid} bar {j} changed {key}.'
+                for key in ('ending_start', 'ending_num'):
+                    number = source.get(key)
+                    if key == 'ending_num' and source.get('ending_stop') and not number:
+                        number = source.get('ending_start') or '1'
+                    expected = str(number).replace(' ', '') if number else None
+                    assert expected == parsed.get(key), f'{vid} bar {j} changed {key}.'
                 _check_double_bar(part, j, parsed, f'{vid} bar {j}')
                 _check_markings(source, parsed, voice, f'{vid} bar {j}')
     assert checked == set(voices), f'Unexpected ABC voices {set(voices) - checked}.'
@@ -1248,6 +1264,10 @@ def _xml_marks(bar: dict) -> Counter:
     for key in ('repeat_forward', 'repeat_backward'):
         if bar.get(key):
             marks[('barline', key)] += 1
+    if bar.get('ending_start'):
+        marks[('ending', 'start', str(bar['ending_start']))] += 1
+    if bar.get('ending_stop'):
+        marks[('ending', 'stop', str(bar.get('ending_num') or bar.get('ending_start') or '1'))] += 1
     for step, mark in bar.get('key_accidentals', {}).items():
         marks[('key', step, mark, bar['key'])] += 1
     for field in ('markings', 'dynamics'):
@@ -1814,6 +1834,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
             bar_time = None
             rep_fwd = False
             rep_bwd = False
+            endings = {}
             bar_style = None
             pos = Fraction(0)
             last_onset = Fraction(0)
@@ -1921,6 +1942,15 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             continue
                         dynamics.append(item)
                 elif el.tag == 'barline':
+                    for ending in el.findall('ending'):
+                        number = ending.attrib['number']
+                        if ending.get('type') == 'start':
+                            assert el.get('location') == 'left' and 'ending_start' not in endings
+                            endings['ending_start'] = number
+                        else:
+                            assert ending.get('type') in ('stop', 'discontinue')
+                            assert el.get('location', 'right') == 'right' and 'ending_stop' not in endings
+                            endings.update(ending_stop=True, ending_num=number)
                     if (el.get('location', 'right') == 'right'
                             and el.findtext('bar-style') in ('dashed', 'light-light', 'tick')):
                         bar_style = el.findtext('bar-style')
@@ -2025,7 +2055,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
             for grace in pending_graces:
                 grace['after'] = True
                 graces.append(grace)
-            b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key}
+            b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key, **endings}
             if key_arrows:
                 b_dict['key_accidentals'] = dict(key_arrows)
             if markings:

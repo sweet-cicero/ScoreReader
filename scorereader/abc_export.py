@@ -869,7 +869,7 @@ def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
         return '|:'
     if bar.get('bar_style') == 'light-light':
         return '||'
-    return '|]' if is_last else '|'
+    return '|]' if is_last or bar.get('ending_stop') else '|'
 
 
 def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
@@ -888,6 +888,12 @@ def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
             i = n if end == -1 else end + 1
             continue
         if ch == '[':
+            if i + 1 < n and text[i + 1].isdigit():
+                # A numbered ending has no closing bracket.
+                i += 1
+                while i < n and text[i] in '0123456789,-':
+                    i += 1
+                continue
             if i + 2 < n and text[i + 2] == ':' and text[i + 1] in 'KMVPr':
                 end = text.find(']', i + 1)
                 i = n if end == -1 else end + 1
@@ -1134,11 +1140,16 @@ def to_abc(parts: list[list[dict]], title: str = '', names: dict[int, str] | Non
                                     break
                     vstate['slur_depth'] = 0
                 lead = '|: ' if (b_idx == b_start and bar.get('repeat_forward')) else ''
+                if bar.get('ending_start'):
+                    numbers = str(bar['ending_start']).replace(' ', '')
+                    if not re.fullmatch(r'[1-9][0-9]*(?:[,-][1-9][0-9]*)*', numbers):
+                        raise ValueError(f'Invalid ending numbers {numbers!r}.')
+                    lead += f'[{numbers} '
                 trail = _bar_end_marker(bar, next_bar, is_last=(b_idx + 1 == total_bars))
                 # Move a forward repeat that begins on the next line to that line's leading barline.
                 if b_idx + 1 == b_end and next_bar is not None:
                     if trail == '|:':
-                        trail = '|'
+                        trail = '|]' if bar.get('ending_stop') else '|'
                     elif trail == '::':
                         trail = ':|'
                 bar_strs.append(f'{lead}{music_str} {trail}')
