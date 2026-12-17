@@ -217,6 +217,29 @@ class ByzantineRepeatTest(unittest.TestCase):
             words = [_word(t, 22 * i, 190) for i, t in enumerate(text.split())]
             self.assertEqual(byz_repeats.read(words, [dict(y=100)], [dict(row=0)]), (words, []))
 
+    def test_third_time_heading_after_a_verse(self):
+        rows = [dict(y=50), dict(y=100), dict(y=180, top=160)]
+        events = [dict(row=0), dict(row=1), dict(row=1), dict(row=2)]
+        for time in ('Time:', 'time:'):
+            words = [_word('Third', 20, 135), _word(time, 44, 135)]
+            lyrics, marks = byz_repeats.read(words, rows, events)
+            self.assertEqual(lyrics, [])
+            mark, = marks
+            self.assertEqual((mark['staff'], mark['_event'], mark['placement'], mark['text']),
+                             (2, 3, 'above', 'Third ' + time))
+            note = dict(x=24, onset=0, length=1, step='A', alter=0, octave=4, midi=69, voice=1)
+            parts = [[dict(notes=[dict(note, onset=i) for i in range(4)], key=0, clef='G')]]
+            placed, = byz_repeats.attach(parts, [dict(staff=e['row'], bar=0) for e in events], marks)
+            self.assertEqual(placed['onset'], 3)
+            self.assertEqual(check_exports(parts, {}), {})
+
+    def test_third_time_in_prose_or_after_the_last_row(self):
+        heading = [_word('Third', 20, 105), _word('Time:', 44, 105)]
+        rows, events = [dict(y=50), dict(y=150)], [dict(row=0), dict(row=1)]
+        for words in ([_word('The', 0, 105), *heading], [*heading, _word('reader', 68, 105)]):
+            self.assertEqual(byz_repeats.read(words, rows, events), (words, []))
+        self.assertEqual(byz_repeats.read(heading, rows, events[:1]), (heading, []))
+
     def test_third_ending_beside_the_first_neume(self):
         words = [_word('3rd', 20, 112), _word('Time:', 44, 112)]
         events = [dict(row=0), dict(row=0), dict(row=1), dict(row=1)]

@@ -200,7 +200,7 @@ def _instructions(words, rows, events):
         return
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
-        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd')
+        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
                 or word['text'].lower().startswith(('(on', '(at', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
@@ -224,6 +224,8 @@ def _instructions(words, rows, events):
                     continue
             elif not expression.repeat_rubric(re.sub(' +', ' ', text)):
                 continue
+            if key == 'third' and (start or text.lower() != 'third time:'):
+                continue
             text = _printed_title(text, phrase)
             left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
             top, bottom = _bounds(phrase)
@@ -231,7 +233,7 @@ def _instructions(words, rows, events):
             # The count can sit beside the last neume. A role assignment precedes the new melody.
             prior = [e['row'] for e in events if rows[e['row']].get('top', rows[e['row']]['y']) <= y]
             target = None
-            if expression._ASSIGNMENT.fullmatch(text) or not prior:
+            if key == 'third' or expression._ASSIGNMENT.fullmatch(text) or not prior:
                 target = next((i for i, e in enumerate(events) if rows[e['row']]['y'] > y), None)
                 if target is None or rows[events[target]['row']]['y'] - y > 10 * height:
                     break
