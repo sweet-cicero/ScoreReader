@@ -13,6 +13,11 @@ from scorereader.music import musicxml
 
 
 class FalseCountTest(unittest.TestCase):
+    def test_third_pass_with_singer(self):
+        for text in ('THIRD TIME: Clergy', 'THIRD TIME: The Clergy sing “Alleluia,” and repeat “We magnify.”'):
+            self.assertEqual(expression.normalize(text), 'repeat')
+        self.assertIsNone(expression.normalize('THIRD TIME: The Clergy sing'))
+
     def test_optional_ending_starts_before_the_repeat_bar(self):
         staff = dict(x0=20, x1=490, rows=[100, 110, 120, 130, 140])
         words = [dict(text=t, x0=x, x1=x + w, top=78, bottom=92)

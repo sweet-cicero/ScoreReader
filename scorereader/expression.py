@@ -71,6 +71,7 @@ _RUBRIC = re.compile(
     r'|then,? repeat the above\.'
     r'|when repeated immediately'
     r'|\((?:3rd|final) time\)|3rd time:'
+    r'|third time: (?:clergy|choir|people|the clergy sing “[^”]+” and repeat “[^”]+”)'
     r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
     r'|\(repeat this refrain after each verse of the [a-z]+\.\)'
     r'|\(sing the first set (?:twice|thrice), then sing the second set once, for a total of \d+\.'
