@@ -2910,11 +2910,19 @@ def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
 
 
 def ledger_fragment(head: dict, heads: list[dict], space: float) -> bool:
-    """Check for a ledger line between two notes with opposite stems."""
+    """Check for a duplicate or a fragment of a ledger line."""
     place = abs(float(head['place']))
     if (place < 5.8 or round(place) % 2 or abs(place - round(place)) > 0.2
-            or not head.get('hollow') or head.get('hole') or head.get('from_handdet')
-            or len(head.get('stems') or ()) != 1 or head['y1'] - head['y0'] + 1 > 0.55 * space
+            or not head.get('hollow') or head.get('from_handdet')):
+        return False
+    # A ledger line can divide a hollow head into two holes. Keep the head with the stem.
+    if not head.get('stems') and head.get('ledgers') and head.get('blob') is not None:
+        return any(other.get('stems') and other.get('hollow') and other['staff'] == head['staff']
+                   and other.get('blob') == head['blob'] and other.get('ledgers') == head['ledgers']
+                   and abs(other['place'] - head['place']) < 0.2
+                   and abs(other['cx'] - head['cx']) < 0.8 * space
+                   and abs(other['cy'] - head['cy']) < 0.5 * space for other in heads)
+    if (head.get('hole') or len(head.get('stems') or ()) != 1 or head['y1'] - head['y0'] + 1 > 0.55 * space
             or head['x1'] - head['x0'] + 1 > 1.25 * space):
         return False
     stem = head['stems'][0]
