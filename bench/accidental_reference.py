@@ -75,7 +75,14 @@ def _staff_lines(drawings):
                 limits = tuple(sorted((round(left, 1), round(right, 1))))
                 lines[limits].add(round((top + bottom) / 2, 2))
     for (left, right), rows in lines.items():
-        ys = sorted(rows)
+        # Some PDF writers draw the two edges of each thick staff line.
+        bands = []
+        for y in sorted(rows):
+            if bands and y - bands[-1][0] <= 1:
+                bands[-1].append(y)
+            else:
+                bands.append([y])
+        ys = [(band[0] + band[-1]) / 2 for band in bands]
         for start in range(len(ys) - 4):
             staff = ys[start:start + 5]
             gap = (staff[4] - staff[0]) / 4
@@ -90,22 +97,26 @@ def _pitch(head, clefs, staves=(), *, small=False):
     for cx, cy, em, pitch, face in clefs:
         # A grace note can have a smaller head than the other notes on this staff.
         same_size = 0.45 <= size / em <= 0.90 if small else 0.90 < size / em < 1.10
-        if x <= cx or not same_size or font != face:
+        if x <= cx or not same_size:
             continue
-        height = em
-        if face in ('Petrucci', 'NWC2STDA'):
-            # These fonts can differ in size from the printed staff.
-            # NoteWorthy Composer puts both clefs on the bottom line.
-            line = 1 if pitch == 'F3' else 3
-            anchor = 4 if face == 'NWC2STDA' else line
-            rows = [s for left, right, s in staves if left <= cx < x <= right
-                    and abs(s[anchor] - cy) < 0.06 * em]
-            if len(rows) != 1:
-                continue
+        # A score can use a Maestro clef and Petrucci heads on one staff.
+        # Require the printed lines when the fonts differ or have a different scale.
+        if font != face and {face, font} != {'Maestro', 'Petrucci'}:
+            continue
+        line = 1 if pitch == 'F3' else 3
+        anchor = 4 if face in ('NWC2STDA', 'Vivo') else line
+        rows = [s for left, right, s in staves if left <= cx < x <= right
+                and abs(s[anchor] - cy) < 0.06 * em]
+        if len(rows) == 1:
             cy = rows[0][line]
             height = rows[0][4] - rows[0][0]
+        elif rows or font != face or face in ('Petrucci', 'NWC2STDA', 'Vivo'):
+            continue
+        else:
+            height = em
         staff_center = cy + (0.25 if pitch == 'F3' else -0.25) * height
-        if abs(y - staff_center) > height:
+        # Include three ledger lines. Allow rounding at the last line.
+        if abs(y - staff_center) > 1.27 * height:
             continue
         offset = (cy - y) * 8 / height
         if abs(offset - round(offset)) > 0.15:
@@ -120,7 +131,7 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
     """Confirm each local sign and notehead against the original PDF."""
     glyphs, clefs = _anchors(spans)
     staves = ()
-    if page is not None and any(c[-1] in ('Petrucci', 'NWC2STDA') for c in clefs):
+    if page is not None:
         staves = list(_staff_lines(page.get_cdrawings()))
     labels = []
     skipped = Counter()
