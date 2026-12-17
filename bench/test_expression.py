@@ -116,7 +116,7 @@ class ExpressionTest(unittest.TestCase):
     def test_numbered_repeat_between_verses(self):
         label = dict(mark='repeat', staff=0, x=160, y=420, target_x=500, text='Repeat verse 1')
         self.assertIsNone(dynamics._staff(_STAVES, label))
-        self.assertEqual(dynamics._staff(_STAVES, dict(label, numbered=True)), (0, 'below', 10))
+        self.assertEqual(dynamics._staff(_STAVES, dict(label, section_repeat=True)), (0, 'below', 10))
 
     def test_repeat_after_verses(self):
         line = 'Repeat after each of the following verses:'

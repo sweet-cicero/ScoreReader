@@ -98,8 +98,8 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
             continue
         distance = abs(y - lines[2]) / space
         limit = 18 if repeat or ('staff' in symbol and symbol.get('text')) else 12
-        # A numbered repeat between prose verses can be far from its assigned staff.
-        if distance <= limit or opening or (repeat and symbol.get('numbered')):
+        # A repeat instruction between prose verses can be far from its assigned staff.
+        if distance <= limit or opening or (repeat and symbol.get('section_repeat')):
             choices.append((distance, i, side, space))
     if choices:
         _, i, side, space = min(choices)
