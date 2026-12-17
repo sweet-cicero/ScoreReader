@@ -91,6 +91,21 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, levels)
         self.assertEqual(result[0]['onset'], 4)
 
+    def test_parallel_hairpins_at_an_ambiguous_column(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0)
+                  for y in (100, 240)]
+        bars = {i: [dict(notes=[dict(x=x, onset=j, length=1) for j, x in enumerate([60, 120, 150])])]
+                for i in range(2)}
+        marks = [dict(x=60, x2=136, y=75, mark='crescendo'),
+                 dict(x=60, x2=124, y=215, mark='crescendo')]
+        self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks)], [1, 1])
+        # Two uncertain tips do not resolve each other.
+        marks[1]['x2'] = 134
+        self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks)], [2, 1])
+        marks[1]['x2'] = 124
+        staves[1]['system'] = 1
+        self.assertEqual([m['end_onset'] for m in attach(staves, bars, marks)], [2, 1])
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]

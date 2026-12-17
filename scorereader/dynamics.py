@@ -529,6 +529,43 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
                 events[j] = i, symbol, aligned, None, side, space
 
 
+def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """Use parallel hairpins to resolve a tip between adjacent notes."""
+    original = [(i, *item) for i, group in wedges.items() for item in group]
+    for i, group in wedges.items():
+        system = staves[i].get('system')
+        if system is None or 'rows' not in staves[i]:
+            continue
+        for j, (symbol, first, last, side, space) in enumerate(group):
+            for key, point in [('x', first), ('x2', last)]:
+                x = symbol[key]
+                delta = abs(x - point.x)
+                if not 0.75 * space <= delta <= 3 * space:
+                    continue
+                votes = {}
+                for k, other, start, end, _, _ in original:
+                    if (i == k or staves[k].get('system') != system or symbol['mark'] != other['mark']
+                            or abs(other[key] - x) > 2 * space):
+                        continue
+                    target = start if key == 'x' else end
+                    if target.bar == point.bar and not target.rest:
+                        votes.setdefault(target.onset, {})[k] = abs(target.x - other[key])
+                if len(votes) != 1 or point.onset in votes:
+                    continue
+                onset, parts = next(iter(votes.items()))
+                if len(parts) == 1 and min(parts.values()) > space:
+                    continue
+                margin = (1 if len(parts) >= 2 else 0.3) * space
+                candidate = next((p for p in anchors[i] if p.voice == point.voice and p.bar == point.bar
+                                  and p.onset == onset and not p.rest and abs(p.x - x) <= delta + margin), None)
+                if candidate is not None:
+                    if key == 'x' and candidate.time < last.time:
+                        first = candidate
+                    if key == 'x2' and candidate.time > first.time:
+                        last = candidate
+            group[j] = symbol, first, last, side, space
+
+
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
@@ -588,6 +625,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             first = _nearest(points, symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
     _align_levels(events, staves, anchors)
+    _align_wedges(wedges, staves, anchors)
     for i, group in wedges.items():
         _swells(group)
         levels = [(m, a, side) for j, m, a, _, side, _ in events
