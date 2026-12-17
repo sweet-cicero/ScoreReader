@@ -162,6 +162,14 @@ class ExpressionTest(unittest.TestCase):
         mark, = expression.vector([_word('Un.', 75), _word('quicker', 100)], _STAVES)
         self.assertEqual(mark['mark'], 'quicker')
 
+    def test_section_header_above_the_printed_tempo(self):
+        for y, count in ((20, 1), (70, 2)):
+            header = [dict(_word(t, 80 + 25 * i, y), fontname='Times,Bold')
+                      for i, t in enumerate(('Glory', '&', 'Now', '-', 'Slow'))]
+            marks = expression.vector([*header, _word('Slow', 40, 90)], _STAVES)
+            self.assertEqual(len(marks), count)
+            self.assertEqual(marks[-1]['x'], 50)
+
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
         marks = expression.vector(words, _STAVES)

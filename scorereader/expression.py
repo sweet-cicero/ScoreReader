@@ -382,6 +382,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
                 distance = abs(y - lines[2]) / space
+                # A running header can repeat the section tempo above the actual instruction.
+                if (index == 0 and distance > 8 and mark in ENGLISH_DIRECTIONS
+                        and 'bold' in word.get('fontname', '').lower()
+                        and any(w['text'] == '&' for w in row[:i])
+                        and row[i - 1]['text'] in ('-', '–')):
+                    continue
                 if not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
                     continue
                 # The first tempo can sit over the part labels at the left edge of a system.
