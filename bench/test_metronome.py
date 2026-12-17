@@ -131,6 +131,24 @@ class MetronomeTest(unittest.TestCase):
             ink[56:59, 80:98] = 0
             self.assertEqual(metronome.scan(layers, staves), [])
 
+    def test_detached_stem_and_joined_equals_sign(self):
+        import numpy as np
+
+        ink = np.zeros((200, 400), np.uint8)
+        ink[20:41, 44:46] = 1
+        ink[44:61, 26:46] = 1
+        ink[48:57, 30:42] = 0
+        ink[44:56, 53:73] = 1
+        ink[34:61, 82:117] = 1
+        self.assertEqual(metronome.beat_tops(ink, 21), [(26, 20)])
+        layers = dict(ink=ink, grey=255 - ink * 255, space=21)
+        staves = [dict(x0=10, x1=390, rows=[110, 130, 150, 170, 190])]
+        with patch('scorereader.ocr._line', return_value=[('48', 2, 49, 95)]):
+            mark, = metronome.scan(layers, staves)
+            self.assertEqual(mark['text'], '𝅗𝅥 = 48')
+        ink[20:41] = 0
+        self.assertEqual(metronome.beat_tops(ink, 21), [])
+
     def test_tempo_beat_above_staff_is_no_note(self):
         import numpy as np
 
