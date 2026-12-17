@@ -268,6 +268,25 @@ class MetronomeTest(unittest.TestCase):
             ink[82:86, 170:194] = 1
             self.assertEqual(metronome.scan(dict(ink=ink, space=24), [staff]), [])
 
+    def test_handwritten_beat_in_parentheses_with_a_filled_equals_sign(self):
+        import numpy as np
+
+        ink = np.zeros((300, 400), np.uint8)
+        ink[77:131, 61:74] = 1
+        ink[45:107, 124:135] = 1
+        ink[110:139, 94:124] = 1
+        ink[94:112, 158:179] = 1
+        ink[81:123, 187:198] = 1
+        ink[83:122, 209:230] = 1
+        ink[79:121, 234:253] = 1
+        ink[79:127, 265:276] = 1
+        staff = dict(x0=10, x1=390, rows=[160, 190, 220, 250, 280])
+        with patch('scorereader.ocr._line', return_value=[('104', 12, 72, 91)]):
+            mark, = metronome.scan(dict(ink=ink, space=30), [staff])
+            self.assertEqual(mark['text'], '♩ = 104')
+            ink[:, 260:] = 0
+            self.assertEqual(metronome.scan(dict(ink=ink, space=30), [staff]), [])
+
     def test_detached_stem_and_joined_equals_sign(self):
         import numpy as np
 

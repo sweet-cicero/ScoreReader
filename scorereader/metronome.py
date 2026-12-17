@@ -447,9 +447,36 @@ def _joined_equals(ink, space, rects):
             yield x, top + h / 2, w
 
 
+def _bracketed_beats(ink, space, rects):
+    """A thick pen can fill the gap in an equals sign and leave the stem separate."""
+    xs, ys, ws, hs, areas = rects.T
+    blocks = rects[(ws > 0.5 * space) & (ws < space) & (hs > 0.55 * ws) & (hs < ws)
+                   & (areas > 0.7 * ws * hs)]
+    brackets = rects[(ws < 0.55 * space) & (hs > 1.4 * space) & (hs < 2.3 * space)]
+    for x, top, w, h, _ in blocks:
+        y = top + h / 2
+        # Require parentheses around the beat and the number to exclude staff symbols.
+        aligned = brackets[abs(brackets[:, 1] + brackets[:, 3] / 2 - y) < 0.3 * space]
+        if not (any(1.5 * space < x - a < 4 * space for a in aligned[:, 0])
+                and any(2.4 * space < a - x < 5 * space for a in aligned[:, 0])):
+            continue
+        heads = rects[(xs + ws < x) & (xs + ws > x - 1.25 * space)
+                      & (ws > 0.65 * space) & (ws < 1.2 * space)
+                      & (hs > 0.65 * ws) & (hs < 1.1 * ws) & (abs(ys + hs / 2 - y) < 0.9 * space)]
+        for left, head_top, width, height, _ in heads:
+            stems = rects[(abs(xs - left - width) < 0.2 * space) & (ws < 0.45 * space)
+                          & (hs > 1.3 * space) & (hs < 3 * space)
+                          & (ys + hs < head_top) & (ys + hs > head_top - 0.32 * space)]
+            for sx, sy, sw, _, _ in stems:
+                rect = (left, sy, sx + sw - left, head_top + height - sy, 0)
+                if beat := _scan_beat(ink, rect):
+                    yield beat, left, sy, x, y, w
+
+
 def _scan_beats(ink, space, rects):
     from itertools import chain
 
+    yield from _bracketed_beats(ink, space, rects)
     xs, _, ws, _, _ = rects.T
     for x, y, w in chain(_equals(space, rects), _joined_equals(ink, space, rects)):
         before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
