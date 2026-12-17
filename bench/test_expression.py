@@ -21,6 +21,7 @@ class ExpressionTest(unittest.TestCase):
         for mark, text in DIRECTIONS.items():
             self.assertEqual(expression.normalize(text), mark)
         for text, mark in [('rit.', 'ritardando'), ('(a tempo)', 'a-tempo'),
+                           ('Modᵗᵒ', 'moderato'), ('Broader', 'broader'), ('Not too slow!', 'not-too-slow'),
                            ('poco rall.', 'rallentando'), ('D. S. al Fine.', 'dal-segno-al-fine'),
                            ('D.C. al Coda', 'da-capo-al-coda'), ('accel.', 'accelerando')]:
             self.assertEqual(expression.normalize(text), mark)

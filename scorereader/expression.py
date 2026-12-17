@@ -13,6 +13,7 @@ _NAMES.update({
     'joyfully (in one)': 'joyfully', 'majestic, with marked rhythm': 'majestic',
     'optional solo': 'solo', 'may be sung as a solo': 'solo', 'chanter (solo)': 'solo',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
+    'modᵗᵒ': 'moderato', 'modto': 'moderato',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
     'tempo i': 'tempo-primo', 'piu mosso': 'piu-mosso', 'atempo': 'a-tempo',
@@ -65,6 +66,8 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    if text.lower().rstrip('.') == 'modᵗᵒ':
+        return 'moderato'
     if text.lower() == '(echo)':
         return 'echo'
     if re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', text, re.I):
