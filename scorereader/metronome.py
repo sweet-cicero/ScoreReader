@@ -9,7 +9,7 @@ _BEATS = {'𝅝': ('whole', 1), '𝅗𝅥': ('half', 2), '♩': ('quarter', 4), '♪
 
 def tempo(text: str) -> tuple[str, bool, Fraction, str]:
     """Return the beat name, dot, duration in whole notes, and beats per minute."""
-    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?)', text)
+    match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) = ((?:ca?\. )?[1-9][0-9]{0,2}(?:[-–][1-9][0-9]{0,2})?(?: or (?:slower|faster))?)', text)
     if not match:
         match = re.fullmatch(r'([𝅝𝅗𝅥♩♪])(\.?) (no (?:faster|slower) than [1-9][0-9]{0,2})', text)
     if not match:
@@ -183,6 +183,14 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             continue
         if approximate:
             rate = approximate + ' ' + rate
+        # A limit after the digits also rules out an exact playback speed.
+        suffix = sorted((c for c in chars if right - 0.1 * size <= c['x0'] < right + 6 * size
+                         and abs(_baseline(c) - _baseline(eq)) < 0.4 * size and c['text'].strip()),
+                        key=lambda c: c['x0'])
+        words = ''.join(c['text'] for c in suffix[:8])
+        if words in ('orslower', 'orfaster') and suffix[0]['x0'] - right < size:
+            rate += ' or ' + words[2:]
+            right = suffix[min(7, len(suffix) - 1)]['x1']
         # The font box can extend into a different staff. Measure from the beat glyph baseline.
         offset = 0.8 * size if private and eq['text'] != '\uf0f2' else 0
         if 'matrix' in note and 'y1' in note and note['matrix'][1] == 0:

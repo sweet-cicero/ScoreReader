@@ -257,6 +257,20 @@ class MetronomeTest(unittest.TestCase):
             self.assertIn('[Q:"𝅗𝅥 = ca. 44"]', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_rate_with_a_limit(self):
+        staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81,
+                      fontname='Petrucci' if i < 24 else 'Times')
+                 for i, c in enumerate('q»60 or slower', 20)]
+        mark, = metronome.vector(chars, {'Petrucci'}, staves)
+        self.assertEqual(mark['text'], '♩ = 60 or slower')
+        parts = [[dict(notes=[_note(0, 1, 1, 'C', 4)], markings=[dict(mark, onset=0)], key=0, clef='G')]]
+        xml = ET.fromstring(musicxml(parts))
+        self.assertEqual(xml.findtext('.//per-minute'), '60 or slower')
+        self.assertIsNone(xml.find('.//sound'))
+        self.assertIn('[Q:"♩ = 60 or slower"]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}), {})
+
     def test_paired_tempo_equations(self):
         staves = [dict(x0=20, x1=400, lines=[100, 110, 120, 130, 140])]
         chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=71, bottom=81, fontname='Petrucci')
