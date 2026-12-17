@@ -49,6 +49,9 @@ class ReferenceTest(unittest.TestCase):
         cue = 'repeat Prosomion 3, “Then the incorporeal one,”'
         row = _page([_run('Times-Italic', 'Now ' + cue + ' and then continue with the “Glory.”')])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=20 + len(cue) * 2.5, y=73.4, size=20)])
+        cue = '(Repeat the preceding sticheron, “We celebrate Pentecost,”'
+        row = _page([_run('Times-Italic', cue + ' and then continue with the following.)')])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=len(cue) * 2.5, y=73.4, size=20)])
 
     def test_repeat_reference_to_another_page(self):
         cue = '(repeat “All things are filled” above)'
