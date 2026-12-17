@@ -60,6 +60,35 @@ class MarkingMarginsTest(unittest.TestCase):
         # The wider margin must not copy the lower lines of the cue onto the next staff.
         self.assertTrue(result[second['top']:row, col:col + 160].all())
 
+    def test_direction_across_the_right_edge_of_the_previous_strip(self):
+        staves = [_staff(self.grey, 80, 500), _staff(self.grey, 240)]
+        self.grey[183:211, 510:620] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0] + 450
+        row = round(second['lines'][0][0])
+        self.assertFalse(result[row - 57:row - 29, col:col + 110].any())
+        self.assertTrue(result[first['top']:first['bottom'], col:col + 110].all())
+
+    def test_hairpin_beyond_the_barline(self):
+        staff = _staff(self.grey, 200, 600)
+        for x in range(500, 700):
+            opening = (x - 500) // 12
+            self.grey[155 - opening:157 - opening, x] = 0
+            self.grey[155 + opening:157 + opening, x] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][1]
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row - 65:row - 25, col:col + 100], self.grey[135:175, 600:700])
+
+    def test_repeat_direction_between_the_staves_after_the_barline(self):
+        staves = [_staff(self.grey, 100, 460), _staff(self.grey, 340, 460)]
+        for x in range(476, 742, 22):
+            self.grey[230:257, x:x + 14] = 0
+        result, (place,) = clean_page(self.grey, staves, [[0, 1]])
+        col = place['x'][0][1]
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row + 130:row + 157, col:col + 300], self.grey[230:257, 460:760])
+
     def test_mark_after_the_final_barline(self):
         staff = _staff(self.grey, 200)
         self.grey[185:225, 746:751] = 0

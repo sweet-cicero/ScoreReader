@@ -25,18 +25,50 @@ MARGIN_Y = 200       # white over the first and under the last system
 BETWEEN = 80         # white between two systems
 SIDE = 0.8           # space before the opening line, in staff spaces
 RIGHT = 2.25         # a handwritten dynamic can extend past the closing barline
+CUT_MARGIN = 3       # each system keeps this many pixels across the cut
 OVER = (3.0, 9.0)    # rows kept over the page's first staff: at least and at most, in staff spaces
 UNDER = (4.0, 14.0)  # rows kept under the page's last staff: at least and at most
 EMPTY = 1.8          # a band of paper this many staff spaces high ends the music of the first or the last system
 
 
+def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float, under: float) -> int:
+    """Keep hairpins and repeat directions that cross the normal right margin."""
+    end = max(staff['right'] for staff in staves)
+    right = int(end + RIGHT * space)
+    if right >= grey.shape[1]:
+        return grey.shape[1]
+    top = staves[0]['lines'][0][-1][1]
+    bottom = staves[-1]['lines'][-1][-1][1]
+    start = max(0, int(top - over))
+    left = int(end + 0.2 * space)
+    patch = grey[start:int(bottom + under), left:int(end + 18 * space)]
+    if not patch.size or not np.any(patch[:, :right - left] < 190):
+        return right
+    stats = cv2.connectedComponentsWithStats((patch < 190).astype(np.uint8))[2]
+    arms = [w for x, _, w, h, _ in stats[1:] if x == 0 and left + w > right and h <= 0.25 * space + 0.12 * w]
+    if len(arms) >= 2:
+        right = int(left + max(arms) + 0.5 * space)
+    if len(staves) > 1:
+        # A repeat direction can stand between the staves beyond the last barline.
+        letters = sorted((x, w) for x, y, w, h, area in stats[1:]
+                         if top < start + y < bottom and 0.2 * space < h < 2.5 * space
+                         and w < 2.5 * space and area > 0.04 * space * space)
+        edge = right
+        for count, (x, w) in enumerate(letters, 1):
+            if left + x > edge + space:
+                break
+            edge = max(edge, left + x + w)
+            if count >= 4 and edge > right:
+                right = int(edge + space)
+    return min(grey.shape[1], right)
+
+
 def _level(grey: np.ndarray, staves: list[dict], top_keep: float, bottom_keep: float) -> tuple[np.ndarray, list[float], int]:
     """A system as a level strip: (image, the rows of each staff line in the strip, the scan's x of the strip's left
     edge). top_keep and bottom_keep are the px kept over the first line and under the last line."""
-    height, width = grey.shape
     space = float(np.mean([staff['space'] for staff in staves]))
     left = int(max(0, min(staff['left'] for staff in staves) - SIDE * space))
-    right = int(min(width, max(staff['right'] for staff in staves) + RIGHT * space))
+    right = _right_edge(grey, staves, space, top_keep, bottom_keep)
     targets = []       # the mean height of each staff line of the system
     sources = []       # for each line: its height in each column of the strip
     xs = np.arange(left, right)
@@ -166,7 +198,7 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
             under, gap = keep_under[number - 1]
             over = gap - under
         # Two staves that were found side by side at one height lie over each other: no room is kept between them.
-        cuts.append((max(0, over) + 3, max(0, keep_under[number][0]) + 3))
+        cuts.append((max(0, over) + CUT_MARGIN, max(0, keep_under[number][0]) + CUT_MARGIN))
     return cuts
 
 
@@ -185,12 +217,21 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
         if strips:
             previous, _, start = strips[-1]
             first = group[0]
-            if first['right'] - first['left'] > 1.5 * previous.shape[1]:
+            if first['right'] - first['left'] > 1.25 * previous.shape[1]:
                 extra = max(0, round(3.5 * first['space'] - over))
         strip, rows, left = _level(grey, group, over + extra, under)
         if extra:
-            # Only keep the extra rows where the previous strip had no columns.
-            strip[:extra, max(0, start - left):max(0, start + previous.shape[1] - left)] = 255
+            # A word can cross the edge of the previous strip.
+            # Move the word only if paper separates it from the staff and the rows above.
+            stop = previous.shape[1]
+            last = max(staves[index]['right'] for index in systems[len(strips) - 1]) - start
+            overlap = previous[-extra - 2 * CUT_MARGIN:]
+            if (left <= start + last and left + strip.shape[1] >= start + stop
+                    and np.any(overlap[:, -1] < 190) and np.all(overlap[:, last:last + 2] >= 190)
+                    and np.all(overlap[0, last:] >= 190)):
+                stop = last + 1
+                overlap[:, stop:] = 255
+            strip[:extra, max(0, start - left):max(0, start + stop - left)] = 255
         strips.append((strip, rows, left))
     first_left = min(left for _, _, left in strips)
     # A system that starts further right than the first one needs its own room on the right.
