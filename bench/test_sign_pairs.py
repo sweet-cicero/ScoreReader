@@ -104,11 +104,13 @@ def test_flat_on_a_head_between_two_notes_on_a_long_stem(filled):
         assert len(notes) == 3
 
 
-@pytest.mark.parametrize('stem', [True, False])
-def test_natural_above_whole_note(stem):
+@pytest.mark.parametrize('stem, attached', [(False, False), (True, False), (True, True)])
+def test_natural_above_whole_note(stem, attached):
     layers = _scene()
     ink = layers['bare']
     note = dict(_head(140, 0), y0=110, y1=150, hollow=True, stems=[])
+    if attached:
+        note.update(stems=[dict(direction='up', x=187, end=50)], tails={'up': 0})
     notes = [note]
     cv2.ellipse(ink, (180, 140), (15, 10), 0, 0, 360, 1, 3)
     cv2.ellipse(ink, (176, 120), (12, 10), 0, 0, 360, 1, -1)
@@ -124,5 +126,6 @@ def test_natural_above_whole_note(stem):
         assert [h['sign'] for h in notes] == [None, 0]
         assert notes[1]['cy'] == 120 and not notes[1]['hollow']
         assert notes[1]['stems'][0]['direction'] == 'up'
+        assert not notes[0]['stems']
     else:
         assert [h['sign'] for h in notes] == [0]

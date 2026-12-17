@@ -135,7 +135,8 @@ def _transfer(bare, staff, note, heads):
 
 def _natural_above(bare, staff, note, heads):
     """Check for a filled head that touches the top of a whole note."""
-    if (not note.get('hollow') or note.get('stems') or 'y0' not in note
+    stems = note.get('stems', ())
+    if (not note.get('hollow') or len(stems) > 1 or note.get('tails', {}).get('up') or 'y0' not in note
             or note['cy'] - note['y0'] < 1.2 * staff['space']):
         return
     space = staff['space']
@@ -166,12 +167,15 @@ def _natural_above(bare, staff, note, heads):
     col = int(np.argmax(counts))
     end = top + int(np.flatnonzero(shaft[:, col])[0])
     stem = dict(direction='up', x=left + col, end=end, length=y - end, marks=[], beam_only=False)
+    if stems and (stems[0]['direction'] != 'up' or abs(stems[0]['x'] - stem['x']) > 0.15 * space
+                  or abs(stems[0]['end'] - end) > 0.3 * space):
+        return
     cx = stem['x'] - 0.55 * space
     heads.append(dict(staff=note['staff'], staff_ref=staff, cx=cx, cy=y, place=place, hollow=False, hole=0,
                       x0=round(cx - 0.6 * space), x1=round(cx + 0.6 * space),
                       y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
                       stems=[stem], tails={'up': 0}, dot=False, ledgers=[], flag_ink=[], sign=0, paired_attack=x))
-    note.update(sign=None, paired_attack=x, y0=round(note['cy'] - 0.5 * space), tails={})
+    note.update(sign=None, paired_attack=x, y0=round(note['cy'] - 0.5 * space), stems=[], tails={})
 
 
 def resolve(layers: dict, heads: list[dict]) -> None:
