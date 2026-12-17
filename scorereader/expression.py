@@ -172,6 +172,10 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         # A title or an arranger credit can share the baseline and font of the tempo phrase.
         if word.get('metronome_phrase'):
             return False
+        # A quoted incipit can follow the tempo on the same line above the staff.
+        if (not before and after and after['x0'] - row[end - 1]['x1'] > height
+                and after['text'].startswith(('"', '“')) and row[-1]['text'].endswith(('"', '”'))):
+            return False
         if word['text'].startswith('(') and row[end - 1]['text'].endswith(')'):
             return False
         if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):

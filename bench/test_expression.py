@@ -180,6 +180,15 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(tempo['text'], 'Joyfully.')
         self.assertEqual(expression.without_markings(remaining, [tempo]), words[2:])
 
+    def test_tempo_before_a_quoted_incipit(self):
+        words = [_word('Slow', 35), _word('"Have', 90), _word('mercy', 115),
+                 _word('on', 140), _word('me..."', 165)]
+        tempo, = expression.vector(words, _STAVES)
+        self.assertEqual((tempo['mark'], tempo['x']), ('slow', 45))
+        self.assertEqual(expression.without_markings(words, [tempo]), words[1:])
+        words[1]['text'] = 'Have'
+        self.assertEqual(expression.vector(words, _STAVES), [])
+
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
         marks = expression.vector(words, _STAVES)
