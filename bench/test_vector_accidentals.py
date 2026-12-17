@@ -71,6 +71,17 @@ class VectorAccidentalsTest(unittest.TestCase):
         notes = [(n['x'], n.get('accidental'), n['alter']) for n in result['notes'] if n['step'] == 'C']
         self.assertEqual(sorted(notes), [(101, None, 1), (108, 'natural', 0)])
 
+    def test_ison_natural_after_melody_head(self):
+        result = _page([
+            _sign('sharp', 61, 100, 4), _sign('sharp', 67, 107.5, 4), _sign('head black', 80, 110),
+            _sign('head black', 98, 125), _sign('head half', 106, 125),
+            _sign('natural', 92, 125, 4, paired_head=106),
+            _sign('head black', 130, 110), _sign('head black', 160, 110),
+        ], [dict(x=104, top=107, bottom=125)])
+        notes = [(n['x'], n.get('accidental'), n['alter']) for n in result['notes'] if n['step'] == 'C']
+        self.assertEqual(sorted(notes), [(101, None, 0), (109, 'natural', 0)])
+        self.assertEqual(result['musicxml'].count('<accidental>natural</accidental>'), 1)
+
     def test_smufl_accidental_parentheses(self):
         chars = [dict(text=ch, fontname='Leland', x0=x, x1=x + width, size=20, y0=0, bottom=110,
                       matrix=(1, 0, 0, 1, 0, 0))

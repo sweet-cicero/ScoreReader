@@ -2429,13 +2429,19 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     head.setdefault('local_signs', []).append(sign)
     for head in heads:
         local = head.get('local_signs', [])
-        if len(local) == 1 and 'paired_head' in local[0] and head['hollow'] and not head['stems']:
-            # A stemless ison can sit between a melody head and the sign drawn with that melody.
+        if len(local) == 1 and local[0].get('paired_head', head['x0']) > head['x0']:
+            # Finale can put a stemless ison on either side of a melody head at the same pitch.
             target = next((h for h in heads if h['staff'] == head['staff'] and h['place'] == head['place']
                            and h['x0'] == local[0]['paired_head'] and 0 < h['x0'] - head['x0'] <= 2 * head['gap']
-                           and h['stems'] and not h.get('local_signs')), None)
+                           and not h.get('local_signs') and (
+                               (head['hollow'] and not head['stems'] and h['stems']) or
+                               (h['hollow'] and not h['stems'] and head['stems']))), None)
             if target is not None:
                 target['local_signs'] = head.pop('local_signs')
+                if head['stems']:
+                    # The melody takes the pitch of the shared sign. Print the sign only on the paired head.
+                    head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[local[0]['kind']]
+                    head['shared_sign'] = True
         elif len(local) == 2 and all('paired_head' in s for s in local):
             # Use drawing order only when both signs identify distinct heads on the same pitch line.
             positions = {s['paired_head'] for s in local}
@@ -2602,6 +2608,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     built_slot[-1]['rests'] = pauses
                 for note in bar:
                     head = note.pop('head')
+                    if head.get('shared_sign'):
+                        note.pop('accidental', None)
                     if head.get('lyrics_all') and note['voice'] == min(other['voice'] for other in bar if other['x'] == note['x']):
                         note['lyrics'] = head['lyrics_all']
                         if head.get('lyric'):
