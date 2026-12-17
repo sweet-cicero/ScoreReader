@@ -18,7 +18,7 @@ from collections import Counter
 from fractions import Fraction
 from typing import NamedTuple
 
-from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks, vector_repeats
+from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks, vector_repeats, vector_voices
 from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -3137,9 +3137,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 chained.append(r)
         tails = max(tails, len(chained))
         for head in own:
-            if all(other['direction'] != direction for other in head['stems']):
-                head['stems'].append({'direction': direction, 'x': stem['x'], 'end': end})
-                head['tails'][direction] = tails
+            vector_voices.add_stem(head, direction, stem['x'], end, tails)
     # Dots, and the sharps, flats and naturals before a head.
     clefs, keys, ends = [], [], []
     for staff in staves:
@@ -3444,6 +3442,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             _shared_dot(plan)
             _displaced_wholes(plan, gap)
+            if width > 1:
+                vector_voices.align(plan, gap)
             if any('voice_signs' in h for h in own):
                 for event in (e for bar in plan for column in bar for e in column):
                     head = event['head']
