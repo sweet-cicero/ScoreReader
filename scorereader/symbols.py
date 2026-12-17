@@ -2310,6 +2310,49 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
     return [head for head in heads if id(head) not in rejected] if rejected else heads
 
 
+def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
+    """Restore a detached upper stem when two voices repeat a handwritten quarter note in unison."""
+    if not layers.get('_handwritten_page') or not layers.get('strokes'):
+        return
+    for index, staff in enumerate(layers['staves']):
+        space = staff['space']
+        notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
+        for i, head in enumerate(notes):
+            if (head['hollow'] or head.get('dot') or any(head['tails'].values())
+                    or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'
+                    or head['stems'][0]['length'] < 1.8 * space):
+                continue
+            x, y = head['cx'], head['cy']
+            # A second head at the same column can own the upper stem.
+            adjacent = notes[max(0, i - 1):i] + notes[i + 1:i + 2]
+            if any(abs(h['cx'] - x) < 1.5 * space for h in adjacent):
+                continue
+            for other in adjacent:
+                if (other['hollow'] or other.get('dot') or any(other['tails'].values())
+                        or not 2.2 * space <= abs(other['cx'] - x) <= 6.5 * space
+                        or round(other['place']) != round(head['place'])
+                        or any(s.get('lost') or s['length'] < 1.8 * space for s in other['stems'])
+                        or {s['direction'] for s in other['stems']} != {'up', 'down'}):
+                    continue
+                if any(min(x, other['cx']) <= edge <= max(x, other['cx']) for edge in bars[index]):
+                    continue
+                # The ends of both upper stems must be at the same height.
+                end = next(s['end'] for s in other['stems'] if s['direction'] == 'up')
+                strokes = [s for s in layers['strokes'] if s['slim']
+                           and 0.3 * space <= s['x'] - x <= 1.15 * space
+                           and 0.35 * space <= y - s['y1'] <= 1.25 * space
+                           and 1.6 * space <= s['y1'] - s['y0'] <= 3.5 * space
+                           and abs(s['y0'] - end) <= 0.45 * space
+                           and all(abs(s['x'] - edge) > 0.5 * space for edge in bars[index])]
+                if len(strokes) != 1:
+                    continue
+                stem = strokes[0]
+                head['stems'].append(dict(direction='up', x=round(stem['x']), end=stem['y0'],
+                                          length=y - stem['y0'], lost=True))
+                head['tails']['up'] = 0
+                break
+
+
 def without_split_slashes(layers: dict, heads: list[dict]) -> list[dict]:
     """Discard a floating stem match when two detections share one handwritten slash."""
     if not layers.get('_handwritten_page'):
