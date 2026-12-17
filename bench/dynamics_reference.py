@@ -28,6 +28,8 @@ _SYMBOLS = {
 }
 _SMUFL_CODES = {0xE520: 'p', 0xE522: 'f', 0xE52B: 'pp'}
 _WORD = re.compile(r'\b((?:de)?cresc?|dim(?:in)?)\.', re.I)
+_PREFIX = re.compile(r'(?:poco\s+a\s+poco|poco|pi[uù]|molto|sempre|gradual)\s+$', re.I)
+_SUFFIX = re.compile(r'\s+poco\s+a\s+poco\b', re.I)
 
 
 def _glyph(font: str, code: int, gid: int, width: float) -> str | None:
@@ -83,6 +85,19 @@ def _italic_runs(spans: list[dict]):
         yield run
 
 
+def _wording(text, match, chars, size):
+    """Check the printed wording without moving the center of the abbreviation."""
+    prefix = _PREFIX.search(text[:match.start()])
+    suffix = _SUFFIX.match(text, match.end())
+    start = prefix.start() if prefix else match.start()
+    end = suffix.end() if suffix else match.end()
+    # One PDF text run can contain unrelated directions on different staves.
+    for a, b in zip(chars[start:end - 1], chars[start + 1:end]):
+        if abs(a[2][1] - b[2][1]) > 0.15 * size or abs(a[3][2] - b[2][0]) > size:
+            return match[0]
+    return ' '.join(text[start:end].split())
+
+
 def _labels(spans: list[dict]) -> list[dict]:
     marks = []
     for span in _italic_runs(spans):
@@ -101,10 +116,10 @@ def _labels(spans: list[dict]) -> list[dict]:
             continue
         text = ''.join(chr(c[0]) for c in chars)
         if text.lower() == 'crescendo' and 'italic' in font.lower():
-            marks.append(dict(mark='cresc.', x=(chars[0][2][0] + chars[-1][3][2]) / 2,
+            marks.append(dict(mark='cresc.', text=text, x=(chars[0][2][0] + chars[-1][3][2]) / 2,
                               y=chars[0][2][1] - 0.2 * size, size=size))
         if text == 'dim' and 'Italic' in font:
-            marks.append(dict(mark='dim.', x=(chars[0][2][0] + chars[-1][3][2]) / 2,
+            marks.append(dict(mark='dim.', text=text, x=(chars[0][2][0] + chars[-1][3][2]) / 2,
                               y=chars[0][2][1] - 0.2 * size, size=size))
         for match in _WORD.finditer(text):
             # One PDF run can contain several labels on different staves.
@@ -112,7 +127,8 @@ def _labels(spans: list[dict]) -> list[dict]:
             if abs(start[2][1] - end[2][1]) <= 0.15 * size:
                 name = match[0].lower()
                 mark = {'cres.': 'cresc.', 'decres.': 'decresc.', 'dimin.': 'dim.'}.get(name, name)
-                marks.append(dict(mark=mark, x=(start[2][0] + end[3][2]) / 2,
+                marks.append(dict(mark=mark, text=_wording(text, match, chars, size),
+                                  x=(start[2][0] + end[3][2]) / 2,
                                   y=start[2][1] - 0.2 * size, size=size))
     return marks
 
@@ -179,7 +195,7 @@ def reference(page) -> dict:
     marks = _labels(spans) + _wedges(page.get_cdrawings())
     unique = []
     for mark in marks:
-        item = {key: val if key == 'mark' else round(val, 2) for key, val in mark.items()}
+        item = {key: val if isinstance(val, str) else round(val, 2) for key, val in mark.items()}
         if not any(other['mark'] == item['mark'] and all(
                 abs(other.get(k, 0) - item.get(k, 0)) <= 0.3 for k in ('x', 'y', 'x2')) for other in unique):
             unique.append(item)

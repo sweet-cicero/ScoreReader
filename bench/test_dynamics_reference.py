@@ -55,6 +55,20 @@ class TestReference(unittest.TestCase):
         marks = _labels(spans)
         self.assertEqual([m['mark'] for m in marks], ['cresc.', 'dim.', 'dim.'])
         self.assertEqual(marks[0]['x'], 50)
+        self.assertEqual(marks[0]['text'], 'poco cresc.')
+
+    def test_repeated_modifier_and_original_abbreviation(self):
+        spans = [_span('Times-Italic', 'poco a poco cresc. al fine'),
+                 _span('Times-Italic', 'dim. poco a poco', y=80),
+                 _span('Times-Italic', 'più cres. . .', y=100)]
+        page = SimpleNamespace(get_texttrace=lambda: spans, get_cdrawings=lambda: [])
+        words = [m['text'] for m in reference(page)['marks']]
+        self.assertEqual(words, ['poco a poco cresc.', 'dim. poco a poco', 'più cres.'])
+
+    def test_separate_staves_in_one_run(self):
+        span = _span('Times-Italic', 'poco ')
+        span['chars'].extend(_span('Times-Italic', 'dim.', y=85)['chars'])
+        self.assertEqual(_labels([span])[0]['text'], 'dim.')
 
     def test_abbreviated_changes(self):
         spans = [_span('CIDFont+F3', 'piu cres. . .'), _span('Times-Italic', 'decres. dimin.')]
