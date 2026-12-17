@@ -1,0 +1,47 @@
+"""Check the timing of dynamics after rests on a pair of printed staves."""
+import unittest
+from fractions import Fraction
+
+from bench.audit_markings import check_exports
+from bench.test_abc_roundtrip import _note
+from scorereader.dynamics import attach
+from scorereader.vector import _held_rests, _shared_rests
+
+
+class VectorRestTest(unittest.TestCase):
+    def setUp(self):
+        self.staves = [dict(index=i, system=i // 2, number=i % 2, x0=20, x1=320, gap=10,
+                            lines=[100 + i * 120 + 10 * j for j in range(5)]) for i in range(4)]
+
+    def test_shared_rest_columns(self):
+        rests = _shared_rests(self.staves, {
+            0: {50: 1, 100: 1, 150: 1, 200: 1, 250: 1},
+            1: {51: 1, 100: 2, 160: 1, 250: 1},
+            2: {200: 1},
+        })
+        self.assertEqual(rests, {0: {50: 1, 250: 1}, 1: {51: 1, 250: 1}})
+
+    def test_dynamics_after_leading_and_internal_rests(self):
+        groups = {}
+        shared = _shared_rests(self.staves, {i: {50: Fraction(1), 150: Fraction(1)} for i in (0, 1)})
+        for i in (0, 1):
+            notes = [_note(on, 1, v, 'G' if v == 1 else 'C', 4, x=x)
+                     for on, x in enumerate([100, 200]) for v in (1, 2)]
+            pauses = _held_rests(notes, [20, 320], shared[i], 10)
+            self.assertEqual([n['onset'] for n in notes], [1, 1, 3, 3])
+            self.assertEqual([r['onset'] for r in pauses], [0, 2])
+            groups[i] = [dict(notes=notes, rests=pauses, key=0, clef='G')]
+        levels = attach(self.staves[:2], groups, [dict(mark='mp', x=100, y=80), dict(mark='mf', x=200, y=80)])
+        self.assertEqual([(m['mark'], m['onset']) for m in levels], [('mp', 1), ('mf', 3)])
+        self.assertEqual(check_exports([groups[0], groups[1]], {}), {})
+
+    def test_sustained_voice_and_adjacent_bars(self):
+        notes = [_note(0, 2, 1, 'G', 4, x=80), _note(0, 1, 2, 'C', 4, x=80),
+                 _note(1, 1, 2, 'D', 4, x=180)]
+        pauses = _held_rests(notes, [50, 200], {30: 1, 80: 1, 130: 1, 230: 1}, 10)
+        self.assertEqual(pauses, [])
+        self.assertEqual(notes[-1]['onset'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

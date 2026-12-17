@@ -2224,8 +2224,21 @@ def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]
     return changes
 
 
+def _shared_rests(staves: list[dict], centered: dict[int, dict]) -> dict[int, dict]:
+    """A central rest on matching staves of one system stops all voices in that column."""
+    shared = {}
+    for staff in staves:
+        i, gap = staff['index'], staff['gap']
+        others = [s['index'] for s in staves if s['system'] == staff['system'] and s['index'] != i]
+        for x, length in centered.get(i, {}).items():
+            if any(abs(x - other_x) < 0.5 * gap and length == other_length
+                   for j in others for other_x, other_length in centered.get(j, {}).items()):
+                shared.setdefault(i, {})[x] = length
+    return shared
+
+
 def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: float) -> list[dict]:
-    """Restore the time of a printed rest that carries a fermata in a bar with notes."""
+    """Restore shared rests and rests with fermatas in bars that also contain notes."""
     if not notes or not rests:
         return []
     events = []
@@ -2238,6 +2251,9 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
             continue
         preceding = [n for n in notes if n['x'] < x] + events
         onset = max((n['onset'] + n['length'] for n in preceding), default=Fraction(0))
+        # A sustained note across the column rules out silence in all voices.
+        if any(n['x'] > x and n['onset'] < onset for n in notes):
+            continue
         voice = min(n['voice'] for n in notes)
         for note in notes:
             if note['x'] > x:
@@ -2642,6 +2658,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if owner:
                 holds.setdefault(owner[0], []).append(symbol['x'])
     held_rests = {}
+    centered = {}
     for sign in signs:
         if sign['kind'].startswith('rest'):
             for staff in staves:
@@ -2649,8 +2666,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     x = sign['x'] + sign['wide'] / 2
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
+                    length = Fraction(sign['kind'].split()[1])
+                    # An offset rest can belong to only one voice. A whole rest can fill an entire bar.
+                    if length < 4 and abs(sign['y'] - staff['lines'][2]) < 0.55 * staff['gap']:
+                        centered.setdefault(index, {})[x] = length
                     if any(abs(x - hx) <= staff['gap'] for hx in holds.get(index, ())):
-                        held_rests.setdefault(index, {})[x] = Fraction(sign['kind'].split()[1])
+                        held_rests.setdefault(index, {})[x] = length
+    for index, shared in _shared_rests(staves, centered).items():
+        held_rests.setdefault(index, {}).update(shared)
     notes = []
     note_pairs: list[tuple[dict, dict]] = []
     holding = {}        # the ison mark that holds, from one line of a chant page to the next
