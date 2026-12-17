@@ -7,6 +7,15 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_level_above_the_lower_piano_entry(self):
+        staves = [dict(x0=10, x1=400, rows=[y + space * j for j in range(5)], space=space, system=0, number=i)
+                  for i, (y, space) in enumerate([(100, 12), (230, 10), (350, 10)], 3)]
+        upper = dict(notes=[], rests=[dict(x=180, onset=0, voice=1, length=4)])
+        lower = dict(notes=[dict(x=110, onset=0, voice=1, length=2)])
+        mark = dict(x=112, y=314, mark='p')
+        result, = attach(staves, {1: [upper], 2: [lower]}, [mark])
+        self.assertEqual((result['staff'], result['placement'], result['onset']), (2, 'above', 0))
+
     def test_parallel_tips_before_a_courtesy_meter(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i,
                        barlines=[320]) for i, y in enumerate((100, 220, 340, 460))]

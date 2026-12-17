@@ -218,6 +218,19 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and any(not p.rest and p.time == rests[0].time and abs(p.x - x) <= space
                         for p in anchors.get(other, ()))):
             return _staff(staves, dict(symbol, staff=other)) or owner
+    # A single row between the two smaller piano staves can follow a lower attack.
+    if symbol['mark'] in LEVELS and 'rows' in staves[i]:
+        low = i if side == 'above' else i + 1
+        if (2 <= low < len(staves) and staves[low].get('number', 0) >= 5
+                and staves[low].get('system') == staves[low - 2].get('system')
+                and (low + 1 == len(staves) or staves[low + 1].get('system') != staves[low].get('system'))
+                and staves[low - 2].get('space', 0) >= 1.1 * space):
+            x = symbol['x']
+            upper = anchors.get(low - 1, ())
+            lower = anchors.get(low, ())
+            if (any(not p.rest and abs(p.x - x) < 1.5 * space for p in lower)
+                    and not any(not p.rest and abs(p.x - x) < 2 * space for p in upper)):
+                return _staff(staves, dict(symbol, staff=low)) or owner
     if symbol['mark'] in LEVELS and 'rows' in staves[i] and 'system' in staves[i]:
         # A level above an entry can be closer to the staff with a full bar of rest.
         other = i + (1 if side == 'below' else -1)
