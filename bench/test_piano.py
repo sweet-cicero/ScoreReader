@@ -28,6 +28,7 @@ class PianoTest(unittest.TestCase):
     def test_small_piano_pair(self):
         self.assertEqual(piano.reduced_pairs(self.staves, self.clefs), [(4, 5)])
         self.assertEqual(piano.reduced_pairs(self.staves, ['G'] * 6), [])
+        self.assertEqual(piano.reduced_pairs(self.staves, ['G'] * 6, include_treble=True), [(4, 5)])
         self.staves[-1]['space'] = 24
         self.assertEqual(piano.reduced_pairs(self.staves, self.clefs), [])
 
@@ -61,3 +62,49 @@ class PianoTest(unittest.TestCase):
         for row in self.staves[4]["rows"]:
             cv2.line(self.ink, (103, row), (299, row), 1, 2)
         self.assertEqual(read([bass]), [])
+
+
+class PianoVoiceTest(unittest.TestCase):
+    def chord(self, onset, voice, pitches, length=1):
+        direction = 'up' if voice == 1 else 'down'
+        stem = dict(direction=direction, x=40 + onset * 40, end=90)
+        return [dict(voice=voice, midi=pitch, onset=onset, length=length, head=dict(stems=[dict(stem)]))
+                for pitch in pitches]
+
+    def test_change_of_stem_direction(self):
+        first = self.chord(0, 1, [60, 67], 3)
+        second = self.chord(3, 2, [64, 71])
+        piano.normalize_chord_voice([first + second])
+        self.assertEqual([(n['voice'], n['onset']) for n in second], [(1, 3), (1, 3)])
+
+    def test_shared_rest(self):
+        first = self.chord(0, 1, [60])
+        rests = [dict(voice=v, rest=True, onset=1, length=1) for v in (1, 2)]
+        second = self.chord(2, 2, [64, 71])
+        piano.normalize_chord_voice([first + rests + second])
+        self.assertEqual([n['voice'] for n in second], [1, 1])
+        self.assertEqual([n['voice'] for n in rests], [1, 2])
+
+    def test_keep_overlaps_and_separate_stems(self):
+        first = self.chord(0, 1, [60, 67], 2)
+        for onset in (1, 3):
+            second = self.chord(onset, 2, [64, 71])
+            piano.normalize_chord_voice([first + second])
+            self.assertEqual([n['voice'] for n in second], [2, 2])
+        second = self.chord(2, 2, [64, 71])
+        second[1]['head']['stems'][0]['x'] += 10
+        piano.normalize_chord_voice([first + second])
+        self.assertEqual([n['voice'] for n in second], [2, 2])
+
+    def test_tie_into_a_chord(self):
+        start = self.chord(0, 1, [75])
+        first = self.chord(0, 2, [75, 72, 67])
+        last = self.chord(1, 1, [64])
+        first[0]['head']['tie_stop'] = True
+        piano.normalize_chord_voice([start, first + last])
+        self.assertEqual(first[0]['voice'], 2)
+        start[0]['head']['tie_start'] = True
+        piano.normalize_chord_voice([start, first + last])
+        self.assertEqual([n['voice'] for n in first], [1, 1, 1])
+        self.assertTrue(first[0]['tie_stop'])
+        self.assertTrue(start[0]['tie_start'])

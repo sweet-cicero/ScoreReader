@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 
-def reduced_pairs(staves: list[dict], clefs: list[str]) -> list[tuple[int, int]]:
+def reduced_pairs(staves: list[dict], clefs: list[str], *, include_treble: bool = False) -> list[tuple[int, int]]:
     groups = defaultdict(list)
     for i, staff in enumerate(staves):
         groups[staff['system']].append(i)
@@ -20,9 +20,86 @@ def reduced_pairs(staves: list[dict], clefs: list[str]) -> list[tuple[int, int]]
         scale = median(staves[i]['space'] for i in group[:-2])
         a, b = staves[upper]['space'], staves[lower]['space']
         if (max(a, b) < 0.92 * scale and abs(a - b) < 0.06 * scale
-                and clefs[upper] == 'G' and clefs[lower] == 'F'):
+                and clefs[upper] == 'G' and (clefs[lower] == 'F' or include_treble and clefs[lower] == 'G')):
             pairs.append((upper, lower))
     return pairs
+
+
+def _shared_stem(group: list[dict], voice: int) -> bool:
+    """Check that a note or chord has a single printed stem."""
+    stems = set()
+    for note in group:
+        found = (note.get('head') or {}).get('stems', ())
+        if (note.get('rest') or note['voice'] != voice or len(found) != 1
+                or note.get('tie_start') or note.get('tie_stop')
+                or note.get('slur_start') or note.get('slur_stop')):
+            return False
+        stem = found[0]
+        if stem.get('end') is None or stem['direction'] != ('up' if voice == 1 else 'down'):
+            return False
+        stems.add((stem['x'], stem['end'], note['length']))
+    return len(stems) == 1
+
+
+def _tied_chord(previous: list[dict], groups: list[list[dict]]) -> None:
+    """Keep the tied pitch and its new chord in the same voice."""
+    if not previous or len(groups[0]) < 2 or groups[0][0]['onset'] != 0:
+        return
+    stop = [n for n in groups[0] if (n.get('head') or {}).get('tie_stop')]
+    if len(stop) != 1 or stop[0].get('midi') is None:
+        return
+    end = max(n['onset'] + n['length'] for n in previous)
+    start = [n for n in previous if n.get('midi') == stop[0]['midi'] and n['onset'] + n['length'] == end
+             and (n.get('head') or {}).get('tie_start')]
+    if len(start) != 1 or start[0]['voice'] != 1 or start[0].get('tie_start'):
+        return
+    move = []
+    for group in groups:
+        if not _shared_stem(group, 2):
+            if not _shared_stem(group, 1):
+                return
+            break
+        move.extend(group)
+    if not move:
+        return
+    for note in move:
+        note['voice'] = 1
+    start[0]['tie_start'] = stop[0]['tie_stop'] = True
+
+
+def normalize_chord_voice(bars: list[list[dict]]) -> None:
+    """Keep a piano chord in voice 1 when only the stem direction changes."""
+    for i, bar in enumerate(bars):
+        columns = defaultdict(list)
+        for note in bar:
+            columns[note['onset']].append(note)
+        groups = [columns[t] for t in sorted(columns)]
+        if len(groups) < 2:
+            continue
+        if i and all(n['onset'] + n['length'] == group[0]['onset']
+                     for prev, group in zip(groups, groups[1:]) for n in prev):
+            _tied_chord(bars[i - 1], groups)
+        first = len(groups)
+        while first and len(groups[first - 1]) >= 2 and _shared_stem(groups[first - 1], 2):
+            first -= 1
+        if first == 0 or first == len(groups):
+            continue
+        lead = groups[first - 1]
+        if (any(n['onset'] + n['length'] > lead[0]['onset'] for group in groups[:first - 1] for n in group)
+                or any(n['onset'] + n['length'] != group[0]['onset']
+                       for prev, group in zip(groups[first - 1:], groups[first:]) for n in prev)):
+            continue
+        shared_rest = (len(lead) == 2 and all(n.get('rest') for n in lead)
+                       and {n['voice'] for n in lead} == {1, 2} and lead[0]['length'] == lead[1]['length'])
+        if shared_rest:
+            if first < 2 or any(n['voice'] != 1 or n.get('rest') or n['onset'] + n['length'] != lead[0]['onset']
+                                for n in groups[first - 2]):
+                continue
+        elif first != 1 or len(lead) < 2 or not _shared_stem(lead, 1):
+            continue
+        for column in groups[first:]:
+            for note in column:
+                note['voice'] = 1
 
 
 def _rings(ink: np.ndarray, staff: dict):
