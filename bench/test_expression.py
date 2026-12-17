@@ -241,6 +241,14 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(tempo['text'], 'Joyfully.')
         self.assertEqual(expression.without_markings(remaining, [tempo]), words[2:])
 
+    def test_tempo_beside_a_name_in_a_credit(self):
+        words = [_word('Joyfully', 25, width=45), _word('Rev.', 380), _word('John', 406), _word('Smith', 432)]
+        tempo, = expression.vector(words, _STAVES)
+        self.assertEqual((tempo['text'], tempo['target_x']), ('Joyfully', _STAVES[0]['x0']))
+        self.assertEqual(expression.without_markings(words, [tempo]), words[1:])
+        words[1:] = [_word('sing', 380), _word('to', 406), _word('God', 432)]
+        self.assertEqual(expression.vector(words, _STAVES), [])
+
     def test_tempo_before_a_quoted_incipit(self):
         words = [_word('Slow', 35), _word('"Have', 90), _word('mercy', 115),
                  _word('on', 140), _word('me..."', 165)]

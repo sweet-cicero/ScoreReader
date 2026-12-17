@@ -240,6 +240,12 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             neighbors = [w for w in row[:i] + row[end:] if w.get('fontname') == word.get('fontname')
                          and re.search('[a-z]{2}', w['text']) and _key(w['text']) not in _NAMES]
             if len(neighbors) >= 3:
+                # A name in a distant credit can share the font and baseline of the opening tempo.
+                if (not before and after and word['text'][0].isupper()
+                        and after['x0'] - row[end - 1]['x1'] > 6 * height
+                        and all(w['text'].istitle() for w in row[end:])
+                        and all(b['x0'] - a['x1'] < height for a, b in zip(row[end:], row[end + 1:]))):
+                    return False
                 return True
         # A lyric such as "gently flowing" can have the same words as a tempo instruction.
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
