@@ -1126,6 +1126,16 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                             and abs(p.x - first.x) < 0.35 * space and p.length == 2 * first.length
                             and end.onset == first.onset + first.length
                             for p in anchors[i])):
+                # A fermata on the next soprano note can mark the end of the diminuendo.
+                if symbol['mark'] == 'diminuendo' and symbol['x2'] > end.x + space:
+                    notes = staff_bars[i][end.bar]['notes']
+                    for p in anchors[i]:
+                        if (p.voice == 1 and p.bar == end.bar and p.onset == first.onset + 2 * first.length
+                                and 0 < p.x - symbol['x2'] < 2 * space and not p.rest
+                                and any(n.get('fermata') and n.get('voice', 1) == 1 and n['onset'] == p.onset
+                                        for n in notes)):
+                            end = p
+                            break
                 end = replace(end, voice=1)
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)

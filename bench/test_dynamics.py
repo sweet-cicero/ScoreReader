@@ -7,6 +7,16 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_upper_diminuendo_approaches_a_fermata_above_moving_quarters(self):
+        for held, expected in [(True, 2), (False, 1)]:
+            notes = [dict(x=80, onset=0, voice=1, length=2),
+                     dict(x=140, onset=2, voice=1, length=1, fermata=held)]
+            notes.extend(dict(x=x, onset=t, voice=2, length=1) for t, x in enumerate((80, 110, 140)))
+            mark = dict(x=65, x2=123, y=80, mark='diminuendo')
+            fall, = attach(self.staves, {0: [dict(notes=notes)]}, [mark])
+            self.assertEqual((fall['voice'], fall['end_onset']), (1, expected))
+
+
     def test_parallel_hairpin_ends_inside_a_sustained_chord(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 240))]
