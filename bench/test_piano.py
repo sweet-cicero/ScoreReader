@@ -85,6 +85,26 @@ class PianoVoiceTest(unittest.TestCase):
         self.assertEqual([n['voice'] for n in second], [1, 1])
         self.assertEqual([n['voice'] for n in rests], [1, 2])
 
+    def test_bar_of_downstems(self):
+        previous = self.chord(0, 1, [64, 67, 71])
+        following = self.chord(0, 1, [65, 69])
+        middle = self.chord(0, 2, [67, 76]) + self.chord(1, 2, [74])
+        piano.normalize_chord_voice([previous, middle, following])
+        self.assertEqual([n['voice'] for n in middle], [1, 1, 1])
+
+    def test_keep_separate_voice_in_middle_bar(self):
+        up = self.chord(0, 1, [64, 67])
+        down = self.chord(0, 2, [67, 76])
+        for before, after in ((up, []), ([], up), (down, up), (up, down)):
+            middle = self.chord(0, 2, [67, 76]) + self.chord(1, 2, [74])
+            piano.normalize_chord_voice([before, middle, after])
+            self.assertEqual([n['voice'] for n in middle], [2, 2, 2])
+        for change in (dict(onset=2), dict(tie_start=True), dict(rest=True), dict(head={})):
+            middle = self.chord(0, 2, [67, 76]) + self.chord(1, 2, [74])
+            middle[-1].update(change)
+            piano.normalize_chord_voice([up, middle, up])
+            self.assertEqual([n['voice'] for n in middle], [2, 2, 2])
+
     def test_keep_overlaps_and_separate_stems(self):
         first = self.chord(0, 1, [60, 67], 2)
         for onset in (1, 3):

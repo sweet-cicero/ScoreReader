@@ -67,6 +67,18 @@ def _tied_chord(previous: list[dict], groups: list[list[dict]]) -> None:
     start[0]['tie_start'] = stop[0]['tie_stop'] = True
 
 
+def _between_upstems(previous: list[dict], groups: list[list[dict]], following: list[dict]) -> bool:
+    """Check for a single piano line that changes stem direction for one bar."""
+    if (not previous or len(groups[0]) < 2 or groups[0][0]['onset'] != 0
+            or not all(_shared_stem(group, 2) for group in groups)):
+        return False
+    end = max(n['onset'] + n['length'] for n in previous)
+    before = [n for n in previous if n['onset'] + n['length'] == end]
+    after = [n for n in following if n['onset'] == 0]
+    # The scan can place the same stem one pixel apart on adjacent heads.
+    return bool(after) and all(_shared_stem([n], 1) for n in before + after)
+
+
 def normalize_chord_voice(bars: list[list[dict]]) -> None:
     """Keep a piano chord in voice 1 when only the stem direction changes."""
     for i, bar in enumerate(bars):
@@ -78,6 +90,10 @@ def normalize_chord_voice(bars: list[list[dict]]) -> None:
             continue
         if i and all(n['onset'] + n['length'] == group[0]['onset']
                      for prev, group in zip(groups, groups[1:]) for n in prev):
+            if i + 1 < len(bars) and _between_upstems(bars[i - 1], groups, bars[i + 1]):
+                for note in bar:
+                    note['voice'] = 1
+                continue
             _tied_chord(bars[i - 1], groups)
         first = len(groups)
         while first and len(groups[first - 1]) >= 2 and _shared_stem(groups[first - 1], 2):
