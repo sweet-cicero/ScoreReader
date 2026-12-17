@@ -225,6 +225,27 @@ class VectorVoiceRestTest(unittest.TestCase):
         rests = vector._measure_rests([70, 170, 170, 270], [dict(cx=50)], [100, 200])
         self.assertEqual([r['x'] for r in rests], [170, 270])
 
+    def test_dotted_half_rest_between_two_sung_bars(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 140, 240)]
+        signs = [dict(kind='rest 2', x=160, y=92, wide=6, size=24),
+                 dict(kind='dot', x=169, y=89, wide=2, size=24),
+                 dict(kind='dynamic f', x=270, y=68, wide=6, size=24)]
+        for y in (92, 182):
+            for x in (80, 160, 270):
+                if x == 160 and y == 92:
+                    continue
+                signs.append(dict(kind='head half', x=x, y=y, wide=6, size=24))
+                signs.append(dict(kind='dot', x=x + 9, y=y - 3, wide=2, size=24))
+                lines.append(dict(x=x, top=y, bottom=y + 21))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        self.assertEqual([len(part) for part in result['parts']], [3, 3])
+        self.assertEqual(result['parts'][0][1]['rests'][0]['length'], 3)
+        self.assertEqual([(m['bar'], m['onset']) for m in result['dynamics']], [(2, 0)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
     def test_quarter_rest_under_whole_note(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

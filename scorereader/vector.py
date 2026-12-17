@@ -2370,9 +2370,9 @@ def _whole_entry(x: float, heads: list[float], rests: list[float], edges: list[f
     return first is not None and x + 0.75 * gap < first
 
 
-def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]) -> list[dict]:
-    """Keep a whole rest in a silent measure. The other staves determine its duration."""
-    if not positions:
+def _measure_rests(positions: list[float], heads: list[dict], edges: list[float], dotted=()) -> list[dict]:
+    """Keep whole rests and dotted half rests in silent measures."""
+    if not positions and not dotted:
         return []
 
     def measure(x):
@@ -2380,10 +2380,10 @@ def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]
 
     occupied = {measure(head['cx']) for head in heads}
     rests = []
-    for x in sorted(positions):
+    for x in sorted([*positions, *dotted]):
         bar = measure(x)
         if bar not in occupied:
-            rests.append(dict(x=x, voice=1, length=Fraction(4)))
+            rests.append(dict(x=x, voice=1, length=Fraction(3 if x in dotted else 4)))
             occupied.add(bar)
     return rests
 
@@ -3281,7 +3281,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             index, gap = staff['index'], staff['gap']
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
-            silent = _measure_rests(whole_rests.get(index, []), own, bars[index])
+            dotted = [x for x in dotted_halves.get(index, ()) if x in centered.get(index, {})] if width >= 2 else []
+            silent = _measure_rests(whole_rests.get(index, []), own, bars[index], dotted)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             _displaced_wholes(plan, gap)
             if any('voice_signs' in h for h in own):
