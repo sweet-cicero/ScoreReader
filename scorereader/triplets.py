@@ -91,6 +91,52 @@ def brackets(layers: dict) -> list[dict]:
     return found
 
 
+def _inclined(bare: np.ndarray, labels: np.ndarray, stats: np.ndarray, space: float) -> list[dict]:
+    """Find a sloping triplet bracket when a slur touches its number or left hook."""
+    found = []
+    if space < 8:
+        return found
+    pad = round(0.28 * space)
+    widths, heights = stats[1:, 2], stats[1:, 3]
+    arms = ((1.8 * space < widths) & (widths < 5 * space)
+            & (0.55 * space < heights) & (heights < 1.9 * space))
+    for index in np.flatnonzero(arms) + 1:
+        x, y, w, h, _ = map(int, stats[index])
+        part = labels[y:y+h, x:x+w] == index
+        if part[:, -pad:].sum(axis=0).max() < 0.45 * space:
+            continue
+        cols = np.arange(w)[pad:-pad]
+        middle = (part.argmax(axis=0) + h - 1 - part[::-1].argmax(axis=0)) / 2
+        slope, offset = np.polyfit(cols, middle[cols], 1)
+        if (not 0.055 < slope < 0.24 or abs(middle[cols] - slope * cols - offset).max() > 0.1 * space
+                or part[:, pad:-pad].sum(axis=0).max() > 0.32 * space
+                or not 0.34 * space < h - offset - slope * w < 0.95 * space):
+            continue
+        for gap in range(round(space), round(1.85 * space)):
+            left = x - w - gap
+            row = round(y + offset + slope * (left - x))
+            if left < pad or row < pad or row + 2 * pad > len(bare):
+                continue
+            # The opposite arm and hook can share ink with a slur.
+            arm = np.arange(left, left + w - pad)
+            ys = np.rint(y + offset + slope * (arm - x)).astype(int)
+            if (ys[-1] + 2 >= len(bare) or bare[row:row+2*pad, left:left+3].any(axis=1).mean() < 0.80
+                    or bare[ys[:, None] + np.arange(-2, 3), arm[:, None]].any(axis=1).mean() < 0.97):
+                continue
+            cx = x - gap // 2
+            cy = round(y + offset - slope * gap / 2)
+            if cy < 2 * pad or cy + 2 * pad > len(bare):
+                continue
+            number = bare[cy-2*pad:cy+2*pad, cx-pad:cx+pad]
+            if number.any(axis=1).mean() < 0.70 or number.mean() < 0.15:
+                continue
+            found.append(dict(x0=left, x1=x+w-1, y=cy, points='down', inclined=True))
+            break
+    # Require the same bracket on another staff. A lyric dash can touch a letter.
+    return [a for a in found if any(abs(a['y'] - b['y']) > 4 * space and abs(a['x0'] - b['x0']) < space
+                                    and abs(a['x1'] - b['x1']) < space for b in found)]
+
+
 def _brackets(bare: np.ndarray, space: float) -> list[dict]:
     """The brackets in one picture of the page's ink without its staff lines."""
     count, labels, stats, _ = cv2.connectedComponentsWithStats(bare.astype(np.uint8), connectivity=8)
@@ -120,6 +166,9 @@ def _brackets(bare: np.ndarray, space: float) -> list[dict]:
                    for x, y, w, h in small):
                 found.append({'x0': left['x0'], 'x1': right['x1'], 'y': row, 'points': left['points']})
                 break
+    for bracket in _inclined(bare, labels, stats, space):
+        if not any(abs(b['x0'] - bracket['x0']) < space and abs(b['y'] - bracket['y']) < space for b in found):
+            found.append(bracket)
     return found
 
 
@@ -168,6 +217,12 @@ def mark_triplets(layers: dict, heads: list[dict]) -> list[dict]:
         side, other = ('up', 'down') if down else ('down', 'up')
         ways = [stem['direction'] for head in own for stem in head['stems']]
         two = ways.count(side) >= 2 and other in ways
+        if two and bracket.get('inclined') and len(own) == 3:
+            # A single descending melody can change stem direction at the middle staff line.
+            a, b, c = sorted(own, key=lambda h: h['cx'])
+            if (b['cx'] - a['cx'] > space and abs(b['cx'] - (a['cx'] + c['cx']) / 2) < 0.5 * space
+                    and all(len(n['stems']) == 1 and not n.get('hollow') for n in own)):
+                two = False
         for head in own:
             mine = [stem['direction'] for stem in head['stems']] or ['']
             if two:
