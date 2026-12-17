@@ -46,6 +46,14 @@ class ExpressionTest(unittest.TestCase):
         syllables = [dict(band=(0, i), x0=200, x1=220) for i in range(2)]
         self.assertEqual(expression.without_markings(syllables, marks, [words[-2], lyrics[4]]), syllables[1:])
 
+    def test_opening_tempo(self):
+        for label, x, y in [('Andante', 20, -450), ('Allegro', -40, 20), ('Allegretto;', 20, 20)]:
+            mark, = expression.vector([_word(label, x, y, 70)], _STAVES)
+            self.assertEqual(mark['mark'], label.rstrip(';').lower())
+            self.assertTrue(mark['opening'])
+            self.assertEqual(mark['target_x'], _STAVES[0]['x0'])
+            self.assertEqual(mark['x'], x + 35)
+
 
 class ScanTest(unittest.TestCase):
     def test_no_ocr(self):

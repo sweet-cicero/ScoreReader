@@ -18,6 +18,10 @@ _NAMES.update({
 })
 _STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'gradual'}
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
+_TEMPOS = frozenset({
+    'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
+    'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
+})
 
 
 @lru_cache(maxsize=512)
@@ -35,7 +39,7 @@ def normalize(text: str) -> str | None:
 
 
 def _key(text: str) -> str:
-    return text.lower().strip('() ,*').replace('.', '')
+    return text.lower().strip('() ,*:;').replace('.', '')
 
 
 def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
@@ -48,7 +52,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         word = row[j]
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
             break
-        token = word['text'].strip()
+        token = word['text'].strip().rstrip(':;')
         if not token or (j > start and not any(c.isalpha() for c in token)):
             break
         words.append(token)
@@ -82,6 +86,12 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     return False
 
 
+def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
+    # An opening tempo can precede a long introduction or start above an indented staff.
+    top = (staff['lines'] if 'lines' in staff else staff['rows'])[0]
+    return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -113,19 +123,22 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             for index, staff in enumerate(staves):
                 lines = staff['lines'] if 'lines' in staff else staff['rows']
                 space = (lines[4] - lines[0]) / 4
-                if space <= 0 or not staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space:
+                opening = index == 0 and mark in _TEMPOS and _opening(x0, x1, y, staff, space)
+                if space <= 0 or not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
                     continue
                 distance = abs(y - lines[2]) / space
                 # The first tempo can sit over the part labels at the left edge of a system.
                 reach = 18 if y < lines[0] and abs(x0 - staff['x0']) <= 4 * space else 12
-                if 2.1 <= distance <= reach and 0.38 * space <= height <= 4.5 * space:
-                    choices.append((distance, index, space))
+                if distance >= 2.1 and (opening or distance <= reach) and 0.38 * space <= height <= 4.5 * space:
+                    choices.append((distance, index, space, opening))
             if choices:
-                _, index, space = min(choices)
+                _, index, space, opening = min(choices)
                 # A long phrase starts at the affected note. Navigation commands end at the jump.
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
-                marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index,
+                if opening:
+                    target = staves[0]['x0']
+                marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=[x0, top, x1, bottom]))
     return marks
 
@@ -179,7 +192,7 @@ def _crops(ink, space: float, staves: list[dict]):
         cx, cy = x + w / 2, y + h / 2
         d = min((abs(s['rows'][2] - cy) for s in staves if s['x0'] - space <= cx <= s['x1'] + space),
                 default=float('inf'))
-        if not 2.35 * space <= d <= 18 * space:
+        if not (2.35 * space <= d <= 18 * space or _opening(x, x + w, cy, staves[0], space)):
             continue
         crop = ink[y:y + h, x:x + w]
         if 0.07 <= cv2.countNonZero(crop) / crop.size <= 0.63:
