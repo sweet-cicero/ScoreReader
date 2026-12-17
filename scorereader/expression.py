@@ -1487,6 +1487,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     _repeat_titles(ink, words, staves, directions)
     if exe:
         beats = metronome.scan(layers, staves, words)
+        for beat in beats:
+            if phrase := scan_tempo.before_beat(ink, beat, directions):
+                directions.append(phrase)
         for direction in directions:
             if direction['mark'] not in _TEMPOS:
                 continue

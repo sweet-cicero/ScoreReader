@@ -1,10 +1,11 @@
 """Check handwritten tempo instructions near the top staff line."""
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from scorereader.scan_tempo import changes
+from scorereader.scan_tempo import before_beat, changes
 
 
 class TempoTest(unittest.TestCase):
@@ -24,3 +25,16 @@ class TempoTest(unittest.TestCase):
         self.assertEqual((mark['mark'], mark['text'], mark['staff']), ('ritardando', 'rit.', 0))
         ink[:, 111:] = 0
         self.assertFalse(list(changes(ink, [staff])))
+
+    def test_tempo_words_touch_the_metronome_crop(self):
+        ink = np.zeros((120, 350), np.uint8)
+        for x in range(35, 180, 16):
+            cv2.rectangle(ink, (x, 50), (x + 8, 70), 1, -1)
+        beat = dict(box=[200, 49, 300, 70], target_x=35, staff=0)
+        with patch('scorereader.ocr._line', return_value=[('Not',), ('too',), ('slowly.',)]) as read:
+            mark = before_beat(ink, beat, [])
+            self.assertEqual((mark['mark'], mark['text'], mark['target_x']), ('not-too-slowly', 'Not too slowly.', 35))
+            self.assertIsNone(before_beat(ink, beat, [mark]))
+            read.assert_called_once()
+        with patch('scorereader.ocr._line', return_value=[('Choir',)]):
+            self.assertIsNone(before_beat(ink, beat, []))

@@ -1,4 +1,4 @@
-"""Read a handwritten rit. immediately above a staff."""
+"""Read tempo instructions near a staff or a metronome mark."""
 from __future__ import annotations
 
 import cv2
@@ -67,3 +67,63 @@ def changes(ink, staves: list[dict]):
                     yield dict(mark='ritardando', text=text, staff=i, target_x=x0 + space,
                                x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
                     break
+
+
+def _prefix(ink, beat: dict) -> tuple | None:
+    left, top, _, bottom = map(round, beat['box'])
+    height = bottom - top
+    start = max(0, left - 20 * height)
+    row = max(0, top - height)
+    strip = ink[row:bottom + height // 2, start:left]
+    if not strip.size:
+        return None
+    rects = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+    # Exclude the parenthesis around the beat unit and any staff stems.
+    letters = sorted((x, y, w, h) for x, y, w, h, _ in rects
+                     if 0.32 * height < h < 1.32 * height and w < 1.7 * height
+                     and abs(row + y + h - top) < 1.45 * height and row + y + h > top)
+    right = left - start
+    run = []
+    for x, y, w, h in reversed(letters):
+        if right - x - w > (1 if run else 2.5) * height:
+            break
+        run.append((x, y, w, h))
+        right = x
+    if len(run) < 3:
+        return None
+    x0, y0 = right, min(y for _, y, _, _ in run)
+    x1, y1 = max(x + w for x, _, w, _ in run), max(y + h for _, y, _, h in run)
+    for x, y, w, h, _ in rects:
+        if x0 <= x < x1 + 0.28 * height and y0 <= y < y1 and 0.08 * height < h < 0.4 * height:
+            x1, y1 = max(x1, x + w), max(y1, y + h)
+    return start + x0, row + y0, start + x1, row + y1
+
+
+def before_beat(ink, beat: dict, directions: list[dict]) -> dict | None:
+    """Read a tempo phrase that the OCR crop joined to a metronome mark."""
+    from .expression import _TEMPOS, normalize
+    from .ocr import _line
+
+    box = _prefix(ink, beat)
+    if not box:
+        return None
+    x0, y0, x1, y1 = box
+    if any(m['mark'] in _TEMPOS and m['staff'] == beat['staff']
+           and x0 <= m['x'] <= x1 and y0 <= m['y'] <= y1 for m in directions):
+        return None
+    crop = ink[y0:y1, x0:x1]
+    raw = cv2.copyMakeBorder(255 - 255 * crop, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        text = ' '.join(item[0] for item in _line(raw, lang='eng', psm='7'))
+    except OSError:
+        return None
+    # In Modᵗᵒ the two raised letters can look like one symbol above an underline.
+    if text.startswith('Mod') and text[3:] and not any(c.isalpha() for c in text[3:]):
+        end = crop[:, 3 * crop.shape[1] // 4:]
+        if end[:len(end) // 2].any() and end[-len(end) // 4:].sum(axis=1).max() >= 0.6 * end.shape[1]:
+            text = 'Modᵗᵒ'
+    mark = normalize(text)
+    if mark not in _TEMPOS:
+        return None
+    return dict(mark=mark, text=text, box=list(box), staff=beat['staff'], target_x=beat['target_x'],
+                x=(x0 + x1) / 2, y=(y0 + y1) / 2)
