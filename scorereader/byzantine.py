@@ -1861,7 +1861,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         else:
             words = page.extract_words(x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'])
             words = [w for w in words if not _is_byz_font(w.get('fontname', ''), family)]
-        words.extend(byz_repeats.annotations(page))
+        words.extend(byz_repeats.annotations(page, words))
         page_text = ' '.join(w['text'] for w in words[:40])
 
     all_rows = _cluster_rows(byz_items)
