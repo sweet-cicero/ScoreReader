@@ -148,6 +148,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         for note in list(_unprinted_sharps(bare, own, staff['space'], (bars or {}).get(st, ()))):
             note['sign'] = None
         _flat_chords(layers, own, staff)
+        for extra in _repeat_natural(layers, own, staff):
+            heads.append(extra)
+            own.append(extra)
     for note in heads[:]:
         staff = staves[note['staff']]
         space = staff['space']
@@ -489,6 +492,62 @@ def _flat_chords(layers, heads, staff):
                 and upper['stems'][0]['direction'] == 'up' and _flat_place(layers, upper, staff) == pitch):
             _raise_note(upper, staff, pitch)
             upper['sign'] = -1
+
+
+def _repeat_natural(layers, heads, staff):
+    """Recover a quarter note when its natural touches two ledger lines."""
+    if 'grey' not in layers:
+        return
+    space = staff['space']
+    grey = layers['grey']
+    samples = [h for h in heads if h.get('sign') == 0 and h['place'] >= 8 and not h['hollow']
+               and len(h.get('ledgers') or ()) >= 2 and not h.get('dot') and h.get('tails') == {'up': 0}
+               and len(h['stems']) == 1 and h['stems'][0]['direction'] == 'up']
+    for sample in samples:
+        # Use the printed note and its natural together as the template.
+        x, y = sample['cx'], sample['cy']
+        a, b = round(x - 1.8 * space), round(x + space)
+        t, u = round(y - 2 * space), round(y + 1.5 * space)
+        pad, drift = round(0.8 * space), round(0.23 * space)
+        if a < 0 or b > grey.shape[1] or t < drift or u + drift > grey.shape[0]:
+            continue
+        tile = grey[t:u, a:b]
+        if tile.std() < 20:
+            continue
+        for lower in heads:
+            if (sample.get('triplet') or lower.get('triplet')
+                    or not 3 * space < lower['cx'] - x < 16 * space or lower['hollow'] or lower.get('dot')
+                    or lower.get('tails') != {'down': 0} or len(lower['stems']) != 1
+                    or lower['stems'][0]['direction'] != 'down' or lower['cy'] - y < 2 * space):
+                continue
+            # An existing upper voice at this attack excludes a missing note.
+            if any(abs(h['cx'] - lower['cx']) < space and any(s['direction'] == 'up' for s in h['stems'])
+                   for h in heads):
+                continue
+            shift = round(lower['cx'] - x)
+            left, right = a + shift - pad, b + shift + pad
+            if left < 0 or right > grey.shape[1]:
+                continue
+            patch = grey[t - drift:u + drift, left:right]
+            scores = cv2.matchTemplate(patch, tile, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (i, j) = cv2.minMaxLoc(scores)
+            if score < 0.9:
+                continue
+            dx, dy = left + i - a, j - drift
+            note = dict(staff=sample['staff'], staff_ref=staff, cx=x + dx, cy=y + dy, place=sample['place'],
+                        x0=sample['x0'] + dx, x1=sample['x1'] + dx, y0=sample['y0'] + dy, y1=sample['y1'] + dy,
+                        hollow=False, hole=0.0, tails={'up': 0}, dot=False, flag_ink=[], sign=0,
+                        ledgers=[line + dy for line in sample['ledgers']], paired_attack=lower['cx'])
+            # Require the opening of the natural at the repeated note.
+            if not any(0.19 < w < 0.52 and 0.42 < h < 0.88 and fill > 0.72
+                       and 0.85 * space < note['cx'] - cx < 2 * space and abs(note['cy'] - cy) < 0.35 * space
+                       for cx, cy, w, h, fill in _openings(layers['bare'], note, space)):
+                continue
+            stem = sample['stems'][0]
+            note['stems'] = [dict(direction='up', x=stem['x'] + dx, end=stem['end'] + dy,
+                                  length=y - stem['end'], marks=[], beam_only=False)]
+            lower['paired_attack'] = lower['cx']
+            yield note
 
 
 def _ledger_sharp(layers, note, space):

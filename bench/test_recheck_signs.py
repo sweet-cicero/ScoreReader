@@ -192,3 +192,41 @@ def test_open_flag_is_not_a_short_flat():
     ink[56:59, 129:138] = 1
     ink[59:68, 136:138] = 1
     assert not scan_signs._small_flat(ink, note, 20)
+
+
+def _natural_pair():
+    bare = np.zeros((200, 324), np.uint8)
+    staff = dict(rows=[120, 140, 160, 180, 200], space=20)
+    note = dict(staff=0, cx=100, cy=70, x0=89, x1=111, y0=61, y1=79, place=9,
+                sign=0, hollow=False, stems=[dict(direction='up', x=111, end=26)],
+                tails={'up': 0}, ledgers=[80, 100], crisp_page=True)
+    lower = dict(staff=0, cx=255, cy=180, place=-2, sign=None, hollow=False,
+                 stems=[dict(direction='down', x=244, end=240)], tails={'down': 0}, crisp_page=True)
+    for x in (100, 260):
+        bare[26:71, x + 10:x + 13] = 1
+        bare[61:80, x - 11:x + 12] = 1
+        bare[78:82, x - 28:x + 18] = 1
+        bare[98:102, x - 28:x + 18] = 1
+        bare[45:81, x - 32:x - 28] = 1
+        bare[58:100, x - 20:x - 16] = 1
+        bare[58:64, x - 32:x - 16] = 1
+    return dict(staves=[staff], bare=bare, grey=255 - bare * 255), [note, lower]
+
+
+def test_repeated_quarter_with_a_natural_above_two_ledger_lines():
+    layers, heads = _natural_pair()
+    scan_signs.recover(layers, heads)
+    assert len(heads) == 3
+    added = heads[-1]
+    assert (added['cx'], added['place'], added['sign']) == (260, 9, 0)
+    assert added['paired_attack'] == heads[1]['cx']
+    scan_signs.recover(layers, heads)
+    assert len(heads) == 3
+
+
+def test_require_the_natural_at_the_second_attack():
+    layers, heads = _natural_pair()
+    layers['bare'][45:78, 228:244] = 0
+    layers['grey'] = 255 - layers['bare'] * 255
+    scan_signs.recover(layers, heads)
+    assert len(heads) == 2
