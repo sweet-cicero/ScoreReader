@@ -29,6 +29,22 @@ class ScanMarkingsTest(unittest.TestCase):
         with patch('scorereader.symbols._way', side_effect=strokes):
             self.assertIsNone(_glued_whole(layers, mark))
 
+    def test_flag_tip_between_two_voices(self):
+        from scorereader.symbols import _share_stems
+
+        def head(x, y, radius, blob, stems):
+            return dict(kind='head', cx=x, cy=y, x0=x - radius, x1=x + radius,
+                        y0=y - radius, y1=y + radius, blob=blob, stems=stems)
+
+        stem_up = dict(direction='up', x=110, end=30)
+        stem_down = dict(direction='down', x=90, end=190)
+        high = head(100, 100, 10, 1, [stem_up, stem_down])
+        low = head(100, 120, 10, 1, [stem_up, stem_down])
+        tip = head(94, 174, 6, 2, [dict(direction='up', x=102, end=90)])
+        _share_stems([high, low, tip], 20)
+        self.assertEqual(high['stems'], [stem_up])
+        self.assertEqual(low['stems'], [stem_down])
+
     def test_unmarked_score(self):
         self.assertEqual(self.read(drawn_check.draw()), [])
 

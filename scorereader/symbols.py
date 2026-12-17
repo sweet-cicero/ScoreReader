@@ -2736,6 +2736,21 @@ def _share_stems(marks: list[dict], space: float) -> None:
         if len(members) < 2 or {stem['direction'] for mark in members for stem in mark['stems']} != {'up', 'down'}:
             continue
         members.sort(key=lambda mark: mark['cy'])
+        # A curved flag tip can look like a small third head. It must not move the split between voices.
+        if len(members) == 3:
+            for tip, a, b, direction in ((members[2], members[1], members[0], 'down'),
+                                         (members[0], members[1], members[2], 'up')):
+                if (a['blob'] != b['blob'] or tip['blob'] == a['blob']
+                        or abs(a['cx'] - b['cx']) > 0.3 * space or abs(a['cy'] - b['cy']) < 0.75 * space
+                        or abs(tip['cy'] - a['cy']) < 1.8 * space
+                        or any(len(head['stems']) != 2 for head in (a, b))
+                        or len(tip['stems']) != 1 or tip['stems'][0]['direction'] == direction
+                        or any(tip[axis + '1'] - tip[axis + '0'] + 1 > 0.75 * space for axis in 'xy')):
+                    continue
+                if any(stem['direction'] == direction and tip['x0'] <= stem['x'] <= tip['x1']
+                       and abs(stem['end'] - tip['cy']) <= space for stem in a['stems']):
+                    members = members[:2] if direction == 'down' else members[1:]
+                    break
         middle = (members[0]['cy'] + members[-1]['cy']) / 2
         centre = sum(mark['cx'] for mark in members) / len(members)
         for index, mark in enumerate(members):
