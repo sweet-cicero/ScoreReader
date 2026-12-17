@@ -290,6 +290,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     break
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
 
+    if 'rows' in staff and symbol['mark'] in WORDS and 'box' in symbol:
+        # A long word that starts at the downbeat can extend over the next note.
+        left, _, right, _ = symbol['box']
+        lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
+        if (right - left >= 6 * space and lead.bar == first.bar and lead.onset == 0
+                and abs(lead.x - left) <= 1.5 * space):
+            first = lead
     if 'rows' not in staff and symbol['mark'] in WORDS and 'box' in symbol:
         # A prefix can place the first word over the downbeat and the abbreviation over the next note.
         left = symbol['box'][0]
@@ -462,6 +469,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     below_choir = _levels_below_choir(staves, marks)
     for symbol in sorted(marks, key=lambda m: (m['x'], m['y'])):
         mark = symbol['mark']
+        # The text reader and the glyph reader can both report the same word.
+        if mark in WORDS and 'box' not in symbol and any(
+                m['mark'] == mark and 'box' in m and m['box'][0] <= symbol['x'] <= m['box'][2]
+                and m['box'][1] <= symbol['y'] <= m['box'][3] for m in marks):
+            continue
         if mark not in LEVELS and mark not in WORDS and mark not in HAIRPINS:
             continue
         owner = _owner(staves, symbol, marks, anchors, below_choir)

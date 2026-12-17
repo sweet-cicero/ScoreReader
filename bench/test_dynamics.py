@@ -279,6 +279,13 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, marks)
         self.assertEqual(level['staff'], 0)
 
+    def test_two_readings_of_a_long_change_on_the_downbeat(self):
+        marks = [dict(mark='decresc.', x=133, y=80),
+                 dict(mark='decresc.', x=130, y=80, box=[90, 72, 170, 88], text='decresc.')]
+        change, = attach(self.staves, self.bars, marks)
+        self.assertEqual((change['onset'], change['text']), (0, 'decresc.'))
+        self.assertEqual(len(self.bars[0][0]['dynamics']), 1)
+
     def test_shared_opening_level(self):
         self.staves[0].update(system=0, number=0)
         self.staves[1].update(system=0, number=1, rows=self.staves[1].pop('lines'))
