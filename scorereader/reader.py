@@ -180,6 +180,7 @@ def voice_rests(staff: dict, built: list[list[dict]], plan: list, bars: list[flo
             before = [note['onset'] + note['length'] for note in own if note['x'] < block['x0']]
             after = [note['onset'] for note in own if note['x'] > block['x1']]
             begin, until = max(before, default=Fraction(0)), min(after, default=end)
+            begin = _music.rest_gap_start(built[number], block, voice, begin, until)
             if until > begin:
                 gaps[voice] = (begin, until)
         if quarter:
