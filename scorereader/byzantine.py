@@ -1442,6 +1442,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['_dotted'] = True
             if has_antikenoma:
                 events[last_i]['_antikenoma'] = True
+                if 'hapli' in times:
+                    events[last_i]['_hapli'] = True
 
             # Handle barlines and inline martyriai immediately following this neume!
             slot_items = standalone.get(qi, [])
@@ -1464,6 +1466,14 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                             step_l, alt, oct_, midi = _dia_to_pitch(cur_dia, alter_map)
                             events[-1].update(dia=cur_dia, step=step_l, alter=alt, octave=oct_, midi=midi)
                     pending_bar = True
+
+            # A hapli before the gorgon at a held cadence gives the pair two beats.
+            if family == 'EZ' and pending_bar and 'klasma' in times and first_i >= 2:
+                lead, turn = events[first_i - 2:first_i]
+                if (lead.get('_hapli') and lead['length'] == 1 and turn['length'] == Fraction(1, 2)
+                        and turn['dia'] == events[first_i]['dia'] and not turn['bar_before']
+                        and not events[first_i]['bar_before']):
+                    lead['length'] = Fraction(3, 2)
 
     # Two-pass pitch re-anchoring:
     # 1) When the page lacked an explicit header base pitch, re-run from init_dia + shift so ALL notes

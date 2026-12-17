@@ -1,0 +1,97 @@
+"""Check navigation instructions near sung entries and phrase boundaries."""
+import unittest
+from fractions import Fraction
+
+from scorereader import byzantine, byz_repeats, expression, markings, vector
+
+
+def _staff(y=100, system=0):
+    return dict(lines=[y + i * 10 for i in range(5)], x0=20, x1=500, system=system)
+
+
+def _note(x, onset=0, length=1, voice=1):
+    return dict(x=x, onset=Fraction(onset), length=Fraction(length), voice=voice)
+
+
+def _words(text, x, y, width=30):
+    return [dict(text=t, x0=x + i * width, x1=x + (i + 1) * width - 2, top=y - 7, bottom=y + 7)
+            for i, t in enumerate(text.split())]
+
+
+class NavigationPositionTest(unittest.TestCase):
+    def test_count_above_first_sung_note(self):
+        for opening in ([], [dict(notes=[], rests=[_note(60, length=4)])]):
+            bars = opening + [dict(notes=[_note(140), _note(166, 1)])]
+            signs = expression.vector(_words('(Twice)', 125, 70), [_staff()])
+            event, = markings.attach([_staff()], {0: bars}, signs)
+            self.assertEqual((event['bar'], event['onset']), (len(opening), 0))
+
+    def test_shared_jump(self):
+        bars = [dict(notes=[_note(410, voice=2), _note(415)])]
+        event, = markings.attach([_staff()], {0: bars}, [dict(mark='da-capo-al-fine', x=420, y=165)])
+        self.assertEqual((event['voice'], event['placement']), (1, 'below'))
+
+    def test_instruction_over_a_second_ending(self):
+        bars = [dict(notes=[_note(75), _note(180, 1)]), dict(notes=[_note(225, length=4)])]
+        signs = expression.vector(_words('Repeat as needed', 180, 70), [_staff()])
+        event, = markings.attach([_staff()], {0: bars}, signs)
+        self.assertEqual((event['bar'], event['onset']), (1, 0))
+
+    def test_instruction_over_an_entry(self):
+        bars = [dict(notes=[_note(75), _note(100, 1)])]
+        signs = expression.vector(_words('Repeat as needed', 60, 70), [_staff()])
+        event, = markings.attach([_staff()], {0: bars}, signs)
+        self.assertEqual((event['bar'], event['onset']), (0, 0))
+
+    def test_capitals_between_staves(self):
+        staves = [_staff(), _staff(240)]
+        sign, = expression.vector(_words('TWICE', 490, 191), staves)
+        self.assertEqual((sign['staff'], sign['target_x']), (0, 500))
+
+    def test_quoted_refrain_between_systems(self):
+        staves = [_staff(), _staff(200, 1)]
+        sign, = expression.vector(_words('REPEAT: “We magnify...”', 380, 171), staves)
+        self.assertEqual((sign['staff'], sign['target_x']), (0, 500))
+
+    def test_second_title_at_the_end_of_the_bar(self):
+        bars = [dict(notes=[_note(104, length=3)], rests=[_note(193, 3)]), dict(notes=[_note(275)])]
+        signs = expression.vector(_words('Repeat “Save us,” then “Both now”', 60, 70), [_staff()])
+        event, = markings.attach([_staff()], {0: bars}, signs)
+        self.assertEqual((event['bar'], event['onset']), (0, 4))
+
+    def test_fine_above_a_closing_repeat(self):
+        staves = [_staff(), dict(_staff(220, 1), repeat_edges=[(465, 'repeat_backward')])]
+        sign, = expression.vector(_words('Fine', 450, 179), staves)
+        self.assertEqual(sign['staff'], 1)
+
+    def test_dashed_barline(self):
+        staff = dict(_staff(), gap=10, index=0, top=100, bottom=140)
+        strokes = [dict(top=y, bottom=y + 8, x=160) for y in (100, 115, 130)]
+        self.assertEqual(vector._short_barlines([staff], strokes, []), {0: 0})
+        strokes[1]['x'] += 4
+        self.assertEqual(vector._short_barlines([staff], strokes, []), {})
+
+    def test_octave_ison_after_a_unison(self):
+        unison = dict(x=100, place=-2, stem_x=105, head=dict(lyric='Lord'))
+        octaves = [dict(x=118, place=p, stem_x=None, head=dict(breve=True, hollow=True)) for p in (-9, -2)]
+        bar = [[unison], octaves]
+        marks, = vector._drones([bar], [], 10)
+        self.assertEqual(bar, [[unison]])
+        self.assertEqual([(m['x'], m['place']) for m in marks], [(100, -9)])
+
+    def test_neanes_count(self):
+        row = dict(y=100, top=80, size=20, items=[dict(font='Neanes')])
+        for y, side in [(91, 'above'), (97, 'below')]:
+            _, signs = byz_repeats.read(_words('(Twice)', 200, y), [row], [dict(row=0)])
+            self.assertEqual(signs[0]['placement'], side)
+
+    def test_held_cadence_with_hapli(self):
+        signs = [('!', 100), (':', 118), ('}', 118), ('!', 125), ('S', 143), ('0', 150), ('a', 168), ('v', 188)]
+        items = []
+        for i, (code, x) in enumerate(signs):
+            width = 18 if code in '!0v' else 0
+            items.append(dict(x0=x, x1=x + width, cx=x + width / 2, top=140, bottom=160,
+                              size=20, font='EZPsaltica', code=ord(code), text='', _ord=i))
+        rows = byzantine._cluster_rows(items)
+        notes, _ = byzantine._attach_modifiers_and_emit(rows, 'EZ', 31, 'diatonic_di')
+        self.assertEqual([n['length'] for n in notes], [Fraction(3, 2), Fraction(1, 2), 2])

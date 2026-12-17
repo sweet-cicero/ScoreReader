@@ -442,7 +442,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
                 left, _, right, _ = symbol['box']
                 first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)
-                if first is not None and symbol.get('after_note') and left <= first <= right:
+                if (first is not None and symbol.get('after_note') and left <= first <= right
+                        and abs(symbol['target_x'] - first) <= space):
                     # A count above the first sung note can follow a silent measure.
                     symbol = dict(symbol, target_x=first, after_note=False)
                 elif (first is not None and first < left - space

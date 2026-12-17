@@ -303,7 +303,11 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if count and y - rows[row]['y'] > 3 * height:
             continue
         seen.add((row, text))
-        repeats.append(dict(mark='repeat', text=text, staff=row, placement='below',
+        # A count beside Neanes notation can sit above the neume ink and below the font box center.
+        melody = rows[row]
+        above = (count and any(it.get('font') == 'Neanes' for it in melody.get('items', ()))
+                 and y < melody['y'] - 0.4 * melody['size'])
+        repeats.append(dict(mark='repeat', text=text, staff=row, placement='above' if above else 'below',
                             x=(x0 + x1) / 2, y=y, box=[x0, top, x1, bottom]))
     return expression.without_markings(words, repeats), repeats
 

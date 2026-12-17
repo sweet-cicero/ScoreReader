@@ -408,6 +408,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     center = (x0 + x1) / 2
+    # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
+    if count and text.isupper() and 'lines' in staves[0]:
+        y -= 0.09 * (bottom - top)
     previous = []
     for index, staff in enumerate(staves):
         lines = staff['lines'] if 'lines' in staff else staff['rows']
@@ -435,6 +438,12 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         if text.lower() == 'when repeated immediately':
             # The bracket starts at the first note of the optional ending.
             target = x0 + space
+        elif quoted and text.lower().startswith('repeat:') and x1 >= staff['x1'] - 4 * space:
+            # A quoted refrain between systems follows the last note of the previous system.
+            if (y < lines[0] and index and 'system' in staff
+                    and staves[index - 1].get('system') != staff['system']):
+                continue
+            target = staff['x1']
         elif x1 >= staff['x1'] - reach * space or refers_back or refrain or footer:
             target = staff['x1']
         elif x1 <= staff['x0']:
@@ -676,6 +685,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     if normalize(text) == 'repeat':
                         # Keep the musical anchor on the command and its title.
                         text, box = _repeat_suffix(text, box, row[end:])
+                        # The two titles can span a phrase that ends at an interior double barline.
+                        if text.lower().startswith('repeat “') and '” then “' in text.lower():
+                            location.update(target_x=box[2], after_note=True)
                         marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
                         if tempo:
                             bounds = [tempo[k] for k in ('x0', 'top', 'x1', 'bottom')]
@@ -700,6 +712,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
                 distance = abs(y - lines[2]) / space
+                # A Fine between systems can sit above the closing repeat in the lower system.
+                if mark == 'fine' and distance >= 2.1 and y < lines[0] and any(
+                        kind == 'repeat_backward' and x0 <= edge <= x1
+                        for edge, kind in staff.get('repeat_edges', ())):
+                    distance = max(2.1, distance - 1)
                 # A cut through the next stem can leave the tempo above a blank strip between systems.
                 if (mark == 'ritardando' and index and 'rows' in staff and 'top' in staff
                         and bottom == staves[index - 1].get('bottom') and staff['top'] > bottom):

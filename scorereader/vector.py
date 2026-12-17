@@ -2912,7 +2912,7 @@ def _displaced_wholes(plan: list, gap: float) -> None:
 
 def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) -> dict[int, int]:
     """Find short barlines that repeat across staves or systems."""
-    groups, single = {}, {}
+    groups, single, bars = {}, {}, {}
     for staff in staves:
         gap = staff['gap']
         index = staff['index']
@@ -2926,6 +2926,15 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
                 continue
             start = (stroke['top'] - staff['top']) / gap
             end = (stroke['bottom'] - staff['top']) / gap
+            # Three equal dashes can span the staff with an equal gap between them.
+            if abs(start) <= 0.1 and 0.65 < end - start < 0.9 and number + 2 < len(upright):
+                middle, bottom = upright[number + 1:number + 3]
+                if (abs(bottom['bottom'] - staff['bottom']) < 0.3 * gap
+                        and all(abs(part['x'] - x) < 0.1 * gap
+                                and abs(part['top'] - stroke['top'] - step * gap) < 0.25 * gap
+                                and abs(part['bottom'] - stroke['bottom'] - step * gap) < 0.25 * gap
+                                for part, step in ((middle, 1.5), (bottom, 3)))):
+                    bars[number] = index
             # Some chant scores use a tick across the top line or a stroke down to the middle line.
             tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.23
             if not tick and not (abs(start) <= 0.12 and abs(end - 2) <= 0.12):
@@ -2937,7 +2946,6 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
             if (solo and any(h['cx'] < x for h in local)
                     and not any(h['x0'] - gap <= x <= h['x1'] + gap for h in local)):
                 single.setdefault(tick, []).append((number, index, x, gap))
-    bars = {}
     for group in groups.values():
         for number, index, x, gap in group:
             if any(other != index and abs(x - xx) <= 0.1 * gap for _, other, xx, _ in group):
@@ -3446,9 +3454,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     # A whole rest can delay an entry by four quarters or fill a silent bar.
                     if length < 4 and abs(offset) < 0.55:
                         centered.setdefault(index, {})[x] = length
-                    elif width >= 2 and length == 4 and abs(offset) <= 1.1:
+                    elif length == 4 and abs(offset) <= 1.1:
                         whole_rests.setdefault(index, []).append(x)
-                        if abs(offset) < 0.55:
+                        if width >= 2 and abs(offset) < 0.55:
                             whole_entries.append((index, x, staff['gap']))
                     elif width >= 2 and length == 4 and abs(offset) >= 1.49:
                         voice_wholes.setdefault(index, []).append((x, 1 if offset < 0 else 2))
@@ -4070,6 +4078,16 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             if not bare:
                 continue
             low = min(bare, key=lambda event: event['place'])
+            if (place and len(column) == len(bare) == 2 and len(bar[place - 1]) == 1
+                    and all(e['head'].get('breve') and not e['head'].get('lyric') for e in column)):
+                # An octave pair can show the ison just after a unison on the upper pitch.
+                previous = bar[place - 1][0]
+                high = max(bare, key=lambda event: event['place'])
+                if (previous['stem_x'] is not None and previous['place'] == high['place'] == low['place'] + 7
+                        and high['x'] - previous['x'] < 2.2 * gap):
+                    found.append(dict(low, x=previous['x']))
+                    column.clear()
+                    continue
             following = bar[place + 1] if place + 1 < len(bar) else []
             after = following[0]['x'] if following else None
             alone = len(column) == 1 and not low['head'].get('lyric') and (
