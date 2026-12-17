@@ -90,6 +90,51 @@ class VectorVoiceRestTest(unittest.TestCase):
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         self.assertEqual(check_split(result['parts'], result['names']), {})
 
+    def test_quarter_rest_above_a_sustained_bass_note(self):
+        staves = [dict(x0=30, x1=320, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 190)]
+        lines = [dict(x=30, top=80, bottom=214)]
+        signs = []
+
+        def sign(kind, x, y):
+            signs.append(dict(kind=kind, x=x - 3, y=y, wide=6, size=24))
+
+        sign('clef G', 40, 98)
+        sign('clef F', 40, 196)
+        sign('rest 1', 80, 92)
+        sign('rest 1', 88, 187)
+        sign('head half', 80, 205)
+        lines.append(dict(x=77, top=205, bottom=226))
+        for x in (130, 180, 230):
+            for y in (92, 196):
+                sign('head black', x, y)
+                lines.append(dict(x=x + 3, top=y - 21, bottom=y))
+            for y in ([98] if x == 130 else [98, 205]):
+                sign('head black', x, y)
+                lines.append(dict(x=x - 3, top=y, bottom=y + 21))
+        sign('dynamic mp', 74, 173)
+        for y in (64, 165):
+            sign('dynamic p', 124, y)
+        wedges = [dict(mark='crescendo', x=180, x2=230, y=y) for y in (64, 165)]
+        result = vector._read(staves, signs, [], lines, [], [], '', wedges=wedges)
+        for part in result['parts']:
+            self.assertEqual([(r['voice'], r['onset'], r['length']) for r in part[0]['rests']], [(1, 0, 1)])
+            self.assertEqual([n['onset'] for n in part[0]['notes'] if n['voice'] == 1], [1, 2, 3])
+        levels = sorted((m['staff'], m['voice'], m['mark'], m['onset'], m.get('end_onset'))
+                        for m in result['dynamics'])
+        self.assertEqual(levels, [(0, 1, 'crescendo', 2, 3), (0, 1, 'p', 1, None),
+                                  (1, 1, 'crescendo', 2, 3), (1, 1, 'p', 1, None), (1, 2, 'mp', 0, None)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_displaced_rest_needs_matching_rhythm_and_staff(self):
+        bar = [[dict(x=80, voice=2, length=2)], [dict(x=130, voice=1, length=1)],
+               [dict(x=180, voice=1, length=1), dict(x=180, voice=2, length=1)]]
+        for rests in ([], [{80: 2}], [{90: 1}]):
+            self.assertFalse(vector._delayed_entry(bar, 88, 1, 1, 6, rests))
+        bar[1][0]['length'] = 2
+        self.assertFalse(vector._delayed_entry(bar, 88, 1, 1, 6, [{80: 1}]))
+
     def test_unconfirmed_leading_rest(self):
         for rest, starts in [({80: 2}, [80]), ({80: 1}, [100]), ({50: 1}, [50]), ({118: 1}, [118])]:
             bar = dict(notes=[dict(x=120, voice=1, onset=0, length=3)])

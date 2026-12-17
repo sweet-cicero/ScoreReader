@@ -439,6 +439,9 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             first = min(after, key=lambda p: (p.voice, abs(p.x - x)))
     shared = column(first)
     scan = 'rows' in staff
+    # A dynamic nearest a sounding note belongs to that voice if the other voice rests.
+    if not scan and symbol['mark'] in LEVELS and not first.rest:
+        shared = [p for p in shared if not p.rest]
     passing = scan and x - first.x > space and len({p.voice for p in shared}) == 1
     held = not scan and first.length >= 2 and x - first.x > 2 * space
     if symbol['mark'] in LEVELS and (passing or held):

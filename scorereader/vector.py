@@ -2376,21 +2376,43 @@ def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]
     return rests
 
 
-def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict) -> None:
+def _delayed_entry(bar, x, length, voice, space, peer_rests):
+    """Check a rest that the engraver moved to clear a sustained note in the other voice."""
+    if len(bar) < 3 or len(bar[0]) != 1 or len(bar[1]) != 1:
+        return False
+    held, entry = bar[0][0], bar[1][0]
+    if (held.get('rest') or entry.get('rest') or held['voice'] == voice or entry['voice'] != voice
+            or abs(held['x'] - x) > 1.5 * space or x >= entry['x'] - 0.75 * space):
+        return False
+    # The rest and entry must fill the sustained note up to the next shared attack.
+    if (held['length'] != length + entry['length']
+            or {e['voice'] for e in bar[2] if not e.get('rest')} != {1, 2}):
+        return False
+    return any(size == length and abs(held['x'] - rx) < 0.75 * space
+               for rests in peer_rests for rx, size in rests.items())
+
+
+def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict,
+                     peer_rests=()) -> None:
     """Use matching rests in two voices or on two staves to confirm a rest column."""
     for (x, length), voices in sorted(offsets.get(index, {}).items()):
         paired = len(voices) == 2
-        if not paired and not any(
+        matching = paired or any(
             other != index and voices <= pair and size == length and abs(rx - x) < 0.5 * space
             for other, columns in offsets.items() for (rx, size), pair in columns.items()
-        ):
+        )
+        if not matching and not peer_rests:
             continue
         for bar in plan:
             first = bar[0][0]['x']
             if any(min(x, first) < edge < max(x, first) for edge in barlines):
                 continue
             column = next((c for c in bar if abs(c[0]['x'] - x) < 0.75 * space), None)
-            if paired:
+            if not matching:
+                if not _delayed_entry(bar, x, length, next(iter(voices)), space, peer_rests):
+                    continue
+                column = bar[0]
+            elif paired:
                 if column:
                     continue
                 column = []
@@ -3098,7 +3120,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                if any(col[0]['x'] >= cue['x'] - 0.6 * gap for col in b)), len(plan) - 1)
                 marks[target].append(cue)
             if sys_id in offsets:
-                _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id])
+                peers = [centered[s['index']] for s in sys_st if s is not staff and s['index'] in centered]
+                _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id], peers)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             opening = []
             if len(sys_st) > 1 and melody and melody[0]:
