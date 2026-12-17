@@ -1,0 +1,55 @@
+"""Check navigation beside the music and between verses."""
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from bench.audit_markings import check_exports, check_split
+from scorereader import expression, markings, scan_navigation
+
+
+class MarginalNavigationTest(unittest.TestCase):
+    def setUp(self):
+        self.grey = np.full((470, 940), 255, np.uint8)
+        self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
+
+    def test_directions_beside_and_below_the_staff(self):
+        self.grey[90:108, 568:892:3] = 0
+        self.grey[202:220, 185:515:3] = 0
+        self.assertGreater(scan_navigation.right_edge(self.grey, 520, 80, 120, 10), 890)
+        raw = dict(left=20, right=520, lines=[[(520, y)] for y in self.staff['rows']], space=10)
+        self.assertGreater(scan_navigation.lower_margin(self.grey, raw, 45), 100)
+        first = 'Proceed to the first Hymn of Repentance.'
+        second = 'Proceed to the second Hymn of Repentance.'
+        replies = [[(text, 6, 320, 88)] for text in (first.replace('Proceed to', 'Proceedto'), second)]
+        with patch('scorereader.ocr._line', side_effect=replies):
+            result = list(scan_navigation.read(self.grey, [self.staff], 10, []))
+        self.assertEqual([m['text'] for m in result], [first, second])
+        note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=3, voice=1, x=435)
+        bars = [dict(notes=[note], key=0, clef='G', system=0)]
+        mark, = markings.attach([self.staff], {0: bars}, result[:1])
+        self.assertEqual((mark['mark'], mark['onset']), ('proceed', 3))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
+    def test_lyric_without_a_destination(self):
+        words = [dict(text='proceed', x0=65, x1=100, top=144, bottom=160)]
+        self.assertEqual(expression.vector(words, [self.staff]), [])
+
+    def test_heading_before_the_next_system(self):
+        self.grey[190:209, 24:208:3] = 0
+        following = dict(self.staff, rows=[251, 261, 271, 281, 291])
+        words = [dict(text='THIRD', x0=24, top=190)]
+        with patch('scorereader.ocr._line', return_value=[('THIRD TIME: Clergy', 4, 180, 93)]):
+            mark, = scan_navigation.read(self.grey, [self.staff, following], 10, words)
+        self.assertEqual((mark['staff'], mark['target_x']), (1, 20))
+
+    def test_keep_both_lines_of_a_repeat(self):
+        self.grey[220:240, 20:470:3] = 0
+        self.grey[244:264, 20:230:3] = 0
+        lines = ['THIRD TIME: The Clergy sing “Alleluia,” and', 'repeat “We magnify.”']
+        with patch('scorereader.ocr._line', side_effect=[[(t, 3, 210, 91)] for t in lines]):
+            mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+        self.assertEqual((mark['text'], mark['target_x']), (' '.join(lines), 520))
+        with patch('scorereader.ocr._line', return_value=[('The third time we sing', 3, 210, 91)]):
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))

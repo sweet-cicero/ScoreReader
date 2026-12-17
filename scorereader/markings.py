@@ -77,6 +77,7 @@ DIRECTIONS = {
     'leggiera-con-moto': 'leggiera con moto', 'leggiero-con-moto': 'leggiero con moto',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
     'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',
+    'proceed': 'Proceed',
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
@@ -171,7 +172,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         mark = symbol['mark']
         if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
-        owner = _staff(staves, symbol)
+        # A direction to proceed can sit entirely beyond the final barline.
+        anchor = dict(symbol, x=symbol['target_x']) if mark == 'proceed' and 'target_x' in symbol else symbol
+        owner = _staff(staves, anchor)
         if owner is None:
             continue
         i, side, space = owner
@@ -187,7 +190,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             # A caption next to a navigation sign identifies the same destination.
             continue
         bars = staff_bars.get(i, [])
-        if mark in ('repeat', 'attacca') and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
+        if mark in ('repeat', 'attacca', 'proceed') and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
             # The instruction and its dynamic level apply after the last voice releases the note.
             end = _end(bars)
             if end is None:

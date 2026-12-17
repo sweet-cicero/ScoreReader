@@ -21,6 +21,7 @@ import numpy as np
 from .metronome import beat_tops
 from .tempo_heading import heading
 from .scan_counts import keep_margin
+from . import scan_navigation
 from .staves import _line_ys, ink_mask, line_y
 
 MARGIN_X = 150       # white at the left and right of the clean page, px
@@ -43,6 +44,8 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
         return grey.shape[1]
     top = staves[0]['lines'][0][-1][1]
     bottom = staves[-1]['lines'][-1][-1][1]
+    if len(staves) == 1:
+        right = max(right, scan_navigation.right_edge(grey, end, top, bottom, space))
     start = max(0, int(top - over))
     left = int(end + 0.2 * space)
     patch = grey[start:int(bottom + under), left:]
@@ -260,7 +263,8 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
     for number, system in enumerate(systems):
         last = staves[system[-1]]
         if number + 1 == len(systems):
-            keep_under.append((_reach(ink, last, True, UNDER), None))
+            under = _reach(ink, last, True, UNDER)
+            keep_under.append((scan_navigation.lower_margin(grey, last, under), None))
             continue
         following = staves[systems[number + 1][0]]
         x0, x1 = max(last['left'], following['left']), min(last['right'], following['right'])

@@ -101,6 +101,8 @@ def normalize(text: str) -> str | None:
         return None
     if repeat_rubric(text):
         return 'repeat'
+    if re.fullmatch(r'proceed to the (?:first|second|third|fourth|next) (?:hymn|verse|refrain)(?: of [a-z ]+)?\.', text, re.I):
+        return 'proceed'
     if len(text) > 128:
         return None
     if text.lower().rstrip('.') == 'modᵗᵒ':
@@ -565,6 +567,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if not phrase:
                 continue
             end, mark, text = phrase
+            if mark == 'proceed' and ' ' not in text:
+                # A lyric can contain the verb without a musical destination.
+                continue
             if text in ('Twice', 'Third time') and not {'Twice', 'Third', 'time'} <= endings:
                 continue
             if _REFRAIN_COUNT.fullmatch(text) and not re.search('italic|oblique', word.get('fontname', ''), re.I):
@@ -1497,7 +1502,7 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
-    from . import metronome, scan_counts, scan_modifiers, scan_tempo
+    from . import metronome, scan_counts, scan_modifiers, scan_navigation, scan_tempo
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
@@ -1555,7 +1560,10 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                    and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
             directions.append(mark)
     if exe and layers.get('grey') is not None:
-        for mark in _highlighted_counts(layers['grey'], staves, layers['space']):
+        from itertools import chain
+
+        navigation = scan_navigation.read(layers['grey'], staves, layers['space'], words)
+        for mark in chain(_highlighted_counts(layers['grey'], staves, layers['space']), navigation):
             if mark.get('text') == '3X':
                 directions = [m for m in directions
                               if not scan_counts.clipped_copy(m, mark, layers['grey'], layers['space'])]
