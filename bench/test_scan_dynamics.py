@@ -115,6 +115,20 @@ def test_script_piano() -> None:
         assert [m['mark'] for m in found] == ['p'], found
 
 
+def test_pencil_over_print() -> None:
+    staff = {'rows': [145, 165, 185, 205, 225], 'x0': 0, 'x1': 480}
+    grey = np.full((300, 500), 255, np.uint8)
+    cv2.putText(grey, 'Lord', (65, 131), FONT, 1.0, 0, 2)
+    for line in staff['rows']:
+        cv2.line(grey, (0, line), (480, line), 0, 2)
+    paths = [[(70, 75), (74, 54), (83, 59), (87, 76), (102, 68), (112, 65), (110, 81)],
+             [(123, 102), (127, 78), (134, 69), (146, 62), (155, 66), (156, 78), (146, 83), (131, 83)],
+             [(233, 63), (226, 54), (220, 55), (213, 73), (214, 100)], [(199, 77), (232, 78)]]
+    cv2.polylines(grey, [np.int32(path) for path in paths], False, 232, 6)
+    found = detect({'ink': (grey < 100).astype(np.uint8), 'space': 20, 'grey': grey}, [staff])
+    assert [mark['mark'] for mark in sorted(found, key=lambda mark: mark['x'])] == ['mp', 'f'], found
+
+
 def test_large_forte() -> None:
     staff = {'rows': [155, 175, 195, 215, 235], 'x0': 0, 'x1': 450}
     for paths in ([[(83, 113), (86, 59)], [(76, 71), (118, 49)], [(86, 83), (102, 86), (119, 81)]],
@@ -270,6 +284,7 @@ if __name__ == '__main__':
     test_cursive_forte()
     test_open_bowls()
     test_script_piano()
+    test_pencil_over_print()
     test_large_forte()
     test_handwritten_words()
     test_faint_print()

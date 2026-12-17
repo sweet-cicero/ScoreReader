@@ -500,15 +500,81 @@ def _small_cresc(ink: np.ndarray, box: tuple) -> bool:
     return first @ last > 0.85
 
 
+@lru_cache(maxsize=1)
+def _pale_templates():
+    """Model the broad strokes of a soft pencil."""
+    p = [[(0, 33), (3, 15), (6, 9), (10, 3), (18, 0), (23, 4), (24, 11), (18, 16), (5, 16)]]
+    f = [[(20, 6), (14, 1), (11, 1), (5, 16), (5, 36)], [(-4, 19), (20, 20)]]
+    m = [[(0, 16), (3, 0), (10, 4), (12, 17), (20, 11), (31, 8), (30, 20)]]
+    small = [[(0, 15), (3, 4), (10, 12), (16, 6), (20, 16)]]
+    letters = [('p', p), ('f', f)]
+    for gap in (31, 38, 44):
+        letters.append(('mp', m + [[(x + gap, y + 5) for x, y in path] for path in p]))
+        letters.append(('mf', small + [[(x + gap, y - 16) for x, y in path] for path in f]))
+    templates = []
+    for name, paths in letters:
+        for width in (4, 7):
+            for slant in (-0.2, 0, 0.18):
+                ink = np.zeros((88, 120), np.uint8)
+                for path in paths:
+                    points = np.int32([(round(x + 23 + slant * y), y + 30) for x, y in path])
+                    cv2.polylines(ink, [points], False, 1, width)
+                x, y, w, h = cv2.boundingRect(ink)
+                templates.append((name, w / h, _feature(ink[y:y + h, x:x + w])))
+    return tuple(np.array(z) for z in zip(*templates))
+
+
+def _pale_marks(grey: np.ndarray, space: float, staves: list[dict], paper: int):
+    """Separate pale notes in pencil from black print and the gray edges of printed letters."""
+    dark = cv2.dilate((grey < 80).astype(np.uint8), np.ones((5, 5), np.uint8))
+    ink = (grey < min(245, paper - 10)).astype(np.uint8) & ~dark
+    boxes = {}
+    for gap in (0.06, 0.23):
+        radius = round(gap * space)
+        joined = cv2.dilate(ink, np.ones((1, 2 * radius + 1), np.uint8))
+        contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for x, y, w, h in map(cv2.boundingRect, contours):
+            x += radius
+            w -= 2 * radius
+            if not (1.2 * space < h < 3.7 * space and 1.1 * space < w < 5.2 * space and 0.4 < w / h < 2.9):
+                continue
+            if (x, y, w, h) in boxes or not _near_staff(x + w / 2, y + h / 2, space, staves):
+                continue
+            crop = ink[y:y + h, x:x + w]
+            if 0.12 < cv2.countNonZero(crop) / crop.size < 0.69:
+                boxes[x, y, w, h] = _feature(crop)
+    if not boxes:
+        return
+    names, ratios, features = _pale_templates()
+    scores = cv2.gemm(np.stack(list(boxes.values())), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([w / h for x, y, w, h in boxes])
+    scores -= 0.18 * np.abs(np.log(aspects[:, None] / ratios))
+    hits = []
+    for (x, y, w, h), row in zip(boxes, scores):
+        j = row.argmax()
+        mark = str(names[j])
+        if row[j] > (0.74 if mark == 'f' else 0.77):
+            hits.append((len(mark), row[j], x + w / 2, y + h / 2, w, mark))
+    # An isolated gray edge can look like a single letter. A two-letter mark confirms the handwriting.
+    if any(length == 2 for length, *_ in hits):
+        for length, _, x, y, w, mark in sorted(hits, reverse=True):
+            if length == 1 and any(n == 2 and abs(a - x) < width / 2 and abs(b - y) < space
+                                   for n, _, a, b, width, _ in hits):
+                continue
+            yield x, y, w, mark
+
+
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     """Use a lighter threshold for pencil and compare the strokes with handwritten letters."""
-    threshold = min(226, int(np.percentile(grey[::12, ::12], 85)) - 22)
+    paper = int(np.percentile(grey[::12, ::12], 85))
+    threshold = min(226, paper - 22)
     ink = (grey < threshold).astype(np.uint8)
     yield from _pencil_f(ink, space, staves)
     yield from _pen_letters(ink, space, staves, unruled=False)
     clean = _without_rules(ink, space)
     yield from _pen_letters(clean, space, staves, unruled=True)
     yield from _pen_words(ink, clean, space, staves)
+    yield from _pale_marks(grey, space, staves, paper)
 
 
 @lru_cache(maxsize=1)
@@ -812,10 +878,66 @@ def _curved_at(patch: np.ndarray, span: int):
     return score, mark, dx, dy, h
 
 
+@lru_cache(maxsize=1)
+def _joined_templates():
+    """Draw mf and MF at the scale of ten pixels per staff space."""
+    m = [[(1, 29), (1, 7), (2, 19), (4, 15), (6, 15), (9, 20), (9, 25), (11, 15), (13, 14), (16, 17), (19, 23)]]
+    f = [[(10, 0), (6, 1), (2, 5), (1, 14), (3, 25), (4, 34)], [(-5, 21), (4, 21), (11, 18)]]
+    upper_m = [[(0, 28), (4, 7), (11, 23), (19, 6), (20, 28)]]
+    upper_f = [[(0, 30), (3, 8), (16, 0)], [(1, 14), (10, 12)]]
+    templates = []
+    for first, last in ((m, f), (upper_m, upper_f)):
+        for gap in (24, 31):
+            for stroke in (1, 2):
+                ink = np.zeros((39, 52), np.uint8)
+                for offset, letter in ((3, first), (3 + gap, last)):
+                    for path in letter:
+                        points = np.int32([(x + offset, y + 3) for x, y in path])
+                        cv2.polylines(ink, [points], False, 255, stroke)
+                x, y, w, h = cv2.boundingRect(ink)
+                templates.append(cv2.GaussianBlur(ink[y:y + h, x:x + w], (3, 3), 0.85))
+    return templates
+
+
+def _joined_mf(page: np.ndarray, scale: float, staves: list[dict]):
+    """Find adjacent stems above a staff when a slur or text touches a handwritten mf."""
+    height, width = page.shape
+    vertical = cv2.morphologyEx((page > 85).astype(np.uint8), cv2.MORPH_OPEN, np.ones((12, 1), np.uint8))
+    contours, _ = cv2.findContours(vertical, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    stems = []
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if w > 6 or h > 47:
+            continue
+        x, y = x + w // 2, y + h // 2
+        if any(s['x0'] * scale <= x <= s['x1'] * scale and 4 < s['rows'][0] * scale - y < 35 for s in staves):
+            stems.append((x, y))
+    for x, y in stems:
+        for right, top in stems:
+            if not (12 <= right - x <= 33 and abs(top - y) < 13):
+                continue
+            a, b = (x + right) // 2, (y + top) // 2
+            if not (38 <= a <= width - 38 and 32 <= b <= height - 32):
+                continue
+            patch = page[b - 32:b + 32, a - 38:a + 38]
+            slur = cv2.morphologyEx(patch, cv2.MORPH_OPEN, np.ones((1, 15), np.uint8))
+            patch = cv2.GaussianBlur(cv2.subtract(patch, slur), (3, 3), 0.85)
+            best = 0.63
+            position = None
+            for tile in _joined_templates():
+                _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(patch, tile, cv2.TM_CCOEFF_NORMED))
+                if score > best:
+                    h, w = tile.shape
+                    position = (round((a - 38 + dx + w / 2) / scale), round((b - 32 + dy + h / 2) / scale), 'mf')
+                    best = score
+            if position:
+                yield position
+
+
 def _curved_f(ink: np.ndarray, space: float, staves: list[dict]):
     """Use a crossbar to locate a cursive f that touches a staff line or a barline."""
     scale = min(1.0, 10 / space)
     page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    yield from _joined_mf(page, scale, staves)
     bars = cv2.morphologyEx((page > 96).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 12), np.uint8))
     contours, _ = cv2.findContours(bars, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     strong, weak = [], []
