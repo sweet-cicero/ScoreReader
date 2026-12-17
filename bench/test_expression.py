@@ -65,6 +65,13 @@ class ExpressionTest(unittest.TestCase):
         tempo, = expression.vector([dict(_word('rit.', 38), ink_y=73)], _STAVES)
         self.assertEqual((tempo['mark'], tempo['y']), ('ritardando', 73))
 
+    def test_rit_after_separate_hyphens(self):
+        for hyphens in ([_word('-', 120, width=5)], [_word('‐', 90, width=5), _word('–', 140, width=5)]):
+            words = [_word('Spi', 55), *hyphens, _word('rit,*', 236), _word('we', 274)]
+            self.assertEqual(expression.vector(words, _STAVES), [])
+            words[-2]['fontname'] = 'Times-Italic'
+            self.assertEqual(expression.vector(words, _STAVES)[0]['mark'], 'ritardando')
+
     def test_opening_tempo(self):
         for label, x, y in [('Andante', 20, -450), ('Allegro', -40, 20), ('Allegretto;', 20, 20)]:
             mark, = expression.vector([_word(label, x, y, 70)], _STAVES)
