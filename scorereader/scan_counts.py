@@ -219,6 +219,40 @@ def _confirmed(words: list[dict], tempos: set[str]) -> list[dict]:
     return clean
 
 
+def heading(grey, staff: dict, space: float):
+    """Read a repeat heading wider than the word detector accepts."""
+    from . import expression, ocr
+
+    top, left, right = round(staff['rows'][0]), round(staff['x0']), round(staff['x1'])
+    start = max(0, top - round(9 * space))
+    strip = grey[start:max(start, top - round(0.8 * space)), left:right]
+    rows = np.flatnonzero((strip < 160).sum(axis=1) > 0.8 * space)
+    prior = None
+    for group in np.split(rows, np.where(np.diff(rows) > 0.4 * space)[0] + 1):
+        if not group.size or not 0.8 * space <= group[-1] - group[0] <= 2.4 * space:
+            continue
+        a, b = int(group[0]), int(group[-1])
+        cols = np.flatnonzero((strip[a:b + 1] < 160).any(axis=0))
+        if not cols.size or cols[-1] - cols[0] <= 36 * space or np.diff(cols).max() > 1.5 * space:
+            continue
+        pad = round(0.4 * space)
+        try:
+            words = ocr._line(strip[max(0, a - pad):b + pad], lang='eng', psm='7')
+        except OSError:
+            continue
+        if not words:
+            continue
+        text = ' '.join(w[0] for w in words)
+        x0, x1 = left + words[0][1], left + words[-1][2]
+        if prior and a - prior[4] < space:
+            text = prior[0] + ' ' + text
+            x0, x1, a = min(x0, prior[1]), max(x1, prior[2]), prior[3]
+        prior = (text, x0, x1, a, b) if text.lower().startswith('(sing ') else None
+        if (prior or expression._REPEAT_TEMPO.fullmatch(text)) and expression.normalize(text) == 'repeat':
+            return dict(mark='repeat', text=text, staff=0, x=(x0 + x1) / 2, y=start + (a + b) / 2,
+                        box=[x0, start + a, x1, start + b], target_x=left)
+
+
 def reminders(grey, staves: list[dict], median: float, tempos: set[str]):
     """Confirm both forms of the count before adding a reminder."""
     for staff in staves:

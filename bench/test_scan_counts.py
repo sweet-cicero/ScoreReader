@@ -70,6 +70,22 @@ class ReminderTest(unittest.TestCase):
         cv2.line(self.grey, (125, 52), (111, 109), 38, 3)
         cv2.line(self.grey, (96, 62), (139, 91), 38, 3)
 
+    def test_repeat_heading_above_the_first_staff(self):
+        image = np.full((210, 670), 255, np.uint8)
+        staff = dict(rows=[120, 130, 140, 150, 160], x0=10, x1=655)
+        first = '(Sing the first set thrice, then sing the second set once, for a total of 12.'
+        second = "Other versions may also be sung at the chanter's discretion.)"
+        for lines in [[first, second], ['Repeat 4 times, quickly, when singing 40 LHMs.'], ['Repeat the question.']]:
+            image.fill(255)
+            for i in range(len(lines)):
+                image[45 + 20 * i:59 + 20 * i, 40:550:3] = 0
+            with patch('scorereader.ocr._line', side_effect=[[(text, 30, 540, 95)] for text in lines]):
+                result = scan_counts.heading(image, staff, 10)
+            if lines[0].startswith('Repeat the question'):
+                self.assertIsNone(result)
+            else:
+                self.assertEqual((result['text'], result['target_x']), (' '.join(lines), 10))
+
     def test_separate_counts_one_playback_instruction(self):
         self._cross()
         clean = self.grey.copy()

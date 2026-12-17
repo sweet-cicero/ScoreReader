@@ -73,6 +73,8 @@ _RUBRIC = re.compile(
     r'|\((?:3rd|final) time\)|3rd time:'
     r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
     r'|\(repeat this refrain after each verse of the [a-z]+\.\)'
+    r'|\(sing the first set (?:twice|thrice), then sing the second set once, for a total of \d+\.'
+    r"(?: other versions may also be sung at the [a-z]+['’]s discretion\.)?\)"
     r'|\(repeat (?:stichera|sticheron|troparion) [a-z] “[^”]+”\)'
     r'|\(at this point the \w+ of the [\w ]+ is chanted \w+ times with its verse after the \w+ time\.\)'
     r'|\(repeat the \w+ above\)\.'
@@ -1442,8 +1444,10 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
     import numpy as np
 
     from .ocr import _line
-    from .scan_counts import reminders
+    from .scan_counts import heading, reminders
 
+    if staves and (instruction := heading(grey, staves[0], space)):
+        yield instruction
     tempos = {DIRECTIONS[k] for k in _TEMPOS if k in DIRECTIONS and DIRECTIONS[k].isalpha()}
     for words, box in reminders(grey, staves, space, tempos):
         marks = vector(words, staves)
