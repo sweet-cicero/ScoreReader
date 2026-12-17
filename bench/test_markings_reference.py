@@ -56,6 +56,12 @@ class ReferenceTest(unittest.TestCase):
         letters[2]['opacity'] = 0
         self.assertEqual(_page([staff, *letters])['marks'], [])
 
+    def test_sung_count_in_words(self):
+        row = _page([_run('Times', 'Troparion - Tone 4: Sing three times'),
+                     _run('Times', 'SING TWO TIMES (Quickly)', y=160),
+                     _run('Times', 'We sing three times', y=220)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat', 'quickly'])
+
     def test_repeat_instructions(self):
         row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),

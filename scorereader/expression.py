@@ -40,7 +40,9 @@ _REPEAT = re.compile(
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
-_TIMES = re.compile(r'(?:(?:sing|sung)(?: first part)? )?[1-9][0-9]? times(?: on the feast)?', re.I)
+_TIMES = re.compile(
+    r'(?:(?:sing|sung)(?: first part)? (?:two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)'
+    r'|[1-9][0-9]?) times(?: on the feast)?', re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
@@ -280,7 +282,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
                 return False
             # A tempo or verse heading can precede the count on the same baseline.
             if (before['text'] in ('-', '–') or (i >= 2 and _key(row[i - 2]['text']) in ('tone', 'verse')
-                    and before['text'].rstrip(',').isdigit())):
+                    and before['text'].rstrip(',:').isdigit())):
                 return False
             if word['text'].startswith('(') and before['text'].endswith(('.', '!', '?')):
                 return False
@@ -540,7 +542,14 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             top, bottom = min(w['top'] for w in row[start:end]), max(w['bottom'] for w in row[start:end])
             height = bottom - top
             quoted_repeat = mark == 'repeat' and ' “' in text
-            if not quoted_repeat and _in_lyrics(row, start, end, mark, height):
+            # A parenthesized tempo after a count applies to the start of the same passage.
+            tempo = None
+            if mark == 'repeat' and _TIMES.fullmatch(text) and end < len(row):
+                next_word = row[end]
+                if (next_word['x0'] - x1 < 1.5 * height and next_word['text'].startswith('(')
+                        and next_word['text'].endswith(')') and normalize(next_word['text']) in _TEMPOS):
+                    tempo = next_word
+            if not quoted_repeat and _in_lyrics(row[:end] if tempo else row, start, end, mark, height):
                 continue
             x, y = (x0 + x1) / 2, (top + bottom) / 2
             if end == start + 1:
@@ -561,6 +570,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         # Keep the musical anchor on the command and its title.
                         text, box = _repeat_suffix(text, box, row[end:])
                         marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
+                        if tempo:
+                            bounds = [tempo[k] for k in ('x0', 'top', 'x1', 'bottom')]
+                            marks.append(dict(mark=normalize(tempo['text']), text=tempo['text'], box=bounds,
+                                              x=(bounds[0] + bounds[2]) / 2, y=(bounds[1] + bounds[3]) / 2,
+                                              **location))
+                            end += 1
                 continue
             choices = []
             for index, staff in enumerate(staves):

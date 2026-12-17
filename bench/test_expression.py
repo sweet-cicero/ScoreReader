@@ -371,6 +371,18 @@ class ExpressionTest(unittest.TestCase):
         number = dict(_word('128', 43), fontname='Times-Italic')
         self.assertEqual(expression.vector([number, *credit[2:-1]], staves)[0]['text'], 'sing 3 times')
 
+    def test_tempo_after_a_sung_count(self):
+        words = [_word(t, 20 + i * 25) for i, t in enumerate('SING THREE TIMES (Quickly)'.split())]
+        count, tempo = expression.vector(words, _STAVES)
+        self.assertEqual((count['mark'], count['text']), ('repeat', 'SING THREE TIMES'))
+        self.assertEqual((tempo['mark'], tempo['text']), ('quickly', '(Quickly)'))
+        self.assertEqual(tempo['target_x'], count['target_x'])
+        self.assertEqual(expression.without_markings(words, [count, tempo]), [])
+        words = [_word(t, 20 + i * 25) for i, t in enumerate('Tone 4: Sing three times'.split())]
+        count, = expression.vector(words, _STAVES)
+        self.assertEqual(count['target_x'], 20)
+        self.assertIsNone(expression.normalize('three times'))
+
     def test_sung_count_after_a_segno_or_a_heading(self):
         words = [_word(t, 195 + 25 * i) for i, t in enumerate('Sing 3 times'.split())]
         staff = dict(_STAVES[0], repeat_edges=[(115, 'repeat_forward')])

@@ -104,8 +104,9 @@ _REPEAT_CUE = re.compile(
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
 _SUNG_COUNT = re.compile(
-    r'(?:^\s*|[-–]\s*|\btone\s+\d+,\s*|\bverse\s+\d+\s*)'
-    r'(\(?(?:sing|sung)(?:\s+first\s+part)?\s+\d+\s+times\)?)\s*$', re.I)
+    r'(?:^\s*|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
+    r'(\(?(?:sing|sung)(?:\s+first\s+part)?\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+times\)?)'
+    r'(?:\s+\((quickly|slowly)\))?\s*$', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
@@ -425,6 +426,10 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         x0, y = chars[sung.start(1)][2]
         x1 = chars[sung.end(1) - 1][3][2]
         yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
+        if sung[2]:
+            left = chars[sung.start(2) - 1][2][0]
+            right = chars[sung.end(2)][3][2]
+            yield _entry(sung[2].lower(), (left + right) / 2, y - size * 0.33, size)
     elif (re.fullmatch(r'[1-9]\d?\s+times', count, re.I)
           or (re.fullmatch(r'Alleluia\s+\d+[xX]', count) and re.search('italic|oblique', font, re.I))
           or (count in ('Twice', 'Third time') and re.search('italic|oblique', font, re.I)
