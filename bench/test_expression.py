@@ -233,6 +233,23 @@ class ScanTest(unittest.TestCase):
             words = expression._scan_words(ink, boxes, 'ocr')
         self.assertEqual([w['text'] for w in words], ['DC', 'D.S.'])
 
+    def test_repeat_title_after_a_clipped_colon(self):
+        ink = np.zeros((220, 600), np.uint8)
+        staves = [dict(x0=10, x1=440, rows=[120, 140, 160, 180, 200])]
+        command = [('Repeat:', 14, 86, 93)]
+        title = [('“We', 14, 44, 84), ('sing...”', 50, 100, 87)]
+        for below in (False, True):
+            x, y = (399, 83) if below else (463, 58)
+            words = [_word('Repeat.', 385, 58, 70), _word('“We', x, y, 26), _word('sing.', x + 31, y, 38)]
+            results = [command, title] if below else [command + title]
+            with patch('scorereader.ocr._line', side_effect=results):
+                marks = expression.vector(words, staves)
+                expression._repeat_titles(ink, words, staves, marks)
+            mark, = marks
+            self.assertEqual(mark['text'], 'Repeat: “We sing...”')
+            self.assertEqual(mark['target_x'], 440)
+            self.assertEqual(mark['y'], 58)
+
     def test_hyphen_before_rit(self):
         ink = np.zeros((140, 230), np.uint8)
         staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]

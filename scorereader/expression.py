@@ -626,6 +626,60 @@ def _read_stacked(ink, boxes: list, words: list[dict]) -> None:
             words.append(dict(x0=x, x1=x + w, top=y, bottom=y + h, text=text))
 
 
+def _repeat_titles(ink, words: list[dict], staves: list[dict], marks: list[dict]) -> None:
+    """Read a complete quoted title when OCR omits the colon or the final punctuation."""
+    import cv2
+
+    from .ocr import _line
+
+    def read(row):
+        # The closing quotation mark can stand beyond a sequence of three dots.
+        left, top = max(0, round(row[0]['x0'])), min(w['top'] for w in row)
+        bottom = max(w['bottom'] for w in row)
+        right = round(row[-1]['x1'] + 1.6 * (bottom - top))
+        crop = ink[top:bottom, left:right]
+        if not crop.size:
+            return ''
+        raw = cv2.copyMakeBorder(255 - 255 * crop, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
+        try:
+            return ' '.join(t[0] for t in _line(raw, lang='eng'))
+        except OSError:
+            return ''
+
+    for word in words:
+        if _key(word['text']) != 'repeat':
+            continue
+        x, y = word['x0'], word['top']
+        h = word['bottom'] - y
+        starts = [w for w in words if w['text'].startswith(('“', '"'))
+                  and -0.3 * h <= w['top'] - y <= 2 * h
+                  and x - 3 * h <= w['x0'] <= word['x1'] + h]
+        if not starts:
+            continue
+        previous = next((m for m in marks if m['mark'] == 'repeat' and m['box'][:2] == [x, y]), None)
+        if previous and ' “' in previous['text']:
+            continue
+        first = min(starts, key=lambda w: abs(w['top'] - y))
+        title = [first]
+        for w in sorted(words, key=lambda w: w['x0']):
+            if 0 <= w['x0'] - title[-1]['x1'] <= h and abs(w['top'] - first['top']) < 0.4 * h:
+                title.append(w)
+        below = first['top'] >= word['bottom']
+        text = _quotes(read([word]) + ' ' + read(title) if below else read([word, *title]))
+        if ' “' not in text or normalize(text) != 'repeat':
+            continue
+        last = word if below else title[-1]
+        anchor = [x, y, last['x1'], last['bottom']]
+        location = _repeat_target(staves, text, anchor)
+        if not location:
+            continue
+        if previous:
+            marks.remove(previous)
+        box = [min(x, first['x0']), y, max(word['x1'], title[-1]['x1']), title[-1]['bottom']]
+        marks.append(dict(mark='repeat', text=text, x=(x + anchor[2]) / 2, y=(y + anchor[3]) / 2,
+                          box=box, **location))
+
+
 def _preceding_hyphen(ink, word: dict) -> bool:
     """OCR can omit the short hyphen before the last syllable of spirit."""
     import cv2
@@ -667,4 +721,6 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                    for m in dynamic_marks):
                 continue
             dynamic_marks.extend(text_marks([word])[0])
-    return vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
+    directions = vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
+    _repeat_titles(ink, words, staves, directions)
+    return directions
