@@ -30,6 +30,25 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
                for _, _, w, h, area in parts)
 
 
+def clipped_copy(mark: dict, count: dict, grey, space: float) -> bool:
+    """Check whether the preceding system contains a clipped copy of the same penciled count."""
+    if (mark['mark'] != 'repeat' or not re.fullmatch(r'\d+ ?[xX×]', mark.get('text', ''))
+            or mark['staff'] + 1 != count['staff'] or abs(mark['x'] - count['x']) > space
+            or not 0 < count['y'] - mark['y'] < 6 * space):
+        return False
+    x, y, right, bottom = map(round, mark['box'])
+    left, top, end, base = map(round, count['box'])
+    if bottom - y >= 0.8 * (base - top):
+        return False
+    pad = round(0.5 * space)
+    part = grey[y:bottom, x:right]
+    full = grey[max(0, top - pad):base + pad, max(0, left - pad):end + pad]
+    if not part.size or not np.ptp(part) or any(a > b for a, b in zip(part.shape, full.shape)):
+        return False
+    # The two crops use the same pixels. Deskewing can change their gray levels slightly.
+    return cv2.matchTemplate(full, part, cv2.TM_CCOEFF_NORMED).max() > 0.95
+
+
 # A penciled numeral can touch the circle around the count. Match the strokes inside the circle.
 _THREE = (((0, .18), (.15, .08), (.39, 0), (.62, 0), (.67, .06), (.58, .19), (.29, .49),
            (.60, .43), (.83, .44), (.91, .55), (.84, .68), (.67, .82), (.20, 1)),)

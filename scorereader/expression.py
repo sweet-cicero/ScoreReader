@@ -1508,6 +1508,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             directions.append(mark)
     if exe and layers.get('grey') is not None:
         for mark in _highlighted_counts(layers['grey'], staves, layers['space']):
+            if mark.get('text') == '3X':
+                directions = [m for m in directions
+                              if not scan_counts.clipped_copy(m, mark, layers['grey'], layers['space'])]
             if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
                        and abs(m['x'] - mark['x']) < layers['space'] for m in directions):
                 directions.append(mark)

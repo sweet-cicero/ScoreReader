@@ -22,6 +22,18 @@ class FalseCountTest(unittest.TestCase):
             mark, = expression.vector([dict(count, text=text)], [staff])
             self.assertEqual(mark['mark'], 'repeat')
 
+    def test_same_count_in_overlapping_system_images(self):
+        grey = np.full((180, 120), 255, np.uint8)
+        cv2.putText(grey, '3X', (30, 128), cv2.FONT_HERSHEY_SIMPLEX, 1, 0, 2)
+        grey[50:62, 30:70] = grey[105:117, 30:70]
+        part = dict(mark='repeat', text='7 X', x=50, y=56, staff=0, box=[30, 50, 70, 62])
+        count = dict(mark='repeat', text='3X', x=50, y=119, staff=1, box=[30, 105, 70, 133])
+        self.assertTrue(scan_counts.clipped_copy(part, count, grey, 20))
+        self.assertFalse(scan_counts.clipped_copy(dict(part, staff=1), count, grey, 20))
+        grey[:70] = 255
+        cv2.putText(grey, '7X', (30, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, 0, 2)
+        self.assertFalse(scan_counts.clipped_copy(part, count, grey, 20))
+
     def test_hollow_and_solid_notes_above_the_staff(self):
         staff = dict(rows=[100, 120, 140, 160, 180])
         for text, width in [('X 1', -1), ('x 3', -1), ('77X', 3)]:
