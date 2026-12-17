@@ -1,5 +1,7 @@
 """Resolve close attacks and ties in printed voices before timing each column."""
 
+from fractions import Fraction
+
 
 def add_stem(head: dict, direction: str, x: float, end: float, tails: int) -> None:
     """Prefer the correct edge when two stems of the same direction reach the head."""
@@ -59,6 +61,84 @@ def _attacks(bar: list, gap: float) -> None:
             second.append(first.pop())
 
 
+def _close_chords(bar: list, gap: float) -> None:
+    """Separate close eighths from adjacent heads in a chord."""
+    for i in range(len(bar) - 3, -1, -1):
+        first, second, last = bar[i:i + 3]
+        if len(first) != 2 or len(second) != 1 or any(e.get('rest') for e in first + second + last):
+            continue
+        high, low = sorted(first, key=lambda e: e['voice'])
+        other = second[0]
+        if (high['voice'] != 1 or low['voice'] != 2 or other['voice'] != 1
+                or not 0.9 * gap < low['x'] - high['x'] < 2 * gap
+                or abs(other['x'] - low['x']) > 0.15 * gap
+                or high['length'] != Fraction(1, 2)):
+            continue
+        if (other['length'] == low['length'] == high['length']
+                and high['place'] == other['place'] + 1 and other['place'] > low['place']
+                and {n['voice'] for n in last} == {1, 2}
+                and all(n['length'] == high['length'] for n in last)):
+            # The two upper notes form a second. They share the first beat of the beam.
+            first.extend(bar.pop(i + 1))
+        elif (low['length'] == 1 and other['length'] == Fraction(3, 4)
+              and len(last) == 1 and last[0]['voice'] == 1 and last[0]['length'] == Fraction(1, 4)):
+            # The lower quarter starts with the dotted eighth and spans the sixteenth.
+            first.remove(low)
+            second.append(low)
+
+
+def _whole_duration(bar: list, gap: float) -> None:
+    """Check the lower voice against a dotted whole before the next shared attack."""
+    for i, column in enumerate(bar):
+        if len(column) < 2 or any(n.get('rest') for n in column):
+            continue
+        upper = [n for n in column if n['voice'] == 1]
+        lower = [n for n in column if n['voice'] == 2]
+        if len(upper) != 1 or not lower or upper[0]['length'] != 6 or not upper[0]['head'].get('whole'):
+            continue
+        held = upper[0]
+        elapsed = min(n['length'] for n in lower)
+        for following in bar[i + 1:]:
+            if any(n.get('rest') for n in following):
+                break
+            voices = {n['voice'] for n in following}
+            if voices == {1, 2}:
+                # A dot between the two staff lines can belong to the lower chord alone.
+                high = max(lower, key=lambda n: n['place'])
+                if (elapsed == 4 and held['place'] - high['place'] == 2 and held['place'] % 2 == 0
+                        and high['head'].get('dot') and abs(held['x'] - high['x']) < 0.2 * gap):
+                    held['length'] = Fraction(4)
+                    held['head'].pop('dot', None)
+                break
+            if voices != {2}:
+                # A stemless whole under a sustained upper voice completes the lower phrase.
+                note = following[0]
+                if (len(following) == 1 and elapsed == 2 and note['length'] == 4
+                        and note['head'].get('whole') and note['place'] < held['place']):
+                    note['voice'] = 2
+                break
+            elapsed += min(n['length'] for n in following)
+
+
+def _single_line(bar: list) -> None:
+    """Keep a stepwise unison between two shared downstem chords in one voice."""
+    start = None
+    for i, column in enumerate(bar):
+        if len(column) == 1 and not column[0].get('rest'):
+            continue
+        shared = (len(column) >= 2 and column[0].get('stem_x') is not None
+                  and all(n['voice'] == 2 and n.get('stem_x') == column[0]['stem_x'] for n in column))
+        if shared and start is not None and i - start >= 4:
+            run = [col[0] for col in bar[start:i]]
+            if (all(n.get('stem_x') is not None and n['stem_x'] < n['x'] and n['place'] >= 0
+                    and not n['head'].get('tie_start') and not n['head'].get('tie_stop') for n in run)
+                    and all(a['voice'] != b['voice'] and abs(a['place'] - b['place']) <= 1
+                            for a, b in zip(run, run[1:]))):
+                for n in run:
+                    n['voice'] = 1
+        start = i + 1 if shared else None
+
+
 def _ties(plan: list) -> None:
     solo = []
     divided = False
@@ -89,4 +169,7 @@ def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_stems(bar, gap)
         _attacks(bar, gap)
+        _close_chords(bar, gap)
+        _whole_duration(bar, gap)
+        _single_line(bar)
     _ties(plan)
