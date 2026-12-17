@@ -117,6 +117,21 @@ class ExpressionTest(unittest.TestCase):
         label = dict(mark='repeat', staff=0, x=160, y=420, target_x=500, text='Repeat verse 1')
         self.assertIsNone(dynamics._staff(_STAVES, label))
         self.assertEqual(dynamics._staff(_STAVES, dict(label, section_repeat=True)), (0, 'below', 10))
+        for y, target in [(420, 500), (-180, 20)]:
+            words = [_word(w, 20 + 25 * i, y) for i, w in enumerate(('(repeat', 'verse', '1,', 'ʺLordʺ', ')'))]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual((mark['text'], mark['target_x']), ('(repeat verse 1, “Lord”)', target))
+
+    def test_bracketed_repeat_and_prefix(self):
+        for tokens, label in [
+            (('[', 'Repeat', ']'), '[Repeat]'),
+            (('Clergy', 'repeat:', '“We', 'sing”'), 'Clergy repeat: “We sing”'),
+            (('After', 'the', 'reading,', 'repeat', '\x93Glory\x94'), 'After the reading, repeat “Glory”'),
+        ]:
+            words = [_word(w, 500 + i * 25, 170) for i, w in enumerate(tokens)]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual(mark['text'], label)
+            self.assertEqual(expression.without_markings(words, [mark]), [])
 
     def test_repeat_after_verses(self):
         line = 'Repeat after each of the following verses:'

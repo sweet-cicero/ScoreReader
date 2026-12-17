@@ -21,11 +21,13 @@ _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
     r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|stichera|troparion|kathisma|antiphon|apolytikion|above)'
+    r'|(?:verse|section|hymn|idiomelon|sticheron|prosomion) \d{1,3}'
     r'|once|twice|(?:two|three|four|five|six|\d{1,2})(?: more)? times|as (?:needed|necessary)'
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _TITLE = re.compile(r'“[\w .,…’\'-]+”\)?')
+_REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}[a-z]+,|clergy|choir|people|cantor) ', re.I)
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
     'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
@@ -37,6 +39,14 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    if prefix := _REPEAT_PREFIX.match(text):
+        command = text[prefix.end():]
+        return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
+    if text.startswith('[') and text.endswith(']'):
+        command = text[1:-1].strip()
+        if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain', command, re.I):
+            return 'repeat'
+        return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if ' “' in text:
         instruction, title = text.split(' “', 1)
         if _TITLE.fullmatch('“' + title) and normalize(instruction) == 'repeat':
@@ -50,7 +60,7 @@ def normalize(text: str) -> str | None:
         return None
     key = re.sub(r'^d ([cs])\b', r'd\1', key)
     key = re.sub(r'^d([cs])al\b', r'd\1 al', key)
-    if _REPEAT.fullmatch(key.rstrip(':')) or key == 'repeat:':
+    if _REPEAT.fullmatch(key.rstrip(':')) or re.fullmatch(r'repeat:(?: [a-z ,]+)?', key):
         return 'repeat'
     for prefix in _MODIFIERS:
         if key.startswith(prefix):
@@ -60,7 +70,15 @@ def normalize(text: str) -> str | None:
 
 
 def _key(text: str) -> str:
-    return text.lower().strip('() ,*:;').replace('.', '')
+    return text.lower().strip('()[] ,*:;').replace('.', '')
+
+
+def _quotes(text: str) -> str:
+    """Use visible quotation marks because a straight double quote ends an ABC annotation."""
+    text = text.replace('\x93', '“').replace('\x94', '”').replace('ʺ', '"')
+    if text.count('"') == 2:
+        return text.replace('"', '“', 1).replace('"', '”', 1)
+    return text
 
 
 def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
@@ -77,14 +95,17 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         token = word['text'].strip()
         if not repeat:
             token = token.rstrip(':;')
-        if repeat and words and token in ('.', ',', ')', ':'):
+        if repeat and words and token in ('.', ',', ')', ']', ':'):
             words[-1] += token
-        elif not token or (j > start and not any(c.isalpha() for c in token) and not (repeat and token.isdigit())):
+        elif not token or (j > start and not any(c.isalpha() for c in token)
+                           and not (repeat and token.rstrip('.,').isdigit())):
             break
         else:
             words.append(token)
         text = ' '.join(words)
-        mark = normalize(text)
+        if repeat:
+            text = _quotes(text)
+        mark = normalize('[' + text if token == ']' and start and row[start - 1]['text'] == '[' else text)
         if mark:
             match = j + 1, mark, text
     return match
@@ -130,9 +151,42 @@ def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
     return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
 
 
-def _final_repeat(text: str, x1: float, right: float, space: float) -> bool:
-    # A short label can sit over the last note, several spaces before the barline.
-    return x1 >= right - (5 if text.lower() == '(repeat)' else 2) * space
+def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
+    """Prefer the preceding system for a named section between blocks of verses."""
+    x0, top, x1, bottom = box
+    y = (top + bottom) / 2
+    section = bool(re.search(r'\brepeat \w+ \d+\b|with the refrain\]', text, re.I))
+    refers_back = section or 'above' in text.lower().split(':')[0].split() or text.lstrip('(').lower().startswith(
+        ('repeat after ', 'after '))
+    choices = []
+    for index, staff in enumerate(staves):
+        lines = staff['lines'] if 'lines' in staff else staff['rows']
+        space = (lines[4] - lines[0]) / 4
+        if space <= 0 or not (0.38 * space <= bottom - top <= 4.5 * space):
+            continue
+        if x0 > staff['x1'] + 9 * space or x1 < staff['x0']:
+            continue
+        distance = abs(y - lines[2]) / space
+        # A repeat on the previous page must precede the first note on the current page.
+        if refers_back and y < lines[0]:
+            if section and index == 0:
+                choices.append((distance, index, staff['x0']))
+            continue
+        if not section and distance > (18 if refers_back else 12):
+            continue
+        # A short label can sit over the last note, several spaces before the barline.
+        reach = 5 if text.lower() == '(repeat)' else 2
+        if x1 >= staff['x1'] - reach * space or refers_back:
+            target = staff['x1']
+        elif ' ' in text:
+            target = max(staff['x0'], min((x0 + x1) / 2, x0 + space))
+        else:
+            continue
+        choices.append((distance, index, target))
+    if choices:
+        _, index, target = min(choices)
+        return dict(target_x=target, staff=index, section_repeat=section)
+    return None
 
 
 def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
@@ -142,10 +196,7 @@ def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
     if (following[0]['bottom'] - bottom > 1.6 * (bottom - top)
             or following[0]['x0'] >= right or following[-1]['x1'] <= left):
         return text, box
-    tail = ' '.join(w['text'] for w in following)
-    # In ABC, a straight double quote ends the annotation.
-    if tail.startswith('"') and tail.count('"') == 2:
-        tail = tail.replace('"', '“', 1).replace('"', '”', 1)
+    tail = _quotes(' '.join(w['text'] for w in following))
     combined = text + ' ' + tail
     if not (tail.lower().startswith('then ') or _TITLE.fullmatch(tail)) or normalize(combined) != 'repeat':
         return text, box
@@ -174,21 +225,33 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if not phrase:
                 continue
             end, mark, text = phrase
-            if mark == 'repeat' and i and row[i - 1]['text'] == '(' and text.endswith(')'):
-                # A PDF can put each parenthesis in a separate word.
-                i -= 1
-                word = row[i]
-                text = '(' + text
+            start = i
+            if mark == 'repeat' and i:
+                # A PDF can put each bracket in a separate word.
+                left = row[i - 1]['text']
+                prefix = ' '.join(w['text'] for w in row[:i]) + ' '
+                if (left, text[-1]) in (('(', ')'), ('[', ']')):
+                    start, word, text = i - 1, row[i - 1], left + text
+                elif _REPEAT_PREFIX.fullmatch(prefix) and normalize(prefix + text) == 'repeat':
+                    start, text = 0, prefix + text
+                    if i == 1:
+                        word = row[0]
             x0, x1 = word['x0'], row[end - 1]['x1']
-            top, bottom = min(w['top'] for w in row[i:end]), max(w['bottom'] for w in row[i:end])
+            top, bottom = min(w['top'] for w in row[start:end]), max(w['bottom'] for w in row[start:end])
             height = bottom - top
-            if _in_lyrics(row, i, end, mark, height):
+            if _in_lyrics(row, start, end, mark, height):
                 continue
             x, y = (x0 + x1) / 2, (top + bottom) / 2
-            if end == i + 1:
+            if end == start + 1:
                 y = word.get('ink_y', y)
-            refers_back = mark == 'repeat' and ('above' in text.lower().split(':')[0].split()
-                                                or text.lstrip('(').lower().startswith('repeat after '))
+            if mark == 'repeat':
+                box = [row[start]['x0'], top, x1, bottom]
+                location = _repeat_target(staves, text, box)
+                if location:
+                    if row_num + 1 < len(rows):
+                        text, box = _continue_repeat(text, box, rows[row_num + 1])
+                    marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
+                continue
             choices = []
             for index, staff in enumerate(staves):
                 lines = staff['lines'] if 'lines' in staff else staff['rows']
@@ -197,16 +260,6 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if space <= 0:
                     continue
                 distance = abs(y - lines[2]) / space
-                if mark == 'repeat':
-                    # A short system can leave the entire instruction beyond the final barline.
-                    if refers_back and y < lines[0]:
-                        continue
-                    at_end = _final_repeat(text, x1, staff['x1'], space)
-                    if (x0 <= staff['x1'] + 9 * space and x1 >= staff['x0']
-                            and (at_end or ' ' in text) and distance <= (18 if refers_back else 12)
-                            and 0.38 * space <= height <= 4.5 * space):
-                        choices.append((distance, index, space, False))
-                    continue
                 if not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
                     continue
                 # The first tempo can sit over the part labels at the left edge of a system.
@@ -221,14 +274,6 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 box = [x0, top, x1, bottom]
                 if opening:
                     target = staves[0]['x0']
-                elif mark == 'repeat':
-                    right = staves[index]['x1']
-                    if _final_repeat(text, x1, right, space) or refers_back:
-                        target = right
-                    else:
-                        target = max(target, staves[index]['x0'])
-                    if row_num + 1 < len(rows):
-                        text, box = _continue_repeat(text, box, rows[row_num + 1])
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
     return marks
