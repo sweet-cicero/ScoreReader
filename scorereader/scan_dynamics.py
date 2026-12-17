@@ -253,11 +253,79 @@ def _paired_bowls(ink: np.ndarray, box: tuple) -> bool:
             and min(area, other) >= 0.65 * max(area, other))
 
 
+@lru_cache(maxsize=1)
+def _upright_templates():
+    """Model the short, upright letters that fit between a slur and a staff line."""
+    m = [[(0, 1), (2, 11), (3, 4), (7, 0), (11, 2), (14, 9),
+          (15, 4), (21, 1), (25, 3), (28, 11)]]
+    p = [[(1, 1), (3, 19)], [(2, 3), (8, 0), (15, 2), (16, 7), (11, 10), (3, 10)]]
+    f = [[(12, 0), (7, 1), (3, 6), (2, 28)], [(-7, 18), (12, 17)]]
+    broad = [[(4, 0), (1, 5), (1, 14), (4, 21), (-1, 24)], [(-15, 16), (2, 14), (17, 14)]]
+    straight = [[(12, 0), (6, 1), (2, 5), (2, 31), (0, 31)], [(-8, 22), (11, 21)]]
+    letters = [('p', p), ('f', f), ('f', broad), ('f', straight)]
+    arc = [[(0, 0), (1, 10), (2, 4), (7, 1), (13, 3), (15, 7), (20, 1), (24, 0), (29, 3), (31, 10)]]
+    for gap in (32, 38, 43):
+        short = [[(x, round(0.82 * y)) for x, y in path] for path in p]
+        letters.append(('mp', arc + [[(x + gap, y) for x, y in path] for path in short]))
+        letters.append(('mp', m + [[(x + gap, y) for x, y in path] for path in p]))
+        for rise in (6, 11, 16):
+            letters.append(('mf', m + [[(x + gap + 4, y - rise) for x, y in path] for path in straight]))
+    templates = []
+    for name, paths in letters:
+        for width in (3, 5):
+            for lean in (-0.14, 0.08):
+                image = np.zeros((80, 120), np.uint8)
+                for path in paths:
+                    pts = np.int32([(round(x + 22 + lean * y), y + 25) for x, y in path])
+                    cv2.polylines(image, [pts], False, 1, width)
+                x, y, w, h = cv2.boundingRect(image)
+                templates.append((name, w / h, _feature(image[y:y + h, x:x + w])))
+    return tuple(np.array(a) for a in zip(*templates))
+
+
+def _upright_marks(ink: np.ndarray, space: float, staves: list[dict], boxes: list[tuple]):
+    candidates = []
+    for x, y, w, h, feature in boxes:
+        if not (space <= w < 7 * space and 0.95 * space < h < 2.5 * space):
+            continue
+        top = next((t['rows'][0] for t in staves if 0.35 * space < t['rows'][0] - y < 2.05 * space), None)
+        if top is None:
+            continue
+        if w > 4 * space:
+            # A short piece of the top line can stay on the foot of a handwritten p.
+            if y + h / 2 < top - 0.15 * space:
+                continue
+            left, start = round(x - w / 2), round(y - h / 2)
+            band = ink[start:round(top - 0.18 * space), left:left + w]
+            a, b, w, h = cv2.boundingRect(band)
+            if not (2.2 * space < w < 4 * space and space < h < 1.7 * space):
+                continue
+            feature = _feature(band[b:b + h, a:a + w])
+            x, y = left + a + w / 2, start + b + h / 2
+        candidates.append((x, y, w, h, feature))
+    if not candidates:
+        return
+    names, ratios, features = _upright_templates()
+    scores = cv2.gemm(np.stack([b[4] for b in candidates]), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([w / h for _, _, w, h, _ in candidates])
+    scores -= 0.14 * np.abs(np.log(aspects[:, None] / ratios))
+    for (x, y, w, h, _), row in zip(candidates, scores):
+        j = row.argmax()
+        mark = str(names[j])
+        if len(mark) == 1:
+            if row[j] < 0.82 or w > 2.4 * space or (mark == 'f' and h < 1.45 * space):
+                continue
+        elif w < 2.25 * space or row[j] < 0.68:
+            continue
+        yield x, y, w, mark
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     clean = _without_rules(ink, space)
     joined = list(_boxes(clean, space, staves))
     yield from _compact_marks(clean, space, joined)
+    yield from _upright_marks(clean, space, staves, joined)
     boxes = [(x, y, w, h, f) for group in (joined, _boxes(clean, space, staves, separate=True))
              for x, y, w, h, f in group
              if 1.4 * space < h < 3.4 * space and 0.55 < w / h < 3.8]
@@ -321,6 +389,13 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
         if (mark in ('p', 'pp', 'ppp') and _word_start(clean, x, y, w, space)
                 and _word_start(clean[:, ::-1], clean.shape[1] - x, y, w, space)):
             continue
+        if mark == 'mp':
+            # The letters "ap" in "adapted" can look like mp. Exclude text but keep thin brackets.
+            band = clean[round(y - 0.45 * space):round(y + 0.45 * space)]
+            left, right = round(x - w / 2), round(x + w / 2)
+            if all(np.count_nonzero(region.any(axis=0)) > 0.52 * space for region in (
+                    band[:, max(0, left - round(space)):left], band[:, right:right + round(space)])):
+                continue
         if mark != 'f' or score > 0.92 or not _word_start(ink, x, y, w, space):
             yield x, y, w, mark
 

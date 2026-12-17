@@ -345,6 +345,19 @@ def test_staff_contact() -> None:
         assert [m['mark'] for m in found] == [mark], (mark, found)
 
 
+def test_upright_letters() -> None:
+    staff = {'rows': [110, 134, 158, 182, 206], 'x0': 15, 'x1': 710}
+    ink = np.zeros((260, 740), np.uint8)
+    m = [[(0, 0), (4, 15), (4, 6), (11, 0), (17, 4), (20, 13), (22, 5), (30, 0), (36, 4), (40, 15)]]
+    p = [[(0, 0), (4, 28)], [(1, 3), (12, 0), (20, 3), (21, 11), (13, 14), (4, 14)]]
+    f = [[(14, 0), (6, 2), (2, 9), (2, 45)], [(-12, 30), (14, 29)]]
+    for paths, x, y in ((m, 45, 70), (p, 95, 70), (m, 220, 67), (f, 280, 51), (f, 480, 50), (p, 635, 65)):
+        for line in paths:
+            cv2.polylines(ink, [np.int32(line) + (x, y)], False, 1, 6)
+    found = detect({'ink': ink, 'space': 24}, [staff])
+    assert [m['mark'] for m in sorted(found, key=lambda m: m['x'])] == ['mp', 'mf', 'f', 'p'], found
+
+
 def test_opening_level() -> None:
     staff = {'rows': [610, 636, 662, 688, 714], 'x0': 20, 'x1': 1220}
     for complete in (False, True):
@@ -405,5 +418,6 @@ if __name__ == '__main__':
     test_small_abbreviations()
     test_italic_lyric()
     test_staff_contact()
+    test_upright_letters()
     test_opening_level()
     test_parentheses()
