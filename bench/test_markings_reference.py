@@ -366,6 +366,26 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(row['marks'], [dict(mark='flat', x=25.25, y=78.04, size=12, ison=True)])
         self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
 
+    def test_pitch_options_above_a_clef(self):
+        row = _page([_run('Times', 'Sing either A', x=0, y=30, size=10),
+                     _run('Petrucci', 'n', x=65, y=25, size=10, width=2),
+                     _run('Times', 'or A', x=70, y=30, size=10),
+                     _run('Petrucci', 'b', x=90, y=25, size=10, width=2),
+                     _run('Petrucci', '&', x=0, y=100, width=14)])
+        cue, = row['marks']
+        self.assertEqual((cue['mark'], cue['text'], cue['onset']), ('pitch-options', 'Sing either A♮ or A♭', 0))
+        self.assertEqual([s['context'] for s in row['non_note_accidentals']], ['pitch-options'] * 2)
+        self.assertEqual(row['unclear_accidentals'], [])
+
+    def test_small_sharps_in_text_and_the_margin(self):
+        row = _page([_run('Arial', 'Heading', x=0, y=20, size=10),
+                     _run('Maestro', '#', x=35, y=17, size=10, width=2),
+                     _run('Petrucci', 'œ', x=40, y=80),
+                     _run('Maestro', '#', x=95, y=120, size=10, width=2),
+                     _run('Maestro', '#', x=55, y=85, size=10, width=2)])
+        self.assertEqual([s['context'] for s in row['non_note_accidentals']], ['prose', 'margin'])
+        self.assertEqual([s['x'] for s in row['unclear_accidentals']], [56])
+
     def test_cancellation_and_bar_line(self):
         page = Mock()
         page.rect.contains.return_value = True

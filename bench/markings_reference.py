@@ -684,6 +684,54 @@ def _resolve_signs(unclear: list, local: list, keys: list, signs: list, groups: 
     return remaining
 
 
+def _pitch_options(sign: dict, unclear: list, row: list):
+    """A sentence can offer two pitches without changing the pitch of a specific note."""
+    y, size = sign['y'], sign['size']
+    glyphs = {'sharp': '♯', 'natural': '♮', 'flat': '♭'}
+    options = [s for s in unclear if s['mark'] in glyphs and abs(s['y'] - y) < 0.1 * size
+               and any(c in 'ABCDEFG' and 0 < s['x'] - end < 0.25 * size for _, end, _, c in row)]
+    if sign not in options or len(options) != 2:
+        return None
+    chars = [(left, c) for left, _, _, c in row] + [(s['x'], glyphs[s['mark']] + ' ') for s in options]
+    phrase = ' '.join(''.join(c for _, c in sorted(chars)).split())
+    if not re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', phrase, re.I):
+        return None
+    entry = _entry('pitch-options', (row[0][0] + row[-1][1]) / 2, row[0][2] - 0.33 * size, size)
+    return dict(entry, text=phrase, staff=0, bar=0, onset=0, placement='above')
+
+
+def _off_staff_signs(unclear: list, spans: list, anchors: list, marks: list) -> list:
+    """Keep a record of small signs in prose or outside the final staff."""
+    if not unclear or not anchors:
+        return []
+    other = []
+    height = max(h['size'] for h in anchors)
+    for sign in unclear:
+        x, y, size = sign['x'], sign['y'], sign['size']
+        if size > 0.65 * height or any(max(abs(h['x'] - x), abs(h['y'] - y)) < 1.5 * h['size'] for h in anchors):
+            continue
+        row = []
+        for span in spans:
+            if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
+                    or not 0.9 * size < span['size'] < 1.1 * size):
+                continue
+            for code, _, (left, base), box in span['chars']:
+                if 0.2 * size < base - y < 0.7 * size:
+                    row.append((left, box[2], base, chr(code)))
+        if len(row) >= 6 and any(0 < x - right < 0.25 * size for _, right, _, _ in row):
+            choice = _pitch_options(sign, unclear, sorted(row)) if y < min(h['y'] for h in anchors) else None
+            if choice and choice not in marks:
+                marks.append(choice)
+            context = 'pitch-options' if choice else 'prose'
+        elif (sign['mark'] == 'sharp' and x > max(h['x'] for h in anchors) + height
+              and y > max(h['y'] for h in anchors) + 0.5 * height):
+            context = 'margin'
+        else:
+            continue
+        other.append(dict(sign, context=context))
+    return other
+
+
 def _above_vowel(mark: dict, spans: list[dict]) -> bool:
     """A dash above a lyric vowel can indicate vowel length."""
     for span in spans:
@@ -898,9 +946,14 @@ def _page(spans: list[dict], page=None) -> dict:
     marks.extend(tempos)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     unclear = _resolve_signs(unclear, local, keys, signs, groups, spans, origins, page)
+    anchors = groups['head'] + groups['treble'] + groups['bass']
+    other = _off_staff_signs(unclear, spans, anchors, marks)
+    if other:
+        positions = {(s['x'], s['y'], s['mark']) for s in other}
+        unclear = [s for s in unclear if (s['x'], s['y'], s['mark']) not in positions]
     marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
-            'key_accidentals': keys, 'unclear_accidentals': unclear}
+            'key_accidentals': keys, 'unclear_accidentals': unclear, **({'non_note_accidentals': other} if other else {})}
 
 
 def _visible_spans(page) -> list[dict]:
@@ -973,6 +1026,7 @@ def main() -> int:
     counts = Counter()
     labels = Counter()
     keys = unclear = 0
+    non_note = Counter()
     if args.output.resolve() in {Path(name).resolve() for name in files}:
         parser.error('Select an output path outside the input PDFs.')
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -983,9 +1037,10 @@ def main() -> int:
                 labels.update(m['mark'] for m in row['marks'])
                 keys += len(row.get('key_accidentals', ()))
                 unclear += len(row.get('unclear_accidentals', ()))
+                non_note.update(s['context'] for s in row.get('non_note_accidentals', ()))
                 print(json.dumps(row, ensure_ascii=False), file=stream)
     print(json.dumps({'pdfs': len(files), 'pages': counts, 'marks': labels,
-                      'key_accidentals': keys, 'unclear_accidentals': unclear}, indent=2))
+                      'key_accidentals': keys, 'unclear_accidentals': unclear, 'non_note_accidentals': non_note}, indent=2))
     return int(bool(counts['error']))
 
 
