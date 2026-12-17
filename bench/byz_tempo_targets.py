@@ -34,9 +34,13 @@ def melody_rows(spans: list[dict], size: float) -> list[list[tuple]]:
         for code, gid, origin, box in span['chars']:
             if code in (32, 0xf020):
                 continue
-            if (_neanes(font) and 0xe000 <= code <= 0xe08b and gid in _NEANES_QUANTITIES
-                    and box[2] > box[0]):
-                boxes.add((box[0], origin[1] - (box[3] - box[1]), box[2], origin[1]))
+            if _neanes(font):
+                printed = (box[0], origin[1] - (box[3] - box[1]), box[2], origin[1])
+                if 0xe000 <= code <= 0xe08b and gid in _NEANES_QUANTITIES and box[2] > box[0]:
+                    boxes.add(printed)
+                elif code == 0xe2f1 and gid == 113:
+                    # The Neanes mode heading can end with one quantity sign.
+                    modes.append(printed)
             elif font == 'EZPsaltica' and gid in _QUANTITIES and box[2] > box[0]:
                 boxes.add(tuple(box))
             elif font == 'EZPsaltica' and gid in _MARTYRIA:

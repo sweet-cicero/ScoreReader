@@ -31,6 +31,10 @@ class ByzantineTempoTargetTest(unittest.TestCase):
         modifier = dict(font='Type3 (38 0 R)', chars=[(0xe0a0, 81, (40, 60), (40, 45, 60, 65))])
         self.assertEqual(melody_rows([modifier, melody], 20), self.rows)
         self.assertEqual(melody_rows([modifier, dict(melody, font='Times')], 20), [])
+        cue = dict(melody, chars=[(0xe082, 69, (80, 30), (80, 15, 95, 35))])
+        mode = dict(melody, chars=[(0xe2f1, 113, (40, 30), (40, 15, 60, 35))])
+        self.assertEqual(melody_rows([mode, cue, melody], 20), self.rows)
+        self.assertEqual(len(melody_rows([cue, melody], 20)), 2)
 
     def setUp(self):
         self.rows = melody_rows([_span(76)], 20)
