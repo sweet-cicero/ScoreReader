@@ -115,3 +115,22 @@ def test_breve_requires_two_pairs_of_strokes_and_no_separate_sign():
     bare[43:85, 109:112] = 1
     bare[43:85, 118:121] = 1
     assert not scan_signs._plain_breve(bare, 160, 64, 20)
+
+
+def test_joined_parentheses_require_both_ends_of_a_natural():
+    layers, note = _flat()
+    note['sign'] = 1
+    ink = layers['bare']
+    ink[39:74, 113:116] = 1
+    ink[55:90, 125:128] = 1
+    ink[55:59, 114:127] = 1
+    ink[70:74, 114:127] = 1
+    # The left parenthesis encloses a small area at the top of the natural.
+    ink[46:56, 107:114] = 1
+    ink[48:54, 109:113] = 0
+    assert not scan_signs._joined_natural(ink, note, 20)
+    ink[73:83, 127:135] = 1
+    ink[75:81, 128:133] = 0
+    scan_signs.recover(layers, [note])
+    assert note['sign'] == 0
+    assert note['parentheses']

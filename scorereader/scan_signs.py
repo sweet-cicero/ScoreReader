@@ -108,6 +108,31 @@ def _caution(bare, note, staff, heads):
             return
 
 
+def _joined_natural(bare, note, space):
+    """Find a natural when the staff line connects both parentheses to the sign."""
+    x, y = note['cx'], note['cy']
+    holes = list(_openings(bare, dict(cx=x - 2 * space, cy=y), space))
+    for cx, cy, w, h, fill in holes:
+        if not (0.25 < w < 0.65 and 0.40 < h < 0.78 and fill > 0.67
+                and 1.3 * space < x - cx < 3 * space and abs(cy - y) < 0.22 * space):
+            continue
+        # Each parenthesis closes a small opening against the corresponding end of the natural.
+        for side in (-1, 1):
+            if not any(0.26 < side * (u - cx) / space < 0.65 and 0.50 < side * (v - cy) / space < 0.88
+                       and 0.12 < dx < 0.38 and 0.15 < dy < 0.48 for u, v, dx, dy, _ in holes):
+                break
+            row = round(cy + 1.14 * side * space)
+            if row < 0 or row >= bare.shape[0]:
+                break
+            stroke = round(cx + side * 0.30 * space)
+            margin = round(space * 0.17)
+            if not bare[row, max(0, stroke - margin):stroke + margin + 1].any():
+                break
+        else:
+            return True
+    return False
+
+
 def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
     bare, staves = layers['bare'], layers['staves']
@@ -122,6 +147,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
         staff = staves[note['staff']]
         space = staff['space']
         if space < 10 or not np.isfinite(space):
+            continue
+        if note.get('sign') == 1 and _joined_natural(bare, note, space):
+            note.update(sign=0, parentheses=True)
             continue
         if note.get('sign') == 1 and (
                 (note['hollow'] and _plain_breve(bare, note['cx'], note['cy'], space))
