@@ -4133,16 +4133,19 @@ def _close_open_ties(staves: list[dict], heads: list[dict], shapes: list[dict]) 
 
 
 def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
-    """A small whole note can show the ison before a unison on a two-voice staff."""
+    """A label or a small whole note can identify an ison before a unison."""
     if len(column) != 1 or not following:
         return False
     cue, note = column[0], following[0]
     head = cue['head']
-    if (not head.get('whole') or note['stem_x'] is None or note['place'] != cue['place']
-            or note['x'] - cue['x'] > 3.1 * gap):
+    if note['stem_x'] is None or note['place'] != cue['place']:
         return False
     lyric = head.get('lyric') or ''
-    return lyric.casefold() == 'ison' or (not lyric and head['small'] <= 0.8 * note['head']['small'])
+    # A printed label also identifies a stemless half note or a cue before a wide space.
+    if lyric.casefold() == 'ison':
+        return True
+    return (not lyric and head.get('whole') and note['x'] - cue['x'] <= 3.1 * gap
+            and head['small'] <= 0.8 * note['head']['small'])
 
 
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:

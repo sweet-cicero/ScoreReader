@@ -17,6 +17,25 @@ class PrintedIson(unittest.TestCase):
         self.assertEqual(_drones(plan, [], 5), [[cue]])
         self.assertEqual(plan, [[[melody]]])
 
+    def test_labeled_open_head_before_a_distant_unison(self):
+        for whole in (True, False):
+            with self.subTest(whole=whole):
+                cue = _event(50, whole=True, lyric='Ison')
+                cue['head']['whole'] = whole
+                melody = _event(95)
+                plan = [[[cue], [melody]]]
+                self.assertEqual(_drones(plan, [48], 5), [[cue]])
+                self.assertEqual(plan, [[[melody]]])
+
+    def test_keep_a_distant_whole_note_without_an_ison_label(self):
+        for lyric, pitch in [(None, 3), ('God', 3), ('Ison', 2)]:
+            with self.subTest(lyric=lyric, pitch=pitch):
+                cue = _event(50, whole=True, lyric=lyric, place=pitch)
+                melody = _event(95)
+                plan = [[[cue], [melody]]]
+                self.assertEqual(_drones(plan, [], 5), [[]])
+                self.assertEqual(plan, [[[cue], [melody]]])
+
     def test_small_cue_before_a_unison(self):
         for size, pitch, lyric, count in [(14, 3, None, 1), (20, 3, None, 0),
                                           (14, 2, None, 0), (14, 3, 'word', 0)]:
