@@ -2381,6 +2381,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     'onset': note['onset'], 'voice': note['voice'],
                     'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
                     'x': float(g['cx']),
+                    **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                 })
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
