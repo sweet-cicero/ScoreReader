@@ -28,6 +28,28 @@ class MarkingMarginsTest(unittest.TestCase):
         self.assertFalse(result[row - 84:row - 8, col:col + 8].any())
         self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 8].all())
 
+    def test_dot_above_a_direction(self):
+        staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
+        self.grey[220:225, 360:364] = 0
+        self.grey[230:292, 360:372] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = second['x'][0][0] + 300
+        row = round(second['lines'][0][0])
+        self.assertFalse(result[row - 80:row - 75, col:col + 4].any())
+        self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 4].all())
+
+    def test_keep_lyrics_under_the_first_staff(self):
+        staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
+        self.grey[185:220, 360:368] = 0
+        self.grey[220:225, 360:364] = 0
+        self.grey[230:292, 360:372] = 0
+        result, (first, second) = clean_page(self.grey, staves, [[0], [1]])
+        col = first['x'][0][0] + 300
+        row = round(first['lines'][0][-1])
+        self.assertFalse(result[row + 25:row + 60, col:col + 8].any())
+        self.assertGreaterEqual(first['bottom'], row + 65)
+        self.assertLess(second['lines'][0][0] - second['top'], 80)
+
     def test_direction_beside_a_short_cue(self):
         staves = [_staff(self.grey, 80, 220), _staff(self.grey, 200)]
         self.grey[168:178, 500:575] = 0

@@ -150,6 +150,13 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
                 earlier = first + int(np.argmin(cost))
                 if smooth[earlier] == 0 or (wide_gap and smooth[earlier] < smooth[cut]):
                     cut = earlier
+                elif not wide_gap:
+                    # A dot above a letter can leave very little ink near the middle.
+                    # Look back one staff space for a blank row before the dot.
+                    lower = max(first, start - int(following['space']))
+                    blank = np.flatnonzero(smooth[lower:start] == 0)
+                    if blank.size:
+                        cut = lower + int(blank[-1])
         keep_under.append((float(cut), gap))
     cuts = []
     for number, system in enumerate(systems):
