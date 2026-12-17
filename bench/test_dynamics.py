@@ -531,6 +531,22 @@ class DynamicsTest(unittest.TestCase):
         _, record = attach(staves, self.bars, [marks[0], wedge])
         self.assertEqual((record['staff'], record['placement']), (1, 'above'))
 
+    def test_wedge_between_systems_at_a_single_matching_barline(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=i,
+                       number=0, top=top, bottom=bottom, barlines=[edge])
+                  for i, (y, top, bottom, edge) in enumerate([(100, 0, 180, 170), (270, 260, 400, 260)])]
+        bars = {}
+        for i, x in enumerate((60, 115)):
+            notes = [dict(x=x, onset=0, voice=1, length=1), dict(x=x+5, onset=0, voice=2, length=1),
+                     dict(x=220, onset=1, voice=1, length=1), dict(x=221, onset=1, voice=2, length=1)]
+            bars[i] = [dict(notes=notes), dict(notes=[dict(x=310, onset=0, voice=v, length=2) for v in (1, 2)])]
+        wedge = dict(x=135, x2=254, y=165, mark='diminuendo')
+        result, = attach(staves, bars, [wedge])
+        self.assertEqual((result['staff'], result['placement'], result['voice'], result['end_bar']), (1, 'above', 1, 1))
+        staves[0]['barlines'] = [260]
+        result, = attach(staves, bars, [wedge])
+        self.assertEqual(result['staff'], 0)
+
     def test_wedge_over_last_note(self):
         bar = dict(notes=[dict(x=100, onset=1, length=1), dict(x=160, onset=2, length=2)])
         mark = dict(x=128, x2=191, y=85, mark='crescendo')

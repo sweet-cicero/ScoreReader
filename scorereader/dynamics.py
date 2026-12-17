@@ -187,6 +187,15 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
             # A single wedge can follow the placement of dynamics above other systems.
             distance = lower[lines][2] - y - padding
+            # A lone tip can line up with a barline only on the following system.
+            if (symbol['mark'] in HAIRPINS and padding > 0 and y < upper['bottom']
+                    and 2.5 * space <= distance <= 6 * space
+                    and abs(distance - (y - upper[lines][2])) <= space
+                    and any(abs(edge - symbol['x2']) <= space for edge in lower.get('barlines', ()))
+                    and not any(abs(edge - symbol['x2']) <= 2 * space for edge in upper.get('barlines', ()))
+                    and not any(not p.rest and abs(p.x - symbol['x']) <= 3 * space for p in anchors.get(i, ()))
+                    and any(not p.rest and abs(p.x - symbol['x']) <= 3 * space for p in anchors[i + 1])):
+                return _staff(staves, dict(symbol, staff=i + 1, y=y + padding)) or owner
             if (symbol['mark'] in HAIRPINS and padding > 0 and y < upper['bottom']
                     and 2.5 * space <= distance <= 6 * space
                     and distance <= y - upper[lines][2] + 0.75 * space
@@ -445,10 +454,14 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                 return start, replace(end, voice=start.voice, onset=end.onset + end.length, x=x2)
         # A shared column can contain a rest in one voice and a pitched note in another.
         # Prefer two pitched endpoints. For equal spans, prefer the first voice.
-        choices = [(start, end) for score, start, end in pairs
-                   if start.time == first.time and end.time == last.time
-                   and (max(abs(start.x - first.x), abs(end.x - last.x)) <= 0.35 * space
-                        or score <= distance + 0.35 * space)]
+        # Scan positions can vary by half a space. Keep a real attack ahead of an estimated release.
+        choices = []
+        for score, start, end in pairs:
+            if start.time != first.time or end.time != last.time:
+                continue
+            tolerance = (0.5 if 'rows' in staff and end in points else 0.35) * space
+            if max(abs(start.x - first.x), abs(end.x - last.x)) <= tolerance or score <= distance + tolerance:
+                choices.append((start, end))
         first, last = min(choices, key=lambda pair: (pair[0].rest or pair[1].rest, pair[0].voice))
         if 'rows' in staff:
             return _scan_span(first, last, points, x, x2, space, staff['x1'])
