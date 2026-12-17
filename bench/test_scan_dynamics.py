@@ -115,6 +115,22 @@ def test_script_piano() -> None:
         assert [m['mark'] for m in found] == ['p'], found
 
 
+def test_handwritten_words() -> None:
+    staff = {'rows': [130, 150, 170, 190, 210], 'x0': 0, 'x1': 450}
+    for hyphen in (True, False):
+        grey = np.full((300, 480), 255, np.uint8)
+        paths = [[(107, 32), (100, 68), (108, 67)], [(102, 46), (91, 48), (85, 58), (86, 66), (99, 67)],
+                 [(118, 46), (115, 66)], [(120, 37), (121, 37)]]
+        if hyphen:
+            paths.append([(127, 59), (155, 56)])
+        else:
+            paths.append([(126, 68), (130, 47), (136, 46), (140, 49), (140, 67), (144, 49), (153, 47), (156, 66)])
+        cv2.polylines(grey, [np.int32(path) for path in paths], False, 73, 5)
+        cv2.circle(grey, (165, 66), 3, 73, -1)
+        found = detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff])
+        assert [mark['mark'] for mark in found] == ([] if hyphen else ['dim.']), found
+
+
 def test_faint_print() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
@@ -244,6 +260,7 @@ if __name__ == '__main__':
     test_cursive_forte()
     test_open_bowls()
     test_script_piano()
+    test_handwritten_words()
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()

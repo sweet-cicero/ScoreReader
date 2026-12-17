@@ -366,13 +366,145 @@ def _pencil_f(ink: np.ndarray, space: float, staves: list[dict]):
         yield cx, cy, w, 'f'
 
 
+@lru_cache(maxsize=1)
+def _word_templates():
+    """Allow a separate i or a continuous pen stroke in the abbreviation dim."""
+    c = [[(17, 8), (16, 1), (10, 2), (3, 10), (2, 16), (9, 20), (20, 21)]]
+    r = [[(0, 3), (2, 18), (4, 9), (9, 6), (15, 9)]]
+    e = [[(1, 13), (11, 8), (15, 3), (13, 1), (5, 7), (0, 13), (4, 19), (17, 18)]]
+    s = [[(17, 6), (15, 1), (7, 2), (2, 7), (11, 14), (9, 17), (2, 20)]]
+    d = [[(18, -15), (16, 3), (15, 20), (20, 19)], [(16, 0), (7, 4), (1, 11), (2, 18), (8, 20), (15, 17)]]
+    i = [[(0, 0), (-1, 19)], [(1, -12), (1, -12)]]
+    m = [[(0, 0), (0, 20), (2, 6), (7, 2), (13, 6), (14, 19), (18, 4), (24, 3), (29, 9), (29, 19)]]
+    joined = [[(1, 3), (1, 14), (8, 13), (15, 4), (23, 15), (34, 6), (40, 14), (46, 9), (54, 15), (68, 12)],
+              [(14, -9), (15, -9)]]
+    words = [('cresc.', [c, r, e, s, c]), ('decresc.', [d, e, c, r, e, s, c]),
+             ('dim.', [d, i, m]), ('dim.', [d, joined])]
+    templates = []
+    for name, letters in words:
+        for gap in (3, 6, 9):
+            for width in (4, 6):
+                for tilt in (0, 0.25):
+                    ink = np.zeros((70, 300), np.uint8)
+                    offset = 10
+                    for letter in letters:
+                        for path in letter:
+                            points = np.int32([(round(x + offset - tilt * y), y + 28) for x, y in path])
+                            cv2.polylines(ink, [points], False, 1, width)
+                        offset += max(x for path in letter for x, y in path) + gap + (3 if letter is i else 0)
+                    for dot in (0, 3, 12):
+                        image = ink.copy()
+                        if dot:
+                            cv2.circle(image, (offset + dot, 45), width // 2, 1, -1)
+                        x, y, w, h = cv2.boundingRect(image)
+                        templates.append((name, w / h, _feature(image[y:y + h, x:x + w])))
+    return tuple(np.array(z) for z in zip(*templates))
+
+
+def _pen_words(ink: np.ndarray, clean: np.ndarray, space: float, staves: list[dict]):
+    """Remove short stems that touch the staff. Keep the tall stroke in the letter d."""
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((round(1.72 * space), 1), np.uint8))
+    contours, _ = cv2.findContours(vertical, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    image = clean.copy()
+    edges = [staff['rows'][k] for staff in staves for k in (0, 4)]
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if any(y - 0.2 * space < edge < y + h + 0.2 * space for edge in edges):
+            image[max(0, y - 1):y + h + 1, max(0, x - 1):x + w + 1] = 0
+    boxes = {}
+    for gap in (0.35, 0.59):
+        radius = round(gap * space)
+        joined = cv2.dilate(image, np.ones((1, 2 * radius + 1), np.uint8))
+        contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for x, y, w, h in map(cv2.boundingRect, contours):
+            x += radius
+            w -= 2 * radius
+            if not (1.25 * space < h < 2.95 * space and 3.2 * space < w < 12.5 * space and 1.7 < w / h < 8):
+                continue
+            if (x, y, w, h) in boxes or not _near_staff(x + w / 2, y + h / 2, space, staves):
+                continue
+            crop = image[y:y + h, x:x + w]
+            if not 0.12 < cv2.countNonZero(crop) / crop.size < 0.52:
+                continue
+            # A period can touch the last letter or stand up to two spaces to the right.
+            right = x + w
+            band = image[y:y + h, right - round(0.8 * space):right + round(2.75 * space)]
+            dots, _ = cv2.findContours(band, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if any(a > 0 and b > 0.38 * h and 0.19 * space < dx < 0.68 * space
+                   and 0.18 * space < dy < 0.67 * space and 0.5 < dx / dy < 1.45
+                   for a, b, dx, dy in map(cv2.boundingRect, dots)):
+                boxes[x, y, w, h] = _feature(crop)
+    if not boxes:
+        return
+    names, ratios, features = _word_templates()
+    scores = cv2.gemm(np.stack(list(boxes.values())), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([w / h for x, y, w, h in boxes])
+    scores -= 0.16 * np.abs(np.log(aspects[:, None] / ratios))
+    for (x, y, w, h), row in zip(boxes, scores):
+        j = row.argmax()
+        name = str(names[j])
+        if name == 'dim.':
+            if row[j] < 0.63 or w < 1.94 * h:
+                continue
+            # The first letter can have a small gap in the bowl. The i has a separate dot.
+            crop = image[y:y + h, x:x + w]
+            # A hyphen after the syllable "di" is shorter than the strokes of the m.
+            if w < 2.65 * h and cv2.boundingRect(crop[:, round(0.60 * w):round(0.88 * w)])[3] < 0.38 * h:
+                continue
+            contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            radius = max(1, round(0.085 * h))
+            kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
+            closed = cv2.morphologyEx(crop[:, :round(0.4 * w)], cv2.MORPH_CLOSE, kernel)
+            bowls, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            if not any(cv2.contourArea(c, oriented=True) > 0.02 * h**2 and cv2.boundingRect(c)[0] < 0.20 * w
+                       for c in (*contours, *bowls)):
+                continue
+            if not any(0.23 * w < a + dx / 2 < 0.55 * w and b + dy < 0.42 * h
+                       and 0.10 * h < min(dx, dy) <= max(dx, dy) < 0.34 * h
+                       for a, b, dx, dy in map(cv2.boundingRect, contours)):
+                continue
+        elif name == 'decresc.':
+            # Only the first letter extends above the top of the c.
+            top = image[y:y + round(0.16 * h), x:x + w]
+            if not top[:, :round(0.2 * w)].any() or top[:, round(0.22 * w):].any():
+                continue
+            # A lyric such as "darkness" has a second closed bowl after the d.
+            crop = image[y:y + h, x:x + w]
+            contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            if any(cv2.contourArea(c, oriented=True) > 0.02 * h**2 and cv2.boundingRect(c)[0] > 0.18 * w
+                   for c in contours):
+                continue
+            if row[j] < 0.65 or w < 8.5 * space or h < 1.8 * space:
+                continue
+        elif row[j] < 0.60 or w < 6.0 * space or w < 3.7 * h:
+            continue
+        yield x + w / 2, y + h / 2, w, name
+
+
+def _small_cresc(ink: np.ndarray, box: tuple) -> bool:
+    """The five letters in cresc. have the same height. Compare the two c letters."""
+    x, y, w, h, _ = box
+    if not 4.3 * h < w < 6.0 * h or not _terminal_period(ink, box):
+        return False
+    left, top = round(x - w / 2), round(y - h / 2)
+    crop = ink[top:top + h, left:left + w]
+    contours, _ = cv2.findContours(crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    letters = sorted((a, b, dx, dy) for a, b, dx, dy in map(cv2.boundingRect, contours)
+                     if dy >= 0.82 * h and 0.60 * h < dx < 1.35 * h)
+    if len(letters) != 5:
+        return False
+    first, last = (_feature(crop[b:b + dy, a:a + dx]) for a, b, dx, dy in (letters[0], letters[-1]))
+    return first @ last > 0.85
+
+
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     """Use a lighter threshold for pencil and compare the strokes with handwritten letters."""
     threshold = min(226, int(np.percentile(grey[::12, ::12], 85)) - 22)
     ink = (grey < threshold).astype(np.uint8)
     yield from _pencil_f(ink, space, staves)
     yield from _pen_letters(ink, space, staves, unruled=False)
-    yield from _pen_letters(_without_rules(ink, space), space, staves, unruled=True)
+    clean = _without_rules(ink, space)
+    yield from _pen_letters(clean, space, staves, unruled=True)
+    yield from _pen_words(ink, clean, space, staves)
 
 
 @lru_cache(maxsize=1)
@@ -801,8 +933,10 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
         for i, j in enumerate(scores.argmax(axis=1)):
             if scores[i, j] < limits[j]:
-                if not (names[j] in WORDS and scores[i, j] > 0.70 and heights[i] < 1.2 * space
-                        and _terminal_period(ink, boxes[i])):
+                if names[j] not in WORDS or heights[i] >= 1.2 * space:
+                    continue
+                if not ((scores[i, j] > 0.70 and _terminal_period(ink, boxes[i]))
+                        or (names[j] == 'cresc.' and scores[i, j] > 0.64 and _small_cresc(ink, boxes[i]))):
                     continue
             if names[j] == 'decresc.' and scores[i, j] < 0.82 and not _terminal_period(ink, boxes[i]):
                 continue
