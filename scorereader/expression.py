@@ -1272,6 +1272,51 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
             cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
 
 
+def _highlighted_counts(grey, staves: list[dict], space: float):
+    """Read dark letters on a gray highlight that the ink mask turns into one large shape."""
+    import cv2
+    import numpy as np
+
+    from .ocr import _line
+
+    width = max(1, round(4 * space))
+    height = max(1, round(0.6 * space))
+    edge = max(1, round(0.07 * space))
+    for staff in staves:
+        line = staff['rows'][0]
+        start = max(0, round(line - 4 * space))
+        band = grey[start:round(line - 0.1 * space)]
+        if not band.size:
+            continue
+        mask = cv2.morphologyEx((band < 205).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        strips = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((height, width), np.uint8))
+        for x, y, w, h, _ in cv2.connectedComponentsWithStats(strips)[2][1:].tolist():
+            if w < 7 * space or not 0.7 * space <= h <= 3 * space or x + w <= staff['x0']:
+                continue
+            crop = band[y:y + h, x:x + w]
+            if np.mean((crop >= 50) & (crop < 200)) < 0.3:
+                continue
+            # Keep the darkest strokes. Remove grain from the highlight but keep the dots of the letters.
+            dark = (crop < max(20, np.percentile(crop, 20))).astype(np.uint8)
+            ink = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((edge, edge), np.uint8))
+            n, labels, parts, _ = cv2.connectedComponentsWithStats(ink)
+            keep = np.zeros(n, np.uint8)
+            for i, (_, top, _, high, area) in enumerate(parts[1:].tolist(), 1):
+                if (high >= 0.5 * space and area > 0.03 * space ** 2
+                        or high > 0.16 * space and top < 0.48 * h and area > 0.022 * space ** 2):
+                    keep[i] = 1
+            raw = cv2.copyMakeBorder(255 - 255 * keep[labels], 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+            try:
+                words = _line(raw, lang='eng', psm='7')
+            except OSError:
+                continue
+            items = [dict(text=t, x0=x + a - 12, x1=x + b - 12, top=start + y, bottom=start + y + h)
+                     for t, a, b, _ in words]
+            found = vector(items, staves)
+            if any(m['mark'] == 'repeat' and _TIMES.fullmatch(m['text']) for m in found):
+                yield from found
+
+
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
     from . import metronome
@@ -1313,6 +1358,11 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         phrases.append(word)
     _cue_words(ink, phrases)
     directions = vector(phrases, staves)
+    if exe and layers.get('grey') is not None:
+        for mark in _highlighted_counts(layers['grey'], staves, layers['space']):
+            if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
+                       and abs(m['x'] - mark['x']) < layers['space'] for m in directions):
+                directions.append(mark)
     _singer_cues(ink, staves, directions, dynamic_marks or [])
     _repeat_titles(ink, words, staves, directions)
     if exe:

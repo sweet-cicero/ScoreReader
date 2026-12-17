@@ -728,6 +728,22 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(read.call_args.args[0].shape, (60, 90))
             self.assertEqual(words[0]['text'], 'rit.')
 
+    def test_sung_count_on_a_gray_highlight(self):
+        grey = np.full((210, 580), 255, np.uint8)
+        staves = [dict(x0=20, x1=570, rows=[90, 110, 130, 150, 170])]
+        words = [('SING', 16, 85, 90), ('THREE', 102, 179, 86), ('TIMES', 200, 295, 88),
+                 ('(Quickly)', 320, 457, 72)]
+        with patch('scorereader.ocr._line', return_value=words) as read:
+            self.assertEqual(list(expression._highlighted_counts(grey, staves, 20)), [])
+            read.assert_not_called()
+            grey[49:84, 45:517] = 130
+            cv2.putText(grey, 'SING THREE TIMES (Quickly)', (50, 76), cv2.FONT_HERSHEY_SIMPLEX, 1, 0, 2)
+            count, tempo = expression._highlighted_counts(grey, staves, 20)
+            self.assertEqual((count['text'], tempo['text']), ('SING THREE TIMES', '(Quickly)'))
+            self.assertEqual(count['target_x'], tempo['target_x'])
+            read.return_value = [('Sing', 5, 85, 70), ('praise', 90, 185, 80)]
+            self.assertEqual(list(expression._highlighted_counts(grey, staves, 20)), [])
+
     def test_short_rit_above_a_stem(self):
         crop = np.zeros((60, 96), np.uint8)
         cv2.putText(crop, 'Rit', (0, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 4)
