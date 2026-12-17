@@ -1,0 +1,89 @@
+"""Check the printed target of an agogi against a melody event."""
+import unittest
+
+from bench.byz_tempo_targets import check, melody_rows
+
+
+def _span(gid, left=100, top=40, width=20, size=20, font='EZPsaltica', **options):
+    box = (left, top, left + width, top + size)
+    return dict(font=font, chars=[(0xfffd, gid, (left, top), box)], **options)
+
+
+def _note(x=110, staff=0, onset=0, **options):
+    return dict(x=x, staff=staff, bar=0, onset=onset, length=1, **options)
+
+
+def _label(x=70, y=50):
+    return dict(mark='agogi-gorgi', text='𝂟', size=20, x=x, y=y)
+
+
+def _result(notes, label, **options):
+    mark = dict(label, staff=0, bar=0, onset=0, voice=1, placement='above')
+    mark.update(options)
+    return dict(notes=notes, markings=[mark])
+
+
+class ByzantineTempoTargetTest(unittest.TestCase):
+    def setUp(self):
+        self.rows = melody_rows([_span(76)], 20)
+        self.label = _label()
+
+    def test_hidden_signs_overprints_and_pitch_letters(self):
+        spans = [_span(5, top=10, type=3), _span(5, left=50, opacity=0), _span(77, left=60),
+                 _span(76), _span(76), _span(76, font='Times', top=80)]
+        self.assertEqual(melody_rows(spans, 20), [[(100, 40, 120, 60)]])
+
+    def test_mode_and_small_pitch_cue(self):
+        row = _span(76)
+        cue = _span(11, left=210, top=10, size=14)
+        scale = _span(47, left=220, top=10, font='EZFthora')
+        pitch = _span(97, left=245, top=10)
+        mode = _span(35, left=180, top=10, font='EZSpecialII')
+        self.assertEqual(melody_rows([cue, scale, pitch, row], 20), self.rows)
+        self.assertEqual(melody_rows([cue, mode, row], 20), self.rows)
+        self.assertEqual(len(melody_rows([cue, pitch, row], 20)), 2)
+
+    def test_first_note_of_a_compound_neume(self):
+        notes = [_note(ison=True), _note(), _note(onset=1)]
+        for onset, status in [(0, 'note'), (1, 'wrong_event')]:
+            result = _result(notes, self.label, onset=onset)
+            item, = check(self.rows, [self.label], result)
+            self.assertEqual(item['status'], status)
+
+    def test_scan_scale_and_row_break(self):
+        rows = melody_rows([_span(76), _span(5, top=90)], 20)
+        label = _label(140)
+        notes = [_note(220), _note(220, staff=2, onset=1)]
+        result = _result(notes, label, staff=2, onset=1)
+        item, = check(rows, [label], result, scale=0.5)
+        self.assertEqual(item['status'], 'note')
+        self.assertEqual(item['target'][0], 1)
+        item, = check(rows, [label], result)
+        self.assertEqual(item['status'], 'missing_neume')
+
+    def test_final_release(self):
+        label = _label(140)
+        for onset, status in [(0, 'wrong_event'), (1, 'release')]:
+            item, = check(self.rows, [label], _result([_note()], label, onset=onset))
+            self.assertEqual(item['status'], status)
+
+    def test_wrong_voice_or_placement(self):
+        for options in (dict(voice=2), dict(placement='below')):
+            result = _result([_note()], self.label, **options)
+            item, = check(self.rows, [self.label], result)
+            self.assertEqual(item['status'], 'wrong_event')
+
+    def test_refuse_an_uncertain_match(self):
+        result = _result([_note()], self.label)
+        item, = check([], [self.label], result)
+        self.assertEqual(item['status'], 'row_mismatch')
+        result['markings'] *= 2
+        items = check(self.rows, [self.label], result)
+        self.assertEqual([c['status'] for c in items], ['ambiguous', 'unverified', 'unverified'])
+        result['markings'].clear()
+        item, = check(self.rows, [self.label], result)
+        self.assertEqual(item['status'], 'missing')
+
+
+if __name__ == '__main__':
+    unittest.main()

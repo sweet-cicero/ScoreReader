@@ -92,6 +92,8 @@ The [Unicode Byzantine Musical Symbols chart](https://www.unicode.org/charts/PDF
 python -m unittest bench.test_byz_tempo_reference bench.test_byz_tempo bench.test_byz_repeats
 python -m bench.byz_tempo_reference out/antiochian-music --output out/byz-tempo-labels.jsonl
 python -m bench.compare_markings out/byz-tempo-labels.jsonl out/score-audit.jsonl --scope other --out out/byz-tempo-differences.jsonl
+python -m unittest bench.test_byz_tempo_targets
+python -m bench.byz_tempo_targets out/byz-tempo-labels.jsonl --out out/byz-tempo-targets.jsonl
 ```
 
 These partial labels check the sign, printed position, and tempo value or Unicode symbol.
@@ -102,6 +104,16 @@ The generator excludes hidden text, covered text, and marks that appear only in 
 It marks pages without a supported sign as `unsupported`.
 For other signs, check the printed page for the target note, voice, and onset.
 The comparison returns a nonzero exit code for partial or unsupported pages even if all labels match.
+
+The target check reads each page with a labeled agogi again.
+It uses visible EZ Psaltica glyph boxes to identify the next neume independently.
+For a compound neume, the agogi applies to the first note.
+After the last neume, the check uses the final release.
+The `target` field contains the printed row index and glyph box, or `null` for a final release.
+The `event` field uses the reader's measure and onset for the selected note or release.
+These times are not independent reference values.
+The target check excludes numeric tempo labels. Use the marking comparison for those labels.
+The command fails if the input has no agogi or if any result differs from `note` or `release`.
 
 ## The test kit
 
