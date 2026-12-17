@@ -54,6 +54,61 @@ OUTSIDE = 1.45                       # its middle lies in the staff or at most t
 REACH = 0.2                          # a head whose middle lies in the rest, or this many staff spaces outside it, is no note
 
 
+def _above_eighth(ink: np.ndarray, staff: dict, x: float) -> dict | None:
+    """Look for an eighth rest that touches the top line above a low chord."""
+    space, row = staff['space'], staff['rows'][0]
+    left, right = round(x - 1.25 * space), round(x + 1.25 * space)
+    top, bottom = round(row - 2.5 * space), round(row - 0.18 * space)
+    if space < 8 or left < 0 or top < 0 or right > ink.shape[1]:
+        return None
+    strip = ink[top:bottom, left:right].astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(strip)
+    for index, (a, b, w, h, _) in enumerate(stats[1:], 1):
+        if (not 0.65 * space < w < 1.25 * space or not 1.25 * space < h < 1.95 * space
+                or abs(a + left + w / 2 - x) > 0.5 * space or b + h < len(strip) - 0.2 * space):
+            continue
+        piece = labels[b:b+h, a:a+w] == index
+        tail = piece[h//2:]
+        # A thick bulb lies to the left of a thin stroke that slopes back to the staff.
+        if (piece[:h//2, :w//2].mean() < 0.45 or piece[:h//2, -w//4:].mean() < 0.15
+                or tail.sum(axis=1).max() > 0.4 * space
+                or np.nonzero(tail[:3])[1].mean() - np.nonzero(tail[-3:])[1].mean() < 0.1 * space):
+            continue
+        x0, y0 = int(left + a), int(top + b)
+        return dict(x=float(x0 + w / 2), x0=x0, x1=int(x0 + w), top=y0, bottom=int(y0 + h),
+                    middle=float((y0 + h / 2 - staff['rows'][2]) / space), kind='eighth', length=Fraction(1, 2))
+    return None
+
+
+def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests: list[dict]) -> None:
+    """Keep a low sustained chord in voice 2 under a printed rest in voice 1."""
+    for pair in pairs:
+        for i in pair:
+            staff = layers['staves'][i]
+            space = staff['space']
+            for bar in plans.get(i, ()):
+                if len(bar) < 3 or not all(bar):
+                    continue
+                opening = bar[0]
+                x = opening[0]['x']
+                if (any(n.get('rest') or n['place'] >= 0 or n['length'] != opening[0]['length']
+                        or n['length'] not in (3, 4) or abs(n['x'] - x) > 0.4 * space for n in opening)
+                        or any(n.get('rest') or n['voice'] != 1 for col in bar[1:3] for n in col)):
+                    continue
+                above = [r for r in rests if r['staff'] == i and abs(r['x'] - x) <= 0.6 * space]
+                if (not above and len(opening) >= 2
+                        and all(n['length'] == Fraction(1, 2) for col in bar[1:3] for n in col)):
+                    found = _above_eighth(layers['ink'], staff, x)
+                    if found:
+                        found['staff'] = i
+                        rests.append(found)
+                        above.append(found)
+                if (len(above) == 1 and above[0].get('middle', 0) <= -2
+                        and above[0].get('length') in (Fraction(1, 2), 2)):
+                    for n in opening:
+                        n['voice'] = 2
+
+
 def align_delayed_entries(staves: list[dict], plans: dict, bars: dict, rests: list[dict],
                           beats: Fraction | None) -> None:
     """Infer the silent half bar before a tenor entry over a sustained bass chord."""
