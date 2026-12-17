@@ -2103,10 +2103,47 @@ def _dotted_falls(group: list, staves: list[dict], anchors: dict[int, list[_Anch
     return updates
 
 
+def _divided_falls(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> dict:
+    """Use a second attack in one part to time a diminuendo over a held note in another part."""
+    pairs = {}
+    for i, group in wedges.items():
+        system = staves[i].get('system')
+        if system is None or 'rows' not in staves[i]:
+            continue
+        for (rise, start, at, side, space), (fall, _, _, placement, _) in zip(group, group[1:]):
+            if (rise['mark'] != 'crescendo' or fall['mark'] != 'diminuendo' or side != placement
+                    or at.rest or at.onset or at.bar != start.bar + 1 or at.length < 1
+                    or not 0 < fall['x'] - rise['x2'] <= 4 * space or abs(fall['y'] - rise['y']) > space
+                    or abs(rise['x2'] - at.x) > space):
+                continue
+            notes = [p for p in anchors[i] if p.voice == at.voice and not p.rest]
+            end = next((p for p in notes if p.bar == at.bar + 1 and p.onset == 0
+                        and abs(p.x - fall['x2']) < 2 * space), None)
+            if end is None:
+                continue
+            second = next((p for p in notes if p.bar == at.bar and p.onset == p.length == at.length
+                           and abs(p.x - fall['x']) < 2 * space), None)
+            pairs.setdefault((system, start.time, at.bar), []).append((i, fall, at, second, end, space))
+    updates = {}
+    for group in pairs.values():
+        for i, fall, held, attack, end, space in group:
+            if attack or held.x + space >= fall['x']:
+                continue
+            for k, other, first, second, stop, _ in group:
+                if (i == k or second is None or held.length != 2 * first.length or abs(held.x - first.x) > space
+                        or abs(second.x - fall['x']) >= 2 * space or abs(end.x - stop.x) > space):
+                    continue
+                start = replace(held, x=fall['x'], onset=second.onset, length=second.length)
+                updates[i, fall['x'], fall['y']] = start, end
+                updates[k, other['x'], other['y']] = second, stop
+    return updates
+
+
 def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel hairpins to resolve a tip between adjacent notes."""
     original = [(i, *item) for i, group in wedges.items() for item in group]
-    dotted = _dotted_falls(original, staves, anchors)
+    aligned = _dotted_falls(original, staves, anchors)
+    aligned.update(_divided_falls(wedges, staves, anchors))
     for i, group in wedges.items():
         system = staves[i].get('system')
         if system is None or 'rows' not in staves[i]:
@@ -2187,7 +2224,7 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
                     if key == 'x2' and candidate.time > first.time:
                         last = candidate
             first, last = _shared_peak(i, symbol, first, last, space, original, staves, anchors)
-            first, last = dotted.get((i, symbol['x'], symbol['y']), (first, last))
+            first, last = aligned.get((i, symbol['x'], symbol['y']), (first, last))
             group[j] = symbol, first, last, side, space
 
 
