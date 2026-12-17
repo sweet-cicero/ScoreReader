@@ -125,9 +125,15 @@ class ExpressionTest(unittest.TestCase):
         words = [_word(t, 25 + i * 25) for i, t in enumerate('Broad and majestic no faster than 60'.split())]
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(mark['text'], 'Broad and majestic')
+        mark, = expression.vector([_word('Glory-Slow', 30, width=50)], _STAVES)
+        self.assertEqual((mark['text'], mark['x']), ('Slow', 70))
+        words = [_word(t, 20 + 25 * i) for i, t in enumerate('Sweetly, not too fast (Soprano solo)'.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Sweetly, not too fast')
 
     def test_tempo_qualifiers(self):
         for text, kind in [('Quickly, with no ritard', 'quickly-with-no-ritard'),
+                           ('Allegretto; gently and not too fast', 'allegretto-gently-and-not-too-fast'),
                            ('(Joyous!)', 'joyous'), ('Joyfully (in one)', 'joyfully'),
                            ('Brisk, rhythmic!', 'brisk-rhythmic'), ('Simply, joyously', 'simply-joyously'),
                            ('Maestoso & slowly', 'maestoso-slowly'),

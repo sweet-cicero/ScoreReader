@@ -20,7 +20,7 @@ _NAMES.update({
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
-_STARTS = {s.split()[0].rstrip(',') for s in _NAMES} | _REPEAT_STARTS | {
+_STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual',
 }
 _COUNT = re.compile(
@@ -121,7 +121,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             break
         token = word['text'].strip()
         if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
-            token = token.rstrip(':;')
+            token = token.rstrip(':')
             if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
                     and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
                 token = token[1:]
@@ -141,6 +141,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             text = _quotes(text)
         left = row[start - 1]['text'] if start else ''
         mark = normalize(left + text if (left, token) in (('[', ']'), ('(', ')')) else text)
+        if not mark and text.endswith(';'):
+            text = text[:-1]
+            mark = normalize(text)
         if mark:
             match = j + 1, mark, text
     return match
@@ -160,6 +163,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
                          r'(?:\s*-\s*tone \d+)?\s*[-,]?$', prefix, re.I):
                 return False
         if after and after['text'].lower() in ('troparion', 'priest:', 'choir:', 'people:'):
+            return False
+        if after and after['text'].lower() in ('(soprano', '(alto', '(tenor', '(bass'):
             return False
         if after and ' '.join(w['text'] for w in row[end:end + 3]).lower() == 'no faster than':
             return False
@@ -299,6 +304,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
         return []
     rows = []
     for w in sorted(words, key=lambda word: word['bottom']):
+        # A dash can join a section name to a tempo in one PDF word.
+        if joined := re.fullmatch(r'(?:glory|verse|stichos)[-–](fast|slow|slower|quicker)', w['text'], re.I):
+            # Estimate the start of the tempo when the PDF gives only a combined box.
+            width = (w['x1'] - w['x0']) * len(joined[1]) / len(w['text'])
+            w = dict(w, text=joined[1], x0=w['x1'] - width)
         height = w['bottom'] - w['top']
         if not rows or w['bottom'] - rows[-1][0]['bottom'] > 0.32 * height:
             rows.append([])
