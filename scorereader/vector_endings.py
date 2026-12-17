@@ -153,6 +153,43 @@ def _measures(part: list[dict], system: int, left: float, right: float, gap: flo
     return None
 
 
+def _closing_line(line: Bracket, staff: dict, words: list[dict]) -> bool:
+    """A continued bracket can have chord letters below it."""
+    gap = staff['gap']
+    if line.right < 1.2 * gap:
+        return False
+    return not any(line.x0 <= w['x0'] < min(line.x1, line.x0 + 5 * gap)
+                   and line.y < w['bottom'] < staff['top']
+                   and w['text'] not in ('.', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'Un.') for w in words)
+
+
+def _system_brackets(staff: dict, staves: list[dict], words: list[dict],
+                     lines: list[Bracket]) -> list[tuple[Bracket, tuple[str, float] | None]]:
+    """Join a broken line only when the closing segment has no separate instruction."""
+    if staff.get('scan'):
+        return []
+    gap = staff['gap']
+    selected = []
+    for line in lines:
+        if not (1.8 * gap <= staff['top'] - line.y <= 7.5 * gap and line.x1 - line.x0 >= 4 * gap
+                and staff['x0'] - 3 * gap <= line.x0 and line.x1 <= staff['x1'] + 3 * gap
+                and max(line.left, line.right) <= 7.5 * gap):
+            continue
+        if any(s['x0'] < line.x1 and s['x1'] > line.x0 and any(abs(y - line.y) < 0.2 * gap for y in s['lines'])
+               for s in staves):
+            continue
+        label = _label(line, words, gap)
+        if selected and label is None and _closing_line(line, staff, words):
+            prev, number = selected[-1]
+            if (number and not prev.right and abs(prev.y - line.y) <= 0.2 * gap
+                    and -gap <= line.x0 - prev.x1 <= 4 * gap and (not line.left or line.x0 < prev.x1)
+                    and abs(prev.left - line.right) <= gap and abs(line.x1 - staff['x1']) <= 2 * gap):
+                selected[-1] = prev._replace(x1=line.x1, right=line.right), number
+                continue
+        selected.append((line, label))
+    return selected
+
+
 def attach(parts: list[list[dict]], staves: list[dict], words: list[dict], lines: list[Bracket]) -> None:
     """Use the upper staff for the measure positions. Apply the ending to each part."""
     if not lines or not parts:
@@ -161,33 +198,35 @@ def attach(parts: list[list[dict]], staves: list[dict], words: list[dict], lines
     for staff in staves:
         systems.setdefault(staff['system'], staff)
     lines = sorted(lines, key=lambda line: (line.x0, -line.x1))
+    brackets_by_system = {i: _system_brackets(s, staves, words, lines) for i, s in systems.items()}
+    closing = {}
+    for i, group in brackets_by_system.items():
+        if group:
+            line, label = group[0]
+            staff = systems[i]
+            if (not label and not line.left and line.x0 <= staff['x0'] + 10 * staff['gap']
+                    and _closing_line(line, staff, words)):
+                closing[i] = line
     endings = []
     continuation = None
-    for system, staff in systems.items():
-        if staff.get('scan'):
-            continuation = None
+    for system, group in brackets_by_system.items():
+        if not group:
             continue
+        staff = systems[system]
         gap = staff['gap']
         part = parts[staff['number']]
-        for line in lines:
-            if not (1.8 * gap <= staff['top'] - line.y <= 7.5 * gap and line.x1 - line.x0 >= 4 * gap
-                    and staff['x0'] - 3 * gap <= line.x0 and line.x1 <= staff['x1'] + 3 * gap
-                    and max(line.left, line.right) <= 7.5 * gap):
-                continue
-            if any(s['x0'] < line.x1 and s['x1'] > line.x0 and any(abs(y - line.y) < 0.2 * gap for y in s['lines'])
-                   for s in staves):
-                continue
-            label = _label(line, words, gap)
+        for line, label in group:
             if label:
                 number, left = label
-            elif (continuation == system and not line.left and line.right >= 1.2 * gap
-                  and line.x0 <= staff['x0'] + 10 * gap
-                  and not any(line.x0 <= w['x0'] <= line.x0 + 5 * gap and line.y < w['bottom'] < staff['top']
-                              for w in words)):
+            elif continuation == system and closing.get(system) == line:
                 number, left = endings[-1][2], line.x0
             else:
                 continue
-            span = _measures(part, system, left, line.x1, gap)
+            # An open line can stop short of the margin when the next system carries the closing hook.
+            continues = (not line.right and line.x1 >= staff['x1'] - 12 * gap
+                         and system + 1 in closing and line == group[-1][0])
+            right = staff['x1'] if continues else line.x1
+            span = _measures(part, system, left, right, gap)
             if span is None:
                 continue
             first, last = span
@@ -197,7 +236,7 @@ def attach(parts: list[list[dict]], staves: list[dict], words: list[dict], lines
                 endings.append((first, last, number))
             elif first == endings[-1][1] + 1:
                 endings[-1] = endings[-1][0], last, number
-            continuation = system + 1 if not line.right and line.x1 >= staff['x1'] - 2 * gap else None
+            continuation = system + 1 if continues else None
     for first, last, number in endings:
         for part in parts:
             part[first]['ending_start'] = number

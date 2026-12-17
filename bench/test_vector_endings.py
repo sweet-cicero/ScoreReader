@@ -85,6 +85,25 @@ class VectorEndingsTest(unittest.TestCase):
         part, = _read(paths, [_word('2.', 205)], (100, 200))['parts']
         self.assertEqual(_edges(part), [(2, '2', None, None), (4, None, '2', True)])
 
+    def test_broken_line_with_chord_letters(self):
+        paths = [_path((100, 95), (100, 80), (188, 80)), _path((205, 80), (300, 80), (300, 95))]
+        parts = _read(paths, [_word('1.', 106), _word('C', 209)])['parts']
+        for part in parts:
+            self.assertEqual(_edges(part), [(1, '1', None, None), (2, None, '1', True)])
+        parts = _read(paths, [_word('1.', 106), _word('Final', 209)])['parts']
+        for part in parts:
+            self.assertEqual(_edges(part), [(1, '1', '1', True)])
+
+    def test_closing_hook_confirms_a_short_line_on_the_previous_system(self):
+        paths = [_path((100, 95), (100, 80), (253, 80)), _path((40, 180), (200, 180), (200, 195))]
+        words = [_word('3.', 106), _word('.', 42, 180), _word('G', 49, 188)]
+        parts = _read(paths, words, (100, 200))['parts']
+        for part in parts:
+            self.assertEqual(_edges(part), [(1, '3', None, None), (4, None, '3', True)])
+        parts = _read(paths, words + [_word('Final', 55, 188)], (100, 200))['parts']
+        for part in parts:
+            self.assertEqual(_edges(part), [(1, '3', None, None), (2, None, '3', True)])
+
     def test_ending_starts_with_a_whole_rest(self):
         paths = [_path((100, 95), (100, 80), (300, 80))]
         part, = _read(paths, [_word('1,', 105), _word('3', 115)], rest=True)['parts']
