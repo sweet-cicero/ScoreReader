@@ -265,6 +265,20 @@ class ExpressionTest(unittest.TestCase):
             mark, = expression.vector(words, _STAVES)
             self.assertEqual(mark['text'], 'Repeat “O Lord...”')
 
+    def test_repeat_title_with_separate_ellipsis(self):
+        for prefix, title, expected in [
+            ('After singing Verse 6,', '"Come let us ..."', '“Come let us...”'),
+            ('Now', '"O Lord . . . ,"', '“O Lord...,”'),
+            ('Now', '"O Lord...",', '“O Lord...”,'),
+        ]:
+            line = f'{prefix} repeat Prosomion 1, {title}'
+            words = [_word(t, 40 + i * 25, 250) for i, t in enumerate(line.split())]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual(mark['text'], f'{prefix} repeat Prosomion 1, {expected}')
+            self.assertEqual(mark['target_x'], 500)
+            self.assertEqual(mark['x'], (words[len(prefix.split())]['x0'] + words[-1]['x1']) / 2)
+            self.assertEqual(expression.without_markings(words, [mark]), [])
+
     def test_repeat_with_quoted_title(self):
         from bench.audit_markings import check_exports
 

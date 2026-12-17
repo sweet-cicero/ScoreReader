@@ -38,8 +38,9 @@ _REPEAT = re.compile(
 )
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
-_TITLE = re.compile(r'“[\w .,…‘’\'-]+”\)?')
-_REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}[a-z]+,|clergy|choir|people|cantor) ', re.I)
+_TITLE = re.compile(r'“[\w .,…‘’\'-]+”,?\)?')
+_REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}(?:[a-z]+|\d+),|now|\(?then|clergy|choir|people|cantor) ', re.I)
+_TITLE_END = re.compile(r'[.,…]+["”ʺ\x94],?\)?')
 _TEMPOS = frozenset({
     *ENGLISH_DIRECTIONS,
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
@@ -125,7 +126,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
                     and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
                 token = token[1:]
-        if repeat and words and token in ('.', ',', ')', ']', ':'):
+        if repeat and words and (token in ('.', ',', ')', ']', ':') or _TITLE_END.fullmatch(token)):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
@@ -242,7 +243,7 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
-    section = bool(re.search(r'\brepeat \w+ \d+\b|with the refrain\]', text, re.I))
+    section = bool(re.search(r'\brepeat (?:\w+ \d+\b|the previous )|with the refrain\]', text, re.I))
     refers_back = section or 'above' in text.lower().split(':')[0].split() or text.lstrip('(').lower().startswith(
         ('repeat after ', 'after '))
     choices = []
@@ -345,7 +346,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     start, word, text = i - 1, row[i - 1], left + text
                 elif _REPEAT_PREFIX.fullmatch(prefix) and normalize(prefix + text) == 'repeat':
                     start, text = 0, prefix + text
-                    if i == 1:
+                    # A cue such as "Now" or "Then" precedes the printed repeat command.
+                    if i == 1 and left.lower() in ('clergy', 'choir', 'people', 'cantor'):
                         word = row[0]
             x0, x1 = word['x0'], row[end - 1]['x1']
             top, bottom = min(w['top'] for w in row[start:end]), max(w['bottom'] for w in row[start:end])
