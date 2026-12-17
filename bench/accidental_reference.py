@@ -52,12 +52,35 @@ def _anchors(spans: list[dict]):
             elif kind == 'head' or kind in _ALTERS:
                 glyphs[kind, round(x, 2), round(y, 2)] = (x, y, size, font)
     # A tenor sings the written treble pitch one octave lower. Require a printed cue.
+    labeled = set()
     for i, (x, y, size, pitch, font) in enumerate(clefs):
         tenor = any(0 < x - a < 5 * size and abs(y - b) < 0.80 * size for a, b in tenors)
         octave = any(abs(x - a) < 0.2 * size and 0.4 < (b - y) / size < 0.6 for a, b in octave_marks)
         if pitch == 'G4' and (tenor or octave):
             clefs[i] = (x, y, size, 'G3', font)
+            if tenor:
+                labeled.add(i)
+    if labeled:
+        _repeat_tenor(clefs, labeled)
     return glyphs, clefs
+
+
+def _repeat_tenor(clefs, labeled):
+    """Apply a printed tenor name to later systems with the same three staff positions."""
+    order = sorted(range(len(clefs)), key=lambda i: clefs[i][1])
+    patterns = []
+    for upper, middle, lower in zip(order, order[1:], order[2:]):
+        x, y, em, pitch, font = clefs[middle]
+        top, bottom = clefs[upper], clefs[lower]
+        if top[3] != 'G4' or pitch not in ('G4', 'G3') or bottom[3] != 'F3':
+            continue
+        if any(abs(c[0] - x) > em or abs(c[2] - em) > 0.05 * em or c[4] != font for c in (top, bottom)):
+            continue
+        above, below = (y - top[1]) / em, (bottom[1] - y) / em
+        if middle in labeled:
+            patterns.append((above, below))
+        elif any(abs(a - above) < 0.1 and abs(b - below) < 0.1 for a, b in patterns):
+            clefs[middle] = (x, y, em, 'G3', font)
 
 
 def _staff_lines(drawings):

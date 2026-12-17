@@ -32,6 +32,13 @@ class AccidentalReferenceTest(unittest.TestCase):
         self.assertEqual(_anchors([cue, clef])[1][0][3], 'G3')
         self.assertEqual(_anchors([cue, symbol('&', 30, 170)])[1][0][3], 'G4')
 
+    def test_repeat_the_tenor_only_with_the_same_staff_positions(self):
+        cue = dict(font='Times', size=10, chars=[(ord('T'), 0, (12, 90), (12, 80, 16, 90))])
+        spans = [cue]
+        for x, y, gap in [(40, 90, 64), (30, 310, 64), (30, 530, 48)]:
+            spans.extend([symbol('&', x, y - gap), symbol('&', x, y), symbol('?', x, y + 60)])
+        self.assertEqual([c[3] for c in _anchors(spans)[1][1::3]], ['G3', 'G3', 'G4'])
+
     def test_noteworthy_composer_clefs_and_octave_mark(self):
         staff = [(20, 200, [72, 78, 84, 90, 96])]
         clefs = [dict(symbol(c, 40, y, 30), font='NWC2STDA') for c, y in [('a', 96), ('M', 111)]]
