@@ -538,7 +538,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             assert match, f'Invalid tempo text {field!r}.'
                             markings.append(dict(mark='metronome', onset=pos, text=match[1]))
                         elif field.startswith('Q:'):
-                            match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})', field)
+                            match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})'
+                                                 r'(?: " \(([𝅝𝅗𝅥♩♪]\.? = [1-9][0-9]{0,2})\)")?', field)
                             assert match, f'Invalid tempo field {field!r}.'
                             dotted = match[1] == '3'
                             denom = int(match[2])
@@ -548,6 +549,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             glyph = {1: '𝅝', 2: '𝅗𝅥', 4: '♩', 8: '♪'}[denom]
                             text = glyph + ('.' if dotted else '') + ' = ' + match[3]
                             markings.append(dict(mark='metronome', onset=pos, text=text))
+                            if match[4]:
+                                markings.append(dict(mark='metronome', onset=pos, text=match[4]))
                         i = end + 1
                         continue
                     if ch == '.':

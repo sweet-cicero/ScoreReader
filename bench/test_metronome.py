@@ -290,6 +290,7 @@ class MetronomeTest(unittest.TestCase):
         bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=100 + t * 30) for t in range(3)], key=0, clef='G')
         result = markings.attach(staves, {0: [bar]}, symbols + [symbols[0]])
         self.assertEqual([s['onset'] for s in result], [0, 0, 2])
+        self.assertIn('[Q:1/2=48 " (♩ = 96)"]', to_abc([[bar]]))
         self.assertEqual(check_exports([[bar]], {}), {})
 
     def test_limit_after_beat(self):

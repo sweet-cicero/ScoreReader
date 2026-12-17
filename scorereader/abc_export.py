@@ -587,16 +587,30 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         _append_rest_span(pos, target_dur - pos)
         pos = target_dur
 
-    directions: dict[Fraction, str] = {}
+    fields: dict[Fraction, list[str]] = {}
+    tempos: dict[tuple[Fraction, Fraction], int] = {}
     if arrows and key_changed:
         labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
                          if sign in _ARROW_SIGNS)
-        directions[Fraction(0)] = labels
+        fields[Fraction(0)] = [labels]
     for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc)):
         for item in bar.get(group, ()):
             if int(item.get('voice', 1)) == voice:
                 onset = _frac(item['onset'])
-                directions[onset] = directions.get(onset, '') + render(item)
+                row = fields.setdefault(onset, [])
+                if item['mark'] == 'metronome':
+                    from .metronome import tempo
+                    _, _, unit, speed = tempo(item.get('text', ''))
+                    if speed.isdigit():
+                        key = onset, unit * int(speed)
+                        # abcjs keeps only the last of two opening Q fields. Use one field for equivalent beats.
+                        if key in tempos:
+                            i = tempos.pop(key)
+                            row[i] = row[i][:-1] + f' " ({item["text"]})"]'
+                            continue
+                        tempos[key] = len(row)
+                row.append(render(item))
+    directions = {onset: ''.join(row) for onset, row in fields.items()}
     if directions:
         # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
         original = timeline
