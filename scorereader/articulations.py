@@ -946,7 +946,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     stems = target.get('stems', ())
                     if not stem_dot and len(stems) == 1:
                         tip = stems[0]['end']
-                        if (tip - cy) * (target['cy'] - cy) < 0 and abs(tip - cy) > 0.5 * sp:
+                        if (tip - cy) * (target['cy'] - cy) <= 0:
+                            continue
+                        # A staff line can split a short stem from a small tip.
+                        if (abs(tip - target['cy']) < 2 * sp and min(sw, sh) < 0.3
+                                and 'x' in stems[0] and abs(stems[0]['x'] - cx) < 0.35 * sp
+                                and (cy - target['cy']) * (tip - target['cy']) > 0):
                             continue
                     if not stem_dot and _dot_fragment(bare, x, y, w, h, sp):
                         continue
@@ -954,7 +959,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                         continue
                     # A slur can leave a short fragment along one edge of a staff line.
                     shifted = abs(target['cx'] - cx) > 0.18 * sp or abs(target['cy'] - cy) > 1.8 * sp
-                    if shifted and any(abs(line - cy) < 0.18 * sp for line in staff['rows']):
+                    if shifted and any(abs(line - cy) <= max(0.18 * sp, h / 2) for line in staff['rows']):
                         continue
                     # A letter i has a dot above a vertical stroke in the lyrics.
                     radius = round(0.14 * sp)

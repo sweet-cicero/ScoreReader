@@ -376,6 +376,24 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (340, 224), (10, 8), 0, 0, 180, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_dot_on_the_end_of_a_broken_stem(self):
+        for x, y, head in zip((100, 220, 340), (173, 175, 205), self.heads):
+            self.bare[:, x - 30:x + 30] = 0
+            head['stems'] = [dict(direction='down', x=x - 6, end=154 if x == 100 else 185)]
+            cv2.ellipse(self.bare, (x, 130), (10, 8), -20, 0, 360, 1, -1)
+            cv2.rectangle(self.bare, (x - 2, y - 1), (x + 2, y + 1), 1, -1)
+            cv2.rectangle(self.bare, (x - 1, y - 2), (x + 1, y + 2), 1, -1)
+        marks = detect({'bare': self.bare}, [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 340)])
+
+    def test_slur_tip_on_a_staff_line(self):
+        for x, y, head in zip((100, 220), (104, 110), self.heads):
+            self.bare[:, x - 30:x + 30] = 0
+            head.update(cy=160, stems=[dict(direction='up', x=x + 10, end=120)])
+            cv2.ellipse(self.bare, (x, y), (3, 4), 0, 0, 360, 1, -1)
+        marks = detect({'bare': self.bare}, [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 220)])
+
     def test_no_staccato_inside_a_small_inverted_fermata(self):
         cv2.circle(self.bare, (340, 207), 4, 1, -1)
         cv2.ellipse(self.bare, (340, 207), (12, 11), 0, 0, 180, 1, 2)
