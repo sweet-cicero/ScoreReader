@@ -336,6 +336,10 @@ EZ_SPEC1_STEPS: dict[int, tuple[int, ...]] = {
     0x50: (0, -1),      # 'P' ison followed by apostrophos
 }
 
+EZ_SPEC2_STEPS: dict[int, tuple[int, ...]] = {
+    0x39: (0,),  # An ison on an oligon repeats the preceding pitch.
+}
+
 # Combining pitch-adding modifier in EZPsaltica: '~' adds +1 step to the preceding oligon ('1'+'~' = +2, single note)
 EZ_ADD_STEP: dict[int, int] = {
     0x7E: 1,  # '~' combining kentema right of oligon
@@ -949,6 +953,8 @@ def _is_quantity(it: dict, family: str) -> bool:
         return it['code'] in EZ_STEPS
     if it['font'] == 'EZSpecialI':
         return it['code'] in EZ_SPEC1_STEPS
+    if it['font'] == 'EZSpecialII':
+        return it['code'] in EZ_SPEC2_STEPS
     return False
 
 
@@ -1203,6 +1209,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 steps = NEANES_STEPS[cd]
             elif fn == 'EZSpecialI':
                 steps = EZ_SPEC1_STEPS[cd]
+            elif fn == 'EZSpecialII':
+                steps = EZ_SPEC2_STEPS[cd]
             else:
                 steps = EZ_STEPS[cd]
 
