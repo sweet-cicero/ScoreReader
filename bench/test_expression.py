@@ -111,10 +111,20 @@ class ExpressionTest(unittest.TestCase):
         marks = expression.vector(words, _STAVES)
         self.assertEqual([m['mark'] for m in marks], ['fast', 'slow'])
         for text in ('Jubilantly - twice as fast', 'Slowly (in 4)', 'Slowly, solemnly, with great reverence',
-                     'Not too fast; smoothly!', 'Quicker, in unison', 'Very gently!'):
+                     'Not too fast; smoothly!', 'Quicker, in unison', 'Very gently!',
+                     'May be sung slightly faster', '(Sung slowly to cover the procession)',
+                     'Very slowly, continuously flowing', 'Not too fast (beat quarters)'):
             words = [_word(t, 25 + i * 25) for i, t in enumerate(text.split())]
             mark, = expression.vector(words, _STAVES)
             self.assertEqual(mark['text'], text)
+
+    def test_tempo_after_tone_and_before_metronome(self):
+        words = [_word(t, 25 + i * 25) for i, t in enumerate(('Tone', '6', '-', 'Slow'))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Slow')
+        words = [_word(t, 25 + i * 25) for i, t in enumerate('Broad and majestic no faster than 60'.split())]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Broad and majestic')
 
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]

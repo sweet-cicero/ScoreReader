@@ -27,6 +27,9 @@ ENGLISH_DIRECTIONS = {
     'slowly-solemnly-with-great-reverence': 'Slowly, solemnly, with great reverence',
     'not-too-fast-smoothly': 'Not too fast; smoothly',
     'jubilantly-twice-as-fast': 'Jubilantly - twice as fast',
+    'very-slowly-continuously-flowing': 'Very slowly, continuously flowing',
+    'may-be-sung-slightly-faster': 'May be sung slightly faster',
+    'broad-and-majestic': 'Broad and majestic', 'sung-slowly': 'Sung slowly',
 }
 DIRECTIONS = {
     **ENGLISH_DIRECTIONS,

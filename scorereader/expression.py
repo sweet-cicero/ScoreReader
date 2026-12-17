@@ -9,7 +9,7 @@ from .markings import DIRECTIONS, ENGLISH_DIRECTIONS
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
-    'slowly (in 4)': 'slowly',
+    'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
@@ -51,6 +51,8 @@ def normalize(text: str) -> str | None:
     english = _NAMES.get(text.lower().rstrip('.!;'))
     if english in ENGLISH_DIRECTIONS:
         return english
+    if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
+        return 'sung-slowly'
     if _COUNT.fullmatch(text):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
@@ -102,7 +104,8 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     first = row[start]
     height = first['bottom'] - first['top']
     repeat = _key(first['text']).split(' ')[0] in _REPEAT_STARTS
-    for j in range(start, min(start + (20 if repeat else 6), len(row))):
+    limit = 20 if repeat or _key(first['text']) == 'sung' else 6
+    for j in range(start, min(start + limit, len(row))):
         word = row[j]
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
             break
@@ -135,12 +138,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
     if mark in ENGLISH_DIRECTIONS:
-        if mark in ('fast', 'very-fast', 'quicker'):
+        if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):
             # A verse number and a dash can precede a single tempo word.
             prefix = ' '.join(w['text'] for w in row[:i])
-            if re.search(r'\b(?:verse|stichos|psalm)\b(?:\s*\d+)?(?:\s*\(\d+\))?'
+            if re.search(r'\b(?:verse|stichos|psalm|tone|now)\b(?:\s*\d+)?(?:\s*\(\d+\))?'
                          r'(?:\s*-\s*tone \d+)?\s*-?$', prefix, re.I):
                 return False
+        if after and ' '.join(w['text'] for w in row[end:end + 3]).lower() == 'no faster than':
+            return False
         if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':
             return False
         # A lyric such as "gently flowing" can have the same words as a tempo instruction.
