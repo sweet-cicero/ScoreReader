@@ -170,3 +170,25 @@ def test_handwritten_flat_with_a_narrow_opening_and_a_pointed_base():
     # A second stroke below the opening excludes a flat.
     ink[66:85, 132:135] = 1
     assert not scan_signs._tapered_flat(ink, note, layers['staves'][0])
+
+
+def test_short_flat_on_the_lower_half_note():
+    layers, lower = _flat()
+    lower.update(sign=None, crisp_page=False, stems=[{'direction': 'down'}])
+    upper = dict(lower, place=2, cy=44, stems=[{'direction': 'up'}])
+    ink = layers['bare']
+    ink[44:71, 127:130] = 1
+    ink[56:71, 129:138] = 1
+    ink[59:68, 130:136] = 0
+    scan_signs.recover(layers, [upper, lower])
+    assert upper['sign'] is None
+    assert lower['sign'] == -1
+
+
+def test_open_flag_is_not_a_short_flat():
+    layers, note = _flat()
+    ink = layers['bare']
+    ink[44:71, 127:130] = 1
+    ink[56:59, 129:138] = 1
+    ink[59:68, 136:138] = 1
+    assert not scan_signs._small_flat(ink, note, 20)

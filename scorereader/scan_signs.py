@@ -420,6 +420,35 @@ def _opposite_stem(layers, upper, lower, staff):
                              marks=[], beam_only=False)], tails={'up': 0})
 
 
+def _small_flat(bare, note, space):
+    """Check for a short handwritten flat beside a hollow notehead."""
+    x, y = note['cx'], note['cy']
+    top, left = max(0, round(y - 2.25 * space)), max(0, round(x - 3 * space))
+    right = round(x - 0.65 * space)
+    patch = bare[top:round(y + space), left:right]
+    if right <= left or not patch.size:
+        return False
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(patch)
+    for j, (a, b, w, h, area) in enumerate(stats[1:], 1):
+        if not (a and b and a + w < patch.shape[1] and b + h < patch.shape[0]
+                and 0.4 * space < w < 0.8 * space and 1.08 * space < h < 1.8 * space
+                and 0.26 < area / (w * h) < 0.62
+                and 1.0 * space < x - left - a - w / 2 < 2.25 * space
+                and 0.12 * space < top + b + h - y < 0.55 * space):
+            continue
+        tile = labels[b:b + h, a:a + w] == j
+        shaft = np.flatnonzero(tile[:round(h * 0.4)].any(axis=0))
+        if not len(shaft) or shaft[-1] >= 0.5 * w:
+            continue
+        _, _, stats2, centers = cv2.connectedComponentsWithStats((~tile).astype(np.uint8))
+        for (u, v, dw, dh, size), (cx, cy) in zip(stats2[1:], centers[1:]):
+            if (u and v and u + dw < w and v + dh < h and 0.15 * space < dw < 0.50 * space
+                    and 0.15 * space < dh < 0.52 * space and size > 0.43 * dw * dh
+                    and 0.58 * h < cy < 0.85 * h and cx > 0.40 * w):
+                return True
+    return False
+
+
 def _flat_chords(layers, heads, staff):
     space = staff['space']
     flats = {round(h['place']) for h in heads if h.get('sign') == -1}
@@ -443,6 +472,15 @@ def _flat_chords(layers, heads, staff):
                     upper['stems'][0]['length'] = upper['cy'] - upper['stems'][0]['end']
         if upper.get('sign') is not None:
             _opposite_stem(layers, upper, below[0], staff)
+            continue
+        # A small handwritten flat can touch the upper note or the staff line.
+        lower = below[0]
+        if (lower.get('sign') is None and len(upper['stems']) == len(lower['stems']) == 1
+                and upper['stems'][0]['direction'] == 'up' and lower['stems'][0]['direction'] == 'down'
+                and round(upper['place']) - round(lower['place']) == 2
+                and (_tapered_flat(layers['bare'], lower, staff)
+                     or (lower['hollow'] and _small_flat(layers['bare'], lower, space)))):
+            lower['sign'] = -1
             continue
         # A pitch model can spell a flat as a sharp on the note below.
         nn = upper.get('notenet')
