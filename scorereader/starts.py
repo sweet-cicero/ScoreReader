@@ -1295,6 +1295,65 @@ def _section_clefs(starts: list[dict], staves: list[dict], clefs: list[str]) -> 
             clefs[-1] = 'G'
 
 
+def _bass_sharp_end(bare: np.ndarray, staff: dict) -> int | None:
+    """Find the two sloping strokes of a handwritten sharp after a bass clef."""
+    space = staff['space']
+    left = round(staff['x0'] + 2.4 * space)
+    right = round(staff['x0'] + 5.1 * space)
+    middle = round(staff['rows'][1])
+    pad = round(1.7 * space)
+    if space < 8 or left < 0 or middle < pad or middle + pad > bare.shape[0] or right > bare.shape[1]:
+        return None
+    mask = bare[middle-pad:middle+pad, left:right].astype(np.uint8)
+    # A thick copy can join the two strokes on the F line.
+    mask[pad-1:pad+2] = 0
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(mask)
+    pair = []
+    for k, (_, _, w, h, area) in enumerate(stats[1:], 1):
+        x, y = centers[k]
+        if (not 0.64 * space <= w <= 1.4 * space or not 0.85 * space <= h <= 1.6 * space
+                or not 0.3 <= area / (w * h) <= 0.75 or not 0.35 * space <= abs(y - pad) <= 0.8 * space
+                or x < 0.75 * space):
+            continue
+        ys, xs = np.nonzero(labels == k)
+        if np.corrcoef(ys, xs)[0, 1] < -0.3:
+            pair.append((x, y, left + int(xs.max())))
+    if len(pair) != 2:
+        return None
+    (x1, y1, end1), (x2, y2, end2) = sorted(pair, key=lambda p: p[1])
+    if not y1 < pad < y2 or abs(x2 - x1) > 0.32 * space:
+        return None
+    return max(end1, end2)
+
+
+def _paired_sharps(layers: dict, starts: list[dict], clefs: list[str]) -> dict[int, int]:
+    """Require a treble sharp and the same bass sharp in every system."""
+    if (len(clefs) < 6 or clefs != ['G', 'F'] * (len(clefs) // 2)
+            or any(s['key'] not in (0, 1) for s in starts) or any(s['key'] for s in starts[1::2])
+            or not any(s['key'] == 1 for s in starts[::2]) or layers.get('bare') is None):
+        return {}
+    result = {}
+    for i in range(1, len(clefs), 2):
+        staff = layers['staves'][i]
+        if staff['number'] != 1 or staff['system'] != layers['staves'][i - 1]['system']:
+            return {}
+        end = _bass_sharp_end(layers['bare'], staff)
+        if end is None:
+            return {}
+        result[i] = end
+        # A treble sharp can extend past the right edge of the clef.
+        top = layers['staves'][i-1]
+        space = top['space']
+        x, y = round(starts[i-1]['end']), round(top['rows'][0])
+        band = layers['bare'][max(0, round(y - 1.2 * space)):round(y + 1.1 * space), x:round(x + 2 * space)]
+        columns = np.flatnonzero(band.sum(axis=0) >= 0.1 * space)
+        if columns.size and columns[0] < 0.4 * space:
+            run = np.split(columns, np.flatnonzero(np.diff(columns) > 0.2 * space) + 1)[0]
+            if 0.25 * space < len(run) and run[-1] < 1.5 * space:
+                result[i-1] = x + int(run[-1])
+    return result
+
+
 def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[str] | None = None,
                 key_hymn: int | None = None) -> dict:
     """The clefs and the key of a page: {'key', 'clefs' (one for each staff: 'G' or 'F'), 'ends' (for each staff, the
@@ -1607,4 +1666,10 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             if sign:
                 start['time'] = sign
                 ends[index] = max(ends[index], sign['x1'])
+    if key in (0, 1) and key_hymn in (None, 0, 1) and all(k in (0, 1) for k in keys):
+        sharp_ends = _paired_sharps(layers, starts, clefs)
+        if sharp_ends:
+            key, keys = 1, [1] * len(staves)
+            for index, end in sharp_ends.items():
+                ends[index] = max(ends[index], end)
     return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys}
