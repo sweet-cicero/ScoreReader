@@ -307,7 +307,34 @@ def _text_ink(ink, space: float):
     return ink & ~(horizontal | vertical)
 
 
-def _crops(ink, space: float, staves: list[dict]):
+def _stacked_boxes(crop, space: float, x: int, y: int):
+    """Find a short instruction above a lyric when the two text rows share one crop."""
+    import cv2
+    import numpy as np
+
+    parts = cv2.connectedComponentsWithStats(crop)[2][1:]
+    left, top, width, height, _ = parts.T
+    bottom = top + height
+    # The period and the letter bodies must end on the same baseline.
+    dots = ((width > 0.1 * space) & (width <= 0.4 * space)
+            & (height > 0.1 * space) & (height <= 0.4 * space))
+    for dx, dy, dw, dh, _ in parts[dots].tolist():
+        base = dy + dh
+        if not 0.6 * space < base <= crop.shape[0] - 0.65 * space:
+            continue
+        if not np.any((top >= base) & (height >= 0.5 * space)):
+            continue
+        letters = parts[(left < dx) & (abs(bottom - base) <= 0.16 * space)
+                        & (height >= 0.48 * space) & (height <= 2.5 * space)]
+        if len(letters) < 3 or max(letters[:, 0] + letters[:, 2]) < dx - 0.5 * space:
+            continue
+        a, b = map(int, letters[:, :2].min(axis=0))
+        w, h = dx + dw - a, base - b
+        if 1.6 * h <= w <= 7 * h:
+            yield x + a, y + b, w, h
+
+
+def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
     import cv2
     import numpy as np
 
@@ -323,6 +350,12 @@ def _crops(ink, space: float, staves: list[dict]):
         x, y, w, h = cv2.boundingRect(contour)
         x, y = x + rx, y + ry
         w, h = w - 2 * rx, h - 2 * ry
+        if stacked is not None and 1.7 * space < h <= 5 * space and 2 * space <= w <= 18 * space:
+            d = min((abs(s['rows'][2] - y - h / 2) for s in staves if s['x0'] <= x <= s['x1']),
+                    default=float('inf'))
+            if 3 * space <= d <= 12 * space:
+                # The dot can extend past the mask of the letter bodies.
+                stacked.extend(_stacked_boxes(ink[y:y + h, x:x + w + rx], space, x, y))
         if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 28 * space and 0.95 <= w / h <= 18):
             continue
         cx, cy = x + w / 2, y + h / 2
@@ -444,6 +477,9 @@ def _dim_words(ink, space: float, staves: list[dict]):
             if len(row) > 2:
                 a, b, c, k, _ = row[2]
                 if a - end <= 0.14 * h and abs(my - b) < 0.18 * h and abs(mh - k) < 0.15 * h:
+                    # A closed loop at the top identifies an e in a lyric ending in -dier.
+                    if _lower_loop(ink[my:my + mh, mx:mx + mw][::-1]):
+                        continue
                     end = a + c
             if not 0.7 * h <= end - mx <= 1.8 * h:
                 continue
@@ -515,6 +551,9 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
             continue
         x, y, w, h = boxes[i]
         text = fields[11].strip()
+        # A lowercase lyric fragment can resemble an undotted D.S. or D.C.
+        if len(text) == 2 and not text.isupper() and normalize(text) in ('dal-segno', 'da-capo'):
+            continue
         if word_mark(text):
             right = round(x + (left + width - pad) * w / widths[i])
             if not text.endswith('.') and _period(ink, right, y, h):
@@ -540,6 +579,39 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
     return words
 
 
+def _read_stacked(ink, boxes: list, words: list[dict]) -> None:
+    import cv2
+
+    from .dynamics import word_mark
+    from .ocr import _line
+
+    for x, y, w, h in boxes:
+        if any(x <= (t['x0'] + t['x1']) / 2 <= x + w and y <= (t['top'] + t['bottom']) / 2 <= y + h
+               and (word_mark(t['text']) or normalize(t['text'])) for t in words):
+            continue
+        # A short italic instruction often has wide letters.
+        crop = ink[y:y + h, x:x + w] * 255
+        raw = 255 - cv2.resize(crop, (round(w * 36 / h * 0.7), 36))
+        raw = cv2.copyMakeBorder(raw, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        try:
+            result = _line(raw, lang='eng')
+        except OSError:
+            continue
+        if len(result) != 1:
+            continue
+        text, _, _, confidence = result[0]
+        if confidence < 30 or not text.endswith('.'):
+            continue
+        change = word_mark(text)
+        if change or normalize(text) in ('ritardando', 'accelerando', 'rallentando', 'ritenuto'):
+            # OCR can capitalize the first letter of an isolated word with no ascenders.
+            if change == 'cresc.':
+                letters = cv2.connectedComponentsWithStats(crop)[2][1:, 3]
+                if sum(letters >= 0.85 * h) >= 4:
+                    text = text.lower()
+            words.append(dict(x0=x, x1=x + w, top=y, bottom=y + h, text=text))
+
+
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
     from .dynamics import WORDS
@@ -550,10 +622,12 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if not staves or (not exe and dynamic_marks is None):
         return []
     ink = _text_ink(layers['ink'], layers['space'])
-    boxes = _crops(ink, layers['space'], staves) if exe else []
+    stacked = []
+    boxes = _crops(ink, layers['space'], staves, stacked) if exe else []
     words = []
     for i in range(0, len(boxes), 100):
         words.extend(_scan_words(ink, boxes[i:i + 100], exe))
+    _read_stacked(ink, stacked, words)
     if dynamic_marks is not None:
         # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
         changes, _ = text_marks(words)

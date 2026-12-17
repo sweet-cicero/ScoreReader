@@ -185,6 +185,41 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in marks], ['dim.'])
         self.assertAlmostEqual(marks[0]['x'], 99, delta=2)
 
+    def test_instruction_above_a_lyric(self):
+        ink = np.zeros((210, 320), np.uint8)
+        staves = [dict(x0=10, x1=310, rows=[125, 145, 165, 185, 205])]
+        cv2.putText(ink, 'cresc.', (35, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        cv2.putText(ink, 'mine', (95, 86), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        changes = []
+        with (patch('scorereader.ocr.program', return_value='ocr'),
+              patch.object(expression, '_scan_words', return_value=[]),
+              patch('scorereader.ocr._line', return_value=[('Cresc.', 12, 120, 80)])):
+            expression.scan(dict(ink=ink, space=20), staves, changes)
+        change, = changes
+        self.assertEqual(change['text'], 'cresc.')
+        self.assertAlmostEqual(change['y'], 53, delta=2)
+
+    def test_lyric_with_a_closed_e(self):
+        # The last syllable of soldier ends in two letters that can resemble a broken m.
+        ink = np.zeros((210, 320), np.uint8)
+        staves = [dict(x0=10, x1=310, rows=[125, 145, 165, 185, 205])]
+        cv2.ellipse(ink, (50, 58), (10, 12), 0, 0, 360, 1, 3)
+        cv2.line(ink, (60, 30), (60, 70), 1, 3)
+        cv2.line(ink, (72, 46), (72, 70), 1, 3)
+        cv2.circle(ink, (72, 35), 3, 1, -1)
+        cv2.putText(ink, 'er.', (76, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 3)
+        self.assertEqual(list(expression._dim_words(ink, 20, staves)), [])
+
+    def test_undotted_navigation_in_ocr(self):
+        ink = np.zeros((50, 240), np.uint8)
+        boxes = [(0, 0, 180, 40)]
+        with patch('subprocess.run') as run:
+            tokens = ['ds', 'dC', 'DC', 'D.S.']
+            rows = [f'5\t1\t1\t1\t1\t1\t16\t16\t100\t36\t75\t{token}' for token in tokens]
+            run.return_value.stdout = '\n'.join(rows).encode()
+            words = expression._scan_words(ink, boxes, 'ocr')
+        self.assertEqual([w['text'] for w in words], ['DC', 'D.S.'])
+
     def test_crescendo_retry_requires_confirmation(self):
         ink = np.zeros((50, 240), np.uint8)
         with patch('subprocess.run') as run:
