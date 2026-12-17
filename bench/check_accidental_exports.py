@@ -1,8 +1,8 @@
 """Check PDF pitch labels at the events that MusicXML and ABC export.
 
 The PDF labels supply the sign, pitch, alteration and target coordinates.
-The reader supplies only a route from the page coordinates to each exported event.
-This check does not independently establish the time or voice of that event.
+The reader links the page coordinates to each exported event.
+Use labels with a staff, bar, voice, and onset to check the event assignment.
 """
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def _abc_signs(parsed):
     return signs
 
 
-def _routes(page, source_position=None):
+def _routes(page, source_position=None, *, include_event=False):
     """Index the reader's proposed note locations without using the decoded pitch."""
     order = Counter()
     systems = defaultdict(dict)
@@ -112,9 +112,16 @@ def _routes(page, source_position=None):
                     y = lines[2] - note['place'] * (lines[-1] - lines[0]) / 8
                     if source_position is not None:
                         point = source_position(dict(x=note['x'], y=y))
-                        yield point['x'], point['y'], route, None, None
+                        location = point['x'], point['y'], route, None, None
                     else:
-                        yield note['x'], y, route, source.get('accidental_x'), source.get('accidental_y')
+                        location = note['x'], y, route, source.get('accidental_x'), source.get('accidental_y')
+                    if include_event:
+                        # The printed staff and bar refer to the page before part alignment.
+                        event = dict(staff=source.get('staff'), bar=source.get('bar'),
+                                     voice=route[2], onset=float(route[3]))
+                        yield location, event
+                    else:
+                        yield location
 
 
 def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None) -> tuple[Counter, list]:
@@ -122,14 +129,16 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
     xml_signs, abc_signs = _xml_signs(page['musicxml']), _abc_signs(parsed_abc)
     counts = Counter(labels=len(labels))
     errors = []
-    locations = list(_routes(page, source_position))
+    locations = list(_routes(page, source_position, include_event=True))
     for label in labels:
         x, y, size = label['target_x'], label['target_y'], label['size']
         # Adjacent line and space pitches differ by one eighth of the staff height.
         near = []
-        for k, (left, top, key, sign_x, sign_y) in enumerate(locations):
+        for k, ((left, top, key, sign_x, sign_y), event) in enumerate(locations):
             dx, dy = abs(left - x), abs(top - y)
             if dx > 0.2 * size or dy >= 0.0625 * size:
+                continue
+            if any(label[field] != value for field, value in event.items() if field in label):
                 continue
             # Two voices can share a notehead. Use the sign position to separate them.
             distance = float('inf')
@@ -138,7 +147,7 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
             near.append((dx + dy, distance, k, key))
         if not near:
             counts['unrouted'] += 1
-            errors.append(dict(label=label, error='No marked note at the printed position.'))
+            errors.append(dict(label=label, error='No marked note matches the position and supplied event fields.'))
             continue
         _, _, index, route = min(near)
         locations.pop(index)

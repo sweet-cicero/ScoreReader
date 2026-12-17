@@ -26,7 +26,10 @@ The `skipped` count includes these labels in the pitch total.
 
 The PDF determines the sign, the pitch, the alteration, and the target notehead.
 The reader supplies the position of the exported event in the score.
-This test does not independently verify the time or the voice of that event.
+If a label supplies a staff, bar, voice, or onset, the audit also checks each supplied field.
+The generated PDF labels alone do not establish event timing or voice.
+For manual labels, measure the full five-line staff height in the same units as the coordinates.
+Use this height for `size`. Measure the target position at the notehead center.
 The reference excludes key signatures, ison cues, editorial signs, and signs that occur only in images.
 
 ## Signs in embedded images

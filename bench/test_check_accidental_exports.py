@@ -45,6 +45,19 @@ class ExportPitchTest(unittest.TestCase):
         self.assertEqual(counts['both'], 1)
         self.assertEqual(errors[0]['observed'], dict(abc=[]))
 
+    def test_printed_pitch_checks_the_supplied_event_fields(self):
+        # A local staff and bar can have different numbers in the joined score.
+        self.page.update(part_notes=[self.head], notes=[dict(staff=4, bar=2)])
+        label = dict(self.label, staff=4, bar=2, voice=1, onset=0)
+        counts, errors = compare([label], self.page, _abc('^F'))
+        self.assertEqual((counts['both'], errors), (1, []))
+        for field in ('staff', 'bar', 'voice', 'onset'):
+            with self.subTest(field=field):
+                wrong = dict(label, **{field: label[field] + 1})
+                counts, errors = compare([wrong], self.page, _abc('^F'))
+                self.assertEqual(counts['both'], 0)
+                self.assertEqual(errors[0]['label'], wrong)
+
     def test_same_mark_wrong_pitch(self):
         self.page['musicxml'] = _xml(_note('F', 4, 0, 'sharp'))
         counts, errors = compare([self.label], self.page, _abc('^f'))
