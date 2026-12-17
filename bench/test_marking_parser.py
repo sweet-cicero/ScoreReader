@@ -71,7 +71,7 @@ class MarkingParserTest(unittest.TestCase):
             with self.subTest(abc=old), self.assertRaises(AssertionError):
                 assert_abc_markings(parts, parse_abc(abc.replace(old, new, 1)))
         for old, new in [('<tenuto/>', ''), ('<turn/>', ''), ('<accidental>natural</accidental>', ''),
-                         ('>8</offset>', '>0</offset>'), ('<words>dolce</words>', '<words>legato</words>')]:
+                         ('</offset>', '1</offset>'), ('<words>dolce</words>', '<words>legato</words>')]:
             with self.subTest(xml=old), self.assertRaises(AssertionError):
                 assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(xml.replace(old, new, 1)))[0])
 

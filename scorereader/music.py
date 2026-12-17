@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 import re
 from fractions import Fraction
 from xml.sax.saxutils import escape
@@ -1991,8 +1991,8 @@ def direction_text(item: dict) -> str:
     return text if normalize(text) == mark else default
 
 
-def _direction_xml(item: dict) -> str:
-    """Measure each offset from the start of the bar, before any voice advances the cursor."""
+def _direction_xml(item: dict, position: Fraction) -> str:
+    """Measure the offset from the MusicXML cursor, in divisions."""
     mark = item['mark']
     default = 'above' if mark in DIRECTIONS else 'below'
     placement = 'above' if item.get('placement', default) == 'above' else 'below'
@@ -2010,7 +2010,7 @@ def _direction_xml(item: dict) -> str:
         symbol = f'<wedge type="{kind}" number="{number}"/>'
     else:
         raise ValueError(f'Unknown score direction {mark!r}.')
-    offset = int(item['onset'] * DIVISIONS)
+    offset = int((item['onset'] - position) * DIVISIONS)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
             f'<offset sound="yes">{offset}</offset><voice>{voice}</voice></direction>')
@@ -2068,9 +2068,10 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     b_parts.append('<repeat direction="forward"/>')
                 b_parts.append('</barline>')
                 out.append(''.join(b_parts))
-            directions = (*bar.get('dynamics', ()), *bar.get('markings', ()))
-            for item in sorted(directions, key=lambda d: d['onset']):
-                out.append(_direction_xml(item))
+            # Some importers ignore offsets for hairpins. Write directions at the first voice's event boundaries.
+            # Keep them in time order so consecutive hairpins can reuse a number across voices.
+            directions = deque(sorted((*bar.get('dynamics', ()), *bar.get('markings', ())),
+                                      key=lambda d: (d['onset'], not d['mark'].endswith('-stop'))))
             any_written = False
             cur_pos = Fraction(0)
             max_written = Fraction(0)
@@ -2106,6 +2107,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                         elif note['onset'] < position:
                             out.append(f'<backup><duration>{int((position - note["onset"]) * DIVISIONS)}</duration></backup>')
                         position = note['onset'] + note['length']
+                        while directions and directions[0]['onset'] < position:
+                            out.append(_direction_xml(directions.popleft(), note['onset']))
                     if note.get('rest'):
                         rest_notations = _notations_xml(note)
                         out.append(f'<note><rest/><duration>{int(note["length"] * DIVISIONS)}</duration>'
@@ -2125,6 +2128,10 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     position = max(ends)
                 cur_pos = position
                 max_written = max(max_written, position, max(ends))
+                while directions:
+                    out.append(_direction_xml(directions.popleft(), cur_pos))
+            while directions:
+                out.append(_direction_xml(directions.popleft(), 0))
             if not any_written and bar.get('pad_length') and Fraction(bar['pad_length']) > 0:
                 out.append(f'<forward><duration>{int(Fraction(bar["pad_length"]) * DIVISIONS)}</duration></forward>')
             elif any_written and bar.get('pad_to') and Fraction(bar['pad_to']) > max_written:

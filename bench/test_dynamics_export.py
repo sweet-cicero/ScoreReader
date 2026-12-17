@@ -75,6 +75,15 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(len(root.findall('.//direction')), 4)
         self.assertEqual(first['dynamics'][0]['voice'], 2)
 
+    def test_inline_wedge_positions(self):
+        bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'C', 4) for i in range(4)],
+                   dynamics=[_mark('crescendo', 1, number=1), _mark('crescendo-stop', 3, number=1)])
+        _, root = self.check_score([[bar]])
+        measure = root.find('.//measure')
+        self.assertEqual([e.tag for e in measure if e.tag in ('note', 'direction')],
+                         ['note', 'direction', 'note', 'note', 'direction', 'note'])
+        self.assertEqual([e.text for e in measure.findall('direction/offset')], ['0', '0'])
+
     def test_hairpins_on_a_sustained_chord(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 4, 1, 'C', 4, lyric='Peace', articulations=['tenuto']),
                                           _note(0, 4, 1, 'E', 4, ornaments=['turn'])],
