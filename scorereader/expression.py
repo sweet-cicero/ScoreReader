@@ -388,7 +388,13 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             space = (lines[4] - lines[0]) / 4
             # A segno or verse heading can occupy the space between the opening dots and the count.
             sung = text.lower().startswith(('sing ', 'sung '))
-            edge = min(((abs(x - center), x, kind) for x, kind in staff.get('repeat_edges', ())
+            # A multiplier centered over both sets of dots describes the passage that just ended.
+            edges = staff.get('repeat_edges', ())
+            if _COUNT.fullmatch(text):
+                closing = [x for x, kind in edges if kind == 'repeat_backward' and x0 <= x <= x1]
+                if closing:
+                    return dict(target_x=min(closing, key=lambda x: abs(x - center)), staff=index, after_note=True)
+            edge = min(((abs(x - center), x, kind) for x, kind in edges
                         if x0 - (18 if sung and kind == 'repeat_forward' else 4) * space <= x <= x1 + 4 * space),
                        default=None)
             if edge:

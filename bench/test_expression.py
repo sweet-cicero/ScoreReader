@@ -369,6 +369,9 @@ class ExpressionTest(unittest.TestCase):
         marks = expression.vector([_word('x5', 160)], _STAVES)
         repeat, = markings.attach(_STAVES, {0: bars}, marks)
         self.assertEqual((repeat['bar'], repeat['onset']), (0, 4))
+        staves = [dict(_STAVES[0], repeat_edges=[(161, 'repeat_backward'), (176, 'repeat_forward')])]
+        mark, = expression.vector([_word('3x', 160)], staves)
+        self.assertEqual((mark['target_x'], mark['after_note']), (161, True))
         for text in ('3', 'x', 'x0', '0x', '2x4', '3x)', '(x5', 'heart. (3x)', 'mercy 3x at the end'):
             words = [_word(t, 80 + 25 * i) for i, t in enumerate(text.split())]
             self.assertEqual(expression.vector(words, _STAVES), [], text)
