@@ -126,6 +126,9 @@ def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
     for head in heads:
         dx = x - (head['x'] + head['wide'] / 2)
         dy = abs(y - head['y'])
+        # A second voice can cover the dot with a notehead.
+        if abs(dx) < 0.45 * space and dy < 0.35 * space:
+            return False
         if 0.6 * space < dx < 2.5 * space and dy <= 0.85 * space:
             return False
         # A dot on the stem side can stand above the flag, offset toward the stem.

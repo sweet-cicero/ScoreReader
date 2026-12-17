@@ -63,6 +63,8 @@ class VectorMarksTest(unittest.TestCase):
         self.assertEqual(_read([dot, dot], heads), ['staccato'])
         heads.append(dict(kind='head black', x=21, y=100, wide=7))
         self.assertEqual(_read([dot], heads), [])
+        heads[1] = dict(kind='head black', x=28, y=99, wide=7)
+        self.assertEqual(_read([dot], heads), [])
         self.assertEqual(_read([_glyph('\ue1e7', .15, font='Bravura')], heads), [])
 
     def test_named_subset(self):
