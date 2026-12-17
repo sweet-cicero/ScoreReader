@@ -142,6 +142,19 @@ class DynamicsTest(unittest.TestCase):
         record, = attach(self.staves, self.bars, [mark])
         self.assertEqual((record['voice'], record['end_onset']), (2, 2))
 
+    def test_level_after_hairpin(self):
+        notes = [dict(x=x, voice=1, onset=j, length=1) for j, x in enumerate([60, 115, 160])]
+        bars = {0: [dict(notes=notes), dict(notes=[dict(x=214, voice=1, onset=0, length=1)])]}
+        marks = [dict(x=60, x2=165, y=160, mark='crescendo'),
+                 dict(x=208, y=162, mark='ff')]
+        hairpin, level = attach(self.staves, bars, marks)
+        self.assertEqual((hairpin['end_bar'], hairpin['end_onset']), (level['bar'], level['onset']))
+        self.assertEqual(hairpin['x2'], 165)
+        for x2, y in [(145, 162), (165, 75)]:
+            with self.subTest(x2=x2, y=y):
+                records = attach(self.staves, bars, [dict(marks[0], x2=x2), dict(marks[1], y=y)])
+                self.assertEqual((records[0]['end_bar'], records[0]['end_onset']), (0, 2))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)

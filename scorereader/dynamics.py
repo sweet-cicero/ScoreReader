@@ -232,6 +232,22 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
     return None
 
 
+def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
+                  levels: list, points: list[_Anchor]) -> _Anchor:
+    """End a hairpin at the level printed just beyond its tip, including across a barline."""
+    x = symbol['x2']
+    if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
+        return last
+    for level, event, placement in levels:
+        if (side != placement or not x < level['x'] <= x + 6 * space
+                or abs(level['y'] - symbol['y']) > 2 * space or event.voice != first.voice
+                or event.time <= last.time or event.x > x + 8 * space):
+            continue
+        if not any(p.voice == first.voice and last.time < p.time < event.time for p in points):
+            return event
+    return last
+
+
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
@@ -286,7 +302,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             events.append((i, symbol, first, None, side, space))
     for i, group in wedges.items():
         _swells(group)
-        events.extend((i, *wedge) for wedge in group)
+        levels = [(m, a, side) for j, m, a, _, side, _ in events
+                  if j == i and m['mark'] in LEVELS and not m.get('repeat')]
+        for symbol, first, last, side, space in group:
+            end = _target_level(symbol, first, last, side, space, levels, anchors[i])
+            events.append((i, symbol, first, end, side, space))
     for i, symbol, first, last, side, space in events:
         bars = staff_bars[i]
         mark = symbol['mark']
