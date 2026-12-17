@@ -1518,7 +1518,8 @@ def _span_votes(votes: list[dict], spans: list[tuple], sure: list, resting: list
 def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, key: int, space: float,
                 measures: list[list[list[dict]]] | None = None,
                 rests: list[dict] | None = None,
-                cancel_bars: list[float] | None = None) -> list[list[dict]]:
+                cancel_bars: list[float] | None = None,
+                measure_keys: list[int] | None = None) -> list[list[dict]]:
     """Builds the bars of a staff with exact onsets, tied barline accidentals, and optional rests."""
     if measures is None:
         measures = staff_columns(staff, heads, bars, space, rests=rests)
@@ -1563,6 +1564,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
         and sum(1 for col in measures[0] if len(col) >= 2) >= 6
     )
     for bi_bar, columns in enumerate(measures):
+        if measure_keys is not None:
+            base = key_alters(measure_keys[bi_bar])
         incoming_ties = dict(active_ties)
         if bi_bar > 0 and incoming_ties and columns:
             c0_all = [e for e in columns[0] if not e.get('rest')]

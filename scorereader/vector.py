@@ -2021,6 +2021,48 @@ def _accidental_position(head: dict, voice: int) -> dict:
     return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
 
 
+def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]]:
+    """Find a new signature after a double bar. Keep signs in the next chord separate."""
+    gap = staff['gap']
+    changes = []
+    for left, right in zip(bars, bars[1:]):
+        if not 0.2 * gap <= right - left <= gap or not any(h['x0'] < left for h in heads):
+            continue
+        first = min((h['x0'] for h in heads if h['x0'] > right), default=staff['x1'])
+        candidates = sorted((s for s in signs if s['kind'] in ('natural', 'sharp', 'flat')
+                             and not s.get('parentheses') and right < s['x'] <= first - 2 * gap
+                             and abs(s['y'] - staff['middle']) <= 2.6 * gap), key=lambda s: s['x'])
+        sequence = []
+        old = (SHARPS if key > 0 else FLATS)[:abs(key)]
+        new_key = 0
+        cancelled = 0
+        edge = right
+        for s in candidates:
+            if s['x'] - edge > 1.8 * gap:
+                break
+            place = round((staff['middle'] - s['y']) * 2 / gap)
+            name = (MIDDLE[clef] + place) % 7
+            if s['kind'] == 'natural':
+                if new_key or cancelled >= len(old) or name != old[cancelled]:
+                    break
+                cancelled += 1
+            else:
+                step = 1 if s['kind'] == 'sharp' else -1
+                order = SHARPS if step == 1 else FLATS
+                if step * new_key < 0 or abs(new_key) >= len(order) or name != order[abs(new_key)]:
+                    break
+                new_key += step
+            edge = s['x']
+            sequence.append(s)
+        if len(sequence) < 2 or cancelled not in (0, len(old)) or key == new_key:
+            continue
+        for s in sequence:
+            s['in_key'] = True
+        key = new_key
+        changes.append((right, key))
+    return changes
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -2281,6 +2323,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             clefs[staff['index']] = clefs[earlier[-1]['index']] if earlier else 'G'
             if earlier and keys[staff['index']] == 0:
                 keys[staff['index']] = keys[earlier[-1]['index']]
+    changes = {i: _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i], signs, clefs[i], keys[i])
+               for i, staff in enumerate(staves)}
     for head in heads:
         gap = head['gap']
         for sign in signs:
@@ -2407,6 +2451,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
             plan = staff_columns(staff, own, bars[index], gap)
+
+            def key_at(x: float) -> int:
+                return next((key for edge, key in reversed(changes[index]) if edge < x), keys[index])
+
+            measure_keys = [key_at(bar[0][0]['x']) if bar else keys[index] for bar in plan]
             marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
             if width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar) and not any(
                 abs(rx - col[0]['x']) <= 0.8 * gap
@@ -2428,7 +2477,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         continue
                     later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
                     marks[later[0] if later else len(plan) - 1].append(mark)
-            melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan)
+            melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             built_slot: list[dict] = []
             if not melody and rests.get(index):
                 for rest_x in sorted(rests[index]):
@@ -2436,13 +2485,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         'notes': [],
                         'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1, 'x': rest_x}],
                         'clef': clef,
-                        'key': keys[index],
+                        'key': key_at(rest_x),
                         'system': sys_id,
                     })
-            ison = held(melody, marks, lambda event: build_staff(staff, [], [], clef, keys[index], gap, [[[dict(event, voice=1)]]])[0][0],
-                         gap, holding) if width == 1 else []
+            ison = held(melody, marks, lambda event: build_staff(
+                staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]],
+            )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
-                built_slot.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
+                built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
                 for note in bar:
                     head = note.pop('head')
                     if head.get('lyrics_all') and note['voice'] == min(other['voice'] for other in bar if other['x'] == note['x']):
@@ -2462,7 +2512,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     continue
                 number, note = min(later, key=lambda item: (item[1]['x'], -item[1]['midi']))
                 gn = build_staff(
-                    staff, [], [], clef, keys[index], gap,
+                    staff, [], [], clef, measure_keys[number], gap,
                     [[[{'head': g, 'x': g['cx'], 'place': g['place'], 'voice': 1, 'length': Fraction(1, 2)}]]],
                 )[0][0]
                 if g.get('sign') is None:
@@ -2487,7 +2537,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             staff_bars[index] = built_slot
             if width == 1:
                 for number, bar in enumerate(ison):
-                    ison_bars.append({'notes': bar, 'clef': clef, 'key': keys[index], 'system': sys_id})
+                    ison_bars.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
                     for note in bar:
                         head = note.pop('head', {})
                         if note.get('tie_stop'):

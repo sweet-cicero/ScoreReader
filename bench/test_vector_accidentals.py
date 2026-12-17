@@ -4,6 +4,7 @@ import unittest
 from xml.etree import ElementTree
 
 from scorereader import vector
+from scorereader.abc_export import to_abc
 
 
 def _sign(kind, x, y, width=6, size=20, **attrs):
@@ -16,6 +17,20 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_key_change_after_double_bar(self):
+        result = _page([
+            _sign('sharp', 61, 100, 4), _sign('head black', 83, 100),
+            _sign('natural', 108, 100, 4), _sign('flat', 114, 110, 4), _sign('flat', 120, 102.5, 4),
+            _sign('head black', 136, 102.5), _sign('natural', 148, 110, 4), _sign('head black', 154, 110),
+            _sign('head black', 180, 110),
+        ], [dict(x=x, top=100, bottom=120) for x in (100, 103, 166)])
+        self.assertEqual([b['key'] for b in result['parts'][0]], [1, -2, -2])
+        self.assertEqual([(n['step'], n['alter']) for n in result['notes']], [('F', 1), ('E', -1), ('B', 0), ('B', -1)])
+        xml = ElementTree.fromstring(result['musicxml'])
+        self.assertEqual([v.text for v in xml.iter('fifths')], ['1', '-2'])
+        self.assertEqual([v.text for v in xml.iter('accidental')], ['natural'])
+        self.assertIn('[K:Bb]', to_abc(result['parts']))
+
     def test_separate_signs_on_shared_head(self):
         result = _page([
             _sign('flat', 88, 112.5, 4), _sign('flat', 94, 112.5, 4), _sign('head black', 100, 112.5),
