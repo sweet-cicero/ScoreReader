@@ -10056,6 +10056,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     _sys_slot_durs.setdefault(_sys_k, {})[_sl] = _max_sd
     _rests_mod.align_delayed_entries(staves, plans, bars, all_rests, bar_beats)
     _rests_mod.piano_entries(layers, plans, piano_pairs, all_rests)
+    _rests_mod.triplet_rests(staves, plans, triplets, all_rests)
     for index, staff in enumerate(staves):
         staff_rests = [r for r in all_rests if r['staff'] == index]
         # Exclude blocks trapped between stems (ties printed into staff lines).
