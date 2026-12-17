@@ -82,7 +82,9 @@ def _comma_profile(bare: np.ndarray, x: float, y: float, sp: float, top: float) 
     if neck < 0.5 * w:
         return False
     if h <= sp:
-        if y > top or (y > top - 0.32 * sp and centers[-max(1, h // 6):].mean() >= neck):
+        # The short end of a slur can point to the right across the staff line.
+        bend = neck - centers[-max(1, h // 6):].mean()
+        if y > top or (y > top - 0.32 * sp and bend < 0.12 * w):
             return False
         # Small dots and wedges have straight sides or a centered tip.
         lobe = ink[mass >= 0.72 * mass.max()]
@@ -120,10 +122,17 @@ def _isolated_comma(bare: np.ndarray, x: float, y: float, sp: float, top: float)
         return False
     if not _comma_profile(bare, x, y, sp, top) or _inside_arc(bare, x, y, sp):
         return False
-    if max(area(-0.45, 0.45, -1.1, -0.74), area(-0.45, 0.45, 0.74, 1.1)) > 0.065:
+    # A thin barline can start at the tip. A hairpin can pass above the lobe.
+    if area(-0.45, 0.45, -1.1, -0.74) > 0.065 and area(-1.2, 1.2, -1.1, -0.74) < 0.36:
+        return False
+    if area(-0.45, 0.45, 0.74, 1.1) > 0.1:
         return False
     if area(0.46, 1.05, -0.65, 0.3) > 0.12:
-        return False
+        # A barline beside the mark continues well above and below the lobe.
+        side = bare[max(0, round(y - 1.5 * sp)):round(y + 1.5 * sp),
+                    round(x + 0.46 * sp):round(x + 1.05 * sp)]
+        if not side.size or not side.all(axis=0).any():
+            return False
     # The preceding note can overlap the left margin near the top staff line.
     return y >= top - sp or area(-1.05, -0.46, -0.65, 0.3) <= 0.12
 
@@ -380,8 +389,9 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                       ('breath-mark', cv2.resize(comma, (12, 18)), 0.755, 0, 0),
                       ('breath-mark', cv2.resize(comma, (10, 15)), 0.77, 0, 0)])
     for mark, template, threshold, run, gap in templates:
+        cutoff = 0.72 if mark == 'breath-mark' else threshold
         scores = cv2.matchTemplate(band, template, cv2.TM_CCOEFF_NORMED)
-        for row, col in zip(*np.where((scores >= threshold) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8))))):
+        for row, col in zip(*np.where((scores >= cutoff) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8))))):
             x = x0 + (int(col) + template.shape[1] / 2) / scale
             y = y0 + (int(row) + template.shape[0] / 2) / scale
             if mark == 'caesura':
@@ -397,7 +407,11 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                 h, w = template.shape
                 tail = band[row + round(0.53 * h):row + round(0.75 * h),
                             col + round(0.56 * w):col + round(0.88 * w)]
-                if (tail > 96).any(axis=1).mean() < 0.5 or (tail > 96).mean() > 0.8:
+                # The staff line can fill the bend of a comma during line removal.
+                crossing = h >= 18 and top - 0.42 * sp < y < top
+                if not crossing and (scores[row, col] < threshold or (tail > 96).mean() > 0.8):
+                    continue
+                if (tail > 96).any(axis=1).mean() < 0.5:
                     continue
             if not any(abs(px - x) < 0.4 * sp and abs(py - y) < 0.4 * sp for _, px, py in results):
                 results.append((mark, x, y))
@@ -769,6 +783,14 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                                    (mark == 'tenuto' and fill >= 0.95 and 0.95 <= span <= 1.3)):
                 continue
             if row['x0'] <= cx <= row['x1'] and row['top'] <= cy <= row['bottom']:
+                if mark == 'breath-mark':
+                    gap = bare[max(0, round(cy - 0.75 * sp)):round(cy + 0.45 * sp),
+                               max(0, round(cx - 1.3 * sp)):max(0, round(cx - 0.55 * sp))]
+                    # A repeated comma can lie in the lyric row above the lower staff.
+                    if gap.size and not gap.any() and any(
+                            m['mark'] == 'breath-mark' and m['staff'] == i - 1
+                            and abs(m['x'] - cx) < sp for m in out):
+                        continue
                 return True
         return False
 
@@ -849,7 +871,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                        and abs(m['y'] - cy) < sp * 0.65 for m in out):
                     continue
                 piece = labels[y:y + h, x:x + w] == k
-                printed = (-4 < rel and 0.39 <= sw <= 1 and sh <= 1.65 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
+                printed = (-4 < rel and 0.39 <= sw <= 1 and sh <= 1.8 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
                            and _comma(piece) and _isolated_comma(bare, cx, cy, sp, top))
                 if not printed and not (rel < -0.18 and _written_comma(bare, piece, x, y, sp)):
                     continue

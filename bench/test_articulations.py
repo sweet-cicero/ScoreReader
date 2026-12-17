@@ -154,6 +154,26 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (495, 22), (3, 6), 0, 0, 360, 1, -1)
         self.assertEqual(self.read(), [(460, 'breath-mark')])
 
+    def test_breath_before_a_barline(self):
+        cv2.circle(self.bare, (505, 56), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 56), (510, 65), (507, 70), (501, 74)])], False, 1, 2)
+        cv2.line(self.bare, (519, 10), (519, 180), 1, 2)
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+
+    def test_breath_near_lyric_punctuation(self):
+        cv2.circle(self.bare, (505, 56), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 56), (510, 65), (507, 70), (501, 74)])], False, 1, 2)
+        self.bare[175:220] = self.bare[35:80]
+        lower = dict(self.staff, rows=[240, 260, 280, 300, 320])
+        heads = self.heads + [dict(h, staff=1, cy=270, stems=[]) for h in self.heads]
+        words = [dict(top=176, bottom=220, x0=350, x1=550)]
+        layers = dict(bare=self.bare, words=words)
+        marks = detect(layers, [self.staff, lower], heads)
+        self.assertEqual([(m['staff'], m['mark']) for m in marks], [(0, 'breath-mark'), (1, 'breath-mark')])
+        cv2.putText(self.bare, 'end', (433, 203), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        marks = detect(layers, [self.staff, lower], heads)
+        self.assertEqual([(m['staff'], m['mark']) for m in marks], [(0, 'breath-mark')])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
