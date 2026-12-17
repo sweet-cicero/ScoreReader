@@ -26,7 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import byz_excerpt, byz_repeats
+from . import byz_excerpt, byz_repeats, byz_tempo
 from .byzantine import (
     SCALES,
     STEP_TO_BYZ,
@@ -1969,7 +1969,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         return None
 
     # Attach lyrics (prefer PDF-extracted words if present on outlined/BZ PDFs, else OCR words)
-    words = pdf_words if pdf_words else ocr_words
+    words = pdf_words if pdf_words else ocr_words + byz_tempo.scanned_header(grey)
     repeats = []
     if words:
         # Build row dicts in pixel coordinates compatible with byzantine._attach_lyrics (scale tolerantly!)

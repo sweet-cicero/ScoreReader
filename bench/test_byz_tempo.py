@@ -57,6 +57,19 @@ class ByzantineTempoTest(unittest.TestCase):
             mark, = byz_tempo.visible_words(grey, old, 1, 1)
         self.assertEqual((mark['text'], mark['top']), ('♩ = 84', 27))
 
+    def test_header_without_pdf_text(self):
+        grey = np.full((792, 612), 255, np.uint8)
+        grey[350:360, 508:515] = 0
+        grey[349:356, 521:525] = 0
+        grey[349:356, 527:531] = 0
+        self.assertEqual(byz_tempo.scanned_header(grey), [])
+        grey[345:348, 509:513] = 0
+        with patch('scorereader.metronome._speed', return_value='88'):
+            mark, = byz_tempo.scanned_header(grey)
+            self.assertEqual((mark['text'], mark['x0'], mark['top']), ('♩ = 88', 508, 345))
+            self.assertEqual(byz_tempo.scanned_header(np.roll(grey, 300, axis=0)), [])
+            self.assertEqual(byz_tempo.scanned_header(np.roll(grey, -300, axis=1)), [])
+
     def test_staffless_page_keeps_original_image(self):
         original, flat = object(), object()
         with patch.object(cli, 'load', return_value=(original, 'test')), \

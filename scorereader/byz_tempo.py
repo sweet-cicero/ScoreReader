@@ -99,9 +99,18 @@ def visible_words(grey, headers: list[dict], sx: float, sy: float) -> list[dict]
             bottom = max(b + v for _, b, _, v in digits)
             speed = _speed(ink[top:bottom, left:right])
             if speed:
-                result.append(dict(text=f'♩ = {speed}', x0=(min(a for a, _ in ticks) + start) / sx,
+                left = min(x, min(a for a, _ in ticks))
+                result.append(dict(text=f'♩ = {speed}', x0=(left + start) / sx,
                                    x1=(right + start) / sx, top=min(b for _, b in ticks) / sy, bottom=(y + h) / sy))
     return result
+
+
+def scanned_header(grey) -> list[dict]:
+    """Find a printed rate when a scan has no usable PDF text."""
+    height, width = grey.shape
+    # The tempo and intonation share a column to the right of the opening mode signature.
+    band = dict(x0=0.75 * width, x1=0.95 * width, top=0, bottom=width / 31)
+    return visible_words(grey[:round(0.6 * height)], [band], 1, 1)
 
 
 def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> list[dict]:
