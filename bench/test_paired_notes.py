@@ -61,6 +61,23 @@ class PairedNotesTests(unittest.TestCase):
         first, = paired_notes.recover(self.layers, self.top + self.lower, self.bars)
         self.assertEqual(first['place'], -1)
 
+    def test_upper_stem_stops_above_a_repeated_chord(self):
+        row = [_head(x, p, side, False) for x, side in ((100, 'down'), (210, 'up')) for p in (0, -2)]
+        row[3]['stems'][0]['direction'] = 'down'
+        for head in row:
+            head['stems'][0]['x'] = head['cx'] - 10
+        cv2.line(self.ink, (111, 40), (111, 87), 1, 2)
+        paired_notes._detached_upstem(self.ink, row[:2], 20)
+        self.assertEqual(row[0]['stems'][0]['direction'], 'down')
+        # A beam extends past the column of the chord.
+        cv2.line(self.ink, (111, 40), (180, 40), 1, 2)
+        paired_notes._detached_upstem(self.ink, row, 20)
+        self.assertEqual(row[0]['stems'][0]['direction'], 'down')
+        self.ink[37:44, 113:190] = 0
+        paired_notes._detached_upstem(self.ink, row, 20)
+        self.assertEqual([h['stems'][0]['direction'] for h in row], ['up', 'down', 'up', 'down'])
+        self.assertEqual(row[0]['tails'], {'up': 0})
+
     def test_two_broken_upstems_on_a_repeated_chord(self):
         row = [_head(x, p, 'down', False) for x in (100, 200) for p in (0, -2)]
         for h in row:

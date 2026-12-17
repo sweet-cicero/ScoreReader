@@ -47,6 +47,40 @@ def _broken_upstems(row: list[dict], strokes: list[dict], space: float) -> None:
         head['tails'] = {'up': 0}
 
 
+def _detached_upstem(bare: np.ndarray, row: list[dict], space: float) -> None:
+    """Separate a repeated chord if its upper stem stops just above the head."""
+    pairs = [sorted(col, key=lambda h: h['cy']) for col in _columns(row, space)
+             if len(col) == 2 and all(len(h['stems']) == 1 for h in col)]
+    split = {(round(high['place']), round(low['place'])) for high, low in pairs
+             if high['stems'][0]['direction'] == 'up' and low['stems'][0]['direction'] == 'down'}
+    if not split:
+        return
+    for high, low in pairs:
+        if ((round(high['place']), round(low['place'])) not in split
+                or any(h['hollow'] or h.get('dot') or any(h['tails'].values())
+                       or h['stems'][0]['direction'] != 'down' for h in (high, low))
+                or high['stems'][0].get('x') is None or high['stems'][0]['x'] != low['stems'][0].get('x')):
+            continue
+        x, y = high['cx'], high['cy']
+        left, right = round(x), round(x + 1.2 * space)
+        top, bottom = round(y - 4.3 * space), round(y)
+        if left < 0 or right > bare.shape[1] or top < 0 or bottom > bare.shape[0]:
+            continue
+        # A stem touches neither edge of the window. A beam or a barline can cross an edge.
+        patch = bare[top:bottom, left:right]
+        stats = cv2.connectedComponentsWithStats((patch > 0).astype(np.uint8))[2]
+        stems = [(left + a + w // 2, top + b, h) for a, b, w, h, area in stats[1:]
+                 if a > 0 and a + w < patch.shape[1] and b > 0 and w < 0.36 * space
+                 and 0.3 * space < left + a + w / 2 - x < 0.75 * space
+                 and 2.2 * space < h < 3.4 * space and area > 0.07 * space * h
+                 and 0.35 * space < y - top - b - h < 0.8 * space]
+        if len(stems) == 1:
+            cx, end, height = map(int, stems[0])
+            high['stems'] = [dict(direction='up', x=cx, end=end, length=y - end, slim=height,
+                                  marks=[], beam_only=False)]
+            high['tails'] = {'up': 0}
+
+
 def _half_chords(top: list[list[dict]], bottom: list[list[dict]], space: float) -> None:
     """Require two aligned boundaries and a small opening in a chord on staff lines."""
     lengths = [_duration(col) for col in bottom]
@@ -263,6 +297,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
             row = [h for h in heads if h['staff'] == i and a < h['cx'] < b]
             peer = [h for h in heads if h['staff'] == i + 1 and c < h['cx'] < d]
             _broken_upstems(row, layers.get('strokes', []), space)
+            if layers.get('bare') is not None:
+                _detached_upstem(layers['bare'], row, space)
             if not row or not peer or any(h.get('dot') for h in row + peer):
                 continue
             upper, lower = _columns(row, space), _columns(peer, space)
