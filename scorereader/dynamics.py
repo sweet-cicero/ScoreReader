@@ -375,14 +375,13 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
             if start.bar < first.bar and abs(start.x - x) <= space:
                 end = max(points, key=lambda p: (p.bar, p.onset + p.length))
                 return start, replace(end, voice=start.voice, onset=end.onset + end.length, x=x2)
-        # Noteheads can shift slightly within the same column at either end.
-        for score, start, end in pairs:
-            # A passing note in one voice can be closer to the barline than the shared endpoint.
-            shared = abs(start.x - first.x) + abs(end.x - last.x) <= 0.35 * space
-            if (start.voice < first.voice and (shared or score <= distance + 0.35 * space)
-                    and start.time == first.time and end.time == last.time):
-                return start, end
-        return first, last
+        # A shared column can contain a rest in one voice and a pitched note in another.
+        # Prefer two pitched endpoints. For equal spans, prefer the first voice.
+        choices = [(start, end) for score, start, end in pairs
+                   if start.time == first.time and end.time == last.time
+                   and (abs(start.x - first.x) + abs(end.x - last.x) <= 0.35 * space
+                        or score <= distance + 0.35 * space)]
+        return min(choices, key=lambda pair: (pair[0].rest or pair[1].rest, pair[0].voice))
     return None
 
 

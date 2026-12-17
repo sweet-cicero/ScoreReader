@@ -219,6 +219,15 @@ class DynamicsTest(unittest.TestCase):
         record, = attach(self.staves, self.bars, [mark])
         self.assertEqual((record['voice'], record['end_onset']), (2, 2))
 
+    def test_shared_hairpin_ends_on_a_note(self):
+        notes = [dict(x=80, onset=0, length=1, voice=v) for v in (1, 2)]
+        notes.append(dict(x=180, onset=1, length=1, voice=2))
+        rest = dict(x=180, onset=1, length=1, voice=1)
+        bar = dict(notes=notes, rests=[rest])
+        mark = dict(x=80, x2=180, y=160, mark='crescendo')
+        wedge, = attach(self.staves, {0: [bar]}, [mark])
+        self.assertEqual((wedge['voice'], wedge['onset'], wedge['end_onset']), (2, 0, 1))
+
     def test_shared_downbeat_after_passing_note(self):
         self.staves[0]['barlines'] = [240]
         notes = [dict(x=x, onset=t, length=length, voice=v) for x, t, length, v in
