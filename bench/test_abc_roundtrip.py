@@ -23,8 +23,10 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from typing import TextIO
 
 import cv2
 import numpy as np
@@ -48,6 +50,13 @@ except ImportError:
 _CLEF_TO_CODE = {v: k for k, v in CLEF_NAMES.items()}
 _KEY_TO_FIFTHS = {v: k for k, v in KEY_NAMES.items()}
 _ACC_TO_ALTER = {'__': -2, '_': -1, '=': 0, '^': 1, '^^': 2}
+_ACCIDENTALS = {'__': 'flat-flat', '_': 'flat', '=': 'natural', '^': 'sharp', '^^': 'double-sharp'}
+_ARTICULATIONS = {'accent': 'accent', 'tenuto': 'tenuto', 'breath': 'breath-mark'}
+_ORNAMENTS = {
+    'trill': 'trill-mark', 'lowermordent': 'mordent', 'uppermordent': 'inverted-mordent',
+    'turn': 'turn', 'invertedturn': 'inverted-turn',
+}
+_DIRECTIONS = {'segno': 'segno', 'coda': 'coda', 'D.C.': 'da-capo', 'D.S.': 'dal-segno', 'fine': 'fine'}
 _BARLINE_SET = {'|', '|:', ':|', '::', '|]', '[|'}
 _BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|)')
 _VEROVIO_TK = None
@@ -478,6 +487,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_fermata = False
                 pending_graces: list[dict] = []
                 dynamics: list[dict] = []
+                markings: list[dict] = []
+                articulations: list[str] = []
+                ornaments: list[str] = []
                 events: list[dict] = []
                 pitched_evs: list[dict] = []
 
@@ -513,14 +525,29 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             cur_time = _parse_meter(field[2:])
                         i = end + 1
                         continue
+                    if ch == '.':
+                        articulations.append('staccato')
+                        i += 1
+                        continue
                     if ch == '"':
-                        annotation = re.match(r'"[_^]([a-z.]+)"', b_content[i:])
-                        if not annotation or annotation[1] not in {
+                        annotation = re.match(r'"([_^])([^"\\|]+)"', b_content[i:])
+                        if not annotation:
+                            raise AssertionError(f'Invalid annotation in {b_content!r}.')
+                        text = annotation[2]
+                        if text == '//':
+                            articulations.append('caesura')
+                        elif text in {
                             'cresc.', 'decresc.', 'dim.', 'ppppp', 'pppppp', 'fffff', 'ffffff', 'fp', 'pf',
                             'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
                         }:
-                            raise AssertionError(f'Invalid dynamic annotation in {b_content!r}.')
-                        dynamics.append({'onset': pos, 'mark': annotation[1]})
+                            dynamics.append({'onset': pos, 'mark': text})
+                        else:
+                            from scorereader.expression import normalize
+                            mark = normalize(text)
+                            if not mark:
+                                raise AssertionError(f'Unknown direction {text!r}.')
+                            markings.append({'onset': pos, 'mark': mark, 'text': text,
+                                             'placement': 'above' if annotation[1] == '^' else 'below'})
                         i += annotation.end()
                         continue
                     if ch == '!':
@@ -530,6 +557,12 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         deco = b_content[i + 1:end]
                         if deco == 'fermata':
                             pending_fermata = True
+                        elif deco in _ARTICULATIONS:
+                            articulations.append(_ARTICULATIONS[deco])
+                        elif deco in _ORNAMENTS:
+                            ornaments.append(_ORNAMENTS[deco])
+                        elif deco in _DIRECTIONS:
+                            markings.append({'onset': pos, 'mark': _DIRECTIONS[deco]})
                         elif deco in {'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'}:
                             dynamics.append({'onset': pos, 'mark': deco})
                         elif deco in {'crescendo(', 'crescendo)', 'diminuendo(', 'diminuendo)'}:
@@ -560,6 +593,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 g_acc, g_step_raw, g_oct_m, bar_alters, key_map, tied_in, False,
                             )
                             pending_graces.append({'step': g_step, 'alter': g_alt, 'octave': g_oct})
+                            if g_acc:
+                                pending_graces[-1]['accidental'] = _ACCIDENTALS[g_acc]
                         i = end + 1
                         continue
                     # Tuplet marker (p or (p:q or (p:q:r
@@ -629,10 +664,12 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         events.append({
                             'onset': pos, 'length': scaled_dur, 'rest': True,
                             'fermata': pending_fermata, 'notes': [], 'graces': [],
+                            'articulations': articulations, 'ornaments': ornaments,
                             'slur_start': False, 'slur_stop': False,
                             'slur_depth_after': slur_depth,
                         })
                         pending_fermata = False
+                        articulations, ornaments = [], []
                         pos += scaled_dur
                         i += rm.end()
                         continue
@@ -680,6 +717,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 'step': step, 'alter': alter, 'octave': octave,
                                 'tie_start': tstart, 'tie_stop': is_tstop,
                             })
+                            if acc:
+                                chord_notes[-1]['accidental'] = _ACCIDENTALS[acc]
                         active_tied = next_tied
                         # Check for malformed )- vs -) even with intervening whitespace
                         nxt_pos = end + 1 + after_m.end()
@@ -693,6 +732,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             'notes': chord_notes, 'graces': pending_graces,
                             'tuplet_nonfirst_grace': bool(in_tuplet_nonfirst and pending_graces),
                             'fermata': pending_fermata,
+                            'articulations': articulations, 'ornaments': ornaments,
                             'slur_start': pending_slur_starts > 0, 'slur_stop': False,
                             'slur_depth_after': slur_depth,
                         }
@@ -700,6 +740,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         pitched_evs.append(ev)
                         pending_slur_starts = 0
                         pending_fermata = False
+                        articulations, ornaments = [], []
                         pending_graces = []
                         pos += scaled_dur
                         i = nxt_pos
@@ -749,13 +790,17 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         'graces': pending_graces,
                         'tuplet_nonfirst_grace': bool(in_tuplet_nonfirst and pending_graces),
                         'fermata': pending_fermata,
+                        'articulations': articulations, 'ornaments': ornaments,
                         'slur_start': pending_slur_starts > 0, 'slur_stop': False,
                         'slur_depth_after': slur_depth,
                     }
+                    if acc:
+                        ev['notes'][0]['accidental'] = _ACCIDENTALS[acc]
                     events.append(ev)
                     pitched_evs.append(ev)
                     pending_slur_starts = 0
                     pending_fermata = False
+                    articulations, ornaments = [], []
                     pending_graces = []
                     pos += scaled_dur
                     i = nxt_pos
@@ -766,6 +811,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     raise AssertionError(f'Dangling slur ( at bar end in {b_content!r}')
                 if pending_fermata:
                     raise AssertionError(f'Dangling !fermata! at bar end in {b_content!r}')
+                if articulations or ornaments or any(m['onset'] == pos for m in markings):
+                    raise AssertionError(f'A marking has no event in {b_content!r}.')
                 if any(d['onset'] == pos and not d['mark'].endswith('-stop') for d in dynamics):
                     raise AssertionError(f'A dynamic mark has no event in {b_content!r}.')
                 if pending_graces:
@@ -785,6 +832,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 bars_out.append({
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time,
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
+                    'markings': markings,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd,
                     'w_lines': [],
                 })
@@ -889,6 +937,107 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
     return {'header': header, 'voices': parsed_voices}
 
 
+def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
+    """Compare markings against the source bar before the exporter groups chords or splits rests."""
+    from scorereader.markings import DIRECTIONS
+
+    expected_marks = sorted(
+        (_frac(d['onset']), d['mark']) for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
+    )
+    actual_marks = sorted((d['onset'], d['mark']) for d in parsed['dynamics'])
+    assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
+
+    expected = []
+    for item in bar.get('markings', ()):
+        if int(item.get('voice', 1)) != voice:
+            continue
+        mark = item['mark']
+        text = item.get('text') or DIRECTIONS[mark]
+        symbol = mark in ('segno', 'coda') or (mark in _DIRECTIONS.values() and text == DIRECTIONS[mark])
+        expected.append((_frac(item['onset']), mark, '' if symbol else text,
+                         '' if symbol else item.get('placement', 'above')))
+    actual = [(m['onset'], m['mark'], m.get('text', ''), m.get('placement', '')) for m in parsed['markings']]
+    assert sorted(actual) == sorted(expected), f'{label} directions {actual} != {expected}'
+
+    # ABC writes a shared chord decoration once. A prefix can also be necessary to spell a pitch.
+    source = [n for n in (*bar['notes'], *bar.get('rests', ())) if int(n.get('voice', 1)) == voice]
+    for key in ('articulations', 'ornaments'):
+        want = sorted({(_frac(n['onset']), mark) for n in source for mark in n.get(key, ())})
+        got = sorted((e['onset'], mark) for e in parsed['events'] for mark in e[key])
+        assert got == want, f'{label} {key} {got} != {want}'
+    want_holds = sorted({_frac(n['onset']) for n in source if n.get('fermata')})
+    got_holds = [e['onset'] for e in parsed['events'] if e['fermata']]
+    assert got_holds == want_holds, f'{label} fermatas {got_holds} != {want_holds}'
+
+    def signs(notes):
+        return Counter((onset, n['step'], n['octave'], n['accidental']) for onset, n in notes if n.get('accidental'))
+
+    for key, items in (('notes', source), ('graces', bar.get('graces', ()))):
+        explicit = signs((_frac(n['onset']), n) for n in items if int(n.get('voice', 1)) == voice)
+        if explicit:
+            printed = signs((e['onset'], n) for e in parsed['events'] for n in e[key])
+            assert not explicit - printed, f'{label} missing {key} accidentals {explicit - printed}'
+
+
+def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
+    """Check the markings in each ABC voice, including bars with no source marks."""
+    total = max((len(part) for part in parts), default=0)
+    voices = parsed_abc['voices']
+    checked = set()
+    for i, part in enumerate(parts, 1):
+        ids = {int(n.get('voice', 1)) for b in part for n in (*b['notes'], *b.get('rests', ()))} or {1}
+        for j, bar in enumerate(part):
+            for field in ('dynamics', 'markings'):
+                for item in bar.get(field, ()):
+                    assert int(item.get('voice', 1)) in ids, f'P{i} bar {j} has an unknown voice for {item}.'
+        for voice in ids:
+            vid = f'P{i}' if len(ids) == 1 else f'P{i}V{voice}'
+            checked.add(vid)
+            assert vid in voices, f'Missing voice {vid}.'
+            bars = voices[vid]['bars']
+            assert len(bars) == total, f'Wrong bar count in {vid}.'
+            for j, parsed in enumerate(bars):
+                source = part[j] if j < len(part) else {'notes': []}
+                _check_markings(source, parsed, voice, f'{vid} bar {j}')
+    assert checked == set(voices), f'Unexpected ABC voices {set(voices) - checked}.'
+
+
+def _xml_marks(bar: dict) -> Counter:
+    """Keep the voice, time, direction placement, wedge number, and marked pitch."""
+    from scorereader.markings import DIRECTIONS
+
+    marks = Counter()
+    for field in ('markings', 'dynamics'):
+        for item in bar.get(field, ()):
+            mark = item['mark']
+            side = item.get('placement', 'above' if field == 'markings' else 'below')
+            text = '' if mark in ('segno', 'coda') else item.get('text') or DIRECTIONS.get(mark, '')
+            marks[(mark, int(item.get('voice', 1)), _frac(item['onset']), side, text, item.get('number', 1))] += 1
+    for field in ('notes', 'rests', 'graces'):
+        for n in bar.get(field, ()):
+            time = int(n.get('voice', 1)), _frac(n['onset'])
+            pitch = (n.get('step'), n.get('octave'), n.get('alter', 0), field == 'graces')
+            if n.get('fermata'):
+                # A chord has one hold even when several chord members carry the mark.
+                marks[('fermata', time, 'rest' if field == 'rests' or n.get('rest') else 'note')] = 1
+            for group in ('articulations', 'ornaments'):
+                for mark in n.get(group, ()):
+                    marks[(mark, time, pitch)] += 1
+            if n.get('accidental'):
+                marks[(n['accidental'], time, pitch)] += 1
+    return marks
+
+
+def assert_marking_roundtrip(parts: list[list[dict]], restored: list[list[dict]]) -> None:
+    """Compare the original marks with the marks read from MusicXML."""
+    assert len(parts) == len(restored), 'MusicXML part count changed.'
+    for i, (source, parsed) in enumerate(zip(parts, restored), 1):
+        assert len(source) == len(parsed), f'P{i} MusicXML bar count changed.'
+        for j, (left, right) in enumerate(zip(source, parsed)):
+            expected, actual = _xml_marks(left), _xml_marks(right)
+            assert expected == actual, f'P{i} bar {j} missing {expected - actual}, extra {actual - expected}.'
+
+
 def assert_roundtrip(parts: list[list[dict]], parsed_abc: dict, title: str = '') -> None:
     """Compares parsed ABC 2.1 output against input ScoreReader parts."""
     from scorereader.abc_export import _bar_voice_events, _is_valid_abc_dur, _meter_beats, _split_rest_durations, _is_triplet_len, _event_lyrics
@@ -982,12 +1131,7 @@ def assert_roundtrip(parts: list[list[dict]], parsed_abc: dict, title: str = '')
                 assert pb['key'] == int(bar.get('key', pb['key'])), f'{vid} bar {b_idx} key mismatch'
                 assert pb['clef'] == str(bar.get('clef', pb['clef'])), f'{vid} bar {b_idx} clef mismatch'
 
-                expected_marks = sorted(
-                    (_frac(d['onset']), d['mark']) for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == v
-                )
-                actual_marks = sorted((d['onset'], d['mark']) for d in pb['dynamics'])
-                assert actual_marks == expected_marks, f'{vid} bar {b_idx} dynamics {actual_marks} != {expected_marks}'
-
+                _check_markings(bar, pb, v, f'{vid} bar {b_idx}')
                 events = _bar_voice_events(bar, v)
                 timeline: list[dict] = []
                 pos = Fraction(0)
@@ -1386,10 +1530,10 @@ def verify_with_music21(abc_text: str, parsed_abc: dict) -> None:
                     )
 
 
-def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tuple[list[list[dict]], str, dict[int, str]]:
+def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = None) -> tuple[list[list[dict]], str, dict[int, str]]:
     """Reconstructs ScoreReader `parts` from a cached .musicxml file (and optional .hymn.json)."""
     root = ET.parse(xml_path).getroot()
-    title = root.findtext('./work/work-title') or xml_path.stem
+    title = root.findtext('./work/work-title') or getattr(xml_path, 'stem', '')
     names: dict[int, str] = {}
     part_ids: list[str] = []
     for idx, sp in enumerate(root.findall('./part-list/score-part')):
@@ -1418,6 +1562,7 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
             pending_graces: list[dict] = []
 
             dynamics: list[dict] = []
+            markings: list[dict] = []
             for el in m_el:
                 if el.tag == 'attributes':
                     div_txt = el.findtext('divisions')
@@ -1451,8 +1596,10 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                             item['number'] = number
                             kind = symbol.get('type')
                             if kind == 'stop':
+                                assert number in wedges, f'No start for wedge {number}.'
                                 item['mark'] = wedges.pop(number) + '-stop'
                             elif kind in ('crescendo', 'diminuendo'):
+                                assert number not in wedges, f'Duplicate start for wedge {number}.'
                                 item['mark'] = wedges[number] = kind
                             else:
                                 continue
@@ -1460,6 +1607,15 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                             item['mark'] = symbol[0].tag
                         elif symbol.tag == 'words' and symbol.text in ('cresc.', 'decresc.', 'dim.'):
                             item['mark'] = symbol.text
+                        elif symbol.tag in ('segno', 'coda'):
+                            markings.append(dict(item, mark=symbol.tag))
+                            continue
+                        elif symbol.tag == 'words':
+                            from scorereader.expression import normalize
+                            mark = normalize(symbol.text or '')
+                            if mark:
+                                markings.append(dict(item, mark=mark, text=symbol.text))
+                            continue
                         else:
                             continue
                         dynamics.append(item)
@@ -1487,6 +1643,8 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                                 'voice': voice, 'step': g_step, 'alter': g_alt, 'octave': g_oct,
                                 'midi': g_midi, 'x': float(len(pending_graces)),
                             })
+                            if el.findtext('accidental'):
+                                pending_graces[-1]['accidental'] = el.findtext('accidental')
                         continue
                     dur = Fraction(int(round(float(el.findtext('duration') or 0))), divisions)
                     if el.find('chord') is not None:
@@ -1500,8 +1658,15 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                             g['onset'] = onset
                             graces.append(g)
                     pending_graces = [g for g in pending_graces if g['voice'] != voice]
+                    symbols = {}
+                    if el.find('notations/fermata') is not None:
+                        symbols['fermata'] = True
+                    for group in ('articulations', 'ornaments'):
+                        tags = [node.tag for node in el.findall(f'notations/{group}/*')]
+                        if tags:
+                            symbols[group] = tags
                     if el.find('rest') is not None:
-                        rests.append({'onset': onset, 'length': dur, 'voice': voice})
+                        rests.append({'onset': onset, 'length': dur, 'voice': voice, **symbols})
                         continue
                     p_el_n = el.find('pitch')
                     if p_el_n is None:
@@ -1525,11 +1690,16 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
                         'tie_start': 'start' in ties, 'tie_stop': 'stop' in ties,
                         'slur_start': 'start' in slurs, 'slur_stop': 'stop' in slurs,
                     }
+                    n_dict.update(symbols)
+                    if el.findtext('accidental'):
+                        n_dict['accidental'] = el.findtext('accidental')
                     if lyrics_list:
                         n_dict['lyrics'] = lyrics_list
                     notes.append(n_dict)
 
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key}
+            if markings:
+                b_dict['markings'] = markings
             if dynamics:
                 b_dict['dynamics'] = dynamics
             if rests:
@@ -1543,6 +1713,7 @@ def musicxml_to_parts(xml_path: Path, hymn_json_path: Path | None = None) -> tup
             if rep_bwd:
                 b_dict['repeat_backward'] = True
             bars_out.append(b_dict)
+        assert not wedges, f'Open wedges at the end of the part: {wedges}.'
         parts.append(bars_out)
 
     return parts, title, names
