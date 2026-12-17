@@ -407,6 +407,33 @@ def _choral_passages(bars: list[list[dict]]) -> None:
                 n['voice'] = 1
 
 
+def _repeated_quarters(bar: list[dict]) -> None:
+    """Keep both voices when the last repeated chord loses its upper stem."""
+    if not 6 <= len(bar) <= 8:
+        return
+    notes = [n for n in bar if not n.get('rest')]
+    if len(notes) != 6 or any(n.get('rest') and n['onset'] < 3 for n in bar):
+        return
+    if any(n.get('midi') is None or n['length'] != 1 or n.get('tie_start') or n.get('tie_stop')
+           or n.get('slur_start') or n.get('slur_stop') for n in notes):
+        return
+    notes.sort(key=lambda n: (n['onset'], -n['midi']))
+    if ([n['onset'] for n in notes] != [0, 0, 1, 1, 2, 2]
+            or [n['voice'] for n in notes] != [1, 2, 1, 2, 2, 2]
+            or notes[0]['midi'] <= notes[1]['midi']
+            or [n['midi'] for n in notes] != [notes[0]['midi'], notes[1]['midi']] * 3):
+        return
+    groups = [(n.get('head') or {}).get('stems', ()) for n in notes]
+    if any(len(group) != 1 for group in groups):
+        return
+    stems = [group[0] for group in groups]
+    if [s['direction'] for s in stems] != ['up', 'down', 'up', 'down', 'down', 'down']:
+        return
+    a, b = stems[-2:]
+    if a.get('x') is not None and a['x'] == b.get('x') and a.get('end') is not None and a['end'] == b.get('end'):
+        notes[-2]['voice'] = 1
+
+
 def _paired_quarters(bar: list[dict]) -> None:
     """Keep the upper voice when the scan assigns one downstem to both notes."""
     if len(bar) != 4 or any(
@@ -442,6 +469,7 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
     if width == 2 and slot == 0:
         for bar in bars:
             _paired_quarters(bar)
+            _repeated_quarters(bar)
     if width >= 3 and slot == 0:
         for bar in bars:
             _choral_pairs(bar)

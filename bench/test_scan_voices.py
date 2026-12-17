@@ -22,6 +22,26 @@ class ScanVoiceTest(unittest.TestCase):
         level, = attach([staff], {0: [dict(notes=self.events)]}, [dict(x=100, y=85, mark='p')])
         self.assertEqual((level['voice'], level['onset']), (1, 1))
 
+    def test_last_chord_loses_the_upstem(self):
+        def quarter(beat, voice):
+            upper = voice == 1
+            up = upper and beat != 2
+            stem = dict(direction='up' if up else 'down', x=100 * beat + (45 if up else 25),
+                        end=60 if up else 170)
+            return dict(onset=beat, voice=1 if up else 2, midi=70 if upper else 67, length=1,
+                        head=dict(stems=[stem]))
+
+        for change in (dict(midi=69), dict(length=2), dict(tie_start=True), dict(slur_stop=True),
+                       dict(head=dict(stems=[dict(direction='down', x=230, end=170)]))):
+            bar = [quarter(t, v) for t in range(3) for v in (1, 2)]
+            bar[-2].update(change)
+            normalize_choral_voice([bar], 0, 2)
+            self.assertEqual([n['voice'] for n in bar], [1, 2, 1, 2, 2, 2])
+        bar = [quarter(t, v) for t in range(3) for v in (1, 2)]
+        bar.extend(dict(rest=True, onset=3, voice=v, length=1) for v in (1, 2))
+        normalize_choral_voice([bar], 0, 2)
+        self.assertEqual([n['voice'] for n in bar], [1, 2] * 4)
+
     def test_shared_downstem_over_repeated_pitch(self):
         def quarter(beat, place, voice, x, end, slim):
             stem = dict(x=x, direction='up' if voice == 1 else 'down', end=end, slim=slim)
