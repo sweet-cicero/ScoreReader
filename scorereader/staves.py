@@ -318,8 +318,16 @@ def _without_false(flat: np.ndarray, staves: list[dict], flat_v5: np.ndarray | N
             middle = (staff['left'] + staff['right']) / 2
             rows = [line_y(points, middle) for points in staff['lines']]
             gaps = [low - high for high, low in zip(rows, rows[1:])]
-            columns = max(1.0, (staff['right'] - staff['left']) / 4)
-            if max(gaps) > UNEVEN[0] * max(1e-6, min(gaps)) and _support(flat, staff, flat_v5) < UNEVEN[1] * columns:
+            width = staff['right'] - staff['left']
+            uneven = max(gaps) > UNEVEN[0] * max(1e-6, min(gaps))
+            if not uneven and width < 0.35 * flat.shape[1]:
+                # A hairpin and slurs can have equal gaps at the center. One gap opens as another closes.
+                # Use the first and last measured points. The line ends can extend past these points.
+                shifts = [line[-1][1] - line[0][1] for line in staff['lines']]
+                changes = [low - high for high, low in zip(shifts, shifts[1:])]
+                limit = 0.2 * staff['space']
+                uneven = min(changes) < -limit and max(changes) > limit
+            if uneven and _support(flat, staff, flat_v5) < UNEVEN[1] * max(1.0, width / 4):
                 continue
         kept.append(staff)
     return kept
