@@ -9436,6 +9436,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     scan_half_stems.recover(layers, heads, bars)
     from . import beams as _beams_mod
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
+    from . import scan_signs
+    scan_signs.recover(layers, heads)
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
