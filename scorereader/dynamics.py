@@ -1932,14 +1932,19 @@ def _sung_rise(first: _Anchor, last: _Anchor, symbol: dict, space: float, points
                   and p.x - x <= x - first.x + 1.5 * space), None)
     if not entry:
         return first, last
-    # A level can precede a short swell. Place the peak on the attack between the wedges.
-    if any(a.time == first.time and abs(a.x - level['x']) < space
-           and abs(level['y'] - symbol['y']) < space for level, a, _ in levels):
-        for fall, peak, _, _, _ in group:
-            if (fall['mark'] == 'diminuendo' and peak.bar == first.bar and peak.voice == first.voice
-                    and not peak.rest and peak.onset == entry.onset + 1 and tip < peak.x < fall['x']
-                    and abs(fall['y'] - symbol['y']) < space and fall['x'] - tip < 6 * space):
-                return entry, peak
+    # Place the peak on the attack between the wedges. A held peak can follow two quarter notes.
+    level_at_start = any(a.time == first.time and abs(a.x - level['x']) < space
+                         and abs(level['y'] - symbol['y']) < space for level, a, _ in levels)
+    for fall, peak, _, _, _ in group:
+        if (fall['mark'] != 'diminuendo' or peak.bar != first.bar or peak.voice != first.voice or peak.rest
+                or not tip < peak.x < fall['x'] or abs(fall['y'] - symbol['y']) >= space
+                or fall['x'] - tip >= 6 * space):
+            continue
+        if level_at_start and peak.onset == entry.onset + 1:
+            return entry, peak
+        if (peak.time == last.time and peak.length >= 2 and peak.onset == entry.onset + 2
+                and entry.length == 1 and any(p.onset == entry.onset + 1 and p.length == 1 for p in own)):
+            return entry, peak
     if entry.onset not in sung:
         return first, last
     if first.onset not in sung and entry.length == 0.5 and last.onset == entry.onset + entry.length:
@@ -1963,17 +1968,28 @@ def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str
         return min(entry, key=lambda p: p.voice, default=first)
     # A moving part can mark the start of a hairpin during a sustained note.
     system = staves[i].get('system')
-    if system is not None and abs(x - first.x) > 3 * space and last.bar <= first.bar + 1:
-        peers = {k for k, group in wedges.items() if i != k and staves[k].get('system') == system
-                 for other, *_ in group if other['mark'] == symbol['mark']
-                 and abs(other['x'] - x) <= 3 * space and abs(other['x2'] - symbol['x2']) <= space}
-        beats = {p.onset for k in peers for p in anchors[k] if p.bar == first.bar and p.time < last.time
-                 and not p.rest and abs(p.x - x) < space}
-        if len(beats) == 1:
-            beat = beats.pop()
+    if system is not None and abs(x - first.x) > 2 * space and last.bar <= first.bar + 1:
+        peers = [(k, other, start) for k, group in wedges.items() if i != k and staves[k].get('system') == system
+                 for other, start, *_ in group if other['mark'] == symbol['mark']
+                 and abs(other['x'] - x) <= 3 * space and abs(other['x2'] - symbol['x2']) <= space]
+        # An opening midway between two shared attacks can sit closer to the second attack on another staff.
+        if first.x < x:
+            times = {start.time for _, other, start in peers if not start.rest and abs(other['x'] - x) < space}
             for p in own:
-                if p.voice == first.voice and p.onset < beat < p.onset + p.length:
-                    return replace(p, x=x, onset=beat, length=p.onset + p.length - beat)
+                if (p.voice == first.voice and p.onset == first.onset + first.length and times == {p.time}
+                        and 0 < p.x - x <= x - first.x + space):
+                    return p
+        if abs(x - first.x) > 3 * space:
+            # If the next downbeat is closer, check for a held note in the preceding bar.
+            beats = {p.time for k, _, start in peers for p in anchors[k] if not p.rest and p.time < last.time
+                     and (p.bar == first.bar or (not first.onset and p.bar + 1 == first.bar))
+                     and abs(p.x - x) < (1.5 if p.time == start.time else 1) * space}
+            if len(beats) == 1:
+                index, beat = beats.pop()
+                for p in anchors[i]:
+                    if (p.bar == index and p.voice == first.voice and not p.rest
+                            and p.onset < beat < p.onset + p.length):
+                        return replace(p, x=x, onset=beat, length=p.onset + p.length - beat)
     # A stem change can put the pickup chord in the other voice before a shared downbeat.
     if last.bar > first.bar and x - first.x > 2 * space:
         chord = [p for p in own if p.voice != first.voice and abs(p.x - x) < space]
