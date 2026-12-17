@@ -245,7 +245,9 @@ def _instructions(words, rows, events):
                     target = next(i for i, e in enumerate(events) if e['row'] == row)
                 if expression._SHORT_COUNT.fullmatch(text) and y - rows[row]['y'] > 3 * height:
                     break
-            yield dict(mark='repeat', text=text, staff=row, placement='above' if target is not None else 'below',
+            # The first note gives the time. The height of the heading gives the placement.
+            above = target is not None and y < rows[row]['y']
+            yield dict(mark='repeat', text=text, staff=row, placement='above' if above else 'below',
                        x=(left + right) / 2, y=y, box=[left, top, right, bottom],
                        **({'_event': target} if target is not None else {}))
             break
@@ -296,6 +298,10 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
             if count and 'top' in row:
                 # The center of a small italic count can sit just above the top of the neumes.
                 return row['top'] <= y + 0.25 * height
+            # An instruction in parentheses can follow the final neume on the same line.
+            if (row.get('top', row['y']) <= y < row['y'] and text.startswith('(') and text.endswith(')')
+                    and row.get('items') and all('x1' in item and item['x1'] <= x0 for item in row['items'])):
+                return True
             return (row.get('top', row['y']) if count or after_verse else row['y']) <= y
 
         row = max((e['row'] for e in events if precedes(rows[e['row']])), default=None)
