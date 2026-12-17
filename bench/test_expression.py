@@ -271,8 +271,10 @@ class ScanTest(unittest.TestCase):
         with (patch('scorereader.ocr.program', return_value='ocr'),
               patch.object(expression, '_scan_words', return_value=[_word('RIT', 90, 40, 40)])):
             self.assertEqual(expression.scan(layers, staves)[0]['mark'], 'ritardando')
-            ink[41:43, 76:82] = 1
-            self.assertEqual(expression.scan(layers, staves), [])
+            for x in (76, 60):
+                ink[41:43, x:x + 6] = 1
+                self.assertEqual(expression.scan(layers, staves), [])
+                ink[41:43, x:x + 6] = 0
 
     def test_crescendo_retry_requires_confirmation(self):
         ink = np.zeros((50, 240), np.uint8)

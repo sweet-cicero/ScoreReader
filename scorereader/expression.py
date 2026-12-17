@@ -706,11 +706,12 @@ def _preceding_hyphen(ink, word: dict) -> bool:
     x = max(0, round(word['x0']))
     top, bottom = word['top'], word['bottom']
     h = bottom - top
-    gap = ink[top:bottom, max(0, x - 2 * h):x]
+    # Include the full stroke when the right tip lies near the search limit.
+    gap = ink[top:bottom, max(0, x - 3 * h):x]
     if not gap.size:
         return False
     parts = cv2.connectedComponentsWithStats(gap)[2][1:]
-    return any(0 < dx and dx + w < gap.shape[1] and 0.2 * h <= w <= 0.8 * h
+    return any(0 < dx and 0 < gap.shape[1] - dx - w <= 2 * h and 0.2 * h <= w <= 0.8 * h
                and 0.4 * h <= y + height / 2 <= 0.75 * h and w >= 2 * height
                and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
 
