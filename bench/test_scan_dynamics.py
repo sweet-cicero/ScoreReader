@@ -50,6 +50,15 @@ def test_text() -> None:
             assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
 
 
+def test_italic_lyric() -> None:
+    staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
+    image = np.zeros((280, 500), np.uint8)
+    cv2.putText(image, 'f', (60, 70), FONT, 1.1, 255, 2, cv2.LINE_AA)
+    cv2.putText(image, 'or', (82, 70), FONT, 1.1, 255, 2, cv2.LINE_AA)
+    ink = (image > 108).astype(np.uint8)
+    assert detect({'ink': ink, 'space': 20}, [staff]) == []
+
+
 def test_staff_contact() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     for mark in ('ff', 'pp', 'mf'):
@@ -84,5 +93,6 @@ def test_parentheses() -> None:
 if __name__ == '__main__':
     test_score()
     test_text()
+    test_italic_lyric()
     test_staff_contact()
     test_parentheses()

@@ -153,6 +153,14 @@ def _repeat_parentheses(ink: np.ndarray, space: float, staves: list[dict], seeds
     return found
 
 
+def _word_start(ink: np.ndarray, x: float, y: float, width: float, space: float) -> bool:
+    """An italic f at the start of a word can stand apart from the next letter."""
+    right = round(x + width / 2)
+    half = round(0.45 * space)
+    band = ink[max(0, round(y) - half):round(y) + half, right:right + round(1.1 * space)]
+    return np.count_nonzero(band.sum(axis=0) > 0.20 * space) > 0.22 * space
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, round(2.5 * space)), np.uint8))
@@ -188,7 +196,15 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
         # Single lyric letters can have the same shape but are typically narrower.
         if len(mark) == 1 and (min(w, h) < 1.55 * space or score < 0.87):
             continue
-        yield x, y, w, mark
+        if w < 0.85 * len(mark) * space or (mark == 'pp' and w < 2.3 * space):
+            continue
+        if mark == 'pp':
+            # In the lyric "up", only the second letter extends below the baseline.
+            left = clean[round(y + 0.5 * space):round(y + 0.8 * space), round(x - w / 2):round(x - 0.1 * w)]
+            if not left.size or left.mean() < 0.06:
+                continue
+        if mark != 'f' or not _word_start(ink, x, y, w, space):
+            yield x, y, w, mark
 
 
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
@@ -208,6 +224,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
         for i, j in enumerate(scores.argmax(axis=1)):
             if scores[i, j] < limits[j]:
+                continue
+            if names[j] == 'f' and _word_start(ink, xs[i], ys[i], widths[i], space):
                 continue
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
