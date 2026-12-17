@@ -51,6 +51,24 @@ class MetronomeTest(unittest.TestCase):
             self.assertIn(field, abc)
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_scanned_eighth_note_relation(self):
+        import numpy as np
+
+        ink = np.zeros((200, 400), np.uint8)
+        for x in (70, 150):
+            ink[20:84, x + 19:x + 22] = 1
+            ink[70:88, x:x + 22] = 1
+            ink[31:39, x + 22:x + 33] = 1
+            ink[34:62, x + 32:x + 36] = 1
+        ink[69:72, 120:137] = 1
+        ink[78:81, 120:137] = 1
+        staves = [dict(x0=10, x1=390, rows=[120, 140, 160, 180, 200])]
+        layers = dict(ink=ink, space=20)
+        mark, = metronome.scan(layers, staves)
+        self.assertEqual(mark['text'], '♪ = ♪')
+        ink[:, 172:] = 0
+        self.assertEqual(metronome.scan(layers, staves), [])
+
     def test_music_fonts_and_text(self):
         def glyph(text, x, font='Times', y=73):
             return dict(text=text, x0=x, x1=x + 5, top=y - 10, bottom=y, size=10, fontname=font)

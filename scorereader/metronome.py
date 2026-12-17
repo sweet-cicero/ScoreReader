@@ -414,7 +414,7 @@ def _scan_phrase_left(rects, left, top, bottom):
     return int(target) if count >= 3 else int(left)
 
 
-def _scan_beats(ink, space, rects):
+def _equals(space, rects):
     import numpy as np
 
     xs, ys, ws, hs, areas = rects.T
@@ -425,7 +425,12 @@ def _scan_beats(ink, space, rects):
                      & (bars[:, 1] > top + h) & (bars[:, 1] - top <= 0.68 * space)]
         if not len(lower):
             continue
-        y = (top + lower[0, 1] + lower[0, 3]) / 2
+        yield x, (top + lower[0, 1] + lower[0, 3]) / 2, w
+
+
+def _scan_beats(ink, space, rects):
+    xs, _, ws, _, _ = rects.T
+    for x, y, w in _equals(space, rects):
         before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
         for rect in before:
             left, btop, width, height, _ = rect
@@ -439,6 +444,38 @@ def _scan_beats(ink, space, rects):
                    and 0.08 * space <= pw <= 0.45 * space and 0.6 * pw < ph < 1.5 * pw for px, py, pw, ph, _ in before):
                 beat += '.'
             yield beat, left, btop, x, y, w
+
+
+def _eighth(ink, rect):
+    """An eighth note has a central stem, an upper right flag, and a lower left head."""
+    x, top, w, h, _ = rect
+    crop = ink[top:top + h, x:x + w]
+    columns = crop.sum(axis=0)
+    return (0.4 * w <= columns.argmax() <= 0.64 * w and columns.max() >= 0.75 * h
+            and crop[:2 * h // 3, :w // 3].mean() < 0.03
+            and crop[:2 * h // 3, 2 * w // 3:].mean() > 0.08
+            and crop[3 * h // 4:, :w // 3].mean() > 0.3
+            and crop[3 * h // 4:, 2 * w // 3:].mean() < 0.06)
+
+
+def _scan_relations(ink, space, rects, staves):
+    xs, ys, ws, hs, _ = rects.T
+    flagged = rects[(ws > space) & (ws < 2.6 * space) & (hs > 1.5 * ws)
+                    & (hs < 2.7 * ws) & (hs < 5 * space)]
+    for x, y, w in _equals(space, rects):
+        nearby = [r for r in flagged if abs(r[0] - x) < 4 * space
+                  and y < r[1] + r[3] < y + space and _eighth(ink, r)]
+        for left, top, width, height, _ in nearby:
+            if not 0 < x - left - width < 1.5 * space:
+                continue
+            for right, t, rw, rh, _ in nearby:
+                if not (0 < right - x - w < 1.5 * space and abs(t - top) < 0.25 * space
+                        and abs(rh - height) < 0.25 * space and abs(rw - width) < 0.25 * space):
+                    continue
+                box = [int(left), int(min(top, t)), int(right + rw), int(max(top + height, t + rh))]
+                if mark := _direction(staves, box, '♪ = ♪'):
+                    mark['target_x'] = mark['x']
+                    yield mark
 
 
 def without_beats(layers: dict, heads: list[dict]) -> list[dict]:
@@ -548,6 +585,7 @@ def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> l
     ink, space = layers['ink'], layers['space']
     rects = cv2.connectedComponentsWithStats(ink)[2][1:]
     marks = list(_scan_limits(ink, space, rects, words, staves)) if words else []
+    marks.extend(_scan_relations(ink, space, rects, staves))
     marks.extend(_scan_equations(ink, space, rects, staves))
     if staves and layers.get('grey') is not None and not any(m['staff'] == 0 for m in marks):
         # A light green equals sign can disappear from the binary image of the heading.
