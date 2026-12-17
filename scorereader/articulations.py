@@ -222,6 +222,41 @@ def _accents(bare: np.ndarray, staves: list[dict], by_staff: list[list[dict]], o
             if candidates:
                 _, i, target = min(candidates)
                 out.append(dict(mark='accent', x=x, y=y, staff=i, target_x=float(target['cx'])))
+    _adjacent_accents(band, scale, staves, by_staff, out)
+
+
+def _adjacent_accents(band: np.ndarray, scale: float, staves: list[dict], by_staff: list[list[dict]],
+                      out: list[dict]) -> None:
+    """A slur can touch one arm of an accent in a row of accented notes."""
+    known = [m for m in out if m['mark'] == 'accent']
+    if not known:
+        return
+    # A small template follows the two arms and excludes the slur beyond them.
+    tip = np.zeros((13, 15), np.uint8)
+    cv2.polylines(tip, [np.int32([(1, 1), (13, 6), (1, 11)])], False, 255, 2, cv2.LINE_AA)
+    for m in known:
+        i = m['staff']
+        staff = staves[i]
+        sp = staff['space']
+        # Search the same row within eleven staff spaces of a confirmed accent.
+        cx, cy = round(m['x'] * scale), round(m['y'] * scale)
+        x0, y0 = max(0, cx - 128), max(0, cy - 19)
+        area = band[y0:cy + 19, x0:cx + 128]
+        if min(area.shape) < 15:
+            continue
+        scores = cv2.matchTemplate(area, tip, cv2.TM_CCOEFF_NORMED)
+        peaks = cv2.dilate(scores, np.ones((7, 7), np.uint8))
+        for row, col in zip(*np.where((scores >= 0.73) & (scores == peaks))):
+            x = (x0 + int(col) + 7.5) / scale
+            y = (y0 + int(row) + 6.5) / scale
+            if (staff['rows'][0] - 0.3 * sp < y < staff['rows'][-1] + 0.3 * sp
+                    or abs(x - m['x']) < 1.5 * sp
+                    or any(p['mark'] == 'accent' and abs(p['x'] - x) < sp
+                           and abs(p['y'] - y) < sp for p in out)):
+                continue
+            head = _near_head(by_staff[i], x, y, sp, 'accent')
+            if head is not None and abs(head['cx'] - x) < 1.25 * sp:
+                out.append(dict(mark='accent', x=x, y=y, staff=i, target_x=float(head['cx'])))
 
 
 def _bracketed(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
@@ -746,7 +781,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         top, bottom = staff['rows'][0], staff['rows'][4]
         keep = ((left >= staff['x0'] - sp) & (left <= staff['x1'] + sp)
                 & (row >= top - 5 * sp) & (row <= bottom + 4 * sp)
-                & (width >= 0.18 * sp) & (width <= 2.1 * sp)
+                & (width >= 0.18 * sp) & (width <= 2.25 * sp)
                 & (height >= 0.07 * sp) & (height <= 2.75 * sp))
         pauses = _pauses(bare, staff)
         for mark, cx, cy in pauses:
@@ -802,7 +837,10 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             rel = (cy - top) / sp
             sw, sh = w / sp, h / sp
             fill = count / (w * h)
-            if 1.1 <= sw <= 2.1 and 0.54 <= sh <= 1.48 and 1.05 <= w / h <= 2.8 and 0.12 <= fill <= 0.56:
+            # Heavy strokes increase the width of a printed accent. A short hairpin has thin arms.
+            wide_accent = 2.1 < sw <= 2.25 and fill > 0.42 and w / h <= 2
+            if ((1.1 <= sw <= 2.1 or wide_accent) and 0.54 <= sh <= 1.48
+                    and 1.05 <= w / h <= 2.8 and 0.12 <= fill <= 0.56):
                 if not _accent(labels[y:y + h, x:x + w] == k):
                     continue
                 mark = 'accent'

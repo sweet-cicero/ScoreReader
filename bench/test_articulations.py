@@ -79,6 +79,16 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (497, 76), (54, 12), 0, 0, 180, 1, 2)
         self.assertEqual(self.read(), [(220, 'accent'), (460, 'accent')])
 
+    def test_accent_on_a_slur_beside_a_separate_accent(self):
+        cv2.polylines(self.bare, [np.int32([(85, 61), (115, 71), (85, 81)])], False, 1, 2)
+        cv2.polylines(self.bare, [np.int32([(209, 66), (231, 75), (209, 84)])], False, 1, 3)
+        cv2.line(self.bare, (125, 80), (290, 88), 1, 2)
+        self.assertEqual(self.read(), [(100, 'accent'), (220, 'accent')])
+
+    def test_wide_accent_with_heavy_strokes(self):
+        cv2.polylines(self.bare, [np.int32([(201, 66), (239, 75), (201, 84)])], False, 1, 5)
+        self.assertEqual(self.read(), [(220, 'accent')])
+
     def test_shifted_accent(self):
         cv2.polylines(self.bare, [np.int32([(292, 70), (322, 80), (292, 90)])], False, 1, 2)
         self.assertEqual(self.read(), [(340, 'accent')])
