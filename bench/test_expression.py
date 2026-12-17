@@ -17,6 +17,37 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_numbered_levels_after_a_repeat_count(self):
+        from fractions import Fraction
+        from xml.etree import ElementTree
+        from bench.audit_markings import check_exports, check_split
+        from bench.compare_markings import compare
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        words = [_word(text, x, width=6) for x, text in zip(
+            (25, 54, 81, 110, 133, 141, 170, 178, 210),
+            ('(Sing', 'three', 'times,', '1', ',', '2', ',', '3', ')'))]
+        levels = [dict(mark=m, x=x, y=76) for m, x in zip(('p', 'mp', 'mf'), (124, 157, 197))]
+        labels = expression.vector(words, _STAVES)
+        dynamics.link_repeats(levels, labels)
+        note = dict(onset=Fraction(0), length=Fraction(4), step='C', octave=4, alter=0, midi=60, voice=1)
+        bars = {0: [dict(clef='G', key=0, notes=[dict(note, x=x)]) for x in (60, 130, 190)]}
+        records = dynamics.attach(_STAVES, bars, levels)
+        markings.attach(_STAVES, bars, labels)
+        self.assertEqual([(r['bar'], r['pass_number']) for r in records], [(0, 1), (0, 2), (0, 3)])
+        wrong = dict(records[0], pass_number=2)
+        self.assertEqual(compare([wrong], records)[0], [wrong])
+        parts = [bars[0]]
+        xml = musicxml(parts)
+        root = ElementTree.fromstring(xml)
+        self.assertEqual([s.get('time-only') for s in root.findall('.//direction/sound')], list('112233'))
+        self.assertIn('"^1st time:"!p!"^2nd time:"!mp!"^3rd time:"!mf!', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertEqual(check_split(parts, {}), {})
+        words[4]['x0'] = 116
+        self.assertFalse(expression._refrain_passes(words, _STAVES))
+
     def test_numbered_refrain_levels(self):
         from fractions import Fraction
         from xml.etree import ElementTree

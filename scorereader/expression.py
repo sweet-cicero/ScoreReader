@@ -539,10 +539,23 @@ def _tempo_translation(text: str, box: list, rows: list[list[dict]]) -> str:
 
 def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     """Read a sequence of numbered levels above the first staff of a refrain."""
-    if len(row) < 5 or row[0]['text'].lower() != 'refrain':
+    if len(row) < 5:
         return []
-    labels = row[1:-1] if row[-1]['text'] == ')' else row[1:]
-    if len(labels) % 2:
+    # A heading can give only the pass numbers. The music font supplies the levels between them.
+    heading = [w['text'].lower() for w in row[:9]]
+    if heading == ['(sing', 'three', 'times,', '1', ',', '2', ',', '3', ')']:
+        labels = []
+        for n, suffix in enumerate(('st', 'nd', 'rd'), 1):
+            number, end = row[2 * n + 1:2 * n + 3]
+            if end['x0'] - number['x1'] < 0.5 * (number['bottom'] - number['top']):
+                return []
+            labels.append((number, number, f'{n}{suffix} time:'))
+    elif heading[0] == 'refrain':
+        pairs = row[1:-1] if row[-1]['text'] == ')' else row[1:]
+        if len(pairs) % 2:
+            return []
+        labels = [(a, b, a['text'].lstrip('(') + ' ' + b['text']) for a, b in zip(pairs[::2], pairs[1::2])]
+    else:
         return []
     bottom = max(w['bottom'] for w in row)
     for i, staff in enumerate(staves):
@@ -554,8 +567,7 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     else:
         return []
     marks = []
-    for n, (ordinal, time) in enumerate(zip(labels[::2], labels[1::2]), 1):
-        text = ordinal['text'].lstrip('(') + ' ' + time['text']
+    for n, (ordinal, time, text) in enumerate(labels, 1):
         if not text.startswith(str(n)) or not text.lower().endswith(' time:') or normalize(text) != 'repeat':
             return []
         left, right = ordinal['x0'], time['x1']
