@@ -7,6 +7,20 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_upper_vector_wedge_over_a_moving_lower_voice(self):
+        notes = [dict(x=x, onset=t, length=d, voice=v) for x, t, d, v in (
+            (80, 0, 2, 1), (170, 2, 1, 1), (80, 0, 1, 2), (125, 1, 1, 2),
+            (180, 2, 0.5, 2), (210, 2.5, 0.5, 2))]
+        chord = [dict(x=260, onset=0, length=3, voice=v) for v in (1, 2)]
+        self.staves[1]['barlines'] = [240]
+        for x, tip, expected in [(80, 212, (1, 0, 0, 2.5)), (80, 224, (1, 0, 1, 0)),
+                                 (142, 262, (1, 2, 1, 0)), (125, 262, (2, 1, 1, 0))]:
+            bars = [dict(notes=notes), dict(notes=chord)]
+            marks = [dict(x=x, x2=tip, y=220, mark='diminuendo'), dict(x=270, y=220, mark='mp')]
+            fall, _ = attach(self.staves, {1: bars}, marks)
+            with self.subTest(x=x, tip=tip):
+                self.assertEqual((fall['voice'], fall['onset'], fall['end_bar'], fall['end_onset']), expected)
+
     def test_parallel_wedge_reaches_an_attack_inside_unequal_held_notes(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 240))]

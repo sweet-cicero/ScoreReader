@@ -557,6 +557,23 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
     return None
 
 
+def _upper_vector_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float,
+                       space: float) -> tuple[_Anchor, _Anchor]:
+    # Before a shared downbeat, an upper wedge can start between a lower passing note and the next chord.
+    first, last = pair
+    if (first.voice == 2 and first.length == 1 and not first.rest and first.x + space < x
+            and last.bar == first.bar + 1 and last.onset == 0 and not last.rest):
+        upper = [p for p in points if p.voice == 1 and not p.rest]
+        if (any(p.bar == first.bar and p.onset < first.onset < p.onset + p.length for p in upper)
+                and any(p.time == last.time for p in upper)):
+            for start in upper:
+                if (start.bar == first.bar and start.onset == first.onset + first.length
+                        and 0 < start.x - x <= 3 * space
+                        and any(p.voice == 2 and not p.rest and p.time == start.time for p in points)):
+                    return start, replace(last, voice=1)
+    return pair
+
+
 def _upper_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float, x2: float,
                 space: float) -> tuple[_Anchor, _Anchor]:
     """Keep an upper hairpin with the sustained voice over moving eighth notes."""
@@ -713,6 +730,13 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     x = symbol['x2']
     if first.bar == last.bar and _chord_tip(points, last, x, space):
         return last
+    # A lower eighth note can mark the exact tip during a sustained upper note.
+    if ('rows' not in staff and side == 'above' and first.voice == 2 and first.bar == last.bar
+            and not first.rest and not last.rest and last.length == 0.5 and abs(x - last.x) <= 0.5 * space
+            and any(p.voice == 1 and not p.rest and p.time == first.time for p in points)
+            and any(p.voice == 1 and not p.rest and p.bar == last.bar
+                    and p.onset < last.onset < p.onset + p.length for p in points)):
+        return replace(last, voice=1)
     # When both voices have a head at the printed tip, a later level can be a separate entry.
     if 'rows' not in staff and abs(x - last.x) <= 1.5 * space and len({
             p.voice for p in points if p.time == last.time and abs(p.x - last.x) <= space}) > 1:
@@ -1129,6 +1153,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if pair is not None:
                 if side == 'above' and 'rows' in staves[i]:
                     pair = _upper_span(points, pair, x, x2, space)
+                elif side == 'above':
+                    pair = _upper_vector_span(points, pair, x, space)
                 wedges.setdefault(i, []).append((symbol, *pair, side, space))
         elif symbol.get('repeat'):
             first = _end(staff_bars[i])
