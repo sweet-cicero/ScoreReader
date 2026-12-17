@@ -2,9 +2,10 @@
 import copy
 import unittest
 
+import cv2
 import numpy as np
 
-from scorereader.articulations import _quarter_dots, without_dot_stems
+from scorereader.articulations import _quarter_dots, detect, without_dot_stems
 from scorereader.music import normalize_choral_voice
 
 
@@ -41,6 +42,38 @@ class StaccatoStemTest(unittest.TestCase):
         row = self.row + [dict(self.row[0], cx=50)]
         self.assertEqual(without_dot_stems(row, [self.staff], 6), row)
         self.assertEqual(len(row[1]['stems']), 2)
+
+    def test_dots_at_shared_choir_attacks(self):
+        image = np.zeros((640, 600), np.uint8)
+        heads = []
+        staves = []
+        for i in range(4):
+            y = 80 + i * 140
+            staves.append(dict(space=20, x0=10, x1=590, rows=[y + t for t in (-40, -20, 0, 20, 40)], system=0))
+            for j, x in enumerate((100, 200, 300, 400)):
+                heads.append(dict(cx=x, cy=y, staff=i, stems=[dict(direction='down', end=y + 70)]))
+                if j == 1 or i == 3 or (i == 2 and j == 3):
+                    continue
+                if i == j == 0:
+                    cv2.circle(image, (x, y - 30), 4, 1, -1)
+                else:
+                    cv2.rectangle(image, (x - 3, y - 32), (x + 3, y - 19), 1, -1)
+
+        def read():
+            return sorted((m['staff'], m['target_x']) for m in detect(dict(bare=image), staves, heads)
+                          if m['mark'] == 'staccato')
+
+        expected = [(i, x) for i in range(3) for x in (100, 300)]
+        self.assertEqual(read(), expected)
+        # The third part must confirm both attacks in the same system.
+        staves[2]['system'] = 1
+        self.assertEqual(read(), [(0, 100)])
+        staves[2]['system'] = 0
+        heads[10]['hollow'] = True
+        self.assertEqual(read(), [(0, 100)])
+        heads[10]['hollow'] = False
+        image[:100, :150] = 0
+        self.assertEqual(read(), [])
 
     def test_require_a_visible_dot_for_each_note(self):
         heads = without_dot_stems(self.row, [self.staff], 6)

@@ -563,6 +563,61 @@ def _quarter_dots(stats: np.ndarray, staff: dict, heads: list[dict], out: list[d
     out.extend(added)
 
 
+def _choir_dots(bare: np.ndarray, stats: np.ndarray, staves: list[dict],
+                by_staff: list[list[dict]], out: list[dict]) -> None:
+    """Check for staccato dots at the same attacks in three or more parts."""
+    known = {(m['staff'], m['target_x']) for m in out if m['mark'] == 'staccato'}
+    systems = {staves[i].get('system') for i, _ in known} - {None}
+    if not systems:
+        return
+    left, row, width, height, count = stats.T
+    for system in systems:
+        candidates = []
+        for i, (staff, heads) in enumerate(zip(staves, by_staff)):
+            if staff.get('system') != system or not heads:
+                continue
+            sp = staff['space']
+            ordered = sorted(heads, key=lambda h: h['cx'])
+            if any(b['cx'] - a['cx'] < 2 * sp for a, b in zip(ordered, ordered[1:])):
+                continue
+            # A staff line can leave a vertical extension on a dot.
+            on_line = np.any([(row <= line) & (row + height >= line) for line in staff['rows']], axis=0)
+            dots = ((width >= 0.27 * sp) & (width <= 0.55 * sp) & (height >= 0.24 * sp)
+                    & (height <= 0.85 * sp) & (count >= 0.52 * width * height) & (count >= 6)
+                    & (width <= 1.35 * height) & ((width >= 0.7 * height) | (on_line & (width >= 0.36 * height))))
+            xs = left[dots] + width[dots] / 2
+            ys = row[dots] + height[dots] / 2
+            for head in ordered:
+                if (head.get('hollow') or head.get('dot') or len(head.get('stems', ())) != 1
+                        or any(head.get('tails', {}).values())):
+                    continue
+                x = float(head['cx'])
+                side = -1 if head['stems'][0].get('direction') == 'down' else 1
+                dy = side * (ys - head['cy'])
+                match = np.flatnonzero((abs(xs - x) <= 0.4 * sp) & (dy >= 0.85 * sp) & (dy <= 1.85 * sp))
+                if len(match) != 1:
+                    continue
+                cx, cy = float(xs[match[0]]), float(ys[match[0]])
+                if not _inside_arc(bare, cx, cy, sp):
+                    candidates.append(dict(mark='staccato', x=cx, y=cy, staff=i, target_x=x))
+        # Require two separate columns of dots. At least one must contain a clear staccato.
+        columns = []
+        for m in sorted(candidates, key=lambda m: m['target_x']):
+            sp = staves[m['staff']]['space']
+            if not columns or m['target_x'] - columns[-1][0]['target_x'] > 2 * sp:
+                columns.append([])
+            columns[-1].append(m)
+        groups = [c for c in columns if len({m['staff'] for m in c}) >= 3]
+        confirmed = [{m['staff'] for m in c} for c in groups
+                     if any((m['staff'], m['target_x']) in known for m in c)]
+        for c in groups:
+            voices = {m['staff'] for m in c}
+            if not any(len(voices & other) >= 3 for other in confirmed):
+                continue
+            if any(g is not c and len(voices & {m['staff'] for m in g}) >= 3 for g in groups):
+                out.extend(m for m in c if (m['staff'], m['target_x']) not in known)
+
+
 def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
     """Return the printed symbols and the note positions on the clean page."""
     if not heads or not staves:
@@ -731,5 +786,6 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         _quarter_dots(stats[keep], staff, own, out, i)
         if len(own) >= 3:
             _accent_rows(labels, stats, keep, staff, own, i, out)
+    _choir_dots(bare, stats, staves, by_staff, out)
     _accents(bare, staves, by_staff, out)
     return out
