@@ -334,6 +334,38 @@ def _slur_over_barline(notes: list[dict]) -> bool:
     return bool(left.get('slur_start') and right.get('slur_stop'))
 
 
+def _shared_octave(group: list[dict], voice: int) -> bool:
+    """Check the two notes of one octave on a shared stem."""
+    if (len(group) != 2 or any(n.get('rest') or n['voice'] != voice or n.get('midi') is None for n in group)
+            or abs(group[0]['midi'] - group[1]['midi']) != 12 or group[0]['length'] != group[1]['length']):
+        return False
+    stems = [(n.get('head') or {}).get('stems', ()) for n in group]
+    if any(len(ss) != 1 or ss[0].get('direction') != ('up' if voice == 1 else 'down') for ss in stems):
+        return False
+    a, b = stems[0][0], stems[1][0]
+    space = (group[0]['head'].get('staff_ref') or {}).get('space', 0)
+    return (a.get('end') is not None and a['end'] == b.get('end')
+            and a.get('x') is not None and b.get('x') is not None and abs(a['x'] - b['x']) <= 0.2 * space)
+
+
+def _opening_octaves(bars: list[list[dict]]) -> None:
+    """Keep a tied opening octave in the voice of the following octave."""
+    if len(bars) < 2 or len(bars[0]) != 2 or len(bars[1]) < 4:
+        return
+    start, stop = bars[0], bars[1][:2]
+    if (not all(n.get('tie_start') and not n.get('tie_stop') for n in start)
+            or not all(n.get('tie_stop') and not n.get('tie_start') for n in stop)
+            or any(n['onset'] != 0 for n in start + stop)
+            or not _shared_octave(start, 2) or not _shared_octave(stop, 2)
+            or {n['midi'] for n in start} != {n['midi'] for n in stop}):
+        return
+    following = [n for n in bars[1] if n['onset'] == stop[0]['length']]
+    if not _shared_octave(following, 1):
+        return
+    for n in start + stop:
+        n['voice'] = 1
+
+
 def _down_melody(bar: list[dict], beats: Fraction) -> bool:
     current = 0
     for n in bar:
@@ -383,6 +415,7 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
     # Later systems can contain divisi even when this staff has one melody.
     if width < 4 or slot >= 4:
         return
+    _opening_octaves(bars)
     _choral_passages(bars)
     notes = []
     lower_only = True
