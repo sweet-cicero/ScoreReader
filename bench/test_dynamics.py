@@ -7,6 +7,18 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_single_level_above_a_held_choir_note(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 220, 340))]
+        for count, expected in [(2, 0), (3, 2)]:
+            bars = {0: [dict(notes=[dict(x=x, onset=0, voice=1, length=4)]) for x in (60, 180)]}
+            for i in range(1, count):
+                bars[i] = [dict(notes=[]), dict(notes=[dict(x=x, onset=t, voice=1, length=2)
+                                                       for x, t in [(175, 0), (236 + i, 2)]])]
+            marks = [dict(x=60, x2=220, y=80, mark='diminuendo'), dict(x=240, y=80, mark='p')]
+            fall, level = attach(staves[:count], bars, marks)
+            self.assertEqual((fall['end_bar'], fall['end_onset'], level['onset']), (1, expected, expected))
+
     def test_swell_peak_before_a_sixteenth(self):
         notes = [dict(x=x, onset=Fraction(t, 4), voice=1, length=Fraction(d, 4))
                  for x, t, d in [(60, 0, 4), (110, 4, 2), (143, 6, 1), (165, 7, 1), (190, 8, 4)]]

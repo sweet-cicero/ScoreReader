@@ -619,6 +619,22 @@ def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: lis
             for q in anchors[i]:
                 if q.bar == p.bar and q.voice == 1 and not q.rest and q.onset + q.length == p.onset:
                     return replace(q, onset=p.onset, x=p.x, length=Fraction(0))
+    # One level above a choir can apply to two moving parts below a held whole note.
+    if (len(repeated) == 1 and first.length == 4 and first.onset == 0
+            and staves[i].get('number') == 0 and symbol['y'] < staves[i]['rows'][0]
+            and symbol['x'] > first.x + 2 * space):
+        matches = {}
+        for k, points in anchors.items():
+            if k <= i or staves[k].get('system') != system:
+                continue
+            for p in points:
+                if (p.bar == first.bar and not p.rest and 0 < p.onset < first.length
+                        and abs(p.x - symbol['x']) < space and p.onset + p.length == first.length):
+                    matches.setdefault(p.onset, set()).add(k)
+        if len(matches) == 1:
+            onset, parts = next(iter(matches.items()))
+            if len(parts) >= 2:
+                return replace(first, onset=onset, x=symbol['x'], length=first.length - onset)
     if len(repeated) < 3:
         return None
     # A level between two attacks can apply to the held downbeat in all parts.
