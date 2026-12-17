@@ -7,7 +7,7 @@ Do not infer pitch from a reader result or an export.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
@@ -37,19 +37,55 @@ def _anchors(spans: list[dict]):
                     pitch = 'F3'
                 else:
                     pitch = 'G3' if code in (0xe052, 0xf056, ord('V')) else 'G4'
+                # Anastasia places its clef and five-line glyph on the bottom staff line.
+                if font == 'Anastasia':
+                    y -= size * (0.75 if pitch == 'F3' else 0.25)
                 clefs.append((x, y, size, pitch, font))
             elif kind == 'head' or kind in _ALTERS:
                 glyphs[kind, round(x, 2), round(y, 2)] = (x, y, size, font)
     return glyphs, clefs
 
 
-def _pitch(head, clefs):
-    """Use the staff height in the clef font. One diatonic step is one eighth of that height."""
+def _staff_lines(drawings):
+    """Find five equally spaced PDF lines with the same two horizontal limits."""
+    lines = defaultdict(set)
+    for path in drawings:
+        for item in path['items']:
+            if item[0] == 'l':
+                (left, top), (right, bottom) = item[1:3]
+            elif item[0] == 're':
+                left, top, right, bottom = item[1]
+            else:
+                continue
+            if abs(right - left) > 50 and abs(top - bottom) < 1.25:
+                limits = tuple(sorted((round(left, 1), round(right, 1))))
+                lines[limits].add(round((top + bottom) / 2, 2))
+    for (left, right), rows in lines.items():
+        ys = sorted(rows)
+        for start in range(len(ys) - 4):
+            staff = ys[start:start + 5]
+            gap = (staff[4] - staff[0]) / 4
+            if gap > 2 and all(abs(y - staff[0] - i * gap) < 0.08 * gap for i, y in enumerate(staff)):
+                yield left, right, staff
+
+
+def _pitch(head, clefs, staves=()):
+    """Use one eighth of the staff height for each diatonic step."""
     x, y, size, font = head
     choices = []
-    for cx, cy, height, pitch, face in clefs:
-        if x <= cx or not 0.90 < size / height < 1.10 or font != face:
+    for cx, cy, em, pitch, face in clefs:
+        if x <= cx or not 0.90 < size / em < 1.10 or font != face:
             continue
+        height = em
+        if face == 'Petrucci':
+            # The Petrucci font size can differ from the height of the printed staff.
+            line = 1 if pitch == 'F3' else 3
+            rows = [s for left, right, s in staves if left <= cx < x <= right
+                    and abs(s[line] - cy) < 0.06 * em]
+            if len(rows) != 1:
+                continue
+            cy = rows[0][line]
+            height = rows[0][4] - rows[0][0]
         staff_center = cy + (0.25 if pitch == 'F3' else -0.25) * height
         if abs(y - staff_center) > height:
             continue
@@ -62,9 +98,12 @@ def _pitch(head, clefs):
     return choices[0] if len(choices) == 1 else None
 
 
-def pitch_labels(marks: list[dict], spans: list[dict]) -> tuple[list, Counter]:
+def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list, Counter]:
     """Confirm each local sign and notehead against the original PDF."""
     glyphs, clefs = _anchors(spans)
+    staves = ()
+    if page is not None and any(c[-1] == 'Petrucci' for c in clefs):
+        staves = list(_staff_lines(page.get_cdrawings()))
     labels = []
     skipped = Counter()
     for m in marks:
@@ -79,7 +118,7 @@ def pitch_labels(marks: list[dict], spans: list[dict]) -> tuple[list, Counter]:
         if not (0 < head[0] - sign[0] < 1.5 * head[2] and abs(head[1] - sign[1]) < 0.055 * head[2]):
             skipped['uncertain_alignment'] += 1
             continue
-        pitch = _pitch(head, clefs)
+        pitch = _pitch(head, clefs, staves)
         if not pitch:
             skipped['uncertain_clef'] += 1
             continue
@@ -112,7 +151,7 @@ def main():
                 doc = pymupdf.open(path)
                 current = path
             page = doc[row['page'] - 1]
-            labels, skipped = pitch_labels(marks, _visible_spans(page))
+            labels, skipped = pitch_labels(marks, _visible_spans(page), page)
             counts.update(skipped)
             counts.update(pages=1, candidates=len(marks), confirmed=len(labels))
             print(json.dumps(dict(pdf=path, page=row['page'], labels=labels, skipped=skipped)), file=dst)

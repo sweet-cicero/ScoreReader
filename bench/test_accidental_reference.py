@@ -1,7 +1,7 @@
 """Check the PDF reference pitch independently of reader pitch calculations."""
 import unittest
 
-from bench.accidental_reference import pitch_labels
+from bench.accidental_reference import _pitch, _staff_lines, pitch_labels
 
 
 def symbol(char, x, y, size=24):
@@ -9,6 +9,22 @@ def symbol(char, x, y, size=24):
 
 
 class AccidentalReferenceTest(unittest.TestCase):
+    def test_anastasia_clef_uses_bottom_line(self):
+        spans = [dict(s, font='Anastasia') for s in (symbol('&', 30, 102), symbol('b', 81, 90),
+                                                     symbol('œ', 90, 90))]
+        labels, skipped = pitch_labels([dict(mark='flat', x=81, y=90, target_x=90, target_y=90)], spans)
+        self.assertFalse(skipped)
+        note, = labels
+        self.assertEqual((note['step'], note['octave'], note['clef_y']), ('B', 4, 96))
+
+    def test_petrucci_staff_height_can_exceed_the_font_size(self):
+        paths = [dict(items=[('l', (20, y), (200, y))]) for y in (72, 78, 84, 90, 96)]
+        staves = list(_staff_lines(paths))
+        head, clefs = (100, 75, 20, 'Petrucci'), [(40, 90, 20, 'G4', 'Petrucci')]
+        self.assertEqual(_pitch(head, clefs, staves)[:2], ('E', 5))
+        self.assertIsNone(_pitch(head, clefs, list(_staff_lines(paths[:-1]))))
+        self.assertIsNone(_pitch(head, clefs, staves + staves))
+
     def test_clef_line_and_diatonic_steps(self):
         for clef, y, pitch in [('&', 90, 'G4'), ('&', 81, 'C5'), ('&', 108, 'A3'),
                                ('?', 90, 'F3'), ('?', 105, 'A2'), ('V', 90, 'G3')]:
