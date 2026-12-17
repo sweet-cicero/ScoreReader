@@ -86,6 +86,15 @@ class ByzantineTempoTest(unittest.TestCase):
         mark, = byz_tempo.directions([word], [dict(y=100), dict(y=160)], events)
         self.assertEqual(mark['staff'], 1)
 
+    def test_sign_before_a_page_break(self):
+        word, = byz_tempo.words([_header()[0]])
+        marks = byz_tempo.directions([word], [dict(y=100)], [dict(row=0, cx=30)])
+        parts = [[dict(notes=[_note(0, Fraction(3, 2), 1, 'G', 4, x=30)], key=0, clef='G')]]
+        mark, = byz_repeats.attach(parts, [dict(staff=0, bar=0)], marks)
+        self.assertEqual(mark['onset'], 1.5)
+        self.assertEqual(check_exports(parts, {}), {})
+        self.assertEqual(byz_tempo.directions([word], [dict(y=40)], [dict(row=0, cx=30)]), [])
+
     def test_tempo_after_mode_signature(self):
         page = SimpleNamespace(chars=_header(), annots=[])
         words = byz_repeats.annotations(page)

@@ -62,6 +62,7 @@ _DYNAMIC_TEXT = frozenset({
     'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
 })
 _DIRECTIONS = {'segno': 'segno', 'coda': 'coda', 'D.C.': 'da-capo', 'D.S.': 'dal-segno', 'fine': 'fine'}
+_BYZANTINE_TEMPOS = frozenset('𝂚𝂛𝂜𝂝𝂟𝂠')
 _BARLINE_SET = {'|', '|:', ':|', '::', '|]', '[|'}
 _BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|)')
 _VEROVIO_TK = None
@@ -859,8 +860,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 if pending_fermata:
                     raise AssertionError(f'Dangling !fermata! at bar end in {b_content!r}')
                 # A jump or a repeat instruction can specify a dynamic level at the barline.
+                # A Byzantine tempo sign can follow the last note before a page break.
                 if articulations or ornaments or any(
                     m['onset'] == pos and m['mark'] not in ('repeat', 'fine', 'to-coda')
+                    and not (pitched_evs and m.get('text') in _BYZANTINE_TEMPOS)
                     and not m['mark'].startswith(('da-capo', 'dal-segno')) for m in markings
                 ):
                     raise AssertionError(f'A marking has no event in {b_content!r}.')

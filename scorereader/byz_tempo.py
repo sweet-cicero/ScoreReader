@@ -118,9 +118,17 @@ def directions(printed: list[dict], rows: list[dict], events: list[dict]) -> lis
                 continue
             if not inline and dy <= 0:
                 continue
-            box = [word['x0'], word['top'], word['x1'], word['bottom']]
-            tempos[index, text] = dict(mark=_NAMES.get(text, 'metronome'), text=text, staff=row,
-                                       placement='above', x=(word['x0'] + word['x1']) / 2, y=y, box=box,
-                                       _event=index)
             break
+        else:
+            # A final martyria can announce the tempo of the next page at the last note's release.
+            if not inline or not events:
+                continue
+            row = events[-1]['row']
+            if abs(rows[row]['y'] - y) > 1.35 * height or events[-1]['cx'] >= word['x0']:
+                continue
+            index = None
+        box = [word['x0'], word['top'], word['x1'], word['bottom']]
+        tempos[index, text] = dict(mark=_NAMES.get(text, 'metronome'), text=text, staff=row,
+                                   placement='above', x=(word['x0'] + word['x1']) / 2, y=y, box=box,
+                                   _event=index)
     return list(tempos.values())
