@@ -95,6 +95,16 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(abc.count('!turn!'), 1)
         self.assertEqual(len(root.findall('.//note')), 2)
 
+    def test_short_swell(self):
+        for length in (Fraction(1, 8), Fraction(3, 8), Fraction(3, 16), Fraction(1, 12)):
+            with self.subTest(length=length):
+                bar = dict(key=0, clef='G', notes=[_note(0, length, 1, 'F', 4)],
+                           dynamics=[_mark('crescendo', 0), _mark('crescendo-stop', length / 2),
+                                     _mark('diminuendo', length / 2), _mark('diminuendo-stop', length)])
+                _, root = self.check_score([[bar]])
+                ticks = int(root.findtext('.//divisions'))
+                self.assertEqual((length * ticks / 2).denominator, 1)
+
     def test_directions(self):
         marks = [_mark(mark, i, placement='above') for i, mark in enumerate(DIRECTIONS)]
         marks += [_mark('ritardando', len(marks), text='poco rit.')]

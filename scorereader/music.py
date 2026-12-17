@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections import Counter, deque
 import re
 from fractions import Fraction
+from math import lcm
 from xml.sax.saxutils import escape
 
 from .dynamics import HAIRPINS, LEVELS, WORDS
@@ -1925,7 +1926,7 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
     return '<notations>' + ''.join(items) + '</notations>' if items else ''
 
 
-def _note_xml(note: dict, chord: bool) -> str:
+def _note_xml(note: dict, chord: bool, ticks: int = DIVISIONS) -> str:
     length = note['length']
     # A note of a triplet is drawn as a note one and a half times as long.
     drawn = length / TRIPLET
@@ -1944,7 +1945,7 @@ def _note_xml(note: dict, chord: bool) -> str:
                  + (f"<alter>{note['alter']}</alter>" if note['alter'] else '')
                  + f"<octave>{note['octave']}</octave></pitch>")
     ties = [name for name, key in (('stop', 'tie_stop'), ('start', 'tie_start')) if note.get(key)]
-    parts.append(f'<duration>{int(length * DIVISIONS)}</duration>' + ''.join(f'<tie type="{name}"/>' for name in ties)
+    parts.append(f'<duration>{int(length * ticks)}</duration>' + ''.join(f'<tie type="{name}"/>' for name in ties)
                  + f'<voice>{note["voice"]}</voice>')
     if kind:
         parts.append(f'<type>{kind}</type>')
@@ -1991,7 +1992,7 @@ def direction_text(item: dict) -> str:
     return text if normalize(text) == mark else default
 
 
-def _direction_xml(item: dict, position: Fraction) -> str:
+def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     """Measure the offset from the MusicXML cursor, in divisions."""
     mark = item['mark']
     default = 'above' if mark in DIRECTIONS else 'below'
@@ -2010,10 +2011,23 @@ def _direction_xml(item: dict, position: Fraction) -> str:
         symbol = f'<wedge type="{kind}" number="{number}"/>'
     else:
         raise ValueError(f'Unknown score direction {mark!r}.')
-    offset = int((item['onset'] - position) * DIVISIONS)
+    offset = int((item['onset'] - position) * ticks)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
             f'<offset sound="yes">{offset}</offset><voice>{voice}</voice></direction>')
+
+
+def _xml_divisions(bars: list[dict]) -> int:
+    # A swell can divide a dotted note in half. Use enough ticks to keep its midpoint exact.
+    ticks = DIVISIONS
+    for bar in bars:
+        for group in ('notes', 'rests', 'dynamics', 'markings'):
+            for event in bar.get(group, ()):
+                ticks = lcm(ticks, _exp_frac(event['onset']).denominator, _exp_frac(event.get('length', 0)).denominator)
+        for field in ('pad_length', 'pad_to'):
+            if bar.get(field):
+                ticks = lcm(ticks, _exp_frac(bar[field]).denominator)
+    return ticks
 
 
 def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | None = None) -> str:
@@ -2037,6 +2051,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
     for number, bars in enumerate(parts):
         out.append(f'<part id="P{number + 1}">')
         shown = None
+        ticks = _xml_divisions(bars)
         for index, bar in enumerate(bars or [{'notes': [], 'clef': 'G', 'key': 0}]):
             out.append(f'<measure number="{index + 1}">')
             bar_time = bar.get('time')
@@ -2049,7 +2064,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 else:
                     sign, line = 'G', 2
                 octave = '<clef-octave-change>-1</clef-octave-change>' if bar['clef'] == 'G8vb' else ''
-                divisions = f'<divisions>{DIVISIONS}</divisions>' if shown is None else ''
+                divisions = f'<divisions>{ticks}</divisions>' if shown is None else ''
                 time_xml = ''
                 if bar_time is not None and (shown is None or bar_time != shown[2]):
                     beats, beat_type, sym = bar_time
@@ -2090,7 +2105,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 if not notes and not quiet:
                     continue
                 if any_written and cur_pos > 0:
-                    out.append(f'<backup><duration>{int(cur_pos * DIVISIONS)}</duration></backup>')
+                    out.append(f'<backup><duration>{int(cur_pos * ticks)}</duration></backup>')
                 any_written = True
                 position = Fraction(0)
                 last_onset = None
@@ -2102,16 +2117,16 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     chord = note['onset'] == last_onset and not note.get('rest')
                     if not chord:
                         if note['onset'] > position:
-                            out.append(f'<forward><duration>{int((note["onset"] - position) * DIVISIONS)}</duration>'
+                            out.append(f'<forward><duration>{int((note["onset"] - position) * ticks)}</duration>'
                                        f'<voice>{voice}</voice></forward>')
                         elif note['onset'] < position:
-                            out.append(f'<backup><duration>{int((position - note["onset"]) * DIVISIONS)}</duration></backup>')
+                            out.append(f'<backup><duration>{int((position - note["onset"]) * ticks)}</duration></backup>')
                         position = note['onset'] + note['length']
                         while directions and directions[0]['onset'] < position:
-                            out.append(_direction_xml(directions.popleft(), note['onset']))
+                            out.append(_direction_xml(directions.popleft(), note['onset'], ticks))
                     if note.get('rest'):
                         rest_notations = _notations_xml(note)
-                        out.append(f'<note><rest/><duration>{int(note["length"] * DIVISIONS)}</duration>'
+                        out.append(f'<note><rest/><duration>{int(note["length"] * ticks)}</duration>'
                                    f'<voice>{voice}</voice>{rest_notations}</note>')
                         last_onset = None
                         continue
@@ -2119,25 +2134,25 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                         while graces and graces[0]['onset'] <= note['onset']:
                             out.append(_grace_xml(graces.pop(0)))
                     emit_note = dict(note, fermata=True) if (not chord and not note.get('fermata') and note['onset'] in fermata_onsets) else note
-                    out.append(_note_xml(emit_note, chord))
+                    out.append(_note_xml(emit_note, chord, ticks))
                     last_onset = note['onset']
                 ends = [note['onset'] + note['length'] for note in notes + quiet]
                 if voice == 1 and position < max(ends):
                     # Ensure voice 1 advances to the furthest chord end before backing up for subsequent voices.
-                    out.append(f'<forward><duration>{int((max(ends) - position) * DIVISIONS)}</duration></forward>')
+                    out.append(f'<forward><duration>{int((max(ends) - position) * ticks)}</duration></forward>')
                     position = max(ends)
                 cur_pos = position
                 max_written = max(max_written, position, max(ends))
                 while directions:
-                    out.append(_direction_xml(directions.popleft(), cur_pos))
+                    out.append(_direction_xml(directions.popleft(), cur_pos, ticks))
             while directions:
-                out.append(_direction_xml(directions.popleft(), 0))
+                out.append(_direction_xml(directions.popleft(), Fraction(0), ticks))
             if not any_written and bar.get('pad_length') and Fraction(bar['pad_length']) > 0:
-                out.append(f'<forward><duration>{int(Fraction(bar["pad_length"]) * DIVISIONS)}</duration></forward>')
+                out.append(f'<forward><duration>{int(Fraction(bar["pad_length"]) * ticks)}</duration></forward>')
             elif any_written and bar.get('pad_to') and Fraction(bar['pad_to']) > max_written:
                 delta_pad = Fraction(bar['pad_to']) - cur_pos
                 if delta_pad > 0:
-                    out.append(f'<forward><duration>{int(delta_pad * DIVISIONS)}</duration></forward>')
+                    out.append(f'<forward><duration>{int(delta_pad * ticks)}</duration></forward>')
             if bar.get('repeat_backward') or bar.get('ending_stop'):
                 b_parts = ['<barline location="right">']
                 if bar.get('repeat_backward'):
