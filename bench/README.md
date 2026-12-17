@@ -30,6 +30,43 @@ are given with `SCOREREADER_HEADNET=<file>.params.npz`, and `SCOREREADER_HEADNET
 shipped weights saw LitChoir's pages, the kit's among them, so a measure on those pages names the weights of the fold
 that never saw the hymn, or reads with the network off.
 
+## Score markings
+
+Run the tests from the repository root. The first command uses generated images and needs no private scores.
+
+```sh
+python -m unittest bench.test_scan_markings bench.test_dynamics_export bench.test_marking_parser bench.test_compare_markings
+python -m bench.audit_markings out/oca-music out/antiochian-music --jobs 4 --out out/score-audit.jsonl
+```
+
+The audit uses each page reader and checks both MusicXML and ABC. It also checks the joined parts of each multipage score.
+The checks compare the export with the marks that the reader assigned to events.
+An export can pass when the reader misses a mark or selects the wrong staff.
+Review pages with no detected staff separately. The audit records those pages and returns a nonzero exit code.
+Use a new report path for each run.
+
+Install PyMuPDF in the test environment for the independent PDF checks.
+Use the same paths for the audit and the references.
+
+```sh
+python -m bench.dynamics_reference out/oca-music out/antiochian-music --out out/dynamic-labels.jsonl
+python -m bench.markings_reference out/oca-music out/antiochian-music --output out/other-labels.jsonl
+python -m bench.compare_markings out/dynamic-labels.jsonl out/score-audit.jsonl --scope dynamics --out out/dynamic-differences.jsonl
+python -m bench.compare_markings out/other-labels.jsonl out/score-audit.jsonl --scope other --out out/other-differences.jsonl
+```
+
+The PDF checks give partial labels from glyphs, text, and strokes. They cannot establish complete recognition.
+Each label identifies a mark and its printed position. A page can have additional marks in images or outlines.
+The comparison returns a nonzero exit code for partial references, unsupported pages, read errors, export errors, or differences.
+
+For an independent scan test, give the audit a JSON Lines file and use `--mode scan`.
+Each line must contain a `pdf` path and a one-based `page` number. Image files use page 1.
+For comparison, add `coverage` and a `marks` list to each line.
+Use `complete` only after checking the entire page for the selected scope. Otherwise, use `partial` or `unsupported`.
+Give each mark a `mark`, `x`, and `y`. Use PDF points or original image pixels from the upper left.
+For hairpins, include `x2`. For accidentals, include the notehead position in `target_x` and `target_y`.
+Include independent staff, bar, voice, placement, and time labels to check those values.
+
 ## The test kit
 
 The tests need the test kit, which is not in this repository. The reader itself does not need it.

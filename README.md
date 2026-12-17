@@ -115,6 +115,32 @@ Pass `--headnet off` to turn all neural networks off and read by geometric rules
 
 ---
 
+## Printed score markings
+
+ScoreReader reads Western score markings from PDF music fonts, text, drawing commands, and scanned staves.
+The reader writes the markings to MusicXML. Add `--abc` for ABC output.
+For text instructions on scans, install Tesseract with English language data.
+ScoreReader checks for these instructions even when lyric recognition is off.
+
+| Marking | Examples |
+|---|---|
+| Dynamics | p, mf, ff, sfz, written changes, crescendo and diminuendo hairpins |
+| Tempo and expression | Allegro, Andante, Moderato, ritardando, accelerando, a tempo, dolce, espressivo, cantabile |
+| Articulations and ornaments | Staccato, accent, tenuto, trill, mordent, turn |
+| Holds and pauses | Fermata, breath mark, caesura |
+| Navigation | Segno, coda, D.C., D.S., Fine, repeat instructions |
+| Accidentals | Sharp, flat, natural, double sharp, double flat |
+
+In each `.notes.json` file, inspect `dynamics`, `markings`, and the marks on individual `notes`.
+The reader counts staves and bars from zero. Each staff has its own bar count.
+The onset gives the time in quarter notes from the start of the bar.
+The fields `end_bar` and `end_onset` give the end of a hairpin.
+
+Check faint marks, handwriting, and marks between staves against the printed score.
+The reader estimates the peak time of a swell on a single sustained note.
+ABC uses text for some marks. Support for hairpins and text varies by ABC application.
+See the [marking tests](bench/README.md#score-markings) for coverage and verification limits.
+
 ## Reading the lyrics
 
 Choir music needs its words, so ScoreReader reads the text rows underneath the music and matches every syllable to its note:
