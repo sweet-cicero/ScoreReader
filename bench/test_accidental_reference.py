@@ -38,6 +38,10 @@ class AccidentalReferenceTest(unittest.TestCase):
         for x, y, gap in [(40, 90, 64), (30, 310, 64), (30, 530, 48)]:
             spans.extend([symbol('&', x, y - gap), symbol('&', x, y), symbol('?', x, y + 60)])
         self.assertEqual([c[3] for c in _anchors(spans)[1][1::3]], ['G3', 'G3', 'G4'])
+        opening = []
+        _anchors(spans[:4], tenor_patterns=opening)
+        continuation = _anchors(spans[4:], tenor_patterns=opening)[1]
+        self.assertEqual([c[3] for c in continuation[1::3]], ['G3', 'G4'])
 
     def test_noteworthy_composer_clefs_and_octave_mark(self):
         staff = [(20, 200, [72, 78, 84, 90, 96])]

@@ -17,7 +17,7 @@ _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
 _NAMES = 'CDEFGAB'
 
 
-def _anchors(spans: list[dict]):
+def _anchors(spans: list[dict], *, tenor_patterns=None):
     """Collect visible signs, heads and the reference line of each clef."""
     aliases = _subset_fonts(spans)
     glyphs, clefs = {}, []
@@ -60,15 +60,14 @@ def _anchors(spans: list[dict]):
             clefs[i] = (x, y, size, 'G3', font)
             if tenor:
                 labeled.add(i)
-    if labeled:
-        _repeat_tenor(clefs, labeled)
+    if labeled or tenor_patterns:
+        _repeat_tenor(clefs, labeled, tenor_patterns if tenor_patterns is not None else [])
     return glyphs, clefs
 
 
-def _repeat_tenor(clefs, labeled):
+def _repeat_tenor(clefs, labeled, patterns):
     """Apply a printed tenor name to later systems with the same three staff positions."""
     order = sorted(range(len(clefs)), key=lambda i: clefs[i][1])
-    patterns = []
     for upper, middle, lower in zip(order, order[1:], order[2:]):
         x, y, em, pitch, font = clefs[middle]
         top, bottom = clefs[upper], clefs[lower]
@@ -161,6 +160,13 @@ def _pitch(head, clefs, staves=(), *, small=False):
 def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list, Counter]:
     """Confirm each local sign and notehead against the original PDF."""
     glyphs, clefs = _anchors(spans)
+    order = [c[3] for c in sorted(clefs, key=lambda c: c[1])]
+    if page is not None and page.number and any(order[i:i + 3] == ['G4', 'G4', 'F3'] for i in range(len(order))):
+        # Some scores print the tenor name only at the start of the first page.
+        patterns = []
+        _anchors(_visible_spans(page.parent[0]), tenor_patterns=patterns)
+        if patterns:
+            _repeat_tenor(clefs, set(), patterns)
     staves = ()
     if page is not None:
         staves = list(_staff_lines(page.get_cdrawings()))
