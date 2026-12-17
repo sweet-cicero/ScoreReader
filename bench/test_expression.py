@@ -97,6 +97,9 @@ class ExpressionTest(unittest.TestCase):
                            ('Calmly, but not too slowly', 'calmly-but-not-too-slowly'),
                            ('Majestically (beat quarters)', 'majestically'),
                            ('Majestic, with marked rhythm', 'majestic'),
+                           ('Calmly flowing', 'calmly-flowing'), ('Chant-like', 'chant-like'),
+                           ('With more movement', 'with-more-movement'),
+                           ('Serene and spacious', 'serene-and-spacious'),
                            ('Gently flowing (in 2)', 'gently-flowing'), ('A little faster.', 'a-little-faster')]:
             words = [_word(t, 25 + i * 25) for i, t in enumerate(text.split())]
             tempo, = expression.vector(words, _STAVES)
@@ -487,6 +490,19 @@ class ScanTest(unittest.TestCase):
                 ink[41:43, x:x + 6] = 1
                 self.assertEqual(expression.scan(layers, staves), [])
                 ink[41:43, x:x + 6] = 0
+
+    def test_phrase_after_a_beat(self):
+        ink = np.zeros((140, 400), np.uint8)
+        staves = [dict(x0=10, x1=390, rows=[80, 90, 100, 110, 120])]
+        cv2.putText(ink, 'tempo', (90, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        words = [_word('Calmly', 105, 40, 50), _word('flowing', 165, 40, 60), _word('Fast', 330, 40)]
+        beat = dict(mark='metronome', text='♩ = 72', staff=0, target_x=50, box=[50, 33, 90, 47], y=40)
+        with (patch('scorereader.ocr.program', return_value='ocr'),
+              patch.object(expression, '_scan_words', return_value=words),
+              patch('scorereader.metronome.scan', return_value=[beat])):
+            phrase, separate, _ = expression.scan(dict(ink=ink, space=10), staves)
+        self.assertEqual((phrase['text'], phrase['target_x']), ('Calmly flowing', 50))
+        self.assertEqual(separate['target_x'], 340)
 
     def test_dash_in_tempo_instruction(self):
         ink = np.zeros((140, 230), np.uint8)

@@ -6,6 +6,8 @@ from .dynamics import _end, _staff
 ENGLISH_DIRECTIONS = {
     'gently': 'Gently', 'gently-slower': 'Gently/Slower', 'gently-flowing': 'Gently flowing',
     'calmly': 'Calmly', 'calmly-but-not-too-slowly': 'Calmly, but not too slowly',
+    'calmly-flowing': 'Calmly flowing', 'serene-and-spacious': 'Serene and spacious',
+    'with-more-movement': 'With more movement', 'chant-like': 'Chant-like',
     'flowing': 'Flowing', 'quietly-flowing': 'Quietly flowing', 'fluidly': 'Fluidly',
     'reverently': 'Reverently', 'with-reverence': 'With reverence', 'majestically': 'Majestically',
     'joyfully': 'Joyfully', 'joyously': 'Joyously', 'lively': 'Lively',

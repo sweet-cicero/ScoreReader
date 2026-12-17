@@ -535,7 +535,8 @@ def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
             if 3 * space <= d <= 12 * space:
                 # The dot can extend past the mask of the letter bodies.
                 stacked.extend(_stacked_boxes(ink[y:y + h, x:x + w + rx], space, x, y))
-        if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 28 * space and 0.95 <= w / h <= 18):
+        # The digits and a complete tempo phrase can form one wide text row.
+        if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 36 * space and 0.95 <= w / h <= 18):
             continue
         cx, cy = x + w / 2, y + h / 2
         d = min((abs(s['rows'][2] - cy) for s in staves if s['x0'] - space <= cx <= s['x1'] + space),
@@ -921,5 +922,16 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     directions = vector(phrases, staves)
     _repeat_titles(ink, words, staves, directions)
     if exe:
-        directions.extend(metronome.scan(layers, staves, words))
+        beats = metronome.scan(layers, staves, words)
+        for direction in directions:
+            if direction['mark'] not in _TEMPOS:
+                continue
+            # The text after a beat can extend over the next bar. Both marks apply at the beat.
+            left, top, _, bottom = direction['box']
+            for beat in beats:
+                if (direction['staff'] == beat['staff'] and top <= beat['y'] <= bottom
+                        and 0 <= left - beat['box'][2] <= 1.5 * (bottom - top)):
+                    direction['target_x'] = beat['target_x']
+                    break
+        directions.extend(beats)
     return directions
