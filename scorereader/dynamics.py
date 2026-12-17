@@ -325,7 +325,9 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                 return start, replace(end, voice=start.voice, onset=end.onset + end.length, x=x2)
         # Noteheads can shift slightly within the same column at either end.
         for score, start, end in pairs:
-            if (start.voice < first.voice and score <= distance + 0.35 * space
+            # A passing note in one voice can be closer to the barline than the shared endpoint.
+            shared = abs(start.x - first.x) + abs(end.x - last.x) <= 0.35 * space
+            if (start.voice < first.voice and (shared or score <= distance + 0.35 * space)
                     and start.time == first.time and end.time == last.time):
                 return start, end
         return first, last
