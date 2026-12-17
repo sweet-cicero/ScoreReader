@@ -1267,7 +1267,7 @@ def _paired_entry(i: int, symbol: dict, first: _Anchor, space: float,
             and m['mark'] == symbol['mark'] and abs(m['x'] - x) <= 2 * space and not a.rest]
     if not peers:
         return None
-    after = [p for p in points if not p.rest and p.time > first.time and x < p.x <= x + 6 * space]
+    after = [p for p in points if not p.rest and p.time > first.time and x < p.x <= x + 7 * space]
     if not after:
         return None
     entry = min(after, key=lambda p: (p.time, p.voice))
@@ -1281,10 +1281,46 @@ def _paired_entry(i: int, symbol: dict, first: _Anchor, space: float,
     return None
 
 
+def _parallel_beat(i: int, symbol: dict, first: _Anchor, space: float,
+                   events: list, staves: list[dict], points: list[_Anchor]) -> _Anchor | None:
+    """Use a repeated marking to resolve a beat between two notes or within a sustained note."""
+    x = symbol['x']
+    distance = abs(first.x - x)
+    peers = [(a, abs(a.x - m['x'])) for k, m, a, *_ in events
+             if k != i and staves[k].get('system') == staves[i]['system'] and not a.rest
+             and m['mark'] == symbol['mark'] and abs(m['x'] - x) <= 2.5 * space]
+    if first.rest or symbol['mark'] in WORDS:
+        # A moving part can give the beat while the other parts sustain a chord.
+        aligned = [a for a, offset in peers if offset <= 1.5 * space]
+        if len({a.time for a in aligned}) != 1:
+            return None
+        if len(aligned) == 1 and not any(offset <= 0.5 * space for _, offset in peers):
+            return None
+        beat = aligned[0]
+        for p in points:
+            if (not p.rest and p.bar == first.bar == beat.bar and p.x < x
+                    and p.onset < beat.onset < p.onset + p.length):
+                return replace(p, x=x, onset=beat.onset, length=p.onset + p.length - beat.onset)
+    elif distance > 2.5 * space and len({a.time for a, _ in peers}) == 1:
+        # Prefer the clearer copy when a level is midway between two chord attacks.
+        other, offset = min(peers, key=lambda pair: pair[1])
+        if first.bar == other.bar and first.time != other.time and offset + space < distance:
+            for p in points:
+                if (not p.rest and p.time == other.time and abs(p.x - x) <= distance + 1.5 * space
+                        and (not p.onset or p.onset == first.onset + first.length)):
+                    return p
+    return None
+
+
 def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Align repeated dynamics across the staves of a system."""
     original = events.copy()
     for j, (i, symbol, first, _, side, space) in enumerate(original):
+        if 'rows' not in staves[i] and 'system' in staves[i] and not symbol.get('repeat'):
+            shared = _parallel_beat(i, symbol, first, space, original, staves, anchors[i])
+            if shared is not None:
+                events[j] = i, symbol, shared, None, side, space
+                continue
         if ('rows' not in staves[i] and symbol['mark'] in WORDS and 'box' in symbol
                 and 'system' in staves[i] and first.x < symbol['x']):
             # Two copies of a word across a barline can share the next downbeat.
