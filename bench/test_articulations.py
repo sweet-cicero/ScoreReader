@@ -194,6 +194,39 @@ class ArticulationTest(unittest.TestCase):
             cv2.fillConvexPoly(self.bare, points + [0, offset], 1)
         self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
 
+    def test_pencil_breath_marks_on_two_staves(self):
+        bare = np.pad(self.bare, ((0, 160), (0, 0)))
+        grey = 255 - bare * 255
+        lower = dict(self.staff, rows=[300, 320, 340, 360, 380])
+        heads = self.heads + [dict(h, staff=1, cy=330, stems=[]) for h in self.heads]
+        # The lower mark has a long curve. The upper mark touches the staff.
+        points = np.int32([(140, 228), (148, 228), (157, 235), (157, 244), (147, 257)])
+        cv2.polylines(grey, [points], False, 140, 3)
+        cv2.circle(grey, (143, 230), 4, 140, -1)
+        self.assertEqual(detect(dict(bare=bare, grey=grey), [self.staff, lower], heads), [])
+        cv2.line(grey, (20, 100), (830, 100), 0, 2)
+        cv2.ellipse(grey, (149, 92), (9, 11), 0, 185, 365, 140, 4)
+        printed = np.where(grey == 140, 35, grey).astype(np.uint8)
+        self.assertEqual(detect(dict(bare=bare, grey=printed), [self.staff, lower], heads), [])
+        separate = [dict(self.staff, system=0), dict(lower, system=1)]
+        self.assertEqual(detect(dict(bare=bare, grey=grey), separate, heads), [])
+        marks = detect(dict(bare=bare, grey=grey), [self.staff, lower], heads)
+        self.assertEqual([(m['staff'], m['mark'], m['target_x']) for m in marks],
+                         [(0, 'breath-mark', 100), (1, 'breath-mark', 100)])
+
+    def test_circled_breath_marks_need_pencil_strokes_on_both_sides(self):
+        grey = 255 - self.bare * 255
+        for x in (150, 390):
+            points = np.int32([(x, 55), (x + 9, 61), (x + 4, 70), (x - 7, 80)])
+            cv2.polylines(grey, [points], False, 140, 2)
+            cv2.ellipse(grey, (x, 67), (24, 22), 0, 90, 270, 205, 2)
+        self.assertEqual(detect(dict(bare=self.bare, grey=grey), [self.staff], self.heads), [])
+        for x in (150, 390):
+            cv2.ellipse(grey, (x, 67), (24, 22), 0, -90, 90, 205, 2)
+        marks = detect(dict(bare=self.bare, grey=grey), [self.staff], self.heads)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks],
+                         [('breath-mark', 100), ('breath-mark', 340)])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)

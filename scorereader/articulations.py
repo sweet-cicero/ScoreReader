@@ -75,6 +75,63 @@ def _breath_tick(piece: np.ndarray) -> bool:
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 
+def _pencil_breaths(grey: np.ndarray, staves: list[dict]) -> list[tuple[int, float, float]]:
+    """Check faint curves before the ink mask removes the thin pencil strokes."""
+    upper, lower, circled = [], [], []
+    for i, staff in enumerate(staves):
+        sp, top = staff['space'], staff['rows'][0]
+        start = max(0, round(top - 5.7 * sp))
+        band = grey[start:max(0, round(top - 0.15 * sp))]
+        if sp < 12 or not band.size:
+            continue
+        _, labels, stats, _ = cv2.connectedComponentsWithStats((band < 190).astype(np.uint8))
+        left, _, width, height, area = stats.T
+        keep = ((width >= 0.55 * sp) & (width <= 1.45 * sp) & (height >= 0.58 * sp)
+                & (height <= 2.55 * sp) & (left > staff['x0'] + 2 * sp) & (left < staff['x1'])
+                & (area > 0.17 * width * height) & (area < 0.65 * width * height))
+        for k in np.flatnonzero(keep):
+            x, y, w, h, n = map(int, stats[k])
+            cx, cy = x + w / 2, y + start + h / 2
+            piece = labels[y:y + h, x:x + w] == k
+            shade = band[y:y + h, x:x + w][piece].mean()
+            if shade < 30:
+                continue
+            rel = (top - cy) / sp
+            fill = n / (w * h)
+            if (0.4 < rel < 1.5 and 0.7 < w / sp < 1.3 and h < 1.8 * sp
+                    and 0.45 < w / h < 1.8 and 0.32 < fill < 0.62):
+                # The top staff line can cut the tail off the upper mark.
+                upper.append((i, cx, cy + max(0, 1.5 * sp - h) / 2))
+            if not 0.4 < w / h < 0.85 or h < 0.85 * sp:
+                continue
+            # The stroke curves to the right below the lobe. The tip turns back.
+            center = piece @ np.arange(w) / piece.sum(axis=1) / w
+            lobe, neck, bend, tip = [part.mean() for part in np.array_split(center, 4)]
+            if (shade > 55 and 1.35 < rel < 4.6 and h > 1.2 * sp
+                    and lobe < 0.54 and neck > 0.48 and bend > 0.68
+                    and bend - tip > 0.14 and bend - lobe > 0.2 and tip < 0.65):
+                lower.append((i, cx, cy))
+            if (shade > 125 and 1.1 < rel < 2.7 and h < 1.65 * sp and max(neck, bend) - tip > 0.16
+                    and max(neck, bend) > 0.65 and tip < 0.55 and 0.16 < fill < 0.52):
+                # Check both sides of the pencil circle for a light continuous stroke.
+                strip = grey[round(cy - 0.33 * sp):round(cy + 0.33 * sp)]
+                sides = [strip[:, max(0, round(cx - 3.5 * sp)):round(cx - 0.55 * sp)],
+                         strip[:, round(cx + 0.55 * sp):round(cx + 3.5 * sp)]]
+                if all(((side > 130) & (side < 230)).any(axis=1).mean() > 0.82 for side in sides):
+                    circled.append((i, cx, cy))
+    pairs = []
+    for i, cx, cy in lower:
+        sp = staves[i]['space']
+        if not i or staves[i].get('system') != staves[i - 1].get('system'):
+            continue
+        aligned = [m for m in upper if m[0] == i - 1 and abs(m[1] - cx) < 1.55 * sp]
+        if aligned:
+            pairs.extend([min(aligned, key=lambda m: abs(m[1] - cx)), (i, cx, cy)])
+    if len(circled) > 1:
+        pairs.extend(circled)
+    return pairs
+
+
 def _comma_profile(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
     """Check the upper lobe and the start of the tail after staff line removal."""
     patch = bare[max(0, round(y - 0.76 * sp)):round(y + 0.76 * sp),
@@ -1003,5 +1060,13 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         if any(m['mark'] == 'breath-mark' and m['staff'] == i and abs(m['x'] - cx) < sp for m in out):
             continue
         out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+    if layers.get('grey') is not None:
+        for i, cx, cy in _pencil_breaths(layers['grey'], staves):
+            sp = staves[i]['space']
+            target = _near_head(by_staff[i], cx, cy, sp, 'breath-mark')
+            if target is None or any(m['mark'] == 'breath-mark' and m['staff'] == i
+                                     and abs(m['x'] - cx) < sp for m in out):
+                continue
+            out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
     _accents(bare, staves, by_staff, out)
     return out
