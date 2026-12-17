@@ -23,6 +23,21 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_marked_rest_below_a_sustained_note(self):
+        from bench.audit_markings import check_split
+        from scorereader.music import explode_voices
+
+        note = _note(0, 4, 1, 'G', 4)
+        rest = dict(onset=1, length=1, voice=2, fermata=True, fermata_inverted=True)
+        bar = dict(key=0, clef='G', notes=[note], rests=[rest])
+        for count in (1, 4):
+            parts = [[dict(bar, rests=[])] for _ in range(count - 1)] + [[bar]]
+            split, _ = explode_voices(parts)
+            held, = [r for r in split[-1][0]['rests'] if r.get('fermata')]
+            self.assertEqual((held['voice'], held['onset'], held['length']), (1 if count == 1 else 2, 1, 1))
+            self.assertTrue(held['fermata_inverted'])
+            self.assertEqual(check_split(parts, {}), {})
+
     def test_split_audit_checks_the_source_note_and_rest(self):
         from unittest.mock import patch
 

@@ -2827,8 +2827,8 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     """Populates gap-free non-overlapping rests in `bar['rests']` for voice 1 and any active divisi voices."""
     notes = bar.get('notes') or []
     active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
-    marked_rests: dict[Fraction, dict] = {}
-    rest_cuts: set[Fraction] = set()
+    marked_rests: dict[tuple[int, Fraction], dict] = {}
+    rest_cuts: dict[int, set[Fraction]] = {1: set()}
     for rest in src_rests or ():
         tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations', 'mark_placement')
                 if rest.get(k)}
@@ -2837,20 +2837,28 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
             continue
         onset = _exp_frac(rest['onset'])
         if tags:
-            marked_rests.setdefault(onset, {}).update(tags)
-            rest_cuts.add(onset)
+            # A sustained note can occupy the main voice while another voice has a marked rest.
+            voice = 1
+            while (voice, onset) in marked_rests or any(
+                    int(n.get('voice', 1)) == voice and n['onset'] < onset + length
+                    and n['onset'] + n['length'] > onset for n in notes):
+                voice += 1
+            if voice not in active_voices:
+                active_voices.append(voice)
+            marked_rests[voice, onset] = tags
+            rest_cuts.setdefault(voice, set()).update((onset, onset + length))
         # A combined gap can change two quarter triplet rests into a single eighth triplet rest.
         if len(active_voices) == 1 and _exp_is_triplet_len(length):
-            rest_cuts.update((onset, onset + length))
+            rest_cuts[1].update((onset, onset + length))
     new_rests: list[dict] = []
 
     def add_gap(start: Fraction, end: Fraction, voice: int, prev_trip: bool) -> None:
-        cuts = sorted(t for t in rest_cuts if start < t < end) if voice == 1 else []
+        cuts = sorted(t for t in rest_cuts.get(voice, ()) if start < t < end)
         for stop in cuts + [end]:
             for length in _exp_split_rest_span(stop - start, prev_is_triplet=prev_trip):
                 rest = {'onset': start, 'length': length, 'voice': voice}
-                if voice == 1 and start in marked_rests:
-                    rest.update(marked_rests[start])
+                if (voice, start) in marked_rests:
+                    rest.update(marked_rests[voice, start])
                 new_rests.append(rest)
                 start += length
                 prev_trip = _exp_is_triplet_len(length)
@@ -3273,7 +3281,9 @@ def _split_staff_bars(
 
         part_rests: list[list[dict]] = [[] for _ in range(num_parts)]
         for rest in raw_rests:
-            slot = min(num_parts - 1, staff_v_rank.get(int(rest.get('voice', 1)), 0))
+            source_voice = int(rest.get('voice', 1))
+            # A silent voice has no pitch rank. Its rest still belongs on the corresponding staff.
+            slot = min(num_parts - 1, staff_v_rank.get(source_voice, max(0, source_voice - 1)))
             part_rests[slot].append(rest)
 
         # Record outgoing cross-bar ties from notes reaching `target_dur` (or end of their sub-voice without trailing gap).
