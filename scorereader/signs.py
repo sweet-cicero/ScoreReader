@@ -808,6 +808,12 @@ def _acc_refine(layers: dict, staff: dict, index: int, first: float, full: list[
             bx0, by0, bx1, by1 = x0 + cx, y0 + cy, x0 + cx + cw - 1, y0 + cy + ch - 1
             if not (by0 <= head['cy'] + 0.4 * space and by1 >= head['cy'] - 0.4 * space):
                 continue
+            # The crop can split the last sharp in the key signature. Its crossbars
+            # continue through the left edge to the start of the music.
+            if cx == 0 and cw < 0.7 * space and 0 <= x0 - first < space:
+                bridge = bare[by0:by1 + 1, max(0, int(first) - 1):x0 + 1]
+                if np.count_nonzero(bridge.all(axis=1)) >= 0.35 * space:
+                    continue
             if any(bx0 <= tx1 and tx0 <= bx1 and by0 <= tb and tt <= by1 for tx0, tx1, tt, tb in taken):
                 continue
             if any(other is not head and bx0 <= other['x1'] and other['x0'] <= bx1
