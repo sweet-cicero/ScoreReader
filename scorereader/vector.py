@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import Counter
 from fractions import Fraction
+from typing import NamedTuple
 
 from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks, vector_repeats
 from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
@@ -2501,6 +2502,56 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
     return events
 
 
+class _Pause(NamedTuple):
+    bar: dict
+    x: float
+    length: Fraction
+    onset: Fraction
+    end: Fraction
+    next_x: float | None
+    centered: bool
+
+
+def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed: dict) -> None:
+    """Check aligned rests when both staves need the same total duration."""
+    candidates = []
+    for staff, bar, edges in parts:
+        notes = bar['notes']
+        index, gap = staff['index'], staff['gap']
+        if not notes or bar.get('rests') or bar.get('graces'):
+            continue
+        for x, length in printed.get(index, {}).items():
+            if any(min(x, notes[0]['x']) < edge < max(x, notes[0]['x']) for edge in edges):
+                continue
+            before = [n for n in notes if n['x'] < x]
+            if not before or any(abs(n['x'] - x) < 0.75 * gap for n in notes):
+                continue
+            onset = max(n['onset'] + n['length'] for n in before)
+            after = [n for n in notes if n['x'] > x]
+            if after and min(n['onset'] for n in after) != onset:
+                continue
+            end = max(n['onset'] + n['length'] for n in notes) + length
+            central = centered.get(index, {}).get(x) == length
+            next_x = min((n['x'] for n in after), default=None)
+            current = _Pause(bar, x, length, onset, end, next_x, central)
+            for other in candidates:
+                if (bar is other.bar or other.bar.get('rests') or not (central or other.centered)
+                        or abs(x - other.x) >= 0.75 * gap or onset != other.onset or end != other.end):
+                    continue
+                if length == other.length:
+                    # An offset rest needs matching entries on both staves.
+                    if next_x is None or other.next_x is None or abs(next_x - other.next_x) >= 0.75 * gap:
+                        continue
+                elif not (central and other.centered and (next_x is None) != (other.next_x is None)):
+                    continue
+                for rest in (current, other):
+                    rest.bar['rests'] = _held_rests(rest.bar['notes'], [], {rest.x: rest.length}, gap)
+                break
+            if bar.get('rests'):
+                break
+            candidates.append(current)
+
+
 def _dotted_half_rest(bar: dict, staff: dict, dotted: dict) -> None:
     """Keep a dotted half rest when the notes confirm a three-beat measure."""
     pauses = bar.get('rests', ())
@@ -3160,6 +3211,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 holds.setdefault(owner[0], []).append(symbol['x'])
     held_rests = {}
     centered = {}
+    printed_rests = {}
     whole_rests = {}
     whole_entries = []
     dotted_halves = {}
@@ -3179,6 +3231,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if (abs(offset) <= 3.1 or outer) and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
+                    if length < 4:
+                        printed_rests.setdefault(index, {})[x] = length
                     if (length == 2 and any(0.65 < (dot['x'] - x) / staff['gap'] < 1.5
                                             and abs(dot['y'] - sign['y']) < 0.7 * staff['gap'] for dot in dots)):
                         dotted_halves.setdefault(index, {})[x] = offset
@@ -3390,6 +3444,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
         sys_key = Counter(keys[s['index']] for s in sys_st).most_common(1)[0][0]
         uniform_active = len(slot_bars) >= 2 and len({len(bs) for bs in slot_bars.values()}) == 1
         for bi in range(sys_nbars):
+            if uniform_active and printed_rests:
+                _paired_pauses([(s, slot_bars[s['number']][bi], bars[s['index']]) for s in sys_st],
+                               centered, printed_rests)
             active_durs = []
             measure_rests = []
             for bs in slot_bars.values():

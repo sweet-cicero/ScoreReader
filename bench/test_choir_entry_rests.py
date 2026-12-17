@@ -7,6 +7,32 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_shorter_rest_before_the_last_chord(self):
+        upper = dict(notes=[dict(x=80, onset=0, length=2, voice=1),
+                            dict(x=200, onset=2, length=1, voice=1)])
+        lower = dict(notes=[dict(x=80, onset=0, length=2, voice=1)])
+        parts = [(dict(index=i, gap=6), bar, []) for i, bar in enumerate((upper, lower))]
+        pauses = {0: {150: 1}, 1: {151: 2}}
+        vector._paired_pauses(parts, pauses, pauses)
+        self.assertEqual(upper['rests'][0]['length'], 1)
+        self.assertEqual(lower['rests'][0]['length'], 2)
+        self.assertEqual(upper['notes'][1]['onset'], 3)
+
+    def test_offset_eighth_rest_needs_matching_entries(self):
+        upper, lower = [dict(notes=[dict(x=x, onset=t, length=1, voice=1)
+                                    for t, x in enumerate((80, 200))]) for _ in range(2)]
+        parts = [(dict(index=i, gap=6), bar, []) for i, bar in enumerate((upper, lower))]
+        printed = {0: {150: Fraction(1, 2)}, 1: {151: Fraction(1, 2)}}
+        centered = {1: printed[1]}
+        lower['notes'][1]['x'] = 220
+        vector._paired_pauses(parts, centered, printed)
+        self.assertNotIn('rests', upper)
+        self.assertNotIn('rests', lower)
+        lower['notes'][1]['x'] = 200
+        vector._paired_pauses(parts, centered, printed)
+        for bar in (upper, lower):
+            self.assertEqual(bar['notes'][1]['onset'], Fraction(3, 2))
+
     def test_half_and_quarter_rests_before_fortissimo(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]
