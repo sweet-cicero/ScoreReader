@@ -261,6 +261,12 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 _, bi, event = min(entries, key=lambda c: c[0])
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             return bi, event
+        if not scanned and symbol.get('fermata_inverted') and event.get('voice') == 1:
+            # The lower voice can rest directly under the upper note.
+            for rest in bars[bi].get('rests', ()):
+                if (rest.get('voice') == 2 and rest['onset'] == event['onset'] and rest['length'] == event['length']
+                        and 'x' in rest and abs(rest['x'] - x) < 0.5 * space):
+                    return bi, rest
         if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS
                 or mark.startswith(('da-capo', 'dal-segno'))
                 or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
@@ -300,6 +306,10 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                     continue
                 if note['onset'] == event['onset'] and abs(note['x'] - x) <= reach * space:
                     return bi, note
+                # A single printed hold can align with the final attack over a sustained note.
+                if (mark == 'fermata' and not scanned and not symbol.get('paired_hold')
+                        and abs(event['x'] - x) <= 0.35 * space and abs(note['x'] - x) > reach * space):
+                    continue
                 # The upper voice can hold a whole note over the lower voice's final half note.
                 if (mark == 'fermata' and note['onset'] < event['onset']
                         and note['onset'] + note['length'] == event['onset'] + event['length']):
@@ -458,6 +468,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                       and symbol.get('text', '').lower() in ('repeat as needed', 'repeat as necessary')):
                     # An instruction over an ending can span the last two notes.
                     symbol = dict(symbol, target_x=symbol['x'])
+            if mark == 'fermata' and 'lines' in staves[i]:
+                # Separate holds above and below the staff can apply to two different attacks.
+                if any(other['mark'] == mark and other is not symbol
+                       and abs(other['x'] - symbol['x']) < 0.5 * space
+                       and (owner_pair := _staff(staves, other)) and owner_pair[0] == i and owner_pair[1] != side
+                       for other in symbols):
+                    symbol = dict(symbol, paired_hold=True)
             if (mark in _TEMPO_CHANGES and 'lines' in staves[i] and symbol.get('text')
                     and not symbol.get('opening') and 'target_x' in symbol):
                 match = _tempo_match(staves, staff_bars, symbols, symbol, i, side, space)

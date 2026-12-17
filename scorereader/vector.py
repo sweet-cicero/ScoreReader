@@ -2605,7 +2605,14 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
         if any(min(start, x) < edge < max(start, x) for edge in barlines):
             continue
         # The note plan omits rests. A rest shared by all voices moves all later notes in this bar.
-        if any(abs(n['x'] - x) < 0.75 * space for n in notes):
+        aligned = [n for n in notes if abs(n['x'] - x) < 0.75 * space]
+        if aligned:
+            # A rest below an upper ledger note can carry its own fermata before the lower voice enters.
+            first = aligned[0]
+            if (len(aligned) == 1 and first.get('voice') == 1 and first.get('place', 0) >= 5
+                    and not first['onset'] and first['length'] == length
+                    and min((n['onset'] for n in notes if n.get('voice') == 2), default=None) == length):
+                events.append(dict(x=x, voice=2, onset=Fraction(0), length=length))
             continue
         preceding = [n for n in notes if n['x'] < x] + events
         onset = max((n['onset'] + n['length'] for n in preceding), default=Fraction(0))
@@ -2967,6 +2974,47 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
             if x < staves[index]['x1'] - gap:
                 bars[number] = index
     return bars
+
+
+def _single_rhythm(bar, rests, gap, edges=()):
+    """Identify a melody or a sequence of chords with one stem at each attack."""
+    if sum(map(len, bar)) < 2:
+        return False
+    # A rest before the first attack can identify a silent upper voice.
+    left = max((edge for edge in edges if edge < bar[0][0]['x']), default=0)
+    if any(left < x < bar[-1][0]['x'] + 0.8 * gap for x in rests):
+        return False
+    for column in bar:
+        first = column[0]
+        for note in column:
+            if (note.get('rest') or note['head'].get('tie_start') or note['head'].get('tie_stop')
+                    or note['length'] != first['length'] or note['stem_x'] != first['stem_x']):
+                return False
+            if len(column) > 1 and first['stem_x'] is None:
+                return False
+    return True
+
+
+def _release_graces(heads, bars, sizes, marks):
+    """Identify a pair of small release notes with separate fermatas after a held half note."""
+    holds = [m for m in marks if m['mark'] == 'fermata']
+    if len(holds) < 3:
+        return set()
+    releases = set()
+    for staff, size in sizes.items():
+        own = sorted((h for h in heads if h['staff'] == staff), key=lambda h: h['cx'])
+        for first, a, b in zip(own, own[1:], own[2:]):
+            if (not first['hollow'] or not first['stems'] or first['small'] < 0.9 * size
+                    or any(h['hollow'] or not h['stems'] or h['small'] > 0.72 * size for h in (a, b))):
+                continue
+            gap = first['gap']
+            edge = min((x for x in bars[staff] if x > first['cx']), default=None)
+            if edge is None or not first['cx'] < a['cx'] < b['cx'] < edge < b['cx'] + 2 * gap:
+                continue
+            if all(any(abs(h['cx'] - m['x']) < 0.5 * gap and abs(h['cy'] - m['y']) < 5 * gap for m in holds)
+                   for h in (first, a, b)):
+                releases.update((id(a), id(b)))
+    return releases
 
 
 def _dot_heads(candidates: list[dict]) -> list[dict]:
@@ -3373,11 +3421,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
             staff_norm_sz[staff['index']] = own_s[(3 * len(own_s)) // 4]
         else:
             staff_norm_sz[staff['index']] = 4.0 * staff['gap']
+    releases = _release_graces(heads, bars, staff_norm_sz, other_marks or ())
     kept_heads: list[dict] = []
     for head in heads:
         norm_sz = staff_norm_sz.get(head['staff'], 4.0 * head['gap'])
         if not head['hollow'] and not head['whole'] and head['small'] <= 0.72 * norm_sz \
-                and any(t >= 1 for t in head['tails'].values()):
+                and (id(head) in releases or any(t >= 1 for t in head['tails'].values())):
             grace_heads.append(head)
         else:
             kept_heads.append(head)
@@ -3578,6 +3627,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if all(e['voice'] == 2 for e in events):
                     for event in events:
                         event['voice'] = 1
+            if width > 1 and any(len(col) > 1 for bar in plan for col in bar):
+                # A single voice can continue with chords and change the stem direction.
+                single = [_single_rhythm(bar, rests.get(index, ()), gap, bars[index]) for bar in plan]
+                for bar, shared in zip(plan, single):
+                    if shared and (width >= 3 or all(single)):
+                        for col in bar:
+                            for event in col:
+                                event['voice'] = 1
             if width == 1 and LETTERS and plan:
                 # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
                 for word in words:
@@ -4091,6 +4148,14 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     out = []
     for bar in plan:
         found = []
+        if melody and len(bar) == 2 and all(len(c) == 1 for c in bar):
+            # A final unison can have separate whole notes for the melody and the ison.
+            first, second = bar[0][0], bar[1][0]
+            if (first['place'] == second['place'] and 0 < second['x'] - first['x'] < 2.4 * gap
+                    and first['head'].get('lyric') and not second['head'].get('lyric')
+                    and all(e['head'].get('whole') and e.get('length') == 4 for e in (first, second))):
+                found.append(dict(second, x=first['x']))
+                bar.pop()
         for place, column in enumerate(bar):
             bare = [event for event in column if event['stem_x'] is None and event['head'].get('hollow')]
             if not bare:
@@ -4101,8 +4166,11 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 # An octave pair can show the ison just after a unison on the upper pitch.
                 previous = bar[place - 1][0]
                 high = max(bare, key=lambda event: event['place'])
-                if (previous['stem_x'] is not None and previous['place'] == high['place'] == low['place'] + 7
-                        and high['x'] - previous['x'] < 2.2 * gap):
+                # The octave pair can start one step below the opening syllable.
+                opening = (place == 1 and previous['head'].get('lyric') and previous['place'] == high['place'] + 1
+                           and len(bar) > 2 and len(bar[2]) == 1 and bar[2][0]['stem_x'] is not None)
+                if (previous['stem_x'] is not None and high['place'] == low['place'] + 7
+                        and (previous['place'] == high['place'] or opening) and high['x'] - previous['x'] < 2.2 * gap):
                     found.append(dict(low, x=previous['x']))
                     column.clear()
                     continue
