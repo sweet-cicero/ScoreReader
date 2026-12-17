@@ -9,6 +9,9 @@ import numpy as np
 from . import ocr
 
 
+_VERSE = re.compile(r'After completing Verse \d+, repeat \w+ \d+, “[^”]+”', re.I)
+
+
 def _bands(grey, space, left, top, right, bottom):
     left, top = max(0, round(left)), max(0, round(top))
     crop = grey[top:round(bottom), left:round(right)]
@@ -36,12 +39,22 @@ def right_edge(grey, end, top, bottom, space):
 
 
 def lower_margin(grey, staff, under):
-    """Keep a right-aligned direction below the last lyric."""
+    """Keep a right-aligned direction or a verse instruction below the last lyric."""
     end, space = staff['right'], staff['space']
     y = staff['lines'][4][-1][1]
     for x, top, right, bottom in _bands(grey, space, staff['left'], y + under, end + space, y + 13 * space):
         if end - right < 2 * space and right - x > 28 * space and top > y + under:
             under = max(under, bottom + space - y)
+    # A centered instruction can extend below the normal crop of the last system.
+    prior = None
+    for box in _bands(grey, space, staff['left'], y + 5 * space, end, y + 19 * space):
+        left, top, right, bottom = box
+        if right - left < 36 * space or abs(left + right - staff['left'] - end) > 6 * space:
+            continue
+        if (prior and 0 < top - prior[3] < space and bottom + space > y + under
+                and ocr.available() and _VERSE.fullmatch(_read(grey, prior, space))):
+            return bottom + space - y
+        prior = box
     return under
 
 
@@ -100,19 +113,26 @@ def read(grey, staves, space, words):
         prior = None
         for box in _bands(grey, space, 0, bottom + 4 * space, grey.shape[1], min(stop, bottom + 20 * space)):
             x, y, end, base = box
-            if prior and 0 < y - prior[1][3] < space:
+            # The page crop can put the next line of a verse instruction below a gap.
+            if prior and 0 < y - prior[1][3] < prior[2] * space:
                 text = prior[0] + ' ' + _read(grey, box, space)
                 box = (min(x, prior[1][0]), prior[1][1], max(end, prior[1][2]), base)
                 prior = None
             elif end - x > 36 * space or (end - x > 28 * space and right - end < 2 * space):
                 text = _read(grey, box, space)
+                if _VERSE.fullmatch(text):
+                    # OCR can join the fourth dot to a spaced ellipsis.
+                    text = text.replace('. . ..”', '. . . .”')
+                    prior = text, box, 6
+                    continue
                 if text.startswith('THIRD TIME:') and text.endswith(' and'):
-                    prior = text, box
+                    prior = text, box, 1
                     continue
             else:
                 continue
             kind = normalize(text)
             if kind == 'proceed':
                 yield _direction(text, kind, box, i, right)
-            elif kind == 'repeat' and text.lower().lstrip('(').startswith(('repeat', 'third time:')):
+            elif kind == 'repeat' and text.lower().lstrip('(').startswith(
+                    ('repeat', 'third time:', 'after completing verse ')):
                 yield dict(_direction(text, kind, box, i, right), section_repeat=True)

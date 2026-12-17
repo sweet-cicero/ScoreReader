@@ -73,6 +73,8 @@ _RUBRIC = re.compile(
     r'\[repeat (?:the above|[\w ]+…|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
     r'|\(twice, without a verse in between\)'
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
+    r'|after completing verse \d+, repeat \w+ \d+, “[^”]+” (?:and )?then sing verse \d+ '
+    r'(?:below and continue with|on the following page, and) \w+ \d+\.'
     r'|then,? repeat the above\.'
     r'|when repeated immediately|last time'
     r'|\((?:3rd|final) time\)|(?:1st|2nd|3rd|[4-9]th) time:'
