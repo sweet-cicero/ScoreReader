@@ -360,6 +360,11 @@ def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> Non
             notes.append(event)
     if len(notes) < 2 or notes[0].get('slur_stop') or notes[-1].get('slur_start'):
         return
+    # A staccato line can change stem direction when the melody crosses the middle staff line.
+    if len(notes) == sum(map(len, bars)) and sum(bool((n.get('head') or {}).get('staccato_stem')) for n in notes) >= 2:
+        for note in notes:
+            note['voice'] = 1
+        return
     if lower_only:
         if any(note['place'] < 0 for note in notes):
             return

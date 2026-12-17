@@ -315,6 +315,97 @@ def _between_heads(bare: np.ndarray, heads: list[dict], sp: float) -> list[tuple
     return out
 
 
+def _center_stem(head: dict, space: float) -> bool:
+    """Check for a short vertical stroke above the center of a filled note."""
+    stems = head.get('stems') or ()
+    if len(stems) != 2:
+        return False
+    down, up = sorted(stems, key=lambda s: s['direction'])
+    return (down['direction'] == 'down' and up['direction'] == 'up'
+            and down.get('slim', 0) >= 2 * space and down['x'] < head['cx'] - 0.4 * space
+            and abs(up['x'] - head['cx']) < 0.24 * space and not up.get('marks')
+            and 0 < up.get('length', 0) <= 2 * space and 0 < up.get('inked', 0) <= 1.4 * space)
+
+
+def _thin_stroke(head: dict, row: list[dict], space: float) -> bool:
+    """Check for a narrow downstem fragment that the detector read as a head."""
+    stems = head.get('stems') or ()
+    if (not head.get('from_handdet') or not 0 < head.get('local_ink_w', 0) < 0.35 or len(stems) != 1
+            or not stems[0].get('handdet_stem') or stems[0]['direction'] != 'down'
+            or abs(head['cx'] - stems[0]['x']) > 0.2 * space):
+        return False
+    return any(h is not head and not h.get('from_handdet') and len(h['stems']) == 1
+               and h['stems'][0]['x'] == stems[0]['x'] and h['stems'][0]['end'] == stems[0]['end']
+               and h['cy'] + space < head['cy'] < stems[0]['end'] - space for h in row)
+
+
+def without_dot_stems(heads: list[dict], staves: list[dict], width: int) -> list[dict]:
+    """Separate repeated staccato dots from the stems of a single choral melody."""
+    if width < 4:
+        return heads
+    remove = set()
+    for index, staff in enumerate(staves):
+        if staff['number'] >= 4:
+            continue
+        space = staff['space']
+        row = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
+        if len(row) < 4 or any(h.get('hollow') or h.get('dot') or any(h['tails'].values()) for h in row):
+            continue
+        dots = [h for h in row if _center_stem(h, space)]
+        if len(dots) < 2 or len(dots) != sum(len(h['stems']) == 2 for h in row):
+            continue
+        # A separate chord or a second melody can also produce two stems.
+        fragments = {id(h) for h in row if _thin_stroke(h, row, space)}
+        notes = [h for h in row if id(h) not in fragments]
+        if (any(len(h['stems']) not in (1, 2) for h in notes)
+                or any(b['cx'] - a['cx'] < 2 * space for a, b in zip(notes, notes[1:]))):
+            continue
+        remove.update(fragments)
+        for head in dots:
+            head['stems'] = [s for s in head['stems'] if s['direction'] == 'down']
+            head['tails'].pop('up', None)
+            head['staccato_stem'] = True
+    return [h for h in heads if id(h) not in remove] if remove else heads
+
+
+def _quarter_dots(stats: np.ndarray, staff: dict, heads: list[dict], out: list[dict], index: int) -> None:
+    """Read a row of staccato dots when a staff line touches a dot."""
+    if (len(heads) < 4 or any(h.get('hollow') or h.get('dot') or len(h.get('stems', ())) != 1
+                              or any(h.get('tails', {}).values()) for h in heads)):
+        return
+    known = {m['target_x'] for m in out if m['staff'] == index and m['mark'] == 'staccato'}
+    if not known or len(known) == len(heads):
+        return
+    space = staff['space']
+    heads = sorted(heads, key=lambda h: h['cx'])
+    if any(b['cx'] - a['cx'] < 2 * space for a, b in zip(heads, heads[1:])):
+        return
+    # Require one visible dot opposite each stem. The tip of a stem cannot confirm a dot.
+    added = []
+    for head in heads:
+        if head['cx'] in known:
+            continue
+        side = -1 if head['stems'][0].get('direction') == 'down' else 1
+        matches = []
+        for x, y, w, h, count in stats:
+            cx, cy = float(x + w / 2), float(y + h / 2)
+            if abs(cx - head['cx']) > 0.45 * space or not 0.8 * space < side * (cy - head['cy']) < 2.05 * space:
+                continue
+            if not (0.20 * space <= w <= 0.48 * space and 0.18 * space <= h <= 0.8 * space
+                    and count >= 0.56 * w * h and count >= 6):
+                continue
+            # The dot and a short section of the staff line can form one component.
+            if not (0.7 <= w / h <= 1.75 or (0.36 <= w / h < 0.7
+                    and any(y <= line <= y + h for line in staff['rows']))):
+                continue
+            matches.append((cx, cy))
+        if len(matches) != 1:
+            return
+        cx, cy = matches[0]
+        added.append(dict(mark='staccato', x=cx, y=cy, staff=index, target_x=float(head['cx'])))
+    out.extend(added)
+
+
 def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
     """Return the printed symbols and the note positions on the clean page."""
     if not heads or not staves:
@@ -463,5 +554,6 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 if mark == 'staccato' and abs(target['cy'] - cy) > 2.1 * sp and (w >= 0.49 * sp or fill < 0.66):
                     continue
             out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+        _quarter_dots(stats[keep], staff, own, out, i)
     _accents(bare, staves, by_staff, out)
     return out
