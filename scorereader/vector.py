@@ -2638,14 +2638,14 @@ def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[floa
 
 def _entry_rests(bar: dict, missing: Fraction, centered: dict, edges: list[float],
                  space: float, peers: list[dict]) -> bool:
-    """Use aligned rest columns to locate the last entry of a short measure."""
+    """Use aligned rest columns to complete a short measure."""
     notes = bar['notes']
     if not notes or not centered or bar.get('graces'):
         return False
     existing = bar.get('rests', ())
     first = min(n['x'] for n in notes)
     last = max(n['x'] for n in notes)
-    rests = {x: length for x, length in sorted(centered.items()) if x < last - 0.75 * space
+    rests = {x: length for x, length in sorted(centered.items()) if abs(x - last) > 0.75 * space
              and not any(abs(r['x'] - x) < 0.75 * space for r in existing)
              and not any(min(x, first) < edge < max(x, first) for edge in edges)}
     if not rests or sum(rests.values()) != missing:
@@ -2655,7 +2655,18 @@ def _entry_rests(bar: dict, missing: Fraction, centered: dict, edges: list[float
     def aligned(x, onset):
         return any(n['onset'] == onset and abs(n['x'] - x) < 0.75 * space for n in peer_notes)
 
-    if len(rests) >= 2 and max(rests) < first - 0.75 * space:
+    if min(rests) > last:
+        # A printed rest can precede the next entry across a barline.
+        if any(r['x'] > last for r in existing):
+            return False
+        onset = max(n['onset'] + n['length'] for n in (*notes, *existing))
+        for x, length in rests.items():
+            if not aligned(x, onset):
+                return False
+            onset += length
+    elif max(rests) > last:
+        return False
+    elif len(rests) >= 2 and max(rests) < first - 0.75 * space:
         # A sustained note can confirm an intermediate rest between two aligned attacks.
         if existing or not aligned(first, missing):
             return False

@@ -7,6 +7,35 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_mezzo_forte_after_the_last_rest_and_before_the_barline(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170)]
+        lines = [dict(x=x, top=80, bottom=194) for x in (30, 226)]
+        signs = [dict(kind='rest 1', x=198, y=92, wide=6, size=24),
+                 dict(kind='dynamic mf', x=212, y=69, wide=8, size=24)]
+        for y in (92, 182):
+            for x in (98, 136, 170, 198, 232):
+                if x == 198 and y == 92:
+                    continue
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+                lines.append(dict(x=x + 6, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        self.assertEqual([r['onset'] for r in result['parts'][0][0]['rests']], [3])
+        self.assertEqual([(m['bar'], m['onset']) for m in result['dynamics']], [(1, 0)])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_final_rest_before_a_new_entry_needs_a_matching_beat(self):
+        bar = dict(notes=[dict(x=100, onset=0, length=2, voice=1),
+                          dict(x=150, onset=2, length=1, voice=1)])
+        peer = dict(notes=[dict(x=180, onset=2)])
+        self.assertFalse(vector._entry_rests(bar, 1, {180: 1}, [30], 6, [peer]))
+        peer['notes'][0]['onset'] = 3
+        self.assertFalse(vector._entry_rests(bar, 1, {180: 1}, [30, 170], 6, [peer]))
+        self.assertTrue(vector._entry_rests(bar, 1, {180: 1}, [30], 6, [peer]))
+        self.assertEqual([(r['onset'], r['length']) for r in bar['rests']], [(3, 1)])
+        self.assertEqual([n['onset'] for n in bar['notes']], [0, 2])
+
     def test_shorter_rest_before_the_last_chord(self):
         upper = dict(notes=[dict(x=80, onset=0, length=2, voice=1),
                             dict(x=200, onset=2, length=1, voice=1)])
