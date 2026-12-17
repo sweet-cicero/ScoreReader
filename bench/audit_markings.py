@@ -1,0 +1,201 @@
+"""Read every requested page and check score markings after both exports.
+
+Run with python -m bench.audit_markings out/oca-music out/antiochian-music --out out/marks.jsonl
+The export checks compare each output with the reader. They do not prove recognition accuracy.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import logging
+import multiprocessing as mp
+import os
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+os.environ.setdefault('SCOREREADER_THREADS', '1')
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+
+import cv2
+import numpy as np
+
+from bench.test_abc_roundtrip import (
+    _parts_strict_flags, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
+)
+from scorereader import cli
+from scorereader.abc_export import to_abc
+from scorereader.hymn import join_pages
+from scorereader.music import musicxml
+from scorereader.page import MARGIN_X
+from scorereader.reader import read_page
+from scorereader.staves import line_y
+
+
+def check_exports(parts: list, names: dict, xml: str | None = None) -> dict:
+    """Check the exact printed marks, including time, part, and voice."""
+    failures = {}
+    try:
+        restored = musicxml_to_parts(io.StringIO(xml if xml is not None else musicxml(parts, names=names)))[0]
+        assert_marking_roundtrip(parts, restored)
+    except Exception as exc:
+        failures['musicxml'] = repr(exc)
+    try:
+        abc = to_abc(parts, names=names)
+        strict_meter, _ = _parts_strict_flags(parts)
+        parsed = parse_abc(abc, strict_meter=strict_meter, strict_note_durs=True)
+        assert_abc_markings(parts, parsed)
+    except Exception as exc:
+        failures['abc'] = repr(exc)
+    return failures
+
+
+def _source_position(mark: dict, ready: dict, size: tuple) -> dict:
+    """Reverse the system shift and staff flattening before comparison with the printed page."""
+    x, y = mark['x'], mark['y']
+    strip = min(ready['places'], key=lambda p: max(p['top'] - y, y - p['bottom'], 0))
+    dx = strip['left'] - MARGIN_X
+    orig = []
+    for i in strip['staves']:
+        staff = ready['staves'][i]
+        column = max(staff['left'], min(x + dx, staff['right']))
+        orig.extend(line_y(points, column) for points in staff['lines'])
+    rows = np.ravel(strip['lines'])
+    dy = np.interp(y, rows, np.sort(orig) - rows)
+    h, w = ready['grey'].shape
+    out = dict(mark, x=(x + dx) * size[0] / w, y=float(y + dy) * size[1] / h)
+    if 'x2' in mark:
+        out['x2'] = (mark['x2'] + dx) * size[0] / w
+    out.pop('box', None)
+    return out
+
+
+def page_marks(result: dict) -> list[dict]:
+    """Count each printed sign once, even when two voices share a notehead."""
+    marks = list(result.get('dynamics', ())) + list(result.get('markings', ()))
+    seen = set()
+    staves = result.get('vec_staves') or (result.get('layers') or {}).get('staves', ())
+    for note in result.get('notes', ()):
+        if note.get('ison') or note.get('staff') is None or not staves:
+            continue
+        staff = staves[note['staff']]
+        rows = staff.get('rows', staff.get('lines'))
+        for kind in (note.get('accidental'), 'fermata' if note.get('fermata') and not result.get('vector') else None):
+            if not kind:
+                continue
+            key = (kind, note['staff'], note['x'], note.get('place'))
+            if key in seen:
+                continue
+            seen.add(key)
+            y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
+            marks.append(dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
+                              voice=note['voice'], onset=note['onset']))
+    return marks
+
+
+def _audit(job: tuple) -> dict:
+    path, pages, mode = job
+    report = {'pdf': str(path), 'pages': [], 'errors': {}}
+    groups = defaultdict(list)
+    try:
+        numbers = pages or cli.page_numbers(path, None)
+        sizes = cli._pdf_page_sizes(path, min(numbers), max(numbers)) if path.suffix.lower() == '.pdf' else {}
+    except Exception as exc:
+        report['errors']['open'] = repr(exc)
+        return report
+    for number in numbers:
+        row = {'page': number, 'mode': 'unread', 'marks': [], 'errors': {}}
+        report['pages'].append(row)
+        try:
+            ready = None
+            result = None if mode == 'scan' else cli.drawn(path, number, None)
+            if result is None and mode == 'vector':
+                row['mode'] = 'needs-fallback'
+                continue
+            if result is None and mode == 'auto':
+                result = cli.drawn_byzantine(path, number, None)
+            if result is None:
+                ready = cli.prepare(path, number, page_sizes=sizes)
+                if ready is None:
+                    raise OSError('Cannot render the page.')
+                if not ready['staves']:
+                    row['mode'] = 'no-staff'
+                    continue
+                result = read_page(ready['clean'], ready['places'])
+                cli.attach_pdf_lyrics(path, number, ready, result, page_idx=number - 1)
+            row['mode'] = 'byzantine' if result.get('byzantine') else ('scan' if ready else 'vector')
+            row['notes'] = len(result['notes'])
+            marks = page_marks(result)
+            if ready and marks:
+                size = sizes.get(number, ready['grey'].shape[::-1])
+                marks = [_source_position(mark, ready, size) for mark in marks]
+            row['marks'] = marks
+            row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'])
+            group = 'byzantine' if result.get('byzantine') else 'western'
+            groups[group].append({k: result[k] for k in ('parts', 'names', 'key') if k in result})
+        except Exception as exc:
+            row['errors']['read'] = repr(exc)
+    for group, results in groups.items():
+        if len(results) < 2:
+            continue
+        try:
+            parts, names = join_pages(results)
+            failures = check_exports(parts, names)
+            if failures:
+                report['errors'][group] = failures
+        except Exception as exc:
+            report['errors'][group] = repr(exc)
+    return report
+
+
+def _jobs(inputs: list[Path], mode: str) -> list:
+    scores = defaultdict(set)
+    for source in inputs:
+        if source.is_file() and source.suffix == '.jsonl':
+            for line in source.read_text().splitlines():
+                item = json.loads(line)
+                scores[Path(item['pdf'])].add(int(item['page']))
+        elif source.is_dir():
+            for path in source.rglob('*'):
+                if path.suffix.lower() == '.pdf':
+                    scores[path] = set()
+        elif source.is_file():
+            scores[source] = set()
+        else:
+            raise FileNotFoundError(source)
+    return sorted(((p, sorted(nums), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sources', type=Path, nargs='+')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--mode', choices=['auto', 'vector', 'scan'], default='auto')
+    parser.add_argument('--jobs', type=int, default=4)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error('Enable Python assertions for the export checks.')
+    jobs = _jobs(args.sources, args.mode)
+    if not jobs:
+        parser.error('No input scores found.')
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    logging.getLogger('pdfminer').setLevel(logging.ERROR)
+    cv2.setNumThreads(1)
+    counts = Counter()
+    with args.out.open('x', encoding='utf-8') as output, mp.Pool(args.jobs, maxtasksperchild=100) as pool:
+        for i, report in enumerate(pool.imap_unordered(_audit, jobs), 1):
+            print(json.dumps(report, ensure_ascii=False), file=output, flush=True)
+            counts['hymn_errors'] += bool(report['errors'])
+            for page in report['pages']:
+                counts[page['mode']] += 1
+                counts['page_errors'] += bool(page['errors'])
+                counts['marks'] += len(page['marks'])
+            if not i % 100 or i == len(jobs):
+                print(f'{i}/{len(jobs)} scores. {dict(counts)}', flush=True)
+    return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback'] or counts['no-staff']))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
