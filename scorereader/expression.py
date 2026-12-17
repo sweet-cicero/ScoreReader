@@ -714,6 +714,7 @@ def _preceding_hyphen(ink, word: dict) -> bool:
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
+    from . import metronome
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
@@ -739,4 +740,6 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             dynamic_marks.extend(text_marks([word])[0])
     directions = vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
     _repeat_titles(ink, words, staves, directions)
+    if exe:
+        directions.extend(metronome.scan(layers, staves))
     return directions

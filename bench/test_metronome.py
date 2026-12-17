@@ -1,5 +1,6 @@
 """Check the beat, tempo, voice, and time of metronome marks."""
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from bench.audit_markings import check_exports
@@ -33,6 +34,29 @@ class MetronomeTest(unittest.TestCase):
                           fontname='F1') for i, c in enumerate(raw, 5)]
             mark, = metronome.vector(chars, {'F1'}, staves)
             self.assertEqual(mark['text'], label)
+
+    def test_scanned_tempo(self):
+        import cv2
+        import numpy as np
+
+        staves = [dict(x0=10, x1=390, rows=[110, 130, 150, 170, 190])]
+        ink = np.zeros((200, 400), np.uint8)
+        cv2.ellipse(ink, (55, 59), (8, 6), -25, 0, 360, 1, -1)
+        ink[20:60, 61:63] = 1
+        ink[48:51, 80:98] = 1
+        ink[56:59, 80:98] = 1
+        ink[40:68, 108:125] = 1
+        ink[40:68, 130:147] = 1
+        layers = dict(ink=ink, space=20)
+        with patch('scorereader.ocr._line', return_value=[('76', 2, 49, 95)]):
+            mark, = metronome.scan(layers, staves)
+            self.assertEqual(mark['text'], '♩ = 76')
+            ink[57:61, 52:59] = 0
+            ink[56:60, 69:73] = 1
+            mark, = metronome.scan(layers, staves)
+            self.assertEqual(mark['text'], '𝅗𝅥. = 76')
+            ink[56:59, 80:98] = 0
+            self.assertEqual(metronome.scan(layers, staves), [])
 
     def test_tempo_change(self):
         staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]

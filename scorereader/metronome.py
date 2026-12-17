@@ -93,3 +93,136 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         if mark:
             marks.append(mark)
     return marks
+
+
+def _scan_beat(ink, rect):
+    import cv2
+
+    x, y, w, h, _ = rect
+    glyph = ink[y:y + h, x:x + w]
+    # The stem is at the right edge above a head that spans most of the width.
+    if (glyph[:h // 2, :w // 2].mean() > 0.05 or glyph[:h // 2].any(axis=1).mean() < 0.85
+            or glyph[h // 2:].any(axis=0).mean() < 0.8):
+        return None
+    contours, hierarchy = cv2.findContours(glyph, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is not None and any(cv2.contourArea(c) >= 0.05 * w * w
+                                     for c, row in zip(contours, hierarchy[0]) if row[3] >= 0):
+        return '𝅗𝅥'
+    return '♩'
+
+
+def _speed(crop):
+    import cv2
+    from scorereader.ocr import _line
+
+    image = 255 - cv2.resize(crop * 255, (round(40 * crop.shape[1] / crop.shape[0]), 40))
+    image = cv2.copyMakeBorder(image, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        result = _line(image, lang='eng')
+    except OSError:
+        return None
+    if len(result) != 1:
+        return None
+    rate, _, _, confidence = result[0]
+    if confidence < 35 or not re.fullmatch(r'[1-9][0-9]{1,2}', rate):
+        return None
+    # Two holes in an italic eight can make OCR report a five.
+    if '5' in rate:
+        count = cv2.connectedComponents(1 - cv2.copyMakeBorder(crop, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0))[0]
+        if count - 2 == 2 * len(rate):
+            return '8' * len(rate)
+    return rate
+
+
+def _scan_rate(ink, rects, left, y, space):
+    import numpy as np
+
+    candidates = sorted(tuple(row) for row in rects if 0.25 * space < row[2] < 3 * space
+                        and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.56 * space)
+    digits = []
+    right = left
+    for x, top, w, h, _ in candidates:
+        if digits and x - right > 0.6 * space:
+            if not any(right <= px < x and abs(py - y) < 0.4 * space and pw >= 2 * ph
+                       for px, py, pw, ph, _ in rects):
+                break
+        if x - right > 1.75 * space:
+            break
+        digits.append((x, top, w, h))
+        right = x + w
+    if len(digits) >= 4 and digits[-1][3] > 1.10 * digits[0][3] and digits[-1][2] < 0.55 * digits[0][3]:
+        # A closing bracket can share the upper edge of the first digit.
+        right = digits[-2][0] + digits[-2][2]
+        digits.pop()
+    if not 2 <= len(digits) <= 6:
+        return None
+    left = digits[0][0]
+    top = min(t for _, t, _, _ in digits)
+    bottom = max(t + h for _, t, _, h in digits)
+    if min(h for _, _, _, h in digits) < 0.7 * (bottom - top):
+        return None
+    crop = ink[top:bottom, left:right]
+    h, w = crop.shape
+    # A short dash between numbers can touch the next digit. Read the two speeds separately.
+    if w >= 2.2 * h:
+        thin = crop.sum(axis=0) <= 0.24 * h
+        edges = np.flatnonzero(np.diff(np.r_[False, thin, False]))
+        for a, b in edges.reshape(-1, 2):
+            if not (0.24 * h < b - a < 1.4 * h and a >= 0.75 * h and w - b >= 0.75 * h):
+                continue
+            band = crop[round(0.25 * h):round(0.82 * h), a:b]
+            if band.sum(axis=1).max() >= 0.34 * (b - a):
+                # A slanted digit can extend beyond the dense columns.
+                a = max((x + width - left for x, _, width, _ in digits if x + width - left <= (a + b) / 2), default=a)
+                b = min((x - left for x, _, _, _ in digits if (a + b) / 2 <= x - left <= b), default=b)
+                lo, hi = _speed(crop[:, :a]), _speed(crop[:, b:])
+                if lo and hi and int(lo) < int(hi):
+                    return lo + '-' + hi, top, right, bottom
+                return None
+    if len(digits) <= 3:
+        rate = _speed(crop)
+        if rate and len(rate) == len(digits):
+            return rate, top, right, bottom
+    return None
+
+
+def scan(layers: dict, staves: list[dict]) -> list[dict]:
+    """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
+    import cv2
+    import numpy as np
+
+    ink, space = layers['ink'], layers['space']
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    if not len(rects):
+        return []
+    xs, ys, ws, hs, areas = rects.T
+    bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs < 0.33 * space)
+                 & (hs < ws * 0.32) & (areas > 0.55 * ws * hs)]
+    marks = []
+    for x, top, w, h, _ in bars:
+        lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.15 * space)
+                     & (bars[:, 1] > top + h) & (bars[:, 1] - top <= 0.68 * space)]
+        if not len(lower):
+            continue
+        y = (top + lower[0, 1] + lower[0, 3]) / 2
+        before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
+        for rect in before:
+            left, btop, width, height, _ = rect
+            if not (0.35 * space <= width <= 1.6 * space and 1.3 * space <= height <= 4 * space
+                    and 1.8 * width <= height <= 5 * width and y < btop + height < y + 1.3 * space):
+                continue
+            beat = _scan_beat(ink, rect)
+            if not beat:
+                continue
+            if any(left + width <= px and abs(py + ph / 2 - (btop + height - width / 3)) < 0.4 * space
+                   and 0.08 * space <= pw <= 0.45 * space and 0.6 * pw < ph < 1.5 * pw for px, py, pw, ph, _ in before):
+                beat += '.'
+            after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
+            digits = _scan_rate(ink, after, x + w, y, space)
+            if digits:
+                rate, t, right, bottom = digits
+                mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {rate}')
+                if mark:
+                    marks.append(mark)
+                    break
+    return marks
