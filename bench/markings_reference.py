@@ -47,7 +47,14 @@ _OTHER = {
                  'f': 'flat', 'a': 'treble', 'b': 'bass', 'i': 'head', 'j': 'head', 'k': 'head'},
     'Sonata': {'♭': 'flat', '♯': 'sharp', '♮': 'natural'},
 }
-_FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys()
+# These subsets use U+FFFD for all glyphs. Use measured advances in thousandths
+# of an em only after a clef and noteheads identify the font.
+_SUBSET_WIDTHS = {
+    'MaestroSubset': {708: 'treble', 709: 'treble', 723: 'bass', 319: 'head', 328: 'head',
+                      209: 'flat', 210: 'flat', 236: 'sharp', 198: 'natural', 435: 'natural'},
+    'Emmentaler': {641: 'treble', 670: 'bass', 329: 'head', 346: 'head', 498: 'head', 274: 'sharp'},
+}
+_FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys() | _SUBSET_WIDTHS.keys()
 _ARROWS = {'flat-up': 'flat', 'sharp-down': 'sharp'}
 _ACCIDENTALS = {'sharp', 'flat', 'natural', *_ARROWS}
 _TERMS = {
@@ -88,6 +95,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     """Check the advance in em units for subset fonts that reuse a code."""
     if font in _SMUFL_FONTS:
         return _SMUFL.get(code)
+    if font in _SUBSET_WIDTHS and code == 0xFFFD:
+        return _SUBSET_WIDTHS[font].get(round(width * 1000))
     ch = chr(code - 0xF000 if 0xF000 <= code <= 0xF0FF else code)
     if font == 'Sonata' and code == 0xFFFD:
         return {611: 'treble', 300: 'head', 417: 'accent', 182: 'breath-mark'}.get(round(width * 1000))
@@ -327,7 +336,7 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
                and abs(y - a['y']) < 0.06 * size for a in arrows):
             continue
         # The baseline of an arrow glyph can shift relative to the note font.
-        tolerance = 0.10 if sign['mark'] in _ARROWS else 0.05
+        tolerance = 0.10 if sign.pop('_parenthesized', False) or sign['mark'] in _ARROWS else 0.05
         same_pitch = [h for h in heads if abs(h['y'] - y) < size * tolerance and 0 < h['x'] - x <= size]
         # A PDF can draw each voice separately. Its adjacent sign and head can
         # belong together even when the other voice has a closer head.
@@ -411,9 +420,10 @@ def _above_vowel(mark: dict, spans: list[dict]) -> bool:
 def _subset_fonts(spans: list[dict]) -> dict:
     """Require both a clef and noteheads before interpreting anonymous font codes."""
     codes = {}
+    replacements = {}
     for span in spans:
         name, size = span['font'], span['size']
-        if size <= 0 or not name.startswith(('CIDFont+', 'TT', 'font')):
+        if size <= 0 or not name.startswith(('CIDFont+', 'TT', 'font', 'F0', 'Emmentaler-')):
             continue
         # Some PDF writers assign the same subset name to music and lyric
         # fonts. Only the matching size carries the music notation.
@@ -421,6 +431,8 @@ def _subset_fonts(spans: list[dict]) -> dict:
         widths = codes.setdefault(key, {})
         for code, _, _, box in span['chars']:
             widths[code] = (box[2] - box[0]) / size
+            if code == 0xFFFD:
+                replacements.setdefault(key, set()).add(round(widths[code] * 1000))
     aliases = {}
     for name, widths in codes.items():
         if widths.keys() & {0xE050, 0xE052, 0xE062} and widths.keys() & {0xE0A3, 0xE0A4}:
@@ -430,9 +442,18 @@ def _subset_fonts(spans: list[dict]) -> dict:
         elif (abs(widths.get(ord('&'), 0) - 0.709) < 0.002
               and abs(widths.get(ord('œ'), 0) - 0.319) < 0.002):
             aliases[name] = 'Maestro'
+        elif (abs(widths.get(ord('&'), 0) - 0.681) < 0.002
+              and abs(widths.get(ord('œ'), 0) - 0.358) < 0.002):
+            aliases[name] = 'EngraverFontSet'
         elif (abs(widths.get(ord('a'), 0) - 0.535) < 0.002
               and abs(widths.get(ord('k'), 0) - 0.244) < 0.002):
             aliases[name] = 'NWC2STDA'
+        elif name in replacements:
+            sizes = replacements[name]
+            if sizes & {708, 709, 723} and {319, 328} <= sizes:
+                aliases[name] = 'MaestroSubset'
+            elif sizes & {641, 670} and {329, 346} <= sizes:
+                aliases[name] = 'Emmentaler'
     return aliases
 
 
@@ -519,6 +540,8 @@ def _page(spans: list[dict]) -> dict:
             y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
             entry = _entry(mark, x + width / 2, y, size)
+            if font == 'Maestro' and code == ord('['):
+                entry['_parenthesized'] = True
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
                 continue
             target.append(entry)

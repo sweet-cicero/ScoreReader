@@ -134,6 +134,16 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_glyph('Maestro', 0xFFFD, 0.390), 'accent')
         self.assertIsNone(_glyph('Maestro', 0xFFFD, 0.210))
 
+    def test_unmapped_glyphs(self):
+        for name, widths in [('TT01', [709, 319, 328, 236]), ('Emmentaler-23', [641, 329, 346, 274])]:
+            spans = [_run(name, '\ufffd', x=x, width=w / 50) for x, w in zip((0, 45, 85, 78), widths)]
+            self.assertEqual(_page(spans[1:])['marks'], [])
+            self.assertEqual(_page(spans)['marks'][0]['mark'], 'sharp')
+
+    def test_parenthesized_sharp(self):
+        spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
+        self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
+
     def test_staccato_and_duration_dots(self):
         heads = [_run('Maestro', 'œ', x=x) for x in (50, 75, 100)]
         rhythm = [_run('Maestro', '.', x=x) for x in (58, 83, 108)]
