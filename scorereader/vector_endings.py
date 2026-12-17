@@ -28,6 +28,17 @@ def brackets(page) -> list[Bracket]:
                 col = (x + u) / 2
                 hooks.setdefault(round(col), []).append((col, min(y, v), abs(y - v)))
 
+    # Some PDF writers fill a thin rectangle for each side of the bracket.
+    for box in getattr(page, 'rects', ()):
+        if not box.get('fill'):
+            continue
+        x, u, y, v = box['x0'], box['x1'], box['top'], box['bottom']
+        if 0 < v - y <= 1.2 and u - x >= 4:
+            lines.append(((y + v) / 2, x, u))
+        elif 0 < u - x <= 1.2 and v - y >= 4:
+            col = (x + u) / 2
+            hooks.setdefault(round(col), []).append((col, y, v - y))
+
     def depth(x, y):
         nearby = (hooks.get(col, ()) for col in range(round(x) - 1, round(x) + 2))
         return max((h for u, v, h in chain.from_iterable(nearby) if abs(x - u) <= 0.6 and abs(y - v) <= 0.6), default=0)
@@ -37,7 +48,7 @@ def brackets(page) -> list[Bracket]:
     for y, x0, x1 in sorted(set(lines)):
         if spans:
             prev = spans[-1]
-            if abs(y - prev.y) <= 0.25 and prev.x0 <= x0 <= prev.x1 + 0.75:
+            if abs(y - prev.y) <= 0.25 and prev.x0 <= x0 <= prev.x1 + 1.0:
                 if x1 <= prev.x1:
                     continue
                 if not prev.right and not depth(x0, y):
@@ -60,6 +71,8 @@ def _number(text: str) -> str | None:
     """Expand only the passes that the score gives explicitly."""
     if text.lower().endswith(' ending'):
         return _ORDINALS.get(text.lower().removesuffix(' ending'))
+    if re.fullmatch(r'(?:[1-9]\. +)+[1-9]\.', text):
+        text = re.sub(r' +', ',', text)
     if re.search(r'[0-9]\.? +[0-9]', text):
         return None
     text = re.sub('[–—−]', '-', text.replace(' ', ''))
@@ -79,6 +92,17 @@ def _label(line: Bracket, words: list[dict], gap: float) -> tuple[str, float] | 
     row = sorted((w for w in words if line.x0 - 0.2 * gap <= w['x0'] < line.x1
                   and 0.6 * gap <= (w['top'] + w['bottom']) / 2 - line.y <= 2.6 * gap), key=lambda w: w['x0'])
     if max(line.left, line.right) >= 1.2 * gap:
+        # A heading such as "1st and 2nd Ending" can sit near the right hook.
+        for i, word in enumerate(row):
+            if word['text'].lower() != 'ending' or not i:
+                continue
+            group = row[i - 3:i + 1] if i >= 3 and row[i - 2]['text'].lower() == 'and' else row[i - 1:i + 1]
+            if any(b['x0'] - a['x1'] > gap or abs(b['bottom'] - a['bottom']) > 0.4 * gap
+                   for a, b in zip(group, group[1:])):
+                continue
+            passes = [_ORDINALS.get(w['text'].lower(), '') for w in group[::2]]
+            if all(passes) and (number := _number(','.join(passes))):
+                return number, line.x0
         for i, word in enumerate(row):
             # A tuplet number usually sits in the center.
             if word['x0'] - line.x0 > min(4.3 * gap, 0.25 * (line.x1 - line.x0)):
@@ -94,7 +118,8 @@ def _label(line: Bracket, words: list[dict], gap: float) -> tuple[str, float] | 
                 if nxt['x0'] - end > gap or abs(nxt['bottom'] - word['bottom']) > 0.4 * gap:
                     break
                 if not (text.endswith((',', '-', '–', '—', '−')) or nxt['text'].startswith((',', '-', '–', '—', '−'))
-                        or nxt['text'].lower() == 'ending'):
+                        or nxt['text'].lower() == 'ending'
+                        or text.endswith('.') and re.fullmatch(r'[1-9]\.', nxt['text'])):
                     if nxt['text'][:1].isdigit():
                         return None
                     break
@@ -135,7 +160,7 @@ def attach(parts: list[list[dict]], staves: list[dict], words: list[dict], lines
     systems = {}
     for staff in staves:
         systems.setdefault(staff['system'], staff)
-    lines = sorted(lines, key=lambda line: line.x0)
+    lines = sorted(lines, key=lambda line: (line.x0, -line.x1))
     endings = []
     continuation = None
     for system, staff in systems.items():
@@ -145,9 +170,9 @@ def attach(parts: list[list[dict]], staves: list[dict], words: list[dict], lines
         gap = staff['gap']
         part = parts[staff['number']]
         for line in lines:
-            if not (1.8 * gap <= staff['top'] - line.y <= 6.5 * gap and line.x1 - line.x0 >= 4 * gap
-                    and staff['x0'] - gap <= line.x0 and line.x1 <= staff['x1'] + gap
-                    and max(line.left, line.right) <= 6.5 * gap):
+            if not (1.8 * gap <= staff['top'] - line.y <= 7.5 * gap and line.x1 - line.x0 >= 4 * gap
+                    and staff['x0'] - 3 * gap <= line.x0 and line.x1 <= staff['x1'] + 3 * gap
+                    and max(line.left, line.right) <= 7.5 * gap):
                 continue
             if any(s['x0'] < line.x1 and s['x1'] > line.x0 and any(abs(y - line.y) < 0.2 * gap for y in s['lines'])
                    for s in staves):

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scorereader import vector
+from scorereader import vector, vector_endings
 
 
 def _path(*points, curved=False):
@@ -90,6 +90,29 @@ class VectorEndingsTest(unittest.TestCase):
         part, = _read(paths, [_word('1,', 105), _word('3', 115)], rest=True)['parts']
         self.assertFalse(part[1]['notes'])
         self.assertEqual(_edges(part), [(1, '1,3', None, None), (2, None, '1,3', True)])
+
+    def test_thin_rectangles_form_a_split_bracket(self):
+        def box(x0, top, x1, bottom):
+            return dict(x0=x0, x1=x1, top=top, bottom=bottom, fill=True)
+
+        boxes = [box(100, 80, 101, 94), box(100, 80, 160, 81), box(160, 80, 200, 81), box(199, 80, 200, 94)]
+        page = SimpleNamespace(lines=[], curves=[], rects=boxes)
+        line, = vector_endings.brackets(page)
+        self.assertEqual((line.x0, line.x1, line.left, line.right), (100, 200, 14, 14))
+        boxes.append(box(100, 94, 200, 95))
+        self.assertEqual(vector_endings.brackets(page), [])
+
+    def test_ordinals_near_the_right_hook(self):
+        paths = [_path((100, 80), (300, 80), (300, 95))]
+        words = [_word('1st', 210), _word('and', 224), _word('2nd', 238), _word('Ending', 252)]
+        part, = _read(paths, words)['parts']
+        self.assertEqual(_edges(part), [(1, '1,2', None, None), (2, None, '1,2', True)])
+        self.assertEqual(_edges(_read(paths, words[:-1])['parts'][0]), [])
+
+    def test_numbered_passes_on_a_tall_bracket(self):
+        paths = [_path((100, 97), (100, 64), (313, 64))]
+        part, = _read(paths, [_word('1.', 105, 72), _word('2.', 115, 72)])['parts']
+        self.assertEqual(_edges(part), [(1, '1,2', None, None), (2, None, '1,2', True)])
 
     def test_centered_tuplet_and_ambiguous_digits(self):
         path = _path((200, 95), (200, 80), (240, 80), (240, 95))
