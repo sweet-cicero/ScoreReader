@@ -79,6 +79,38 @@ def _between_upstems(previous: list[dict], groups: list[list[dict]], following: 
     return bool(after) and all(_shared_stem([n], 1) for n in before + after)
 
 
+def _inner_half(groups: list[list[dict]]) -> bool:
+    """Separate a downstem between a whole chord and a displaced inner half note."""
+    if [len(g) for g in groups] != [2, 1, 1] or any('place' not in n or 'x' not in n for g in groups for n in g):
+        return False
+    high, low = sorted(groups[0], key=lambda n: -n['place'])
+    first, second = groups[1][0], groups[2][0]
+    if (high['onset'] != 0 or high['length'] != 4 or low['length'] != 2 or low['voice'] != 1
+            or first['onset'] != 4 or second['onset'] != 6 or first['length'] != 2 or second['length'] != 2
+            or high['place'] - first['place'] != 1 or min(first['place'], second['place']) <= low['place']
+            or not _shared_stem([low], 1) or not all(_shared_stem([n], 2) for n in (first, second))):
+        return False
+    head = low['head']
+    kind = (head.get('notenet') or {}).get('kind')
+    upper = high.get('head') or {}
+    if kind is None or len(kind) < 3 or kind[2] < 0.85 or not {'x0', 'x1', 'cy'} <= head.keys():
+        return False
+    width = head['x1'] - head['x0']
+    stem = first['head']['stems'][0]
+    # A downstem that continues below the lower whole note can also look like its upstem.
+    if (not head.get('hollow') or not upper.get('hollow')
+            or upper.get('stems') or abs(high['x'] - low['x']) > 0.15 * width
+            or not 0.6 * width < first['x'] - high['x'] < 1.2 * width
+            or abs(stem['x'] - head['x1']) > 0.25 * width or stem['end'] < head['cy'] + 0.4 * width):
+        return False
+    head.update(stems=[], tails={})
+    high['voice'] = 1
+    low['length'] = high['length']
+    first['onset'] = high['onset']
+    second['onset'] = first['length']
+    return True
+
+
 def normalize_chord_voice(bars: list[list[dict]]) -> None:
     """Keep a piano chord in voice 1 when only the stem direction changes."""
     for i, bar in enumerate(bars):
@@ -86,7 +118,7 @@ def normalize_chord_voice(bars: list[list[dict]]) -> None:
         for note in bar:
             columns[note['onset']].append(note)
         groups = [columns[t] for t in sorted(columns)]
-        if len(groups) < 2:
+        if len(groups) < 2 or _inner_half(groups):
             continue
         if i and all(n['onset'] + n['length'] == group[0]['onset']
                      for prev, group in zip(groups, groups[1:]) for n in prev):

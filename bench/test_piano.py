@@ -71,6 +71,28 @@ class PianoVoiceTest(unittest.TestCase):
         return [dict(voice=voice, midi=pitch, onset=onset, length=length, head=dict(stems=[dict(stem)]))
                 for pitch in pitches]
 
+    def displaced(self, x=56, whole=0.9):
+        high, low = self.chord(0, 2, [69], 4)[0], self.chord(0, 1, [62], 2)[0]
+        first, second = self.chord(4, 2, [67], 2)[0], self.chord(6, 2, [66], 2)[0]
+        high.update(place=5, x=40, head=dict(hollow=True, stems=[]))
+        low.update(place=1, x=40)
+        low['head'].update(hollow=True, cy=60, x0=30, x1=50, notenet=dict(kind=[0, 1 - whole, whole]))
+        low['head']['stems'][0].update(x=50, end=30)
+        first.update(place=4, x=x)
+        first['head']['stems'][0]['x'] = x - 6
+        second.update(place=3, x=150)
+        notes = [high, low, first, second]
+        piano.normalize_chord_voice([notes])
+        return [(n['voice'], n['onset'], n['length']) for n in notes]
+
+    def test_displaced_half_note_between_whole_notes(self):
+        self.assertEqual(self.displaced(), [(1, 0, 4), (1, 0, 4), (2, 0, 2), (2, 2, 2)])
+
+    def test_keep_separate_stems(self):
+        expected = [(2, 0, 4), (1, 0, 2), (2, 4, 2), (2, 6, 2)]
+        self.assertEqual(self.displaced(x=75), expected)
+        self.assertEqual(self.displaced(whole=0.2), expected)
+
     def test_change_of_stem_direction(self):
         first = self.chord(0, 1, [60, 67], 3)
         second = self.chord(3, 2, [64, 71])
