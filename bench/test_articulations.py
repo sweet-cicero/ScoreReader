@@ -193,6 +193,12 @@ class ArticulationTest(unittest.TestCase):
         cv2.line(self.bare, (533, 59), (533, 75), 1, 2)
         self.assertEqual(self.read(), [(460, 'breath-mark')])
 
+    def test_no_breath_mark_inside_a_tall_fermata(self):
+        cv2.circle(self.bare, (505, 65), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 65), (510, 74), (507, 79), (501, 83)])], False, 1, 2)
+        cv2.ellipse(self.bare, (505, 75), (26, 40), 0, 180, 360, 1, 2)
+        self.assertEqual(self.read(), [])
+
     def test_no_marks_without_heads(self):
         self.assertEqual(detect({}, [self.staff], []), [])
 

@@ -44,7 +44,7 @@ def _comma(piece: np.ndarray) -> bool:
 
 def _inside_arc(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
     """Check both sides of a curved fermata above or below the dot."""
-    r = round(1.6 * sp)
+    r = round(2 * sp)
     cx, cy = round(x), round(y)
     if min(cx, cy) < r or cx + r >= bare.shape[1] or cy + r >= bare.shape[0]:
         return False
