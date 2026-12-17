@@ -54,7 +54,8 @@ _OTHER = {
 _SUBSET_WIDTHS = {
     'MaestroSubset': {708: 'treble', 709: 'treble', 723: 'bass', 319: 'head', 328: 'head',
                       209: 'flat', 210: 'flat', 236: 'sharp', 198: 'natural', 435: 'natural'},
-    'Emmentaler': {641: 'treble', 670: 'bass', 329: 'head', 346: 'head', 498: 'head', 274: 'sharp'},
+    'Emmentaler': {641: 'treble', 670: 'bass', 671: 'bass', 329: 'head', 346: 'head',
+                   498: 'head', 501: 'head', 274: 'sharp', 275: 'sharp'},
     'Anastasia': {611: 'treble', 687: 'bass', 300: 'head', 412: 'head', 198: 'flat',
                   224: 'sharp', 658: 'fermata'},
 }
@@ -480,7 +481,7 @@ def _subset_fonts(spans: list[dict]) -> dict:
             sizes = replacements[name]
             if sizes & {708, 709, 723} and {319, 328} <= sizes:
                 aliases[name] = 'MaestroSubset'
-            elif sizes & {641, 670} and {329, 346} <= sizes:
+            elif sizes & {641, 670, 671} and {329, 346} <= sizes:
                 aliases[name] = 'Emmentaler'
     return aliases
 

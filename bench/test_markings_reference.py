@@ -147,7 +147,8 @@ class ReferenceTest(unittest.TestCase):
         self.assertIsNone(_glyph('Maestro', 0xFFFD, 0.210))
 
     def test_unmapped_glyphs(self):
-        for name, widths in [('TT01', [709, 319, 328, 236]), ('Emmentaler-23', [641, 329, 346, 274])]:
+        for name, widths in [('TT01', [709, 319, 328, 236]), ('Emmentaler-23', [641, 329, 346, 274]),
+                             ('Emmentaler-26', [671, 329, 346, 275])]:
             spans = [_run(name, '\ufffd', x=x, width=w / 50) for x, w in zip((0, 45, 85, 78), widths)]
             self.assertEqual(_page(spans[1:])['marks'], [])
             self.assertEqual(_page(spans)['marks'][0]['mark'], 'sharp')
