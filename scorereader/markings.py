@@ -1,7 +1,7 @@
 """Place score directions and note markings on the events that carry them."""
 from __future__ import annotations
 
-from .dynamics import _staff
+from .dynamics import _end, _staff
 
 DIRECTIONS = {
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
@@ -13,7 +13,7 @@ DIRECTIONS = {
     'meno-mosso': 'meno mosso', 'dolce': 'dolce', 'espressivo': 'espressivo',
     'cantabile': 'cantabile', 'marcato': 'marcato', 'legato': 'legato',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto',
-    'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.',
+    'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
@@ -64,11 +64,18 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             continue
         i, side, space = owner
         bars = staff_bars.get(i, [])
-        match = _target(bars, symbol, side, space)
-        if match is None:
-            continue
-        bi, event = match
-        onset, voice = event['onset'], int(event.get('voice', 1))
+        if mark == 'repeat':
+            # The instruction and its dynamic level apply after the last voice releases the note.
+            end = _end(bars)
+            if end is None:
+                continue
+            bi, onset, voice = end.bar, end.onset, end.voice
+        else:
+            match = _target(bars, symbol, side, space)
+            if match is None:
+                continue
+            bi, event = match
+            onset, voice = event['onset'], int(event.get('voice', 1))
         key = (i, bi, onset, voice, mark)
         if key in seen:
             continue

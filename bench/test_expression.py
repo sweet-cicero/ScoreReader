@@ -5,7 +5,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from scorereader import expression
+from scorereader import dynamics, expression, markings
 from scorereader.markings import DIRECTIONS
 
 
@@ -54,6 +54,22 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(mark['target_x'], _STAVES[0]['x0'])
             self.assertEqual(mark['x'], x + 35)
 
+    def test_repeat_with_dynamic_beyond_the_barline(self):
+        words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
+        marks = expression.vector(words, _STAVES)
+        self.assertEqual(expression.without_markings(words, marks), [])
+        levels = [dict(mark='mf', x=654, y=76)]
+        dynamics.link_repeats(levels, marks)
+        bars = {0: [dict(notes=[dict(x=420, voice=1, onset=0, length=4),
+                                dict(x=460, voice=2, onset=1, length=2)])]}
+        repeat, = markings.attach(_STAVES, bars, marks)
+        level, = dynamics.attach(_STAVES, bars, levels)
+        self.assertEqual(repeat['text'], 'Repeat the last verse,')
+        for item in (repeat, level):
+            self.assertEqual((item['onset'], item['voice'], item['placement']), (4, 1, 'above'))
+        self.assertEqual(expression.vector([_word('repeat', 100)], _STAVES), [])
+        self.assertEqual(expression.vector([_word('we', 502), *words], _STAVES), [])
+
 
 class ScanTest(unittest.TestCase):
     def test_no_ocr(self):
@@ -86,6 +102,12 @@ class ScanTest(unittest.TestCase):
         marks = expression.scan({'ink': ink, 'space': 20}, staves, dynamics)
         self.assertCountEqual([m['mark'] for m in dynamics], ['cresc.', 'dim.', 'decresc.'])
         self.assertEqual([m['mark'] for m in marks], [expression.normalize(text) for text in labels])
+
+        ink.fill(0)
+        cv2.putText(ink, 'Repeat the hymn,', (520, 240), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        short = dict(rows=[100, 120, 140, 160, 180], x0=20, x1=500)
+        repeat, = expression.scan({'ink': ink, 'space': 20}, [short])
+        self.assertEqual((repeat['mark'], repeat['target_x']), ('repeat', 500))
 
 
 if __name__ == '__main__':

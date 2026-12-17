@@ -18,6 +18,11 @@ _NAMES.update({
 })
 _STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
+_REPEAT = re.compile(
+    r'repeat (?:(?:(?:the|this) )?(?:[a-z]+ ){0,3}'
+    r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|troparion|kathisma|antiphon)'
+    r'|once|twice|(?:two|three|four) times|as (?:needed|necessary))'
+)
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
     'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
@@ -32,6 +37,8 @@ def normalize(text: str) -> str | None:
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
     key = re.sub(r'^d ([cs])\b', r'd\1', key)
     key = re.sub(r'^d([cs])al\b', r'd\1 al', key)
+    if _REPEAT.fullmatch(key):
+        return 'repeat'
     for prefix in _MODIFIERS:
         if key.startswith(prefix):
             key = key[len(prefix):]
@@ -49,7 +56,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     match = None
     first = row[start]
     height = first['bottom'] - first['top']
-    for j in range(start, min(start + 5, len(row))):
+    for j in range(start, min(start + 6, len(row))):
         word = row[j]
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
             break
@@ -68,6 +75,10 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    if mark == 'repeat':
+        # Do not turn a word in prose into a command to repeat the music.
+        return bool((before and word['x0'] - before['x1'] < height)
+                    or (after and after['x0'] - row[end - 1]['x1'] < height))
     if mark == 'fine':
         # A lyric can contain "fine linen". A standalone Fine usually has a capital F.
         if not word['text'].strip('(').startswith('F'):
@@ -125,9 +136,17 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 lines = staff['lines'] if 'lines' in staff else staff['rows']
                 space = (lines[4] - lines[0]) / 4
                 opening = index == 0 and mark in _TEMPOS and _opening(x0, x1, y, staff, space)
-                if space <= 0 or not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
+                if space <= 0:
                     continue
                 distance = abs(y - lines[2]) / space
+                if mark == 'repeat':
+                    # A short system can leave the entire instruction beyond the final barline.
+                    if (x0 <= staff['x1'] + 6 * space and x1 >= staff['x1'] - 2 * space
+                            and distance <= 12 and 0.38 * space <= height <= 4.5 * space):
+                        choices.append((distance, index, space, False))
+                    continue
+                if not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
+                    continue
                 # The first tempo can sit over the part labels at the left edge of a system.
                 reach = 18 if y < lines[0] and abs(x0 - staff['x0']) <= 4 * space else 12
                 if distance >= 2.1 and (opening or distance <= reach) and 0.38 * space <= height <= 4.5 * space:
@@ -139,6 +158,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 if opening:
                     target = staves[0]['x0']
+                elif mark == 'repeat':
+                    target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=[x0, top, x1, bottom]))
     return marks
@@ -193,7 +214,9 @@ def _crops(ink, space: float, staves: list[dict]):
         cx, cy = x + w / 2, y + h / 2
         d = min((abs(s['rows'][2] - cy) for s in staves if s['x0'] - space <= cx <= s['x1'] + space),
                 default=float('inf'))
-        if not (2.35 * space <= d <= 18 * space or _opening(x, x + w, cy, staves[0], space)):
+        beyond = any(s['x1'] < cx <= s['x1'] + 45 * space and abs(s['rows'][2] - cy) <= 12 * space
+                     for s in staves)
+        if not (beyond or 2.35 * space <= d <= 18 * space or _opening(x, x + w, cy, staves[0], space)):
             continue
         crop = ink[y:y + h, x:x + w]
         if 0.07 <= cv2.countNonZero(crop) / crop.size <= 0.63:
