@@ -99,6 +99,29 @@ class DynamicsTest(unittest.TestCase):
             rise, level, fall = attach([staff], {0: bars}, marks)
             self.assertEqual((rise['end_onset'], level['onset'], fall['onset']), (expected, expected, 4))
 
+    def test_crescendo_reaches_a_level_before_a_rest(self):
+        staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 190, 400])
+        marks = [dict(mark='crescendo', x=90, x2=146, y=160), dict(mark='mf', x=165, y=160)]
+        for rest in (True, False):
+            bars = [dict(notes=[dict(x=90, onset=0, length=4)]),
+                    dict(notes=[dict(x=208, onset=0, length=1, rest=rest)])]
+            rise, level = attach([staff], {0: bars}, marks)
+            self.assertEqual((level['bar'], level['onset']), (0, 4) if rest else (1, 0))
+            if rest:
+                self.assertEqual((rise['end_bar'], rise['end_onset']), (0, 4))
+
+    def test_wedge_during_a_full_measure_of_rest(self):
+        for system, length, x, expected in [(0, 4, 137, 2), (1, 4, 137, 0), (0, 3, 137, 0), (0, 4, 118, 0)]:
+            staves = [dict(x0=10, x1=400, rows=list(range(y, y + 50, 10)), barlines=[10, 190, 400],
+                           system=s, number=i) for i, (y, s) in enumerate([(60, system), (170, 0)])]
+            rest = dict(x=215, onset=0, length=2, rest=True)
+            bars = {0: [dict(notes=[dict(x=50, onset=0, length=2), dict(x=137, onset=2, length=length - 2)]),
+                        dict(notes=[rest])],
+                    1: [dict(notes=[dict(x=100, onset=0, length=4, rest=True)]), dict(notes=[rest])]}
+            mark, = attach(staves, bars, [dict(mark='diminuendo', x=x, x2=186, y=245)])
+            self.assertEqual((mark['staff'], mark['onset'], mark['end_bar']), (1, expected, 1))
+            self.assertEqual(bars[1][0]['dynamics'][0]['onset'], expected)
+
     def test_piano_at_a_whole_note_release(self):
         staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], barlines=[10, 130, 260, 400])
         marks = [dict(mark='diminuendo', x=90, x2=225, y=80), dict(mark='p', x=245, y=80)]

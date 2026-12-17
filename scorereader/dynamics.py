@@ -1527,10 +1527,40 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                     break
 
 
+def _rest_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
+                staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor:
+    """Use a sung beat to time a wedge printed under a full measure of rest."""
+    system = staves[i].get('system')
+    if (system is None or first.onset or first.length < 2 or first.bar + 1 != last.bar or last.onset
+            or any(p.bar == first.bar and not p.rest for p in anchors[i])):
+        return first
+    if not any(abs(edge - symbol['x2']) < space for edge in staves[i].get('barlines', ())):
+        return first
+    beats = set()
+    for k, points in anchors.items():
+        if k == i or staves[k].get('system') != system:
+            continue
+        bar = [p for p in points if p.bar == first.bar]
+        if not bar or max(p.onset + p.length for p in bar) != first.length:
+            continue
+        beats.update(p.onset for p in bar if not p.rest and abs(p.x - symbol['x']) < space)
+    if len(beats) == 1:
+        onset, = beats
+        if 0 < onset < first.length:
+            return replace(first, onset=onset, length=first.length - onset, x=symbol['x'])
+    return first
+
+
 def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
-    """A diminuendo can reach piano at the release of a held chord before a barline."""
+    """Keep a level at the release of a held chord before a barline."""
     for j, (i, level, point, _, side, space) in enumerate(events):
-        if level['mark'] not in ('p', 'pp', 'ppp') or 'rows' not in staves[i]:
+        if 'rows' not in staves[i] or level['mark'] not in LEVELS or level.get('repeat'):
+            continue
+        if level['mark'] in ('p', 'pp', 'ppp'):
+            change = 'diminuendo'
+        elif point.rest and not point.onset and level['mark'] in ('mf', 'f', 'ff', 'fff'):
+            change = 'crescendo'
+        else:
             continue
         x = level['x']
         edge = min((e for e in staves[i].get('barlines', ()) if e > x), default=None)
@@ -1541,11 +1571,13 @@ def _release_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
         if (not note or note.rest or note.onset or note.length != 4 or x - note.x < 5 * space
                 or x - note.x < 1.4 * (edge - x) or any(note.x < e < x for e in staves[i]['barlines'])):
             continue
+        if change == 'crescendo' and (point.bar != note.bar + 1 or point.x <= edge):
+            continue
         # Keep a beat established by another voice during the sustained chord.
         if point.bar == note.bar and 0 < point.onset < note.length:
             continue
         for index, (k, wedge, start, end, position, gap) in enumerate(events):
-            if (k == i and position == side and wedge['mark'] == 'diminuendo'
+            if (k == i and position == side and wedge['mark'] == change
                     and abs(level['y'] - wedge['y']) <= 2 * space and 0 < x - wedge['x2'] < 5 * space
                     and start.time <= note.time and end.time >= note.time and start.voice == note.voice):
                 release = replace(note, onset=note.length, x=x, length=Fraction(0), voice=start.voice)
@@ -2890,6 +2922,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
             if first.rest and 'rows' in staves[i]:
+                first = _rest_start(i, symbol, first, last, space, staves, anchors)
                 # A rest can separate the printed level from the first sung triplet.
                 for level, attack, placement in levels:
                     if (placement == side and attack.voice == first.voice and attack.bar == first.bar
