@@ -154,3 +154,21 @@ def test_abc_parentheses_keep_one_accidental_per_pitch():
         assert_abc_markings(parts, parse_abc(abc.replace('[r:()1] ', '')))
     result = dict(layers=_scene(), notes=[dict(notes[1], bar=0, staff=0, x=172, place=-4)])
     assert page_marks(result)[0]['parentheses'] is True
+
+
+def test_flat_pitch_requires_ink_at_the_higher_staff_position():
+    from unittest.mock import patch
+    from scorereader import scan_signs
+
+    layers = _scene()
+    upper = _note(layers, 195, 160, 'up')
+    upper.update(sign=-1, x0=177, x1=213, y0=155, y1=165)
+    lower = _note(layers, 195, 184, 'down')
+    reference = _note(layers, 330, 144, 'up')
+    reference.update(sign=-1, x0=310, x1=350, y0=130, y1=158)
+    with patch.object(scan_signs, '_flat_place', return_value=-1):
+        recover(layers, [upper, lower, reference])
+        assert upper['place'] == -2
+        cv2.ellipse(layers['bare'], (195, 144), (17, 9), 0, 0, 360, 1, -1)
+        recover(layers, [upper, lower, reference])
+    assert upper['place'] == -1 and upper['sign'] == -1

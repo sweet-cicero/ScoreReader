@@ -242,6 +242,17 @@ def _flat_chords(layers, heads, staff):
                  and 0.65 * space < h['cy'] - upper['cy'] < 1.35 * space]
         if len(below) != 1:
             continue
+        if upper.get('sign') == -1 and not upper['hollow'] and upper['y1'] - upper['y0'] < 0.5 * space:
+            # A thin strip between two heads can take the place of the upper head.
+            pitch = round(upper['place']) + 1
+            if (pitch in flats and upper['stems'][0]['direction'] == 'up'
+                    and _flat_place(layers, upper, staff) == pitch):
+                center = round(staff['rows'][2] - pitch * space / 2)
+                pad = round(0.2 * space)
+                ink = layers['bare'][max(0, center - pad):center + pad + 1, upper['x0']:upper['x1']]
+                if ink.size and np.count_nonzero(ink) > 0.5 * ink.size:
+                    _raise_note(upper, staff, pitch)
+                    upper['stems'][0]['length'] = upper['cy'] - upper['stems'][0]['end']
         if upper.get('sign') is not None:
             _opposite_stem(layers, upper, below[0], staff)
             continue
