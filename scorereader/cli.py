@@ -77,7 +77,7 @@ import numpy as np
 
 from . import setting
 from .page import clean_page, flat_paper
-from .staves import draw, find_staves, ink_mask
+from .staves import draw, find_staves, ink_mask, line_y
 from .systems import find_systems, joined, lost_staves
 
 
@@ -213,6 +213,33 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
     return False
 
 
+def _sideways_photo(grey: np.ndarray) -> tuple[np.ndarray, list[dict]]:
+    """Use the clefs at the start of long staves to choose the direction of a sideways photo."""
+    upright = cv2.rotate(grey, cv2.ROTATE_90_CLOCKWISE)
+    staves = find_staves(upright)
+    long = [s for s in staves if s['right'] - s['left'] >= 0.4 * upright.shape[1]]
+    if len(long) < 2:
+        return grey, []
+    ink = ink_mask(upright)
+    differences = []
+    for staff in long:
+        radius = round(2 * staff['space'])
+
+        def density(x):
+            y = round(line_y(staff['lines'][2], x))
+            section = ink[max(0, y - radius):y + radius, x - radius:x + radius]
+            return float(section.mean()) if section.size else 0
+
+        differences.append(density(staff['left'] + radius) - density(staff['right'] - radius))
+    # Grid lines alone give no direction. Require the same evidence on several staves.
+    if sum(d > 0.04 for d in differences) > len(long) / 2:
+        return upright, staves
+    if sum(d < -0.04 for d in differences) > len(long) / 2:
+        upright = cv2.rotate(grey, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        return upright, find_staves(upright)
+    return grey, []
+
+
 def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None) -> dict | None:
     """The first steps on the image of a page: {'grey', 'stem' (a name for its files), 'staves', 'systems', 'clean',
     'places'}; None when the file cannot be opened. A page with no staff has no 'clean'."""
@@ -221,6 +248,8 @@ def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] 
         return None
     grey = flat_paper(original)
     staves = find_staves(grey)
+    if not staves and source.suffix.lower() != '.pdf' and grey.shape[1] > grey.shape[0]:
+        grey, staves = _sideways_photo(grey)
     if staves and _is_pdf_cover_illustration_noise(source, page, grey, staves):
         staves = []
     ready = {'grey': grey, 'stem': stem, 'staves': staves}
