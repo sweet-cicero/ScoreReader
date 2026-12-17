@@ -3754,6 +3754,19 @@ def _close_open_ties(staves: list[dict], heads: list[dict], shapes: list[dict]) 
                     head['tie_start'] = True
 
 
+def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
+    """A small whole note can show the ison before a unison on a two-voice staff."""
+    if len(column) != 1 or not following:
+        return False
+    cue, note = column[0], following[0]
+    head = cue['head']
+    if (not head.get('whole') or note['stem_x'] is None or note['place'] != cue['place']
+            or note['x'] - cue['x'] > 3.1 * gap):
+        return False
+    lyric = head.get('lyric') or ''
+    return lyric.casefold() == 'ison' or (not lyric and head['small'] <= 0.8 * note['head']['small'])
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -3762,8 +3775,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     rest of the melody."""
     columns = [column for bar in plan for column in bar]
     single = sum(1 for column in columns if len(column) == 1)
-    if not columns or single < 0.7 * len(columns):
-        return [[] for _ in plan]
+    melody = single >= 0.7 * len(columns)
     out = []
     for bar in plan:
         found = []
@@ -3772,15 +3784,18 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             if not bare:
                 continue
             low = min(bare, key=lambda event: event['place'])
-            after = bar[place + 1][0]['x'] if place + 1 < len(bar) else None
+            following = bar[place + 1] if place + 1 < len(bar) else []
+            after = following[0]['x'] if following else None
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
-            if len(column) > 1 or alone:
+            if _ison_cue(column, following, gap) or (melody and (len(column) > 1 or alone)):
                 column.remove(low)
                 found.append(low)
         out.append(found)
         bar[:] = [column for column in bar if column]
+        if not melody:
+            continue
         # The melody is one voice, whichever way its stems go.
         for column in bar:
             if len(column) == 1:
