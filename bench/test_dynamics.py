@@ -7,6 +7,22 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_level_below_a_held_note_and_a_moving_lower_part(self):
+        notes = [dict(x=80, onset=0, voice=1, length=4), dict(x=79, onset=0, voice=2, length=1),
+                 dict(x=121, onset=1, voice=2, length=1)]
+        level, = attach(self.staves, {0: [dict(notes=notes)]}, [dict(x=99, y=155, mark='p')])
+        self.assertEqual((level['onset'], level['voice']), (1, 2))
+
+    def test_two_lower_levels_after_a_crescendo(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 190, 290))]
+        bars = {i: [dict(notes=[dict(x=x, onset=t, voice=1, length=1)
+                                for t, x in enumerate((80, 140, 200))])] for i in range(3)}
+        marks = [dict(x=80, y=178, x2=140, mark='crescendo'),
+                 dict(x=200, y=162, mark='ff'), dict(x=179, y=275, mark='ff')]
+        result = attach(staves, bars, marks)
+        self.assertEqual(sorted(m['staff'] for m in result if m['mark'] == 'ff'), [1, 2])
+
     def test_final_eighth_shares_a_release_with_a_quarter(self):
         notes = [dict(x=200, onset=0, voice=1, length=1), dict(x=335, onset=1, voice=2, length=1),
                  dict(x=335, onset=1, voice=1, length=0.5), dict(x=386, onset=1.5, voice=1, length=0.5)]

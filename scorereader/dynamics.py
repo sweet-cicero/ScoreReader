@@ -171,6 +171,18 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
                 and any(2 * space < lower['lines'][2] - m['y'] < 7 * space
                         and m['mark'] in LEVELS for m in marks)):
             return _staff(staves, dict(symbol, staff=i + 1)) or owner
+    if (side == 'below' and 'rows' in staves[i] and symbol['mark'] in LEVELS
+            and i + 2 < len(staves) and 'system' in staves[i] and anchors.get(i + 1)
+            and staves[i]['system'] == staves[i + 2].get('system')
+            and 'rows' in staves[i + 1] and 'rows' in staves[i + 2]
+            and staves[i + 1]['rows'][2] - symbol['y'] <= symbol['y'] - staves[i]['rows'][2] + space):
+        # Two lower parts can repeat a level after a crescendo above the middle staff.
+        middle, bottom = staves[i + 1:i + 3]
+        if (any(m['mark'] == symbol['mark'] and abs(m['x'] - symbol['x']) <= 3 * space
+                and 2 * space < bottom['rows'][2] - m['y'] < 5 * space for m in marks)
+                and any(m['mark'] == 'crescendo' and 0 < symbol['x'] - m['x2'] < 10 * space
+                        and 2 * space < middle['rows'][2] - m['y'] < 5 * space for m in marks)):
+            return _staff(staves, dict(symbol, staff=i + 1)) or owner
     if (side == 'below' and symbol['mark'] in HAIRPINS and 'rows' in staves[i]
             and i + 1 < len(staves) and 'rows' in staves[i + 1] and anchors.get(i + 1)
             and 'system' in staves[i] and staves[i]['system'] == staves[i + 1].get('system')
@@ -336,6 +348,16 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     if symbol['mark'] in LEVELS:
         # The singer can see the dynamic over a rest just before the first sung syllable.
         nearest = min(points, key=lambda p: abs(p.x - x))
+        # A level under a held upper note can precede the first moving chord.
+        if ('rows' in staff and symbol['y'] > staff['rows'][-1] and nearest.voice == 1 and not nearest.rest
+                and nearest.length >= 4 and x - nearest.x > 1.5 * space):
+            for p in points:
+                if (p.voice == 2 and p.bar == nearest.bar and not p.rest
+                        and nearest.onset < p.onset < nearest.onset + nearest.length
+                        and 0 < p.x - x <= x - nearest.x + 0.5 * space
+                        and any(q.voice == 2 and q.time == nearest.time and not q.rest
+                                and q.onset + q.length == p.onset for q in points)):
+                    return p
         # A level centered on the opening half rest applies from the start of the part.
         if (nearest.rest and nearest.bar == 0 and nearest.onset == 0 and nearest.length >= 2
                 and abs(x - nearest.x) <= 0.25 * space):
