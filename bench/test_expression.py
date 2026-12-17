@@ -35,6 +35,18 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(found[-1]['text'], 'D. S. al Fine')
         self.assertEqual(expression.without_markings(words, found), [])
 
+    def test_subset_font_keeps_the_word_separator(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        chars = [dict(fontname='ABCDEF+Arial', size=10, text=c, x0=30 + 4 * i, x1=34 + 4 * i,
+                      top=75, bottom=85, upright=True, doctop=75) for i, c in enumerate('Very Slowly')]
+        maps = {'ABCDEF+Arial': ({32: 'b'}, 'cp1252', False)}
+        with patch.object(vector, '_text_font_char_maps', return_value=maps):
+            words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=chars))
+        tempo, = expression.vector(words, _STAVES)
+        self.assertEqual(tempo['text'], 'Very Slowly')
+
     def test_protect_lyrics_and_titles(self):
         lyrics = [_word('spi', 35, 176), _word('-', 65, 176), _word('rit.', 90, 176),
                   _word('a', 170, 176), _word('fine', 200, 176), _word('linen', 230, 176)]

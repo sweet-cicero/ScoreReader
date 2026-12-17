@@ -1256,7 +1256,8 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
         f_codec = None
         if fname in tmaps:
             cmap, f_codec, has_tu = tmaps[fname]
-            if cmap:
+            # A subset font can reuse glyph index 32 for a letter. Keep a decoded word separator.
+            if cmap and txt != ' ':
                 needs_map = (
                     not has_tu
                     or '(cid:' in txt
