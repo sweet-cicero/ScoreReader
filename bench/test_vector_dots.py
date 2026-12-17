@@ -42,6 +42,20 @@ def test_separate_dots_keep_both_voices_dotted():
     assert sum(bool(h.get('dot')) for h in heads) == 2
 
 
+def test_dot_on_a_shared_head_requires_a_matching_attack():
+    head = dict(dot=True)
+    short = dict(head=head, length=Fraction(3, 4), voice=1)
+    long = dict(head=head, length=Fraction(3, 2), voice=2)
+    eighth = dict(head={}, length=Fraction(1, 2), voice=1)
+    chord = [dict(head={}, length=Fraction(1, 2), voice=v) for v in (1, 2)]
+    bar = [[short, long], [eighth], [eighth.copy()], chord]
+    vector._shared_dot([bar[:-1]])
+    assert short['length'] == Fraction(3, 4)
+    vector._shared_dot([bar])
+    assert short['length'] == Fraction(1, 2)
+    assert long['length'] == Fraction(3, 2)
+
+
 def _paired_flags(down):
     staff = dict(x0=40, x1=260, lines=[80, 86, 92, 98, 104], gap=6)
     signs = []

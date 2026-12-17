@@ -2809,6 +2809,27 @@ def _choir_clefs(staves, clefs, words, width, opening_layout):
         clefs[staff['index']] = 'G8vb'
 
 
+def _shared_dot(plan: list) -> None:
+    """Use the next shared attack to identify which stem takes the dot."""
+    for bar in plan:
+        for i, column in enumerate(bar):
+            if (len(column) != 2 or column[0]['head'] is not column[1]['head']
+                    or not column[0]['head'].get('dot') or column[0]['length'] == column[1]['length']):
+                continue
+            short, long = sorted(column, key=lambda event: event['length'])
+            plain = short['length'] * Fraction(2, 3)
+            elapsed = plain
+            for following in bar[i + 1:]:
+                if any(e.get('rest') for e in following):
+                    break
+                voices = {e['voice'] for e in following}
+                if voices == {1, 2} and elapsed == long['length']:
+                    short['length'] = plain
+                if len(following) != 1 or voices != {short['voice']}:
+                    break
+                elapsed += following[0]['length']
+
+
 def _displaced_wholes(plan: list, gap: float) -> None:
     """Join a displaced whole note to the first of two lower half notes."""
     for bar in plan:
@@ -3421,6 +3442,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             dotted = [x for x in dotted_halves.get(index, ()) if x in centered.get(index, {})] if width >= 2 else []
             silent = _measure_rests(whole_rests.get(index, []), own, bars[index], dotted)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
+            _shared_dot(plan)
             _displaced_wholes(plan, gap)
             if any('voice_signs' in h for h in own):
                 for event in (e for bar in plan for column in bar for e in column):
