@@ -97,7 +97,7 @@ _REPEAT_TITLE = re.compile(r'\(?repeat\s+the\s+(?:[\w-]+\s+){0,4}[\w-]+[,.:)]?',
 _REPEAT_QUOTE = re.compile(r'(?:(?:clergy|choir)\s+)?repeat:?\s*[“"][^”"]+[”"]?', re.I)
 _REPEAT_CUE = re.compile(
     r'\(?\brepeat\s+(?:(?:idiomelon|prosomion)\s+\d+,|the previous idiomelon:|the refrain)?'
-    r'\s*[“"][^”"]+[”"]', re.I,
+    r'\s*[“"][^”"]+[”"](?:\s+above\))?', re.I,
 )
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
@@ -304,7 +304,7 @@ def _in_sentence(x0: float, x1: float, y: float, size: float, font: str, spans: 
             if abs(y - baseline) > 0.1 * size:
                 continue
             gap = max(left - x1, x0 - box[2])
-            if chr(code) == '-' and gap < size:
+            if chr(code) in '-‐' and gap < size:
                 return True
             # Lyrics in bold type can have a large gap between notes.
             limit = 2.5 if span['font'] == font and 'bold' in font.lower() else 0.8
@@ -340,7 +340,7 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
             if phrase == source and phrase[0].islower():
                 return None
         if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully') and phrase == source and (
-                phrase.endswith(',') or _in_sentence(x0, x1, y, size, font, spans)):
+                phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans)):
             return None
         # An appendix can repeat the tempo in a section title above the actual direction.
         if source.lower().startswith('glory &') and ('bold' in font.lower() or size > 18):
@@ -430,9 +430,12 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
             x1 = _instruction_end(end, y, size, spans)
             yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     elif cue := _REPEAT_CUE.search(text):
-        x0, y = chars[cue.start()][2]
-        x1 = chars[cue.end() - 1][3][2]
-        yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
+        # A page of prose can give instructions for a score on another page.
+        if (not text[:cue.start()].strip() or re.search('italic|oblique', font, re.I)
+                or any(s['font'] in _FONTS for s in spans)):
+            x0, y = chars[cue.start()][2]
+            x1 = chars[cue.end() - 1][3][2]
+            yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
         if key not in _TERMS:

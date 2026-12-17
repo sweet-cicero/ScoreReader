@@ -50,6 +50,12 @@ class ReferenceTest(unittest.TestCase):
         row = _page([_run('Times-Italic', 'Now ' + cue + ' and then continue with the “Glory.”')])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=20 + len(cue) * 2.5, y=73.4, size=20)])
 
+    def test_repeat_reference_to_another_page(self):
+        cue = '(repeat “All things are filled” above)'
+        row = _page([_run('Times', 'Then repeat “Today the living temple,” on page 67.'),
+                     _run('Times-Italic', cue, y=180)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=len(cue) * 2.5, y=173.4, size=20)])
+
     def test_repeat_counts_above_and_below_neumes(self):
         row = _page([_run('EZOmega', '(twice)', y=50), _run('EZPsaltica', 'a', y=80),
                      _run('EZOmega', '(thrice)', y=135), _run('EZOmega', '(twice)', y=168)])
@@ -245,6 +251,13 @@ class ReferenceTest(unittest.TestCase):
                      _run('Maestro', '&', width=14, y=140), _run('Times-Bold', 'majestic', y=180),
                      _run('Times-Bold', 'and', y=180, x=68), _run('Maestro', '&', width=14, y=200)])
         self.assertEqual(row['marks'], [dict(mark='with-motion', x=27.5, y=73.4, size=20)])
+
+    def test_punctuation_in_tempo_and_lyrics(self):
+        row = _page([_run('Times-Bold', 'Slowly; '), _run('Maestro', 'q »', x=43),
+                     _run('Times-Bold', 'ca. 48', x=63), _run('Times', 'Fast;', y=180),
+                     _run('Maestro', '&', width=14, y=200), _run('Times', 'joyfully', y=240),
+                     _run('Times', '‐', x=16, y=240), _run('Maestro', '&', width=14, y=260)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['slowly', 'metronome'])
 
     def test_sonata_replacement_glyphs(self):
         row = _page([_run('Sonata', '♯', x=20, width=4), _run('Sonata', '\ufffd', x=26, width=6),
