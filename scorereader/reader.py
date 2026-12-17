@@ -7587,6 +7587,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         if _drop_db_bridge:
             heads = [h for h in heads if id(h) not in _drop_db_bridge]
 
+    _meter_mod.remove_digit_barlines(staves, times, bars)
+
     # Merge split top/bottom arch crescents of a single broken-rim hollow half note on the exact same stem:
     # when a hollow head's rim breaks on a faded photocopy so its interior is not filled, its top and bottom
     # arcs become two thin horizontal marks (min height <= 0.72*sp) on the exact same side of the exact same
