@@ -124,6 +124,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             if starts:
                 candidates = starts
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if mark == 'tutti' and event.get('tie_stop'):
+            # A soloist can hold a tied note through the rest before the full choir enters.
+            entries = [candidate for candidate in candidates if candidate[1] == bi
+                       and not candidate[2].get('tie_stop') and candidate[2]['onset'] >= event['onset']
+                       and abs(candidate[2]['x'] - x) <= 6 * space]
+            if entries:
+                _, bi, event = min(entries, key=lambda c: c[0])
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             return bi, event
         if mark == 'metronome' or mark in ENGLISH_DIRECTIONS:

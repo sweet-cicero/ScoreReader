@@ -567,6 +567,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
                 distance = abs(y - lines[2]) / space
+                # A cut through the next stem can leave the tempo above a blank strip between systems.
+                if (mark == 'ritardando' and index and 'rows' in staff and 'top' in staff
+                        and bottom == staves[index - 1].get('bottom') and staff['top'] > bottom):
+                    distance -= (staff['top'] - bottom) / space
                 # A running header can repeat the section tempo above the actual instruction.
                 if (index == 0 and distance > 8 and mark in ENGLISH_DIRECTIONS
                         and 'bold' in word.get('fontname', '').lower()
@@ -875,6 +879,30 @@ def _repeated_modifier(ink, words: list[dict]) -> None:
             first['text'] = second['text'] = known[0]['text']
 
 
+def _short_rit(crop, text: str) -> str:
+    """Confirm a lost i with a second reading and a separate period above the next stem."""
+    import cv2
+
+    from .ocr import _line
+
+    h, w = crop.shape
+    if not 1.2 * h <= w <= 3 * h:
+        return text
+    parts = cv2.connectedComponentsWithStats(crop)[2][1:]
+    # A stem tip under the period can make the period look like a comma.
+    if not any(x > 0.7 * w and y > 0.4 * h and 0.1 * h <= min(a, b) <= max(a, b) <= 0.3 * h
+               and 0.7 <= a / b <= 1.4 and area >= 0.5 * a * b for x, y, a, b, area in parts.tolist()):
+        return text
+    raw = cv2.copyMakeBorder(255 - 255 * crop, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        retry = _line(raw, lang='eng', psm='8')
+    except OSError:
+        return text
+    if len(retry) == 1 and retry[0][0].rstrip('.,').lower() == 'rit':
+        return retry[0][0][:3] + '.'
+    return text
+
+
 def _italic_rit(crop, text: str) -> str:
     """Check the italic r when a slur or a damaged serif hides the letter."""
     import cv2
@@ -1004,6 +1032,8 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
                 text = retry[0][0]
         if (text == 'it' or re.fullmatch(r'[^\w]it\.', text)) and width >= 0.8 * widths[i]:
             text = _italic_rit(ink[y:y + h, x:x + w], text)
+        elif _key(text) == 'rt' and width >= 0.8 * widths[i]:
+            text = _short_rit(ink[y:y + h, x:x + w], text)
         words.append(dict(x0=x + (left - pad) * w / widths[i], x1=x + (left + width - pad) * w / widths[i],
                           top=y, bottom=y + h, text=text))
     _repeated_modifier(ink, words)

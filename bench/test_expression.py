@@ -119,6 +119,13 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual((event['mark'], event['text'], event['onset']), (name, text, 1))
             self.assertEqual(check_exports([bars], {}), {})
 
+    def test_full_choir_after_a_tied_solo_note(self):
+        tied = dict(x=120, voice=1, onset=0, length=1, tie_stop=True)
+        entry = dict(x=160, voice=1, onset=1, length=1)
+        mark, = expression.vector([_word('(tutti)', 110)], _STAVES)
+        result, = markings.attach(_STAVES, {0: [dict(notes=[tied, entry])]}, [mark])
+        self.assertEqual(result['onset'], 1)
+
     def test_singer_cues_exclude_part_names_and_lyrics(self):
         for line in ('Soprano solo', 'Solo violin', 'T. solo', 'The solo ends', 'echo', 'Solo:', 'a solo)'):
             words = [_word(t, 30 + 25 * i) for i, t in enumerate(line.split())]
@@ -656,6 +663,26 @@ class ScanTest(unittest.TestCase):
             word, = expression._scan_words(ink, boxes, 'ocr')
         self.assertEqual(run.call_count, 3)
         self.assertEqual((word['text'], word['top']), ('cresc.', 90))
+
+    def test_rit_at_the_cut_between_two_systems(self):
+        staves = [dict(rows=[10, 20, 30, 40, 50], x0=0, x1=290, top=0, bottom=90),
+                  dict(rows=[135, 145, 155, 165, 175], x0=0, x1=290, top=120, bottom=230)]
+        mark, = expression.vector([_word('Rit.', 50, 83)], staves)
+        self.assertEqual((mark['staff'], mark['y']), (1, 83))
+        earlier, = expression.vector([_word('Rit.', 50, 77)], staves)
+        self.assertEqual(earlier['staff'], 0)
+
+    def test_short_rit_above_a_stem(self):
+        crop = np.zeros((60, 96), np.uint8)
+        cv2.putText(crop, 'Rit', (0, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 4)
+        cv2.line(crop, (92, 51), (92, 59), 1, 3)
+        with patch('scorereader.ocr._line', return_value=[('Rit,', 12, 108, 25)]) as read:
+            self.assertEqual(expression._short_rit(crop, 'Rt'), 'Rt')
+            read.assert_not_called()
+            cv2.circle(crop, (84, 37), 4, 1, -1)
+            self.assertEqual(expression._short_rit(crop, 'Rt'), 'Rit.')
+            read.return_value = [('Rt', 12, 108, 50)]
+            self.assertEqual(expression._short_rit(crop, 'Rt'), 'Rt')
 
     def test_italic_rit_under_a_slur(self):
         crop = np.zeros((40, 72), np.uint8)
