@@ -31,3 +31,13 @@ def test_clearer_copy_of_a_level_between_attacks():
     marks[0]['x'] = 102
     marks[1]['x'] = 126
     assert [m['onset'] for m in attach(staves, bars, marks)] == [0, 0]
+
+
+def test_matching_levels_on_opposite_voices_under_sustained_notes():
+    bars = {i: [_bar((50, 0, 2, 2 - i), (105, 1, 2, i + 1), (165, 2, 1, 2 - i))] for i in (0, 1)}
+    levels = [dict(staff=0, mark='pp', x=133, y=75), dict(staff=1, mark='pp', x=157, y=205)]
+    result = attach(_staves(2), bars, levels)
+    assert [(m['voice'], m['onset']) for m in result] == [(2, 2), (1, 2)]
+    levels[1]['mark'] = 'mf'
+    result = attach(_staves(2), bars, levels)
+    assert [(m['voice'], m['onset']) for m in result] == [(1, 1), (1, 2)]

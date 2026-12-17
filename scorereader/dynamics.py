@@ -1361,7 +1361,9 @@ def _parallel_beat(i: int, symbol: dict, first: _Anchor, space: float,
         if first.bar == other.bar and first.time != other.time and offset + space < distance:
             for p in points:
                 if (not p.rest and p.time == other.time and abs(p.x - x) <= distance + 1.5 * space
-                        and (not p.onset or p.onset == first.onset + first.length)):
+                        and (not p.onset or p.onset == first.onset + first.length
+                             or (p.voice != first.voice and first.onset < p.onset < first.onset + first.length
+                                 and abs(p.x - other.x) <= space))):
                     return p
     return None
 
