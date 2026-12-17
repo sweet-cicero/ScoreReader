@@ -2403,6 +2403,28 @@ def _delayed_entry(bar, x, length, voice, space, peer_rests):
                for rests in peer_rests for rx, size in rests.items())
 
 
+def _entry_under_chord(bar: list, length: Fraction, voice: int) -> bool:
+    """Check whether a rest delays one voice during a sustained opening chord."""
+    held = bar[0]
+    if len(bar) < 2 or any(e.get('rest') or e['length'] != held[0]['length'] for e in held):
+        return False
+    # A stemless note has no voice until the rest identifies the silent part.
+    direction = 'down' if voice == 1 else 'up'
+    for event in held:
+        head = event['head']
+        if not head.get('whole') and [s['direction'] for s in head.get('stems', ())] != [direction]:
+            return False
+    remaining = held[0]['length'] - length
+    for column in bar[1:]:
+        if (len(column) != 1 or column[0].get('rest') or column[0]['voice'] != voice
+                or column[0]['length'] > remaining):
+            return False
+        remaining -= column[0]['length']
+        if remaining == 0:
+            return True
+    return False
+
+
 def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict,
                      peer_rests=()) -> None:
     """Use matching rests in two voices or on two staves to confirm a rest column."""
@@ -2412,14 +2434,15 @@ def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float
             other != index and voices <= pair and size == length and abs(rx - x) < 0.5 * space
             for other, columns in offsets.items() for (rx, size), pair in columns.items()
         )
-        if not matching and not peer_rests:
-            continue
         for bar in plan:
             first = bar[0][0]['x']
             if any(min(x, first) < edge < max(x, first) for edge in barlines):
                 continue
             column = next((c for c in bar if abs(c[0]['x'] - x) < 0.75 * space), None)
-            if not matching:
+            if column is bar[0] and not paired and _entry_under_chord(bar, length, next(iter(voices))):
+                for event in column:
+                    event['voice'] = 3 - next(iter(voices))
+            elif not matching:
                 if not _delayed_entry(bar, x, length, next(iter(voices)), space, peer_rests):
                     continue
                 column = bar[0]
@@ -3115,9 +3138,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
             x = sign['x'] + sign['wide'] / 2
             length = Fraction(sign['kind'].split()[1])
             for staff in staves:
-                # PDF rounding can put a rest slightly beyond the first ledger line.
+                # The engraver can move a half rest to the second ledger line to clear a whole note.
                 offset = (sign['y'] - staff['middle']) / staff['gap']
-                if abs(offset) <= 3.1 and staff['x0'] <= sign['x'] <= staff['x1']:
+                outer = (width >= 2 and length == 2 and 3.1 < abs(offset) <= 4.1
+                         and any(h['staff'] == staff['index'] and h.get('whole')
+                                 and abs(h['cx'] - x) < 0.75 * staff['gap'] for h in heads))
+                if (abs(offset) <= 3.1 or outer) and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
                     if (length == 2 and any(0.65 < (dot['x'] - x) / staff['gap'] < 1.5
@@ -3130,7 +3156,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         whole_rests.setdefault(index, []).append(x)
                         if abs(offset) < 0.55:
                             whole_entries.append((index, x, staff['gap']))
-                    elif width >= 2 and length < 4 and abs(offset) >= 1.5:
+                    elif width >= 2 and length < 4 and abs(offset) >= 1.49:
                         columns = offsets.setdefault(staff['system'], {}).setdefault(index, {})
                         columns.setdefault((x, length), set()).add(1 if offset < 0 else 2)
                     if any(abs(x - hx) <= staff['gap'] for hx in holds.get(index, ())):

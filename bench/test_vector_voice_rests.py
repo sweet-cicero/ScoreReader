@@ -135,6 +135,36 @@ class VectorVoiceRestTest(unittest.TestCase):
         bar[1][0]['length'] = 2
         self.assertFalse(vector._delayed_entry(bar, 88, 1, 1, 6, [{80: 1}]))
 
+    def test_half_rest_above_a_whole_note(self):
+        staves = [dict(x0=30, x1=320, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 190)]
+        lines = [dict(x=30, top=80, bottom=214)]
+        signs = [
+            dict(kind='rest 2', x=80, y=92, wide=6, size=24),
+            dict(kind='rest 2', x=80, y=178, wide=6, size=24),
+            dict(kind='head whole', x=80, y=187, wide=8, size=24),
+        ]
+        for x in (130, 180):
+            for y in (92, 181):
+                signs.append(dict(kind='head black', x=x, y=y, wide=6, size=24))
+                lines.append(dict(x=x + 6, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        for part in result['parts']:
+            self.assertEqual([(r['voice'], r['length']) for r in part[0]['rests']], [(1, 2)])
+            self.assertEqual([n['onset'] for n in part[0]['notes'] if n['voice'] == 1], [2, 3])
+        self.assertEqual(result['parts'][1][0]['notes'][0]['voice'], 2)
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_offset_rest_and_entry_must_fit_the_sustained_chord(self):
+        chord = [dict(voice=1, length=2, head=dict(stems=[dict(direction='up')])) for _ in range(2)]
+        bar = [chord, [dict(voice=2, length=1)]]
+        self.assertTrue(vector._entry_under_chord(bar, 1, 2))
+        self.assertFalse(vector._entry_under_chord(bar, 1, 1))
+        self.assertFalse(vector._entry_under_chord(bar, 2, 2))
+        bar[1][0]['voice'] = 1
+        self.assertFalse(vector._entry_under_chord(bar, 1, 2))
+
     def test_unconfirmed_leading_rest(self):
         for rest, starts in [({80: 2}, [80]), ({80: 1}, [100]), ({50: 1}, [50]), ({118: 1}, [118])]:
             bar = dict(notes=[dict(x=120, voice=1, onset=0, length=3)])
