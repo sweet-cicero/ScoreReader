@@ -209,6 +209,23 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, [mark])
         self.assertEqual(level['bar'], 1)
 
+    def test_level_between_a_held_chord_and_a_shared_entry(self):
+        bar = dict(notes=[dict(x=x, onset=t, length=2, voice=v) for x, t in [(100, 0), (160, 2)] for v in (1, 2)])
+        level = dict(x=129, y=220, mark='pp')
+        result, = attach(self.staves, {1: [bar]}, [level])
+        self.assertEqual(result['onset'], 2)
+        bar['notes'].pop()
+        result, = attach(self.staves, {1: [bar]}, [level])
+        self.assertEqual(result['onset'], 0)
+
+    def test_vector_wedge_tip_just_before_the_barline(self):
+        self.staves[1]['barlines'] = [195]
+        bars = [dict(notes=[dict(x=80, onset=0, length=3), dict(x=180, onset=3, length=1)]),
+                dict(notes=[dict(x=220, onset=0, length=2)])]
+        wedge = dict(x=80, x2=192, y=220, mark='crescendo')
+        result, = attach(self.staves, {1: bars}, [wedge])
+        self.assertEqual((result['end_bar'], result['end_onset']), (1, 0))
+
     def test_shared_tip_before_a_separate_level(self):
         notes = [dict(x=x, onset=t, length=1, voice=v) for x, t in [(140, 0), (190, 1)] for v in (1, 2)]
         bars = {1: [dict(notes=notes), dict(notes=[dict(x=235, onset=0, length=2)])]}

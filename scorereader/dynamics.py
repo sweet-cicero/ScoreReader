@@ -362,12 +362,14 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         if after and not any(p.bar == first.bar and p.onset > first.onset for p in points):
             first = min(after, key=lambda p: (p.voice, abs(p.x - x)))
     shared = column(first)
-    if 'rows' not in staff:
-        return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
-    if symbol['mark'] in LEVELS and x - first.x > space and len({p.voice for p in shared}) == 1:
-        # Near the midpoint after a passing note, prefer the next shared entry in the same bar.
+    scan = 'rows' in staff
+    passing = scan and x - first.x > space and len({p.voice for p in shared}) == 1
+    held = not scan and first.length >= 2 and x - first.x > 2 * space
+    if symbol['mark'] in LEVELS and (passing or held):
+        # Near the midpoint, prefer a shared entry after a passing note or a held chord.
         after = min((p for p in points if p.bar == first.bar and p.x > x), key=lambda p: p.x, default=None)
-        if after and after.x - x <= x - first.x + 0.25 * space:
+        if (after and after.x - x <= x - first.x + 0.25 * space
+                and (passing or after.onset == first.onset + first.length)):
             entry = column(after)
             if len({p.voice for p in entry}) > 1:
                 shared = entry
@@ -395,7 +397,8 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
         distance = abs(left.x - x) + abs(right.x - x2)
         edges = staff.get('barlines', [])
         start = _at_barline(own, left, x, edges, space)
-        if 'rows' in staff or x2 - right.x > 1.5 * space:
+        if ('rows' in staff or x2 - right.x > 1.5 * space
+                or (x2 - right.x > space and any(abs(x2 - edge) < 0.5 * space for edge in edges))):
             # A long hairpin can stop short of a dashed barline.
             if (right.bar > left.bar and x2 - right.x > 3 * space and any(
                     x2 < edge <= x2 + 3 * space for edge in staff.get('dashed_barlines', ()))):
