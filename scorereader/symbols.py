@@ -10251,6 +10251,31 @@ def _stem_stroke(bare: np.ndarray, head: dict, stem: dict, space: float) -> list
     return [(y,) + rows[y] for y in sorted(rows)]
 
 
+def _common_time_grace(bare: np.ndarray, staff: dict, grace: dict) -> bool:
+    """Check for an opening C that the reader mistook for a small note with a flag."""
+    space, x = staff['space'], grace['cx']
+    if not 2 * space < x - staff['x0'] < 12 * space or abs(grace['place'] - 2) > 0.5:
+        return False
+    y = staff['rows'][2]
+    left, right = round(x - 1.1 * space), round(x + 0.9 * space)
+    top, bottom = round(y - 1.4 * space), round(y + 1.4 * space)
+    if min(top, left) < 0 or bottom > bare.shape[0] or right > bare.shape[1]:
+        return False
+    mark = bare[top:bottom, left:right]
+    rows, cols = np.nonzero(mark)
+    if not rows.size:
+        return False
+    box = mark[rows.min():rows.max() + 1, cols.min():cols.max() + 1]
+    h, w = box.shape
+    if not (1.8 * space < h < 2.6 * space and 1.1 * space < w < 1.9 * space):
+        return False
+    # The upper and lower arms turn to the right. The middle is open on the right.
+    middle = box[2 * h // 5:3 * h // 5]
+    return (middle[:, :w // 3].any(axis=1).all() and not middle[:, w // 2:].any()
+            and all(arm[:, w // 2:].any(axis=0).mean() > 0.7
+                    for arm in (box[:h // 3], box[-(h // 3):])))
+
+
 def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]]:
     """The heads without the marks that were read from a grace note, and the grace notes (GRACE): each {'staff', 'cx',
     'cy', 'place'} at its small head."""
@@ -10356,6 +10381,9 @@ def grace_notes(layers: dict, heads: list[dict]) -> tuple[list[dict], list[dict]
                 gone.add(id(head))
             elif on:
                 head['stems'] = [stem for stem in head['stems'] if stem not in on]
+    # Discard the fragments of the C with the other false heads before removing the grace.
+    if layers.get('staves'):
+        graces = [g for g in graces if not _common_time_grace(bare, layers['staves'][g['staff']], g)]
     return [head for head in heads if id(head) not in gone], graces
 
 
