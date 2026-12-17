@@ -33,3 +33,21 @@ def test_keep_the_key_when_the_later_staves_show_signs():
 
 def test_a_wide_gap_still_separates_full_width_hymns():
     assert _sections(width=1000, gap=200) == [-2, -2, 0, 0, 0, 0]
+
+
+def test_later_signature_does_not_hide_the_opening_note_of_the_first_hymn():
+    rows = [dict(clef='G', key=k, miss=0.03) for k in (0, 0, -2, -2, -2)]
+    rows[0]['signs'] = [dict(kind='flat', place=8)]
+
+    def keys(gap):
+        staves = [dict(x0=0, x1=1000, rows=[140 * i + 10 * j + (gap if i >= 2 else 0) for j in range(5)])
+                  for i in range(5)]
+        return system_keys(rows, list(range(5)), -2, staves)
+
+    assert keys(200) == [0, 0, -2, -2, -2]
+    assert keys(0) == [-2] * 5
+    rows[3]['weak'] = True
+    assert keys(200) == [-2] * 5
+    rows[3]['weak'] = False
+    rows[0]['signs'][0]['place'] = 0
+    assert keys(200) == [-2] * 5

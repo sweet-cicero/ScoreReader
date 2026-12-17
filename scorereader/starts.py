@@ -1258,6 +1258,14 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
                 if n_pref >= 2 and all(r['key'] == 0 for r in suff_r) and (wide_break or short_end):
                     for idx in range(split_i, len(rows)):
                         keys[idx] = 0
+                # A later hymn can give the page its key. Do not hide an earlier note
+                # behind that signature. A chord name above the staff can resemble a flat.
+                if (wide_break and all(r['key'] == key and r['miss'] <= KEY_SYSTEM
+                                       and not r.get('weak') for r in suff_r)
+                        and all(r.get('clef') and r['key'] == 0 and not r.get('chains')
+                                and not any(abs(s.get('place', 0)) <= 5 for s in r.get('signs', ()))
+                                for r in pref_r)):
+                    keys[:split_i] = [0] * split_i
         # Evenly-spaced pre-lined manuscript paper where a new C-major section opens mid-page with an explicit
         # time signature after >= 3 staves in `key`, and >= 80% of the >= 3 suffix staves show zero key accidentals
         # (with zero clear non-weak anchors for `key` anywhere in the suffix).
