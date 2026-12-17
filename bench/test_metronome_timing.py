@@ -51,3 +51,14 @@ def test_equivalent_rates_after_a_separate_caption():
     bars = [dict(notes=[_note(50, 0, 2)]), dict(notes=[_note(190, 0, 2), _note(235, 2, 2)])]
     result = markings.attach([_staff()], {0: bars}, rates)
     assert [(m['bar'], m['onset']) for m in result] == [(1, 0), (1, 0)]
+
+
+def test_equation_after_a_wide_space_in_the_opening_tempo():
+    phrase = dict(mark='allegro', x=40, y=75, box=[10, 65, 70, 83], staff=0, opening=True, target_x=10)
+    beat = dict(_speed(130), box=[120, 60, 140, 82], staff=0, opening=False)
+    bar = dict(notes=[_note(80, 0, 0.5), _note(120, 0.5)])
+    pair = markings.attach([_staff()], {0: [bar]}, [phrase, beat])
+    assert [m['onset'] for m in pair] == [0, 0]
+    assert pair[1]['x'] == 130
+    separate = markings.attach([_staff()], {0: [bar]}, [dict(phrase, opening=False), beat])
+    assert [m['onset'] for m in separate] == [0, 0.5]

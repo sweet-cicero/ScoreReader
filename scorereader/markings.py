@@ -440,6 +440,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
+            if mark == 'metronome' and 'lines' in staves[i] and 'box' in symbol and not symbol.get('opening'):
+                # A wide gap after an opening tempo can put the equation above the second note.
+                left = symbol['box'][0]
+                if any(m['mark'] in _ITALIAN_TEMPOS and m.get('opening') and m.get('staff') == i
+                       and 'box' in m and 0 <= left - m['box'][2] <= 5.5 * space
+                       and abs(m['y'] - symbol['y']) <= space for m in symbols):
+                    symbol = dict(symbol, target_x=staves[i]['x0'])
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
                 left, _, right, _ = symbol['box']
                 first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)
