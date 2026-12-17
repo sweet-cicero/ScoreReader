@@ -9512,6 +9512,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         h_rev.pop('stemnet_nomark_01', None)
                         h_rev.pop('stemnet_flip', None)
                         reverted = True
+                    elif (not st_any_rest and sib_exact and sum_v + 1 == prelim_beats and all_bar_frac_cols == 2
+                          and _music.slurred_quarters(bar_cols, v_id, prelim_beats)):
+                        reverted = True
                     elif (not crisp_engraved_page and not st_any_rest and len(thick_16th_heads) == 1
                           and frac_cols == 1 and sum_v == prelim_beats - Fraction(3, 4)):
                         h_16, d_16 = thick_16th_heads[0]
