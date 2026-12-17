@@ -24,7 +24,7 @@ ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
 # The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.
 ACCIDENTAL_ALTERS['flat-up'] = -1
 ACCIDENTAL_ALTERS['sharp-down'] = 1
-NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'fermata_inverted', 'accidental')
+NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'accidental')
 
 
 def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[int, dict] | None:
@@ -151,6 +151,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         else:
             field = 'articulations' if mark in ARTICULATIONS else 'ornaments'
             event.setdefault(field, []).append(mark)
+            event.setdefault('mark_placement', {})[mark] = side
         records.append(record)
     return sorted(records, key=lambda m: (m['staff'], m['bar'], m['onset']))
 

@@ -25,7 +25,7 @@ class MarkingsTest(unittest.TestCase):
         self.assertTrue(self.bar['rests'][0]['fermata'])
         report = {}
         update_notes([(self.notes[1], report)])
-        self.assertEqual(report, {'articulations': ['accent']})
+        self.assertEqual(report, {'articulations': ['accent'], 'mark_placement': {'accent': 'below'}})
 
     def test_fermata_on_a_rest_between_chords(self):
         from scorereader.vector import _held_rests

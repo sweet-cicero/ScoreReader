@@ -1097,7 +1097,7 @@ def _xml_marks(bar: dict) -> Counter:
                     marks[('inverted', time)] = 1
             for group in ('articulations', 'ornaments'):
                 for mark in n.get(group, ()):
-                    marks[(mark, time, pitch)] += 1
+                    marks[(mark, time, pitch, n.get('mark_placement', {}).get(mark))] += 1
             if n.get('accidental'):
                 marks[(n['accidental'], time, pitch, bool(n.get('parentheses')))] += 1
     return marks
@@ -1759,9 +1759,14 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         if hold.get('type') == 'inverted':
                             symbols['fermata_inverted'] = True
                     for group in ('articulations', 'ornaments'):
-                        tags = ['tremblement' if node.tag == 'other-ornament'
-                                and node.get('smufl') == 'ornamentTremblementCouperin' else node.tag
-                                for node in el.findall(f'notations/{group}/*')]
+                        tags = []
+                        for node in el.findall(f'notations/{group}/*'):
+                            mark = node.tag
+                            if mark == 'other-ornament' and node.get('smufl') == 'ornamentTremblementCouperin':
+                                mark = 'tremblement'
+                            if node.get('placement'):
+                                symbols.setdefault('mark_placement', {})[mark] = node.get('placement')
+                            tags.append(mark)
                         if tags:
                             symbols[group] = tags
                     if el.find('rest') is not None:

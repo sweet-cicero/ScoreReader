@@ -1950,8 +1950,17 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
         if marks:
             if not allowed.issuperset(marks):
                 raise ValueError(f'Unknown {group} in {marks!r}.')
-            tags = ['<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>'
-                    if name == 'tremblement' else f'<{name}/>' for name in marks]
+            tags = []
+            for name in marks:
+                side = note.get('mark_placement', {}).get(name)
+                if side is not None and side not in ('above', 'below'):
+                    raise ValueError(f'Invalid placement {side!r} for {name}.')
+                placement = f' placement="{side}"' if side else ''
+                if name == 'tremblement':
+                    tags.append(f'<other-ornament{placement} smufl="ornamentTremblementCouperin">'
+                                'Tremblement</other-ornament>')
+                else:
+                    tags.append(f'<{name}{placement}/>')
             items.append(f'<{group}>' + ''.join(tags) + f'</{group}>')
     return '<notations>' + ''.join(items) + '</notations>' if items else ''
 
@@ -2321,7 +2330,8 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
     marked_rests: dict[Fraction, dict] = {}
     for rest in src_rests or ():
-        tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations') if rest.get(k)}
+        tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations', 'mark_placement')
+                if rest.get(k)}
         if tags and _exp_frac(rest.get('length', 0)) > 0:
             marked_rests.setdefault(_exp_frac(rest['onset']), {}).update(tags)
     new_rests: list[dict] = []

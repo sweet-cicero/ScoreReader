@@ -134,6 +134,19 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('"_ritardando"D', to_abc([[bar]]))
         self.assertNotIn('!ff!', musicxml([[bar]]))
 
+    def test_placement_of_note_and_rest_marks(self):
+        from scorereader.markings import attach
+
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'F', 4, x=60)],
+                   rests=[dict(onset=1, length=1, voice=1, x=150)])
+        attach([dict(x0=0, x1=300, rows=[40, 50, 60, 70, 80])], {0: [bar]},
+               [dict(mark='turn', x=60, y=20), dict(mark='staccato', x=60, y=100),
+                dict(mark='breath-mark', x=170, y=24)])
+        _, root = self.check_score([[bar]])
+        self.assertEqual(root.find('.//turn').get('placement'), 'above')
+        self.assertEqual(root.find('.//staccato').get('placement'), 'below')
+        self.assertEqual(root.find('.//breath-mark').get('placement'), 'above')
+
     def test_articulations_and_ornaments(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'F', 4, articulations=sorted(ARTICULATIONS)),
                                           _note(0, 1, 1, 'D', 4, ornaments=sorted(ORNAMENTS))],
