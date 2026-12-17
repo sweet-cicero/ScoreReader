@@ -1,0 +1,47 @@
+"""Check tempo, expression, and navigation instructions."""
+import unittest
+
+from scorereader import expression
+from scorereader.markings import DIRECTIONS
+
+
+def _word(text, x, y=76, width=20):
+    return dict(text=text, x0=x, x1=x + width, top=y - 7, bottom=y + 7)
+
+
+_STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
+
+
+class ExpressionTest(unittest.TestCase):
+    def test_normalize(self):
+        for mark, text in DIRECTIONS.items():
+            self.assertEqual(expression.normalize(text), mark)
+        for text, mark in [('rit.', 'ritardando'), ('(a tempo)', 'a-tempo'),
+                           ('poco rall.', 'rallentando'), ('D. S. al Fine.', 'dal-segno-al-fine'),
+                           ('D.C. al Coda', 'da-capo-al-coda'), ('accel.', 'accelerando')]:
+            self.assertEqual(expression.normalize(text), mark)
+        for text in ('grave', 'a fine', 'spi-rit.', 'Andante |', 'D.C.\nFine', '"dolce"', 'dolce%', 'rit.%'):
+            self.assertIsNone(expression.normalize(text))
+
+    def test_split_instructions(self):
+        words = [_word('Fine', 340), _word('al', 314), _word('S.', 290), _word('D.', 260),
+                 _word('Andante', 40, width=65), _word('a', 150), _word('tempo', 176)]
+        found = expression.vector(words, _STAVES)
+        self.assertEqual([x['mark'] for x in found], ['andante', 'a-tempo', 'dal-segno-al-fine'])
+        self.assertEqual(found[-1]['text'], 'D. S. al Fine')
+        self.assertEqual(expression.without_markings(words, found), [])
+
+    def test_protect_lyrics_and_titles(self):
+        lyrics = [_word('spi', 35, 176), _word('-', 65, 176), _word('rit.', 90, 176),
+                  _word('a', 170, 176), _word('fine', 200, 176), _word('linen', 230, 176)]
+        title = [_word('Allegro', 100, -50)]
+        words = lyrics + title + [_word('Fine', 200), _word('rit.', 90)]
+        marks = expression.vector(words, _STAVES)
+        self.assertEqual([x['mark'] for x in marks], ['ritardando', 'fine'])
+        self.assertEqual(expression.without_markings(words, marks), lyrics + title)
+        syllables = [dict(band=(0, i), x0=200, x1=220) for i in range(2)]
+        self.assertEqual(expression.without_markings(syllables, marks, [words[-2], lyrics[4]]), syllables[1:])
+
+
+if __name__ == '__main__':
+    unittest.main()
