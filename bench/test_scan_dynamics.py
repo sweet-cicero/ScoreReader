@@ -115,6 +115,16 @@ def test_script_piano() -> None:
         assert [m['mark'] for m in found] == ['p'], found
 
 
+def test_large_forte() -> None:
+    staff = {'rows': [155, 175, 195, 215, 235], 'x0': 0, 'x1': 450}
+    for paths in ([[(83, 113), (86, 59)], [(76, 71), (118, 49)], [(86, 83), (102, 86), (119, 81)]],
+                  [[(116, 58), (114, 51), (106, 50), (94, 54), (88, 63), (90, 108)], [(74, 98), (109, 91)]]):
+        grey = np.full((300, 480), 255, np.uint8)
+        cv2.polylines(grey, [np.int32(path) for path in paths], False, 128, 4)
+        found = detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff])
+        assert [mark['mark'] for mark in found] == ['f'], found
+
+
 def test_handwritten_words() -> None:
     staff = {'rows': [130, 150, 170, 190, 210], 'x0': 0, 'x1': 450}
     for hyphen in (True, False):
@@ -260,6 +270,7 @@ if __name__ == '__main__':
     test_cursive_forte()
     test_open_bowls()
     test_script_piano()
+    test_large_forte()
     test_handwritten_words()
     test_faint_print()
     test_margin_forte()

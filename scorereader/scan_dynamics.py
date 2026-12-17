@@ -451,6 +451,10 @@ def _pen_words(ink: np.ndarray, clean: np.ndarray, space: float, staves: list[di
             if w < 2.65 * h and cv2.boundingRect(crop[:, round(0.60 * w):round(0.88 * w)])[3] < 0.38 * h:
                 continue
             contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            # The final e in a lyric such as "dise." has a closed loop.
+            if any(cv2.contourArea(c, oriented=True) > 0.02 * h**2 and cv2.boundingRect(c)[0] > 0.54 * w
+                   for c in contours):
+                continue
             radius = max(1, round(0.085 * h))
             kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
             closed = cv2.morphologyEx(crop[:, :round(0.4 * w)], cv2.MORPH_CLOSE, kernel)
@@ -518,11 +522,12 @@ def _script_marks(ink: np.ndarray, space: float, boxes: dict):
     """Check the lighter pencil strokes that can form a wide or tilted annotation."""
     entries = []
     for (x, y, w, h), vector in boxes.items():
-        if not (1.95 * space < w < 6.2 * space and 1.45 * space < h < 4.15 * space):
+        if not (1.95 * space < w < 6.2 * space and 1.45 * space < h < 4.65 * space):
             continue
         crop = ink[y:y + h, x:x + w]
         density = crop.mean()
-        if density < 0.34 or (w > 3.5 * space and w > 2.3 * h and density < 0.49):
+        if (density < 0.34 or (w > 2.75 * space and h > 2.15 * space and density < 0.40)
+                or (w > 3.5 * space and w > 2.3 * h and density < 0.49)):
             entries.append((x, y, w, h, density, vector))
     if not entries:
         return
@@ -534,7 +539,7 @@ def _script_marks(ink: np.ndarray, space: float, boxes: dict):
     for (x, y, w, h, density, _), row in zip(entries, scores):
         j = row.argmax()
         score, mark, style = row[j], str(labels[j]), str(styles[j])
-        if score < 0.61:
+        if score < 0.61 and style != 'fragment':
             continue
         crop = ink[y:y + h, x:x + w]
         cx, cy = x + w / 2, y + h / 2
@@ -542,7 +547,25 @@ def _script_marks(ink: np.ndarray, space: float, boxes: dict):
             continue
         if style != 'broken' and _word_start(ink, cx, cy, w, space):
             continue
-        if mark == 'p':
+        if style == 'dark':
+            if score < 0.76 or w < 2.75 * space or h < 2.15 * space:
+                continue
+        elif style == 'cross':
+            if score < 0.68 or w < 3.45 * space or h < 2.4 * space:
+                continue
+        elif style == 'stem':
+            if score < 0.87 or w < 2.0 * space or h < 2.5 * space:
+                continue
+        elif style == 'fragment':
+            if score < 0.56 or w < 3.5 * space or h < 2.1 * space or density > 0.15:
+                continue
+        elif mark == 'f':
+            if score < 0.76 or h < 2.5 * space:
+                continue
+        elif style == 'upper':
+            if score < 0.72 or w < 4.0 * space or h < 2.4 * space:
+                continue
+        elif mark == 'p':
             # A ledger line crosses the full width. A p starts at the left and curves up to the right.
             if score < 0.67 or density > 0.31 or w > 2.85 * space or h < 2.15 * space:
                 continue
@@ -579,7 +602,7 @@ def _pen_letters(ink: np.ndarray, space: float, staves: list[dict], *, unruled: 
         for x, y, w, h in map(cv2.boundingRect, contours):
             x += radius
             w -= 2 * radius
-            if not (1.35 * space < h < 4.15 * space and 0.42 < w / h < 4 and w > min_width * space):
+            if not (1.35 * space < h < 4.65 * space and 0.42 < w / h < 4 and w > min_width * space):
                 continue
             if (x, y, w, h) in boxes or not _near_staff(x + w / 2, y + h / 2, space, staves):
                 continue

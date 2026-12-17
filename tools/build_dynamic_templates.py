@@ -200,6 +200,48 @@ def _script():
                     cv2.polylines(ink, [points], False, 1, stroke)
                 x, y, w, h = cv2.boundingRect(ink)
                 yield mark, style, w / h, _feature(ink[y:y + h, x:x + w])
+    yield from _large_script()
+
+
+def _large_script():
+    """Draw broad pencil strokes, capital letters, and partial letters from faint copies."""
+    p = [[(8, 35), (1, 6), (9, 1), (18, 0), (21, 4), (17, 10), (12, 12), (9, 10)]]
+    dark = [[(0, 5), (0, 20), (5, 1), (9, 4), (13, 16), (15, 0), (21, 4), (26, 23)]]
+    thin = [[(0, 22), (0, 0), (3, 15), (4, 1), (11, 3), (13, 19), (15, 2), (20, 4), (22, 17)]]
+    small = [[(1, 0), (0, 11), (4, 2), (9, 1), (11, 6), (16, 2), (20, 10), (24, 10)]]
+    cross = [[(-3, -5), (1, 5), (4, 28)], [(-13, 8), (9, 1)]]
+    stem = [[(1, -36), (0, 9)], [(-10, 9), (8, 7)], [(1, -3), (10, -4), (14, 1)]]
+    hook = [[(18, 5), (19, 0), (12, -2), (3, 1), (0, 7), (2, 36)], [(-10, 29), (12, 25)]]
+    curved = [[(14, 6), (17, 0), (9, 0), (1, 3), (-1, 10), (2, 33)], [(-10, 28), (10, 24)]]
+    bent = [[(16, 7), (20, 4), (18, 1), (9, -1), (2, 1), (0, 5), (1, 45)], [(-12, 30), (13, 28)]]
+    wide = [[(1, 0), (0, 20), (4, 3), (9, 1), (13, 17), (17, 4), (21, 2), (27, 18)]]
+    upper_f = [[(0, 23), (1, -22)], [(-5, -10), (24, -25)], [(2, 0), (12, 2), (27, -2)]]
+    upper_m = [[(0, 20), (10, -14), (17, 16), (24, -16), (30, 20)]]
+    shallow = [[(0, 22), (6, -15), (13, -2), (19, -12), (20, 20)]]
+    fragment = [[(1, 15), (2, 1), (9, -12), (16, 2), (21, -4)], [(28, -12), (26, 12)]]
+    scratch = [[(0, 3), (4, -8), (9, -12)]]
+
+    def pair(first, last, gap, drop=0):
+        return first + [[(x + gap, y + drop) for x, y in path] for path in last]
+
+    samples = [('f', 'upper', upper_f), ('f', 'hook', hook), ('f', 'hook', curved), ('f', 'hook', bent)]
+    for gap in (27, 33, 39):
+        samples.extend([('mp', 'dark', pair(dark, p, gap, -6)),
+                        ('mf', 'cross', pair(wide, cross, gap + 6)),
+                        ('mf', 'cross', pair(thin, cross, gap + 8)),
+                        ('mf', 'stem', pair(small, stem, gap)),
+                        ('mf', 'upper', pair(upper_m, upper_f, gap + 10)),
+                        ('mf', 'upper', pair(shallow, upper_f, gap + 3)),
+                        ('mf', 'fragment', pair(fragment, scratch, gap + 4))])
+    for name, style, paths in samples:
+        for width in (2, 4, 6):
+            for lean in (-0.15, 0, 0.16):
+                ink = np.zeros((120, 160), np.uint8)
+                for path in paths:
+                    points = np.int32([(round(x + 32 + y * lean), y + 48) for x, y in path])
+                    cv2.polylines(ink, [points], False, 1, width)
+                x, y, w, h = cv2.boundingRect(ink)
+                yield name, style, w / h, _feature(ink[y:y + h, x:x + w])
 
 
 def main() -> None:
