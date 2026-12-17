@@ -34,6 +34,15 @@ def test_remove_only_the_digit_stroke_after_a_separate_barline():
     assert bars == {0: [100, 200], 1: [145, 200], 2: [100, 145, 200], 3: [100, 125, 160]}
 
 
+def test_aligned_stems_after_a_meter_change():
+    current = dict(x0=110, x1=215, parsed_meter=(4, 4, None), parsed_conf=0.99)
+    stems = dict(x0=311, x1=330, meter_x=321, paired_mid=True, parsed_meter=(4, 4, None), parsed_conf=0.77)
+    assert meter._without_stem_meters([current, stems], [100, 260], 20) == [current]
+    assert meter._without_stem_meters([current, stems], [100, 310], 20) == [current, stems]
+    for other in (dict(stems, parsed_conf=0.97), dict(stems, x1=345), dict(stems, parsed_meter=(3, 4, None))):
+        assert meter._without_stem_meters([current, other], [100, 260], 20) == [current, other]
+
+
 def test_stacked_whole_notes_do_not_set_a_new_meter():
     ink = np.zeros((510, 590), np.uint8)
     staves = []

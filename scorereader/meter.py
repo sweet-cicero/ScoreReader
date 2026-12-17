@@ -784,7 +784,24 @@ def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
                 kept[index] = sorted(kept[index] + [sign], key=lambda found_: found_['x0'])
     _add_paired_post_bar_time_signs(layers, ends, bars, kept)
     _add_shared_time_signs(layers, ends, bars, kept)
+    for index, staff in enumerate(staves):
+        kept[index] = _without_stem_meters(kept[index], bars.get(index, ()), staff['space'])
     return kept
+
+
+def _without_stem_meters(signs: list[dict], bars, space: float) -> list[dict]:
+    """Keep aligned stems that resemble a narrow copy of the current time signature."""
+    result = []
+    for sign in signs:
+        # A stem can cross all five lines. Check the barlines before removing the notes on other staves.
+        if (result and sign.get('paired_mid') and 'meter_x' in sign and sign.get('parsed_meter')
+                and sign.get('parsed_conf', 0) < 0.85 and sign['x1'] - sign['x0'] < 1.25 * space
+                and result[-1].get('parsed_meter') == sign['parsed_meter']
+                and result[-1].get('parsed_conf', 0) > 0.9
+                and not any(abs(x - sign['meter_x']) <= 1.5 * space for x in bars)):
+            continue
+        result.append(sign)
+    return result
 
 
 def _shared_digit(ink: np.ndarray, bold: np.ndarray) -> tuple[int, float]:
