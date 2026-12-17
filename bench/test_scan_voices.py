@@ -21,6 +21,23 @@ class ScanVoiceTest(unittest.TestCase):
         level, = attach([staff], {0: [dict(notes=self.events)]}, [dict(x=100, y=85, mark='p')])
         self.assertEqual((level['voice'], level['onset']), (1, 1))
 
+    def test_shared_downstem_over_repeated_pitch(self):
+        def quarter(beat, place, voice, x, end, slim):
+            stem = dict(x=x, direction='up' if voice == 1 else 'down', end=end, slim=slim)
+            return dict(onset=beat, length=1, voice=voice, midi=65 + 2 * place, place=place,
+                        head=dict(stems=[stem]))
+
+        for beat in (0, 1):
+            upper = quarter(beat, 2, 2, 105, 205, None)
+            lower = quarter(beat, 0, 2, 105, 204, 21)
+            pair = [quarter(1 - beat, 3, 1, 160, 145, 25), quarter(1 - beat, 0, 2, 150, 200, 24)]
+            for change in (dict(tie_start=True), dict(slur_stop=True), dict(length=2), dict(midi=63),
+                           dict(head=quarter(beat, 2, 2, 107, 205, 20)['head'])):
+                normalize_choral_voice([[upper, dict(lower, **change), *pair]], 0, 2)
+                self.assertEqual(upper['voice'], 2)
+            normalize_choral_voice([[lower, upper, *pair]], 0, 2)
+            self.assertEqual([n['voice'] for n in [upper, lower, *pair]], [1, 2, 1, 2])
+
     def test_keep_other_parts(self):
         for slot, width in ((0, 2), (4, 6)):
             normalize_choral_voice([self.events], slot, width)

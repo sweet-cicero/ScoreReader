@@ -407,8 +407,41 @@ def _choral_passages(bars: list[list[dict]]) -> None:
                 n['voice'] = 1
 
 
+def _paired_quarters(bar: list[dict]) -> None:
+    """Keep the upper voice when the scan assigns one downstem to both notes."""
+    if len(bar) != 4 or any(
+            n.get('rest') or n.get('midi') is None or n.get('place') is None or n['length'] != 1
+            or n.get('tie_start') or n.get('tie_stop') or n.get('slur_start') or n.get('slur_stop')
+            for n in bar):
+        return
+    notes = sorted(bar, key=lambda n: (n['onset'], -n['midi']))
+    if [n['onset'] for n in notes] != [0, 0, 1, 1]:
+        return
+    if notes[0]['voice'] == 1:
+        notes = notes[2:] + notes[:2]
+    upper, lower, other, bass = notes
+    if ([n['voice'] for n in notes] != [2, 2, 1, 2] or lower['midi'] != bass['midi']
+            or min(upper['midi'], other['midi']) <= lower['midi']
+            or abs(upper['place'] - other['place']) != 1):
+        return
+    groups = [(n.get('head') or {}).get('stems', ()) for n in notes]
+    if any(len(group) != 1 for group in groups):
+        return
+    stems = [group[0] for group in groups]
+    if [s['direction'] for s in stems] != ['down', 'down', 'up', 'down']:
+        return
+    # Only the lower head has an independent stem measurement.
+    a, b = stems[:2]
+    if (not a.get('slim') and b.get('slim') and a['x'] == b['x']
+            and a.get('end') is not None and b.get('end') is not None and abs(a['end'] - b['end']) <= 1):
+        upper['voice'] = 1
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
     """Keep paired voices and single melodies consistent on choral staves."""
+    if width == 2 and slot == 0:
+        for bar in bars:
+            _paired_quarters(bar)
     if width >= 3 and slot == 0:
         for bar in bars:
             _choral_pairs(bar)
