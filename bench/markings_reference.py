@@ -338,9 +338,10 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         if any(sign['mark'] == _ARROWS[a['mark']] and abs(x - a['x']) < 0.06 * size
                and abs(y - a['y']) < 0.06 * size for a in arrows):
             continue
-        # The baseline of an arrow glyph can shift relative to the note font.
+        # Accidentals in a smaller font and arrow glyphs can have a shifted baseline.
         tolerance = 0.10 if sign.pop('_parenthesized', False) or sign['mark'] in _ARROWS else 0.05
-        same_pitch = [h for h in heads if abs(h['y'] - y) < size * tolerance and 0 < h['x'] - x <= size]
+        same_pitch = [h for h in heads if 0 < h['x'] - x <= size
+                      and abs(h['y'] - y) < size * (0.10 if size < 0.95 * h['size'] else tolerance)]
         # A PDF can draw each voice separately. Its adjacent sign and head can
         # belong together even when the other voice has a closer head.
         paired = sign.pop('_paired', None)

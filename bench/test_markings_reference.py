@@ -148,6 +148,11 @@ class ReferenceTest(unittest.TestCase):
         spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
         self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
 
+    def test_smaller_accidental(self):
+        spans = [_run('Maestro', 'n', x=12, y=78.6, size=18), _run('Maestro', 'œ', x=21),
+                 _run('Maestro', 'n', x=34, y=77.5, size=18), _run('Maestro', 'œ', x=44)]
+        self.assertEqual([m['target_x'] for m in _page(spans)['marks']], [23.5])
+
     def test_music_subsets_with_distinct_clef_widths(self):
         for clef, head, width in [(0.676, 'œ', 0.291), (0.708, '˙', 0.328)]:
             row = _page([_run('TT1', '&', width=clef * 20), _run('TT1', '#', x=56),
