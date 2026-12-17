@@ -548,7 +548,7 @@ def _lower_loop(letter) -> bool:
     return False
 
 
-def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
+def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool = True) -> list[dict]:
     import os
     import subprocess
 
@@ -571,7 +571,14 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
                                '-c', 'tessedit_create_tsv=1'],
                               input=_encode_tesseract_input(page), capture_output=True,
                               env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=12)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        # A dense page can exceed the OCR time limit. Retry each half once.
+        if not split_on_timeout or len(boxes) < 2:
+            return []
+        middle = len(boxes) // 2
+        return (_scan_words(ink, boxes[:middle], program, split_on_timeout=False)
+                + _scan_words(ink, boxes[middle:], program, split_on_timeout=False))
+    except OSError:
         return []
     words = []
     for line in proc.stdout.decode('utf-8', errors='replace').splitlines():

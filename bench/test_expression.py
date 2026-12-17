@@ -276,6 +276,19 @@ class ScanTest(unittest.TestCase):
         self.assertEqual((mark['x'], mark['y'], mark['target_x']), (406, 58, 440))
         self.assertEqual(mark['box'][3], 88)
 
+    def test_batch_timeout(self):
+        import subprocess
+
+        ink = np.zeros((180, 200), np.uint8)
+        boxes = [(20, y, 120, 30) for y in (10, 50, 90, 130)]
+        timeout = subprocess.TimeoutExpired('ocr', 12)
+        row = b'5\t1\t1\t1\t1\t1\t16\t16\t144\t36\t75\tcresc.\n'
+        success = subprocess.CompletedProcess('ocr', 0, stdout=row)
+        with patch('subprocess.run', side_effect=[timeout, timeout, success]) as run:
+            word, = expression._scan_words(ink, boxes, 'ocr')
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual((word['text'], word['top']), ('cresc.', 90))
+
     def test_hyphen_before_rit(self):
         ink = np.zeros((140, 230), np.uint8)
         staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]
