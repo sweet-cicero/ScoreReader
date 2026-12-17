@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 
-from . import dynamics, expression, markings, vector_dynamics, vector_marks
+from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks
 from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -1881,6 +1881,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         n_curves = len(getattr(page, 'curves', ()) or ())
         words, unmapped_chars = extract_decoded_pdf_words(page, music_fonts)
         wedges = vector_dynamics.hairpins(page)
+        chars = page.chars
         pw = float(getattr(page, 'width', 0) or 0)
         ph = float(getattr(page, 'height', 0) or 0)
         page_size = (pw, ph) if (pw > 0 and ph > 0) else None
@@ -1896,6 +1897,9 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         if len(raw_staves) >= 4 and len(staves) * 2 <= len(raw_staves) \
                 and n_curves >= 15 * len(raw_staves) and n_heads < 2 * len(raw_staves):
             return None
+    tempos = metronome.vector(chars, music_fonts, staves)
+    other_marks.extend(tempos)
+    words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
                  unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks)
 

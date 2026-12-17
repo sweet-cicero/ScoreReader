@@ -5,12 +5,27 @@ from xml.etree import ElementTree as ET
 from bench.audit_markings import check_exports
 from bench.compare_markings import _has_assignment, compare
 from bench.test_abc_roundtrip import _note
-from scorereader import markings
+from scorereader import markings, metronome
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
 
 
 class MetronomeTest(unittest.TestCase):
+    def test_music_fonts_and_text(self):
+        def glyph(text, x, font='Times', y=73):
+            return dict(text=text, x0=x, x1=x + 5, top=y - 10, bottom=y, size=10, fontname=font)
+
+        staves = [dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [glyph('=', 40), glyph('4', 49), glyph('3', 54)]
+        beats = [('BravuraText', '\ueca5', '♩'), ('EngraverTextT', 'q', '♩'), ('Anonymous', '\uf068', '𝅗𝅥')]
+        for font, code, label in beats:
+            beat = [glyph(code, 28, font, 82), glyph('.', 34, font, 82)]
+            result, = metronome.vector(beat + chars, {'Anonymous'}, staves)
+            self.assertEqual(result['text'], label + '. = 43')
+            self.assertEqual(result['staff'], 0)
+        self.assertEqual(metronome.vector([glyph('q', 28)] + chars, set(), staves), [])
+        self.assertEqual(metronome.vector(chars, set(), staves), [])
+
     def test_tempo_change(self):
         staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]
         bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=x) for t, x in enumerate((60, 120, 180, 240))],
