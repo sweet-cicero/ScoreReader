@@ -25,7 +25,7 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
     repeats = []
     seen = set()
     for word in words:
-        if expression._key(word['text']).split(' ')[0] != 'repeat':
+        if expression._key(word['text']).split(' ')[0] not in expression._REPEAT_STARTS:
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
