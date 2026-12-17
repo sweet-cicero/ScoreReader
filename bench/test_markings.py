@@ -95,6 +95,15 @@ class MarkingsTest(unittest.TestCase):
         self.assertIn('!breath!!breath!C', to_abc([bars]))
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_breath_mark_in_the_right_margin(self):
+        note = dict(x=284, onset=3, length=1, voice=1)
+        bars = {0: [dict(notes=[note])]}
+        mark = dict(mark='breath-mark', x=333, y=90, staff=0)
+        self.assertEqual(attach(self.staves, bars, [mark]), [])
+        record, = attach(self.staves, bars, [dict(mark, target_x=284)])
+        self.assertEqual((record['x'], record['staff'], record['onset']), (333, 0, 3))
+        self.assertEqual(note['articulations'], ['breath-mark'])
+
     def test_breath_after_a_long_note(self):
         bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
         result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])

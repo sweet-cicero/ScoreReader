@@ -172,8 +172,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         mark = symbol['mark']
         if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
-        # A direction to proceed can sit entirely beyond the final barline.
-        anchor = dict(symbol, x=symbol['target_x']) if mark == 'proceed' and 'target_x' in symbol else symbol
+        # A direction to proceed or a handwritten breath mark can sit beyond the final barline.
+        use_target = mark == 'proceed' or (mark == 'breath-mark' and 'staff' in symbol)
+        anchor = dict(symbol, x=symbol['target_x']) if use_target and 'target_x' in symbol else symbol
         owner = _staff(staves, anchor)
         if owner is None:
             continue
