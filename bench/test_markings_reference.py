@@ -26,7 +26,7 @@ class ReferenceTest(unittest.TestCase):
 
     def test_optional_singer_cues(self):
         staff = _run('Maestro', '%', y=110)
-        for text, mark in [('tutti', 'tutti'), ('(Tutti)', 'tutti'), ('( tutti )', 'tutti'),
+        for text, mark in [('(solo)', 'solo'), ('tutti', 'tutti'), ('(Tutti)', 'tutti'), ('( tutti )', 'tutti'),
                            ('(optional solo)', 'solo'), ('Chanter (solo)', 'solo'),
                            ('(may be sung as a solo)', 'solo'),
                            ('(Optional; if the Alto part is sung as a solo, may be hummed.)', 'may-be-hummed')]:
@@ -34,7 +34,17 @@ class ReferenceTest(unittest.TestCase):
             item, = _page([staff, cue])['marks']
             self.assertEqual((item['mark'], item['x'], item['text']), (mark, 20 + 2.5 * len(text), text))
 
+    def test_singer_cues_on_both_sides_of_a_bass_staff(self):
+        clef = _run('Maestro', '>', x=40, y=100, width=14)
+        solo = _run('Times-Italic', 'Chanter', x=70, y=80, size=10)
+        tutti = _run('Times-Italic', '(tutti)', x=290, y=132, size=10)
+        self.assertEqual(_page([clef, solo])['marks'], [])
+        self.assertEqual([m['mark'] for m in _page([clef, solo, tutti])['marks']], ['chanter', 'tutti'])
+
     def test_opening_expressions(self):
+        for text in ('Chant-like', 'Chant-like;'):
+            mark, = _page([_run('Times-Bold', text)])['marks']
+            self.assertEqual(mark['mark'], 'chant-like')
         for text in ('Freely and boldly', 'with expression', 'Meditatively - moderate tempo'):
             mark, = _page([_run('Times-Bold', text)])['marks']
             self.assertEqual(mark['mark'], text.lower().replace(' - ', ' ').replace(' ', '-'))

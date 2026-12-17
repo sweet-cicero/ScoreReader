@@ -126,6 +126,14 @@ class ExpressionTest(unittest.TestCase):
         words = [_word('solo', 20, 180), _word('tutti', 40, 0), _word('solo', -10, 76)]
         self.assertEqual(expression.vector(words, _STAVES), [])
 
+    def test_singer_cues_above_and_below_a_staff(self):
+        chanter = dict(_word('Chanter', 70), fontname='Times-Italic')
+        self.assertEqual(expression.vector([chanter], _STAVES), [])
+        marks = expression.vector([chanter, _word('(tutti)', 300, 163, 60)], _STAVES)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('chanter', 80), ('tutti', 330)])
+        solo, = expression.vector([_word('(solo)', 120, width=55)], _STAVES)
+        self.assertEqual(solo['target_x'], 147.5)
+
     def test_cue_after_a_barline(self):
         ink = np.zeros((140, 300), np.uint8)
         staves = [dict(rows=[90, 100, 110, 120, 130], x0=20, x1=280, barlines=[120])]

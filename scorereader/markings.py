@@ -52,7 +52,7 @@ BYZANTINE_TEMPOS = {
     'agogi-poli-argi': '𝂚', 'agogi-argoteri': '𝂛', 'agogi-argi': '𝂜',
     'agogi-metria': '𝂝', 'agogi-gorgi': '𝂟', 'agogi-gorgoteri': '𝂠',
 }
-SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'may-be-hummed': 'May be hummed'}
+SINGER_CUES = {'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'may-be-hummed': 'May be hummed', 'chanter': 'Chanter'}
 DIRECTIONS = {
     'pitch-options': 'Pitch options',
     **SINGER_CUES,

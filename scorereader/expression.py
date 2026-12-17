@@ -500,6 +500,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 continue
             if _REFRAIN_COUNT.fullmatch(text) and not re.search('italic|oblique', word.get('fontname', ''), re.I):
                 continue
+            # A stand-alone part name is a cue when the full choir also enters on this page.
+            if mark == 'chanter' and not ('italic' in word.get('fontname', '').lower()
+                                          and any(_key(w['text']) == 'tutti' for w in words)):
+                continue
             if mark == 'repeat' and end < len(row) and row[end]['text'].startswith('“'):
                 # The title can start beside the command and finish on the next line.
                 while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= word['bottom'] - word['top']:
@@ -557,7 +561,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 # The piano can repeat the echo instruction between the two staves.
                 if mark in SINGER_CUES and not (staff['x0'] + space < x < staff['x1'] and (
                         0.5 * space <= lines[0] - y <= 5.5 * space
-                        or mark == 'echo' and 0.5 * space <= y - lines[4] <= 5.5 * space)):
+                        or mark in ('echo', 'tutti') and 0.5 * space <= y - lines[4] <= 5.5 * space)):
                     continue
                 # A singer can repeat "fast" as part of a lyric under the notes.
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
@@ -581,6 +585,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 box = [x0, top, x1, bottom]
+                # Short parenthesized cues can sit between the solo and the first chord.
+                if text.lower() in ('(solo)', '(tutti)'):
+                    target = x
                 if mark == 'maestoso':
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 if opening:

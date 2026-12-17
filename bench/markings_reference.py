@@ -124,7 +124,7 @@ _ENGLISH_TEMPO = {
     'broad and majestic', 'sung slowly', 'quickly with no ritard', 'maestoso slowly',
     'rather quickly', 'sung quickly', 'simply joyously', 'sweetly not too fast',
     'simply not too fast', 'gently joyfully', 'meditatively joyfully', 'gently not too fast',
-    'meditatively moderate tempo',
+    'meditatively moderate tempo', 'chant like',
     'joyously but not too fast', 'gently and evenly',
     'very fast', 'briskly', 'calmly and unhurriedly', 'slowly and softly', 'quietly but with intensity',
     'majestic', 'brisk quarters', 'brisk rhythmic', 'joyous',
@@ -382,6 +382,10 @@ def _above_staff(entry: dict, groups: dict) -> bool:
     """Find the staff under a tempo word, including a staff that starts without a clef."""
     x, y = entry['x'], entry['y']
     reach = 3.1 if entry['mark'] == 'majestically' else 2.65
+    if entry['mark'] in ('chanter', 'tutti'):
+        # A bass part can switch between the chanter above the staff and the full choir below.
+        if any(c['x'] < x and 0.55 < abs(c['y'] - y) / c['size'] < 2 for c in groups['bass']):
+            return True
     if entry['mark'] in ('fast', 'majestic'):
         reach = 1.98
     if any(c['x'] - c['size'] < x and 0.72 < (c['y'] - y) / c['size'] < reach for c in groups['treble']):
@@ -396,9 +400,12 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
     name = None
     if cue in ('tutti', '(tutti)', '( tutti )'):
         name = 'tutti'
-    elif cue in ('(optional solo)', 'chanter (solo)', '(may be sung as a solo)'):
+    elif cue in ('(solo)', '(optional solo)', 'chanter (solo)', '(may be sung as a solo)'):
         name = 'solo'
-    elif cue in ('solo', '(solo)', '(echo)') and re.search('italic|oblique', font, re.I):
+    elif (cue == 'chanter' and re.search('italic|oblique', font, re.I)
+          and any(''.join(chr(c[0]) for c in s['chars']).strip(' ()').lower() == 'tutti' for s in spans)):
+        name = 'chanter'
+    elif cue in ('solo', '(echo)') and re.search('italic|oblique', font, re.I):
         name = cue.strip('()')
     elif cue.startswith('(optional; if the ') and cue.endswith(' part is sung as a solo, may be hummed.)'):
         name = 'may-be-hummed'
