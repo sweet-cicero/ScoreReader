@@ -765,8 +765,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         and word['x0'] - row[i - 2]['x1'] <= height):
                     start, word, text = i - 2, row[i - 2], '*)' + text
                 elif (left in ('*', '*)') and ending_label(text)
-                      and word['x0'] - row[i - 1]['x1'] <= height * 0.2):
-                    start, word, text = i - 1, row[i - 1], left + text
+                      and word['x0'] - row[i - 1]['x1'] <= height * 0.5):
+                    separator = ' ' if word['x0'] - row[i - 1]['x1'] > height * 0.2 else ''
+                    start, word, text = i - 1, row[i - 1], left + separator + text
                 elif (left, text[-1]) in (('(', ')'), ('[', ']')):
                     start, word, text = i - 1, row[i - 1], left + text
                 elif _REPEAT_PREFIX.fullmatch(prefix) and normalize(prefix + text) == 'repeat':
