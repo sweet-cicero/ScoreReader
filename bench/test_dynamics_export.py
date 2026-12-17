@@ -23,6 +23,22 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_split_audit_checks_the_source_note_and_rest(self):
+        from unittest.mock import patch
+
+        from bench.audit_markings import check_split
+
+        note = dict(_note(0, 1, 1, 'G', 4), accidental='natural', articulations=['accent'], ornaments=['trill-mark'])
+        rest = dict(onset=1, length=1, voice=1, fermata=True)
+        parts = [[dict(key=0, clef='G', notes=[note], rests=[rest])]]
+        self.assertEqual(check_split(parts, {}), {})
+        for field in ('accidental', 'articulations', 'ornaments', 'fermata'):
+            changed = deepcopy(parts)
+            group = 'rests' if field == 'fermata' else 'notes'
+            changed[0][0][group][0].pop(field)
+            with patch('bench.audit_markings.explode_voices', return_value=(changed, {})):
+                self.assertIn('split_notes', check_split(parts, {}))
+
     def test_split_audit_checks_source_directions(self):
         from unittest.mock import patch
 

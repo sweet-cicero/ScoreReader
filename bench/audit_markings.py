@@ -66,13 +66,49 @@ def _directions(parts: list) -> Counter:
                    for group in ('dynamics', 'markings') for item in bar.get(group, ()))
 
 
+def _note_marks(parts: list) -> Counter:
+    """Track note and rest marks across changes to the part and voice numbers."""
+    result = Counter()
+    for part in parts:
+        for index, bar in enumerate(part):
+            holds = set()
+            for field in ('notes', 'rests', 'graces'):
+                for n in bar.get(field, ()):
+                    rest = field == 'rests' or n.get('rest')
+                    pitch = 'rest' if rest else (n.get('step'), n.get('octave'), n.get('alter', 0), field == 'graces')
+                    key = index, n['onset'], pitch
+                    if n.get('fermata'):
+                        # Splitting a chord can copy the hold onto each part.
+                        target = pitch if rest or field == 'graces' else 'note'
+                        holds.add((n['onset'], target, n.get('voice', 1), bool(n.get('fermata_inverted'))))
+                    for group in ('articulations', 'ornaments'):
+                        for mark in n.get(group, ()):
+                            result[key, mark, n.get('mark_placement', {}).get(mark)] += 1
+                    if n.get('accidental'):
+                        result[key, n['accidental'], bool(n.get('parentheses'))] += 1
+                    for item in n.get('accidental_marks', ()):
+                        result[key, 'editorial', item['mark'], item['placement'], bool(item.get('parentheses'))] += 1
+            for onset, target, _, inverted in holds:
+                result[(index, onset, target), 'fermata', inverted] += 1
+    return result
+
+
 def check_split(parts: list, names: dict) -> dict:
     """Check the directions before and after the split. Check both exports of the split parts."""
     try:
         expected = _directions(parts)
+        notes = _note_marks(parts)
         split, labels = explode_voices(parts, names)
         actual = _directions(split)
         failures = {f'split_{key}': value for key, value in check_exports(split, labels).items()}
+        restored = _note_marks(split)
+        added = restored - notes
+        for key in list(added):
+            # A single hold on a chord applies to all parts that sing the chord.
+            if key[1] == 'fermata' and key[0][2] == 'note' and key in notes:
+                del added[key]
+        if notes - restored or added:
+            failures['split_notes'] = f'Missing {notes - restored!r}. Added {added!r}.'
         if expected != actual:
             failures['split'] = f'Missing {expected - actual!r}. Added {actual - expected!r}.'
         return failures
