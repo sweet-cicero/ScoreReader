@@ -123,6 +123,11 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
         space = staff['space']
         if space < 10 or not np.isfinite(space):
             continue
+        if note.get('sign') == 1 and (
+                (note['hollow'] and _plain_breve(bare, note['cx'], note['cy'], space))
+                or _empty_sharp(layers, note, space)):
+            note['sign'] = None
+            continue
         if note.get('sign') == -1:
             _check_flat(layers, note, space)
             if note['sign'] is None:
@@ -139,6 +144,54 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
             note['sign'] = 0
         elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
             note['sign'] = 1
+
+
+def _plain_breve(bare, x, y, space):
+    """Check for two short vertical strokes on each side of a double whole note."""
+    top, bottom = max(0, round(y - 0.82 * space)), round(y + 0.82 * space)
+    left = max(0, round(x - 3.2 * space))
+    right = round(x + 1.5 * space)
+    patch = bare[top:bottom, left:right]
+    if not patch.size:
+        return False
+    counts = np.count_nonzero(patch, axis=0)
+    offsets = (np.arange(len(counts)) + left - x) / space
+    # A separate accidental can precede the left pair of strokes.
+    if counts[offsets < -1.5].sum() > 0.14 * space ** 2:
+        return False
+    strokes = offsets[counts > 1.32 * space]
+    for side in (-1, 1):
+        distances = strokes * side
+        if not (np.any((distances > 0.72) & (distances < 0.98))
+                and np.any((distances > 1.08) & (distances < 1.37))):
+            return False
+    return True
+
+
+def _empty_sharp(layers, note, space):
+    """Reject a sharp when the space for its strokes is empty."""
+    from . import classify
+
+    if 'grey' not in layers:
+        return False
+    x = note['cx']
+    y = layers['staves'][note['staff']]['rows'][2] - round(note['place']) * space / 2
+    left, right = max(0, round(x - 3.15 * space)), max(0, round(x - 0.8 * space))
+    top = max(0, round(y - 1.12 * space))
+    patch = layers['bare'][top:round(y + 1.12 * space), left:right]
+    if not patch.size:
+        return False
+    # The two vertical strokes of a sharp extend above and below the note.
+    upper, _, lower = np.array_split(patch, 3)
+    if (min(np.count_nonzero(upper), np.count_nonzero(lower)) >= 0.10 * space ** 2
+            or np.count_nonzero(patch) >= 0.70 * space ** 2):
+        return False
+    points = [(note['staff'], x - step * space / 4, y + step_y * space)
+              for step in range(0, 15) for step_y in (-0.25, 0, 0.25)]
+    for weights in (classify.load_hand_weights(), classify.load_weights()):
+        if weights is None or classify.classify_points(layers, points, weights)[:, 9:12].max() >= 0.10:
+            return False
+    return True
 
 
 def _check_flat(layers, note, space):

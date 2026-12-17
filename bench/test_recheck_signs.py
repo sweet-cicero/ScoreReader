@@ -78,3 +78,40 @@ def test_keep_the_bowl_of_a_flat_with_a_short_stem():
     assert scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
     ink[46:72, 108:125] = 0
     assert not scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
+
+
+def test_ledger_line_before_a_note_is_not_a_sharp():
+    layers, note = _flat()
+    note['sign'] = 1
+    ink = layers['bare']
+    ink[63:66, 115:170] = 1
+    with patch('scorereader.classify.load_hand_weights', return_value={}), \
+            patch('scorereader.classify.load_weights', return_value={}), \
+            patch('scorereader.classify.classify_points', side_effect=_model_scores(9, [])):
+        scan_signs.recover(layers, [note])
+        assert note['sign'] is None
+        note['sign'] = 1
+        ink[44:85, 118:121] = 1
+        ink[44:85, 128:131] = 1
+        scan_signs.recover(layers, [note])
+        assert note['sign'] == 1
+
+
+def test_keep_a_displaced_sharp_if_the_model_finds_ink():
+    layers, note = _flat()
+    note['sign'] = 1
+    with patch('scorereader.classify.classify_points', side_effect=_model_scores(9, [160])):
+        assert not scan_signs._empty_sharp(layers, note, 20)
+
+
+def test_breve_requires_two_pairs_of_strokes_and_no_separate_sign():
+    layers, note = _flat()
+    bare = layers['bare']
+    for x in (136, 143, 177):
+        bare[49:79, x:x + 2] = 1
+    assert not scan_signs._plain_breve(bare, 160, 64, 20)
+    bare[49:79, 184:186] = 1
+    assert scan_signs._plain_breve(bare, 160, 64, 20)
+    bare[43:85, 109:112] = 1
+    bare[43:85, 118:121] = 1
+    assert not scan_signs._plain_breve(bare, 160, 64, 20)
