@@ -91,6 +91,9 @@ class MetronomeTest(unittest.TestCase):
         ink[56:59, 80:98] = 1
         ink[40:68, 108:125] = 1
         ink[40:68, 130:147] = 1
+        self.assertEqual(metronome.beat_tops(ink, 20), [20])
+        self.assertEqual(metronome.beat_tops(ink[:48], 20), [])
+        self.assertEqual(metronome.beat_tops(ink[:10], 20), [])
         layers = dict(ink=ink, space=20)
         with patch('scorereader.ocr._line', return_value=[('76', 2, 49, 95)]):
             mark, = metronome.scan(layers, staves)

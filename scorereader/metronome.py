@@ -245,19 +245,12 @@ def _scan_phrase_left(rects, left, top, bottom):
     return int(target) if count >= 3 else int(left)
 
 
-def scan(layers: dict, staves: list[dict]) -> list[dict]:
-    """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
-    import cv2
+def _scan_beats(ink, space, rects):
     import numpy as np
 
-    ink, space = layers['ink'], layers['space']
-    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    if not len(rects):
-        return []
     xs, ys, ws, hs, areas = rects.T
     bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs < 0.33 * space)
                  & (hs < ws * 0.32) & (areas > 0.55 * ws * hs)]
-    marks = []
     for x, top, w, h, _ in bars:
         lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.15 * space)
                      & (bars[:, 1] > top + h) & (bars[:, 1] - top <= 0.68 * space)]
@@ -276,14 +269,37 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
             if any(left + width <= px and abs(py + ph / 2 - (btop + height - width / 3)) < 0.4 * space
                    and 0.08 * space <= pw <= 0.45 * space and 0.6 * pw < ph < 1.5 * pw for px, py, pw, ph, _ in before):
                 beat += '.'
-            after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
-            digits = _scan_rate(ink, after, x + w, y, space)
-            if digits:
-                rate, t, right, bottom = digits
-                mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {rate}')
-                if mark:
-                    if not mark['opening']:
-                        mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
-                    marks.append(mark)
-                    break
+            yield beat, left, btop, x, y, w
+
+
+def beat_tops(ink, space: float) -> list[int]:
+    """Find the top rows of beats with an equals sign before page cropping and OCR."""
+    import cv2
+
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    return [int(top) for _, _, top, _, _, _ in _scan_beats(ink, space, rects)]
+
+
+def scan(layers: dict, staves: list[dict]) -> list[dict]:
+    """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
+    import cv2
+
+    ink, space = layers['ink'], layers['space']
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    xs = rects[:, 0]
+    marks = []
+    seen = set()
+    for beat, left, _, x, y, w in _scan_beats(ink, space, rects):
+        if (x, y) in seen:
+            continue
+        after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
+        digits = _scan_rate(ink, after, x + w, y, space)
+        if digits:
+            rate, t, right, bottom = digits
+            mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {rate}')
+            if mark:
+                if not mark['opening']:
+                    mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
+                marks.append(mark)
+                seen.add((x, y))
     return marks
