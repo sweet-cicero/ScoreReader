@@ -1,0 +1,166 @@
+"""Recover handwritten note durations from aligned columns on two staves."""
+
+from itertools import pairwise
+
+import cv2
+import numpy as np
+
+
+def _columns(row: list[dict], space: float) -> list[list[dict]]:
+    cols = []
+    for head in sorted(row, key=lambda h: h['cx']):
+        if not cols or head['cx'] - cols[-1][0]['cx'] > 0.65 * space:
+            cols.append([])
+        cols[-1].append(head)
+    return cols
+
+
+def _duration(column: list[dict]) -> int:
+    return min((4 if not h['stems'] else 2) if h['hollow'] else 1 for h in column)
+
+
+def _half_chords(top: list[list[dict]], bottom: list[list[dict]], space: float) -> None:
+    """Require two aligned boundaries and a small opening in a chord on staff lines."""
+    lengths = [_duration(col) for col in bottom]
+    total = sum(lengths)
+    missing = total - sum(_duration(col) for col in top)
+    if total < 6 or missing not in (1, 2):
+        return
+    matches = []
+    for col, following in zip(top, top[1:]):
+        if (len(col) != 2 or all(h['hollow'] for h in col) or any(len(h['stems']) != 1 for h in col)
+                or {h['stems'][0]['direction'] for h in col} != {'up', 'down'}
+                or any(abs(h['place'] - 2 * round(h['place'] / 2)) > 0.3 for h in col)
+                or not any(0.01 < (h.get('hole') or 0) < 0.12 for h in col)
+                or following[0]['cx'] - col[0]['cx'] < 4.5 * space):
+            continue
+        a, b = (min(range(len(bottom)), key=lambda j: abs(bottom[j][0]['cx'] - x))
+                for x in (col[0]['cx'], following[0]['cx']))
+        if (sum(lengths[a:b]) == 2 and abs(bottom[a][0]['cx'] - col[0]['cx']) < 1.4 * space
+                and abs(bottom[b][0]['cx'] - following[0]['cx']) < 1.4 * space):
+            matches.append(col)
+    if len(matches) == missing:
+        for pair in matches:
+            for head in pair:
+                head['hollow'] = True
+
+
+def _lost_stem(ink: np.ndarray, bottom: list[list[dict]], space: float) -> None:
+    """Keep a whole note when a detached pencil stroke points at the ledger line."""
+    if len(bottom) < 3 or len(bottom[0]) != 2 or len(bottom[1]) != 1:
+        return
+    high, low = sorted(bottom[0], key=lambda h: h['cy'])
+    if (high['place'] < 6 or (high.get('hole') or 0) < 0.15 or not high['hollow']
+            or len(high['stems']) != 1 or not high['stems'][0].get('lost')
+            or high['stems'][0]['direction'] != 'up'
+            or any(not h['hollow'] or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down'
+                   for h in (low, bottom[1][0]))):
+        return
+    # Require a clear gap above the head and two half notes in the lower voice.
+    x, y = round(high['stems'][0]['x']), round(high['y0'])
+    pad = round(0.3 * space)
+    if x < pad or y < pad or y >= ink.shape[0] or x + pad > ink.shape[1] or ink[y-pad:y, x-pad:x+pad].any():
+        return
+    high['stems'] = []
+    high['tails'] = {}
+
+
+def _unison(ink: np.ndarray, staff: dict, last: dict) -> dict | None:
+    """Find two side-by-side whole notes that a staff line divides through the middle."""
+    space = staff['space']
+    line, y = min(enumerate(staff['rows']), key=lambda pair: abs(pair[1] - last['cy']))
+    if abs(y - last['cy']) > 0.35 * space:
+        return None
+    left, right = round(last['cx'] - 2.5 * space), round(last['cx'] + space)
+    top, bottom = round(y - space), round(y + space)
+    if left < 0 or top < 0 or bottom > ink.shape[0] or right > ink.shape[1]:
+        return None
+    _, _, stats, centers = cv2.connectedComponentsWithStats((ink[top:bottom, left:right] == 0).astype(np.uint8))
+    holes = [(cx + left, cy + top) for (a, b, w, h, _), (cx, cy) in zip(stats[1:], centers[1:])
+             if a > 0 and b > 0 and a + w < right - left and b + h < bottom - top]
+    xs = sorted(x for x, cy in holes if y < cy < y + 0.45 * space)
+    if (len(xs) != 2 or abs(xs[1] - last['cx']) > 0.2 * space or not 1.0 * space < xs[1] - xs[0] < 1.6 * space
+            or any(not any(abs(x - a) < 0.25 * space and y - 0.45 * space < b < y for a, b in holes) for x in xs)):
+        return None
+    last['place'] = 4 - 2 * line
+    return _whole(staff, last['staff'], xs[0], y, last['place'], last.get('hole', 0))
+
+
+def _whole(staff: dict, index: int, x: float, y: float, place: int, hole: float) -> dict:
+    space = staff['space']
+    return dict(staff=index, staff_ref=staff, cx=x, cy=y, place=place, hollow=True, hole=hole,
+                x0=round(x - 0.6 * space), x1=round(x + 0.6 * space),
+                y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                stems=[], tails={}, dot=False, ledgers=[], flag_ink=[], sign=None)
+
+
+def _displaced_whole(ink: np.ndarray, staff: dict, row: list[dict], peer: list[dict]) -> list[dict]:
+    """Find the upper note of a second beside a downstem."""
+    space = staff['space']
+    if len(row) != 3 or len(peer) != 2 or any(not h['hollow'] or h['stems'] for h in peer):
+        return []
+    first, second, last = sorted(row, key=lambda h: h['cx'])
+    if (any(len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down' for h in (first, second))
+            or not second['hollow'] or not last['hollow'] or last['stems']
+            or not 3 * space < second['cx'] - first['cx'] < 7 * space
+            or not 3 * space < last['cx'] - second['cx'] < 8 * space
+            or abs(min(h['cx'] for h in peer) - first['cx']) > 1.5 * space
+            or abs(max(h['cx'] for h in peer) - last['cx']) > 1.5 * space):
+        return []
+    place = round(first['place']) + 1
+    y = staff['rows'][2] - place * space / 2
+    left, right = round(first['cx'] - 2 * space), round(first['cx'])
+    top, bottom = round(y - space), round(y + space)
+    if left < 0 or top < 0 or bottom > ink.shape[0] or right > ink.shape[1]:
+        return []
+    paper = (ink[top:bottom, left:right] == 0).astype(np.uint8)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(paper)
+    holes = []
+    for (x0, y0, w, h, area), (cx, cy) in zip(stats[1:], centers[1:]):
+        if (x0 > 0 and y0 > 0 and x0 + w < right - left and y0 + h < bottom - top
+                and 0.45 * space <= w <= 0.9 * space and 0.4 * space <= h <= 0.85 * space
+                and 0.65 <= area / (w * h) <= 0.92 and abs(top + cy - y) < 0.2 * space
+                and 0.65 * space <= first['cx'] - left - cx <= 1.4 * space):
+            holes.append((left + cx, top + cy, area))
+    if len(holes) != 1:
+        return []
+    x, y, area = holes[0]
+    first['hollow'] = True
+    added = [_whole(staff, first['staff'], x, y, place, area / space ** 2)]
+    twin = _unison(ink, staff, last)
+    if twin:
+        added.append(twin)
+    return added
+
+
+def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
+    """Compare paired handwritten staves before the reader assigns voices."""
+    if not layers.get('_handwritten_page') or layers.get('ink') is None:
+        return []
+    staves = layers['staves']
+    added = []
+    for i, staff in enumerate(staves):
+        if staff['number'] != 0 or i + 1 >= len(staves) or staves[i + 1]['system'] != staff['system']:
+            continue
+        if i + 2 < len(staves) and staves[i + 2]['system'] == staff['system']:
+            continue
+        space = staff['space']
+        top, bottom = staff, staves[i + 1]
+        if space < 8:
+            continue
+        edges = [[s['x0']] + [x for x in sorted(bars.get(j, ())) if s['x0'] + 2 * space < x < s['x1'] - space] + [s['x1']]
+                 for j, s in ((i, top), (i + 1, bottom))]
+        if len(edges[0]) != len(edges[1]):
+            continue
+        for (a, b), (c, d) in zip(pairwise(edges[0]), pairwise(edges[1])):
+            if max(abs(a - c), abs(b - d)) > 1.5 * space:
+                continue
+            row = [h for h in heads if h['staff'] == i and a < h['cx'] < b]
+            peer = [h for h in heads if h['staff'] == i + 1 and c < h['cx'] < d]
+            if not row or not peer or any(h.get('dot') or any((h.get('tails') or {}).values()) for h in row + peer):
+                continue
+            added.extend(_displaced_whole(layers['ink'], staff, row, peer))
+            lower = _columns(peer, space)
+            _lost_stem(layers['ink'], lower, space)
+            _half_chords(_columns(row, space), lower, space)
+    return added
