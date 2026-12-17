@@ -150,6 +150,69 @@ def _piano_row(staves: list[dict], i: int, marks: list[dict], symbol: dict, spac
     return len(singers) >= 3
 
 
+def _between_staves(staves: list[dict], symbol: dict, marks: list[dict], anchors: dict[int, list[_Anchor]],
+                    owner: tuple[int, str, float], row: list[float]) -> tuple[int, str, float] | None:
+    """Check the other parts before assigning a direction between two printed staves."""
+    i, side, space = owner
+    staff = staves[i]
+    other = i + (1 if side == 'below' else -1)
+    if ('lines' in staff and 'system' in staff and 0 <= other < len(staves)
+            and 'lines' in staves[other] and anchors.get(other)):
+        x, y = symbol['x'], symbol['y']
+        near = staves[other]
+        delta = abs(y - near['lines'][2]) - abs(y - staff['lines'][2])
+        if staff['system'] != near.get('system') and side == 'below' and delta <= 2 * space:
+            # A mark between systems can belong to the melody on the next staff.
+            top = [s['lines'][2] for s in staves if s.get('number') == 0 and 'lines' in s]
+            above = [m for m in marks if m is not symbol and any(2 * space < h - m['y'] < 8 * space for h in top)]
+            if symbol['mark'] in HAIRPINS:
+                # Keep the bass wedge when the upper voices have a matching wedge.
+                paired = any(m['mark'] == symbol['mark'] and abs(m['x'] - x) < 3 * space
+                             and abs(m['x2'] - symbol['x2']) < 3 * space and m['y'] < y
+                             and any(s.get('system') == staff['system'] and 'lines' in s
+                                     and 2 * space < s['lines'][2] - m['y'] < 8 * space for s in staves)
+                             for m in marks)
+                above_melody = any(m['mark'] in HAIRPINS for m in above)
+                under_melody = any(m['mark'] in LEVELS and any(2 * space < m['y'] - h < 5 * space for h in top)
+                                   for m in marks)
+                if not paired and (above_melody or under_melody) and (
+                        delta <= 1.5 * space or any(y < m['y'] <= y + 2.5 * space for m in above)):
+                    return _staff(staves, dict(symbol, staff=other)) or owner
+            elif symbol['mark'] in LEVELS and len(row) == 1 and delta <= space and (
+                    any(m['mark'] == symbol['mark'] for m in above)
+                    or any(not a.rest and not a.onset and abs(a.x - x) < space for a in anchors[other])):
+                return _staff(staves, dict(symbol, staff=other)) or owner
+        elif staff['system'] == near.get('system'):
+            group = [j for j, s in enumerate(staves) if s.get('system') == staff['system'] and 'lines' in s]
+            if len(group) >= 3:
+                # A choir can have one copy of a direction above every part.
+                column = sorted(m['y'] for m in marks if m['mark'] == symbol['mark']
+                                and abs(m['x'] - x) < 3 * space
+                                and abs(m.get('x2', 0) - symbol.get('x2', 0)) < 3 * space
+                                and staves[group[0]]['lines'][2] - 8 * space < m['y'] < staves[group[-1]]['lines'][2])
+                if len(column) == len(group) and y in column and all(
+                        2 * space < staves[j]['lines'][2] - level < 7 * space for j, level in zip(group, column)):
+                    return _staff(staves, dict(symbol, staff=group[column.index(y)])) or owner
+            if symbol['mark'] in LEVELS and delta <= 1.5 * space:
+                own = anchors.get(i, ())
+                # A level before the first note of both parts usually belongs to the melody.
+                if len(group) == 2 and side == 'above' and own and x < min(
+                        a.x for j in group for a in anchors.get(j, ())) - 2 * space:
+                    return _staff(staves, dict(symbol, staff=other)) or owner
+                if (any(a.rest and not a.bar for a in own) and not any(
+                        not a.rest and not a.bar for a in own) and any(
+                        not a.rest and not a.bar and abs(a.x - x) < 5 * space for a in anchors[other])):
+                    return _staff(staves, dict(symbol, staff=other)) or owner
+                # Repeated levels below the lyrics establish the side on other systems.
+                if side == 'above' and len(group) >= 3 and sum(
+                        m['mark'] in LEVELS and any(s.get('number') == near.get('number') and 'lines' in s
+                        and 3 * space < m['y'] - s['lines'][2] < 6.5 * space for s in staves)
+                        for m in marks) >= 2:
+                    return _staff(staves, dict(symbol, staff=other)) or owner
+
+    return None
+
+
 def _owner(staves: list[dict], symbol: dict, marks: list[dict],
            anchors: dict[int, list[_Anchor]], below_choir: bool) -> tuple[int, str, float] | None:
     owner = _staff(staves, symbol)
@@ -161,6 +224,9 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     if len(row) > 1:
         owner = _staff(staves, dict(symbol, y=median(row))) or owner
     i, side, space = owner
+    adjacent = _between_staves(staves, symbol, marks, anchors, owner, row)
+    if adjacent:
+        return adjacent
     if (side == 'below' and i + 1 < len(staves) and 'rows' not in staves[i]
             and symbol['mark'] in HAIRPINS and staves[i].get('number', 0) > 0):
         # In a choral score, the text and stems can displace a wedge above the following system.
