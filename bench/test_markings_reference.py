@@ -14,6 +14,14 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_overprinted_instructions_and_split_lyrics(self):
+        word = _run('Academico-Bold', 'poco rit')
+        row = _page([word, dict(word), _run('Academico-Bold', 'poco rit', y=170),
+                     _run('OttawaBold', 'SPI-', x=120), _run('OttawaBold', 'RIT,', x=150),
+                     _run('Times', 'Legato sempre', y=260), _run('Times', 'Largo*', y=320)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['ritardando', 'ritardando', 'legato', 'largo'])
+        self.assertEqual(row['marks'][-1]['x'], 15)
+
     def test_legacy_collisions(self):
         self.assertEqual(_glyph('Maestro', ord('>'), 0.39), 'accent')
         self.assertEqual(_glyph('Maestro', ord('>'), 0.72), 'bass')

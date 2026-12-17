@@ -57,6 +57,7 @@ _TERMS = {
     'accel': 'accelerando', 'accelerando': 'accelerando', 'atempo': 'a-tempo',
     'dolce': 'dolce', 'espressivo': 'espressivo', 'espress': 'espressivo', 'espr': 'espressivo',
     'cantabile': 'cantabile', 'segno': 'segno', 'coda': 'coda', 'tocoda': 'to-coda',
+    'legato': 'legato', 'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto',
     'dc': 'da-capo', 'ds': 'dal-segno', 'dacapo': 'da-capo', 'dalsegno': 'dal-segno',
     'fine': 'fine', 'dcalfine': 'da-capo-al-fine', 'dsalfine': 'dal-segno-al-fine',
     'dcalcoda': 'da-capo-al-coda', 'dsalcoda': 'dal-segno-al-coda',
@@ -66,7 +67,8 @@ _PHRASE = re.compile(
     r'(?:presto|allegretto|adagio|andantino|largo|lento|maestoso|marcato|'
     r'rall(?:entando)?|(?:pi[uù]|meno)\s+mosso)\b\.?|'
     r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
-    r'dolce|espr(?:ess(?:ivo)?)?|cantabile|segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
+    r'dolce|espr(?:ess(?:ivo)?)?|cantabile|legato|tranquillo|sostenuto|'
+    r'segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
     re.I,
 )
 _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
@@ -209,8 +211,15 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
         # Short abbreviations and common words can be syllables in the lyrics.
         if key in ('accel', 'espr', 'espress') and not match[0].endswith('.'):
             continue
-        if key == 'rit' and match.start() and text[match.start() - 1] == '-':
-            continue
+        if key == 'rit':
+            # A separate text run can end with the hyphen in "SPI - RIT".
+            x, y = chars[match.start()][2]
+            if text[:match.start()].rstrip().endswith('-') or any(
+                    s['font'] == font and s.get('type') != 3 and s.get('opacity') != 0
+                    and s['chars'] and s['chars'][-1][0] == ord('-')
+                    and abs(s['chars'][-1][2][1] - y) < 0.1 * size
+                    and 0 <= x - s['chars'][-1][3][2] < 2 * size for s in spans):
+                continue
         if key == 'fine' and (text.strip() != match[0] or not match[0][0].isupper()):
             continue
         before = text[:match.start()]
@@ -227,7 +236,11 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
                 if _MODIFIER.fullmatch(''.join(chr(c[0]) for c in left) + before):
                     x0 = left[0][2][0]
                     break
-        x1 = chars[match.end() - 1][3][2]
+        # Include an attached footnote sign in the printed word box.
+        end = match.end()
+        if text[end:end + 1] == '*' and chars[end][2][0] - chars[end - 1][3][2] < 0.2 * size:
+            end += 1
+        x1 = chars[end - 1][3][2]
         yield _entry(_TERMS[key], (x0 + x1) / 2, y - size * 0.33, size)
 
 
@@ -360,6 +373,11 @@ def _page(spans: list[dict]) -> dict:
             continue
         if font not in _FONTS:
             for entry in _text_marks(span, spans):
+                # Some PDF writers paint a bold instruction twice at the same location.
+                key = ('text', entry['mark'], entry['x'], entry['y'])
+                if key in seen:
+                    continue
+                seen.add(key)
                 if entry['mark'] in ('coda', 'segno'):
                     captions.append(entry)
                 else:
