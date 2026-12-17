@@ -564,13 +564,12 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
 
 def _check_run(entries: list[dict]) -> None:
     """Use the PDF text run to distinguish a voice from a change of key."""
-    if len(entries) == 2:
-        head, sign = entries
+    # One voice can include several heads in a single run. A sign can follow its head in paint order.
+    for head, sign in zip(entries, entries[1:]):
         if (head['mark'] == 'head' and sign['mark'] in _ACCIDENTALS
                 and abs(head['y'] - sign['y']) < sign['size'] * 0.05
                 and 0 < head['x'] - sign['x'] < 1.5 * sign['size']):
             sign['_paired'] = head
-        return
     # A natural cancels the old key. A sequence of fourths and fifths gives
     # the new key. The first note can be on the same line as the last sign.
     if len(entries) < 3 or entries[0]['mark'] != 'natural':

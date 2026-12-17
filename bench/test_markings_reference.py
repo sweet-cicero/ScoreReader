@@ -381,6 +381,14 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['target_x']) for m in row['marks']],
                          [('natural', 51), ('sharp', 43)])
 
+    def test_ison_sign_in_a_run_of_diamonds(self):
+        melody = _run('Maestro', 'œ', x=40, width=6)
+        ison = _run('Maestro', 'O', x=46, width=6)
+        ison['chars'].extend(_run('Maestro', '#', x=33)['chars'])
+        ison['chars'].extend(_run('Maestro', 'OO', x=75, y=77.5, width=6)['chars'])
+        row = _page([melody, ison])
+        self.assertEqual([(m['mark'], m['target_x']) for m in row['marks']], [('sharp', 49)])
+
     def test_cancel_old_key_before_two_flats(self):
         run = _run('Petrucci', 'n', x=20, y=80)
         run['chars'].extend(_run('Petrucci', 'b', x=26, y=90)['chars'])
