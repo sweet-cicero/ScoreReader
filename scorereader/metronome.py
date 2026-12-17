@@ -254,19 +254,25 @@ def _after_equals(ink, rects, x, y, w, space):
     xs = rects[:, 0]
     left = x + w
     after = rects[(xs >= left - 1) & (xs < x + 12 * space)]
-    # The abbreviation c. has an open right edge and a dot on the baseline of the digits.
+    # Both c. and ca. have an open right edge on the c and a dot near the baseline.
     for a, top, width, h, _ in after:
-        if (a - left > space or abs(top + h / 2 - y) > 0.3 * space or not 0.6 * space < h < 1.4 * space
+        if (a - left > 1.45 * space or abs(top + h / 2 - y) > 0.32 * space or not 0.6 * space < h < 1.4 * space
                 or not 0.55 * h < width < h):
             continue
         glyph = ink[top:top + h, a:a + width]
-        middle = glyph[round(0.35 * h):round(0.65 * h)]
+        middle = glyph[round(0.43 * h):round(0.65 * h)]
         if middle[:, width // 2:].any() or not middle[:, :width // 2].any(axis=1).all():
             continue
         for px, py, pw, ph, _ in after:
-            if (0 < px - a - width < 0.35 * h and abs(py + ph - top - h) < 0.18 * h
-                    and 0.12 * h <= pw <= 0.37 * h and 0.6 * pw < ph < 1.5 * pw):
+            if (abs(py + ph - top - h) >= 0.18 * h or not 0.12 * h <= pw <= 0.37 * h
+                    or not 0.6 * pw < ph < 1.5 * pw):
+                continue
+            if 0 < px - a - width < 0.35 * h:
                 return after[after[:, 0] >= px + pw], px + pw, 'c. '
+            if any(0 < ax - a - width < 0.3 * h and 0 < px - ax - aw < 0.3 * h
+                   and abs(ay - top) < 0.15 * h and 0.85 * h <= ah <= 1.15 * h and 0.6 * h <= aw <= 1.2 * h
+                   for ax, ay, aw, ah, _ in after):
+                return after[after[:, 0] >= px + pw], px + pw, 'ca. '
     return after, left, ''
 
 
@@ -284,7 +290,8 @@ def _digit_boxes(rects, left, y, space):
             break
         digits.append((x, top, w, h))
         right = x + w
-    if len(digits) >= 4 and digits[-1][3] > 1.10 * digits[0][3] and digits[-1][2] < 0.55 * digits[0][3]:
+    if (len(digits) >= 3 and digits[-1][3] > 1.10 * max(d[3] for d in digits[:-1])
+            and digits[-1][2] < 0.55 * digits[0][3]):
         # A closing bracket can share the upper edge of the first digit.
         digits.pop()
     # Two adjacent digits can share one connected component.

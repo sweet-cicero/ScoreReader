@@ -172,6 +172,15 @@ class MetronomeTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('108', 2, 85, 90)]):
             mark, = metronome.scan(dict(ink=ink, space=20), [staff])
             self.assertEqual(mark['text'], '♩ = c. 108')
+        ink[:, 94:] = 0
+        ink[63:82, 94:112] = 1
+        ink[78:82, 114:118] = 1
+        ink[54:82, 133:149] = 1
+        ink[54:82, 151:167] = 1
+        ink[54:88, 170:181] = 1
+        with patch('scorereader.ocr._line', return_value=[('44', 2, 50, 90)]):
+            mark, = metronome.scan(dict(ink=ink, space=20), [staff])
+            self.assertEqual(mark['text'], '♩ = ca. 44')
 
     def test_joined_digits(self):
         import numpy as np
