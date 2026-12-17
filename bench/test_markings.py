@@ -35,6 +35,18 @@ class MarkingsTest(unittest.TestCase):
             self.assertEqual(record['voice'], voice)
             self.assertEqual(notes[voice - 1]['articulations'], [mark])
 
+    def test_scanned_breath_after_a_shifted_chord_or_unison(self):
+        vector = [dict(x0=10, x1=300, lines=self.staves[0]['rows'])]
+        for shift, length, pitch, voice in [(7, 3, 72, 1), (17, 4, 60, 1), (17, 4, 62, 2),
+                                             (17, 2, 60, 2), (19, 4, 60, 2)]:
+            for staves in (self.staves, vector):
+                with self.subTest(shift=shift, length=length, pitch=pitch, scan=staves is self.staves):
+                    notes = [dict(x=55, onset=0, length=length, voice=1, midi=pitch),
+                             dict(x=55 + shift, onset=0, length=length, voice=2, midi=60)]
+                    pause = dict(mark='breath-mark', x=90, y=85, staff=0, target_x=55 + shift)
+                    record, = attach(staves, {0: [dict(notes=notes)]}, [pause])
+                    self.assertEqual(record['voice'], voice if staves is self.staves else 2)
+
     def test_accent_over_a_slur(self):
         # The lower voice holds the chord while the upper voice sings two notes.
         notes = [dict(x=55, onset=0, length=1, voice=1), dict(x=56, onset=0, length=2, voice=2),

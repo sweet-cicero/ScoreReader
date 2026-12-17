@@ -92,7 +92,8 @@ ACCIDENTAL_ALTERS['sharp-down'] = 1
 NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'accidental')
 
 
-def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[int, dict] | None:
+def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
+            scanned: bool = False) -> tuple[int, dict] | None:
     mark = symbol['mark']
     x = symbol.get('target_x', symbol['x'])
     after = (symbol.get('after_note') or mark in ('breath-mark', 'caesura', 'fine', 'to-coda')
@@ -151,9 +152,15 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
         if mark in ('breath-mark', 'caesura') and not event.get('rest'):
             # A small shift between chord heads must not move a pause to the other voice.
             for note in bars[bi]['notes']:
-                if (not note.get('rest') and note.get('voice', 1) == preferred and 'x' in note
-                        and note['onset'] == event['onset'] and note['length'] == event['length']
-                        and abs(note['x'] - event['x']) <= 0.6 * space):
+                if (note.get('rest') or note.get('voice', 1) != preferred or 'x' not in note
+                        or note['onset'] != event['onset'] or note['length'] != event['length']):
+                    continue
+                limit = 0.6
+                if scanned and mark == 'breath-mark':
+                    # A scan can shift one head in a chord. Two whole notes in unison can sit side by side.
+                    unison = event['length'] == 4 and event.get('midi') is not None and event['midi'] == note.get('midi')
+                    limit = 1.8 if unison else 0.75
+                if abs(note['x'] - event['x']) <= limit * space:
                     return bi, note
         if not after and mark not in _DIRECTION_MARKS and not event.get('rest'):
             # Shifted heads in a chord can put the wrong voice closer to a mark.
@@ -205,7 +212,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, onset, voice = end.bar, end.onset, end.voice
         else:
-            match = _target(bars, symbol, side, space)
+            match = _target(bars, symbol, side, space, scanned='rows' in staves[i])
             if (mark in ('breath-mark', 'caesura') and match and 'number' in staves[i]
                     and match[1]['x'] > symbol['x'] + space):
                 # A pause printed before the first note follows the last note of the preceding system.
@@ -213,7 +220,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                                  and staves[j].get('system') != staves[i].get('system')), None)
                 if previous is not None:
                     prior_bars = staff_bars.get(previous, [])
-                    last = _target(prior_bars, dict(symbol, target_x=staves[previous]['x1']), side, space)
+                    last = _target(prior_bars, dict(symbol, target_x=staves[previous]['x1']), side, space,
+                                   scanned='rows' in staves[previous])
                     if last:
                         i, bars, match = previous, prior_bars, last
             if 'staff' not in symbol and mark in ('accent', 'staccato', 'tenuto'):
