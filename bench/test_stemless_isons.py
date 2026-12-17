@@ -133,6 +133,24 @@ class StemlessIsonTest(unittest.TestCase):
         self.assertEqual([m['x'] for m in cues[1]], [70])
         self.assertIn(left, melody)
 
+    def test_final_whole_notes_after_a_chord(self):
+        upper = head(0, 70, place=-3)
+        lower = head(0, 70, place=-5, stem=False)
+        lower['stems'] = [dict(x=60, direction='down')]
+        left = dict(head(0, 300, stem=False), x1=316)
+        right = dict(head(0, 342, stem=False), x0=326)
+        notes = [dict(h, crisp_page=True) for h in (upper, lower, head(0, 160), left, right)]
+
+        def ending(heads, bars=()):
+            measures = build_staff(self.staves[0], heads, bars, 'G', 0, 20)
+            return [(n['voice'], n['onset'], n['length']) for n in measures[-1][-2:]]
+
+        self.assertEqual(ending(notes), [(1, 2, 4), (2, 2, 4)])
+        self.assertEqual(ending(notes[2:]), [(1, 1, 4), (1, 5, 4)])
+        self.assertEqual(ending(notes, [220]), [(1, 0, 4), (1, 4, 4)])
+        notes[-1]['place'] = -3
+        self.assertEqual(ending(notes), [(1, 2, 4), (1, 6, 4)])
+
     def test_a_whole_note_below_a_rest_starts_with_the_rest(self):
         self.staves.append(self.staves[0])
         cue = head(2, 70, stem=False)

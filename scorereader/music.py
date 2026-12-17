@@ -711,6 +711,16 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                     other['stem_x'] is None and other['head'].get('hollow') and abs(other['place'] - event['place']) <= 1
                     and 0 < event['x'] - other['x'] <= WHOLE_TWIN[0] * space
                     and event['head']['x0'] - other['head']['x1'] <= WHOLE_TWIN[1] * space for other in column)
+                # Final whole notes in unison can have a wider gap after a chord in the same measure.
+                if (not twin and WHOLE_TWIN is not None and event is events[-1] and column is columns[-1]
+                        and len(column) == 1 and event['length'] == 4 and event['stem_x'] is None
+                        and event['head'].get('hollow') and column[0]['head'].get('hollow')):
+                    other = column[0]
+                    twin = (other['stem_x'] is None and other['length'] == 4 and other['place'] == event['place']
+                            and 0 < event['x'] - other['x'] <= 2.2 * space
+                            and event['head']['x0'] - other['head']['x1'] <= 0.6 * space
+                            and any(len(c) > 1 and not c[0].get('rest') for c in columns[:-1])
+                            and len({n['voice'] for n in events if n['stem_x'] is not None}) == 2)
                 # Slightly staggered upper moving 8th/16th (above middle line, so stem points down) over a lower
                 # sustained hollow note on non-crisp handwritten pages.
                 stagger_hi_8th = (
