@@ -219,6 +219,15 @@ class MarkingMarginsTest(unittest.TestCase):
         row = round(place['lines'][0][0])
         np.testing.assert_array_equal(result[row + 130:row + 157, col:col + 300], self.grey[230:257, 460:760])
 
+    def test_repeat_direction_below_one_short_staff(self):
+        staff = _staff(self.grey, 100, 460)
+        for x in range(402, 730, 22):
+            self.grey[288:312, x:x + 14] = 0
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][1]
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row + 188:row + 212, col:col + 280], self.grey[288:312, 460:740])
+
     def test_punctuation_below_the_final_staff(self):
         staves = [_staff(self.grey, 100, 280), _staff(self.grey, 340, 280)]
         for x in range(265, 660, 22):

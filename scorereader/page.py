@@ -63,11 +63,12 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
                     and any(0 < x - end_x < 0.5 * space and abs(y + h - base) < 0.2 * space
                             for end_x, base in letters)):
                 right = int(left + x + w + 0.3 * space)
-    if len(staves) > 1:
+    if len(staves) > 1 or under >= 6 * space:
         # A repeat direction can stand below the last staff. Keep the punctuation after the last word.
         # Letters that cross the bottom edge can belong to the next system.
+        text_start = top if len(staves) > 1 else bottom + 2 * space
         letters = sorted((x, w, y + h, h) for x, y, w, h, area in stats[1:]
-                         if top < start + y and y + h < patch.shape[0] and 0.12 * space < h < 2.5 * space
+                         if text_start < start + y and y + h < patch.shape[0] and 0.12 * space < h < 2.5 * space
                          and w < 2.5 * space and area > 0.02 * space * space)
         edge = padded = right
         baselines = []
