@@ -1775,6 +1775,11 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         if family is None:
             return None
 
+        # A small insert can cover a few glyphs while the rest of the chant remains visible.
+        from .vector import covered_score
+        if covered_score(page, min_area=0.4):
+            return None
+
         if family == 'EZ':
             gid_tables, text_gid_tables = _ez_gid_tables(page, include_text=True)
         else:

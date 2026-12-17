@@ -1883,7 +1883,7 @@ def _whole_spacing():
         PDFTextDevice.render_string_horizontal = plain
 
 
-def covered_score(page) -> bool:
+def covered_score(page, *, min_area: float = 0.0) -> bool:
     """Use the visible scan if a large opaque image covers earlier PDF text or music."""
     if not getattr(page, 'images', None):
         return False
@@ -1903,6 +1903,7 @@ def covered_score(page) -> bool:
             centers.append(((item.x0 + item.x1) / 2, (item.y0 + item.y1) / 2))
         elif (isinstance(item, LTImage) and not item.imagemask
               and item.width >= page.width * 0.5 and item.height >= page.height * 0.08
+              and item.width * item.height > min_area * page.width * page.height
               and not item.stream.get_any(('SMask', 'Mask'))):
             if sum(item.x0 <= x <= item.x1 and item.y0 <= y <= item.y1 for x, y in centers) >= 8:
                 return True

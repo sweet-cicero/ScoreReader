@@ -28,6 +28,14 @@ class OverlayTest(unittest.TestCase):
         self.assertFalse(covered_score(page))
         page.layout = [*chars, image]
         self.assertTrue(covered_score(page))
+        self.assertFalse(covered_score(page, min_area=0.4))
+        # The size and the drawing order must refer to the same image.
+        large = LTImage('full', PDFStream({}, b''), (50, 70, 550, 740))
+        page.layout = [large, *chars, image]
+        self.assertFalse(covered_score(page, min_area=0.4))
+        page.layout = [*chars, large]
+        self.assertTrue(covered_score(page, min_area=0.4))
+        page.layout = [*chars, image]
         image.imagemask = True
         self.assertFalse(covered_score(page))
         image.imagemask = False
