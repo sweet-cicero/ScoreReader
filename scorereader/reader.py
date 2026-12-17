@@ -9424,6 +9424,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _symbols_mod.handwritten_cadence(layers, heads, holds, bars)
     heads = articulations.without_dot_stems(heads, staves, width)
     heads.extend(_meter_mod.quarters_after_change(layers, heads, times, bars, all_rests))
+    heads.extend(_symbols_mod.wide_whole_chords(layers, heads, bars, all_rests))
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
              for index, staff in enumerate(staves)}
