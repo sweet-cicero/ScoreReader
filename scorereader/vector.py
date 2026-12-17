@@ -1773,7 +1773,7 @@ def _whole_spacing():
 
 def covered_score(page) -> bool:
     """Use the visible scan if a large opaque image covers earlier PDF text or music."""
-    if not page.images:
+    if not getattr(page, 'images', None):
         return False
     from pdfminer.layout import LTChar, LTContainer, LTImage
 
