@@ -38,7 +38,7 @@ _REPEAT = re.compile(
 )
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
-_TITLE = re.compile(r'“[\w .,…‘’\'-]+”,?\)?')
+_TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}(?:[a-z]+|\d+),|now|\(?then|clergy|choir|people|cantor) ', re.I)
 _TITLE_END = re.compile(r'[.,…]+["”ʺ\x94],?\)?')
 _TEMPOS = frozenset({
@@ -126,7 +126,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
                     and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
                 token = token[1:]
-        if repeat and words and (token in ('.', ',', ')', ']', ':') or _TITLE_END.fullmatch(token)):
+        if repeat and words and (token in ('.', '...', '…', ',', ')', ']', ':') or _TITLE_END.fullmatch(token)):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
@@ -851,7 +851,17 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                    for m in dynamic_marks):
                 continue
             dynamic_marks.extend(text_marks([word])[0])
-    directions = vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
+    phrases = []
+    for word in words:
+        key = _key(word['text'])
+        if key in ('rit', 'twice') and _preceding_hyphen(ink, word):
+            if key == 'rit':
+                continue
+            # A short dash in "Jubilantly - twice as fast" can fall outside both word crops.
+            if word['text'] == 'twice':
+                word = dict(word, text='- twice')
+        phrases.append(word)
+    directions = vector(phrases, staves)
     _repeat_titles(ink, words, staves, directions)
     if exe:
         directions.extend(metronome.scan(layers, staves, words))

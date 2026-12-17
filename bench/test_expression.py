@@ -270,6 +270,8 @@ class ExpressionTest(unittest.TestCase):
             ('After singing Verse 6,', '"Come let us ..."', '“Come let us...”'),
             ('Now', '"O Lord . . . ,"', '“O Lord...,”'),
             ('Now', '"O Lord...",', '“O Lord...”,'),
+            ('After Verse 2,', '"O wonder! . . ."', '“O wonder!...”'),
+            ('Now', '"Today ... rejoice."', '“Today... rejoice.”'),
         ]:
             line = f'{prefix} repeat Prosomion 1, {title}'
             words = [_word(t, 40 + i * 25, 250) for i, t in enumerate(line.split())]
@@ -278,6 +280,9 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(mark['target_x'], 500)
             self.assertEqual(mark['x'], (words[len(prefix.split())]['x0'] + words[-1]['x1']) / 2)
             self.assertEqual(expression.without_markings(words, [mark]), [])
+        words = [_word(t, 30 + i * 25, 180) for i, t in enumerate(('(repeat', '"Sing', 'now"', 'above)'))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], '(repeat “Sing now” above)')
 
     def test_repeat_with_quoted_title(self):
         from bench.audit_markings import check_exports
@@ -419,6 +424,18 @@ class ScanTest(unittest.TestCase):
                 ink[41:43, x:x + 6] = 1
                 self.assertEqual(expression.scan(layers, staves), [])
                 ink[41:43, x:x + 6] = 0
+
+    def test_dash_in_tempo_instruction(self):
+        ink = np.zeros((140, 230), np.uint8)
+        staves = [dict(x0=10, x1=220, rows=[80, 90, 100, 110, 120])]
+        cv2.putText(ink, 'tempo', (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        words = [_word(t, x, 40, w) for t, x, w in [('Jubilantly', 12, 88), ('twice', 114, 40),
+                                                  ('as', 160, 14), ('fast', 180, 30)]]
+        with (patch('scorereader.ocr.program', return_value='ocr'),
+              patch.object(expression, '_scan_words', return_value=words)):
+            ink[41:43, 104:110] = 1
+            mark, = expression.scan(dict(ink=ink, space=10), staves)
+            self.assertEqual(mark['text'], 'Jubilantly - twice as fast')
 
     def test_crescendo_retry_requires_confirmation(self):
         ink = np.zeros((50, 240), np.uint8)
