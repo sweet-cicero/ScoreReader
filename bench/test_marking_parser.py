@@ -75,6 +75,14 @@ class MarkingParserTest(unittest.TestCase):
             with self.subTest(xml=old), self.assertRaises(AssertionError):
                 assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(xml.replace(old, new, 1)))[0])
 
+    def test_extra_accidentals_and_moved_text(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'C', 4), _note(1, 1, 1, 'C', 4, alter=1)],
+                   dynamics=[dict(mark='dim.', onset=0, placement='above')])
+        abc, _ = self.check_score(bar)
+        for old, new in [('"C', '"=C'), ('"C', '"^C'), ('^dim.', '_dim.')]:
+            with self.subTest(change=new), self.assertRaises(AssertionError):
+                assert_abc_markings([[bar]], parse_abc(abc.replace(old, new, 1)))
+
     def test_invalid_decorations(self):
         abc = to_abc([[dict(key=0, clef='G', notes=[_note(0, 1, 1, 'B', 4)])]])
         for symbol in ('!unknown!', '!accent!', '!trill!', '"^unknowntempo"', '"^Allegro"', '.', '!coda!'):

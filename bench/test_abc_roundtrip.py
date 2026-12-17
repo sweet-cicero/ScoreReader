@@ -56,6 +56,10 @@ _ORNAMENTS = {
     'trill': 'trill-mark', 'lowermordent': 'mordent', 'uppermordent': 'inverted-mordent',
     'turn': 'turn', 'invertedturn': 'inverted-turn',
 }
+_DYNAMIC_TEXT = frozenset({
+    'cresc.', 'decresc.', 'dim.', 'ppppp', 'pppppp', 'fffff', 'ffffff', 'fp', 'pf',
+    'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
+})
 _DIRECTIONS = {'segno': 'segno', 'coda': 'coda', 'D.C.': 'da-capo', 'D.S.': 'dal-segno', 'fine': 'fine'}
 _BARLINE_SET = {'|', '|:', ':|', '::', '|]', '[|'}
 _BARLINE_RE = re.compile(r'(::|\|\]|\[\||\|:|:\||\|)')
@@ -536,11 +540,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         text = annotation[2]
                         if text == '//':
                             articulations.append('caesura')
-                        elif text in {
-                            'cresc.', 'decresc.', 'dim.', 'ppppp', 'pppppp', 'fffff', 'ffffff', 'fp', 'pf',
-                            'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
-                        }:
-                            dynamics.append({'onset': pos, 'mark': text})
+                        elif text in _DYNAMIC_TEXT:
+                            dynamics.append({'onset': pos, 'mark': text,
+                                             'placement': 'above' if annotation[1] == '^' else 'below'})
                         else:
                             from scorereader.expression import normalize
                             mark = normalize(text)
@@ -942,9 +944,10 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     from scorereader.markings import DIRECTIONS
 
     expected_marks = sorted(
-        (_frac(d['onset']), d['mark']) for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
+        (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '')
+        for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
     )
-    actual_marks = sorted((d['onset'], d['mark']) for d in parsed['dynamics'])
+    actual_marks = sorted((d['onset'], d['mark'], d.get('placement', '')) for d in parsed['dynamics'])
     assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
 
     expected = []
@@ -969,14 +972,36 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     got_holds = [e['onset'] for e in parsed['events'] if e['fermata']]
     assert got_holds == want_holds, f'{label} fermatas {got_holds} != {want_holds}'
 
-    def signs(notes):
-        return Counter((onset, n['step'], n['octave'], n['accidental']) for onset, n in notes if n.get('accidental'))
-
+    explicit = Counter()
     for key, items in (('notes', source), ('graces', bar.get('graces', ()))):
-        explicit = signs((_frac(n['onset']), n) for n in items if int(n.get('voice', 1)) == voice)
-        if explicit:
-            printed = signs((e['onset'], n) for e in parsed['events'] for n in e[key])
-            assert not explicit - printed, f'{label} missing {key} accidentals {explicit - printed}'
+        for n in items:
+            if int(n.get('voice', 1)) == voice and n.get('accidental'):
+                explicit[(key, _frac(n['onset']), n['step'], n['octave'], n['accidental'])] += 1
+    # The key signature and earlier prefixes determine which signs ABC needs for pitch.
+    # Reject any other sign unless the source has it at this onset.
+    key_map = key_alters(parsed['key'])
+    active = {}
+    for event in parsed['events']:
+        for key in ('graces', 'notes'):
+            for n in event[key]:
+                if not n.get('accidental'):
+                    continue
+                pitch = n['step'], n['octave']
+                previous = active.get(pitch, key_map.get(STEPS.index(n['step']), 0))
+                active[pitch] = n['alter']
+                sign = key, event['onset'], *pitch, n['accidental']
+                if explicit[sign]:
+                    explicit[sign] -= 1
+                    continue
+                items = source if key == 'notes' else bar.get('graces', ())
+                required = previous != n['alter'] and any(
+                    int(item.get('voice', 1)) == voice and not item.get('rest')
+                    and (item['step'], item['octave']) == pitch and item.get('alter', 0) == n['alter']
+                    and _frac(item['onset']) == event['onset'] for item in items
+                )
+                assert required, f'{label} unexpected accidental {sign}'
+    missing = +explicit
+    assert not missing, f'{label} missing accidentals {missing}'
 
 
 def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
