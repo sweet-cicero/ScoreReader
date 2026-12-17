@@ -78,6 +78,37 @@ class DirectionReferenceTest(unittest.TestCase):
         beam = dict(type='f', rect=(83, 61, 113, 64), items=[])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [beam]), [])
 
+    def test_short_barlines_on_joined_staves(self):
+        lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
+        lower.extend(_line(x + 3, 132, x + 3, 150) for x in (80, 110, 140))
+        spans = self.spans + [_symbol('?', 28, 145)] + [_symbol('œ', x, 150) for x in (80, 110, 140)]
+        bass = dict(self.level, y=169)
+        wedge = dict(mark='crescendo', x=80, x2=140, y=58)
+        hold = dict(mark='fermata', x=140, y=60)
+        join = _line(20, 70, 20, 160)
+        for start, end in [(67.5, 72.5), (70, 80.2)]:
+            with self.subTest(start=start, end=end):
+                strokes = [_line(97, start + offset, 97, end + offset) for offset in (0, 70)]
+                paths = self.paths + lower + strokes + [join]
+                top, bottom = assignments([self.level, bass], spans, paths)
+                self.assertEqual((top['bar'], top['onset'], bottom['bar'], bottom['onset']), (1, 2, 1, 1))
+                first, = assignments([dict(self.level, x=99)], spans, paths)
+                self.assertEqual((first['bar'], first['onset']), (1, 0))
+                mark, = assignments([wedge], spans, paths)
+                self.assertEqual((mark['bar'], mark['end_bar'], mark['end_onset']), (0, 1, 2))
+                note, = assignments([hold], spans, paths, notes=True)
+                self.assertEqual((note['bar'], note['onset']), (1, 2))
+                for unpaired in (strokes, [strokes[0], join], [strokes[0], _line(97, 140, 97, 155), join]):
+                    mark, = assignments([self.level], spans, self.paths + lower + unpaired)
+                    self.assertEqual((mark['bar'], mark['onset']), (0, 3))
+
+    def test_matching_short_strokes_at_noteheads(self):
+        lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
+        strokes = [_line(107, y, 107, y + 10) for y in (70, 140)]
+        paths = self.paths + lower + strokes + [_line(20, 70, 20, 160)]
+        mark, = assignments([self.level], self.spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (0, 3))
+
     def test_unsupported_staff_and_ambiguous_directions(self):
         self.assertEqual(assignments([self.level], self.spans, self.paths[1:]), [])
         self.assertEqual(assignments([self.level], self.spans[1:], self.paths), [])

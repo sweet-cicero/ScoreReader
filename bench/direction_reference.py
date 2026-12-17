@@ -93,7 +93,7 @@ def _staves(paths: list[dict]):
             (x, y), (end, bottom) = sorted(item[1:3])
             if end - x > 100 and abs(y - bottom) < 0.2:
                 lines.append((y, x, end))
-            elif abs(x - end) < 0.2 and abs(bottom - y) > 5:
+            elif abs(x - end) < 0.2 and abs(bottom - y) > 2.5:
                 vertical.append((x, min(y, bottom), max(y, bottom)))
             elif path['type'] == 's' and 2 < end - x < 100 and abs(bottom - y) < 0.5 * (end - x):
                 strokes.setdefault((x, end), []).append((y, bottom))
@@ -116,13 +116,50 @@ def _staves(paths: list[dict]):
         yield top, left, right, space, vertical, beams
 
 
-def _barlines(strokes, top, bottom, space, left, right, dots, digits):
+def _short_barlines(staves, spans):
+    """Verify a short barline against the same mark on a joined staff."""
+    matches = [set() for _ in staves]
+    candidates = []
+    for top, left, right, space, vertical, _ in staves:
+        row = {}
+        for x, y, end in vertical:
+            if not left < x < right:
+                continue
+            # A tick straddles the top line. A longer stroke joins the top and middle lines.
+            height = (end - y) / space
+            center = ((y + end) / 2 - top) / space
+            if abs(height - 1) < 0.1 and abs(center) < 0.1:
+                row[x] = 'tick'
+            elif abs(height - 2) < 0.1 and abs(center - 1) < 0.1:
+                row[x] = 'short'
+        candidates.append(row)
+    if not any(candidates):
+        return matches
+    symbols = list(_note_positions(spans))
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        top, left, _, space, vertical, _ = upper
+        bottom = lower[0] + 4 * lower[3]
+        if abs(left - lower[1]) > space or not any(
+                abs(x - left) < space and y <= top + 0.5 and end >= bottom - 0.5 for x, y, end in vertical):
+            continue
+        for x, kind in candidates[i].items():
+            if candidates[i + 1].get(x) != kind:
+                continue
+            # Exclude short stems at the same horizontal position in both parts.
+            if any(abs(x - a) < space and top - 3 * space < b < bottom + 3 * space for a, b, _ in symbols):
+                continue
+            matches[i].add(x)
+            matches[i + 1].add(x)
+    return matches
+
+
+def _barlines(strokes, top, bottom, space, left, right, dots, digits, short):
     """Count a double bar once. An opening repeat does not end a bar."""
     edges = [left]
     repeats = set()
     for x, y, end in strokes:
-        if not ((abs(y - top) < 0.12 * space or y < top - 5 * space)
-                and (abs(end - bottom) < 0.12 * space or end > bottom + 5 * space)):
+        if x not in short and not ((abs(y - top) < 0.12 * space or y < top - 5 * space)
+                                   and (abs(end - bottom) < 0.12 * space or end > bottom + 5 * space)):
             continue
         if x - edges[-1] <= 1.5 * space or right - x < space:
             continue
@@ -280,7 +317,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
             next_onsets[voice] += lengths[0]
 
 
-def _events(spans: list[dict], geometry, staff):
+def _events(spans: list[dict], geometry, staff, short=()):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -355,7 +392,7 @@ def _events(spans: list[dict], geometry, staff):
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
                and b < bottom + 3 * space and c > top - 3 * space]
-    edges, repeats = _barlines(strokes, top, bottom, space, left, right, dots, digits)
+    edges, repeats = _barlines(strokes, top, bottom, space, left, right, dots, digits, short)
     symbols = [s for s in symbols if s[:2] not in repeats]
     split = cue or any(x2 - x1 < 0.5 * space for (x1, *_), (x2, *_) in zip(heads, heads[1:]))
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
@@ -379,9 +416,9 @@ def _note_positions(spans: list[dict]):
                 yield (x + box[2]) / 2, y, 'head'
 
 
-def _note_assignments(marks: list[dict], spans: list[dict], geometry: list) -> list[dict]:
+def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short) -> list[dict]:
     symbols = list(_note_positions(spans))
-    staves = [(g[:4], list(_events(spans, g, i))) for i, g in enumerate(geometry)]
+    staves = [(g[:4], list(_events(spans, g, i, short[i]))) for i, g in enumerate(geometry)]
     labels = []
     for mark in marks:
         name, x, y = mark['mark'], mark['x'], mark['y']
@@ -431,8 +468,9 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
     spans = [dict(s, font=aliases.get(s['font'], s['font'])) for s in visible
              if s['font'] in _FONTS or s['font'] in aliases]
     staves = list(_staves(paths))
+    short = _short_barlines(staves, spans)
     if notes:
-        return _note_assignments(marks, spans, staves)
+        return _note_assignments(marks, spans, staves, short)
     found = []
     for staff, geometry in enumerate(staves):
         top, left, right, space, _, _ = geometry
@@ -451,7 +489,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             else:
                 continue
             if events is None:
-                events = list(_events(spans, geometry, staff))
+                events = list(_events(spans, geometry, staff, short[staff]))
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
