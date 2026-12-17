@@ -72,6 +72,25 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual(check_exports(parts, {}), {})
         self.assertEqual(attach(staves, dict(enumerate(parts)), marks[1:])[-1]['onset'], 0)
 
+    def test_choir_level_before_next_note(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0)
+                  for y in range(100, 800, 140)]
+        bars = {}
+        for i in range(5):
+            notes = [dict(x=100, onset=0, length=4), dict(x=280, onset=4, length=2)]
+            if i >= 3:
+                notes[0]['length'] = 2
+                notes.append(dict(x=230, onset=2, length=2))
+            bars[i] = [dict(notes=notes)]
+        levels = [dict(x=230, y=y, mark='f') for y in range(75, 635, 140)]
+        wedge = dict(x=100, x2=212, y=75, mark='crescendo')
+        result = attach(staves, bars, levels + [wedge])
+        self.assertEqual([m['onset'] for m in result if m['mark'] == 'f'], [2] * 4)
+        self.assertEqual(next(m['end_onset'] for m in result if m['mark'] == 'crescendo'), 2)
+        bars[4][0]['notes'].pop()
+        result = attach(staves, bars, levels)
+        self.assertEqual(result[0]['onset'], 4)
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]

@@ -444,6 +444,14 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     # A tip at the first note across a barline can precede a separate level on the second note.
     if first.bar < last.bar and last.onset == 0 and (last.length < 1 or x <= last.x + 0.5 * space):
         return last
+    if 'rows' in staff and last.x > x + 0.5 * space:
+        # A tip just before a level can be nearer the next note than the held note.
+        for level, event, placement in levels:
+            if (placement == side and first.voice == event.voice and first.time < event.time
+                    and last.bar == event.bar and x < level['x'] <= x + 3.5 * space
+                    and abs(event.x - level['x']) <= space and abs(symbol['y'] - level['y']) <= 2 * space
+                    and not any(p.voice == event.voice and last.time < p.time < event.time for p in points)):
+                return event
     if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
         return last
     for level, event, placement in levels:
@@ -464,12 +472,46 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     return last
 
 
-def _align_levels(events: list, staves: list[dict]) -> None:
+def _choir_level(i: int, symbol: dict, first: _Anchor, space: float, events: list,
+                 staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor | None:
+    """Use two moving parts to locate a common level within a held chord."""
+    system = staves[i]['system']
+    repeated = {k: m['x'] for k, m, _, _, _, _ in events
+                if staves[k].get('system') == system and m['mark'] == symbol['mark']
+                and abs(m['x'] - symbol['x']) <= 2 * space}
+    # Individual entries can differ. Require a full row of four or more printed levels.
+    if len(repeated) < 4:
+        return None
+    center = median(repeated.values())
+    columns = {}
+    for k, points in anchors.items():
+        if staves[k].get('system') == system:
+            for p in points:
+                if p.bar == first.bar and not p.rest and abs(p.x - center) <= space:
+                    columns.setdefault(p.onset, set()).add(k)
+    confirmed = [t for t, parts in columns.items() if len(parts) >= 2]
+    if len(confirmed) != 1:
+        return None
+    onset = confirmed[0]
+    for p in anchors[i]:
+        if (p.bar == first.bar and p.voice == first.voice and not p.rest
+                and p.onset < onset < p.onset + p.length and p.x + space < symbol['x']):
+            return replace(p, onset=onset, x=symbol['x'], length=p.onset + p.length - onset)
+    return None
+
+
+def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use repeated levels on moving parts to time a level inside a sustained note."""
     original = events.copy()
     for j, (i, symbol, first, _, side, space) in enumerate(original):
-        if (symbol['mark'] not in LEVELS or first.rest or first.length <= 1
-                or 'system' not in staves[i] or symbol['x'] <= first.x + 1.5 * space):
+        if symbol['mark'] not in LEVELS or 'system' not in staves[i] or first.rest:
+            continue
+        if 'rows' in staves[i] and abs(first.x - symbol['x']) > 1.5 * space:
+            aligned = _choir_level(i, symbol, first, space, original, staves, anchors)
+            if aligned is not None:
+                events[j] = i, symbol, aligned, None, side, space
+                continue
+        if first.length <= 1 or symbol['x'] <= first.x + 1.5 * space:
             continue
         matches = {}
         for k, level, other, _, _, _ in original:
@@ -543,7 +585,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         else:
             first = _nearest(points, symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
-    _align_levels(events, staves)
+    _align_levels(events, staves, anchors)
     for i, group in wedges.items():
         _swells(group)
         levels = [(m, a, side) for j, m, a, _, side, _ in events
