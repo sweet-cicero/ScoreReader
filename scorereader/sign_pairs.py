@@ -30,7 +30,43 @@ def _marks(bare, x, y, space, sign, gap, trim=0.45, limit=4.7):
     return marks
 
 
-def _separate(bare, staff, upper, lower, gap):
+def _flat_below(bare, staff, upper, right, heads):
+    """Restore the third head in a cluster of three consecutive pitches."""
+    space = staff['space']
+    x = upper['cx']
+    if (not 0.8 * space < right['cx'] - x < 1.35 * space
+            or not right.get('from_orphan_stem') or not upper.get('from_long_stem_grid')
+            or upper['hollow'] or right['hollow'] or len(upper['stems']) != 1):
+        return
+    stem = upper['stems'][0]
+    if stem['direction'] != 'up' or not x < stem['x'] < right['cx']:
+        return
+    place = round(upper['place']) - 2
+    y = staff['rows'][2] - place * space / 2
+    column = [h for h in heads if h['staff'] == upper['staff'] and abs(h['cx'] - x) < 0.45 * space]
+    if any(round(h['place']) == place for h in column):
+        return
+    # The same stem must continue to a lower head. Otherwise the right head can have its own down stem.
+    below = [h for h in column if h['cy'] > y + 0.65 * space and any(
+        s['direction'] == 'up' and abs(s['x'] - stem['x']) < 0.15 * space for s in h.get('stems', ()))]
+    if not below:
+        return
+    for cy in (y, y - space):
+        core = bare[round(cy - 0.28 * space):round(cy + 0.28 * space),
+                    round(x - 0.35 * space):round(x + 0.35 * space)]
+        if not core.size or np.mean(core != 0) < 0.8:
+            return
+    delta = round(y - upper['cy'])
+    added = dict(upper, place=place, cy=y, y0=upper['y0'] + delta, y1=upper['y1'] + delta,
+                 stems=[dict(stem, length=y - stem['end'])], paired_attack=x, sign=-1)
+    heads.append(added)
+    for head in [upper, right, *below]:
+        head['paired_attack'] = x
+    upper['sign'] = None
+    right.update(sign=None, stems=[dict(stem, length=right['cy'] - stem['end'])], tails=dict(upper['tails']))
+
+
+def _separate(bare, staff, upper, lower, gap, heads):
     """Keep separate signs if the paper has ink at both pitches."""
     space = staff['space']
     sign = upper['sign']
@@ -62,6 +98,8 @@ def _separate(bare, staff, upper, lower, gap):
         return
     elif dy > gap / 2 + 0.04:
         upper['sign'] = None
+        if sign == -1 and gap == 0.5 and 0.85 < dy < 1.2:
+            _flat_below(bare, staff, upper, lower, heads)
     elif dy < gap / 2 - 0.04:
         lower['sign'] = None
 
@@ -86,7 +124,8 @@ def _transfer(bare, staff, note, heads):
     dx, dy, width, height = marks[0]
     if width >= 1.6 or height > 3.3 or dx >= 2.1:
         return
-    candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < 0.25]
+    tolerance = 0.3 if len(near) == 1 else 0.25
+    candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < tolerance]
     if len(candidates) == 1 and candidates[0].get('sign') is None:
         candidates[0]['sign'], note['sign'] = note['sign'], None
 
@@ -110,7 +149,7 @@ def resolve(layers: dict, heads: list[dict]) -> None:
         # Remove duplicate signs on one pitch before comparing different pitches.
         for gap, upper, lower in sorted(pairs, key=lambda p: p[0]):
             if upper['sign'] is not None and lower['sign'] is not None:
-                _separate(layers['bare'], staff, upper, lower, gap)
+                _separate(layers['bare'], staff, upper, lower, gap, heads)
         for note in signed:
             if note['sign'] is not None:
                 _transfer(layers['bare'], staff, note, own)

@@ -23,9 +23,10 @@ def _sharp(ink, x, y):
 
 
 @pytest.mark.parametrize('copied', [None, 1])
-def test_sharp_on_lower_note(copied):
+@pytest.mark.parametrize('offset', [0, 5])
+def test_sharp_on_lower_note(copied, offset):
     layers = _scene()
-    _sharp(layers['bare'], 150, 140)
+    _sharp(layers['bare'], 150, 140 + offset)
     notes = [_head(120, 1), _head(140, copied)]
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [None, 1]
@@ -70,3 +71,29 @@ def test_keep_two_sharps():
         _sharp(layers['bare'], x, y)
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [1, 1]
+
+
+@pytest.mark.parametrize('filled', [True, False])
+def test_flat_on_a_head_between_two_notes_on_a_long_stem(filled):
+    layers = _scene()
+    ink = layers['bare']
+    stem = dict(direction='up', x=190, end=30)
+    top = dict(_head(100, -1), stems=[stem], from_long_stem_grid=True,
+               hollow=False, tails={'up': 0}, y0=92, y1=108)
+    right = dict(_head(110, -1, 200), from_orphan_stem=True, hollow=False)
+    bottom = dict(_head(150, -1), stems=[stem])
+    notes = [top, right, bottom]
+    cv2.line(ink, (146, 89), (146, 128), 1, 3)
+    cv2.ellipse(ink, (152, 120), (6, 8), 0, 0, 360, 1, 3)
+    cv2.line(ink, (190, 30), (190, 150), 1, 2)
+    for h in notes:
+        cv2.ellipse(ink, (h['cx'], h['cy']), (10, 9), 0, 0, 360, 1, -1)
+    if filled:
+        cv2.ellipse(ink, (180, 120), (10, 9), 0, 0, 360, 1, -1)
+    resolve(layers, notes)
+    if filled:
+        assert [h['sign'] for h in notes] == [None, None, -1, -1]
+        assert notes[-1]['cy'] == 120 and notes[-1]['place'] == 0
+        assert all(h['paired_attack'] == 180 for h in notes)
+    else:
+        assert len(notes) == 3
