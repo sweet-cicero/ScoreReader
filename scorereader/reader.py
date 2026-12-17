@@ -15,7 +15,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from . import dynamics, scan_dynamics
+from . import dynamics, hairpins, markings, scan_dynamics
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties
@@ -10539,10 +10539,13 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 continue
             number, note = min(later, key=lambda item: (item[1]['x'], -item[1]['midi']))
             place = int(round(grace['place']))
-            step, alter, octave, midi = pitch_of(place, clefs[index], key_alters(keys[index]).get((MIDDLE[clefs[index]] + place) % 7, 0))
+            sign = grace.get('sign')
+            default = key_alters(keys[index]).get((MIDDLE[clefs[index]] + place) % 7, 0)
+            step, alter, octave, midi = pitch_of(place, clefs[index], default if sign is None else sign)
             parts[staff['number']][first + number].setdefault('graces', []).append(
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
-                 'x': float(grace['cx'])})
+                 'x': float(grace['cx']),
+                 **({'accidental': markings.ACCIDENTALS[sign]} if sign in markings.ACCIDENTALS else {})})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
         staff_bars[index] = parts[staff['number']][first:]
         sys_bar_ranges.setdefault(int(staff['system']), []).append((int(staff['number']), first, len(built)))
@@ -10658,7 +10661,12 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     words = layers['words'] = word_rows(layers)
     layers['ocr_heads'] = heads
     layers['ocr_bars'] = bars
-    timed_marks = dynamics.attach(staves, staff_bars, scan_dynamics.detect(layers, staves))
+    for index, staff in enumerate(staves):
+        staff['barlines'] = bars.get(index, ())
+        staff['rest_x'] = [r['x'] for r in all_rests if r['staff'] == index]
+    dynamic_marks = scan_dynamics.detect(layers, staves)
+    dynamic_marks.extend(hairpins.detect(dict(layers, grey=grey), staves))
+    timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,

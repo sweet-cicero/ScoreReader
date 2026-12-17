@@ -2467,6 +2467,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
         if lyric_cols < 0.35 * len(cols_s):
             ocr_target_staves.append(s_idx)
     dynamic_marks = vector_dynamics.glyphs(signs) + text_dynamics + (wedges or [])
+    for staff in staves:
+        staff['barlines'] = bars[staff['index']]
+        staff['rest_x'] = rests.get(staff['index'], ())
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     res_out = {
         'dynamics': timed_marks,
