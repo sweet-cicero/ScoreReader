@@ -2775,6 +2775,68 @@ def _rim_in_gap(ink: np.ndarray, staff: dict, x: float, place: int) -> tuple[int
     return matches[0] if len(matches) == 1 else None
 
 
+def _wide_holes(ink: np.ndarray, staff: dict, x: float) -> list[tuple]:
+    """Find the two large openings in a pair of handwritten whole notes."""
+    space = staff['space']
+    rows = staff['rows']
+    if space < 8 or not np.isfinite([space, x, *rows]).all():
+        return []
+    left, right = round(x - 3 * space), round(x + 3 * space)
+    top, bottom = round(rows[0] - 2 * space), round(rows[-1] + 2 * space)
+    if left < 0 or top < 0 or right > ink.shape[1] or bottom > ink.shape[0] or bottom <= top:
+        return []
+    paper = (ink[top:bottom, left:right] == 0).astype(np.uint8)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(paper, connectivity=8)
+    holes = []
+    for (a, b, w, h, area), (cx, cy) in zip(stats[1:], centers[1:]):
+        # Only closed ovals count. A space between staff lines touches the edge of the crop.
+        if (min(a, b) <= 0 or a + w >= paper.shape[1] or b + h >= paper.shape[0]
+                or not 1.4 * space <= w <= 2.6 * space or not 0.36 * space <= h <= 0.8 * space
+                or not 0.58 <= area / (w * h) <= 0.89 or not 2.2 <= w / h <= 5.0):
+            continue
+        cx, cy = float(left + cx), float(top + cy)
+        # A complete opening lies in a space. A staff line would divide it into two openings.
+        place = min(range(-5, 6, 2), key=lambda p: abs(rows[2] - p * space / 2 - cy))
+        if abs(rows[2] - place * space / 2 - cy) > 0.31 * space or abs(cx - x) > space:
+            continue
+        holes.append((cx, cy, place, int(w), int(area)))
+    return sorted(holes, key=lambda item: item[1])
+
+
+def wide_whole_chords(layers: dict, heads: list[dict], bars: dict, rests: list[dict]) -> list[dict]:
+    """Recover a wide whole chord in an empty measure opposite a printed whole chord."""
+    staves = layers['staves']
+    added = []
+    for i, staff in enumerate(staves):
+        others = [j for j, peer in enumerate(staves) if i != j and peer['system'] == staff['system']]
+        if len(others) != 1:
+            continue
+        space = staff['space']
+        edges, pair = bars.get(i, ()), bars.get(others[0], ())
+        for left, right in zip(edges, edges[1:]):
+            if (any(h['staff'] == i and left < h['cx'] < right for h in heads)
+                    or any(r['staff'] == i and left < r['x'] < right for r in rests)
+                    or not any(abs(a - left) < 1.5 * space and abs(b - right) < 1.5 * space for a, b in zip(pair, pair[1:]))):
+                continue
+            chord = [h for h in heads if h['staff'] == others[0] and left < h['cx'] < right]
+            if (len(chord) < 2 or any(not h['hollow'] or h.get('dot') or h['stems'] for h in chord)
+                    or any(abs(h['cx'] - chord[0]['cx']) > 0.4 * space for h in chord)):
+                continue
+            holes = _wide_holes(layers['ink'], staff, chord[0]['cx'])
+            if (len(holes) != 2 or abs(holes[0][0] - holes[1][0]) > 0.3 * space
+                    or holes[0][2] - holes[1][2] != 2
+                    or not 0.7 * space <= holes[1][1] - holes[0][1] <= 1.4 * space
+                    or not all(left + 2 * space < x < right - 2 * space for x, _, _, _, _ in holes)):
+                continue
+            for x, y, place, width, area in holes:
+                dx, dy = width / 2 + 0.2 * space, 0.48 * space
+                added.append(dict(staff=i, staff_ref=staff, cx=x, cy=y, place=place, hollow=True,
+                                  hole=area / (4 * dx * dy),
+                                  x0=round(x-dx), x1=round(x+dx), y0=round(y-dy), y1=round(y+dy),
+                                  stems=[], tails={}, dot=False, ledgers=[], flag_ink=[], sign=None))
+    return added
+
+
 def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
                         clefs: list[str], keys: list[int], signs: list[dict]) -> list[dict]:
     """Read a damaged bass note only when a printed rim and a repeated chord agree."""
