@@ -575,6 +575,27 @@ def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x
     return first, last
 
 
+def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
+                      levels: list) -> tuple[_Anchor, _Anchor]:
+    """A wide fortissimo on the downbeat can push a diminuendo over the next note."""
+    for level, attack, placement in levels:
+        if (placement != side or level['mark'] not in ('ff', 'fff') or attack.rest or attack.onset != 0
+                or attack.bar != first.bar or first.onset <= 0 or not 0 < symbol['x'] - level['x'] <= 5.5 * space
+                or abs(level['x'] - attack.x) > space or abs(level['y'] - symbol['y']) > space):
+            continue
+        if (attack.voice == first.voice and attack.length == first.onset
+                and attack.length >= 1.5 and symbol['x'] < first.x):
+            return attack, last
+        # Two printed levels can bracket a moving second voice.
+        if (attack.voice == 1 and first.voice == 2 and attack.length >= 2 and first.onset <= 0.5
+                and last.bar > first.bar and any(
+                    m['mark'] in ('p', 'pp', 'ppp') and pos == side and event.voice == 1
+                    and last.time < event.time and 0 < m['x'] - symbol['x2'] < 6 * space
+                    for m, event, pos in levels)):
+            return attack, replace(last, voice=attack.voice)
+    return first, last
+
+
 def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
                   levels: list, points: list[_Anchor], staff: dict) -> _Anchor:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
@@ -892,6 +913,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
+            if 'rows' in staves[i] and symbol['mark'] == 'diminuendo':
+                first, last = _after_fortissimo(symbol, first, last, side, space, levels)
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
             if 'rows' in staves[i]:
                 # A later level cannot extend a wedge past the start of the opposite wedge.

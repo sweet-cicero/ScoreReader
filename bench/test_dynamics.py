@@ -7,6 +7,25 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_diminuendo_after_a_wide_fortissimo(self):
+        for level, expected in [('ff', 0), ('f', 3)]:
+            notes = [dict(x=80, onset=0, voice=1, length=3), dict(x=162, onset=3, voice=1, length=1)]
+            bars = [dict(notes=notes), dict(notes=[dict(x=240, onset=0, voice=1, length=4)])]
+            marks = [dict(x=80, y=80, mark=level), dict(x=125, x2=242, y=81, mark='diminuendo')]
+            _, fall = attach(self.staves, {0: bars}, marks)
+            self.assertEqual((fall['onset'], fall['end_bar']), (expected, 1))
+
+    def test_diminuendo_between_levels_over_a_moving_voice(self):
+        bars = [dict(notes=[dict(x=80, onset=0, voice=1, length=2),
+                            dict(x=113, onset=0.5, voice=2, length=0.5)]),
+                dict(notes=[dict(x=200, onset=0, voice=1, length=4),
+                            dict(x=260, onset=3.5, voice=2, length=0.5)]),
+                dict(notes=[dict(x=310, onset=0, voice=1, length=1)])]
+        marks = [dict(x=80, y=80, mark='ff'), dict(x=113, x2=261, y=81, mark='diminuendo'),
+                 dict(x=310, y=80, mark='p')]
+        _, fall, _ = attach(self.staves, {0: bars}, marks)
+        self.assertEqual((fall['voice'], fall['onset'], fall['end_bar'], fall['end_onset']), (1, 0, 2, 0))
+
     def test_level_above_the_lower_piano_entry(self):
         staves = [dict(x0=10, x1=400, rows=[y + space * j for j in range(5)], space=space, system=0, number=i)
                   for i, (y, space) in enumerate([(100, 12), (230, 10), (350, 10)], 3)]
