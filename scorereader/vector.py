@@ -1400,6 +1400,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             auto_nwc.add(name)
     codecs = {name: _codec(texts) for name, texts in fonts.items()}
     music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata | auto_nwc
+    parentheses = []
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
@@ -1411,6 +1412,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             kind = cmap.get(rc) if rc is not None else None
         elif _is_smufl(name) or name in auto_smufl:
             music_fonts.add(name)
+            if text in ('\ue26a', '\ue26b'):
+                parentheses.append(sign)
+                continue
             kind = SMUFL.get(ord(text[0])) if len(text) == 1 else None
         elif _is_aloisen(name):
             music_fonts.add(name)
@@ -1498,6 +1502,17 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if abs(previous['y'] - sign['y']) < 0.05 * sign['size'] and 0 < previous['x'] - sign['x'] <= 1.25 * sign['size']:
                     sign['paired_head'] = previous['x']
             music.append(dict(sign, kind=kind))
+    # SMuFL uses separate glyphs on the pitch line for the parentheses of a cautionary accidental.
+    if parentheses:
+        for s in music:
+            if s['kind'] not in ('sharp', 'flat', 'natural'):
+                continue
+            size = s['size']
+            left, right = s['x'], s['x'] + s['wide']
+            near = [p for p in parentheses if abs(p['y'] - s['y']) < 0.05 * size]
+            if (any(p['text'] == '\ue26a' and 0 < left - p['x'] < 0.25 * size for p in near)
+                    and any(p['text'] == '\ue26b' and abs(p['x'] - right) < 0.12 * size for p in near)):
+                s['parentheses'] = True
     # Upgrade NoteWorthy Composer treble clefs paired with a small '8' below them (`clef 8vb`) to `clef G8` (G8vb).
     oct8 = [s for s in music if s['kind'] == 'clef 8vb']
     if oct8:

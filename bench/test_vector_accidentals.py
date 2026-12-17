@@ -17,6 +17,17 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_smufl_accidental_parentheses(self):
+        chars = [dict(text=ch, fontname='Leland', x0=x, x1=x + width, size=20, y0=0, bottom=110,
+                      matrix=(1, 0, 0, 1, 0, 0))
+                 for ch, x, width in [('\ue26b', 78, 2), ('\ue262', 73, 4), ('\ue26a', 70, 2),
+                                      ('\ue26a', 99, 2), ('\ue260', 102, 4)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        self.assertEqual([s['kind'] for s in signs if s.get('parentheses')], ['sharp'])
+        result = _page([*signs, _sign('head black', 82, 110), _sign('head black', 110, 110)])
+        xml = ElementTree.fromstring(result['musicxml'])
+        self.assertEqual([(v.text, v.get('parentheses')) for v in xml.iter('accidental')], [('sharp', 'yes'), ('flat', None)])
+
     def test_key_change_after_double_bar(self):
         result = _page([
             _sign('sharp', 61, 100, 4), _sign('head black', 83, 100),
