@@ -567,6 +567,11 @@ def _between_heads(bare: np.ndarray, heads: list[dict], sp: float) -> list[tuple
                 y = round(adjacent['cy'])
                 if x < radius or y < radius or y + radius >= len(bare):
                     continue
+                # The lower edge of a wide whole note can project across its inner hole.
+                band = round(0.2 * sp)
+                center = bare[y - band:y + band, x - radius:x + radius]
+                if center.any(axis=0).sum() > 1.45 * sp:
+                    continue
                 step = 1 if owner['cy'] > y else -1
                 rows = bare[y:y + step * radius:step, x - radius:x + radius]
                 # The curved edge projects sideways only where the flat stroke begins.
@@ -773,7 +778,7 @@ def _tenuto_fragment(bare: np.ndarray, staff: dict, x: int, y: int, w: int, h: i
     # An overline on a lyric vowel sits immediately above the letter.
     if cy > bottom + sp:
         below = bare[y + h + round(0.25 * sp):y + h + round(1.25 * sp), x:x + w]
-        if below.size and below.mean() > 0.27 and below.any(axis=0).mean() > 0.75:
+        if below.size and below.mean() > 0.27 and below.any(axis=0).mean() > 0.65:
             return True
     return False
 

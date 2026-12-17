@@ -223,6 +223,19 @@ class ArticulationTest(unittest.TestCase):
         cv2.rectangle(self.bare, (325, 227), (355, 228), 1, -1)
         self.assertEqual(self.read(), [])
 
+    def test_whole_note_with_a_staff_line(self):
+        self.bare[:, 60:140] = 0
+        self.heads.append(dict(cx=100, cy=90, staff=0, stems=[]))
+        cv2.ellipse(self.bare, (100, 90), (17, 10), 0, 0, 360, 1, -1)
+        cv2.ellipse(self.bare, (100, 90), (4, 7), 0, 0, 360, 0, -1)
+        cv2.line(self.bare, (83, 90), (117, 90), 1, 2)
+        self.assertEqual(self.read(), [])
+
+    def test_macron_above_a_narrow_letter(self):
+        cv2.rectangle(self.bare, (208, 224), (231, 227), 1, -1)
+        cv2.ellipse(self.bare, (220, 242), (6, 8), 0, 0, 360, 1, 3)
+        self.assertEqual(self.read(), [])
+
     def test_cue_tenuto(self):
         self.bare[:, 60:140] = 0
         cv2.ellipse(self.bare, (100, 130), (5, 4), -20, 0, 360, 1, -1)
