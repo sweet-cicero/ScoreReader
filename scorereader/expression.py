@@ -26,7 +26,7 @@ _REPEAT = re.compile(
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
-_TITLE = re.compile(r'“[\w .,…’\'-]+”\)?')
+_TITLE = re.compile(r'“[\w .,…‘’\'-]+”\)?')
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}[a-z]+,|clergy|choir|people|cantor) ', re.I)
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
@@ -198,7 +198,10 @@ def _continue_repeat(text: str, box: list, row: list[dict]) -> tuple[str, list]:
         return text, box
     tail = _quotes(' '.join(w['text'] for w in following))
     combined = text + ' ' + tail
-    if not (tail.lower().startswith('then ') or _TITLE.fullmatch(tail)) or normalize(combined) != 'repeat':
+    closes_title = '“' in text and '”' not in text and '”' in tail
+    if not (closes_title or tail.lower().startswith('then ') or _TITLE.fullmatch(tail)):
+        return text, box
+    if normalize(combined) != 'repeat':
         return text, box
     return combined, [min(left, following[0]['x0']), top, max(right, following[-1]['x1']),
                       max(w['bottom'] for w in following)]
@@ -225,6 +228,11 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if not phrase:
                 continue
             end, mark, text = phrase
+            if mark == 'repeat' and end < len(row) and row[end]['text'].startswith('“'):
+                # The title can start beside the command and finish on the next line.
+                while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= word['bottom'] - word['top']:
+                    text += ' ' + row[end]['text']
+                    end += 1
             start = i
             if mark == 'repeat' and i:
                 # A PDF can put each bracket in a separate word.
@@ -239,7 +247,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             x0, x1 = word['x0'], row[end - 1]['x1']
             top, bottom = min(w['top'] for w in row[start:end]), max(w['bottom'] for w in row[start:end])
             height = bottom - top
-            if _in_lyrics(row, start, end, mark, height):
+            quoted_repeat = mark == 'repeat' and ' “' in text
+            if not quoted_repeat and _in_lyrics(row, start, end, mark, height):
                 continue
             x, y = (x0 + x1) / 2, (top + bottom) / 2
             if end == start + 1:
@@ -248,9 +257,14 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 box = [row[start]['x0'], top, x1, bottom]
                 location = _repeat_target(staves, text, box)
                 if location:
-                    if row_num + 1 < len(rows):
-                        text, box = _continue_repeat(text, box, rows[row_num + 1])
-                    marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
+                    # A lyric under the notes can have a baseline between the two lines of the title.
+                    for following in rows[row_num + 1:row_num + 3]:
+                        combined, bounds = _continue_repeat(text, box, following)
+                        if combined != text:
+                            text, box = combined, bounds
+                            break
+                    if normalize(text) == 'repeat':
+                        marks.append(dict(mark=mark, text=text, x=x, y=y, box=box, **location))
                 continue
             choices = []
             for index, staff in enumerate(staves):

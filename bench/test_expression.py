@@ -162,6 +162,18 @@ class ExpressionTest(unittest.TestCase):
         markings.attach(_STAVES, {0: bars}, [mark])
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_wrapped_title_beside_repeat(self):
+        words = [_word('Repeat:', 510, 120), _word('“The', 535, 120), _word('last', 560, 120),
+                 _word('verse', 530, 134), _word('again…”', 555, 134)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Repeat: “The last verse again…”')
+        self.assertEqual(mark['x'], 545)
+        self.assertEqual(expression.without_markings(words, [mark]), [])
+        self.assertEqual(expression.vector(words[:3], _STAVES), [])
+        lyric = _word('sing', 380, 127)
+        mark, = expression.vector([*words, lyric], _STAVES)
+        self.assertEqual(expression.without_markings([*words, lyric], [mark]), [lyric])
+
 
 class ScanTest(unittest.TestCase):
     def test_no_ocr(self):
