@@ -391,6 +391,32 @@ class MetronomeTest(unittest.TestCase):
             mark, = metronome.scan(dict(ink=ink, space=20), [staff])
             self.assertEqual(mark['text'], '♩ = ca. 44')
 
+    def test_faded_equals_bar_and_two_joined_italic_digits(self):
+        import numpy as np
+
+        ink = np.zeros((200, 320), np.uint8)
+        for x in (30, 49, 68, 87):
+            ink[53:78, x:x + 13] = 1
+        ink[40:78, 144:146] = 1
+        ink[68:78, 134:146] = 1
+        ink[70:74, 153:162] = 1
+        ink[53:78, 166:181] = 1
+        ink[53:78, 185:227] = 1
+        staff = dict(x0=10, x1=300, rows=[110, 130, 150, 170, 190])
+
+        def scan():
+            return metronome.scan(dict(ink=ink, grey=255 - ink * 255, space=20), [staff])
+
+        with patch('scorereader.ocr._line', return_value=[('150', 12, 97, 93)]):
+            mark, = scan()
+            self.assertEqual((mark['text'], mark['target_x']), ('♩ = 150', 30))
+            ink[:, :110] = 0
+            self.assertEqual(scan(), [])
+            ink[63:65, 153:162] = 1
+            ink[72:74, 153:162] = 0
+            mark, = scan()
+            self.assertEqual(mark['text'], '♩ = 150')
+
     def test_joined_digits(self):
         import numpy as np
 

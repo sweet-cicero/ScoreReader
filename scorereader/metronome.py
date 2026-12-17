@@ -401,7 +401,9 @@ def _scan_rate(ink, rects, left, y, space):
                 return None
     if len(digits) <= 3:
         rate = _speed(crop)
-        if rate and (joined or len(rate) == len(digits)):
+        # An italic pair can form one component beside a separate digit.
+        pair = len(digits) == 2 and any(width > 1.2 * height for _, _, width, height in digits)
+        if rate and (joined or len(rate) == len(digits) or (pair and len(rate) == 3)):
             return rate, top, right, bottom
     return None
 
@@ -628,6 +630,30 @@ def _scan_limits(ink, space, rects, words, staves):
                     break
 
 
+def _faded_beats(ink, space, rects):
+    """A low resolution heading can retain only the lower bar of the equals sign."""
+    xs, _, ws, hs, areas = rects.T
+    bars = rects[(ws > 0.35 * space) & (ws < space) & (hs <= 0.25 * space)
+                 & (hs <= 0.5 * ws) & (areas > 0.75 * ws * hs)]
+    for x, top, w, h, _ in bars:
+        y = top + h / 2
+        before = rects[(xs + ws < x) & (xs + ws > x - 0.7 * space) & (ws > 0.5 * space)
+                       & (ws < 1.4 * space) & (hs > 2 * ws) & (hs < 4 * ws)]
+        for rect in before:
+            left, stem_top, _, height, _ = rect
+            if not 0 < stem_top + height - y < 0.65 * space or not (beat := _scan_beat(ink, rect)):
+                continue
+            after = rects[(xs >= x + w) & (xs < x + 6 * space)]
+            digits = _digit_boxes(after, x + w, y, space)
+            if not digits or digits[0][0] - x - w > 0.7 * space:
+                continue
+            # Require a preceding phrase and a common baseline for the beat and the digits.
+            bottom = max(t + h for _, t, _, h in digits)
+            if (abs(stem_top + height - bottom) < 0.2 * space
+                    and _scan_phrase_left(rects, left, digits[0][1], bottom) < left):
+                yield beat, left, stem_top, x, y, w
+
+
 def _equation_candidates(ink, space, rects, digit_ink):
     for beat in _scan_beats(ink, space, rects):
         yield beat, ink
@@ -635,13 +661,15 @@ def _equation_candidates(ink, space, rects, digit_ink):
         # The darker mask recovers a detached stem. Use the original ink to separate the digits.
         for beat in _broken_beats(ink, space, rects):
             yield beat, digit_ink
+        for beat in _faded_beats(ink, space, rects):
+            yield beat, ink
 
 
 def _scan_equations(ink, space, rects, staves, *, digit_ink=None):
     marks = []
     seen = set()
-    for (beat, left, _, x, y, w), mask in _equation_candidates(ink, space, rects, digit_ink):
-        if (x, y) in seen:
+    for (beat, left, stem_top, x, y, w), mask in _equation_candidates(ink, space, rects, digit_ink):
+        if (left, stem_top) in seen or (x, y) in seen:
             continue
         after, start, prefix = _after_equals(ink, rects, x, y, w, space)
         digits = _scan_rate(mask, after, start, y, space)
@@ -652,7 +680,7 @@ def _scan_equations(ink, space, rects, staves, *, digit_ink=None):
                 if not mark['opening']:
                     mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
                 marks.append(mark)
-                seen.add((x, y))
+                seen.update(((left, stem_top), (x, y)))
     return marks
 
 
