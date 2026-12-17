@@ -44,6 +44,15 @@ class ReferenceTest(unittest.TestCase):
             other = dict(mark, **{field: 50})
             self.assertEqual(compare([mark], [other]), ([mark], [other]))
 
+    def test_editorial_and_prefix_accidentals_on_one_note(self):
+        prefix = dict(mark='sharp', x=100, y=125)
+        above = dict(prefix, editorial=True, placement='above', parentheses=True)
+        self.assertEqual(compare([prefix, above], [above]), ([prefix], []))
+        self.assertEqual(compare([above], [prefix]), ([above], [prefix]))
+        self.assertEqual(compare([prefix, above], [above, prefix]), ([], []))
+        plain = dict(above, parentheses=False)
+        self.assertEqual(compare([above], [plain]), ([above], [plain]))
+
     def test_accidentals_on_shared_heads_ison_and_graces(self):
         note = dict(x=140, staff=0, place=-7, bar=1, voice=1, onset=2, accidental='natural')
         grace = dict(note, x=120, place=0, accidental='sharp', onset=Fraction(2))

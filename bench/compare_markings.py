@@ -22,6 +22,9 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
     # The reader reports the center of the notehead for a printed accidental.
     x, y = ref['x'], ref['y']
     if ref['mark'] in ACCIDENTAL_ALTERS:
+        # A note can have both a prefix and an editorial sign of the same pitch.
+        if ref.get('editorial', False) != mark.get('editorial', False):
+            return float('inf')
         x, y = ref.get('target_x', x), ref.get('target_y', y)
     delta = max(abs(x - mark['x']), abs(y - mark['y']))
     if 'x2' in ref:
@@ -30,7 +33,7 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         delta = max(delta, abs(ref['x2'] - mark['x2']))
     size = ref.get('size', 16)
     tolerance = max(2, size * (0.5 if scan else 0.20))
-    for field in (*EVENT_FIELDS, 'ison', 'text'):
+    for field in (*EVENT_FIELDS, 'ison', 'text', 'parentheses'):
         if field in ref and ref[field] != mark.get(field):
             return float('inf')
     return delta / tolerance
@@ -39,8 +42,10 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
 def _has_assignment(mark: dict) -> bool:
     """A printed position alone cannot verify the musical event in the export."""
     fields = ['staff', 'bar', 'voice', 'onset']
-    if mark['mark'] not in ACCIDENTAL_ALTERS:
+    if mark['mark'] not in ACCIDENTAL_ALTERS or mark.get('editorial'):
         fields.append('placement')
+    if mark.get('editorial'):
+        fields.append('parentheses')
     if mark['mark'] == 'metronome':
         fields.append('text')
     if mark['mark'] in HAIRPINS:
