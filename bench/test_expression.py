@@ -88,6 +88,33 @@ class ScanTest(unittest.TestCase):
         with patch('scorereader.ocr.program', return_value=None):
             self.assertEqual(expression.scan({}, _STAVES), [])
 
+    def test_handwritten_diminuendo(self):
+        ink = np.zeros((182, 500), np.uint8)
+        staves = [dict(x0=10, x1=490, rows=[90, 110, 130, 150, 170])]
+        for x in (65, 280):
+            cv2.ellipse(ink, (x, 54), (10, 8), -20, 0, 360, 1, 4)
+            cv2.line(ink, (x + 14, 24), (x + 9, 62), 1, 4)
+            cv2.line(ink, (x + 24, 47), (x + 24, 62), 1, 4)
+            cv2.circle(ink, (x + 24, 27), 3, 1, -1)
+            path = [(x + 35, 47), (x + 36, 62), (x + 47, 47), (x + 56, 62), (x + 68, 47), (x + 77, 62)]
+            cv2.polylines(ink, [np.int32(path)], False, 1, 4)
+        # The second group of letters is part of a lyric word.
+        cv2.putText(ink, 'wed', (188, 62), cv2.FONT_HERSHEY_SIMPLEX, 1.14, 1, 3)
+        marks = []
+        with patch('scorereader.ocr.program', return_value=None):
+            expression.scan(dict(ink=ink, space=20), staves, marks)
+        self.assertEqual([m['mark'] for m in marks], ['dim.'])
+        self.assertAlmostEqual(marks[0]['x'], 99, delta=2)
+
+    def test_crescendo_retry_requires_confirmation(self):
+        ink = np.zeros((50, 240), np.uint8)
+        with patch('subprocess.run') as run:
+            run.return_value.stdout = b'cresc.\n'
+            self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'cresc.')
+            self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'decrease'), 'decrease')
+            run.return_value.stdout = b'cres\n'
+            self.assertEqual(expression._retry_change(ink, (0, 0, 180, 40), 'ocr', 'crest'), 'crest')
+
     def test_printed_instructions(self):
         from scorereader import ocr
 

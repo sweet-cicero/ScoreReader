@@ -231,6 +231,119 @@ def _crops(ink, space: float, staves: list[dict]):
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 
 
+def _retry_change(ink, box: tuple, program: str, text: str) -> str:
+    """Confirm a damaged crescendo abbreviation with a separate, wider OCR crop."""
+    import os
+    import subprocess
+
+    import cv2
+    import numpy as np
+
+    from .dynamics import word_mark
+    from .ocr import _encode_tesseract_input
+
+    x, y, w, h = box
+    # A period often stands apart from the last handwritten letter.
+    crop = ink[y:y + h, x:x + w + round(h * 1.15)]
+    raw = np.where(crop, 0, 255).astype(np.uint8)
+    raw = cv2.resize(raw, None, fx=1.4, fy=1)
+    raw = cv2.copyMakeBorder(raw, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+    try:
+        proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '7', '-l', 'eng',
+                               '-c', 'tessedit_char_whitelist=cresdimn.'],
+                              input=_encode_tesseract_input(raw), capture_output=True,
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return text
+    result = proc.stdout.decode('utf-8', errors='replace').strip()
+    expected = 'decresc.' if text.lower().startswith('de') else 'cresc.'
+    return result if result.endswith('.') and word_mark(result) == expected else text
+
+
+def _dim_words(ink, space: float, staves: list[dict]):
+    """Find isolated dim. instructions when handwriting joins letters or splits the m."""
+    import cv2
+    import numpy as np
+
+    # Work on the separate strokes before OCR joins a nearby stem to the word.
+    parts = cv2.connectedComponentsWithStats(ink.astype(np.uint8, copy=False))[2][1:]
+    left, top, width, height, area = parts.T
+    bottom = top + height
+    bodies = ((width >= 0.22 * space) & (height >= 0.5 * space) & (height <= 2.9 * space)
+              & (area > 0.11 * space**2))
+    right = left + width
+    for x, y, w, h, _ in parts[bodies].tolist():
+        if not 1.2 * space <= h <= 2.7 * space or not 0.5 * h <= w <= 1.05 * h:
+            continue
+        distance = min((abs(s['rows'][2] - y - h / 2) for s in staves if s['x0'] - space <= x <= s['x1'] + space),
+                       default=float('inf'))
+        if not 2.4 * space <= distance <= 10 * space:
+            continue
+        # The d has a high stroke on the right and a closed loop below it.
+        letter = ink[y:y + h, x:x + w]
+        stroke = np.nonzero(letter[:round(h / 4)])[1]
+        if not len(stroke) or stroke.mean() < 0.6 * w or len(stroke) > 0.2 * w * h:
+            continue
+        # Exclude the middle of a lyric word such as wedding.
+        if np.any(bodies & (width <= 2.5 * height) & (right > x - 0.65 * h)
+                  & (right <= x + 0.2 * h) & (abs(bottom - y - h) < 0.35 * h)):
+            continue
+        if not _lower_loop(letter):
+            continue
+        on_line = (bottom >= y + 0.45 * h) & (bottom <= y + 1.2 * h) & (area > 0.04 * h * h)
+        row = sorted(parts[on_line & (left >= x + w - 0.18 * h) & (left < x + 5 * h)].tolist())
+        if not row:
+            continue
+        ix, iy, iw, ih, _ = row[0]
+        if ix - x - w > 0.37 * h or abs(iy + ih - y - h) > 0.22 * h or not 0.32 * h <= ih <= 0.70 * h:
+            continue
+        dots = parts[(left >= ix - 0.4 * h) & (left < x + 6 * h) & (top >= y - 0.5 * h) & (top < y + 1.15 * h)]
+        centers = [(dx + dw / 2, dy + dh / 2) for dx, dy, dw, dh, _ in dots.tolist()
+                   if 0.08 * h <= dw <= 0.36 * h and 0.08 * h <= dh <= 0.36 * h]
+        dot = any(ix - 0.18 * h <= a <= ix + 0.55 * h and y - 0.3 * h <= b <= iy for a, b in centers)
+        if iw < 0.35 * h and len(row) >= 2:
+            mx, my, mw, mh, _ = row[1]
+            if mx - ix - iw > 0.4 * h or abs(my + mh - y - h) > 0.25 * h or abs(my - iy) > 0.2 * h:
+                continue
+            end = mx + mw
+            if len(row) > 2:
+                a, b, c, k, _ = row[2]
+                if a - end <= 0.14 * h and abs(my - b) < 0.18 * h and abs(mh - k) < 0.15 * h:
+                    end = a + c
+            if not 0.7 * h <= end - mx <= 1.8 * h:
+                continue
+            wide = end - mx >= 2 * mh
+        elif 1.55 * h < iw < 2.6 * h and dot:
+            # Cursive writing can join the i and m.
+            end = ix + iw
+            wide = True
+        else:
+            continue
+        if any(end <= a < end + 0.9 * h and k > 0.4 * h for a, _, _, k, _ in row):
+            continue
+        stops = [a for a, b in centers if end - 0.05 * h <= a <= end + 1.1 * h
+                 and y + 0.62 * h <= b <= y + 1.15 * h]
+        if stops or (dot and wide):
+            yield dict(text='dim.', x0=x, x1=min(stops, default=end), top=y, bottom=y + h)
+
+
+def _lower_loop(letter) -> bool:
+    """An italic d can have a narrow gap between the stem and the loop."""
+    import cv2
+    import numpy as np
+
+    h, w = letter.shape
+    for attempt in range(2):
+        contours, hierarchy = cv2.findContours(letter, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        for i, contour in enumerate(contours):
+            if (hierarchy[0, i, 3] >= 0 and cv2.boundingRect(contour)[1] >= 0.25 * h
+                    and 0.02 * w * h < cv2.contourArea(contour) < 0.40 * w * h):
+                return True
+        if attempt == 0:
+            letter = cv2.morphologyEx(letter, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    return False
+
+
 def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
     import os
     import subprocess
@@ -238,6 +351,7 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
     import cv2
     import numpy as np
 
+    from .dynamics import word_mark
     from .ocr import _encode_tesseract_input, _line
 
     # A single column keeps Tesseract from joining different staff rows.
@@ -266,6 +380,9 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
             continue
         x, y, w, h = boxes[i]
         text = fields[11].strip()
+        if (width >= 0.8 * widths[i] and 'res' in text.lower() and not word_mark(text)
+                and re.fullmatch(r'(?:de)?c[a-z]{3,7}', text, re.I)):
+            text = _retry_change(ink, boxes[i], program, text)
         # Italic r can look like an f. Require a second reading before changing the word.
         if re.fullmatch(r'[fFtTnN]it\.', text) and width >= 0.8 * widths[i]:
             raw = np.where(ink[y:y + h, x:x + w], 0, 255).astype(np.uint8)
@@ -282,16 +399,16 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
 
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
-    """Read printed instructions outside the staves if English Tesseract is available."""
+    """Read isolated dim. shapes and use English Tesseract for text instructions."""
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
 
     exe = program()
-    if not staves or not exe:
+    if not staves or (not exe and dynamic_marks is None):
         return []
     ink = _text_ink(layers['ink'], layers['space'])
-    boxes = _crops(ink, layers['space'], staves)
+    boxes = _crops(ink, layers['space'], staves) if exe else []
     words = []
     for i in range(0, len(boxes), 100):
         words.extend(_scan_words(ink, boxes[i:i + 100], exe))
@@ -299,4 +416,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
         changes, _ = text_marks(words)
         dynamic_marks.extend(m for m in changes if m['mark'] in WORDS)
+        for word in _dim_words(ink, layers['space'], staves):
+            if any(word['x0'] <= m['x'] <= word['x1'] and word['top'] <= m['y'] <= word['bottom']
+                   for m in dynamic_marks):
+                continue
+            dynamic_marks.extend(text_marks([word])[0])
     return vector(words, staves)
