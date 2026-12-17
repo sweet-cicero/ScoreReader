@@ -5,7 +5,7 @@ from itertools import pairwise
 import cv2
 import numpy as np
 
-from .paired_notes import _whole
+from .paired_notes import _columns, _whole
 
 
 def _openings(ink: np.ndarray, note: dict, space: float):
@@ -54,6 +54,54 @@ def _stack(ink: np.ndarray, staff: dict, note: dict, left: float, right: float) 
     return added
 
 
+def _joined_wholes(ink: np.ndarray, staff: dict, x: float) -> list[tuple]:
+    """Find the two openings that a gap in a staff line joined."""
+    space, rows = staff['space'], staff['rows']
+    for cx, cy, w, h, fill in _openings(ink, dict(cx=x, cy=rows[2]), space):
+        if (abs(cx - x) > 0.45 * space or not 0.45 < w < 0.9
+                or not 1.55 < h < 2.1 or not 0.55 < fill < 0.9):
+            continue
+        line = min(range(1, 4), key=lambda j: abs(cy - rows[j]))
+        y = rows[line]
+        if abs(cy - y) > 0.15 * space:
+            continue
+        left, right = round(cx - 0.7 * space), round(cx + 0.7 * space)
+        if left < 0 or right > ink.shape[1] or y < space or y + space >= ink.shape[0]:
+            continue
+        # A narrow gap connects the two centers. Each opening has thick rims on both sides.
+        bridge = ink[round(y) - 1:round(y) + 2, left:right]
+        if np.max(np.count_nonzero(bridge, axis=1)) < 0.7 * (right - left):
+            continue
+        for center in (y - space / 2, y + space / 2):
+            band = ink[round(center - 0.16 * space):round(center + 0.16 * space)]
+            middle = band[:, round(cx - 0.18 * space):round(cx + 0.18 * space)]
+            rims = (band[:, left:round(cx - 0.4 * space)], band[:, round(cx + 0.4 * space):right])
+            if middle.any() or any(np.mean(rim != 0) < 0.7 for rim in rims):
+                break
+        else:
+            return [(cx, y - step * space / 2, 4 - 2 * line + step, float(w * h * fill / 2))
+                    for step in (1, -1)]
+    return []
+
+
+def _missing_chords(ink: np.ndarray, staff: dict, index: int, group: list[dict], peer: list[dict]) -> list[dict]:
+    """Require a simultaneous whole chord on the other staff."""
+    space = staff['space']
+    if len(group) < 2:
+        return []
+    result = []
+    left = min(h['cx'] for h in group)
+    right = max(h['cx'] for h in group)
+    for pair in _columns(peer, space):
+        if len(pair) != 2 or any(not h['hollow'] or h['stems'] or h.get('dot') or h.get('half_stemless') for h in pair):
+            continue
+        x = (pair[0]['cx'] + pair[1]['cx']) / 2
+        if not left < x < right or any(abs(h['cx'] - x) < 1.5 * space for h in group):
+            continue
+        result.extend(_whole(staff, index, *values) for values in _joined_wholes(ink, staff, x))
+    return result
+
+
 def _sharp_gap(ink: np.ndarray, space: float, note: dict, chord: list[dict]) -> bool:
     """Check the gap between a sharp and the upper half note of a chord."""
     if len(chord) != 2 or any(not h['hollow'] or len(h['stems']) != 1 for h in chord):
@@ -91,9 +139,15 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         if space < 10:
             continue
         row = [h for h in heads if h['staff'] == i]
+        peers = [j for j, s in enumerate(layers['staves'])
+                 if i != j and 'system' in staff and s.get('system') == staff['system']]
+        partner = [h for h in heads if h['staff'] in peers] if len(peers) == 1 else []
         edges = sorted(x for x in bars.get(i, ()) if staff['x0'] < x < staff['x1'])
         for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
             group = [h for h in row if left < h['cx'] < right]
+            if partner:
+                peer = [h for h in partner if left < h['cx'] < right]
+                heads.extend(_missing_chords(ink, staff, i, group, peer))
             for note in group:
                 if not note['hollow'] or note.get('dot') or note.get('half_stemless'):
                     continue

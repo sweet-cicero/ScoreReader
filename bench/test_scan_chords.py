@@ -37,6 +37,37 @@ class ScanChordTest(unittest.TestCase):
             cv2.ellipse(self.ink, (x, y), (9, 2), -28, 0, 360, 0, -1)
         return [_head(94, -1, 'down', 1), _head(110, -1, 'up'), _head(109, -3, 'down', 1)]
 
+    def test_chord_with_a_break_in_the_staff_line(self):
+        # A small gap through the staff line connects the openings of two whole notes.
+        self.staff['system'] = 0
+        peer = dict(self.staff, rows=[210, 230, 250, 270, 290])
+        self.layers['staves'].append(peer)
+        ink = self.ink
+        for y in (90, 110):
+            cv2.ellipse(ink, (160, y), (17, 10), 0, 0, 360, 1, -1)
+            cv2.ellipse(ink, (160, y), (6, 9), 0, 0, 360, 0, -1)
+        ink[97:104, 160] = 0
+        row = [_head(80, 4), _head(80, -2), _head(240, 0, 'up')]
+        partner = [dict(_head(160, place), staff=1, cy=250 - place * 10) for place in (0, -3)]
+        heads = row + partner
+        scan_chords.recover(self.layers, heads, {0: [], 1: []})
+        self.assertEqual([(h['staff'], h['place']) for h in heads[5:]], [(0, 1), (0, -1)])
+        bars = staff_columns(self.staff, [h for h in heads if h['staff'] == 0], [], 20)
+        self.assertEqual([(n['voice'], n['length']) for n in bars[0][1]], [(1, 4), (2, 4)])
+        scan_chords.recover(self.layers, heads, {0: [], 1: []})
+        self.assertEqual(len(heads), 7)
+
+        for other in [partner[:1], [partner[0], dict(partner[1], stems=[dict(direction='down')])]]:
+            control = row + other
+            scan_chords.recover(self.layers, control, {})
+            self.assertEqual(len(control), len(row) + len(other))
+        heads = row + partner
+        scan_chords.recover(self.layers, heads, {0: [120]})
+        self.assertEqual(len(heads), 5)
+        ink[90, 140:160] = 0
+        scan_chords.recover(self.layers, heads, {})
+        self.assertEqual(len(heads), 5)
+
     def test_one_attack_for_three_whole_notes(self):
         heads = self.stack()
         scan_chords.recover(self.layers, heads, {0: []})
