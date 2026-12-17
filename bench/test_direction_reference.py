@@ -126,6 +126,41 @@ class DirectionReferenceTest(unittest.TestCase):
         for ambiguous in (pair[:-1], dotted[:-1], pair + [_symbol('j', 86, 67)]):
             self.assertEqual(assignments([self.level], self.spans + ambiguous, paths), [])
 
+    def test_two_voices_after_a_held_note(self):
+        spans = [self.spans[0], _symbol('œ', 80), _symbol('˙', 81, 85), _symbol('œ', 110),
+                 _symbol('œ', 140), _symbol('œ', 140, 85)]
+        paths = self.paths + [_line(78, 85, 78, 102), _line(137, 85, 137, 102)]
+        mid = dict(self.level, x=110)
+        level, = assignments([mid, self.level], spans, paths)
+        self.assertEqual((level['x'], level['onset']), (140, 2))
+        # The lower voice cannot start another note during the half note.
+        down = paths[:6] + [_line(107, 80, 107, 97)] + paths[7:]
+        self.assertEqual(assignments([self.level], spans, down), [])
+        spans[1:3] = [_symbol('˙', 80), _symbol('œ', 81, 85)]
+        level, = assignments([mid, self.level], spans, down)
+        self.assertEqual((level['x'], level['onset']), (140, 2))
+        self.assertEqual(assignments([self.level], spans, paths), [])
+
+    def test_two_beamed_eighths_against_one_quarter(self):
+        spans = [*self.spans[:2], _symbol('œ', 80, 85), _symbol('œ', 110),
+                 _symbol('œ', 140), _symbol('œ', 140, 85)]
+        paths = self.paths + [_line(77, 85, 77, 102), _line(137, 85, 137, 102)]
+        beam = dict(type='f', rect=(83, 61, 113, 63.5), items=[('re', (83, 61, 113, 63.5), 1)])
+        level, = assignments([self.level], spans, paths + [beam])
+        self.assertEqual(level['onset'], 1)
+        ambiguous = spans + [_symbol('.', 87, 82.5)]
+        self.assertEqual(assignments([self.level], ambiguous, paths + [beam]), [])
+
+    def test_opening_repeat_after_a_meter_change(self):
+        paths = self.paths + [_line(x, 70, x, 90) for x in (88, 102, 126)]
+        dots = [_symbol('.', 106, 77.5), _symbol('.', 106, 82.5)]
+        digits = [_symbol('2', 96, 75), _symbol('4', 96, 85)]
+        level, = assignments([self.level], self.spans + dots + digits, paths)
+        self.assertEqual((level['bar'], level['onset']), (2, 0))
+        for incomplete in (dots, digits, digits + dots[:1]):
+            level, = assignments([self.level], self.spans + incomplete, paths)
+            self.assertEqual(level['bar'], 3)
+
     def test_opening_level_and_change_at_a_barline(self):
         paths = self.paths + [_line(97, 70, 97, 90)]
         level = dict(self.level, x=98)
@@ -190,6 +225,14 @@ class DirectionReferenceTest(unittest.TestCase):
         next_level = dict(self.level, x=134, y=55)
         marks = assignments([wedge, next_level], self.spans, self.paths)
         self.assertEqual([m['mark'] for m in marks], ['mf'])
+
+    def test_whole_notes_in_a_long_phrase(self):
+        spans = [self.spans[0], _symbol('w', 80), _symbol('w', 80, 85), self.spans[2],
+                 _symbol('˙', 110, 85), _symbol('w', 140), _symbol('w', 140, 85)]
+        paths = self.lines + [self.stems[1], _line(107, 85, 107, 102)]
+        level, = assignments([self.level], spans, paths)
+        self.assertEqual(level['onset'], 6)
+        self.assertEqual(assignments([self.level], spans, paths + [self.stems[0]]), [])
 
     def test_whole_note_and_empty_bars(self):
         spans = [self.spans[0], _symbol('w', 140)]

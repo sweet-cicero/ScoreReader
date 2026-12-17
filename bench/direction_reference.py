@@ -107,7 +107,7 @@ def _staves(paths: list[dict]):
         yield top, left, right, space, vertical, beams
 
 
-def _barlines(strokes, top, bottom, space, left, right, dots):
+def _barlines(strokes, top, bottom, space, left, right, dots, digits):
     """Count a double bar once. An opening repeat does not end a bar."""
     edges = [left]
     for x, y, end in strokes:
@@ -116,7 +116,11 @@ def _barlines(strokes, top, bottom, space, left, right, dots):
             continue
         if x - edges[-1] <= 1.5 * space or right - x < space:
             continue
-        if len(edges) == 1 and x < left + 14 * space and all(
+        # An opening repeat can follow a barline and a new time signature.
+        after_meter = x - edges[-1] < 6 * space and all(
+            any(edges[-1] < a < x and abs(b - top - line * space) < 0.2 * space
+                for a, b in digits) for line in (1, 3))
+        if (after_meter or (len(edges) == 1 and x < left + 14 * space)) and all(
                 any(0 < a - x < 2 * space and abs(b - top - line * space) < 0.15 * space
                     for a, b in dots) for line in (1.5, 2.5)):
             continue
@@ -125,63 +129,67 @@ def _barlines(strokes, top, bottom, space, left, right, dots):
     return edges
 
 
-def _length(group, stems, symbols, x, space) -> float | None:
-    """Use a dot or an eighth flag only when all voices have the same rhythm."""
-    durations = {duration for _, duration in group}
-    if len(durations) != 1:
-        return
-    duration, = durations
-    dots = [(a, b) for a, b, sign in symbols if not sign]
-    flags = [(a, b, sign) for a, b, sign in symbols if sign]
-    if flags:
-        if duration != 1 or len(flags) != len(stems):
-            return
-        for stem, low, high in stems:
-            if not any((stem > x) == (sign > 0) and abs(a - stem - 0.6 * space) < 0.25 * space
-                       and abs(b - (low if sign > 0 else high) - sign * space) < 0.25 * space
-                       for a, b, sign in flags):
-                return
-        duration /= 2
-    if dots:
-        if len(dots) != len(group):
-            return
-        for (a, b), (y, _) in zip(sorted(dots, key=lambda dot: dot[1]), group):
-            if not 1 < (a - x) / space < (2.5 if flags else 1.5) or abs(b - y) > 0.7 * space:
-                return
-        duration *= 1.5
-    return duration
-
-
-def _beamed(stems, strokes, beams, space) -> bool | None:
-    """Require a single beam with a stem at both ends for each voice."""
-    count = 0
-    for x, low, high in stems:
-        hits = [(a, b, c, d, h) for a, b, c, d, h in beams
-                if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1]
-        if not hits:
-            continue
-        if len(hits) != 1:
-            return
-        a, b, c, d, h = hits[0]
-        if not 0.35 <= h / space <= 0.65 or not any(b - 1 <= y <= d + 1 for y in (low, high)):
-            return
-        if not all(any(abs(s - end) < 0.2 * space and b - 1 <= y <= d + 1
-                       for s, u, v in strokes for y in (u, v)) for end in (a, c)):
-            return
-        count += 1
-    if not count:
+def _beamed(stem, strokes, beams, space) -> bool | None:
+    """Require a single beam with a stem at both ends."""
+    x, low, high = stem
+    hits = [(a, b, c, d, h) for a, b, c, d, h in beams
+            if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1]
+    if not hits:
         return False
-    if count == len(stems):
+    if len(hits) != 1:
+        return
+    a, b, c, d, h = hits[0]
+    if not 0.35 <= h / space <= 0.65 or not any(b - 1 <= y <= d + 1 for y in (low, high)):
+        return
+    if all(any(abs(s - end) < 0.2 * space and b - 1 <= y <= d + 1
+               for s, u, v in strokes for y in (u, v)) for end in (a, c)):
         return True
 
 
+def _lengths(group, stems, beams, strokes, signs, x, space):
+    """Use stem direction to separate two voices. Each dot must have a clear target."""
+    dots = sorted(((a, b) for a, b, kind in signs if not kind), key=lambda dot: dot[1])
+    if len(dots) > len(group):
+        return
+    dotted = dict(enumerate(dots))
+    if len(dots) == 1 and len(group) == 2:
+        matches = [i for i, (y, _) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space]
+        if len(matches) != 1:
+            return
+        dotted = {matches[0]: dots[0]}
+    lengths = []
+    for voice, ((y, value), stem) in enumerate(zip(group, stems)):
+        flags = [(a, b, sign) for a, b, sign in signs if sign and (len(group) == 1 or (sign < 0) == voice)]
+        beam = _beamed(stem, strokes, beams, space) if stem else False
+        if beam is None or (beam and flags) or (value != 1 and (flags or beam)):
+            return
+        if flags:
+            if len(flags) != 1:
+                return
+            a, b, sign = flags[0]
+            edge, low, high = stem
+            if (edge > x) != (sign > 0) or abs(a - edge - 0.6 * space) >= 0.25 * space:
+                return
+            if abs(b - (low if sign > 0 else high) - sign * space) >= 0.25 * space:
+                return
+        if flags or beam:
+            value /= 2
+        if voice in dotted:
+            a, b = dotted[voice]
+            if not 1 < (a - x) / space < (2.5 if flags else 1.5) or abs(b - y) > 0.7 * space:
+                return
+            value *= 1.5
+        lengths.append(value)
+    return lengths
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
-    """Require one matching stem per note except for whole notes."""
+    """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
     column = None
     for x, y, duration in heads:
-        if column is None or x - column > 0.06 * space:
+        if column is None or x - column > 0.25 * space:
             column = x
         onsets.setdefault(column, []).append((y, duration))
     if not onsets:
@@ -200,6 +208,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
             limit = min(limit, x - 1.4 * space)
             break
         onset += duration
+    next_onsets = [onset, onset]
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or len(group) > 2 or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
@@ -207,26 +216,39 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 2 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space]
-        durations = {duration for _, duration in group}
-        if 4 in durations:
-            if len(onsets) > 1 or len(durations) > 1 or stems or (len(group) == 1 and split):
+        together = next_onsets[0] == next_onsets[1]
+        if len(group) == 2:
+            if not together or len(stems) != sum(d != 4 for _, d in group):
                 return
-        elif len(stems) != len(group) or (len(stems) == 2 and not stems[0][0] < x < stems[1][0]):
+            # The upper note has a stem on the right. The lower note has a stem on the left.
+            stems = [next((s for s in stems if (s[0] < x) == voice), None) for voice in (0, 1)]
+            if any((d == 4) != (stem is None) for (_, d), stem in zip(group, stems)):
+                return
+        elif group[0][1] == 4:
+            if len(onsets) > 1 or stems or split:
+                return
+        elif len(stems) != 1:
             return
-        elif split and len(stems) == 1 and stems[0][0] < x:
-            # A lone downward stem can identify the lower voice or a shared note.
+        elif not together:
+            # Only the voice whose note ends first can move during the held note.
+            voice = int(next_onsets[1] < next_onsets[0])
+            if (stems[0][0] < x) != voice:
+                return
+        elif split and stems[0][0] < x:
             return
-        yield x, group[0][0], onset, len(group)
+        if together:
+            yield x, group[0][0], next_onsets[0], len(group)
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
-        length = _length(group, stems, signs, x, space)
-        if not length:
+        lengths = _lengths(group, stems, beams, strokes, signs, x, space)
+        if not lengths:
             return
-        beam = _beamed(stems, strokes, beams, space)
-        if beam is None or (beam and (durations != {1} or any(sign for _, _, sign in signs))):
-            return
-        onset += length / 2 if beam else length
+        if together:
+            next_onsets[0] += lengths[0]
+            next_onsets[1] += lengths[-1]
+        else:
+            next_onsets[voice] += lengths[0]
 
 
 def _events(spans: list[dict], geometry, staff):
@@ -234,7 +256,7 @@ def _events(spans: list[dict], geometry, staff):
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
     clefs, heads, blockers, dots = [], [], [], []
-    rests, symbols = [], []
+    rests, symbols, digits = [], [], []
     cue = False
     previous = set()
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
@@ -260,8 +282,9 @@ def _events(spans: list[dict], geometry, staff):
                 clefs.append(center)
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
-            elif (kind in ('sharp', 'flat', 'natural') or ch in '0123456789cC ' or 0xe080 <= code <= 0xe08b
-                  or 0xf030 <= code <= 0xf039 or code == 0xf043):
+            elif ch in '0123456789' or 0xe080 <= code <= 0xe089 or 0xf030 <= code <= 0xf039:
+                digits.append((center, y))
+            elif (kind in ('sharp', 'flat', 'natural') or ch in 'cC ' or code in (0xe08a, 0xe08b, 0xf043)):
                 continue
             elif _level(font, code, gid, width):
                 continue
@@ -285,7 +308,7 @@ def _events(spans: list[dict], geometry, staff):
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
                and b < bottom + 3 * space and c > top - 3 * space]
-    edges = _barlines(strokes, top, bottom, space, left, right, dots)
+    edges = _barlines(strokes, top, bottom, space, left, right, dots, digits)
     split = cue or any(x2 - x1 < 0.5 * space for (x1, *_), (x2, *_) in zip(heads, heads[1:]))
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
