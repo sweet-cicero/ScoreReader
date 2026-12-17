@@ -1670,19 +1670,28 @@ def _split_std_durs(length: Fraction) -> list[Fraction]:
 def _with_ez_rests(rows: list[dict], events: list[dict]) -> list[dict]:
     # A leimma adds one silent beat. Keep the note indices for lyrics and repeats.
     rests = {}
+    # A martyria can end the row before a rest at the start of the next row.
+    boundary = False
     for i, row in enumerate(rows):
         if row.get('_mid_header') or row.get('_mid_martyria'):
+            boundary = True
             continue
-        boundary = False
+        previous_rest = None
         for item in row['items']:
+            # Each EZSpecialI dot after the leimma adds one beat.
+            if previous_rest and item['font'] == 'EZSpecialI' and item['code'] == 0x6A:
+                previous_rest['length'] += 1
+                continue
+            previous_rest = None
             if _is_quantity(item, 'EZ'):
                 boundary = False
             elif item['font'] == 'EZPsaltica':
-                if item['code'] in EZ_BARLINES:
+                if item['code'] in EZ_BARLINES or item['code'] in EZ_MARTYRIA:
                     boundary = True
                 elif item['code'] == 0x7C:
                     x = item['cx']
-                    rests.setdefault((i, x), dict(row=i, cx=x, rest=True, length=Fraction(1), bar_before=boundary))
+                    previous_rest = rests.setdefault((i, x), dict(row=i, cx=x, rest=True,
+                                                                  length=Fraction(1), bar_before=boundary))
                     boundary = False
     if not rests:
         return events

@@ -44,3 +44,16 @@ class ByzantineRestTest(unittest.TestCase):
                 dict(items=[dict(font='EZPsaltica', code=0x7C, cx=30)], _mid_header=True)]
         notes = [_note(10)]
         self.assertEqual(_with_ez_rests(rows, notes), notes)
+
+    def test_two_dots_add_two_beats_after_a_martyria(self):
+        rows = [dict(items=[dict(font='EZPsaltica', code=0x6D, cx=35)]),
+                dict(items=[dict(font='EZPsaltica', code=0x7C, cx=10),
+                            dict(font='EZSpecialI', code=0x6A, cx=19),
+                            dict(font='EZSpecialI', code=0x6A, cx=24),
+                            dict(font='EZPsaltica', code=0x4A, cx=28)])]
+        next_note = dict(_note(45), row=1, bar_before=True)
+        events = _with_ez_rests(rows, [_note(10, 3), next_note])
+        parts, _, _ = _build_bars_and_ison(events, 0, {})
+        self.assertEqual(len(parts[0]), 3)
+        self.assertEqual(parts[0][1]['rests'], [dict(onset=0, length=3, voice=1, x=10)])
+        self.assertEqual(parts[0][2]['notes'][0]['onset'], 0)
