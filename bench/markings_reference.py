@@ -97,7 +97,7 @@ def _glyph(font: str, code: int, width: float) -> str | None:
             return 'segno' if 0.55 < width < 0.59 else 'treble'
         if ch == '>' and width > 0.6:
             return 'bass'
-        if code == 0xF0DE:
+        if code == 0xF0DE or (ch == 'ﬁ' and abs(width - 0.482) < 0.002):
             return 'coda'
         if ch in ('[', 'a'):
             return 'sharp'
@@ -348,6 +348,7 @@ def _page(spans: list[dict]) -> dict:
     marks = []
     signs = []
     dots = []
+    captions = []
     seen = set()
     known = False
     aliases = _subset_fonts(spans)
@@ -356,7 +357,11 @@ def _page(spans: list[dict]) -> dict:
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
-            marks.extend(_text_marks(span, spans))
+            for entry in _text_marks(span, spans):
+                if entry['mark'] in ('coda', 'segno'):
+                    captions.append(entry)
+                else:
+                    marks.append(entry)
             continue
         entries = []
         chars = span['chars']
@@ -395,6 +400,18 @@ def _page(spans: list[dict]) -> dict:
                 entries = []
             entries.append(entry)
         _check_run(entries)
+    # A symbol with its name alongside it denotes one navigation target.
+    standalone = []
+    for caption in captions:
+        candidates = [m for m in marks if m['mark'] == caption['mark'] and 'caption' not in m
+                      and 0 < caption['x'] - m['x'] < 1.6 * m['size']
+                      and abs(caption['y'] - m['y']) < 0.25 * m['size']]
+        if candidates:
+            symbol = max(candidates, key=lambda m: m['x'])
+            symbol['caption'] = caption
+        else:
+            standalone.append(caption)
+    marks.extend(standalone)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,

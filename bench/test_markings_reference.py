@@ -153,6 +153,15 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times-Italic', ' rit.', x=125), _run('Times-Italic', 'molto', x=100, size=18)])
         self.assertEqual([m['x'] for m in row['marks']], [22.5, 125])
 
+    def test_coda_with_caption(self):
+        row = _page([_run('Times', 'Coda', x=31, y=79, size=12),
+                     _run('Maestro', 'ﬁ', x=10, width=9.64), _run('Times', 'Coda', x=82, size=12)])
+        symbol, standalone = row['marks']
+        self.assertEqual(symbol['mark'], 'coda')
+        self.assertEqual(symbol['x'], 14.82)
+        self.assertEqual(symbol['caption']['x'], 41)
+        self.assertEqual(standalone['x'], 92)
+
 
 if __name__ == '__main__':
     unittest.main()
