@@ -140,3 +140,37 @@ class StemlessIsonTest(unittest.TestCase):
         melody, cues = stemless_isons(self.staves, self.heads, {}, [dict(staff=2, x=35, length=1)])
         self.assertEqual([m['x'] for m in cues[2]], [35])
         self.assertNotIn(cue, melody)
+
+    def test_opposing_beams_confirm_short_unison_stems(self):
+        for n in (2, 3):
+            self.double_stem(n)
+            h = self.heads[n]
+            h['tails'] = dict(up=1, down=1)
+            for stem in h['stems']:
+                stem.update(slim=21, marks=[dict(beam=True, witness=True)])
+        self.heads[5]['cx'] -= 10
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertTrue(cues[0][1]['unison'])
+        bars = build_staff(self.staves[0], [h for h in melody if h['staff'] == 0], [], 'G', 0, 20)
+        self.assertEqual([n['onset'] for n in bars[0]], [0, 1, 1.5, 2])
+        self.heads[2]['stems'][0]['marks'] = []
+        _, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual(cues, {})
+
+    def test_a_natural_before_a_unison_cue_applies_to_both_parts(self):
+        self.heads[0].update(place=-6, sign=0)
+        self.heads[1].update(place=-6)
+        melody, cues = stemless_isons(self.staves, self.heads, {})
+        staff = self.staves[0]
+        bars = build_staff(staff, [h for h in melody if h['staff'] == 0], [], 'G', 2, 20)
+
+        def pitch(mark):
+            return build_staff(staff, [], [], 'G', 2, 20, [[[mark]]])[0][0]
+
+        drone, = held(bars, [cues[0]], pitch, 20, {})
+        for n in (bars[0][0], drone[0]):
+            self.assertEqual((n['midi'], n['accidental']), (60, 'natural'))
+        self.assertIsNone(self.heads[1].get('sign'))
+        self.heads[1]['sign'] = 1
+        melody, _ = stemless_isons(self.staves, self.heads, {})
+        self.assertEqual(melody[0]['sign'], 1)

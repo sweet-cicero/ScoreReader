@@ -837,13 +837,29 @@ def is_diamond_breve(layers: dict, head: dict) -> bool:
             and _check_chevron(int(round(x1 + 0.02 * sp)), int(round(x1 + 0.95 * sp)), False))
 
 
+def _ison_unison(head: dict, space: float) -> bool:
+    """Check for opposing stems, including short stems between two beams."""
+    if _opposite_stems(head, space):
+        return True
+    stems = head.get('stems', ())
+    tails = head.get('tails', {})
+    if len(stems) != 2 or not tails.get('up') or tails['up'] != tails.get('down'):
+        return False
+    left, right = sorted(stems, key=lambda s: s['x'])
+    return (left['direction'] == 'down' and right['direction'] == 'up'
+            and left['x'] < head['cx'] < right['x']
+            and 0.65 * space <= right['x'] - left['x'] <= 1.45 * space
+            and all(not s.get('lost') and s.get('slim', 0) >= space
+                    and any(m.get('beam') and m.get('witness') for m in s.get('marks', ())) for s in stems))
+
+
 def _ison_endings(line: list[dict], melody: list[dict], marks: list[dict],
                   bars: list[float], space: float) -> set[int]:
     """Find the upper notes that continue the melody after a unison passage."""
     partners = set()
     # A separate lower quarter can connect a unison to the next held note on the same pitch.
     for first, a, c in zip(melody, melody[1:], melody[2:]):
-        if c['cx'] - a['cx'] > 0.3 * space or not _opposite_stems(first, space):
+        if c['cx'] - a['cx'] > 0.3 * space or not _ison_unison(first, space):
             continue
         upper, lower = sorted((a, c), key=lambda h: -h['place'])
         place = round(lower['place'])
@@ -877,6 +893,7 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     marks = {i: [] for i in groups}
     beside = set()
     ordered = []
+    replacements = {}
     partners = set()
     for i, staff in enumerate(staves):
         sp = staff['space']
@@ -915,6 +932,9 @@ def stemless_isons(staves: list[dict], heads: list[dict],
                     continue
                 if unison:
                     beside.add(i)
+                    # A sign before a unison cue also sets the pitch of the following melody note.
+                    if h.get('sign') is not None and note.get('sign') is None:
+                        replacements[id(note)] = dict(note, sign=h['sign'])
                 x = note['cx'] if second else h['cx']
                 if rest_x is not None:
                     x = rest_x
@@ -931,17 +951,16 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     cues = {id(m['head']) for row in marks.values() for m in row}
     # A pair of stems on each head can tell the ison singers to follow the melody.
     # A new ison cue must end each unison passage, even across a system break.
-    unison = {}
     in_unison = False
     for h in ordered:
         if len(h.get('stems', ())) > 1:
-            if not _opposite_stems(h, staves[h['staff']]['space']):
+            if not _ison_unison(h, staves[h['staff']]['space']):
                 return heads, {}
             if not in_unison:
                 i = h['staff']
                 marks[i].append(dict(x=h['cx'], unison=True, head=h))
             stem = next(s for s in h['stems'] if s['direction'] == 'up')
-            unison[id(h)] = dict(h, stems=[stem])
+            replacements[id(h)] = dict(replacements.get(id(h), h), stems=[stem])
             in_unison = True
         elif in_unison:
             if id(h) not in cues and id(h) not in partners:
@@ -951,7 +970,7 @@ def stemless_isons(staves: list[dict], heads: list[dict],
         return heads, {}
     for row in marks.values():
         row.sort(key=lambda mark: mark['x'])
-    return [unison.get(id(h), h) for h in heads if id(h) not in cues], marks
+    return [replacements.get(id(h), h) for h in heads if id(h) not in cues], marks
 
 
 def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],
