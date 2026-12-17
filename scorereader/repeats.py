@@ -375,6 +375,66 @@ def _map_bar_index(
     return max(0, min(len(staff_edges), slot))
 
 
+def _winged_bar(grey: np.ndarray, staff: dict, opening: bool) -> bool:
+    """Read stacked dots beside a thick edge before the blot filter removes the bar."""
+    rows = staff['rows']
+    space = (rows[4] - rows[0]) / 4
+    if space < 4:
+        return False
+    x = round(staff['x0' if opening else 'x1'])
+    # A winged bar extends above and below the staff. A clef after an ordinary double bar
+    # can resemble two dots when the horizontal staff lines disappear.
+    outer, inner = round(0.65 * space), round(1.8 * space)
+    lo = max(0, x - (outer if opening else inner))
+    hi = x + (inner if opening else outer)
+    for y, side in ((rows[0], -1), (rows[4], 1)):
+        a, b = sorted((round(y + side * 0.4 * space), round(y + side * 1.15 * space)))
+        wing = grey[max(0, a):max(0, b), lo:hi] < 180
+        if not wing.size or wing.mean() < 0.1 or wing.any(axis=1).mean() < 0.75:
+            return False
+    left = max(0, round(x - 4 * space))
+    top = max(0, round(rows[0] - space))
+    crop = grey[top:round(rows[4] + space), left:round(x + 4 * space)]
+    if not crop.size:
+        return False
+    local = dict(rows=[row - top for row in rows])
+    a, b = round(rows[0] - top), round(rows[4] - top) + 1
+    if not 0 <= a < b <= len(crop):
+        return False
+    # Dark pencil can merge the thin and thick bars. Try a lighter threshold for a faded copy.
+    for threshold in (30, 125, 175):
+        ink = (crop < threshold).astype(np.uint8)
+        runs = _extract_runs(ink[a:b].mean(axis=0) >= BAR_FILL, 0)
+        for row in local['rows']:
+            ink[round(row - 0.16 * space):round(row + 0.16 * space) + 1] = 0
+        for start, end in runs:
+            if end - start + 1 < THICK_MIN * space:
+                continue
+            if abs(left + (start + end) / 2 - x) > (1.3 if opening else 2) * space:
+                continue
+            candidate = dict(direction='forward' if opening else 'backward',
+                             thin_edge=end if opening else start, runs=runs)
+            if _has_repeat_dots(ink, local, space, candidate):
+                return True
+    return False
+
+
+def _edge_pairs(grey: np.ndarray, staves: list[dict], systems: dict[int, list[int]]):
+    """Require both ends when the repeat starts before the clef on a single staff."""
+    start = None
+    for group in systems.values():
+        if len(group) != 1:
+            start = None
+            continue
+        index = group[0]
+        staff = staves[index]
+        if _winged_bar(grey, staff, True):
+            start = index
+        if start is not None and _winged_bar(grey, staff, False):
+            yield start, index
+            start = None
+
+
 def read_repeats(
     layers: dict,
     bars_by_staff: dict[int, list[float]],
@@ -611,6 +671,12 @@ def read_repeats(
                         'x': 0.5 * (a0 + a1),
                     })
                 break
+
+    if layers.get('grey') is not None:
+        for first, last in _edge_pairs(layers['grey'], staves, by_system):
+            for index, direction, field in ((first, 'forward', 'x0'), (last, 'backward', 'x1')):
+                x = staves[index][field]
+                confirmed[index].append(dict(direction=direction, left=x, right=x, x=x))
 
     out: dict[int, dict[int, dict[str, bool]]] = {}
     for s_idx, staff in enumerate(staves):
