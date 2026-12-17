@@ -304,6 +304,14 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(root.findtext('.//fifths'), '-2')
         self.assertIsNone(root.find('.//note/accidental'))
 
+    def test_arrow_at_the_start_of_two_voices(self):
+        notes = [_note(0, 1, voice, 'A', 4, -1) for voice in (1, 2)]
+        marked = dict(key=0, clef='G', notes=notes, key_accidentals={'A': 'flat-up'})
+        abc, _ = self.check_score([[marked, dict(marked, key_accidentals={})]])
+        self.assertEqual(abc.count('"^Key A♭↑"'), 2)
+        self.assertNotIn('\n[K:C] "^Key', abc)
+        self.assertEqual(abc.count('[K:C]'), 2)
+
     def test_nontraditional_key(self):
         from bench.test_suite import _dummy_head, _dummy_staff
 

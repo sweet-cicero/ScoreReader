@@ -528,8 +528,10 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     bar_time = synced_time if synced_time is not None else bar.get('time')
     prefix_fields: list[str] = []
     arrows = bar.get('key_accidentals', {})
-    # Restate the base key when an ordinary sign replaces an arrow on the same pitch.
-    key_changed = bar_key != state['key'] or arrows != state.get('key_accidentals', {})
+    # A redundant key before the first note of a second voice can stop ABC readers.
+    # Restate the base key when a change removes a previous arrow.
+    previous_arrows = state.get('key_accidentals', {})
+    key_changed = bar_key != state['key'] or (bool(previous_arrows) and arrows != previous_arrows)
     state['key_accidentals'] = arrows
     clef_changed = bar_clef != state['clef']
     if key_changed and not clef_changed and _clef_str(bar_clef) != 'treble':
@@ -627,7 +629,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     directions: dict[Fraction, str] = {}
     tempo_fields: dict[Fraction, list[str]] = {}
     tempos: dict[tuple[Fraction, Fraction], int] = {}
-    if arrows and key_changed:
+    if arrows and (key_changed or arrows != previous_arrows):
         labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
                          if sign in _ARROW_SIGNS)
         directions[Fraction(0)] = labels
