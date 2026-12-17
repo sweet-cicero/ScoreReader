@@ -84,6 +84,13 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     if code in (0xF0CF, 0xF0FA, 0xF0F6):
         return 'head'
     if font == 'Maestro':
+        if ch == '\ufffd':
+            # The replacement character can stand for two different signs
+            # with nearly equal advances. The comma is wider than the flat.
+            if abs(width - 0.214) < 0.001:
+                return 'breath-mark'
+            if abs(width - 0.390) < 0.002:
+                return 'accent'
         if ch == '%':
             return 'segno' if 0.55 < width < 0.59 else 'treble'
         if ch == '>' and width > 0.6:
@@ -316,10 +323,28 @@ def _subset_fonts(spans: list[dict]) -> dict:
     return aliases
 
 
+def _staccato_rows(dots: list[dict], heads: list[dict]):
+    """Label groups of dots above or below consecutive noteheads."""
+    candidates = []
+    for dot in dots:
+        x, y, size = dot['x'], dot['y'], dot['size']
+        # A dot to the right of a notehead can extend its duration.
+        if any(0.15 * size < x - h['x'] < size and abs(h['y'] - y) < 0.16 * size for h in heads):
+            continue
+        if any(abs(x - h['x']) < 0.14 * size and 0.2 * size < abs(y - h['y']) < 1.45 * size for h in heads):
+            candidates.append(dot)
+    for dot in candidates:
+        size = dot['size']
+        if sum(0.4 * size < abs(other['x'] - dot['x']) < 4 * size
+               and abs(other['y'] - dot['y']) < 0.25 * size for other in candidates) >= 2:
+            yield dot
+
+
 def _page(spans: list[dict]) -> dict:
     groups = {'head': [], 'treble': [], 'bass': []}
     marks = []
     signs = []
+    dots = []
     seen = set()
     known = False
     aliases = _subset_fonts(spans)
@@ -331,9 +356,20 @@ def _page(spans: list[dict]) -> dict:
             marks.extend(_text_marks(span, spans))
             continue
         entries = []
-        for code, _, (x, y), box in span['chars']:
+        chars = span['chars']
+        for index, (code, _, (x, y), box) in enumerate(chars):
             width = box[2] - box[0]
+            if font in ('Maestro', 'Petrucci') and code in (0x2E, 0xF02E):
+                key = ('dot', round(x, 1), round(y, 1))
+                if key not in seen:
+                    dots.append(_entry('staccato', x + width / 2, y, size))
+                    seen.add(key)
+                continue
             mark = _glyph(font, code, width / size)
+            if mark == 'tenuto' and 0 < index < len(chars) - 1:
+                # A metronome range can use the tenuto glyph for the dash.
+                if all(48 <= (chars[j][0] & 255) <= 57 for j in (index - 1, index + 1)):
+                    continue
             # Oversize dash glyphs can mask part of a breve in legacy files.
             if mark == 'tenuto' and font == 'Petrucci' and size > 36:
                 continue
@@ -357,6 +393,7 @@ def _page(spans: list[dict]) -> dict:
             entries.append(entry)
         _check_run(entries)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
+    marks.extend(_staccato_rows(dots, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear}
 

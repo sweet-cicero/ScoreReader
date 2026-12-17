@@ -41,6 +41,21 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page(symbols)['marks'][0]['mark'], 'sharp')
         symbols = [_run('CIDFont+F1', '\ue050\ue0a4\ue4ce')]
         self.assertEqual(_page(symbols)['marks'][0]['mark'], 'breath-mark')
+        self.assertEqual(_glyph('Maestro', 0xFFFD, 0.214), 'breath-mark')
+        self.assertEqual(_glyph('Maestro', 0xFFFD, 0.390), 'accent')
+        self.assertIsNone(_glyph('Maestro', 0xFFFD, 0.210))
+
+    def test_staccato_and_duration_dots(self):
+        heads = [_run('Maestro', 'œ', x=x) for x in (50, 75, 100)]
+        rhythm = [_run('Maestro', '.', x=x) for x in (58, 83, 108)]
+        self.assertEqual(_page(heads + rhythm)['marks'], [])
+        dots = [_run('Maestro', '.', x=x, y=59) for x in (50, 75, 100)]
+        marks = _page(heads + rhythm + dots + dots)['marks']
+        self.assertEqual([m['mark'] for m in marks], ['staccato'] * 3)
+
+    def test_metronome_range(self):
+        span = _run('Petrucci', '\uf037\uf032\uf02d\uf037\uf036')
+        self.assertEqual(_page([span])['marks'], [])
 
     def test_duplicate_and_invisible_glyphs(self):
         s = _run('Leland', '\ue4a0\ue4a2\ue4a4\ue4ce\ue4d1\ue566\ue567\ue56d\ue047\ue048')
