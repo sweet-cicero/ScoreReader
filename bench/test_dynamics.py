@@ -53,6 +53,25 @@ class DynamicsTest(unittest.TestCase):
                 result, = attach(self.staves, bars, [mark])
                 self.assertEqual(tuple(result[k] for k in ('bar', 'onset', 'end_bar', 'end_onset')), expected)
 
+    def test_shared_level_inside_a_held_note(self):
+        from bench.audit_markings import check_exports
+
+        def note(x, onset, length):
+            return dict(x=x, onset=onset, length=length, voice=1, step='C', octave=4, midi=60, alter=0)
+
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * i for i in range(5)], system=0)
+                  for y in [100, 240, 380]]
+        parts = [[dict(clef='G', key=0, notes=[note(80, 0, 4)]),
+                  dict(clef='G', key=0, notes=[note(200, 0, 1), note(240, 1, 3)] if i < 2 else [note(200, 0, 4)])]
+                 for i in range(3)]
+        marks = [dict(x=240, y=y, mark='p') for y in (75, 215, 355)]
+        wedge = dict(x=80, x2=215, y=355, mark='diminuendo')
+        result = attach(staves, dict(enumerate(parts)), marks + [wedge])
+        self.assertEqual([m['onset'] for m in result if m['mark'] == 'p'], [1, 1, 1])
+        self.assertEqual(result[-2]['end_onset'], 1)
+        self.assertEqual(check_exports(parts, {}), {})
+        self.assertEqual(attach(staves, dict(enumerate(parts)), marks[1:])[-1]['onset'], 0)
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]

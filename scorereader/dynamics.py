@@ -308,7 +308,7 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
     x = symbol['x2']
     # A tip at the first note across a barline can precede a separate level on the second note.
-    if first.bar < last.bar and last.onset == 0:
+    if first.bar < last.bar and last.onset == 0 and (last.length < 1 or x <= last.x + 0.5 * space):
         return last
     if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
         return last
@@ -328,6 +328,27 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
         if not any(p.voice == first.voice and last.time < p.time < event.time for p in points):
             return event
     return last
+
+
+def _align_levels(events: list, staves: list[dict]) -> None:
+    """Use repeated levels on moving parts to time a level inside a sustained note."""
+    original = events.copy()
+    for j, (i, symbol, first, _, side, space) in enumerate(original):
+        if (symbol['mark'] not in LEVELS or first.rest or first.length <= 1
+                or 'system' not in staves[i] or symbol['x'] <= first.x + 1.5 * space):
+            continue
+        matches = {}
+        for k, level, other, _, _, _ in original:
+            if (i != k and staves[i]['system'] == staves[k].get('system')
+                    and level['mark'] == symbol['mark'] and abs(level['x'] - symbol['x']) <= space
+                    and not other.rest and abs(other.x - symbol['x']) <= space
+                    and first.bar == other.bar and first.onset < other.onset < first.onset + first.length):
+                matches.setdefault(other.onset, set()).add(k)
+        if len(matches) == 1:
+            onset, sources = next(iter(matches.items()))
+            if len(sources) >= 2:
+                aligned = replace(first, onset=onset, x=symbol['x'], length=first.length - (onset - first.onset))
+                events[j] = i, symbol, aligned, None, side, space
 
 
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
@@ -382,6 +403,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         else:
             first = _nearest(points, symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
+    _align_levels(events, staves)
     for i, group in wedges.items():
         _swells(group)
         levels = [(m, a, side) for j, m, a, _, side, _ in events
