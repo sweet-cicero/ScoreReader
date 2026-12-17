@@ -153,3 +153,20 @@ def test_short_double_barline_before_a_note():
     bare[67:71, 114:135] = 1
     scan_signs.recover(layers, [note])
     assert note['sign'] == 1
+
+
+def test_handwritten_flat_with_a_narrow_opening_and_a_pointed_base():
+    layers, note = _flat()
+    note.update(sign=1, crisp_page=False)
+    ink = layers['bare']
+    ink[43:76, 123:127] = 1
+    ink[55:71, 126:135] = 1
+    ink[71:72, 126:132] = 1
+    ink[72:75, 126:129] = 1
+    for j, width in enumerate((1, 2, 3, 4, 3, 2, 1)):
+        ink[60 + j, 127:127 + width] = 0
+    scan_signs.recover(layers, [note])
+    assert note['sign'] == -1
+    # A second stroke below the opening excludes a flat.
+    ink[66:85, 132:135] = 1
+    assert not scan_signs._tapered_flat(ink, note, layers['staves'][0])

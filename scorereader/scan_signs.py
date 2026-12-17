@@ -153,6 +153,10 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         space = staff['space']
         if space < 10 or not np.isfinite(space):
             continue
+        if (note.get('sign') == 1 and note['hollow'] and not note.get('crisp_page')
+                and _tapered_flat(bare, note, staff)):
+            note['sign'] = -1
+            continue
         if note.get('sign') == 1 and _joined_natural(bare, note, space):
             note.update(sign=0, parentheses=True)
             continue
@@ -239,6 +243,32 @@ def _empty_sharp(layers, note, space):
         if weights is None or classify.classify_points(layers, points, weights)[:, 9:12].max() >= 0.10:
             return False
     return True
+
+
+def _tapered_flat(bare, note, staff):
+    """Check a handwritten flat with a narrow opening and a pointed base."""
+    space = staff['space']
+    x = note['cx']
+    y = staff['rows'][2] - round(note['place']) * space / 2
+    for u, v, w, h, fill in _openings(bare, note, space):
+        if not (0.14 < w < 0.34 and 0.23 < h < 0.52 and 0.35 < fill < 0.63
+                and 1.0 * space < x - u < 2.4 * space and abs(y - v) < 0.24 * space):
+            continue
+        left, right = round(u - 0.56 * space), round(u + 0.54 * space)
+        top, bottom = round(v - 0.95 * space), round(v + 0.68 * space)
+        if left < 0 or top < 0 or right > bare.shape[1] or bottom > bare.shape[0]:
+            continue
+        stem = bare[top:round(v - 0.56 * space), left:round(u)]
+        if not stem.size or np.count_nonzero(stem, axis=0).max() < 0.30 * space:
+            continue
+        # The bowl tapers toward its left stem. A sharp has two strokes below the opening.
+        tip = bare[round(v + 0.46 * space):bottom, left:right]
+        ink = np.flatnonzero(tip.any(axis=0))
+        if (len(ink) > 0.12 * space and ink[-1] - ink[0] < 0.45 * space
+                and u - 0.4 * space < ink[0] + left < u - 0.12 * space
+                and ink[-1] + left < u + 0.08 * space):
+            return True
+    return False
 
 
 def _check_flat(layers, note, space):
