@@ -269,6 +269,11 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, marks)
         self.assertEqual(level['staff'], 0)
 
+    def test_level_during_opening_rest(self):
+        bar = dict(rests=[dict(x=100, onset=0, length=2)], notes=[dict(x=164, onset=2, length=2)])
+        levels = attach(self.staves, {0: [bar]}, [dict(x=117, y=80, mark='mf'), dict(x=90, y=80, mark='p')])
+        self.assertEqual([(m['mark'], m['onset']) for m in levels], [('p', 0), ('mf', 2)])
+
     def test_level_over_rest_before_entry(self):
         self.staves[0].update(barlines=[240], rest_x=[220])
         bars = self.bars[0]

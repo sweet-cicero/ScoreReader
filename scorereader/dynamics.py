@@ -155,9 +155,10 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
         nearest = min(own, key=lambda p: abs(p.x - x), default=None)
         if (nearest and nearest.rest and abs(nearest.x - x) < 7 * space
                 and 0 <= other < len(staves) and staves[other]['system'] == staves[i]['system']
-                and abs(y - staves[other]['rows'][2]) <= abs(y - staves[i]['rows'][2]) + space
+                and abs(y - staves[other]['rows'][2]) <= abs(y - staves[i]['rows'][2]) + 3 * space
                 and not any(not p.rest and p.bar == nearest.bar for p in own)
-                and any(not p.rest and abs(p.x - x) <= 2 * space for p in anchors.get(other, ()))):
+                and any(not p.rest and p.bar == nearest.bar and abs(p.x - x) <= 2.5 * space
+                        for p in anchors.get(other, ()))):
             return _staff(staves, dict(symbol, staff=other)) or owner
     if side == 'above' and i >= 2 and 'rows' in staves[i]:
         # A smaller pair of staves below the choir shares one row of piano dynamics.
@@ -212,6 +213,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     edges = staff.get('barlines', ())
     rests = staff.get('rest_x', ())
     if 'rows' in staff and symbol['mark'] in LEVELS:
+        # The singer can see the dynamic over a rest just before the first sung syllable.
+        nearest = min(points, key=lambda p: abs(p.x - x))
+        if nearest.rest and nearest.x <= x <= nearest.x + 2 * space and nearest.onset == 0:
+            entry = min((p for p in points if p.bar == nearest.bar and not p.rest),
+                        key=lambda p: p.time, default=None)
+            if entry and entry.onset == nearest.length and x < entry.x <= x + 5 * space:
+                points = [p for p in points if p.time == entry.time]
         # A level over the final rest can anticipate the entry just beyond the barline.
         for edge in edges:
             if x - space <= edge <= x + 2.5 * space:
