@@ -483,7 +483,8 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             return entry
     opening = (nearest.bar == 0 and nearest.onset == 0 and -4 * space < x - nearest.x <= 0
                and (nearest.length < 1 or x < nearest.x - 0.5 * space))
-    if nearest.rest and 'rows' not in staff and (opening or 0.5 * space < x - nearest.x <= 5 * space):
+    before_entry = (symbol['mark'] in WORDS and nearest.onset > 0 and -4 * space < x - nearest.x <= 0)
+    if nearest.rest and 'rows' not in staff and (opening or before_entry or 0.5 * space < x - nearest.x <= 5 * space):
         # A change between the opening rests and the first note applies to the vocal entry.
         end = nearest.onset + nearest.length
         sounding = [p for p in points if p.bar == nearest.bar and not p.rest]
@@ -513,12 +514,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         if (nearest.rest and nearest.bar == 0 and nearest.onset == 0 and nearest.length >= 2
                 and abs(x - nearest.x) <= 0.25 * space):
             return nearest
-        if nearest.rest and -2 * space <= x - nearest.x <= 2.5 * space:
+        short_rest = 'rows' not in staff and nearest.length <= 1
+        if nearest.rest and -2 * space <= x - nearest.x <= (4 if short_rest else 2.5) * space:
             # An entry can follow several rests in the same bar.
             end = nearest.onset + nearest.length
             entries = [p for p in points if p.bar == nearest.bar and not p.rest]
             opening = nearest.onset == 0
-            if ((not opening or nearest.length == 1 or nearest.x <= x <= nearest.x + 2 * space)
+            if ((not opening or short_rest or nearest.length == 1 or nearest.x <= x <= nearest.x + 2 * space)
                     and not any(p.onset < end and p.onset + p.length > nearest.onset for p in entries)
                     and any(p.onset == end and x < p.x <= x + 7 * space for p in entries)):
                 points = [p for p in entries if p.onset == end]
@@ -587,7 +589,9 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
         left = symbol['box'][0]
         lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
         gradual = symbol.get('text', '').lower().startswith('poco a poco ') and not lead.rest
-        if ((lead.bar == first.bar or gradual) and lead.onset == 0 and abs(lead.x - left) <= 1.5 * space
+        # A level can precede the first word above a pickup.
+        limit = 3.25 if gradual and lead.bar == 0 and lead.length <= 1 else 1.5
+        if ((lead.bar == first.bar or gradual) and lead.onset == 0 and abs(lead.x - left) <= limit * space
                 and (' ' in symbol.get('text', '') or abs(first.x - x) > space
                      or (first.onset == 1 and first.length >= 2 and abs(left - lead.x) < space))):
             first = lead
@@ -1935,10 +1939,44 @@ def _vector_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, side: str
     return first
 
 
+def _phrase_level(first: _Anchor, points: list[_Anchor], bars: list[dict], x: float, space: float) -> _Anchor:
+    """Use the printed syllables to separate a phrase ending from the next entry."""
+    if first.rest:
+        return first
+    if first.length >= 3 and x - first.x > 3 * space and any(
+            n['onset'] == first.onset and (n.get('lyric') or '').rstrip().endswith((':', '!', '.'))
+            for n in bars[first.bar]['notes']):
+        for p in points:
+            if (p.bar == first.bar and p.onset == first.onset + first.length and p.voice == first.voice
+                    and not p.rest and 0 < p.x - x <= 8 * space
+                    and any(n['onset'] == p.onset and n.get('lyric') for n in bars[p.bar]['notes'])):
+                return p
+    # A single voice can start a syllable just before the barline.
+    if not first.onset and first.bar and first.x - x > 3 * space:
+        previous = [p for p in points if p.bar == first.bar - 1 and not p.rest]
+        if previous and len({p.voice for p in previous}) == 1:
+            p = max(previous, key=lambda p: p.onset)
+            if (p.length == 1 and 0 < x - p.x <= 2.5 * space and any(
+                    n['onset'] == p.onset and n.get('lyric') for n in bars[p.bar]['notes'])):
+                return p
+    return first
+
+
 def _sung_level(first: _Anchor, points: list[_Anchor], bars: list[dict], symbol: dict,
                 staff: dict, space: float) -> _Anchor:
     """Check for a new syllable after a group of notes on one syllable."""
     x = symbol['x']
+    # The attack of a tied chord can be farther from a level than its continuation.
+    if not first.onset and first.bar and first.x - x > 3 * space:
+        tied = {n['midi'] for n in bars[first.bar]['notes'] if 'midi' in n and n.get('tie_stop')
+                and not n['onset'] and n.get('voice', 1) == first.voice}
+        for p in points:
+            if (p.bar == first.bar - 1 and p.voice == first.voice and p.length >= 3
+                    and 0 < x - p.x < first.x - x + space and any(
+                        n.get('tie_start') and n.get('midi') in tied and n['onset'] == p.onset
+                        and n.get('voice', 1) == p.voice
+                        for n in bars[p.bar]['notes'])):
+                return p
     # A lower passing note under a whole note can precede a new syllable after the barline.
     if (not first.rest and first.voice == 2 and first.length == 2 and first.onset and first.x + 2 * space < x
             and any(x < e < x + 3 * space for e in staff.get('barlines', ()))
@@ -2069,8 +2107,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 events.append((i, symbol, first, None, side, space))
         else:
             first = _nearest(points, symbol, staves[i], space)
-            if mark in LEVELS and side == 'below' and 'rows' not in staves[i]:
-                first = _sung_level(first, points, staff_bars[i], symbol, staves[i], space)
+            if mark in LEVELS and 'rows' not in staves[i]:
+                first = _phrase_level(first, points, staff_bars[i], x, space)
+                if side == 'below':
+                    first = _sung_level(first, points, staff_bars[i], symbol, staves[i], space)
             events.append((i, symbol, first, None, side, space))
     _align_levels(events, staves, anchors)
     _align_wedges(wedges, staves, anchors)
