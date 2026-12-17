@@ -345,6 +345,20 @@ def test_staff_contact() -> None:
         assert [m['mark'] for m in found] == [mark], (mark, found)
 
 
+def test_double_letters() -> None:
+    staff = {'rows': [116, 142, 168, 194, 220], 'x0': 20, 'x1': 720}
+    ink = np.zeros((260, 760), np.uint8)
+    for x in (80, 107):
+        cv2.polylines(ink, [np.int32([(x, 104), (x + 7, 109), (x + 16, 102), (x + 24, 74)])], False, 1, 7)
+    for x in (355, 386):
+        cv2.ellipse(ink, (x, 72), (11, 13), 18, 0, 360, 1, 6)
+        cv2.line(ink, (x - 8, 60), (x - 22, 104), 1, 7)
+        cv2.line(ink, (x - 29, 104), (x - 14, 104), 1, 7)
+    cv2.rectangle(ink, (390, 84), (420, 92), 1, -1)
+    found = detect({'ink': ink, 'space': 26}, [staff])
+    assert [m['mark'] for m in sorted(found, key=lambda m: m['x'])] == ['ff', 'pp'], found
+
+
 def test_upright_letters() -> None:
     staff = {'rows': [110, 134, 158, 182, 206], 'x0': 15, 'x1': 710}
     ink = np.zeros((260, 740), np.uint8)
@@ -418,6 +432,7 @@ if __name__ == '__main__':
     test_small_abbreviations()
     test_italic_lyric()
     test_staff_contact()
+    test_double_letters()
     test_upright_letters()
     test_opening_level()
     test_parentheses()

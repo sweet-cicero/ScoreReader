@@ -320,11 +320,72 @@ def _upright_marks(ink: np.ndarray, space: float, staves: list[dict], boxes: lis
         yield x, y, w, mark
 
 
+@lru_cache(maxsize=1)
+def _double_f_templates():
+    """Model a heavy crossbar and a pair of hooks at a cropped page edge."""
+    top = [(6, 16), (4, 12), (5, 7), (13, 1), (13, 6)]
+    bar = [(-1, 19), (3, 17), (14, 16)]
+    foot = [(5, 15), (9, 22), (10, 26), (6, 30), (0, 29), (7, 27)]
+    hook = [(13, 0), (10, 10), (7, 16), (3, 18), (0, 16)]
+    templates = []
+    for paths in ((top, bar, foot), (hook,)):
+        for gap in (13, 16, 18):
+            for weight in (3, 5):
+                ink = np.zeros((50, 64), np.uint8)
+                for dx in (0, gap):
+                    for line in paths:
+                        cv2.polylines(ink, [np.int32(line) + (dx + 7, 6)], False, 1, weight)
+                x, y, w, h = cv2.boundingRect(ink)
+                templates.append((len(paths) == 1, w / h, _feature(ink[y:y + h, x:x + w])))
+    return tuple(np.array(a) for a in zip(*templates))
+
+
+def _double_f(boxes: list[tuple], space: float, first_top: float):
+    clipped, ratios, features = _double_f_templates()
+    for x, y, w, h, vector in boxes:
+        if 1.2 * space < h < 1.9 * space and 0.6 * space < first_top - y < 1.3 * space:
+            valid = clipped
+        elif 2.6 * space < h < 3.6 * space and 0.9 < w / h < 1.45:
+            valid = ~clipped
+        else:
+            continue
+        scores = features @ vector - 0.2 * np.abs(np.log(w / h / ratios))
+        if scores[valid].max() > 0.79:
+            yield x, y, w
+
+
+def _touching_pp(ink: np.ndarray, space: float, staves: list[dict], boxes: list[tuple]):
+    """Find the bowls and feet of pp when adjacent ink joins the letters."""
+    for x, y, w, h, _ in boxes:
+        if not (3.1 * space < w < 5 * space and 1.7 * space < h < 3 * space):
+            continue
+        if not any(0.9 * space < staff['rows'][0] - y < 2.2 * space for staff in staves):
+            continue
+        left, top = round(x - w / 2), round(y - h / 2)
+        crop = ink[top:top + h, left:left + w]
+        contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        bowls = sorted(cv2.boundingRect(c) for c in contours if cv2.contourArea(c, oriented=True) > 0.19 * space**2)
+        if len(bowls) != 2:
+            continue
+        (a, b, dx, dy), (u, v, du, dv) = bowls
+        gap = u - a
+        if not (space < gap < 1.5 * space and abs(v - b) < 0.15 * space
+                and 0.38 * gap < min(dx, du) <= max(dx, du) < 0.68 * gap
+                and 0.48 * gap < min(dy, dv) <= max(dy, dv) < 0.8 * gap):
+            continue
+        if not (1.1 * gap < h - b < 1.7 * gap and a >= 0.55 * gap):
+            continue
+        feet = crop[round(b + 1.05 * gap):]
+        if all(feet[:, round(k - 0.56 * gap):k].mean() > 0.35 for k in (a, u)):
+            yield left + a + gap / 2, top + h - 0.84 * gap, gap * 2.6, 'pp'
+
+
 def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
     """Check letters that touch a long staff line, barline, or note stem."""
     clean = _without_rules(ink, space)
     joined = list(_boxes(clean, space, staves))
     yield from _compact_marks(clean, space, joined)
+    yield from _touching_pp(clean, space, staves, joined)
     yield from _upright_marks(clean, space, staves, joined)
     boxes = [(x, y, w, h, f) for group in (joined, _boxes(clean, space, staves, separate=True))
              for x, y, w, h, f in group
@@ -345,7 +406,7 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
         if mark == 'f' and score > 0.71 and h > 1.90 * space and w > 1.4 * space:
             # The italic f can extend under a small m without touching the m.
             edge = round(x - 0.2 * w)
-            prefix = _small_m(clean, edge, round(y - h / 2), space)
+            prefix = _small_m(clean, edge, round(y - h / 2), space, tall=h > 2.45 * space)
             if prefix:
                 left, right = edge - prefix, x + w / 2
                 yield (left + right) / 2, y, right - left, 'mf'
@@ -926,16 +987,19 @@ def _piano_templates():
     return tuple(np.array(a) for a in zip(*samples))
 
 
-def _small_m(ink: np.ndarray, x: int, t: int, space: float) -> int:
+def _small_m(ink: np.ndarray, x: int, t: int, space: float, *, tall: bool = False) -> int:
     """Some fonts print a small m before the full-size p."""
     left = max(0, round(x - 2.5 * space))
     band = ink[t:round(t + 1.45 * space), left:x]
+    if tall:
+        # An extended ascender can put the prefix below the usual baseline.
+        band = ink[t:round(t + 2 * space), left:x]
     if not band.size:
         return 0
     joined = cv2.dilate(band, np.ones((1, 3), np.uint8))
     contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for a, b, w, h in map(cv2.boundingRect, contours):
-        if (0.28 * space < b < 0.74 * space and x - left - a - w < 0.36 * space
+        if (0.28 * space < b < (1.1 if tall else 0.74) * space and x - left - a - w < 0.36 * space
                 and 0.7 * space < w < 1.55 * space and 0.52 * space < h < 1.0 * space
                 and 0.38 < band[b:b + h, a:a + w].mean() < 0.78):
             return x - left - a
@@ -1372,6 +1436,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                     continue
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
                 printed.append((xs[i], ys[i], widths[i], heights[i], str(names[j]), scores[i, j]))
+    for x, y, w in _double_f(boxes, space, staves[0]['rows'][0]):
+        if not any(abs(m['x'] - x) < w / 2 and abs(m['y'] - y) < space for m in found):
+            found.append({'x': x, 'y': y, 'mark': 'ff'})
     for item in _short_words(ink, space, boxes):
         if not any(abs(m['x'] - item['x']) < space and abs(m['y'] - item['y']) < space for m in found):
             found.append(item)
