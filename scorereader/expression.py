@@ -18,7 +18,10 @@ _NAMES.update({
 })
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice'}
 _STARTS = {s.split()[0] for s in _NAMES} | _REPEAT_STARTS | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
-_COUNT = re.compile(r'(?:TWICE|THRICE|(?i:\((?:twice|thrice)\)|(?:twice|thrice):))')
+_COUNT = re.compile(
+    r'(?:TWICE|THRICE|(?i:(?:twice|thrice):'
+    r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
+)
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'

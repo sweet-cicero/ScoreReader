@@ -43,6 +43,13 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [words[0], words[2]])
         self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Thrice)', 0)])
 
+    def test_count_with_verse_instruction(self):
+        text = '(Twice without a verse in between)'
+        words = [_word(t, i * 25, 70) for i, t in enumerate(text.split())]
+        lyrics, marks = byz_repeats.read(words, [dict(y=50)], [dict(row=0)])
+        self.assertEqual(lyrics, [])
+        self.assertEqual(marks[0]['text'], text)
+
     def test_visible_pdf_annotation(self):
         text = '(Repeat the Refrain after each verse, both on the next page.)'
         word = _word(text, 35, 85)
