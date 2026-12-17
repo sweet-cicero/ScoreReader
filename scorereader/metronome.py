@@ -568,8 +568,8 @@ def beat_tops(ink, space: float) -> list[tuple[int, int]]:
     import cv2
 
     rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    return [(int(left), int(top)) for find in (_scan_beats, _broken_beats)
-            for _, left, top, _, _, _ in find(ink, space, rects)]
+    return list(dict.fromkeys((int(left), int(top)) for find in (_scan_beats, _broken_beats)
+                              for _, left, top, _, _, _ in find(ink, space, rects)))
 
 
 def _scan_limits(ink, space, rects, words, staves):
@@ -596,14 +596,23 @@ def _scan_limits(ink, space, rects, words, staves):
                     break
 
 
-def _scan_equations(ink, space, rects, staves, *, beats=_scan_beats, digit_ink=None):
+def _equation_candidates(ink, space, rects, digit_ink):
+    for beat in _scan_beats(ink, space, rects):
+        yield beat, ink
+    if digit_ink is not None:
+        # The darker mask recovers a detached stem. Use the original ink to separate the digits.
+        for beat in _broken_beats(ink, space, rects):
+            yield beat, digit_ink
+
+
+def _scan_equations(ink, space, rects, staves, *, digit_ink=None):
     marks = []
     seen = set()
-    for beat, left, _, x, y, w in beats(ink, space, rects):
+    for (beat, left, _, x, y, w), mask in _equation_candidates(ink, space, rects, digit_ink):
         if (x, y) in seen:
             continue
         after, start, prefix = _after_equals(ink, rects, x, y, w, space)
-        digits = _scan_rate(ink if digit_ink is None else digit_ink, after, start, y, space)
+        digits = _scan_rate(mask, after, start, y, space)
         if digits:
             rate, t, right, bottom = digits
             mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {prefix}{rate}')
@@ -630,7 +639,5 @@ def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> l
         if top > 0:
             heading = (layers['grey'][:top] < 160).astype('uint8')
             rects = cv2.connectedComponentsWithStats(heading)[2][1:]
-            marks.extend(_scan_equations(heading, space, rects, staves[:1]))
-            # The darker mask recovers a detached stem. Use the original ink to separate the digits.
-            marks.extend(_scan_equations(heading, space, rects, staves[:1], beats=_broken_beats, digit_ink=ink))
+            marks.extend(_scan_equations(heading, space, rects, staves[:1], digit_ink=ink))
     return _paired_beats(marks)

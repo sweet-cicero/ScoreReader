@@ -286,6 +286,25 @@ class MetronomeTest(unittest.TestCase):
         ink[20:41] = 0
         self.assertEqual(metronome.beat_tops(ink, 21), [])
 
+    def test_two_masks_of_a_single_tempo(self):
+        import numpy as np
+
+        ink = np.zeros((200, 400), np.uint8)
+        ink[18:55, 44:46] = 1
+        ink[57:74, 26:46] = 1
+        ink[60:71, 30:42] = 0
+        ink[57:69, 53:73] = 1
+        ink[62:64, 56:73] = 0
+        ink[47:74, 82:117] = 1
+        self.assertEqual(metronome.beat_tops(ink, 21), [(26, 18)])
+        grey = 255 - ink * 255
+        ink[:, :80] = 0
+        layers = dict(ink=ink, grey=grey, space=21)
+        staves = [dict(x0=10, x1=390, rows=[110, 130, 150, 170, 190])]
+        with patch('scorereader.ocr._line', return_value=[('48', 2, 49, 95)]):
+            mark, = metronome.scan(layers, staves)
+            self.assertEqual(mark['text'], '𝅗𝅥 = 48')
+
     def test_tempo_beat_above_staff_is_no_note(self):
         import numpy as np
 
