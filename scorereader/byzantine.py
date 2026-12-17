@@ -645,7 +645,8 @@ def _ez_gid_tables(page, include_text: bool = False):
 # Font classification helpers
 # ---------------------------------------------------------------------------
 def _norm_font(fontname: str) -> str:
-    return fontname.split('+')[-1].replace('-Regular', '').replace('-', '')
+    name = fontname.split('+')[-1].replace('-Regular', '').replace('-', '')
+    return name.replace(' ', '') if name.startswith('EZ ') else name
 
 
 def _detect_family(chars: list[dict]) -> str | None:
@@ -1206,8 +1207,8 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             it = items[qi]
             fn, cd = it['font'], it['code']
             mods = bound_mods[qi]
-            # A short divider on a running elafron separates its two notes.
-            inner_bar = (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x5F
+            # A short divider precedes the second note of a running elaphron, with or without kentemata.
+            inner_bar = (family == 'EZ' and (fn, cd) in (('EZPsaltica', 0x5F), ('EZSpecialI', 0x79))
                          and any(m['font'] == 'EZPsaltica' and m['code'] == 0x6A for m in mods))
             if family == 'Neanes':
                 steps = NEANES_STEPS[cd]
@@ -2082,7 +2083,8 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         events = _with_ez_rests(melody_rows, events)
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
-    printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
+    rest_rows = [ev['row'] for ev in events if ev.get('rest')]
+    printed_marks = byz_repeats.attach(parts, flat_notes, repeats, rest_rows=rest_rows)
     xml = musicxml(parts, title, names)
 
     n_staves = _number_staves(melody_rows, flat_notes, printed_marks)

@@ -320,8 +320,8 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
     return expression.without_markings(words, repeats), repeats
 
 
-def attach(parts: list, notes: list[dict], repeats: list[dict]) -> list[dict]:
-    """Apply the tempo at the selected note. Apply the repeat after the last note."""
+def attach(parts: list, notes: list[dict], repeats: list[dict], *, rest_rows: list[int] | None = None) -> list[dict]:
+    """Apply the tempo at the selected note. Include final rests before a repeat."""
     if not parts or not repeats:
         return []
     # A measure can contain several rows. Read exact durations from the melody part.
@@ -331,11 +331,19 @@ def attach(parts: list, notes: list[dict], repeats: list[dict]) -> list[dict]:
     for note, event in zip(printed, melody):
         starts.append((note['bar'], event['onset']))
         ends[note['staff']] = note['bar'], event['onset'] + event['length']
+    rest_ends = {}
+    if rest_rows:
+        # A rest can start a new bar. Keep the note indices for tempo signs and headings.
+        rests = ((i, r) for i, bar in enumerate(parts[0]) for r in bar.get('rests', ()))
+        for row, (bar, rest) in zip(rest_rows, rests, strict=True):
+            rest_ends[row] = bar, rest['onset'] + rest['length']
     records = []
     for mark in repeats:
         mark = mark.copy()
         target = mark.pop('_event', None)
         bar, onset = ends[mark['staff']] if target is None else starts[target]
+        if target is None and mark['mark'] == 'repeat' and mark['staff'] in rest_ends:
+            bar, onset = max((bar, onset), rest_ends[mark['staff']])
         direction = dict(mark=mark['mark'], text=mark['text'], placement=mark['placement'], onset=onset, voice=1)
         parts[0][bar].setdefault('markings', []).append(direction)
         records.append(dict(mark, bar=bar, onset=float(onset), voice=1))
