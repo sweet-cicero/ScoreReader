@@ -58,36 +58,57 @@ def check_exports(parts: list, names: dict, xml: str | None = None, *, parsed_ab
     return failures
 
 
-def _page_profiles(parts: list, width: int) -> list:
-    """Keep the order of the marked parts when a page omits a staff."""
-    profiles = []
-    for part in parts:
-        marks = Counter()
-        for index, bar in enumerate(part):
-            for key, count in _xml_marks(bar).items():
-                # The join copies common repeat barlines to empty padding bars.
-                if key not in (('barline', 'repeat_forward'), ('barline', 'repeat_backward')):
-                    marks[index, key] = count
-        if marks or len(parts) == width:
-            profiles.append(marks)
-    return profiles
+def _page_profiles(parts: list) -> list[Counter]:
+    """Keep every printed mark in part and bar order."""
+    return [Counter({(i, key): count for i, bar in enumerate(part) for key, count in _xml_marks(bar).items()})
+            for part in parts]
+
+
+def _join_profiles(parts: list, width: int) -> tuple[int, list[Counter], Counter]:
+    """Predict the barlines for silent parts from the printed parts before the join."""
+    length = max(map(len, parts), default=0)
+    profiles = _page_profiles(parts)
+    padding = Counter()
+    if len(parts) < width or any(len(part) < length for part in parts):
+        for i in range(length):
+            present = [part[i] for part in parts if i < len(part)]
+            for repeat in ('repeat_forward', 'repeat_backward'):
+                if all(bar.get(repeat) for bar in present):
+                    padding[i, ('barline', repeat)] = 1
+        for marks in profiles:
+            for key, count in marks.items():
+                if key[1][0] == 'ending':
+                    padding[key] = count
+        for part, marks in zip(parts, profiles):
+            marks.update({key: count for key, count in padding.items() if key[0] >= len(part)})
+    return length, profiles, padding
+
+
+def _same_profiles(source: list[Counter], actual: list[Counter], padding: Counter) -> bool:
+    """Allow only the expected silent parts between the original parts."""
+    if len(source) == len(actual):
+        return source == actual
+    pos = 0
+    for marks in actual:
+        if pos < len(source) and marks == source[pos]:
+            pos += 1
+        elif marks != padding:
+            return False
+    return pos == len(source)
 
 
 def _checked_join(pages: list) -> tuple:
     """Check for lost marks before the export can hide a change in the joined parts."""
     width = max(len(page['parts']) for page in pages)
-    expected = [(max(map(len, page['parts']), default=0), _page_profiles(page['parts'], width))
-                for page in pages]
+    expected = [_join_profiles(page['parts'], width) for page in pages]
     parts, names = join_pages(pages)
-    total = sum(length for length, _ in expected)
+    total = sum(length for length, _, _ in expected)
     if len(parts) != width or any(len(part) != total for part in parts):
         raise ValueError(f'The joined score must have {width} parts and {total} bars per part.')
     offset = 0
-    for length, source in expected:
-        actual = _page_profiles([part[offset:offset + length] for part in parts], width)
-        if len(source) < width:
-            actual = [marks for marks in actual if marks]
-        if source != actual:
+    for length, source, padding in expected:
+        actual = _page_profiles([part[offset:offset + length] for part in parts])
+        if not _same_profiles(source, actual, padding):
             raise ValueError(f'The join changed marks in bars {offset} through {offset + length - 1}.')
         offset += length
     return parts, names
