@@ -3,7 +3,7 @@
 import unittest
 
 from scorereader.dynamics import attach
-from scorereader.music import normalize_choral_voice
+from scorereader.music import has_unison_stems, normalize_choral_voice
 
 
 class ScanVoiceTest(unittest.TestCase):
@@ -34,3 +34,12 @@ class ScanVoiceTest(unittest.TestCase):
             self.assertEqual(events[1]['voice'], 2)
         normalize_choral_voice([self.events, [dict(voice=1, onset=0, length=1, rest=True)]], 0, 4)
         self.assertEqual(self.events[1]['voice'], 2)
+
+    def test_opposite_unison_stems(self):
+        left = dict(x=94, direction='down', slim=26)
+        right = dict(x=106, direction='up', slim=21)
+        self.assertTrue(has_unison_stems(dict(cx=100, stems=[right, left]), 10))
+        for change in (dict(slim=8), dict(lost=True), dict(x=111), dict(x=99), dict(direction='down')):
+            head = dict(cx=100, stems=[left, dict(right, **change)])
+            self.assertFalse(has_unison_stems(head, 10))
+        self.assertFalse(has_unison_stems(dict(cx=100, stems=[left]), 10))
