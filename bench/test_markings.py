@@ -27,6 +27,21 @@ class MarkingsTest(unittest.TestCase):
         update_notes([(self.notes[1], report)])
         self.assertEqual(report, {'articulations': ['accent']})
 
+    def test_fermata_on_a_rest_between_chords(self):
+        from scorereader.vector import _held_rests
+        from bench.audit_markings import check_exports
+
+        notes = [dict(x=x, voice=v, onset=Fraction(t), length=Fraction(1), step=step, octave=4, alter=0, midi=67 if v == 1 else 60)
+                 for x, t in [(50, 0), (180, 1)] for v, step in [(1, 'G'), (2, 'C')]]
+        rests = _held_rests(notes, [20, 210], {110: Fraction(1), 240: Fraction(2)}, 10)
+        self.assertEqual([n['onset'] for n in notes], [0, 0, 2, 2])
+        self.assertEqual(len(rests), 1)
+        bar = dict(notes=notes, rests=rests, clef='G', key=0)
+        marks = attach(self.staves, {0: [bar]}, [dict(x=110, y=90, mark='fermata')])
+        self.assertEqual(marks[0]['onset'], 1)
+        self.assertTrue(rests[0]['fermata'])
+        self.assertEqual(check_exports([[bar]], {}), {})
+
     def test_breath_after_a_long_note(self):
         bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
         result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])

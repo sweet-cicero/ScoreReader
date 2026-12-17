@@ -2078,6 +2078,28 @@ def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]
     return changes
 
 
+def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: float) -> list[dict]:
+    """Restore the time of a printed rest that carries a fermata in a bar with notes."""
+    if not notes or not rests:
+        return []
+    events = []
+    start = min(n['x'] for n in notes)
+    for x, length in sorted(rests.items()):
+        if any(min(start, x) < edge < max(start, x) for edge in barlines):
+            continue
+        # The note plan omits rests. A rest shared by all voices moves all later notes in this bar.
+        if any(abs(n['x'] - x) < 0.75 * space for n in notes):
+            continue
+        preceding = [n for n in notes if n['x'] < x] + events
+        onset = max((n['onset'] + n['length'] for n in preceding), default=Fraction(0))
+        voice = min(n['voice'] for n in notes)
+        for note in notes:
+            if note['x'] > x:
+                note['onset'] += length
+        events.append(dict(x=x, voice=voice, onset=onset, length=length))
+    return events
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -2440,11 +2462,22 @@ def _read(staves, signs, level, upright, shapes, words, title,
     _words(staves, heads, [w for w in words if id(w) not in ison_word_ids] if ison_word_ids else words)
     parts = [[] for _ in range(width + 1)]      # the last part is the ison of a chant page, where there is one
     rests = {}
+    holds = {}
+    for symbol in other_marks or ():
+        if symbol['mark'] == 'fermata':
+            owner = dynamics._staff(staves, symbol)
+            if owner:
+                holds.setdefault(owner[0], []).append(symbol['x'])
+    held_rests = {}
     for sign in signs:
         if sign['kind'].startswith('rest'):
             for staff in staves:
                 if staff['top'] - staff['gap'] <= sign['y'] <= staff['bottom'] + staff['gap'] and staff['x0'] <= sign['x'] <= staff['x1']:
-                    rests.setdefault(staff['index'], []).append(sign['x'] + sign['wide'] / 2)
+                    x = sign['x'] + sign['wide'] / 2
+                    index = staff['index']
+                    rests.setdefault(index, []).append(x)
+                    if any(abs(x - hx) <= staff['gap'] for hx in holds.get(index, ())):
+                        held_rests.setdefault(index, {})[x] = Fraction(sign['kind'].split()[1])
     notes = []
     note_pairs: list[tuple[dict, dict]] = []
     holding = {}        # the ison mark that holds, from one line of a chant page to the next
@@ -2515,6 +2548,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
                 built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
+                pauses = _held_rests(bar, bars[index], held_rests.get(index, {}), gap)
+                if pauses:
+                    built_slot[-1]['rests'] = pauses
                 for note in bar:
                     head = note.pop('head')
                     if head.get('lyrics_all') and note['voice'] == min(other['voice'] for other in bar if other['x'] == note['x']):
