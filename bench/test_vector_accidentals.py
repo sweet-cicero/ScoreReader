@@ -17,6 +17,16 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_letter_ison_position(self):
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        signs = [_sign('clef G', 45, 115, 13), _sign('head black', 80, 110), _sign('head black', 140, 110)]
+        words = [dict(text='F#', x0=76, x1=88, top=72, bottom=82)]
+        result = vector._read([staff], signs, [], [dict(x=115, top=100, bottom=120)], [], words, 'Test')
+        first, held = [n for n in result['notes'] if n['ison']]
+        self.assertEqual((first['accidental'], first['ison_x'], first['ison_y']), ('sharp', 82, 77))
+        self.assertNotIn('ison_y', held)
+        self.assertNotIn('accidental', held)
+
     def test_arrow_signature(self):
         for y, step, fifths in [(110, 'B', -1), (112.5, 'A', 0)]:
             result = _page([

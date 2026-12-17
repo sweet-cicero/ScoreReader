@@ -2578,6 +2578,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
                             or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                         continue
+                    mark['head']['ison_y'] = float((word['top'] + word['bottom']) / 2)
                     later = [number for number, bar in enumerate(plan) if any(column[0]['x'] >= mark['x'] - 0.6 * gap for column in bar)]
                     marks[later[0] if later else len(plan) - 1].append(mark)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
@@ -2655,6 +2656,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             # An ison held across a barline has no new printed sign at the continuation.
                             note.pop('accidental', None)
                             note.pop('parentheses', None)
+                        elif 'ison_y' in head:
+                            # The cue is above the staff, separate from the inferred pitch of the ison.
+                            note.update(ison_x=float(head['cx']), ison_y=head['ison_y'])
                         notes.append(dict(note, staff=index, bar=number, onset=float(note['onset']), length=float(note['length']),
                                           ison=True, **(_accidental_position(head, note['voice']) if 'accidental' in note else {})))
                         note_pairs.append((note, notes[-1]))
