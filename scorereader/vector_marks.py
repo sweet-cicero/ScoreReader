@@ -110,8 +110,11 @@ def _offset(font: str, mark: str) -> float:
 def _tenuto(x: float, y: float, size: float, heads: list[dict], vowels: list[tuple], digits: list[tuple]) -> bool:
     # A dash can cross a breve head or indicate a long vowel in the lyrics.
     for head in heads:
-        if (head['kind'] == 'head breve' and head['x'] <= x <= head['x'] + head['wide']
-                and abs(y - head['y']) < .2 * head['wide']):
+        if head['kind'] != 'head breve' or not head['x'] <= x <= head['x'] + head['wide']:
+            continue
+        # A second oversize dash forms a ledger line above or below a breve.
+        limit = .5 * head['size'] if size > 1.6 * head.get('size', size) else .2 * head['wide']
+        if abs(y - head['y']) < limit:
             return False
     # Some engravers print a tempo range such as 72-76 entirely in the music font.
     sides = {cx < x for cx, cy in digits if abs(x - cx) < .45 * size and abs(cy - y) < .06 * size}

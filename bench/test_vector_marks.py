@@ -56,6 +56,7 @@ class VectorMarksTest(unittest.TestCase):
         breve = dict(kind='head breve', x=29, y=101, wide=11)
         self.assertEqual(_read([dash], [breve]), [])
         self.assertEqual(_read([dash], [dict(breve, y=107)]), ['tenuto'])
+        self.assertEqual(_read([dict(dash, size=40, x1=40)], [dict(breve, y=107, size=20)]), [])
 
     def test_dots_and_duplicate_glyphs(self):
         heads = [dict(kind='head black', x=28, y=110, wide=7)]
