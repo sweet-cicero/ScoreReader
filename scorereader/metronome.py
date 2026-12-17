@@ -83,7 +83,9 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
     letters = 0
     phrase = []
     for c in row:
-        if target - c['x1'] > (2 * h if target == left else h):
+        # Small captions over a previous bar can share a baseline with the equation.
+        gap = min(h, c.get('size', h))
+        if target - c['x1'] > (2 * gap if target == left else gap):
             break
         # A ligature such as the fl in flowing can appear as a single PDF character.
         if not c['text'].isalpha() and c['text'] not in '.,;/()2*[]!-':

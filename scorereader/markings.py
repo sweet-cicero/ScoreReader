@@ -92,6 +92,30 @@ ACCIDENTAL_ALTERS['sharp-down'] = 1
 NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'accidental')
 
 
+def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space: float) -> dict:
+    """Check for a heading above an opening rest or a sustained syllable."""
+    notes = bar['notes']
+    if first and mark == 'metronome' and x <= event['x'] and all(n['onset'] >= event['onset'] for n in notes):
+        # The tempo also sets the duration of the rest before the first sung note.
+        for rest in bar.get('rests', ()):
+            if 'x' in rest and not rest['onset'] and rest['length'] == event['onset']:
+                return rest
+    for note in notes:
+        if note['onset'] or note.get('voice', 1) != 1 or 'x' not in note:
+            continue
+        # A dynamic can move the beat to the right, over a later attack in the lower voice.
+        if (mark == 'metronome' and event.get('voice', 1) > 1 and note['length'] > event['onset']
+                and 0 < x - note['x'] < 3 * space and any(
+                    d.get('onset') == 0 and d.get('placement') == 'above' for d in bar.get('dynamics', ()))):
+            return note
+        # A slur can move the tempo heading to the end of the first melisma.
+        if (first and event['onset'] <= 1 and note.get('lyrics') and not event.get('lyrics')
+                and any(n.get('voice', 1) > 1 and not n['onset'] and n['length'] > event['onset'] for n in notes)
+                and not any(n.get('lyrics') and 0 < n['onset'] <= event['onset'] for n in notes)):
+            return note
+    return event
+
+
 def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             scanned: bool = False) -> tuple[int, dict] | None:
     mark = symbol['mark']
@@ -135,6 +159,10 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             if starts:
                 candidates = starts
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if (not scanned and side == 'above' and event['onset']
+                and mark in ('metronome', 'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
+                             'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso')):
+            event = _tempo_start(bars[bi], event, mark, bi == 0, x, space)
         if mark == 'tutti' and event.get('tie_stop'):
             # A soloist can hold a tied note through the rest before the full choir enters.
             entries = [candidate for candidate in candidates if candidate[1] == bi
