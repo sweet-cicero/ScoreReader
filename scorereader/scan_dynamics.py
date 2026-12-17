@@ -235,10 +235,47 @@ def _pen_shape(mark: str, crop: np.ndarray, space: float) -> bool:
     return not loops
 
 
+def _pencil_f(ink: np.ndarray, space: float, staves: list[dict]):
+    """A final forte can stand outside the barline, at the height of the staff."""
+    contours, _ = cv2.findContours(ink, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if not 1.8 * space < h < 4.2 * space or not 0.32 < w / h < 0.98:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        outside = any(0 < cx - staff['x1'] < 2.75 * space and abs(cy - staff['rows'][2]) < 7 * space
+                      for staff in staves)
+        if not outside and not _near_staff(cx, cy, space, staves):
+            continue
+        crop = ink[y:y + h, x:x + w]
+        if not 0.06 < cv2.countNonZero(crop) / crop.size < 0.25:
+            continue
+        # The stem curves right at the top. The crossbar extends to both sides of the stem.
+        top, bottom = int(0.27 * h), int(0.78 * h)
+        cross = top + int(crop[top:bottom].sum(axis=1).argmax())
+        row = np.flatnonzero(crop[cross])
+        if len(row) < 0.60 * w or cross < 0.45 * h:
+            continue
+        center = (crop @ np.arange(w)) / np.maximum(1, crop.sum(axis=1))
+        stem = np.median(center[int(0.18 * h):int(0.30 * h)])
+        foot = np.median(center[int(0.80 * h):int(0.95 * h)])
+        if not 0.22 * w < stem < 0.72 * w or abs(stem - foot) > 0.27 * w:
+            continue
+        if center[:int(0.12 * h)].max() < stem + 0.18 * w or center[int(0.18 * h):int(0.95 * h)].std() > 0.13 * w:
+            continue
+        if row[0] > stem - 0.12 * w or row[-1] < stem + 0.20 * w:
+            continue
+        if _word_start(ink, cx, cy, w, space):
+            continue
+        if not outside and _word_start(ink[:, ::-1], ink.shape[1] - cx, cy, w, space):
+            continue
+        yield cx, cy, w, 'f'
+
+
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     """Use a lighter threshold for pencil and compare the strokes with handwritten letters."""
     threshold = min(226, int(np.percentile(grey[::12, ::12], 85)) - 22)
     ink = (grey < threshold).astype(np.uint8)
+    yield from _pencil_f(ink, space, staves)
     # The writer can leave a gap between the m and the final letter.
     boxes = {}
     for gap in (0.08, 0.25, 0.41, 0.58):
@@ -303,7 +340,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         for i, j in enumerate(scores.argmax(axis=1)):
             if scores[i, j] < limits[j]:
                 continue
-            if names[j] == 'f' and (heights[i] < space or _word_start(ink, xs[i], ys[i], widths[i], space)):
+            if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)
+                                    or _word_start(ink, xs[i], ys[i], widths[i], space)):
                 continue
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})

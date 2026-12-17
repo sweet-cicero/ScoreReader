@@ -66,6 +66,16 @@ def test_pencil() -> None:
         assert not detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff]), text
 
 
+def test_margin_forte() -> None:
+    staff = {'rows': [100, 120, 140, 160, 180], 'x0': 20, 'x1': 300}
+    for x, expected in ((345, ['f']), (410, [])):
+        grey = np.full((270, 500), 255, np.uint8)
+        cv2.polylines(grey, [np.int32([(x + 12, 65), (x + 2, 68), (x, 72), (x - 2, 108)])], False, 185, 2)
+        cv2.line(grey, (x - 14, 94), (x + 17, 91), 185, 2)
+        found = detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff])
+        assert [m['mark'] for m in found] == expected, found
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -110,6 +120,7 @@ if __name__ == '__main__':
     test_score()
     test_text()
     test_pencil()
+    test_margin_forte()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()
