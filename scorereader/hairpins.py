@@ -349,7 +349,10 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
                 return None
         elif span < 0.88 * width or tilt > 0.2:
             return None
-        if hit[inside & (fraction < 0.14)].mean() < 0.8 or hit[inside & (fraction > 0.90)].mean() < 0.70:
+        # Text beside a ruled line can imitate one broken arm. Check each stroke at the opening.
+        if hit[inside & (fraction < 0.14)].mean() < 0.8:
+            return None
+        if hit[inside & (fraction > 0.75)].mean(axis=0).min() < 0.70:
             return None
     return min(tip, end), max(tip, end), np.median(center[inside]), 'crescendo' if slope > 0 else 'diminuendo'
 

@@ -198,6 +198,24 @@ def test_unequal_hairpin_arms() -> None:
             assert abs(found[0]['x2'] - found[0]['x'] - (tip[0] - a[0])) <= 8
 
 
+def test_short_strokes_along_a_rule() -> None:
+    grey = np.full((300, 430), 255, np.uint8)
+    cv2.line(grey, (70, 244), (320, 202), 0, 4, cv2.LINE_AA)
+    cv2.line(grey, (268, 193), (320, 202), 0, 4, cv2.LINE_AA)
+    # Separate horizontal strokes can suggest a diagonal arm near the opening.
+    for x, y, length in ((70, 163, 30), (131, 172, 19), (192, 183, 30)):
+        cv2.line(grey, (x, y), (x + length, y), 0, 4, cv2.LINE_AA)
+    staves = [dict(rows=[5, 33, 61, 89, 117])]
+    assert detect(dict(ink=ink_mask(grey), space=28, grey=grey), staves) == []
+
+    # One break in a printed arm can leave both ends intact.
+    grey[:190] = 255
+    cv2.line(grey, (70, 160), (135, 171), 0, 4, cv2.LINE_AA)
+    cv2.line(grey, (260, 192), (320, 202), 0, 4, cv2.LINE_AA)
+    found = detect(dict(ink=ink_mask(grey), space=28, grey=grey), staves)
+    assert [m['mark'] for m in found] == ['diminuendo'], found
+
+
 def test_slur_over_a_partial_staff_line() -> None:
     grey = np.full((300, 370), 255, np.uint8)
     # Staff removal can leave one row of ink below a much thicker slur.
@@ -263,6 +281,7 @@ if __name__ == '__main__':
     test_nested_slurs()
     test_hyphen_below_slur()
     test_unequal_hairpin_arms()
+    test_short_strokes_along_a_rule()
     test_slur_over_a_partial_staff_line()
     test_separate_slurs_at_a_system_break()
     test_ties_across_a_barline()
