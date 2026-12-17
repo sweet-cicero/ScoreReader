@@ -53,6 +53,10 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             candidates.append((rank, bi, event))
     if candidates:
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if mark == 'metronome':
+            # The tempo applies to the whole staff. A small shift in a head must not select another voice.
+            shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
+            return bi, min(shared, key=lambda e: e.get('voice', 1))
         if not after and mark not in _DIRECTION_MARKS and not event.get('rest'):
             # Shifted heads in a chord can put the wrong voice closer to a mark.
             for note in bars[bi]['notes']:

@@ -55,6 +55,13 @@ class MetronomeTest(unittest.TestCase):
         numeric, = metronome.vector(chars[13:], set(), staves)
         self.assertEqual(numeric['target_x'], 168)
 
+    def test_first_voice_for_shared_tempo(self):
+        staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]
+        bar = dict(notes=[_note(0, 1, v, 'C', 4, x=x) for v, x in ((1, 100), (2, 99))])
+        symbol = dict(mark='metronome', x=61, y=70, text='♩ = 76')
+        record, = markings.attach(staves, {0: [bar]}, [symbol])
+        self.assertEqual(record['voice'], 1)
+
     def test_scanned_tempo(self):
         import cv2
         import numpy as np
@@ -71,6 +78,11 @@ class MetronomeTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('76', 2, 49, 95)]):
             mark, = metronome.scan(layers, staves)
             self.assertEqual(mark['text'], '♩ = 76')
+            shifted = np.pad(ink, ((0, 0), (130, 0)))
+            for x in range(34, 119, 18):
+                shifted[44:68, x:x + 12] = 1
+            shifted_mark, = metronome.scan(dict(layers, ink=shifted), staves)
+            self.assertEqual(shifted_mark['target_x'], 34)
             ink[57:61, 52:59] = 0
             ink[56:60, 69:73] = 1
             mark, = metronome.scan(layers, staves)

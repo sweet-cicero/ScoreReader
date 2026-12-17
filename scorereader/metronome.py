@@ -65,7 +65,10 @@ def _phrase_left(chars: list[dict], fonts: set, box: list[float]) -> float:
     target = left
     letters = 0
     for c in row:
-        if target - c['x1'] > (2 * h if target == left else h) or not re.fullmatch(r'[a-zA-Z.,;/()2*\[\]]', c['text']):
+        if target - c['x1'] > (2 * h if target == left else h):
+            break
+        # A ligature such as the fl in flowing can appear as a single PDF character.
+        if not c['text'].isalpha() and c['text'] not in '.,;/()2*[]':
             break
         letters += c['text'].isalpha()
         target = c['x0']
@@ -113,7 +116,11 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         mark = _direction(staves, [left, eq['top'] - offset, right, y - offset], f'{beat} = {rate}')
         if mark:
             if not mark['opening']:
-                mark['target_x'] = _phrase_left(chars, music_fonts, mark['box'])
+                target = _phrase_left(chars, music_fonts, mark['box'])
+                if target == left and eq['text'] == '\uf0f2':
+                    # A tempo instruction can occupy the row above the combined music glyph.
+                    target = _phrase_left(chars, music_fonts, [left, y - 2 * size, right, y - 1.4 * size])
+                mark['target_x'] = target
             marks.append(mark)
     return marks
 
@@ -209,6 +216,23 @@ def _scan_rate(ink, rects, left, y, space):
     return None
 
 
+def _scan_phrase_left(rects, left, top, bottom):
+    # The note of a metronome mark can follow several words on the same baseline.
+    h = bottom - top
+    x, y, w, height, _ = rects.T
+    row = rects[(x < left) & (x + w <= left) & (x > left - 22 * h)
+                & (height >= 0.4 * h) & (height <= 1.45 * h) & (w <= 2.1 * h)
+                & (abs(y + height - bottom) < 0.4 * h)]
+    target = left
+    count = 0
+    for x0, _, width, _, _ in sorted(map(tuple, row), reverse=True):
+        if target - x0 - width > (2.7 if not count else 0.8) * h:
+            break
+        target = x0
+        count += 1
+    return int(target) if count >= 3 else int(left)
+
+
 def scan(layers: dict, staves: list[dict]) -> list[dict]:
     """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
     import cv2
@@ -246,6 +270,8 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
                 rate, t, right, bottom = digits
                 mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {rate}')
                 if mark:
+                    if not mark['opening']:
+                        mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
                     marks.append(mark)
                     break
     return marks
