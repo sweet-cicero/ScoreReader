@@ -61,6 +61,55 @@ class PairedNotesTests(unittest.TestCase):
         first, = paired_notes.recover(self.layers, self.top + self.lower, self.bars)
         self.assertEqual(first['place'], -1)
 
+    def repeated_quarters(self):
+        self.layers['staves'] = self.layers['staves'][:1]
+        self.layers['bare'] = np.zeros_like(self.ink)
+        self.layers['bare'][48:101, 210:216] = 1
+        self.layers['strokes'] = [dict(x=213, y0=48, y1=103, slim=False),
+                                  dict(x=191, y0=136, y1=180, slim=True)]
+        row = [_head(x, p, 'down', False) for x in (80, 200) for p in (0, -4)]
+        row[0]['stems'][0].update(x=93, direction='up', end=48)
+        row[1]['stems'][0].update(x=71, end=180)
+        row[2]['stems'][0].update(x=192, end=159)
+        row[3]['stems'][0].update(x=190, end=159)
+        return row
+
+    def test_upper_stem_on_repeated_quarters(self):
+        from scorereader.markings import scan_holds
+        from scorereader.music import staff_columns
+
+        row = self.repeated_quarters()
+        self.bars[0] = [140, 234]
+        paired_notes.recover(self.layers, row, self.bars)
+        staff = self.layers['staves'][0]
+        columns = staff_columns(staff, row, self.bars[0], 20)
+        chord = columns[1][0]
+        self.assertEqual(sorted((e['place'], e['voice']) for e in chord), [(-4, 2), (0, 1)])
+        hold = dict(x=212, top=18, bottom=40, dome=True)
+        notes = [dict(e, onset=0, fermata=True) for e in chord]
+        mark, = scan_holds([staff], {0: [dict(notes=[]), dict(notes=notes)]}, [hold], {0: [hold]})
+        self.assertEqual((mark['bar'], mark['onset'], mark['voice']), (1, 0, 1))
+
+    def test_keep_shared_stem_without_two_separate_strokes(self):
+        for case in ('different chord', 'long lower stem', 'barline', 'missing ink', 'two stems', 'flag'):
+            with self.subTest(case=case):
+                row = self.repeated_quarters()
+                self.bars[0] = []
+                if case == 'different chord':
+                    row[0]['place'] = 1
+                elif case == 'long lower stem':
+                    self.layers['strokes'][1]['y0'] = 103
+                elif case == 'barline':
+                    self.bars[0] = [213]
+                elif case == 'missing ink':
+                    self.layers['bare'][:] = 0
+                elif case == 'two stems':
+                    self.layers['strokes'].append(dict(x=216, y0=47, y1=101, slim=True))
+                else:
+                    row[2]['tails'] = {'down': 1}
+                paired_notes.recover(self.layers, row, self.bars)
+                self.assertEqual(row[2]['stems'][0]['direction'], 'down')
+
     def test_half_notes_with_a_shared_downstem(self):
         high = _head(100, 0, 'down')
         low = _head(104, -2, 'down')

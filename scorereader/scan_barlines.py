@@ -122,7 +122,7 @@ def _pairs(mask, ink, space, left, far=None):
     return found
 
 
-def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool) -> list[tuple[float, int]]:
+def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool, *, isolated: bool = False) -> list[tuple[float, int]]:
     """Check all four spaces when a thick barline tilts or touches a meter digit."""
     rows, space = staff['rows'], staff['space']
     top, bottom = round(rows[0]), round(rows[4])
@@ -134,6 +134,11 @@ def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool) -> list[tuple[flo
     end = round((0.4 if paired else 0.3) * space)
     near, far = round(0.3 * space), round(0.7 * space)
     gap, pad = round(0.25 * space), round(0.52 * space)
+    if isolated:
+        # Thick staff lines can leave fragments at the edges of a barline.
+        # Check for noteheads farther from each edge and past both ends.
+        max_width = 0.45
+        gap, pad = round(0.45 * space), round(0.75 * space)
     full = ink[top:bottom + 1, left:right].mean(axis=0) >= 0.9
     found = []
     for lo, hi in np.flatnonzero(np.diff(np.r_[False, full, False])).reshape(-1, 2):
@@ -146,6 +151,9 @@ def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool) -> list[tuple[flo
         if any(ink[round(y)+near:round(y)+far, x0:x1].mean() > 0.08
                for y in rows[:4] for x0, x1 in ((a-pad, a-gap), (b+gap, b+pad))):
             continue
+        if isolated and any(ink[y0:y1, a-pad:b+pad].mean() > 0.05
+                            for y0, y1 in ((top-far, top-near), (bottom+near, bottom+far))):
+            continue
         found.append((float(a + b - 1) / 2, b - a))
     return found
 
@@ -156,6 +164,31 @@ def _thick_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     # A narrow single barline and a wide final stroke can enclose one held note.
     return [(a, b) for (a, u), (b, v) in zip(found, found[1:])
             if u <= 0.45 * space and v > 0.7 * space and 3 * space < b - a < 10 * space]
+
+
+def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
+    """Check repeated barlines after the reader identifies noteheads and stems."""
+    staves = layers['staves']
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if (staff.get('thick', 0) < 0.22 * space
+                or sum(s['system'] == staff['system'] for s in staves) != 1):
+            continue
+        clear = [(x, w) for x, w in _thick_strokes(layers['ink'], staff, paired=False) if w <= 0.45 * space]
+        if len(clear) < 2:
+            continue
+        # A barline with a stain can match the other strokes in this staff.
+        extra = _thick_strokes(layers['ink'], staff, paired=False, isolated=True)
+        strokes = sorted(set(clear + extra))
+        notes = [h for h in heads if h['staff'] == i]
+        for x, width in strokes:
+            if (any(abs(x - edge) < 0.9 * space for edge in bars[i])
+                    or any(abs(x - h['cx']) < space for h in notes)
+                    or any(abs(x - s['x']) < 0.4 * space for h in notes for s in h['stems'])):
+                continue
+            if sum(abs(x - y) >= 4 * space and abs(width - w) <= 0.12 * space for y, w in strokes) >= 2:
+                bars[i].append(x)
+        bars[i].sort()
 
 
 def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:

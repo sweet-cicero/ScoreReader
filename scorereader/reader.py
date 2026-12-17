@@ -9434,7 +9434,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads = articulations.without_dot_stems(heads, staves, width)
     heads.extend(_meter_mod.quarters_after_change(layers, heads, times, bars, all_rests))
     heads.extend(_symbols_mod.wide_whole_chords(layers, heads, bars, all_rests))
-    from . import paired_notes
+    from . import paired_notes, scan_barlines
+    scan_barlines.restore_single_bars(layers, heads, bars)
     heads.extend(paired_notes.recover(layers, heads, bars))
     from . import scan_chords
     scan_chords.recover(layers, heads, bars)

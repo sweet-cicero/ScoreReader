@@ -1,4 +1,4 @@
-"""Recover handwritten note durations from aligned columns on two staves."""
+"""Recover handwritten stems and durations from aligned noteheads."""
 
 from itertools import pairwise
 
@@ -87,19 +87,56 @@ def _half_upstems(bare: np.ndarray, heads: list[dict], staves: list[dict]) -> No
             high['tails'] = {'up': 0}
 
 
-def _detached_upstem(bare: np.ndarray, row: list[dict], space: float) -> None:
-    """Separate a repeated chord if its upper stem stops just above the head."""
+def _repeated_quarters(row: list[dict], space: float):
+    """Find downstem pairs that have separate stems elsewhere on this staff."""
     pairs = [sorted(col, key=lambda h: h['cy']) for col in _columns(row, space)
              if len(col) == 2 and all(len(h['stems']) == 1 for h in col)]
     split = {(round(high['place']), round(low['place'])) for high, low in pairs
              if high['stems'][0]['direction'] == 'up' and low['stems'][0]['direction'] == 'down'}
-    if not split:
-        return
     for high, low in pairs:
-        if ((round(high['place']), round(low['place'])) not in split
-                or any(h['hollow'] or h.get('dot') or any(h['tails'].values())
-                       or h['stems'][0]['direction'] != 'down' for h in (high, low))
-                or high['stems'][0].get('x') is None or high['stems'][0]['x'] != low['stems'][0].get('x')):
+        if ((round(high['place']), round(low['place'])) in split
+                and all(not h['hollow'] and not h.get('dot') and not any(h['tails'].values())
+                        and h['stems'][0]['direction'] == 'down' for h in (high, low))):
+            yield high, low
+
+
+def _opposed_quarters(layers: dict, row: list[dict], bars: list[float], space: float) -> None:
+    """Check both strokes before assigning a separate stem to the upper quarter note."""
+    strokes = layers['strokes']
+    for high, low in _repeated_quarters(row, space):
+        # Both heads took the lower stem. Its stroke starts at the lower head.
+        a, b = high['stems'][0], low['stems'][0]
+        if (low['cy'] - high['cy'] < 1.2 * space
+                or a.get('x') is None or b.get('x') is None or abs(a['x'] - b['x']) > 0.2 * space
+                or not any(s['slim'] and abs(s['x'] - b['x']) < 0.2 * space
+                           and abs(s['y0'] - low['cy']) < 0.45 * space
+                           and s['y1'] - low['cy'] > 1.4 * space for s in strokes)):
+            continue
+        x, y = high['cx'], high['cy']
+        # A nearby barline can make the upper stem too wide for the first check.
+        matches = [s for s in strokes if 0.3 * space < s['x'] - x < 1.15 * space
+                   and 2.1 * space < y - s['y0'] < 3.8 * space
+                   and abs(s['y1'] - y) < 0.65 * space
+                   and all(abs(s['x'] - edge) > 0.5 * space for edge in bars)]
+        if len(matches) != 1:
+            continue
+        stroke = matches[0]
+        cx, end = round(stroke['x']), round(stroke['y0'])
+        pad = max(1, round(0.18 * space))
+        bottom = min(round(stroke['y1']) + 1, round(y - 0.3 * space))
+        if cx < pad or cx + pad >= layers['bare'].shape[1] or end < 0:
+            continue
+        ink = layers['bare'][end:bottom, cx-pad:cx+pad+1]
+        if ink.size and ink.any(axis=1).mean() >= 0.9:
+            high['stems'] = [dict(direction='up', x=cx, end=end, length=y - end,
+                                  slim=stroke['y1'] - end, marks=[], beam_only=False)]
+            high['tails'] = {'up': 0}
+
+
+def _detached_upstem(bare: np.ndarray, row: list[dict], space: float) -> None:
+    """Separate a repeated chord if its upper stem stops just above the head."""
+    for high, low in _repeated_quarters(row, space):
+        if high['stems'][0].get('x') is None or high['stems'][0]['x'] != low['stems'][0].get('x'):
             continue
         x, y = high['cx'], high['cy']
         left, right = round(x), round(x + 1.2 * space)
@@ -311,7 +348,7 @@ def _triplet_dot(ink: np.ndarray, heads: list[dict], staves: list[dict]) -> None
 
 
 def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
-    """Compare paired handwritten staves before the reader assigns voices."""
+    """Check handwritten chords and paired staves before the reader assigns voices."""
     if layers.get('ink') is not None and any(h.get('triplet') for h in heads):
         _triplet_dot(layers['ink'], heads, layers['staves'])
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
@@ -321,6 +358,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
         _half_upstems(layers['bare'], heads, staves)
     added = []
     for i, staff in enumerate(staves):
+        if (layers.get('strokes') and layers.get('bare') is not None and staff['space'] >= 8
+                and sum(s['system'] == staff['system'] for s in staves) == 1):
+            _opposed_quarters(layers, [h for h in heads if h['staff'] == i], bars.get(i, []), staff['space'])
         if staff['number'] != 0 or i + 1 >= len(staves) or staves[i + 1]['system'] != staff['system']:
             continue
         if i + 2 < len(staves) and staves[i + 2]['system'] == staff['system']:

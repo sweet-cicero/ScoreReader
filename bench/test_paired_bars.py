@@ -3,6 +3,7 @@ import unittest
 
 import numpy as np
 
+from scorereader.scan_barlines import restore_single_bars
 from scorereader.symbols import bar_lines
 
 
@@ -33,6 +34,41 @@ class PairedBarsTest(unittest.TestCase):
         # A stem can cross all five staff lines.
         self.ink[25:40, 200:206] = 1
         self.assertEqual(bar_lines(self.layers, []), {0: []})
+
+    def test_repeated_barlines_on_one_thick_staff(self):
+        staff = self.staves[0]
+        self.layers['staves'] = [staff]
+        staff['thick'] = 5
+        for x in (140, 300, 445):
+            self.ink[40:121, x:x+6] = 1
+        # The staff mask leaves ink beside the first two bars.
+        self.ink[56:65, 133:140] = 1
+        self.ink[96:105, 133:140] = 1
+        self.ink[56:65, 306:312] = 1
+        self.ink[76:85, 306:312] = 1
+        self.ink[96:105, 306:312] = 1
+        # A small ink spot touches one space beside a barline.
+        self.ink[67:69, 131:135] = 1
+        bars = bar_lines(self.layers, [])
+        self.assertEqual(bars, {0: [447.5]})
+        heads = [dict(staff=0, cx=151, stems=[]), dict(staff=0, cx=340, stems=[dict(x=300)])]
+        restore_single_bars(self.layers, heads, bars)
+        self.assertEqual(bars, {0: [447.5]})
+        restore_single_bars(self.layers, [], bars)
+        self.assertEqual(bars[0], [142.5, 302.5, 447.5])
+        self.assertFalse(staff['double_barlines'])
+
+    def test_reject_stems_between_thick_barlines(self):
+        staff = self.staves[0]
+        self.layers['staves'] = [staff]
+        staff['thick'] = 5
+        for x in (120, 240, 340, 440, 540):
+            self.ink[40:121, x:x+6] = 1
+        self.ink[105:123, 223:240] = 1
+        self.ink[38:55, 446:460] = 1
+        bars = bar_lines(self.layers, [])
+        restore_single_bars(self.layers, [], bars)
+        self.assertEqual(bars[0], [122.5, 342.5, 542.5])
 
     def test_barline_touches_the_four_in_a_time_signature(self):
         for staff in self.staves:
