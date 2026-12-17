@@ -756,6 +756,33 @@ def _staccato_rows(dots: list[dict], heads: list[dict]):
             yield dot
 
 
+def _letter_tempos(spans: list[dict], tempos: list[dict]):
+    """Some PDF writers draw each letter of a tempo word separately."""
+    run = []
+    font, size = '', 0
+    for span in spans:
+        chars = span['chars']
+        single = (len(chars) == 1 and span['font'] not in _FONTS and span['size'] > 0
+                  and span.get('type') != 3 and span.get('opacity') != 0 and chr(chars[0][0]).isalpha())
+        if run and (not single or span['font'] != font or span['size'] != size
+                    or abs(chars[0][2][1] - run[0][2][1]) > 0.05 * size
+                    or abs(chars[0][2][0] - run[-1][3][2]) > 0.15 * size):
+            yield from _tempo_word(run, size, font, spans, tempos)
+            run = []
+        if single:
+            font, size = span['font'], span['size']
+            run.append(chars[0])
+    if run:
+        yield from _tempo_word(run, size, font, spans, tempos)
+
+
+def _tempo_word(run, size, font, spans, tempos):
+    if len(run) >= 4:
+        word = ''.join(chr(c[0]) for c in run)
+        if direction := _english_direction(word, run, size, font, spans, tempos):
+            yield direction
+
+
 def _page(spans: list[dict], page=None) -> dict:
     groups = {'head': [], 'treble': [], 'bass': []}
     marks = []
@@ -864,6 +891,7 @@ def _page(spans: list[dict], page=None) -> dict:
         else:
             standalone.append(caption)
     marks.extend(standalone)
+    marks.extend(_letter_tempos(spans, tempos))
     marks = [m for m in marks if not m.pop('_check_staff', False) or _above_staff(m, groups)]
     marks.extend(tempos)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])

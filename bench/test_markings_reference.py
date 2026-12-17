@@ -14,6 +14,13 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_tempo_word_in_separate_letters(self):
+        letters = [_run('BookAntiqua', c, x=5 * i, size=10) for i, c in enumerate('Faster')]
+        staff = _run('Maestro', '%', y=110)
+        self.assertEqual(_page([staff, *letters])['marks'], [dict(mark='faster', x=15, y=76.7, size=10)])
+        letters[2]['opacity'] = 0
+        self.assertEqual(_page([staff, *letters])['marks'], [])
+
     def test_repeat_instructions(self):
         row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),
