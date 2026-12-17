@@ -123,6 +123,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
         space = staff['space']
         if space < 10 or not np.isfinite(space):
             continue
+        if note.get('sign') == -1:
+            _check_flat(layers, note, space)
         if note.get('sign') == 0 and not note.get('parentheses'):
             _caution(bare, note, staff, heads)
         if note.get('sign') is not None or note.get('crisp_page') or not note.get('stems'):
@@ -135,6 +137,32 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
             note['sign'] = 0
         elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
             note['sign'] = 1
+
+
+def _check_flat(layers, note, space):
+    """Check for a natural or sharp when the right stroke touches the note."""
+    from . import classify
+
+    if 'grey' not in layers:
+        return
+    hand, printed = classify.load_hand_weights(), classify.load_weights()
+    if hand is None or printed is None or hand is printed:
+        return
+    # The flat has its center above the note. Check the other two signs at the pitch of the note.
+    y = layers['staves'][note['staff']]['rows'][2] - round(note['place']) * space / 2
+    points = [(note['staff'], note['cx'] - step * space / 4, y - dy * space)
+              for step in range(4, 13) for dy in (0.5, 0.25, 0, -0.25)]
+    scores = []
+    for weights in (hand, printed):
+        support = classify.classify_points(layers, points, weights)[:, 9:12]
+        if support[:, 1].max() > 0.85:
+            return
+        scores.append(support)
+    # Require agreement in adjacent columns to exclude an isolated response to a ledger line.
+    agreed = np.minimum(*scores).reshape(-1, 4, 3)[:, 1:].max(axis=1) > 0.92
+    sharp, _, natural = np.any(agreed[1:] & agreed[:-1], axis=0)
+    if sharp != natural:
+        note['sign'] = int(sharp)
 
 
 def _unprinted_sharps(bare, heads, space, edges):
