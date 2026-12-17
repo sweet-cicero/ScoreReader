@@ -955,6 +955,59 @@ def _phrase_tip(bars: list[dict], points: list[_Anchor], first: _Anchor, end: _A
     return end
 
 
+def _scanned_choir_fall(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                        staves: list[dict], anchors: dict[int, list[_Anchor]],
+                        staff_bars: dict[int, list[dict]]) -> tuple[_Anchor, _Anchor]:
+    """Check a diminuendo above the choir against shared attacks and slurs."""
+    system = staves[i].get('system')
+    if system is None or first.rest or end.rest:
+        return first, end
+    peers = [k for k in anchors if k != i and staves[k].get('system') == system]
+    if not peers:
+        return first, end
+    own = [p for p in anchors[i] if p.bar == first.bar and p.voice == first.voice and not p.rest]
+    x, tip = symbol['x'], symbol['x2']
+    # Between two eighths, favor the new syllable when other parts rejoin the upper part there.
+    if first.length == 0.5 and x - first.x >= 0.5 * space:
+        for p in own:
+            if (p.onset == first.onset + first.length and p.length == 0.5 and p.time < end.time
+                    and 0 < p.x - x <= x - first.x + 0.5 * space):
+                parts = {k for k in peers for q in anchors[k]
+                         if q.time == p.time and q.length == p.length and not q.rest and abs(q.x - p.x) < space
+                         and any(a.bar == p.bar and a.voice == q.voice and not a.rest and a.length == 1
+                                 and a.onset + a.length == p.onset for a in anchors[k])}
+                if len(parts) >= 2:
+                    first = p
+                    break
+    # A shared slur can end on either side of the tip between an eighth and a quarter.
+    if first.bar == end.bar and end.length == 0.5 and abs(end.x - tip) >= 0.5 * space:
+        for p in own:
+            if (p.length != 1 or p.time <= first.time or (p.x - tip) * (end.x - tip) >= 0
+                    or abs(p.x - tip) > min(2.5 * space, 3 * abs(end.x - tip))
+                    or (p.onset + p.length != end.onset and end.onset + end.length != p.onset)):
+                continue
+            stops = {k for k in [i, *peers] if p.bar < len(staff_bars[k])
+                     for n in staff_bars[k][p.bar]['notes']
+                     if n.get('slur_stop') and n['onset'] == p.onset and abs(n.get('x', 0) - p.x) < space}
+            if len(stops) >= 2:
+                return first, p
+    # The lower parts can hold through an upper attack, then move together before the barline.
+    if end.time == (first.bar + 1, 0) and end.x - tip > 2 * space:
+        attacks = {}
+        for k in peers:
+            for q in anchors[k]:
+                if q.rest or q.bar != first.bar or abs(q.x - tip) > space or q.onset <= first.onset:
+                    continue
+                if any(p.x < tip and p.onset < q.onset < p.onset + p.length and a.onset < p.onset
+                       and not a.rest and a.bar == q.bar and a.voice == q.voice and a.onset + a.length == q.onset
+                       for p in own for a in anchors[k]):
+                    attacks.setdefault(q.onset, set()).add(k)
+        times = [t for t, parts in attacks.items() if len(parts) >= 2]
+        if len(times) == 1:
+            return first, replace(first, onset=times[0], length=Fraction(0), x=tip)
+    return first, end
+
+
 def _after_fortissimo(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
                       levels: list, points: list[_Anchor]) -> tuple[_Anchor, _Anchor]:
     """A wide fortissimo on the downbeat can push a diminuendo over the next note."""
@@ -2803,6 +2856,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     first, end = _slurred_fall(staff_bars[i], anchors[i], first, end, symbol, space,
                                                staves[i].get('barlines', ()))
                 end = _phrase_tip(staff_bars[i], anchors[i], first, end, symbol['x2'], space)
+                if side == 'above' and symbol['mark'] == 'diminuendo':
+                    first, end = _scanned_choir_fall(i, symbol, first, end, space, staves, anchors, staff_bars)
             # An upper wedge can start on a chord and end during a held soprano note.
             if (side == 'above' and first.voice != 1 and first.bar == end.bar
                     and any(p.voice == 1 and not p.rest and p.time == first.time
