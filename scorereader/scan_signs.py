@@ -125,6 +125,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None) -> None:
             continue
         if note.get('sign') == -1:
             _check_flat(layers, note, space)
+            if note['sign'] is None:
+                continue
         if note.get('sign') == 0 and not note.get('parentheses'):
             _caution(bare, note, staff, heads)
         if note.get('sign') is not None or note.get('crisp_page') or not note.get('stems'):
@@ -163,6 +165,34 @@ def _check_flat(layers, note, space):
     sharp, _, natural = np.any(agreed[1:] & agreed[:-1], axis=0)
     if sharp != natural:
         note['sign'] = int(sharp)
+    elif (max(s.max() for s in scores) < 0.35
+          and min(s.max() for s in scores) < 0.10
+          and not _flat_ink(layers['bare'], note['cx'], y, space)):
+        note['sign'] = None
+
+
+def _flat_ink(bare, x, y, space):
+    """Check for an upright stroke above a bowl that extends to the right."""
+    left, top = max(0, round(x - 4.5 * space)), max(0, round(y - 1.65 * space))
+    right = max(0, round(x - 0.62 * space))
+    mid = max(0, round(y - 0.55 * space))
+    above = bare[top:mid, left:right]
+    bottom = round(y + 0.75 * space)
+    below = bare[mid:bottom, left:right]
+    # Some handwritten flats have a short stem and a closed bowl.
+    box = bare[top:bottom, left:right]
+    if not box.size:
+        return True
+    _, _, stats, _ = cv2.connectedComponentsWithStats((box == 0).astype(np.uint8), connectivity=4)
+    if any(a and b and a + w < box.shape[1] and b + h < box.shape[0]
+           and w < space and h < space and area > 0.03 * space ** 2
+           for a, b, w, h, area in stats[1:]):
+        return True
+    for col in np.flatnonzero(np.count_nonzero(above, axis=0) >= 0.56 * space):
+        rim = below[:, col + round(0.50 * space):col + round(0.95 * space)]
+        if np.count_nonzero(rim) >= 0.06 * space ** 2:
+            return True
+    return False
 
 
 def _unprinted_sharps(bare, heads, space, edges):

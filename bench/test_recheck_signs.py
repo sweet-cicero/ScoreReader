@@ -55,3 +55,26 @@ def test_keep_flat_if_the_models_disagree():
             patch('scorereader.classify.classify_points', side_effect=classify):
         scan_signs.recover(layers, [note])
     assert note['sign'] == -1
+
+
+def test_stem_of_previous_note_is_not_a_flat():
+    layers, note = _flat()
+    ink = layers['bare']
+    ink[25:66, 109:113] = 1
+    ink[60:68, 92:112] = 1
+    with patch('scorereader.classify.load_hand_weights', return_value={}), \
+            patch('scorereader.classify.load_weights', return_value={}), \
+            patch('scorereader.classify.classify_points', side_effect=_model_scores(10, [])):
+        scan_signs.recover(layers, [note])
+    assert note['sign'] is None
+
+
+def test_keep_the_bowl_of_a_flat_with_a_short_stem():
+    layers, note = _flat()
+    ink = layers['bare']
+    ink[46:72, 108:112] = 1
+    ink[58:72, 109:125] = 1
+    ink[61:68, 112:122] = 0
+    assert scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
+    ink[46:72, 108:125] = 0
+    assert not scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
