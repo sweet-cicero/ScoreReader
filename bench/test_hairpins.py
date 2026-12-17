@@ -1,0 +1,72 @@
+"""Test hairpin detection on raster scores."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bench.drawn_check import draw
+from scorereader.hairpins import detect
+from scorereader.layers import read_layers
+from scorereader.page import clean_page
+from scorereader.staves import find_staves
+from scorereader.systems import find_systems, lost_staves
+
+
+def _scan(grey: np.ndarray) -> list[dict]:
+    staves = find_staves(grey)
+    staves, systems = lost_staves(grey, staves, find_systems(grey, staves))
+    page, places = clean_page(grey, staves, systems)
+    layers = read_layers(page, places)
+    return detect(layers, layers['staves'])
+
+
+def test_hairpin_direction() -> None:
+    for scale in (0.75, 1.0, 1.5):
+        grey = draw()
+        for tip, end in [(370, 610), (990, 750)]:
+            for row in (446, 474):
+                cv2.line(grey, (tip, 460), (end, row), 0, 2, cv2.LINE_AA)
+        scaled = cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        found = sorted(_scan(scaled), key=lambda item: item['x'])
+        assert [m['mark'] for m in found] == ['crescendo', 'diminuendo'], found
+        for item in found:
+            assert abs(item['x2'] - item['x'] - 240 * scale) < 6
+        assert abs(found[0]['y'] - found[1]['y']) < 3
+
+
+def test_beams_lyrics_and_accents() -> None:
+    grey = draw()
+    cv2.putText(grey, 'sing joy-ful-ly', (250, 460), cv2.FONT_HERSHEY_TRIPLEX, 1, 0, 2)
+    for row in (446, 474):
+        cv2.line(grey, (650, 460), (618, row), 0, 2)
+        cv2.line(grey, (820, row), (1040, row + 10), 0, 5)
+    cv2.ellipse(grey, (1250, 465), (120, 18), 0, 180, 360, 0, 3)
+    assert _scan(grey) == []
+
+
+def test_system_cut() -> None:
+    ink = np.zeros((400, 500), np.uint8)
+    for row in (180, 220):
+        cv2.line(ink, (50, 200), (400, row), 1, 2)
+    # The two system strips overlap by six rows in the original scan.
+    split = np.vstack([ink[:203], np.zeros((80, 500), np.uint8), ink[197:]])
+    staves = [{'rows': [40, 60, 80, 100, 120], 'top': 0, 'bottom': 203},
+              {'rows': [340, 360, 380, 400, 420], 'top': 283, 'bottom': len(split)}]
+    before = split.copy()
+    found = detect({'ink': split, 'space': 20}, staves)
+    assert len(found) == 1 and found[0]['mark'] == 'crescendo', found
+    assert abs(found[0]['x'] - 50) <= 2 and abs(found[0]['x2'] - 400) <= 2
+    assert found[0]['y'] == 286
+    assert np.array_equal(split, before)
+
+
+if __name__ == '__main__':
+    test_hairpin_direction()
+    test_beams_lyrics_and_accents()
+    test_system_cut()
+    print('Hairpin tests passed.')
