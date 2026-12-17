@@ -40,6 +40,8 @@ GLYPH_NAMES = {
         'turn': 'turn', 'reverseturn': 'inverted-turn', 'segno': 'segno', 'coda': 'coda',
     }.items()
 }
+# A Type 1 Sonata subset gives each glyph a local code in its PDF Differences table.
+GLYPH_NAMES.update({'accent': 'symbol accent', 'pause': 'symbol breath-mark'})
 
 _SMUFL = {
     0xE045: 'dal-segno', 0xE046: 'da-capo', 0xE047: 'segno', 0xE048: 'coda', 0xE049: 'coda',
@@ -51,7 +53,7 @@ _SMUFL = {
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'), 0xE4D7: 'caesura',
     0xE566: 'trill-mark', 0xE567: 'turn', 0xE568: 'inverted-turn',
     # MusicXML calls the zigzag without a vertical line an inverted mordent.
-    0xE56C: 'inverted-mordent', 0xE56D: 'mordent',
+    0xE56C: 'inverted-mordent', 0xE56D: 'mordent', 0xE589: 'tremblement',
     0x1D109: 'dal-segno', 0x1D10A: 'da-capo', 0x1D10B: 'segno', 0x1D10C: 'coda',
     0x1D110: 'fermata', 0x1D111: 'fermata', 0x1D112: 'breath-mark', 0x1D113: 'caesura',
     0x1D17B: 'accent', 0x1D17C: 'staccato', 0x1D17D: 'tenuto',

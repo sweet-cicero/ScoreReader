@@ -31,7 +31,7 @@ class VectorMarksTest(unittest.TestCase):
         self.assertEqual(_read(chars), ['staccato', 'tenuto', 'fermata', 'caesura', 'trill-mark',
                                         'turn', 'inverted-turn', 'inverted-mordent', 'mordent', 'coda'])
         self.assertEqual(_read([_glyph('\ue4b0', .4, font='Bravura')]), ['accent', 'staccato'])
-        self.assertEqual(_read([_glyph('\ue589', .61, font='Bravura')]), [])
+        self.assertEqual(_read([_glyph('\ue589', .61, font='Bravura')]), ['tremblement'])
 
     def test_symbol_centers(self):
         for font, text, mark, y in [('NWC2STDA', '\uf079', 'fermata', 98.08),
@@ -72,6 +72,16 @@ class VectorMarksTest(unittest.TestCase):
         self.assertEqual(marks, ['fermata'])
         sign = dict(kind='symbol fermata-below', x=30, y=100, wide=8)
         self.assertEqual(_read([_glyph('>', .40)], [sign]), ['fermata'])
+
+    def test_sonata_subset_names(self):
+        from scorereader.vector import GLYPH_NAMES
+
+        chars = [_glyph('(cid:8)', .417, x=50, font='Sonata'),
+                 _glyph('(cid:9)', .182, x=70, font='Sonata')]
+        signs = [dict(kind=GLYPH_NAMES[name], x=c['x0'], y=100, wide=c['x1'] - c['x0'])
+                 for c, name in zip(chars, ['accent', 'pause'])]
+        marks = detect(SimpleNamespace(chars=chars), {'Sonata'}, signs)
+        self.assertEqual([m['mark'] for m in marks], ['accent', 'breath-mark'])
 
     def test_anonymous_music_subset(self):
         name = 'CIDFont+F9'
