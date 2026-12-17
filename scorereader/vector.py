@@ -3258,6 +3258,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     for staff in staves:
         if repeats[staff['index']]:
             staff['repeat_edges'] = sorted(repeats[staff['index']])
+    heading_words = words
     directions = expression.vector(words, staves)
     if options := _pitch_options(words, signs, staves[0]):
         directions.append(options)
@@ -3671,6 +3672,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         staff['rest_x'] = rests.get(staff['index'], ())
     dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
+    markings.align_headings(staves, staff_bars, directions, heading_words)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
     # The scan reader already attached these marks to the notes and bars.
     for staff in staves:

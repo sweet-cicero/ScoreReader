@@ -1,6 +1,8 @@
 """Place score directions and note markings on the events that carry them."""
 from __future__ import annotations
 
+import re
+
 from .dynamics import _end, _staff
 
 ENGLISH_DIRECTIONS = {
@@ -92,6 +94,76 @@ ACCIDENTAL_ALTERS['sharp-down'] = 1
 NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'accidental')
 
 
+_ITALIAN_TEMPOS = frozenset({
+    'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
+    'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
+})
+_SECTION = re.compile(r'\b(?:verse|stichos|tone|idiomelon|prosomion|glory|both now|psalm|communion hymn)\b', re.I)
+
+
+def _caption(words: list[dict], direction: dict, space: float) -> float | None:
+    """Find a section title or an ison pitch before a tempo on the same line."""
+    left, top, _, bottom = direction['box']
+    row = (w for w in words if left - 35 * space < w['x0'] < left - 0.1 * space
+           and abs((w['bottom'] + w['top']) / 2 - direction['y']) < 1.4 * space)
+    title = []
+    start = left
+    for word in sorted(row, key=lambda w: -w['x0']):
+        if not title and left - word['x1'] < 7 * space and re.fullmatch(r'[A-G][#b]?|Un\.', word['text']):
+            return word['x0']
+        if start - word['x1'] > 4 * space:
+            break
+        title.append(word)
+        start = word['x0']
+    # A section title in larger type can include the tempo in parentheses.
+    if (_SECTION.search(' '.join(w['text'] for w in reversed(title)))
+            or len(title) >= 3 and direction.get('text', '').startswith('(')
+            and title[-1]['bottom'] - title[-1]['top'] > 1.15 * (bottom - top)):
+        return start
+    return None
+
+
+def align_headings(staves: list[dict], staff_bars: dict[int, list[dict]], directions: list[dict],
+                   words: list[dict]) -> None:
+    """Align printed tempo headings with the first event of the section."""
+    for direction in directions:
+        mark = direction['mark']
+        if (mark not in _ITALIAN_TEMPOS and mark not in ENGLISH_DIRECTIONS
+                or 'box' not in direction or 'staff' not in direction):
+            continue
+        staff = staves[direction['staff']]
+        if direction['y'] >= staff['lines'][0]:
+            continue
+        gap, left = staff['gap'], staff['x0']
+        x = direction.get('target_x', direction['x'])
+        # A line at the clef can join the staves. A later barline separates entries.
+        edges = [e for e in staff.get('barlines', ()) if e > left + 5 * gap]
+        start = _caption(words, direction, gap)
+        if start is not None:
+            direction['target_x'] = left if start < left + 16 * gap and not any(e < start for e in edges) else start
+            continue
+        # A pitch cue or beat equation can move the heading to the right of the first syllable.
+        limit = 22 if mark in ('sung-slowly', 'with-reverence', 'flowing', 'with-expression', 'with-joy',
+                               'fast', 'quicker', 'joyous') else 12
+        if x < left + limit * gap and not any(e < x for e in edges):
+            direction['target_x'] = left
+            continue
+        if mark not in ('fast', 'very-fast', 'quickly', 'slowly', 'slower', 'smoothly', 'allegro'):
+            continue
+        # A heading can cross a barline. Give a forward repeat priority over a nearby single line.
+        nearby = [e for e in edges if -7 * gap <= e - x <= 4 * gap]
+        repeats = [e for e, kind in staff.get('repeat_edges', ()) if kind == 'repeat_forward'
+                   and -11 * gap <= e - x <= 4 * gap]
+        if not nearby and not repeats:
+            continue
+        edge = min(repeats or nearby, key=lambda e: abs(e - x))
+        starts = [n['x'] for bar in staff_bars.get(direction['staff'], ())
+                  for n in (*bar['notes'], *bar.get('rests', ()))
+                  if not n['onset'] and 'x' in n and edge < n['x'] < edge + 8 * gap]
+        if starts:
+            direction['target_x'] = min(starts)
+
+
 def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space: float) -> dict:
     """Check for a heading above an opening rest or a sustained syllable."""
     notes = bar['notes']
@@ -103,6 +175,10 @@ def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space
     for note in notes:
         if note['onset'] or note.get('voice', 1) != 1 or 'x' not in note:
             continue
+        # A change from fast to slow can start with the first note of a melisma.
+        if (mark == 'slow' and event['onset'] <= 0.5 and note.get('lyrics') and not event.get('lyrics')
+                and event.get('voice', 1) == 1 and not event.get('rest')):
+            return note
         # A dynamic can move the beat to the right, over a later attack in the lower voice.
         if (mark == 'metronome' and event.get('voice', 1) > 1 and note['length'] > event['onset']
                 and 0 < x - note['x'] < 3 * space and any(
@@ -167,9 +243,15 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 candidates = starts
         _, bi, event = min(candidates, key=lambda c: c[0])
         if (not scanned and side == 'above' and event['onset']
-                and mark in ('metronome', 'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
-                             'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso')):
+                and (mark in _ITALIAN_TEMPOS or mark in ('metronome', 'slow'))):
             event = _tempo_start(bars[bi], event, mark, bi == 0, x, space)
+        if not scanned and mark == 'slow' and x < symbol['x'] and any(
+                text.endswith((',', '.', '!', '?')) for _, text, _ in event.get('lyrics') or ()):
+            # A short tempo over the space after a comma can start the next phrase.
+            following = [e for _, i, e in candidates if i == bi and e['onset'] > event['onset']
+                         and e.get('lyrics') and abs(e['x'] - symbol['x']) < abs(event['x'] - symbol['x'])]
+            if following:
+                event = min(following, key=lambda e: e['onset'])
         if mark == 'tutti' and event.get('tie_stop'):
             # A soloist can hold a tied note through the rest before the full choir enters.
             entries = [candidate for candidate in candidates if candidate[1] == bi
@@ -180,9 +262,15 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             return bi, event
         if (mark == 'metronome' or mark in ENGLISH_DIRECTIONS
+                or not scanned and (mark in _ITALIAN_TEMPOS or mark == 'tutti')
                 or side == 'above' and mark in ('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo')):
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
+            if (not scanned and mark in _ITALIAN_TEMPOS and len(shared) > 1
+                    and all(e.get('voice', 1) == 2 and not e.get('rest') and e['length'] == event['length']
+                            for e in shared)):
+                # A single chord with down stems can have only voice 2 in the note data.
+                return bi, dict(event, voice=1)
             return bi, min(shared, key=lambda e: e.get('voice', 1))
         if mark in ('breath-mark', 'caesura') and not event.get('rest'):
             if printed_pause and event.get('voice', 1) != preferred:
