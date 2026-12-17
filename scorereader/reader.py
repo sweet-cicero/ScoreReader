@@ -4947,6 +4947,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if id(h) in _saved_p2_dots:
                         h['dot'], h['dot_sure'], h['dot_near'] = _saved_p2_dots[id(h)]
 
+    from . import metronome
+    heads = metronome.without_beats(layers, heads)
+
     # Reject metronome tempo cue heads (e.g. '♩ = 120') printed above a staff with no ledger lines and an '=' sign.
     if (crisp_engraved_page or _printed_photocopy_page) and heads and layers.get('bare') is not None:
         _bare_mt = layers['bare'] > 0
