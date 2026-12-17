@@ -5,10 +5,32 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from scorereader.scan_tempo import before_beat, changes
+from scorereader.scan_tempo import before_beat, changes, restore_words
 
 
 class TempoTest(unittest.TestCase):
+    def test_tempo_spacing(self):
+        ink = np.zeros((32, 180), np.uint8)
+        words = [dict(text='atempo', top=0, bottom=24, x0=0, x1=100)]
+        ink[4:24, :12] = ink[4:24, 14:100] = 1
+        restore_words(ink, words)
+        self.assertEqual(words[0]['text'], 'atempo')
+        ink[:, 14:22] = 0
+        restore_words(ink, words)
+        self.assertEqual(words[0]['text'], 'a tempo')
+
+    def test_missing_conjunction(self):
+        ink = np.zeros((40, 300), np.uint8)
+        words = [dict(text=t, x0=x, x1=x + w, top=0, bottom=30)
+                 for t, x, w in [('Vivace', 0, 80), ('leggiero', 127, 70), ('possibile', 210, 86)]]
+        for x in (69, 102):
+            cv2.circle(ink, (x, 18), 8, 1, 3)
+            cv2.line(ink, (x - 8, 19), (x + 8, 19), 1, 2)
+        restore_words(ink, words)
+        self.assertEqual(words[-1]['text'], 'e')
+        restore_words(ink, words)
+        self.assertEqual(len(words), 4)
+
     def test_rit_at_the_staff_line(self):
         ink = np.zeros((140, 220), np.uint8)
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])

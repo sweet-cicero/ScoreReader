@@ -5,6 +5,54 @@ import cv2
 import numpy as np
 
 
+def _conjunction(ink, start, end):
+    """Compare an isolated letter in the gap with the last e in Vivace."""
+    height = start['bottom'] - start['top']
+    left, right = round(start['x1']), round(end['x0'])
+    if left < height or not 0.6 * height < right - left < 2.4 * height:
+        return None
+    gap = ink[start['top']:start['bottom'], left:right]
+    parts = cv2.connectedComponentsWithStats(gap)[2][1:].tolist()
+    letters = [(x, y, w, h) for x, y, w, h, _ in parts if h > 0.4 * height]
+    if len(letters) != 1:
+        return None
+    x, y, w, h = letters[0]
+    if not (0.3 * height < w < 0.95 * height and x > 0 and x + w < right - left):
+        return None
+    source = ink[start['top']:start['bottom'], left - height:left]
+    letter = gap[y:y + h, x:x + w]
+    if np.ptp(letter) == 0 or cv2.matchTemplate(source, letter, cv2.TM_CCOEFF_NORMED).max() < 0.75:
+        return None
+    return dict(x0=left + x, x1=left + x + w, top=start['top'], bottom=start['bottom'], text='e')
+
+
+def restore_words(ink, words: list[dict]) -> None:
+    """Check the spaces around single letters that OCR can join to a tempo or omit."""
+    for word in words.copy():
+        text = word['text']
+        if text.lower() == 'atempo':
+            crop = ink[word['top']:word['bottom'], max(0, round(word['x0'])):round(word['x1'])]
+            spans = np.flatnonzero(np.diff(np.r_[False, crop.any(axis=0), False])).reshape(-1, 2)
+            if len(spans) > 1 and spans[1, 0] - spans[0, 1] > 0.23 * len(crop):
+                word['text'] = text[:1] + ' ' + text[1:]
+        if text.lower() != 'vivace':
+            continue
+        height = word['bottom'] - word['top']
+        row = sorted((w for w in words if w['x0'] >= word['x1']
+                      and abs(w['top'] - word['top']) < 0.3 * height), key=lambda w: w['x0'])
+        if len(row) < 2 or row[0]['text'].lower() != 'leggiero' or row[1]['text'].lower() not in (
+                'possibile', 'pussibile'):
+            continue
+        if row[1]['x0'] - row[0]['x1'] > height:
+            continue
+        if conjunction := _conjunction(ink, word, row[0]):
+            # Descenders can move the bottom of leggiero to a different OCR row.
+            word['bottom'] = conjunction['bottom'] = row[0]['bottom']
+            words.append(conjunction)
+            if row[1]['text'] == 'pussibile':
+                row[1]['text'] = 'possibile'
+
+
 def _cross(crop) -> bool:
     """The horizontal stroke must cross the stem of the t."""
     h, w = crop.shape
