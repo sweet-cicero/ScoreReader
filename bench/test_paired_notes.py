@@ -47,6 +47,19 @@ class PairedNotesTests(unittest.TestCase):
         first, = paired_notes.recover(self.layers, self.top + self.lower, self.bars)
         self.assertEqual(first['place'], -1)
 
+    def test_two_broken_upstems_on_a_repeated_chord(self):
+        row = [_head(x, p, 'down', False) for x in (100, 200) for p in (0, -2)]
+        for h in row:
+            h['stems'][0]['x'] = h['cx'] - 10
+        fragments = [dict(x=x, y0=45, y1=71, slim=True) for x in (110, 210)]
+        for other in ([], [dict(fragments[1], slim=False)], [dict(fragments[1], y0=62)],
+                      [fragments[1], fragments[1]]):
+            paired_notes._broken_upstems(row, fragments[:1] + other, 20)
+            self.assertTrue(all(h['stems'][0]['direction'] == 'down' for h in row))
+        paired_notes._broken_upstems(row, fragments, 20)
+        self.assertEqual([h['stems'][0]['direction'] for h in row], ['up', 'down', 'up', 'down'])
+        self.assertEqual(row[0]['tails'], {'up': 0})
+
     def test_half_chord_requires_an_opening_and_aligned_notes(self):
         pair = [_head(100, 0, 'up', False), _head(105, -2, 'down', False)]
         top = [pair, [_head(210, 1, 'up')], [_head(320, 2, 'up')]]

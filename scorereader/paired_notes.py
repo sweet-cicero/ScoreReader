@@ -19,6 +19,34 @@ def _duration(column: list[dict]) -> int:
     return min((4 if not h['stems'] else 2) if h['hollow'] else 1 for h in column)
 
 
+def _broken_upstems(row: list[dict], strokes: list[dict], space: float) -> None:
+    """Require the upper stem fragment on both attacks of a repeated chord."""
+    if len(row) != 4 or any(h['hollow'] or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down'
+                            or h.get('dot') or any(h['tails'].values()) for h in row):
+        return
+    columns = _columns(row, space)
+    if len(columns) != 2 or any(len(group) != 2 for group in columns):
+        return
+    found = []
+    for group in columns:
+        upper, lower = sorted(group, key=lambda h: h['cy'])
+        if (round(upper['place']) - round(lower['place']) != 2
+                or upper['stems'][0]['x'] != lower['stems'][0]['x']):
+            return
+        matches = [s for s in strokes if s['slim'] and 0.3 * space < s['x'] - upper['cx'] < 0.75 * space
+                   and 2.3 * space < upper['cy'] - s['y0'] < 3.8 * space
+                   and 0.5 * space < upper['cy'] - s['y1'] < 1.6 * space and s['y1'] - s['y0'] > space]
+        if len(matches) != 1:
+            return
+        found.append((upper, matches[0]))
+    if round(found[0][0]['place']) != round(found[1][0]['place']):
+        return
+    for head, stroke in found:
+        head['stems'] = [dict(direction='up', x=stroke['x'], end=stroke['y0'], length=head['cy'] - stroke['y0'],
+                              slim=stroke['y1'] - stroke['y0'], marks=[], beam_only=False)]
+        head['tails'] = {'up': 0}
+
+
 def _half_chords(top: list[list[dict]], bottom: list[list[dict]], space: float) -> None:
     """Require two aligned boundaries and a small opening in a chord on staff lines."""
     lengths = [_duration(col) for col in bottom]
@@ -157,6 +185,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
                 continue
             row = [h for h in heads if h['staff'] == i and a < h['cx'] < b]
             peer = [h for h in heads if h['staff'] == i + 1 and c < h['cx'] < d]
+            _broken_upstems(row, layers.get('strokes', []), space)
             if not row or not peer or any(h.get('dot') or any((h.get('tails') or {}).values()) for h in row + peer):
                 continue
             added.extend(_displaced_whole(layers['ink'], staff, row, peer))
