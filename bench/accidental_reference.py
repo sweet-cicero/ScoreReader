@@ -21,12 +21,20 @@ def _anchors(spans: list[dict]):
     """Collect visible signs, heads and the reference line of each clef."""
     aliases = _subset_fonts(spans)
     glyphs, clefs = {}, []
+    tenors, octave_marks = [], []
     for run in spans:
         name, size = run['font'], run['size']
         font = aliases.get((name, round(size, 1)), aliases.get(name, name))
-        if font not in _FONTS or size <= 0 or run.get('type') == 3 or run.get('opacity') == 0:
+        if size <= 0 or run.get('type') == 3 or run.get('opacity') == 0:
+            continue
+        if font not in _FONTS:
+            text = ''.join(chr(item[0]) for item in run['chars']).strip().lower()
+            if text in ('t.', 'ten.', 'tenor', 'tenors'):
+                tenors.append(run['chars'][0][2])
             continue
         for code, _, (x, y), box in run['chars']:
+            if font == 'NWC2STDA' and code == ord('M'):
+                octave_marks.append((x, y))
             kind = _glyph(font, code, (box[2] - box[0]) / size)
             if not kind:
                 continue
@@ -43,6 +51,12 @@ def _anchors(spans: list[dict]):
                 clefs.append((x, y, size, pitch, font))
             elif kind == 'head' or kind in _ALTERS:
                 glyphs[kind, round(x, 2), round(y, 2)] = (x, y, size, font)
+    # A tenor sings the written treble pitch one octave lower. Require a printed cue.
+    for i, (x, y, size, pitch, font) in enumerate(clefs):
+        tenor = any(0 < x - a < 5 * size and abs(y - b) < 0.6 * size for a, b in tenors)
+        octave = any(abs(x - a) < 0.2 * size and 0.4 < (b - y) / size < 0.6 for a, b in octave_marks)
+        if pitch == 'G4' and (tenor or octave):
+            clefs[i] = (x, y, size, 'G3', font)
     return glyphs, clefs
 
 
@@ -79,11 +93,13 @@ def _pitch(head, clefs, staves=(), *, small=False):
         if x <= cx or not same_size or font != face:
             continue
         height = em
-        if face == 'Petrucci':
-            # The Petrucci font size can differ from the height of the printed staff.
+        if face in ('Petrucci', 'NWC2STDA'):
+            # These fonts can differ in size from the printed staff.
+            # NoteWorthy Composer puts both clefs on the bottom line.
             line = 1 if pitch == 'F3' else 3
+            anchor = 4 if face == 'NWC2STDA' else line
             rows = [s for left, right, s in staves if left <= cx < x <= right
-                    and abs(s[line] - cy) < 0.06 * em]
+                    and abs(s[anchor] - cy) < 0.06 * em]
             if len(rows) != 1:
                 continue
             cy = rows[0][line]
@@ -104,7 +120,7 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
     """Confirm each local sign and notehead against the original PDF."""
     glyphs, clefs = _anchors(spans)
     staves = ()
-    if page is not None and any(c[-1] == 'Petrucci' for c in clefs):
+    if page is not None and any(c[-1] in ('Petrucci', 'NWC2STDA') for c in clefs):
         staves = list(_staff_lines(page.get_cdrawings()))
     labels = []
     skipped = Counter()

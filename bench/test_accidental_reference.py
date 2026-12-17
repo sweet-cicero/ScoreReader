@@ -1,7 +1,7 @@
 """Check the PDF reference pitch independently of reader pitch calculations."""
 import unittest
 
-from bench.accidental_reference import _pitch, _staff_lines, pitch_labels
+from bench.accidental_reference import _anchors, _pitch, _staff_lines, pitch_labels
 
 
 def symbol(char, x, y, size=24):
@@ -9,6 +9,20 @@ def symbol(char, x, y, size=24):
 
 
 class AccidentalReferenceTest(unittest.TestCase):
+    def test_printed_tenor_label(self):
+        cue = dict(font='Times', size=10, chars=[(ord(c), 0, (12, 90), (12, 80, 16, 90)) for c in 'T.'])
+        clef = symbol('&', 30, 90)
+        self.assertEqual(_anchors([cue, clef])[1][0][3], 'G3')
+        self.assertEqual(_anchors([cue, symbol('&', 30, 170)])[1][0][3], 'G4')
+
+    def test_noteworthy_composer_clefs_and_octave_mark(self):
+        staff = [(20, 200, [72, 78, 84, 90, 96])]
+        clefs = [dict(symbol(c, 40, y, 30), font='NWC2STDA') for c, y in [('a', 96), ('M', 111)]]
+        self.assertEqual(_anchors(clefs)[1][0][3], 'G3')
+        self.assertEqual(_pitch((100, 90, 30, 'NWC2STDA'), _anchors(clefs)[1], staff)[:2], ('G', 3))
+        bass = [(40, 96, 30, 'F3', 'NWC2STDA')]
+        self.assertEqual(_pitch((100, 81, 30, 'NWC2STDA'), bass, staff)[:2], ('E', 3))
+
     def test_small_head_uses_the_full_staff_size(self):
         spans = [symbol('&', 30, 90), symbol('b', 84, 81, 15), symbol('œ', 90, 81, 15)]
         mark = dict(mark='flat', x=84, y=81, target_x=90, target_y=81)
