@@ -16,7 +16,7 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
-_STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'gradual'}
+_STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
@@ -31,6 +31,7 @@ def normalize(text: str) -> str | None:
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
     key = re.sub(r'^d ([cs])\b', r'd\1', key)
+    key = re.sub(r'^d([cs])al\b', r'd\1 al', key)
     for prefix in _MODIFIERS:
         if key.startswith(prefix):
             key = key[len(prefix):]
@@ -250,9 +251,11 @@ def _scan_words(ink, boxes: list[tuple], program: str) -> list[dict]:
     return words
 
 
-def scan(layers: dict, staves: list[dict]) -> list[dict]:
+def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read printed instructions outside the staves if English Tesseract is available."""
+    from .dynamics import WORDS
     from .ocr import program
+    from .vector_dynamics import text_marks
 
     exe = program()
     if not staves or not exe:
@@ -262,4 +265,8 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
     words = []
     for i in range(0, len(boxes), 100):
         words.extend(_scan_words(ink, boxes[i:i + 100], exe))
+    if dynamic_marks is not None:
+        # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
+        changes, _ = text_marks(words)
+        dynamic_marks.extend(m for m in changes if m['mark'] in WORDS)
     return vector(words, staves)

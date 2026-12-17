@@ -72,6 +72,8 @@ class ScanTest(unittest.TestCase):
         for i, text in enumerate(labels):
             pos = 40 + 380 * (i % 4), 75 + 250 * (i // 4)
             cv2.putText(ink, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
+        for i, text in enumerate(['cresc.', 'dim.', 'decresc.', 'mf']):
+            cv2.putText(ink, text, (40 + 380 * i, 1040), cv2.FONT_HERSHEY_SIMPLEX, 1, 1, 2)
         # A dotted extension after rit. and a repeat bracket must not join the letters.
         for x in range(1240, 1560, 9):
             cv2.circle(ink, (x, 75), 2, 1, -1)
@@ -80,7 +82,9 @@ class ScanTest(unittest.TestCase):
         for staff in staves:
             for row in staff['rows']:
                 cv2.line(ink, (20, row), (1580, row), 1, 2)
-        marks = expression.scan({'ink': ink, 'space': 20}, staves)
+        dynamics = []
+        marks = expression.scan({'ink': ink, 'space': 20}, staves, dynamics)
+        self.assertCountEqual([m['mark'] for m in dynamics], ['cresc.', 'dim.', 'decresc.'])
         self.assertEqual([m['mark'] for m in marks], [expression.normalize(text) for text in labels])
 
 
