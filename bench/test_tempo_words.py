@@ -72,3 +72,23 @@ class TempoWordsTest(unittest.TestCase):
                 self.assertNotIn('<sound tempo=', xml)
                 self.assertIn('"^' + symbol['text'] + '"', to_abc(parts))
                 self.assertEqual(metronome.vector(chars + [glyph('s', 90)], set(), [_STAFF]), [])
+
+    def test_last_pass_over_the_tempo(self):
+        words = [_word('Last', 32, 57), _word('time', 56, 57), _word('Quickly', 40)]
+        marks = expression.vector(words, [_STAFF])
+        self.assertEqual([(m['mark'], m['text']) for m in marks], [('repeat', 'Last time'), ('quickly', 'Quickly')])
+        self.assertEqual(marks[0]['target_x'], marks[1]['target_x'])
+        _export(marks)
+        self.assertEqual(expression.vector(words[:2], [_STAFF]), [])
+
+    def test_suggested_tempo_belongs_to_the_beat(self):
+        words = [_word('Not', 40), _word('too', 64), _word('fast', 88), _word('(suggested', 112),
+                 _word('tempo', 136)]
+        beat = dict(mark='metronome', text='♩ = ca. 63', x=182, y=76, staff=0,
+                    box=[160, 70, 204, 82], target_x=40)
+        heading = expression.without_markings(words, [beat])
+        marks = expression.vector(heading, [_STAFF])
+        self.assertEqual([m['text'] for m in marks], ['Not too fast', 'suggested tempo'])
+        self.assertEqual(marks[1]['target_x'], beat['target_x'])
+        _export(marks + [beat])
+        self.assertEqual(expression.vector(words[3:], [_STAFF]), [])

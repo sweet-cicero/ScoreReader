@@ -64,7 +64,7 @@ SINGER_CUES = {
     'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
 }
 DIRECTIONS = {
-    'pitch-options': 'Pitch options',
+    'pitch-options': 'Pitch options', 'suggested-tempo': 'suggested tempo',
     **SINGER_CUES,
     **BYZANTINE_DIRECTIONS,
     **ENGLISH_DIRECTIONS,

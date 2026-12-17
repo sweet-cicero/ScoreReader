@@ -74,7 +74,7 @@ _RUBRIC = re.compile(
     r'|\(twice, without a verse in between\)'
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
     r'|then,? repeat the above\.'
-    r'|when repeated immediately'
+    r'|when repeated immediately|last time'
     r'|\((?:3rd|final) time\)|(?:1st|2nd|3rd|[4-9]th) time:'
     r'|third time: (?:clergy|choir|people|the clergy sing “[^”]+” and repeat “[^”]+”)'
     r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
@@ -641,6 +641,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     and row[end]['x0'] - row[end - 1]['x1'] <= 0.15 * (word['bottom'] - word['top'])):
                 text += '.'
                 end += 1
+            if mark == 'suggested-tempo':
+                # The parenthesis can enclose both the words and the equation.
+                heading = next((w for w in reversed(row[:end]) if w.get('metronome_phrase')), None)
+                if not heading:
+                    continue
+                text = text.strip('()')
             if mark == 'proceed' and ' ' not in text:
                 # A lyric can contain the verb without a musical destination.
                 continue
@@ -805,6 +811,18 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         and 0 <= x0 - row[i - 1]['x1'] < height and abs(marks[-1]['y'] - y) < 0.35 * height):
                     # In "Allegro moderato", the second word qualifies the first tempo.
                     target = marks[-1]['target_x']
+                if mark == 'suggested-tempo':
+                    target = heading['x0']
+                if mark in _TEMPOS and row_num and y < (staves[index].get('lines') or staves[index]['rows'])[0]:
+                    # A final pass can have its own tempo on the next line.
+                    prior = rows[row_num - 1]
+                    label = ' '.join(w['text'] for w in prior)
+                    if (label.lower() == 'last time' and abs(prior[0]['x0'] - x0) < 2 * height
+                            and 0 < top - prior[0]['top'] < 2 * height):
+                        bounds = [prior[0]['x0'], min(w['top'] for w in prior),
+                                  prior[-1]['x1'], max(w['bottom'] for w in prior)]
+                        marks.append(dict(mark='repeat', text=label, x=(bounds[0] + bounds[2]) / 2,
+                                          y=(bounds[1] + bounds[3]) / 2, target_x=target, staff=index, box=bounds))
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
                     target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
