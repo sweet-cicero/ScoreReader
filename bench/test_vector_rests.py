@@ -31,6 +31,18 @@ class VectorRestTest(unittest.TestCase):
         self.assertEqual(_melody_rests(notes, [20, 320], {}, {50: 1}, 10), [])
         self.assertEqual(_melody_rests(notes[:1], [20, 65, 320], {}, {50: 1, 95: 1}, 10), [])
 
+    def test_quarter_rest_between_chant_phrases(self):
+        from scorereader.markings import attach as attach_marks
+
+        notes = [_note(i, 1, 1, 'G', 4, x=x) for i, x in enumerate((60, 100, 180, 220))]
+        rests = _melody_rests(notes, [20, 320], {}, {140: Fraction(1)}, 10)
+        self.assertEqual([(r['onset'], r['length']) for r in rests], [(2, 1)])
+        bars = [dict(notes=notes, rests=rests, key=0, clef='G')]
+        marks = [dict(mark='slow', x=180, y=80), dict(mark='breath-mark', x=235, y=80)]
+        events = attach_marks(self.staves[:1], {0: bars}, marks)
+        self.assertEqual([(m['mark'], m['onset']) for m in events], [('slow', 3), ('breath-mark', 4)])
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_shared_rest_columns(self):
         rests = _shared_rests(self.staves, {
             0: {50: 1, 100: 1, 150: 1, 200: 1, 250: 1},

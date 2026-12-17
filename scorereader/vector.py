@@ -2511,9 +2511,11 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
     """Restore rests in one melody before the reader calculates the ison durations."""
     rests = held_rests
     if centered and notes and len({n['voice'] for n in notes}) == 1:
-        # An offset rest can belong to another voice. A centered rest before the first note delays the entry.
+        # In one melody a centered quarter rest also separates sung phrases.
         first = min(n['x'] for n in notes)
-        rests = {**rests, **{x: d for x, d in centered.items() if x + space < first}}
+        last = max(n['x'] for n in notes)
+        rests = {**rests, **{x: d for x, d in centered.items()
+                            if x + space < first or (d == 1 and first < x < last)}}
     return _held_rests(notes, edges, rests, space)
 
 
