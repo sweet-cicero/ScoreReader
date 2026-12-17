@@ -573,6 +573,37 @@ class ExpressionTest(unittest.TestCase):
         mark, = expression.vector([_word('(x3)', -15, 122)], _STAVES)
         self.assertEqual(mark['target_x'], 20)
 
+    def test_third_pass_above_a_new_staff(self):
+        from bench.audit_markings import check_exports
+
+        staves = [dict(_STAVES[0]), dict(_STAVES[0], lines=[220, 230, 240, 250, 260])]
+        for text in ('Third time', 'Third Time', 'Third time:', 'Third Time:', '(Third Time:', '(Third time)',
+                     'Sing Third Time', 'Sing the Third TIme', '3rd time only', 'Third time with final ending'):
+            words = [_word(t, 90 + 25 * i, 176) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, staves)
+            self.assertEqual((mark['text'], mark['staff'], mark['target_x']), (text, 1, 20))
+            self.assertEqual(expression.without_markings(words, [mark]), [])
+            note = dict(x=60, midi=60, onset=0, length=1, voice=1, step='C', alter=0, octave=4)
+            bars = [dict(notes=[note, dict(note, x=100, onset=1)], key=0, clef='G')]
+            event, = markings.attach(staves, {1: bars}, [mark])
+            self.assertEqual((event['bar'], event['onset'], event['placement']), (0, 0, 'above'))
+            self.assertEqual(check_exports([bars], {}), {})
+
+    def test_third_pass_over_a_later_measure(self):
+        words = [_word('Third', 270), _word('time', 295)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['target_x'], 280)
+        bars = [dict(notes=[dict(x=212, onset=0, length=2)]),
+                dict(notes=[dict(x=312, onset=1, length=1)], rests=[dict(x=275, onset=0, length=1)])]
+        event, = markings.attach(_STAVES, {0: bars}, [mark])
+        self.assertEqual((event['bar'], event['onset']), (1, 0))
+
+    def test_third_pass_in_prose_and_lyrics(self):
+        for text in ('A third time', 'third time we sing', 'Third time: read the text', 'Third mode'):
+            words = [_word(t, 40 + 24 * i) for i, t in enumerate(text.split())]
+            self.assertEqual(expression.vector(words, _STAVES), [])
+        self.assertEqual(expression.vector([_word('Third', 50, 165), _word('time', 74, 165)], _STAVES), [])
+
     def test_numeric_repeat_at_the_last_barline(self):
         from bench.audit_markings import check_exports
         for text in ('2x', '3X', '(x3)', '×4', '2 ×', 'x 5'):

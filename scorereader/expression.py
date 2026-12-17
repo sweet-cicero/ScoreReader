@@ -46,6 +46,8 @@ _REPEAT = re.compile(
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
+_THIRD_PASS = re.compile(
+    r'(?:sing (?:the )?)?(?:third|3rd) time(?: only| with final ending|:)?|\(third time(?:\)|:)', re.I)
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _TIMES = re.compile(
     r'(?:(?:sing|sung)(?: first part)? (?:two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)'
@@ -140,7 +142,8 @@ def normalize(text: str) -> str | None:
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
         return 'sung-slowly'
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
-            or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text in ('Twice', 'Third time')):
+            or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text == 'Twice'
+            or _THIRD_PASS.fullmatch(text)):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
@@ -226,7 +229,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                 and _key(token) in ('and', 'then', 'after', 'on')):
             break
         if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
-            token = token.rstrip(':')
+            # Keep the colon in an isolated heading. A role can follow the same words.
+            if key != 'third' or (j + 1 < len(row) and row[j + 1]['x0'] - word['x1'] < 2 * height):
+                token = token.rstrip(':')
             if (token.startswith('[') and normalize(token[1:]) in _TEMPOS
                     and not any(w['text'].endswith(']') and any(c.isalpha() for c in w['text'])
                                 for w in row[j:j + 6])):
@@ -426,6 +431,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
+    third = _THIRD_PASS.fullmatch(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
     if count and text.isupper() and 'lines' in staves[0]:
@@ -462,7 +468,12 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         ending = text.lower() in ('intermediate ending', 'final ending')
         if ending and not (lines[0] - 9 * space <= y < lines[0]):
             continue
-        if ending or text.lower() == 'when repeated immediately':
+        if third:
+            # A third pass starts at the first event of the next staff or at an interior ending.
+            if not 0 < lines[0] - y <= 9 * space:
+                continue
+            target = staff['x0'] if x0 <= staff['x0'] + 14 * space else x0 + space
+        elif ending or text.lower() == 'when repeated immediately':
             # The bracket starts at the first note of the optional ending.
             target = x0 + space
         elif quoted and text.lower().startswith('repeat:') and x1 >= staff['x1'] - 4 * space:
@@ -665,8 +676,14 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if mark == 'proceed' and ' ' not in text:
                 # A lyric can contain the verb without a musical destination.
                 continue
-            if text in ('Twice', 'Third time') and not {'Twice', 'Third', 'time'} <= endings:
+            if text == 'Twice' and not {'Twice', 'Third', 'time'} <= endings:
                 continue
+            if mark == 'repeat' and _THIRD_PASS.fullmatch(text):
+                # A lyric or a prose line can also contain the words “third time”.
+                height = word['bottom'] - word['top']
+                if ((i and word['x0'] - row[i - 1]['x1'] < 2 * height and row[i - 1]['text'] != 'Twice')
+                        or (end < len(row) and row[end]['x0'] - row[end - 1]['x1'] < 2 * height)):
+                    continue
             if _REFRAIN_COUNT.fullmatch(text) and not re.search('italic|oblique', word.get('fontname', ''), re.I):
                 continue
             # A stand-alone part name is a cue when the full choir also enters on this page.
