@@ -969,6 +969,9 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
                 for level, event, placement in levels)):
             return last
     if first.bar == last.bar:
+        # Two heads on one stem can mark the tip before a separate level on the next downbeat.
+        if not last.rest and abs(delta) <= 0.35 and points.count(last) > 1:
+            return last
         # In a single melody an isolated down stem can fall between two up stems.
         # Keep the upper wedge on that melody when it reaches the next barline.
         if (side == 'above' and first.voice == 2 and not first.rest and not last.rest
