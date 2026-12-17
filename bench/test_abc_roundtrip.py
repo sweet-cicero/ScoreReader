@@ -1062,7 +1062,7 @@ def _xml_marks(bar: dict) -> Counter:
                 for mark in n.get(group, ()):
                     marks[(mark, time, pitch)] += 1
             if n.get('accidental'):
-                marks[(n['accidental'], time, pitch)] += 1
+                marks[(n['accidental'], time, pitch, bool(n.get('parentheses')))] += 1
     return marks
 
 
@@ -1683,6 +1683,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             })
                             if el.findtext('accidental'):
                                 pending_graces[-1]['accidental'] = el.findtext('accidental')
+                                if el.find('accidental').get('parentheses') == 'yes':
+                                    pending_graces[-1]['parentheses'] = True
                         continue
                     dur = Fraction(int(round(float(el.findtext('duration') or 0))), divisions)
                     if el.find('chord') is not None:
@@ -1731,6 +1733,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     n_dict.update(symbols)
                     if el.findtext('accidental'):
                         n_dict['accidental'] = el.findtext('accidental')
+                        if el.find('accidental').get('parentheses') == 'yes':
+                            n_dict['parentheses'] = True
                     if lyrics_list:
                         n_dict['lyrics'] = lyrics_list
                     notes.append(n_dict)

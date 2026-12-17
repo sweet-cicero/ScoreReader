@@ -29,6 +29,15 @@ class MarkingParserTest(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, xml
 
+    def test_missing_accidental_parentheses(self):
+        note = _note(0, 1, 1, 'G', 4, accidental='natural', parentheses=True)
+        parts = [[dict(notes=[note], key=0, clef='G')]]
+        xml = musicxml(parts)
+        assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(xml))[0])
+        damaged = xml.replace(' parentheses="yes"', '')
+        with self.assertRaises(AssertionError):
+            assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(damaged))[0])
+
     def test_directions(self):
         marks = [dict(mark=kind, onset=i, voice=1, placement='below' if i % 2 else 'above')
                  for i, kind in enumerate(DIRECTIONS)]
