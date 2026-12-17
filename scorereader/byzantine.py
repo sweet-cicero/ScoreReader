@@ -562,7 +562,7 @@ EZ_GID_MAPS: dict[tuple[str, int], dict[int, int]] = {
         90: 0x59, 91: 0x5E, 94: 0x2F,
     },
     ('EZOxeia', 212): {
-        3: 0x20, 78: 0x4E, 80: 0x4D, 83: 0x42, 87: 0x43, 89: 0x3C, 96: 0x56,
+        3: 0x20, 56: 0x72, 78: 0x4E, 80: 0x4D, 83: 0x42, 87: 0x43, 89: 0x3C, 96: 0x56,
     },
 }
 
@@ -936,6 +936,12 @@ def _cluster_rows(items: list[dict]) -> list[dict]:
     return rows
 
 
+def _is_ez_barline(font: str, code: int) -> bool:
+    # The short barline with an arch uses the EZOxeia font.
+    return ((font in ('EZPsaltica', 'EZSpecialI') and code in EZ_BARLINES)
+            or (font == 'EZOxeia' and code == 0x72))
+
+
 def _is_quantity(it: dict, family: str) -> bool:
     if family == 'Neanes':
         return it['code'] in NEANES_STEPS
@@ -1131,7 +1137,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             if idx in bound_mods:
                 continue
             fn, cd = it['font'], it['code']
-            is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_BARLINES)
+            is_bar = (family == 'Neanes' and cd in NEANES_BARLINES) or (family == 'EZ' and _is_ez_barline(fn, cd))
             is_mart = (family == 'Neanes' and cd in NEANES_MARTYRIA) or (family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_MARTYRIA)
             is_high_mart_mark = (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x2F)
             if is_bar or is_mart or is_high_mart_mark:
@@ -1177,7 +1183,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             fn, cd = st_it['font'], st_it['code']
             if family == 'Neanes' and cd in NEANES_BARLINES:
                 pending_bar = True
-            elif family == 'EZ' and fn in ('EZPsaltica', 'EZSpecialI') and cd in EZ_BARLINES:
+            elif family == 'EZ' and _is_ez_barline(fn, cd):
                 pending_bar = True
             elif family == 'Neanes' and cd in NEANES_MARTYRIA:
                 pending_bar = True
@@ -1462,7 +1468,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             has_high_oct = any(s['font'] == 'EZPsaltica' and s['code'] == 0x2F for s in slot_items)
             for st_it in slot_items:
                 sfn, scd = st_it['font'], st_it['code']
-                if (family == 'Neanes' and scd in NEANES_BARLINES) or (family == 'EZ' and sfn in ('EZPsaltica', 'EZSpecialI') and scd in EZ_BARLINES):
+                if (family == 'Neanes' and scd in NEANES_BARLINES) or (family == 'EZ' and _is_ez_barline(sfn, scd)):
                     pending_bar = True
                 elif (family == 'Neanes' and scd in NEANES_MARTYRIA) or (family == 'EZ' and sfn in ('EZPsaltica', 'EZSpecialI') and scd in EZ_MARTYRIA):
                     target_dia = NEANES_MARTYRIA[scd] if family == 'Neanes' else _ez_martyria_dia(scd, has_high_oct, sfn)
@@ -1686,14 +1692,14 @@ def _with_ez_rests(rows: list[dict], events: list[dict]) -> list[dict]:
             previous_rest = None
             if _is_quantity(item, 'EZ'):
                 boundary = False
-            elif item['font'] == 'EZPsaltica':
-                if item['code'] in EZ_BARLINES or item['code'] in EZ_MARTYRIA:
-                    boundary = True
-                elif item['code'] == 0x7C:
-                    x = item['cx']
-                    previous_rest = rests.setdefault((i, x), dict(row=i, cx=x, rest=True,
-                                                                  length=Fraction(1), bar_before=boundary))
-                    boundary = False
+            elif (_is_ez_barline(item['font'], item['code'])
+                  or (item['font'] == 'EZPsaltica' and item['code'] in EZ_MARTYRIA)):
+                boundary = True
+            elif item['font'] == 'EZPsaltica' and item['code'] == 0x7C:
+                x = item['cx']
+                previous_rest = rests.setdefault((i, x), dict(row=i, cx=x, rest=True,
+                                                              length=Fraction(1), bar_before=boundary))
+                boundary = False
     if not rests:
         return events
     result = list(events)
