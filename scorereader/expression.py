@@ -4,10 +4,11 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import DIRECTIONS
+from .markings import DIRECTIONS, ENGLISH_DIRECTIONS
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
+    'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
@@ -34,6 +35,7 @@ _REPEAT = re.compile(
 _TITLE = re.compile(r'“[\w .,…‘’\'-]+”\)?')
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}[a-z]+,|clergy|choir|people|cantor) ', re.I)
 _TEMPOS = frozenset({
+    *ENGLISH_DIRECTIONS,
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
     'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
 })
@@ -44,6 +46,10 @@ def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 128:
         return None
+    # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
+    english = _NAMES.get(text.lower().rstrip('.'))
+    if english in ENGLISH_DIRECTIONS:
+        return english
     if _COUNT.fullmatch(text):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
@@ -102,10 +108,13 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         token = word['text'].strip()
         if not repeat:
             token = token.rstrip(':;')
+            if token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS:
+                token = token[1:]
         if repeat and words and token in ('.', ',', ')', ']', ':'):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
-                           and not (repeat and token.rstrip('.,').isdigit())):
+                           and not (repeat and token.rstrip('.,').isdigit())
+                           and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
         else:
             words.append(token)
@@ -123,6 +132,14 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    if mark in ENGLISH_DIRECTIONS:
+        # A lyric such as "gently flowing" can have the same words as a tempo instruction.
+        for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
+                              (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
+            if not neighbor or gap > 1.5 * height:
+                continue
+            if neighbor['text'] in ('-', '‐', '–') or re.search(r'[A-Za-z]{2}', neighbor['text']):
+                return True
     if mark == 'repeat':
         if _COUNT.fullmatch(word['text']):
             # An ison pitch can touch the count on either side of a repeat barline.

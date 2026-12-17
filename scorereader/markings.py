@@ -3,7 +3,18 @@ from __future__ import annotations
 
 from .dynamics import _end, _staff
 
+ENGLISH_DIRECTIONS = {
+    'gently': 'Gently', 'gently-slower': 'Gently/Slower', 'gently-flowing': 'Gently flowing',
+    'calmly': 'Calmly', 'calmly-but-not-too-slowly': 'Calmly, but not too slowly',
+    'flowing': 'Flowing', 'quietly-flowing': 'Quietly flowing', 'fluidly': 'Fluidly',
+    'reverently': 'Reverently', 'with-reverence': 'With reverence', 'majestically': 'Majestically',
+    'joyfully': 'Joyfully', 'joyously': 'Joyously', 'lively': 'Lively',
+    'with-motion': 'With motion', 'with-stately-motion': 'With stately motion',
+    'slowly': 'Slowly', 'not-too-slowly': 'Not too slowly', 'not-fast': 'Not fast',
+    'quicker': 'Quicker', 'a-little-faster': 'A little faster',
+}
 DIRECTIONS = {
+    **ENGLISH_DIRECTIONS,
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
     'adagio': 'Adagio', 'allegretto': 'Allegretto', 'andantino': 'Andantino',
     'largo': 'Largo', 'larghetto': 'Larghetto', 'lento': 'Lento', 'presto': 'Presto',
@@ -55,7 +66,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[in
             candidates.append((rank, bi, event))
     if candidates:
         _, bi, event = min(candidates, key=lambda c: c[0])
-        if mark == 'metronome':
+        if mark == 'metronome' or mark in ENGLISH_DIRECTIONS:
             # The tempo applies to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             return bi, min(shared, key=lambda e: e.get('voice', 1))
