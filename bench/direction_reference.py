@@ -24,6 +24,8 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 _NOTES = {'w': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
 _READABLE = {'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro'}
+_RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
+_FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
 _DYNAMICS = _LEVELS | _WEDGES | {'cresc.', 'dim.'}
 
@@ -92,7 +94,34 @@ def _barlines(strokes, top, bottom, space, left, right, dots):
     return edges
 
 
-def _attacks(heads, strokes, beams, blockers, space, split):
+def _length(group, stems, symbols, x, space) -> float | None:
+    """Use a dot or an eighth flag only when all voices have the same rhythm."""
+    durations = {duration for _, duration in group}
+    if len(durations) != 1:
+        return
+    duration, = durations
+    dots = [(a, b) for a, b, sign in symbols if not sign]
+    flags = [(a, b, sign) for a, b, sign in symbols if sign]
+    if flags:
+        if duration != 1 or len(flags) != len(stems):
+            return
+        for stem, low, high in stems:
+            if not any((stem > x) == (sign > 0) and abs(a - stem - 0.6 * space) < 0.25 * space
+                       and abs(b - (low if sign > 0 else high) - sign * space) < 0.25 * space
+                       for a, b, sign in flags):
+                return
+        duration /= 2
+    if dots:
+        if len(dots) != len(group):
+            return
+        for (a, b), (y, _) in zip(sorted(dots, key=lambda dot: dot[1]), group):
+            if not 1 < (a - x) / space < (2.5 if flags else 1.5) or abs(b - y) > 0.7 * space:
+                return
+        duration *= 1.5
+    return duration
+
+
+def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
     """Require one matching stem per note except for whole notes."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -101,8 +130,22 @@ def _attacks(heads, strokes, beams, blockers, space, split):
         if column is None or x - column > 0.06 * space:
             column = x
         onsets.setdefault(column, []).append((y, duration))
-    onset = 0
+    if not onsets:
+        return
     columns = list(onsets)
+    if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
+        return
+    # A PDF can draw the same shared rest for both voices.
+    onset = 0
+    previous = None
+    for x, duration in sorted(set(rests)):
+        if previous is not None and x - previous < 1.4 * space:
+            return
+        previous = x
+        if x >= columns[0] - 1.4 * space:
+            limit = min(limit, x - 1.4 * space)
+            break
+        onset += duration
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or len(group) > 2 or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
@@ -120,12 +163,16 @@ def _attacks(heads, strokes, beams, blockers, space, split):
             # A lone downward stem can identify the lower voice or a shared note.
             return
         yield x, group[0][0], onset
-        if len(durations) > 1:
-            return
         if any(x0 - 1 <= stem <= x1 + 1 and y0 - 1 <= high and low <= y1 + 1
                for stem, low, high in stems for x0, y0, x1, y1 in beams):
             return
-        onset += group[0][1]
+        if i + 1 == len(columns):
+            return
+        signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
+        length = _length(group, stems, signs, x, space)
+        if not length:
+            return
+        onset += length
 
 
 def _events(spans: list[dict], geometry, staff):
@@ -133,6 +180,7 @@ def _events(spans: list[dict], geometry, staff):
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
     clefs, heads, blockers, dots = [], [], [], []
+    rests, symbols = [], []
     cue = False
     previous = set()
     for span in spans:
@@ -161,11 +209,15 @@ def _events(spans: list[dict], geometry, staff):
                 continue
             elif ch in ('.', '\uf02e', '\ue1e7'):
                 dots.append((center, y))
-                blockers.append(center)
+                symbols.append((center, y, 0))
+            elif ch in _FLAGS and font in _READABLE:
+                symbols.append((center, y, _FLAGS[ch]))
+            elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
+                rests.append((center, _RESTS[ch]))
             elif kind == 'head':
                 cue = True
                 blockers.append(center - 1.4 * space)
-            elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'jJrR\uf06a\uf04a':
+            elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
                 blockers.append(center)
     # A missing set of staff lines must not change the staff numbers below it.
     if len(previous) != staff or len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
@@ -180,8 +232,10 @@ def _events(spans: list[dict], geometry, staff):
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
         limits = [x for x in blockers if start <= x < end]
-        for x, y, onset in _attacks(notes, strokes, beams, limits, space, split):
-            yield x, y, bar, onset
+        pauses = [r for r in rests if start < r[0] < end]
+        signs = [s for s in symbols if start < s[0] < end]
+        for x, y, onset in _attacks(notes, strokes, beams, limits, space, split, pauses, signs):
+            yield x, y, bar, onset, start
 
 
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list[dict]:
@@ -198,16 +252,17 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list
                 continue
             if any(i != staff and abs((y - row[0]) / row[3] - 2) < 6.5 for i, row in enumerate(staves)):
                 continue
-            if top - (8 if staff == 0 else 4) * space < y < top - space * 0.45:
+            if top - (8 if staff == 0 else 4.5) * space < y < top - space * 0.45:
                 placement = 'above'
-            elif not tempo and top + 4.5 * space < y < top + 8 * space:
+            elif not tempo and top + 4.5 * space < y < top + 8.5 * space:
                 placement = 'below'
             else:
                 continue
             if events is None:
                 events = list(_events(spans, geometry, staff))
-            aligned = [(nx, ny, bar, t) for nx, ny, bar, t in events
-                       if abs(nx - x) <= (0.6 if tempo else 1.35) * space or (bar == t == 0 and x < nx)]
+            aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start in events
+                       if abs(nx - x) <= (0.6 if tempo else 1.35) * space
+                       or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
             if len(aligned) != 1:
                 continue
             nx, ny, bar, onset = aligned[0]
@@ -220,7 +275,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict]) -> list
                     continue
             anchor = {key: mark[key] for key in ('mark', 'x', 'y', 'size', 'text') if key in mark}
             if name in _WEDGES:
-                ends = [(b, t) for x2, _, b, t in events if 'x2' in mark and abs(x2 - mark['x2']) < 0.8 * space]
+                ends = [(b, t) for x2, _, b, t, _ in events if 'x2' in mark and abs(x2 - mark['x2']) < 0.8 * space]
                 if len(ends) != 1 or ends[0] <= (bar, onset):
                     continue
                 anchor.update(x2=mark['x2'], end_bar=ends[0][0], end_onset=ends[0][1])

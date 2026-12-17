@@ -102,7 +102,36 @@ class DirectionReferenceTest(unittest.TestCase):
         paths[6] = _line(113, 82, 113, 100)
         mark, = assignments([self.level], spans, paths)
         self.assertEqual(mark['onset'], 2)
-        self.assertEqual(assignments([self.level], spans + [_symbol('.', 117, 98)], paths), [])
+        dotted, = assignments([self.level], spans + [_symbol('.', 117, 98)], paths)
+        self.assertEqual(dotted['onset'], 3)
+
+    def test_leading_rests_shift_the_first_note(self):
+        rests = [_symbol('Ó', 48), _symbol('Ó', 48), _symbol('Œ', 65)]
+        level = dict(self.level, x=80)
+        mark, = assignments([level], self.spans + rests, self.paths)
+        self.assertEqual(mark['onset'], 3)
+        mark, = assignments([level], self.spans + [_symbol('‰', 58)], self.paths)
+        self.assertEqual(mark['onset'], 0.5)
+        for ambiguous in (_symbol('Œ', 49), _symbol('Œ', 80), _symbol('.', 54)):
+            self.assertEqual(assignments([level], self.spans + rests + [ambiguous], self.paths), [])
+
+    def test_paired_flags_and_dots(self):
+        pair = [_symbol('œ', 80, 85), _symbol('j', 86, 67), _symbol('J', 80, 97)]
+        paths = self.paths + [_line(77, 85, 77, 102)]
+        mark, = assignments([self.level], self.spans + pair, paths)
+        self.assertEqual(mark['onset'], 2.5)
+        dotted = pair + [_symbol('.', 91, 78), _symbol('.', 87, 87)]
+        mark, = assignments([self.level], self.spans + dotted, paths)
+        self.assertEqual(mark['onset'], 2.75)
+        for ambiguous in (pair[:-1], dotted[:-1], pair + [_symbol('j', 86, 67)]):
+            self.assertEqual(assignments([self.level], self.spans + ambiguous, paths), [])
+
+    def test_opening_level_and_change_at_a_barline(self):
+        paths = self.paths + [_line(97, 70, 97, 90)]
+        level = dict(self.level, x=98)
+        mark, = assignments([level], self.spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (1, 0))
+        self.assertEqual(assignments([dict(level, mark='cresc.')], self.spans, paths), [])
 
     def test_tempo_heading_with_metronome(self):
         words = dict(mark='allegro', x=45, y=48)
