@@ -1,0 +1,62 @@
+"""Check faded barlines and short double barlines in a two-staff system."""
+import unittest
+
+import numpy as np
+
+from scorereader.symbols import bar_lines
+
+
+class PairedBarsTest(unittest.TestCase):
+    def setUp(self):
+        self.staves = [dict(system=0, space=20, rows=list(range(y, y + 81, 20)), x0=10, x1=590)
+                       for y in (40, 240)]
+        lines = np.zeros((370, 600), np.uint8)
+        for staff in self.staves:
+            lines[staff['rows'], 10:591] = 1
+        self.ink = lines.copy()
+        self.grey = 255 - 255 * self.ink
+        self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
+
+    def test_faded_strokes(self):
+        # The grayscale image still shows the barlines after the ink mask loses them.
+        for i, y in enumerate((40, 240)):
+            self.grey[y:y+81, 200+i:202+i] = 210
+            self.grey[y:y+81, 350:352] = 170
+            self.grey[y:y+81, 360:362] = 170
+        bars = bar_lines(self.layers, [])
+        for i in (0, 1):
+            self.assertEqual(len(bars[i]), 2)
+            self.assertAlmostEqual(bars[i][0], 200 + i, delta=1)
+            self.assertAlmostEqual(bars[i][1], 355, delta=1)
+            self.assertEqual(self.staves[i]['double_barlines'], bars[i][1:])
+
+    def test_ignore_crease_stems_and_single_strokes(self):
+        self.grey[:, 200:202] = 190
+        self.grey[40:121, 300:302] = 190
+        for y in (40, 240):
+            self.grey[y:y+81, 410:412] = 190
+            self.grey[y+42:y+59, 395:412] = 120
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+
+    def draw_short(self, x):
+        for dx in (-6, 6):
+            self.ink[80:121, x+dx-2:x+dx+3] = 1
+            self.ink[240:281, x+dx+2:x+dx+7] = 1
+
+    def test_short_pairs(self):
+        for x in (165, 365):
+            self.draw_short(x)
+        bars = bar_lines(self.layers, [])
+        self.assertEqual(bars, {0: [165, 365], 1: [169, 369]})
+        for i in (0, 1):
+            self.assertEqual(self.staves[i]['double_barlines'], bars[i])
+
+    def test_reject_breve_and_separate_systems(self):
+        self.draw_short(165)
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+        self.draw_short(225)
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+        self.ink[:, 200:245] = 0
+        self.draw_short(365)
+        self.staves[1]['system'] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})

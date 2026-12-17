@@ -11166,6 +11166,7 @@ def _add_sloping_bars(ink: np.ndarray, staves: list[dict], out: dict) -> None:
 def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
+    from .scan_barlines import add_paired_bars
     from .starts import bare_lines
     space = layers['space']
     out = {}
@@ -11179,6 +11180,7 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
         out[index] = merged
     staves = layers['staves']
     _add_sloping_bars(layers['ink'], staves, out)
+    add_paired_bars(layers, out)
     # Two staves must agree. Dots on a chord can form a column on one staff.
     dashed = [_dashed_bars(layers['ink'], staff) for staff in staves]
     for i, staff in enumerate(staves):
