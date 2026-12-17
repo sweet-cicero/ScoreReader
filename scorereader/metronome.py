@@ -151,16 +151,20 @@ def _speed(crop):
     import cv2
     from scorereader.ocr import _line
 
-    image = 255 - cv2.resize(crop * 255, (round(40 * crop.shape[1] / crop.shape[0]), 40))
-    image = cv2.copyMakeBorder(image, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
-    try:
-        result = _line(image, lang='eng')
-    except OSError:
-        return None
-    if len(result) != 1:
-        return None
-    rate, _, _, confidence = result[0]
-    if confidence < 35 or not re.fullmatch(r'[1-9][0-9]{1,2}', rate):
+    # An ornate 7 can disappear at one raster size. Retry a rejected reading at a second size.
+    for height in (40, 32):
+        image = 255 - cv2.resize(crop * 255, (round(height * crop.shape[1] / crop.shape[0]), height))
+        image = cv2.copyMakeBorder(image, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        try:
+            result = _line(image, lang='eng')
+        except OSError:
+            return None
+        if len(result) != 1:
+            continue
+        rate, _, _, confidence = result[0]
+        if confidence >= 35 and re.fullmatch(r'[1-9][0-9]{1,2}', rate):
+            break
+    else:
         return None
     # Two holes in an italic eight can make OCR report a five.
     if '5' in rate:
@@ -190,7 +194,9 @@ def _scan_rate(ink, rects, left, y, space):
         # A closing bracket can share the upper edge of the first digit.
         right = digits[-2][0] + digits[-2][2]
         digits.pop()
-    if not 2 <= len(digits) <= 6:
+    # Two adjacent digits can share one connected component.
+    joined = len(digits) == 1 and digits[0][2] > digits[0][3]
+    if not joined and not 2 <= len(digits) <= 6:
         return None
     left = digits[0][0]
     top = min(t for _, t, _, _ in digits)
@@ -217,7 +223,7 @@ def _scan_rate(ink, rects, left, y, space):
                 return None
     if len(digits) <= 3:
         rate = _speed(crop)
-        if rate and len(rate) == len(digits):
+        if rate and (joined or len(rate) == len(digits)):
             return rate, top, right, bottom
     return None
 
@@ -261,7 +267,7 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
         before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
         for rect in before:
             left, btop, width, height, _ = rect
-            if not (0.35 * space <= width <= 1.6 * space and 1.3 * space <= height <= 4 * space
+            if not (0.35 * space <= width <= 1.6 * space and 1.2 * space <= height <= 4 * space
                     and 1.8 * width <= height <= 5 * width and y < btop + height < y + 1.3 * space):
                 continue
             beat = _scan_beat(ink, rect)

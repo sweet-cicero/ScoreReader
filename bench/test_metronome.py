@@ -107,6 +107,20 @@ class MetronomeTest(unittest.TestCase):
             ink[56:59, 80:98] = 0
             self.assertEqual(metronome.scan(layers, staves), [])
 
+    def test_joined_digits(self):
+        import numpy as np
+
+        ink = np.zeros((170, 280), np.uint8)
+        ink[30:58, 41:43] = 1
+        ink[48:58, 33:43] = 1
+        ink[48:50, 54:69] = 1
+        ink[54:56, 54:69] = 1
+        ink[40:69, 78:114] = 1
+        staff = dict(x0=10, x1=240, rows=[80, 100, 120, 140, 160])
+        with patch('scorereader.ocr._line', side_effect=[[('2', 2, 40, 68)], [('72', 2, 36, 80)]]):
+            mark, = metronome.scan(dict(ink=ink, space=22), [staff])
+            self.assertEqual(mark['text'], '♩ = 72')
+
     def test_tempo_change(self):
         staves = [dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])]
         bar = dict(notes=[_note(t, 1, 1, 'C', 4, x=x) for t, x in enumerate((60, 120, 180, 240))],
