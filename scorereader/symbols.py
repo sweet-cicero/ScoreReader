@@ -10963,6 +10963,75 @@ def _joining_dashes(ink: np.ndarray, upper: dict, lower: dict) -> list[tuple[flo
     return found
 
 
+def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
+    """Find thin, tilted strokes that cross all four staff spaces."""
+    space, rows = staff['space'], staff['rows']
+    first = max(int(space), int(staff['x0'] + 4 * space))
+    last = min(ink.shape[1] - int(space), int(staff['x1'] - 1.5 * space))
+    if last <= first or rows[0] < 0 or rows[-1] >= len(ink) - 0.5:
+        return []
+    # Sample each space away from the staff lines. A staff line can hide the true width of a stroke.
+    centers = []
+    for y in rows[:4]:
+        band = ink[round(y + 0.33 * space):round(y + 0.67 * space), first:last]
+        if not band.size:
+            return []
+        dark = band.mean(axis=0) >= 0.7
+        edges = np.flatnonzero(np.diff(np.r_[0, dark, 0]))
+        middle = [first + (a + b - 1) / 2 for a, b in zip(edges[::2], edges[1::2])
+                  if 0.07 * space <= b - a <= 0.42 * space]
+        if not middle:
+            return []
+        centers.append(np.array(middle))
+    ys = np.arange(round(rows[0]), round(rows[-1]) + 1)
+    outside = np.r_[round(rows[0] - 0.9 * space):round(rows[0] - 0.45 * space),
+                    round(rows[-1] + 0.45 * space):round(rows[-1] + 0.9 * space)]
+    outside = outside[(outside >= 0) & (outside < len(ink))]
+    bars = []
+    for x in centers[0]:
+        points = np.array([x] + [cs[np.argmin(abs(cs - x))] for cs in centers[1:]])
+        slope = (points[-1] - points[0]) / (3 * space)
+        mid = float(points.mean())
+        if not 0.015 <= abs(slope) <= 0.1:
+            continue
+        if np.max(abs(points - mid - (np.arange(4) - 1.5) * space * slope)) > 0.085 * space:
+            continue
+        xs = np.rint(mid + (ys - rows[2]) * slope).astype(int)
+        if ink[ys, xs].mean() < 0.96:
+            continue
+        # A note stem can continue past an outer line.
+        cols = np.rint(mid + (outside - rows[2]) * slope).astype(int)
+        if len(cols) and ink[outside, cols].mean() > 0.3:
+            continue
+        # Two close parallel strokes give one measure boundary.
+        if bars and mid - bars[-1][0] < 0.9 * space:
+            previous, tilt = bars.pop()
+            mid, slope = (mid + previous) / 2, (slope + tilt) / 2
+        bars.append((mid, float(slope)))
+    return bars
+
+
+def _add_sloping_bars(ink: np.ndarray, staves: list[dict], out: dict) -> None:
+    """Require the slopes and projected positions to agree across two staves."""
+    if len(staves) < 2:
+        return
+    strokes = [_sloping_bars(ink, staff) for staff in staves]
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if upper['system'] != lower['system']:
+            continue
+        space = (upper['space'] + lower['space']) / 2
+        gap = lower['rows'][2] - upper['rows'][2]
+        for x, slope in strokes[i]:
+            for other_x, other_slope in strokes[i + 1]:
+                if slope * other_slope <= 0 or abs(slope - other_slope) > 0.04:
+                    continue
+                if abs(x + gap * (slope + other_slope) / 2 - other_x) > 0.6 * space:
+                    continue
+                for j, cx in ((i, x), (i + 1, other_x)):
+                    if all(abs(cx - edge) >= 0.9 * space for edge in out[j]):
+                        out[j].append(cx)
+
+
 def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
@@ -10977,8 +11046,9 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
             else:
                 merged.append(x)
         out[index] = merged
-    # Two staves must agree. Dots on a chord can form a column on one staff.
     staves = layers['staves']
+    _add_sloping_bars(layers['ink'], staves, out)
+    # Two staves must agree. Dots on a chord can form a column on one staff.
     dashed = [_dashed_bars(layers['ink'], staff) for staff in staves]
     for i, staff in enumerate(staves):
         staff['dashed_barlines'] = []
