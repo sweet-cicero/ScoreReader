@@ -22,6 +22,18 @@ class TempoTest(unittest.TestCase):
         restore_words(ink, [word])
         self.assertEqual(word['text'], 'rit,')
 
+    def test_rising_tempo(self):
+        words = [dict(text='Sken', x0=20, x1=85, top=45, bottom=80),
+                 dict(text='Fast', x0=95, x1=160, top=25, bottom=60)]
+        ink = np.zeros((120, 190), np.uint8)
+        with patch('scorereader.ocr._line', return_value=[('Sing',), ('fast',)]):
+            restore_words(ink, words)
+            self.assertEqual(words[0]['text'], 'Sken')
+        with patch('scorereader.ocr._line', return_value=[('Stay',), ('fust',)]):
+            restore_words(ink, words)
+            self.assertEqual([w['text'] for w in words], ['stay', 'fast'])
+            self.assertEqual(words[0]['bottom'], words[1]['bottom'])
+
     def test_tempo_spacing(self):
         ink = np.zeros((32, 180), np.uint8)
         words = [dict(text='atempo', top=0, bottom=24, x0=0, x1=100)]

@@ -42,12 +42,47 @@ def _final_period(ink, word: dict) -> bool:
                for x, y, w, k, area in parts)
 
 
+def _rising_phrase(ink, words, last):
+    """Read both words together when the handwriting rises toward the right."""
+    from .ocr import _line
+
+    h = last['bottom'] - last['top']
+    for first in words:
+        rise = first['top'] - last['top']
+        if not (first['text'].lower().startswith('s') and 0 < last['x0'] - first['x1'] < 0.75 * h
+                and 0.25 * h < rise < h and 0.7 * h < first['bottom'] - first['top'] < 1.4 * h):
+            continue
+        run = (last['x0'] + last['x1'] - first['x0'] - first['x1']) / 2
+        angle = round(np.degrees(np.arctan2(rise, run)))
+        # Include the descender of the y even when the staff cut interrupted the stroke.
+        pad = round(0.3 * h)
+        crop = ink[max(0, round(last['top'] - 0.1 * h)):round(first['bottom'] + 0.65 * h),
+                   max(0, round(first['x0']) - pad):round(last['x1']) + pad]
+        if not crop.size:
+            continue
+        height, width = crop.shape
+        for tilt in (angle, angle + 2, angle - 2):
+            matrix = cv2.getRotationMatrix2D((width / 2, height / 2), -tilt, 1)
+            matrix[1, 2] += 0.5
+            raw = cv2.warpAffine(255 - 255 * crop, matrix, (width, height), borderValue=255)
+            try:
+                result = _line(raw, lang='eng', psm='7')
+            except OSError:
+                return
+            if len(result) == 2 and result[0][0].lower() == 'stay':
+                first.update(text='stay', top=last['top'])
+                last.update(text='fast', bottom=first['bottom'])
+                return
+
+
 def restore_words(ink, words: list[dict]) -> None:
     """Check the spaces around single letters that OCR can join to a tempo or omit."""
     for word in words.copy():
         text = word['text']
         if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,') and _final_period(ink, word):
             word['text'] = text.rstrip(',') + '.'
+        if text.lower() == 'fast':
+            _rising_phrase(ink, words, word)
         if text.lower() == 'atempo':
             crop = ink[word['top']:word['bottom'], max(0, round(word['x0'])):round(word['x1'])]
             spans = np.flatnonzero(np.diff(np.r_[False, crop.any(axis=0), False])).reshape(-1, 2)
