@@ -124,6 +124,7 @@ _ENGLISH_TEMPO = {
     'broad and majestic', 'sung slowly', 'quickly with no ritard', 'maestoso slowly',
     'rather quickly', 'sung quickly', 'simply joyously', 'sweetly not too fast',
     'simply not too fast', 'gently joyfully', 'meditatively joyfully', 'gently not too fast',
+    'meditatively moderate tempo',
     'joyously but not too fast', 'gently and evenly',
     'very fast', 'briskly', 'calmly and unhurriedly', 'slowly and softly', 'quietly but with intensity',
     'majestic', 'brisk quarters', 'brisk rhythmic', 'joyous',
@@ -392,12 +393,21 @@ def _above_staff(entry: dict, groups: dict) -> bool:
 def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
     cue = text.strip().lower()
-    if cue in ('solo', 'tutti', '(echo)') and re.search('italic|oblique', font, re.I):
+    name = None
+    if cue in ('tutti', '(tutti)', '( tutti )'):
+        name = 'tutti'
+    elif cue in ('(optional solo)', 'chanter (solo)', '(may be sung as a solo)'):
+        name = 'solo'
+    elif cue in ('solo', '(solo)', '(echo)') and re.search('italic|oblique', font, re.I):
+        name = cue.strip('()')
+    elif cue.startswith('(optional; if the ') and cue.endswith(' part is sung as a solo, may be hummed.)'):
+        name = 'may-be-hummed'
+    if name:
         # A part name or a prose sentence can also contain the word "solo".
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
         if not _in_sentence(x0, x1, y, size, font, spans):
-            yield dict(_entry(cue.strip('()'), (x0 + x1) / 2, y - size * 0.33, size), _check_staff=True)
+            yield dict(_entry(name, (x0 + x1) / 2, y - size * 0.33, size), text=text.strip(), _check_staff=True)
         return
     if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, font, spans, tempos)):
         yield direction

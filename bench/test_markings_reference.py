@@ -24,10 +24,20 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([staff, *words])['marks'], [])
         self.assertEqual(_page([staff, _run('Times-Italic', 'Sing the solo', size=10)])['marks'], [])
 
+    def test_optional_singer_cues(self):
+        staff = _run('Maestro', '%', y=110)
+        for text, mark in [('tutti', 'tutti'), ('(Tutti)', 'tutti'), ('( tutti )', 'tutti'),
+                           ('(optional solo)', 'solo'), ('Chanter (solo)', 'solo'),
+                           ('(may be sung as a solo)', 'solo'),
+                           ('(Optional; if the Alto part is sung as a solo, may be hummed.)', 'may-be-hummed')]:
+            cue = _run('Times-Roman', text, x=20, size=10)
+            item, = _page([staff, cue])['marks']
+            self.assertEqual((item['mark'], item['x'], item['text']), (mark, 20 + 2.5 * len(text), text))
+
     def test_opening_expressions(self):
-        for text in ('Freely and boldly', 'with expression'):
+        for text in ('Freely and boldly', 'with expression', 'Meditatively - moderate tempo'):
             mark, = _page([_run('Times-Bold', text)])['marks']
-            self.assertEqual(mark['mark'], text.lower().replace(' ', '-'))
+            self.assertEqual(mark['mark'], text.lower().replace(' - ', ' ').replace(' ', '-'))
 
     def test_tempo_word_in_separate_letters(self):
         letters = [_run('BookAntiqua', c, x=5 * i, size=10) for i, c in enumerate('Faster')]
