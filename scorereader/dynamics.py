@@ -131,6 +131,23 @@ def _levels_below_choir(staves: list[dict], marks: list[dict]) -> bool:
     return len(bottoms) >= 2
 
 
+def _piano_row(staves: list[dict], i: int, marks: list[dict], symbol: dict, space: float) -> bool:
+    """Check for one row of piano dynamics under a choir with equal staff sizes."""
+    if staves[i].get('number', 0) < 5 or symbol['mark'] not in LEVELS:
+        return False
+    upper, lower = staves[i - 1]['rows'][2], staves[i]['rows'][2]
+    if sum(upper + 2 * space < m['y'] < lower - 2 * space
+           and abs(m['y'] - symbol['y']) < 2 * space for m in marks) < 3:
+        return False
+    singers = set()
+    for m in marks:
+        if m['mark'] == symbol['mark'] and abs(m['x'] - symbol['x']) <= 3 * space:
+            owner = _staff(staves, m)
+            if owner and owner[0] < i - 1 and staves[owner[0]].get('system') == staves[i].get('system'):
+                singers.add(owner[0])
+    return len(singers) >= 3
+
+
 def _owner(staves: list[dict], symbol: dict, marks: list[dict],
            anchors: dict[int, list[_Anchor]], below_choir: bool) -> tuple[int, str, float] | None:
     owner = _staff(staves, symbol)
@@ -205,20 +222,20 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
             if below_choir and offset <= 0.70 and gap >= 8 * space:
                 return _staff(staves, dict(symbol, staff=i - 1)) or owner
     if side == 'above' and i >= 2 and 'rows' in staves[i]:
-        # A smaller pair of staves below the choir shares one row of piano dynamics.
+        # A pair of piano staves below the choir can share one row of dynamics.
         choir, upper, lower = staves[i - 2:i + 1]
         system = lower.get('system')
         if (system is not None and choir.get('system') == upper.get('system') == system
                 and (i + 1 == len(staves) or staves[i + 1].get('system') != system)
                 and 0.95 * space <= upper.get('space', 0) <= 1.05 * space
-                and choir.get('space', 0) >= 1.1 * space
                 and upper['rows'][2] < lower['rows'][2]
-                and 0.38 <= (lower['rows'][2] - symbol['y']) /
-                    (lower['rows'][2] - upper['rows'][2]) <= 0.55
                 and anchors.get(i - 1)
                 and not any(m['mark'] in LEVELS and abs(m['x'] - symbol['x']) <= 2 * space
                             and 2 * space < upper['rows'][2] - m['y'] < 8 * space for m in marks)):
-            owner = _staff(staves, dict(symbol, staff=i - 1)) or owner
+            offset = (lower['rows'][2] - symbol['y']) / (lower['rows'][2] - upper['rows'][2])
+            smaller = choir.get('space', 0) >= 1.1 * space and offset >= 0.38
+            if 0.35 <= offset <= 0.55 and (smaller or _piano_row(staves, i, marks, symbol, space)):
+                owner = _staff(staves, dict(symbol, staff=i - 1)) or owner
     if symbol['mark'] not in HAIRPINS:
         return owner
     i, side, space = owner
@@ -371,6 +388,11 @@ def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict)
                 right = _at_barline(own, right, x2, edges, space, clearance=3)
             else:
                 right = _at_barline(own, right, x2, edges, space)
+                # A large meter change can move the downbeat far from the preceding barline.
+                if 'rows' in staff and right.x + 0.5 * space < x2:
+                    distant = _at_barline(own, right, x2, edges, space, clearance=2.5)
+                    if distant.x - x2 > 8 * space:
+                        right = distant
         # Keep a short wedge before the barline on the note that it covers.
         if start.x <= x2:
             left = start

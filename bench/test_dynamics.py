@@ -123,6 +123,28 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, marks[1:])
         self.assertEqual(result[-1]['end_bar'], 1)
 
+    def test_equal_size_piano_staves_below_a_choir(self):
+        staves = [dict(x0=10, x1=400, rows=[top + 10 * j for j in range(5)], system=0,
+                       number=i, space=10) for i, top in enumerate(range(100, 820, 120))]
+        bars = {i: [dict(notes=[dict(x=80, onset=0, length=4)])] for i in range(6)}
+        choir = [dict(x=80, y=y, mark='pp') for y in (75, 195, 315)]
+        piano = [dict(x=x, y=672, mark=m) for x, m in [(80, 'pp'), (150, 'f'), (290, 'p')]]
+        result = attach(staves, bars, choir + piano)
+        self.assertEqual([m['staff'] for m in result if m['mark'] == 'pp'], [0, 1, 2, 4])
+        result = attach(staves, bars, piano)
+        self.assertEqual(result[0]['staff'], 5)
+
+    def test_tip_before_a_wide_meter_change(self):
+        self.staves[0]['barlines'] = [200]
+        bars = [dict(notes=[dict(x=80, onset=0, length=3), dict(x=150, onset=3, length=1)]),
+                dict(notes=[dict(x=270, onset=0, length=1)])]
+        mark = dict(x=80, x2=176, y=75, mark='crescendo')
+        result, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((result['end_bar'], result['end_onset']), (1, 0))
+        bars[1]['notes'][0]['x'] = 225
+        result, = attach(self.staves, {0: bars}, [mark])
+        self.assertEqual((result['end_bar'], result['end_onset']), (0, 3))
+
     def test_shared_row(self):
         marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
                  dict(x=180, y=188, mark='ff')]
