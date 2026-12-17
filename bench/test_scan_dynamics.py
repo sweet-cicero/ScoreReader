@@ -50,6 +50,22 @@ def test_text() -> None:
             assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
 
 
+def test_pencil() -> None:
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    for shade in (100, 195):
+        grey = np.full((280, 500), 255, np.uint8)
+        for path in ([(75, 38), (60, 30), (54, 35), (50, 52), (52, 88)], [(39, 62), (65, 59)]):
+            cv2.polylines(grey, [np.int32(path)], False, shade, 4)
+        ink = (grey < 150).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20, 'grey': grey}, [staff])
+        assert [m['mark'] for m in found] == ['f'], found
+
+    for text in ('of', 'most', 'the', 'des', 'do', 'for', 'dimly'):
+        grey.fill(255)
+        cv2.putText(grey, text, (62, 70), FONT, 1.4, 195, 3, cv2.LINE_AA)
+        assert not detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff]), text
+
+
 def test_italic_lyric() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     image = np.zeros((280, 500), np.uint8)
@@ -93,6 +109,7 @@ def test_parentheses() -> None:
 if __name__ == '__main__':
     test_score()
     test_text()
+    test_pencil()
     test_italic_lyric()
     test_staff_contact()
     test_parentheses()

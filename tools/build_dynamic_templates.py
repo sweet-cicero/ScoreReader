@@ -73,6 +73,43 @@ def _parentheses():
             yield mark, w / h, cv2.resize(ink[y:y+h, x:x+w], (96, 32), interpolation=cv2.INTER_AREA)
 
 
+def _handwriting():
+    """Combine pen strokes at different angles, widths, and letter spacings."""
+    m = [[(0, 0), (0, 20), (3, 6), (8, 2), (12, 5), (15, 17), (19, 6), (25, 3), (30, 9), (31, 20)]]
+    p = [[(3, 33), (2, 1), (12, 0), (19, 3), (21, 9), (16, 14), (4, 17)]]
+    f = [[(20, -10), (14, -16), (8, -13), (5, -6), (6, 31)], [(-5, 7), (16, 5)]]
+    straight = [[(18, -12), (9, -11), (5, -5), (6, 32)], [(-5, 7), (17, 5)]]
+    curved = [[(35, -10), (31, -14), (22, -12), (13, -7), (12, -1), (18, 4), (24, 10),
+               (27, 17), (25, 22), (18, 25), (9, 24), (6, 21)], [(0, 9), (42, 5)]]
+    narrow = [[(21, -8), (18, -11), (9, -10), (5, -7), (6, -1), (16, 7),
+               (20, 14), (16, 18), (10, 20), (4, 18)], [(0, 5), (27, 3)]]
+    d = [[(19, -18), (14, 3), (14, 17), (21, 19)], [(16, 0), (6, 6), (1, 13), (2, 20), (8, 17), (15, 7)]]
+    i = [[(0, 2), (0, 20)], [(1, -13), (1, -13)]]
+
+    def pair(left, right, spacing):
+        return left + [[(x + spacing, y) for x, y in path] for path in right]
+
+    samples = [('p', p)]
+    for letter in (f, straight, curved, narrow):
+        samples.append(('f', letter))
+        if letter in (curved, narrow):
+            samples.append(('ff', pair(letter, letter, 20)))
+        for spacing in (35, 42, 48):
+            samples.append(('mf', pair(m, letter, spacing)))
+    for spacing in (32, 39, 46):
+        samples.append(('mp', pair(m, p, spacing)))
+        samples.append(('dim.', pair(pair(d, i, 31), m, spacing + 7)))
+    for name, paths in samples:
+        for width in (4, 8, 11):
+            for tilt in (0, 0.18, -0.14):
+                ink = np.zeros((110, 170), np.uint8)
+                for path in paths:
+                    points = np.int32([(round(x - tilt * y + 30), y + 40) for x, y in path])
+                    cv2.polylines(ink, [points], False, 1, width)
+                x, y, w, h = cv2.boundingRect(ink)
+                yield name, w / h, _feature(ink[y:y + h, x:x + w])
+
+
 def main() -> None:
     rows = []
     for mark, image, limit in _samples():
@@ -83,8 +120,11 @@ def main() -> None:
     names, ratios, features, limits = zip(*rows)
     values = np.clip(np.round(np.stack(features) * 700), -127, 127).astype(np.int8)
     labels, aspects, samples = zip(*_parentheses())
+    hand_names, hand_ratios, hand_features = zip(*_handwriting())
+    hand_values = np.clip(np.round(np.stack(hand_features) * 700), -127, 127).astype(np.int8)
     np.savez_compressed(ROOT / 'scorereader' / 'dynamic_templates.npz',
                         names=names, ratios=ratios, features=values, limits=limits,
+                        hand_names=hand_names, hand_ratios=hand_ratios, hand_features=hand_values,
                         labels=labels, aspects=aspects, samples=samples)
 
 
