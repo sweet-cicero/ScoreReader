@@ -30,6 +30,14 @@ ENGLISH_DIRECTIONS = {
     'very-slowly-continuously-flowing': 'Very slowly, continuously flowing',
     'may-be-sung-slightly-faster': 'May be sung slightly faster',
     'broad-and-majestic': 'Broad and majestic', 'sung-slowly': 'Sung slowly',
+    'quickly-with-no-ritard': 'Quickly, with no ritard', 'maestoso-slowly': 'Maestoso & slowly',
+    'rather-quickly': 'Rather quickly', 'sung-quickly': 'Sung quickly',
+    'simply-joyously': 'Simply, joyously', 'sweetly-not-too-fast': 'Sweetly, not too fast',
+    'simply-not-too-fast': 'Simply, not too fast', 'gently-joyfully': 'Gently, joyfully',
+    'meditatively-joyfully': 'Meditatively, joyfully', 'gently-not-too-fast': 'Gently, not too fast',
+    'joyously-but-not-too-fast': 'Joyously, but not too fast', 'gently-and-evenly': 'Gently and evenly',
+    'calmly-and-unhurriedly': 'Calmly and unhurriedly', 'slowly-and-softly': 'Slowly and softly',
+    'quietly-but-with-intensity': 'Quietly, but with intensity',
 }
 DIRECTIONS = {
     **ENGLISH_DIRECTIONS,

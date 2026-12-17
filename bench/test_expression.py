@@ -126,6 +126,19 @@ class ExpressionTest(unittest.TestCase):
         mark, = expression.vector(words, _STAVES)
         self.assertEqual(mark['text'], 'Broad and majestic')
 
+    def test_tempo_qualifiers(self):
+        for text, kind in [('Quickly, with no ritard', 'quickly-with-no-ritard'),
+                           ('Maestoso & slowly', 'maestoso-slowly'),
+                           ('[Quietly, but with intensity.]', 'quietly-but-with-intensity'),
+                           ('3 times (Final time more majestic)', 'repeat'),
+                           ('Repeat 4 times, quickly, when singing 40 responses.', 'repeat')]:
+            words = [_word(t, 25 + i * 25) for i, t in enumerate(text.split())]
+            mark, = expression.vector(words, _STAVES)
+            self.assertEqual((mark['mark'], mark['text']), (kind, text))
+        words = [_word(t, x) for t, x in zip(('Not', 'too', 'fast', '(beat', 'quarters)'), (20, 45, 70, 110, 135))]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], 'Not too fast (beat quarters)')
+
     def test_repeat_with_dynamic_beyond_the_barline(self):
         words = [_word('Repeat', 525, width=45), _word('the', 574), _word('last', 598), _word('verse,', 622)]
         marks = expression.vector(words, _STAVES)

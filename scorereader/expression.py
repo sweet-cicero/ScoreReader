@@ -33,6 +33,8 @@ _REPEAT = re.compile(
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
+_FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
+_REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…‘’\'-]+”\)?')
 _REPEAT_PREFIX = re.compile(r'(?:after (?:[a-z]+ ){0,5}[a-z]+,|clergy|choir|people|cantor) ', re.I)
 _TEMPOS = frozenset({
@@ -53,13 +55,15 @@ def normalize(text: str) -> str | None:
         return english
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
         return 'sung-slowly'
-    if _COUNT.fullmatch(text):
+    if _COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if text.startswith('[') and text.endswith(']'):
         command = text[1:-1].strip()
+        if _NAMES.get(command.lower().rstrip('.')) in ENGLISH_DIRECTIONS:
+            return normalize(command)
         if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain(?: but the following ending)?', command, re.I):
             return 'repeat'
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
@@ -107,17 +111,21 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     limit = 20 if repeat or _key(first['text']) == 'sung' else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
-        if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
+        # A printer can leave a wider gap before the beat unit.
+        reach = 2 if word['text'].lower() in ('(beat', '(in') else 1.1
+        if j > start and word['x0'] - row[j - 1]['x1'] > reach * height:
             break
         token = word['text'].strip()
         if not repeat and normalize(token) not in ENGLISH_DIRECTIONS:
             token = token.rstrip(':;')
-            if token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS:
+            if (token.startswith('[') and normalize(token[1:]) in ENGLISH_DIRECTIONS
+                    and not any(w['text'].endswith(']') and len(w['text']) > 1 for w in row[j:j + 6])):
                 token = token[1:]
         if repeat and words and token in ('.', ',', ')', ']', ':'):
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,').isdigit())
+                           and token != '&'
                            and not (token == '-' and words[0].lower() == 'jubilantly')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
@@ -141,8 +149,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         if mark in ('fast', 'very-fast', 'slow', 'very-slow', 'quicker', 'quickly', 'slower'):
             # A verse number and a dash can precede a single tempo word.
             prefix = ' '.join(w['text'] for w in row[:i])
-            if re.search(r'\b(?:verse|stichos|psalm|tone|now)\b(?:\s*\d+)?(?:\s*\(\d+\))?'
-                         r'(?:\s*-\s*tone \d+)?\s*-?$', prefix, re.I):
+            if re.search(r'\b(?:verse|stichos|psalm|tone|now|prosomion)\b(?:\s*\d+)?(?:\s*\(\d+\)| & \d+)?'
+                         r'(?:\s*-\s*tone \d+)?\s*[-,]?$', prefix, re.I):
                 return False
         if after and ' '.join(w['text'] for w in row[end:end + 3]).lower() == 'no faster than':
             return False
@@ -282,7 +290,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
         row.sort(key=lambda w: w['x0'])
         end = 0
         for i, word in enumerate(row):
-            if i < end or _key(word['text']).split(' ')[0] not in _STARTS:
+            if i < end:
+                continue
+            if (_key(word['text']).split(' ')[0] not in _STARTS
+                    and not (word['text'].isdigit() and i + 1 < len(row) and row[i + 1]['text'].lower() == 'times')):
                 continue
             phrase = _phrase(row, i)
             if not phrase:
