@@ -270,6 +270,9 @@ def _target_level(symbol: dict, first: _Anchor, last: _Anchor, side: str, space:
                   levels: list, points: list[_Anchor]) -> _Anchor:
     """End a hairpin at the level printed just beyond its tip, including across a barline."""
     x = symbol['x2']
+    # A tip at the first note across a barline can precede a separate level on the second note.
+    if first.bar < last.bar and last.onset == 0:
+        return last
     if last.x > x + space or (first.bar == last.bar and last.onset < first.onset + first.length):
         return last
     for level, event, placement in levels:
