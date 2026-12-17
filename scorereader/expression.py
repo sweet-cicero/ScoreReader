@@ -19,9 +19,10 @@ _NAMES.update({
 _STARTS = {s.split()[0] for s in _NAMES} | {'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual'}
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
-    r'repeat (?:(?:(?:the|this) )?(?:[a-z]+ ){0,3}'
-    r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|troparion|kathisma|antiphon)'
+    r'repeat (?:(?:[a-z]+ ){0,4}'
+    r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|troparion|kathisma|antiphon|apolytikion|above)'
     r'|once|twice|(?:two|three|four) times|as (?:needed|necessary))'
+    r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
 _TEMPOS = frozenset({
     'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
@@ -32,7 +33,7 @@ _TEMPOS = frozenset({
 @lru_cache(maxsize=512)
 def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
-    if not text or len(text) > 80 or re.search(r'[^a-zA-ZùÙ .(),*&]', text):
+    if not text or len(text) > 128 or re.search(r'[^a-zA-ZùÙ .(),*&:]', text):
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
     # Two separate pitch letters above consecutive notes can specify an ison.
@@ -40,7 +41,7 @@ def normalize(text: str) -> str | None:
         return None
     key = re.sub(r'^d ([cs])\b', r'd\1', key)
     key = re.sub(r'^d([cs])al\b', r'd\1 al', key)
-    if _REPEAT.fullmatch(key):
+    if _REPEAT.fullmatch(key.rstrip(':')) or key == 'repeat:':
         return 'repeat'
     for prefix in _MODIFIERS:
         if key.startswith(prefix):
@@ -59,14 +60,20 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     match = None
     first = row[start]
     height = first['bottom'] - first['top']
-    for j in range(start, min(start + 6, len(row))):
+    repeat = _key(first['text']).split(' ')[0] == 'repeat'
+    for j in range(start, min(start + (20 if repeat else 6), len(row))):
         word = row[j]
         if j > start and word['x0'] - row[j - 1]['x1'] > 1.1 * height:
             break
-        token = word['text'].strip().rstrip(':;')
-        if not token or (j > start and not any(c.isalpha() for c in token)):
+        token = word['text'].strip()
+        if not repeat:
+            token = token.rstrip(':;')
+        if repeat and words and token in ('.', ',', ')', ':'):
+            words[-1] += token
+        elif not token or (j > start and not any(c.isalpha() for c in token)):
             break
-        words.append(token)
+        else:
+            words.append(token)
         text = ' '.join(words)
         mark = normalize(text)
         if mark:
@@ -125,7 +132,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             rows.append([])
         rows[-1].append(w)
     marks = []
-    for row in rows:
+    for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
         end = 0
         for i, word in enumerate(row):
@@ -143,6 +150,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             x, y = (x0 + x1) / 2, (top + bottom) / 2
             if end == i + 1:
                 y = word.get('ink_y', y)
+            refers_back = mark == 'repeat' and 'above' in text.lower().split(':')[0].split()
             choices = []
             for index, staff in enumerate(staves):
                 lines = staff['lines'] if 'lines' in staff else staff['rows']
@@ -153,8 +161,12 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 distance = abs(y - lines[2]) / space
                 if mark == 'repeat':
                     # A short system can leave the entire instruction beyond the final barline.
-                    if (x0 <= staff['x1'] + 6 * space and x1 >= staff['x1'] - 2 * space
-                            and distance <= 12 and 0.38 * space <= height <= 4.5 * space):
+                    if refers_back and y < lines[2]:
+                        continue
+                    at_end = x1 >= staff['x1'] - 2 * space
+                    if (x0 <= staff['x1'] + 9 * space and x1 >= staff['x0']
+                            and (at_end or ' ' in text) and distance <= (18 if refers_back else 12)
+                            and 0.38 * space <= height <= 4.5 * space):
                         choices.append((distance, index, space, False))
                     continue
                 if not (opening or staff['x0'] - 2 * space <= x <= staff['x1'] + 2 * space):
@@ -168,12 +180,27 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 # A long phrase starts at the affected note. Navigation commands end at the jump.
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
+                box = [x0, top, x1, bottom]
                 if opening:
                     target = staves[0]['x0']
                 elif mark == 'repeat':
-                    target = staves[index]['x1']
+                    right = staves[index]['x1']
+                    if x1 >= right - 2 * space or refers_back:
+                        target = right
+                    else:
+                        target = max(target, staves[index]['x0'])
+                    # A direction can continue below the first line. Keep the first line as its anchor.
+                    if row_num + 1 < len(rows):
+                        following = sorted(rows[row_num + 1], key=lambda w: w['x0'])
+                        tail = ' '.join(w['text'] for w in following)
+                        if (following[0]['bottom'] - bottom <= 1.6 * height
+                                and following[0]['x0'] < x1 and following[-1]['x1'] > x0
+                                and tail.lower().startswith('then ') and normalize(text + ' ' + tail) == mark):
+                            text += ' ' + tail
+                            box = [min(x0, following[0]['x0']), top, max(x1, following[-1]['x1']),
+                                   max(w['bottom'] for w in following)]
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
-                                  box=[x0, top, x1, bottom]))
+                                  box=box))
     return marks
 
 

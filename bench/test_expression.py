@@ -89,6 +89,28 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.vector([_word('repeat', 100)], _STAVES), [])
         self.assertEqual(expression.vector([_word('we', 502), *words], _STAVES), [])
 
+    def test_repeat_above_a_section(self):
+        words = [_word('repeat', 125), _word('as', 150), _word('needed', 175)]
+        mark, = expression.vector(words, _STAVES)
+        bars = {0: [dict(notes=[dict(x=136, onset=0, length=2), dict(x=270, onset=2, length=2)])]}
+        repeat, = markings.attach(_STAVES, bars, [mark])
+        self.assertEqual((repeat['bar'], repeat['onset']), (0, 0))
+
+    def test_repeat_of_the_preceding_system(self):
+        staves = _STAVES + [dict(x0=20, x1=500, lines=[240, 250, 260, 270, 280])]
+        words = [_word('Repeat', 55, 210), _word('the', 80, 210), _word('hymn', 105, 210),
+                 _word('above:', 130, 210), _word('Alleluia', 155, 210), _word('.', 180, 210)]
+        mark, = expression.vector(words, staves)
+        self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
+        self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
+
+    def test_two_line_repeat_instruction(self):
+        words = [_word('(Repeat', 510, 120), _word('the', 535, 120), _word('refrain,', 560, 120),
+                 _word('then', 510, 136), _word('continue', 535, 136), _word('below)', 560, 136)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual(mark['text'], '(Repeat the refrain, then continue below)')
+        self.assertEqual(expression.without_markings(words, [mark]), [])
+
 
 class ScanTest(unittest.TestCase):
     def test_no_ocr(self):

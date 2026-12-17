@@ -85,7 +85,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             # A caption next to a navigation sign identifies the same destination.
             continue
         bars = staff_bars.get(i, [])
-        if mark == 'repeat':
+        if mark == 'repeat' and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']:
             # The instruction and its dynamic level apply after the last voice releases the note.
             end = _end(bars)
             if end is None:
