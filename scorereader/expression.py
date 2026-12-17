@@ -468,8 +468,6 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 box = [x0, top, x1, bottom]
-                if mark in SINGER_CUES:
-                    target = x
                 if opening:
                     target = staves[0]['x0']
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
@@ -1072,15 +1070,18 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
                         abs(c['x'] - cx) <= w and abs(c['y'] - cy) <= h for c in cues):
                     continue
                 copy = dict(mark=kind, text=cue['text'], x=cx, y=cy, staff=index,
-                            box=[x, y, x + w, y + h], target_x=cx, opening=False)
+                            box=[x, y, x + w, y + h], target_x=min(cx, x + space), opening=False)
                 directions.append(copy)
                 cues.append(copy)
     for cue in cues:
-        rows = staves[cue['staff']]['rows']
+        staff = staves[cue['staff']]
+        rows = staff['rows']
         space = (rows[4] - rows[0]) / 4
-        # A cue can sit beside the printed dynamic of the affected note.
+        # A dynamic on the other side of a barline can belong to the preceding phrase.
         nearby = [m for m in levels if m['mark'] in LEVELS and abs(m['x'] - cue['x']) < 7 * space
-                  and abs(m['y'] - cue['y']) < 1.5 * space]
+                  and abs(m['y'] - cue['y']) < 1.5 * space
+                  and not any(min(m['x'], cue['x']) < bar < max(m['x'], cue['x'])
+                              for bar in staff.get('barlines', ()))]
         if nearby:
             cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
 

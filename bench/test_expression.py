@@ -111,6 +111,13 @@ class ExpressionTest(unittest.TestCase):
         words = [_word('solo', 20, 180), _word('tutti', 40, 0), _word('solo', -10, 76)]
         self.assertEqual(expression.vector(words, _STAVES), [])
 
+    def test_cue_after_a_barline(self):
+        ink = np.zeros((140, 300), np.uint8)
+        staves = [dict(rows=[90, 100, 110, 120, 130], x0=20, x1=280, barlines=[120])]
+        marks = expression.vector([_word('tutti', 130, 70, 40)], staves)
+        expression._singer_cues(ink, staves, marks, [dict(mark='p', x=100, y=70)])
+        self.assertEqual(marks[0]['target_x'], 140)
+
     def test_cue_with_a_dynamic_on_another_staff(self):
         ink = np.zeros((260, 310), np.uint8)
         staves = [dict(rows=[y + j * 10 for j in range(5)], x0=20, x1=280) for y in (85, 205)]
