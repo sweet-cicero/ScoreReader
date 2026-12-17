@@ -139,6 +139,22 @@ class MetronomeTest(unittest.TestCase):
         beat['ledgers'] = [72]
         self.assertEqual(metronome.without_beats(layers, heads), heads)
 
+    def test_scanned_limit_with_joined_beat(self):
+        import numpy as np
+
+        ink = np.zeros((250, 500), np.uint8)
+        ink[30:85, 73:75] = 1
+        ink[65:85, 50:75] = 1
+        ink[68:82, 53:72] = 0
+        words = [dict(text=word, x0=x, x1=x + width, top=30, bottom=87) for word, x, width in
+                 [('Jno', 50, 88), ('faster', 150, 123), ('than', 290, 90), ('60', 393, 56)]]
+        staff = dict(x0=20, x1=460, rows=[145, 165, 185, 205, 225])
+        layers = dict(ink=ink, space=20)
+        mark, = metronome.scan(layers, [staff], words)
+        self.assertEqual(mark['text'], '𝅗𝅥 no faster than 60')
+        ink[:] = 0
+        self.assertEqual(metronome.scan(layers, [staff], words), [])
+
     def test_scanned_approximate_rate(self):
         import numpy as np
 

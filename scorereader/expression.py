@@ -829,5 +829,5 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     directions = vector([w for w in words if _key(w['text']) != 'rit' or not _preceding_hyphen(ink, w)], staves)
     _repeat_titles(ink, words, staves, directions)
     if exe:
-        directions.extend(metronome.scan(layers, staves))
+        directions.extend(metronome.scan(layers, staves, words))
     return directions

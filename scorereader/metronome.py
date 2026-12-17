@@ -307,9 +307,12 @@ def _scan_phrase_left(rects, left, top, bottom):
                 & (abs(y + height - bottom) < 0.4 * h)]
     target = left
     count = 0
-    for x0, _, width, _, _ in sorted(map(tuple, row), reverse=True):
-        if target - x0 - width > (2.7 if not count else 0.8) * h:
+    gap = 2.7 * h
+    for x0, _, width, height, _ in sorted(map(tuple, row), reverse=True):
+        if target - x0 - width > gap:
             break
+        # The opening parenthesis before a beat can have a larger gap to the left.
+        gap = (1.2 if not count and width < 0.45 * h and height > h else 0.8) * h
         target = x0
         count += 1
     return int(target) if count >= 3 else int(left)
@@ -376,13 +379,37 @@ def beat_tops(ink, space: float) -> list[tuple[int, int]]:
     return [(int(left), int(top)) for _, left, top, _, _, _ in _scan_beats(ink, space, rects)]
 
 
-def scan(layers: dict, staves: list[dict]) -> list[dict]:
+def _scan_limits(ink, space, rects, words, staves):
+    for first, speed, than, rate in zip(words, words[1:], words[2:], words[3:]):
+        # OCR can join the beat and the first word. Verify the separate beat in the original image.
+        if (speed['text'] not in ('faster', 'slower') or than['text'] != 'than'
+                or not re.fullmatch(r'.?no', first['text']) or not re.fullmatch(r'[1-9][0-9]{1,2}', rate['text'])):
+            continue
+        if not all(0 <= b['x0'] - a['x1'] <= 2 * space and abs(b['bottom'] - a['bottom']) < space
+                   for a, b in ((first, speed), (speed, than), (than, rate))):
+            continue
+        for rect in rects:
+            left, top, width, height, _ = rect
+            if (not 0.35 * space <= width <= 1.6 * space or not 1.8 * width <= height <= 5 * width
+                    or not -0.25 * space <= first['x0'] - left <= 3 * space
+                    or abs(top + height - first['bottom']) > 0.5 * space):
+                continue
+            if beat := _scan_beat(ink, rect):
+                text = f"{beat} no {speed['text']} than {rate['text']}"
+                box = [int(left), int(top), rate['x1'], rate['bottom']]
+                if mark := _direction(staves, box, text):
+                    mark['target_x'] = _scan_phrase_left(rects, left, top, rate['bottom'])
+                    yield mark
+                    break
+
+
+def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> list[dict]:
     """Read a metronome mark above a staff only when the beat, equals sign, and digits agree."""
     import cv2
 
     ink, space = layers['ink'], layers['space']
     rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    marks = []
+    marks = list(_scan_limits(ink, space, rects, words, staves)) if words else []
     seen = set()
     for beat, left, _, x, y, w in _scan_beats(ink, space, rects):
         if (x, y) in seen:
