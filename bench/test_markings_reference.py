@@ -56,6 +56,24 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(row['key_accidentals'], [])
         self.assertEqual(row['unclear_accidentals'], [])
 
+    def test_separate_voices_at_one_pitch(self):
+        runs = []
+        for head_x, sign_x, sign in [(48, 26, 'n'), (40, 32, '#')]:
+            run = _run('Maestro', '˙', x=head_x, width=6)
+            run['chars'].extend(_run('Maestro', sign, x=sign_x)['chars'])
+            runs.append(run)
+        row = _page(runs)
+        self.assertEqual([(m['mark'], m['target_x']) for m in row['marks']],
+                         [('natural', 51), ('sharp', 43)])
+
+    def test_cancel_old_key_before_two_flats(self):
+        run = _run('Petrucci', 'n', x=20, y=80)
+        run['chars'].extend(_run('Petrucci', 'b', x=26, y=90)['chars'])
+        run['chars'].extend(_run('Petrucci', 'b', x=32, y=82.5)['chars'])
+        row = _page([run, _run('Petrucci', 'œ', x=48, y=82.5)])
+        self.assertEqual(row['marks'], [])
+        self.assertEqual([m['mark'] for m in row['key_accidentals']], ['natural', 'flat', 'flat'])
+
     def test_lyric_macron(self):
         row = _page([_run('Maestro', '-', y=72), _run('Times', 'e', y=80, size=12),
                      _run('Petrucci', '-', x=20, y=68), _run('Times', 'e', x=20, y=80, size=12)])

@@ -183,7 +183,12 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
     for sign in sorted(signs, key=lambda s: s['x']):
         x, y, size = sign['x'], sign['y'], sign['size']
         same_pitch = [h for h in heads if abs(h['y'] - y) < size * 0.05 and 0 < h['x'] - x <= size]
-        note = min(same_pitch, key=lambda h: h['x'], default=None)
+        # A PDF can draw each voice separately. Its adjacent sign and head can
+        # belong together even when the other voice has a closer head.
+        note = sign.pop('_paired', None) or min(same_pitch, key=lambda h: h['x'], default=None)
+        if sign.pop('_signature', False):
+            keys.append(sign)
+            continue
         # A signature starts after the clef and precedes the first chord.
         preceding_clefs = [
             c for c in clefs if
@@ -208,6 +213,30 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         else:
             unclear.append(sign)
     return local, keys, unclear
+
+
+def _check_run(entries: list[dict]) -> None:
+    """Use the PDF text run to distinguish a voice from a change of key."""
+    if len(entries) == 2:
+        head, sign = entries
+        if (head['mark'] == 'head' and sign['mark'] in _ACCIDENTALS
+                and abs(head['y'] - sign['y']) < sign['size'] * 0.05
+                and 0 < head['x'] - sign['x'] < 1.5 * sign['size']):
+            sign['_paired'] = head
+        return
+    # A natural cancels the old key. A sequence of fourths and fifths gives
+    # the new key. The first note can be on the same line as the last sign.
+    if len(entries) < 3 or entries[0]['mark'] != 'natural':
+        return
+    kind = entries[1]['mark']
+    if kind not in ('flat', 'sharp') or any(s['mark'] != kind for s in entries[1:]):
+        return
+    size = entries[0]['size']
+    if not all(0.15 * size < b['x'] - a['x'] < 0.45 * size for a, b in zip(entries, entries[1:])):
+        return
+    if all(0.33 * size < abs(b['y'] - a['y']) < 0.55 * size for a, b in zip(entries[1:], entries[2:])):
+        for sign in entries:
+            sign['_signature'] = True
 
 
 def _above_vowel(mark: dict, spans: list[dict]) -> bool:
@@ -236,6 +265,7 @@ def _page(spans: list[dict]) -> dict:
         if font not in _FONTS:
             marks.extend(_text_marks(span))
             continue
+        entries = []
         for code, _, (x, y), box in span['chars']:
             width = box[2] - box[0]
             mark = _glyph(font, code, width / size)
@@ -256,6 +286,11 @@ def _page(spans: list[dict]) -> dict:
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
                 continue
             target.append(entry)
+            if entries and abs(entry['y'] - entries[-1]['y']) > size * 1.5:
+                _check_run(entries)
+                entries = []
+            entries.append(entry)
+        _check_run(entries)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear}
