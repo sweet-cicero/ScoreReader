@@ -3,7 +3,7 @@
 import unittest
 
 from scorereader.dynamics import attach
-from scorereader.music import agree_lengths, has_unison_stems, normalize_choral_voice, staff_columns
+from scorereader.music import agree_lengths, has_unison_stems, normalize_choral_voice, rest_gap_start, staff_columns
 
 
 class ScanVoiceTest(unittest.TestCase):
@@ -122,3 +122,21 @@ class LedgerRhythmTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.read(**change)['length'], 3)
         self.assertTrue(self.read(crisp_page=True)['head']['hollow'])
+
+
+class RestGapTest(unittest.TestCase):
+    def setUp(self):
+        self.block = dict(kind='block', length=2, sits=True, hangs=False, x0=150)
+        self.rest = dict(voice=1, onset=1, length=1, x=100, rest=True)
+
+    def test_half_rest_after_quarter_rest(self):
+        self.assertEqual(rest_gap_start([self.rest], self.block, 1, 1, 4), 2)
+
+    def test_keep_conflicting_gaps(self):
+        for change in (dict(voice=2), dict(x=170), dict(onset=2), dict(length=2), dict(rest=False)):
+            with self.subTest(change=change):
+                notes = [dict(self.rest, **change)]
+                self.assertEqual(rest_gap_start(notes, self.block, 1, 1, 4), 1)
+        for change in (dict(kind='quarter'), dict(length=4), dict(hangs=True), dict(sits=False)):
+            block = dict(self.block, **change)
+            self.assertEqual(rest_gap_start([self.rest], block, 1, 1, 4), 1)

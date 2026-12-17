@@ -268,6 +268,18 @@ def has_unison_stems(head: dict, space: float, staff_heads: list[dict] | None = 
     )
 
 
+def rest_gap_start(notes: list[dict], block: dict, voice: int, begin: Fraction, until: Fraction) -> Fraction:
+    """Keep an explicit rest before a block rest in the same voice."""
+    if block.get('kind') != 'block' or block.get('length') != 2 or not block.get('sits') or block.get('hangs'):
+        return begin
+    cursor = begin
+    for note in notes:
+        if (note.get('rest') and note['voice'] == voice and note['onset'] == cursor
+                and note['length'] > 0 and note.get('x') is not None and note['x'] < block['x0']):
+            cursor += note['length']
+    return cursor if until - cursor == 2 else begin
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
     """Keep one melody on an open choral staff in voice 1."""
     # Later systems can contain divisi even when this staff has one melody.
