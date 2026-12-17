@@ -1513,6 +1513,15 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                                or (name in glyph_maps and kind is None)):
             ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
             family = name.split('+')[-1]
+            # Encore prints the two strokes and the two dots as separate Anastasia glyphs.
+            if family == 'Anastasia':
+                size = sign['size']
+                if ch in ('Ó', '”') and abs(sign['wide'] - 0.455 * size) < 0.002 * size:
+                    music.extend(dict(sign, kind='bar', x=sign['x'] + offset * size) for offset in (0.2155, 0.38))
+                    continue
+                if ch == '{' and abs(sign['wide'] - 0.126 * size) < 0.002 * size:
+                    music.extend(dict(sign, kind='repeat dot', y=sign['y'] - offset * size) for offset in (0.632, 0.37))
+                    continue
             # A Maestro subset can map the combined mp to Greek capital omicron.
             if family == 'Maestro' and ch == '\u039f' and abs(sign['wide'] - 0.859 * sign['size']) < 0.002 * sign['size']:
                 kind = 'dynamic mp'
