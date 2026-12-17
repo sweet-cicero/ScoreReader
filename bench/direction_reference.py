@@ -462,6 +462,22 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
     return labels
 
 
+def _numbered_level(x, y, visible):
+    """Read the number to the left of a level in a repeat instruction."""
+    for span in visible:
+        chars, size = span['chars'], span['size']
+        if len(chars) < 15 or not any(abs(c[2][1] - y) < 0.6 * size for c in chars):
+            continue
+        text = ''.join(chr(c[0]) for c in chars)
+        match = re.search(r'\bsing\s+three\s+times,\s*(1\s+),\s*(2\s+),\s*(3\s+)\)', text, re.I)
+        if match:
+            for n in (1, 2, 3):
+                digit = chars[match.start(n)]
+                if abs(digit[2][1] - y) < 0.6 * size and digit[3][2] <= x < chars[match.end(n)][2][0]:
+                    return n
+    return None
+
+
 def _phrase_start(name, x, y, visible):
     """Keep the position of the abbreviation and time the direction from the first word."""
     if name in ('cresc.', 'dim.'):
@@ -506,10 +522,13 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 continue
             if events is None:
                 events = list(_events(spans, geometry, staff, short[staff]))
+            number = _numbered_level(x, y, visible) if name in _LEVELS else None
             x = _phrase_start(name, x, y, visible)
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
+            if number:
+                aligned = [(nx, ny, bar, t) for nx, ny, bar, t, _, _ in events if bar == t == 0]
             if len(aligned) != 1:
                 continue
             nx, ny, bar, onset = aligned[0]
@@ -521,6 +540,8 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                                      and abs(y - earlier['y']) < 2 * space for earlier in marks):
                     continue
             anchor = {key: mark[key] for key in ('mark', 'x', 'y', 'size', 'text') if key in mark}
+            if number:
+                anchor['pass_number'] = number
             if name in _WEDGES:
                 ends = [(b, t, count) for x2, _, b, t, _, count in events
                         if 'x2' in mark and abs(x2 - mark['x2']) < 0.8 * space]

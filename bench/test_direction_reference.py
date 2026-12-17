@@ -57,6 +57,16 @@ class DirectionReferenceTest(unittest.TestCase):
             result, = assignments([mark], self.spans + [phrase], self.paths)
             self.assertEqual((result['x'], result['bar'], result['onset']), (140, 0, onset))
 
+    def test_numbered_level_starts_with_the_repeated_music(self):
+        text = '(Sing three times, 1    , 2    , 3    )'
+        chars = [(ord(c), 0, (4*i, 62), (4*i, 54, 4*i + 4, 62)) for i, c in enumerate(text)]
+        phrase = dict(font='Times', size=10, chars=chars)
+        marks = [dict(mark=m, x=text.index(str(n))*4 + 9, y=60)
+                 for n, m in enumerate(('p', 'mp', 'mf'), 1)]
+        result = assignments(marks + [self.level], self.spans + [phrase], self.paths)
+        self.assertEqual([(m.get('pass_number'), m['onset']) for m in result],
+                         [(1, 0), (2, 0), (3, 0), (None, 3)])
+
     def test_original_geometry_replaces_assignments(self):
         labels = [dict(self.tempo, voice=2, onset=12, bar=7, staff=8), self.level]
         tempo, level = assignments(labels, self.spans, self.paths)
