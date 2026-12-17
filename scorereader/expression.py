@@ -699,6 +699,33 @@ def _lower_loop(letter) -> bool:
     return False
 
 
+def _repeated_modifier(ink, words: list[dict]) -> None:
+    """Verify the two copies of poco when OCR gives different readings in one phrase."""
+    import cv2
+    import numpy as np
+
+    from .dynamics import word_mark
+
+    for first, link, second, change in zip(words, words[1:], words[2:], words[3:]):
+        if link['text'].lower() != 'a' or not word_mark(change['text']):
+            continue
+        pair = [first, second]
+        known = [w for w in pair if w['text'].lower() == 'poco']
+        if len(known) != 1:
+            continue
+        if any((w['top'], w['bottom']) != (first['top'], first['bottom']) for w in (link, second, change)):
+            continue
+        crops = [ink[w['top']:w['bottom'], max(0, round(w['x0'])):round(w['x1'])] for w in pair]
+        widths = [crop.shape[1] for crop in crops]
+        if min(widths) < 0.85 * max(widths) or not all(crop.any() and not crop.all() for crop in crops):
+            continue
+        samples = [cv2.GaussianBlur(cv2.resize(crop.astype(np.float32), (80, 32)), (7, 7), 1)
+                   for crop in crops]
+        score = cv2.matchTemplate(samples[0], samples[1], cv2.TM_CCOEFF_NORMED)[0, 0]
+        if score >= 0.90:
+            first['text'] = second['text'] = known[0]['text']
+
+
 def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool = True) -> list[dict]:
     import os
     import subprocess
@@ -767,6 +794,7 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
                 text = retry[0][0]
         words.append(dict(x0=x + (left - pad) * w / widths[i], x1=x + (left + width - pad) * w / widths[i],
                           top=y, bottom=y + h, text=text))
+    _repeated_modifier(ink, words)
     return words
 
 

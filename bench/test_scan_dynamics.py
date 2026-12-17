@@ -142,6 +142,25 @@ def test_faint_capital_f() -> None:
         assert [mark['mark'] for mark in found] == (['f'] if crossbar else []), found
 
 
+def test_repeated_modifier() -> None:
+    from scorereader.expression import _repeated_modifier
+    from scorereader.vector_dynamics import text_marks
+
+    for first in ('poco', 'solo'):
+        ink = np.zeros((60, 290), np.uint8)
+        words = []
+        for text, left, right in [(first, 5, 78), ('a', 88, 108), ('poco', 118, 191), ('cresc.', 201, 287)]:
+            cv2.putText(ink, text, (left, 33), FONT, 0.8, 1, 2)
+            words.append(dict(text=text, top=12, bottom=43, x0=left, x1=right))
+        words[0]['text'] = 'pocCo'
+        _repeated_modifier(ink, words)
+        changes, other = text_marks(words)
+        assert len(changes) == 1, changes
+        expected = 'poco a poco cresc.' if first == 'poco' else 'poco cresc.'
+        assert changes[0]['text'] == expected, changes
+        assert len(other) == (0 if first == 'poco' else 2), other
+
+
 def test_short_words() -> None:
     from xml.etree import ElementTree
 
@@ -352,6 +371,7 @@ if __name__ == '__main__':
     test_script_piano()
     test_pencil_over_print()
     test_faint_capital_f()
+    test_repeated_modifier()
     test_short_words()
     test_large_forte()
     test_handwritten_words()
