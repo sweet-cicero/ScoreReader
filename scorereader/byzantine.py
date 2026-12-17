@@ -691,6 +691,25 @@ def _is_byz_font(fontname: str, family: str) -> bool:
     return False
 
 
+# Some PDF producers assign four consecutive Unicode values to different EZ Psaltica glyphs.
+# The advance in em units separates each full note from the mark with the same code.
+_EZ_ALIASES = {
+    0x3C: (1.465, 0x4F),  # oligon with kentemata above
+    0x3D: (1.515, 0x6F),  # oligon with kentemata below
+    0x3E: (1.965, 0x50),  # ison with kentemata
+    0x3F: (1.319, 0x70),  # petasti with ison
+}
+
+
+def _ez_psaltica_code(code: int, char: dict) -> int:
+    if code in _EZ_ALIASES and char.get('size'):
+        width, note = _EZ_ALIASES[code]
+        advance = char.get('adv', char['x1'] - char['x0']) / char['size']
+        if abs(advance - width) < 0.005:
+            return note
+    return code
+
+
 def _ez_code(ch: str, gid_map: dict[int, int] | None = None) -> int:
     if gid_map and ch.startswith('(cid:') and ch.endswith(')'):
         try:
@@ -1954,6 +1973,8 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
                 x0_f = float(c['x0'])
                 bot_f = float(c['bottom'])
                 nfn = _norm_font(c['fontname'])
+                if nfn == 'EZPsaltica':
+                    code = _ez_psaltica_code(code, c)
                 # Skip stacked fake-bold duplicate glyphs stamped at the same (x0, bottom) anywhere on the page
                 if family == 'EZ':
                     prev_pts = seen_ez_pos.setdefault((nfn, code), [])

@@ -66,6 +66,25 @@ def _page(symbols):
 
 
 class CompoundPageTest(unittest.TestCase):
+    def test_shared_character_codes_use_the_printed_note_width(self):
+        page = _page(list('0000000000<=>?'))
+        for char, width in zip(page.chars[-4:], (1.465, 1.515, 1.965, 1.319)):
+            char['adv'] = char['size'] * width
+        with patch('pdfplumber.open') as reader:
+            reader.return_value.__enter__.return_value.pages = [page]
+            result = byzantine.read_byzantine_page('chant.pdf', 1)
+        notes = [n for bar in result['parts'][0] for n in bar['notes']]
+        self.assertEqual(len(notes), 17)
+        self.assertEqual([n['midi'] - notes[9]['midi'] for n in notes[10:]], [2, 3, 5, 7, 7, 9, 9])
+        self.assertEqual(check_exports(result['parts'], result['names']), {})
+        self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_keep_distinct_glyphs_with_the_same_codes(self):
+        for char, width in zip(_page('<=>?').chars, (0, 1.578, 0, 0.084)):
+            char['adv'] = char['size'] * width
+            code = ord(char['text']) - 0xF000
+            self.assertEqual(byzantine._ez_psaltica_code(code, char), code)
+
     def _read_pages(self, ending, start):
         pages = [_page(['0'] * 10 + [ending])]
         if start:
