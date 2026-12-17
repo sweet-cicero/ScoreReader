@@ -123,7 +123,7 @@ NEANES_STEPS: dict[int, tuple[int, ...]] = {
     0xE046: (6,),       # petasti + kentema + hypsili right (+6)
     0xE047: (7,),       # petasti + kentema + hypsili left (+7)
     # Oxeia / rare variants (0xE060..0xE06F)
-    0xE060: (-1, -1),   # petasti + elaphron / descending ornament (-1, -1, verified on N-Theodore)
+    0xE060: (-1,),      # The apostrophos on a petasti descends one step. The running elaphron has its own sign.
     0xE061: (1,),
     0xE062: (2,),
     # Kentemata & 2-note compounds (0xE080..0xE08F)

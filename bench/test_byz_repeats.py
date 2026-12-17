@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from bench.audit_markings import check_exports
-from scorereader import byz_repeats
+from scorereader import byz_repeats, byzantine
 
 
 def _word(text, x, y):
@@ -16,6 +16,29 @@ def _word(text, x, y):
 
 
 class ByzantineRepeatTest(unittest.TestCase):
+    @staticmethod
+    def _neanes(codes):
+        items = [dict(font='Neanes', code=code, size=16, x0=x, cx=x + 8, x1=x + 16)
+                 for x, code in codes]
+        rows = [dict(y=50, items=items)]
+        return byzantine._attach_modifiers_and_emit(rows, 'Neanes', 32, 'diatonic_di')[0]
+
+    def test_apostrophos_on_petasti_descends_one_step(self):
+        events = self._neanes([(20, 0xE060), (50, 0xE021)])
+        self.assertEqual([(e['dia'], e['length']) for e in events], [(31, 1), (30, 1)])
+
+    def test_held_petasti_before_a_running_elaphron_and_repeat(self):
+        # The sixth resurrection prokeimenon ends with six beats on “come to save us.”
+        events = self._neanes([(20, 0xE060), (24, 0xE0D1), (50, 0xE025),
+                               (90, 0xE042), (120, 0xE021), (123, 0xE0D0)])
+        self.assertEqual([e['dia'] for e in events], [31, 30, 29, 31, 30])
+        self.assertEqual([e['length'] for e in events], [Fraction(3, 2), Fraction(1, 2), 1, 1, 2])
+        parts, names, notes = byzantine._build_bars_and_ison(events, 0, {})
+        repeat = dict(mark='repeat', staff=0, text='(Twice)', placement='below')
+        result, = byz_repeats.attach(parts, notes, [repeat])
+        self.assertEqual((result['bar'], result['onset']), (0, 6))
+        self.assertEqual(check_exports(parts, names), {})
+
     def test_missing_font_descent(self):
         for baseline, expected_y in [(300, 77.5), (302, 75)]:
             char = dict(fontname='Serif', text='T', top=70, y0=300, upright=True,
