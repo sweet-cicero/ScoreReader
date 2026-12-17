@@ -74,6 +74,35 @@ class PairedNotesTests(unittest.TestCase):
         paired_notes._half_chords(top, lower, 20)
         self.assertTrue(all(h['hollow'] for h in pair))
 
+    def test_wedge_across_two_quarters_between_half_chords(self):
+        top = [_head(x, p, stem, False) for x in (60, 260, 360) for p, stem in ((0, 'up'), (-2, 'down'))]
+        first, second = (_head(x, 0, 'up', False) for x in (160, 210))
+        for head in (first, second):
+            head.update(tails={'up': 1})
+            head['stems'][0]['beam_only'] = True
+        first['slur_start'] = True
+        held = _head(160, -1, 'down')
+        lower = [_head(x, 0, 'up', x < 360, staff=1) for x in (60, 160, 260, 360)]
+        heads = top + [first, held, second] + lower
+
+        def check_change(expected):
+            paired_notes.recover(self.layers, heads, self.bars)
+            self.assertEqual([h['hollow'] for h in top], [expected] * 4 + [False, False])
+            self.assertEqual([h['tails']['up'] for h in (first, second)], [int(not expected)] * 2)
+            self.assertTrue(held['hollow'])
+
+        # A real beam stops at the second stem.
+        check_change(False)
+        second['stems'][0]['marks'] = [dict(right=True, far=1.5, thick=0.22)]
+        lower[2]['hollow'] = False
+        check_change(False)
+        lower[2]['hollow'] = True
+        lower[1]['cx'] += 30
+        check_change(False)
+        lower[1]['cx'] -= 30
+        check_change(True)
+        check_change(True)
+
     def test_ledger_note_keeps_a_connected_stem(self):
         high = _head(100, 7, 'up', staff=1)
         high['stems'][0].update(lost=True, x=110)

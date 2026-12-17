@@ -73,6 +73,46 @@ def _half_chords(top: list[list[dict]], bottom: list[list[dict]], space: float) 
                 head['hollow'] = True
 
 
+def _shared_halves(top: list[list[dict]], bottom: list[list[dict]], space: float) -> None:
+    """Check two short chords and a false beam against three tenor half notes."""
+    if len(bottom) < 4 or len(top) != len(bottom) + 1:
+        return
+    for i in range(len(bottom) - 3):
+        before, pair, single, after, following = top[i:i+5]
+        if ([len(col) for col in top[i:i+4]] != [2, 2, 1, 2]
+                or any(len(col) != 1 or _duration(col) != 2 for col in bottom[i:i+3])
+                or any(abs(a[0]['cx'] - b[0]['cx']) > space
+                       for a, b in zip((before, pair, after, following), bottom[i:i+4]))
+                or any(len(h['stems']) != 1 for col in top[i:i+4] for h in col)):
+            continue
+        # Both outer chords lie on staff lines. The lines can fill the openings.
+        if (any({h['stems'][0]['direction'] for h in col} != {'up', 'down'} for col in (before, pair, after))
+                or any(h['hollow'] or any((h.get('tails') or {}).values())
+                       or abs(h['place'] - 2 * round(h['place'] / 2)) > 0.3 for h in before + after)):
+            continue
+        first, held = sorted(pair, key=lambda h: h['cy'])
+        second = single[0]
+        if (not held['hollow'] or held['stems'][0]['direction'] != 'down'
+                or any(h['hollow'] or h.get('flag_ink') or h['stems'][0]['direction'] != 'up'
+                       or (h.get('tails') or {}).get('up') != 1
+                       or not h['stems'][0].get('beam_only') for h in (first, second))
+                or not first.get('slur_start')
+                or not any(m.get('right') and m.get('far', 0) >= 1.2 and m.get('thick', 1) < 0.3
+                           for m in second['stems'][0].get('marks', ()))):
+            continue
+        # The stroke continues past both stems. The middle quarter divides the half note equally.
+        x = [col[0]['cx'] for col in (before, pair, after, following)]
+        gaps = [b - a for a, b in pairwise(x)]
+        if (min(gaps) < 4 * space or max(gaps) > 1.3 * min(gaps)
+                or abs(second['cx'] - (x[1] + x[2]) / 2) > space / 2):
+            continue
+        for head in before + after:
+            head['hollow'] = True
+        for head in (first, second):
+            head['tails']['up'] = 0
+        return
+
+
 def _lost_stem(ink: np.ndarray, bottom: list[list[dict]], space: float) -> None:
     """Keep a whole note when a detached pencil stroke points at the ledger line."""
     if len(bottom) < 3 or len(bottom[0]) != 2 or len(bottom[1]) != 1:
@@ -186,10 +226,15 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
             row = [h for h in heads if h['staff'] == i and a < h['cx'] < b]
             peer = [h for h in heads if h['staff'] == i + 1 and c < h['cx'] < d]
             _broken_upstems(row, layers.get('strokes', []), space)
-            if not row or not peer or any(h.get('dot') or any((h.get('tails') or {}).values()) for h in row + peer):
+            if not row or not peer or any(h.get('dot') for h in row + peer):
+                continue
+            upper, lower = _columns(row, space), _columns(peer, space)
+            if any(any((h.get('tails') or {}).values()) for h in peer):
+                continue
+            _shared_halves(upper, lower, space)
+            if any(any((h.get('tails') or {}).values()) for h in row):
                 continue
             added.extend(_displaced_whole(layers['ink'], staff, row, peer))
-            lower = _columns(peer, space)
             _lost_stem(layers['ink'], lower, space)
-            _half_chords(_columns(row, space), lower, space)
+            _half_chords(upper, lower, space)
     return added
