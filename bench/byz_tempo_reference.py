@@ -18,6 +18,14 @@ _SIGNS = {
     89: ('agogi-metria', '𝂝'),
     44: ('agogi-gorgi', '𝂟'),
     46: ('agogi-gorgoteri', '𝂠'),
+    132: ('agogi-poli-argi', '𝂚'),
+    133: ('agogi-argoteri', '𝂛'),
+    134: ('agogi-argi', '𝂜'),
+    135: ('agogi-metria', '𝂝'),
+    136: ('agogi-mesi', '𝂞'),
+    137: ('agogi-gorgi', '𝂟'),
+    138: ('agogi-gorgoteri', '𝂠'),
+    139: ('agogi-poli-gorgi', '𝂡'),
 }
 _SUBSET = re.compile(r'X[0-9A-Fa-f]{8}')
 # The EZ Psaltica pitch letters in a martyria can appear on a line above the melody.
@@ -26,6 +34,11 @@ _MARTYRIA = {77, 79, 81, 82, 84, 86, 88, 97}
 
 def _font(name: str) -> str:
     return name.split('+')[-1].replace('-', '').replace(' ', '').removesuffix('Regular')
+
+
+def _neanes(font: str) -> bool:
+    # MuPDF gives only the object number for an embedded Type 3 font.
+    return font.startswith(('Neanes', 'Type3('))
 
 
 def _opening_tempo(mark: dict, neumes: list[tuple]) -> bool:
@@ -52,6 +65,13 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
             continue
         font = _font(span['font'])
         chars = span['chars']
+        if _neanes(font):
+            for code, gid, origin, (left, top, right, bottom) in chars:
+                if 0xe120 <= code <= 0xe127 and 132 <= gid <= 139:
+                    # The inline sign occupies one em above the baseline.
+                    box = (left, origin[1] - (bottom - top), right, origin[1])
+                    signs.append((gid, box, False))
+            continue
         if font == 'EZPsaltica':
             neumes.extend(box for code, gid, _, box in chars
                           if gid not in _MARTYRIA and code not in (32, 0xf020)
@@ -63,7 +83,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 unknown = font != 'EZSpecialI'
                 if unknown and (code != 0xfffd or gid != 89):
                     continue
-                if gid in _SIGNS:
+                if gid < 132 and gid in _SIGNS:
                     signs.append((gid, box, unknown))
             continue
         text = ''.join(chr(c[0]) for c in chars)
@@ -104,8 +124,10 @@ def _pages(path: Path):
         with pymupdf.open(path) as doc:
             for number, page in enumerate(doc, 1):
                 try:
-                    fonts = {_font(f[3]) for f in page.get_fonts()}
-                    check = 'EZSpecialI' in fonts or any(_SUBSET.fullmatch(f) for f in fonts)
+                    faces = page.get_fonts()
+                    fonts = {_font(f[3]) for f in faces}
+                    check = ('EZSpecialI' in fonts or any(_SUBSET.fullmatch(f) or _neanes(f) for f in fonts)
+                             or any(f[2] == 'Type3' for f in faces))
                     marks = tempo_marks(_visible_spans(page)) if check else []
                     yield dict(pdf=str(path), page=number, coverage='partial' if marks else 'unsupported', marks=marks)
                 except Exception as exc:

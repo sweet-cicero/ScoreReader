@@ -83,7 +83,9 @@ The `without_assignment` count identifies how many reference marks lack these fi
 
 ### Byzantine tempo signs
 
-Use PyMuPDF to check six tempo signs in the EZ Special I font.
+Use PyMuPDF to check six EZ Special I signs and eight inline Neanes signs.
+The [SBMuFL glyph list](https://raw.githubusercontent.com/neanes/sbmufl/master/metadata/glyphnames.json) gives the Neanes codes and their Unicode equivalents.
+For Neanes Type 3 fonts, the generator checks the private code range and identifies the sign by its glyph ID.
 The reference generator reads the embedded glyph IDs and nearby numbers.
 The reader uses the PDF character map.
 The [Unicode Byzantine Musical Symbols chart](https://www.unicode.org/charts/PDF/U1D000.pdf) shows the agogi signs.
@@ -106,7 +108,7 @@ For other signs, check the printed page for the target note, voice, and onset.
 The comparison returns a nonzero exit code for partial or unsupported pages even if all labels match.
 
 The target check reads each page with a labeled agogi again.
-It uses visible EZ Psaltica glyph boxes to identify the next neume independently.
+It uses visible EZ Psaltica or Neanes glyph boxes to identify the next neume independently.
 For a compound neume, the agogi applies to the first note.
 After the last neume, the check uses the final release.
 The `target` field contains the printed row index and glyph box, or `null` for a final release.

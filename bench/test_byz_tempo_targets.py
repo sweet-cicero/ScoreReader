@@ -24,6 +24,14 @@ def _result(notes, label, **options):
 
 
 class ByzantineTempoTargetTest(unittest.TestCase):
+    def test_neanes_type3_melody(self):
+        position = (100, 60)
+        box = (100, 45, 120, 65)
+        melody = dict(font='Type3 (38 0 R)', chars=[(0xe000, 3, position, box)])
+        modifier = dict(font='Type3 (38 0 R)', chars=[(0xe0a0, 81, (40, 60), (40, 45, 60, 65))])
+        self.assertEqual(melody_rows([modifier, melody], 20), self.rows)
+        self.assertEqual(melody_rows([modifier, dict(melody, font='Times')], 20), [])
+
     def setUp(self):
         self.rows = melody_rows([_span(76)], 20)
         self.label = _label()

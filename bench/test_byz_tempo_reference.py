@@ -22,6 +22,13 @@ def _neumes(top, count=4, left=0):
 
 
 class ByzantineTempoReferenceTest(unittest.TestCase):
+    def test_neanes_type3_uses_the_glyph_id_and_baseline(self):
+        char = (0xe124, 136, (10, 36), (10, 24, 22, 40))
+        span = dict(font='Type3 (48 0 R)', chars=[char])
+        sign, = tempo_marks([span])
+        self.assertEqual((sign['mark'], sign['text'], sign['y']), ('agogi-mesi', '𝂞', 28))
+        self.assertEqual(tempo_marks([dict(span, font='Times'), _sign(136), _sign(136, 'Type3 (1 0 R)')]), [])
+
     def test_regular_font_suffix_on_sign_and_melody(self):
         neumes = dict(_neumes(20, left=25), font='ABCDEF+EZ-Psaltica-Regular')
         sign = _sign(46, font='ABCDEF+EZ-Special-I-Regular')

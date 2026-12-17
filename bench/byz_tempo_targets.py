@@ -7,7 +7,7 @@ import json
 from math import isclose
 from pathlib import Path
 
-from bench.byz_tempo_reference import _font, _MARTYRIA
+from bench.byz_tempo_reference import _font, _MARTYRIA, _neanes
 from bench.compare_markings import _distance
 from bench.markings_reference import _visible_spans
 
@@ -18,6 +18,9 @@ _QUANTITIES = {
     5, 6, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 30, 39, 40, 47, 48, 49,
     51, 52, 53, 54, 55, 56, 58, 70, 71, 72, 73, 76, 98, 103, 104,
 }
+# Neanes embeds the quantity signs before the qualitative signs.
+_NEANES_QUANTITIES = {3, 4, 5, 6, 7, 8, 9, 10, 19, 20, 26, 28, 29, 30, 31, 32,
+                      41, 42, 43, 44, 45, 46, 56, 58, 68, 69, 70, 71, 72, 73, 75, 76, 77, 78}
 
 
 def melody_rows(spans: list[dict], size: float) -> list[list[tuple]]:
@@ -28,10 +31,13 @@ def melody_rows(spans: list[dict], size: float) -> list[list[tuple]]:
         if span.get('type') == 3 or not span.get('opacity', 1):
             continue
         font = _font(span['font'])
-        for code, gid, _, box in span['chars']:
+        for code, gid, origin, box in span['chars']:
             if code in (32, 0xf020):
                 continue
-            if font == 'EZPsaltica' and gid in _QUANTITIES and box[2] > box[0]:
+            if (_neanes(font) and 0xe000 <= code <= 0xe08b and gid in _NEANES_QUANTITIES
+                    and box[2] > box[0]):
+                boxes.add((box[0], origin[1] - (box[3] - box[1]), box[2], origin[1]))
+            elif font == 'EZPsaltica' and gid in _QUANTITIES and box[2] > box[0]:
                 boxes.add(tuple(box))
             elif font == 'EZPsaltica' and gid in _MARTYRIA:
                 pitches.append(box)
