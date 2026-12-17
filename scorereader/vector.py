@@ -46,6 +46,7 @@ PARENTHESIZED = {
     'Maestro': {'a': 'sharp', '[': 'sharp', 'A': 'flat', 'N': 'natural'},
     'Petrucci': {'a': 'sharp', 'A': 'flat', 'N': 'natural'},
     'EngraverFontSet': {'A': 'flat', 'N': 'natural'},
+    'EngraverFontExtras': {'A': 'flat', 'a': 'sharp'},
 }
 # The signs of a SMuFL font (Leland, Bravura, FinaleMaestro), by their code point.
 SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
@@ -1449,11 +1450,14 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
         elif _is_special_music(name):
             music_fonts.add(name)
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
-            # Finale EngraverFontExtras puts microtonal flat (b↑, used in key signatures/accidentals) at 'j' / U+F06A.
             if text == '\u2122':
                 kind = 'dot'
-            elif 'EngraverFontExtras' in name and text in ('j', '\uf06a'):
-                kind = 'flat'
+            elif 'EngraverFontExtras' in name:
+                # Keep the printed arrow. Its tuning depends on the chant tradition.
+                ch = chr(ord(text) - 0xF000) if len(text) == 1 and 0xF000 <= ord(text) <= 0xF0FF else text
+                kind = {'j': 'flat', 'L': 'sharp'}.get(ch)
+                if kind:
+                    sign['accidental'] = 'flat-up' if kind == 'flat' else 'sharp-down'
             else:
                 kind = None
         elif name in auto_pua_sonata:
@@ -1483,7 +1487,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if text.strip() and not _is_byzantine(name):
                 plain.append(char)
             continue
-        if name in codecs and len(text) == 1:
+        if (name in codecs or 'EngraverFontExtras' in name) and len(text) == 1:
             ch = chr(ord(text) - 0xF000) if 0xF000 <= ord(text) <= 0xF0FF else text
             accidental = PARENTHESIZED.get(name.split('+')[-1], {}).get(ch)
             if accidental:
@@ -2405,7 +2409,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             head['local_signs'].sort(key=lambda s: s['x'], reverse=True)
             sign = head['local_signs'][0]
             head['sign'] = {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
-            if sign.get('parentheses'):
+            if sign.get('accidental'):
+                head['accidental'] = sign['accidental']
+            # Finale can print an arrow directly over an accidental in parentheses.
+            if any(s.get('parentheses') and s['kind'] == sign['kind'] for s in head['local_signs']):
                 head['parentheses'] = True
     # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
     grace_heads: list[dict] = []

@@ -17,6 +17,18 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_arrows_and_overprinted_parentheses(self):
+        chars = [dict(text=ch, fontname='EngraverFontExtras', x0=x, x1=x + width, size=20, y0=0,
+                      bottom=110, matrix=(1, 0, 0, 1, 0, 0))
+                 for ch, x, width in [('A', 80, 12), ('j', 84, 5), ('L', 110, 6), ('\uf06a', 138, 5)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        result = _page([*signs, *[_sign('head black', x, 110) for x in (94, 118, 145)]])
+        self.assertEqual([(n['accidental'], n['alter']) for n in result['notes']],
+                         [('flat-up', -1), ('sharp-down', 1), ('flat-up', -1)])
+        xml = ElementTree.fromstring(result['musicxml'])
+        self.assertEqual([(v.text, v.get('parentheses')) for v in xml.iter('accidental')],
+                         [('flat-up', 'yes'), ('sharp-down', None), ('flat-up', None)])
+
     def test_melody_natural_before_ison(self):
         result = _page([
             _sign('sharp', 61, 100, 4), _sign('sharp', 67, 107.5, 4), _sign('head black', 80, 110),
