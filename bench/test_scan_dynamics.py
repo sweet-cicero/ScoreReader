@@ -129,6 +129,29 @@ def test_pencil_over_print() -> None:
     assert [mark['mark'] for mark in sorted(found, key=lambda mark: mark['x'])] == ['mp', 'f'], found
 
 
+def test_short_words() -> None:
+    family = Path('/usr/share/fonts/liberation/LiberationSerif-Italic.ttf')
+    if not family.exists():
+        return
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    font = ImageFont.truetype(str(family), 44)
+    for text in ('A tempo', 'lamp,', 'temp', 'demp', 'fied,'):
+        image = Image.new('L', (480, 270))
+        ImageDraw.Draw(image).text((65, 38), text, font=font, fill=255)
+        ink = (np.asarray(image) > 110).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20, 'grey': 255 - np.asarray(image)}, [staff])
+        assert not found, (text, found)
+    for text, name in [('cres.', 'cresc.'), ('piu cres.', 'cresc.'), ('decres.', 'decresc.')]:
+        image = Image.new('L', (480, 270))
+        ImageDraw.Draw(image).text((65, 38), text, font=font, fill=255)
+        found = detect({'ink': (np.asarray(image) > 110).astype(np.uint8), 'space': 20}, [staff])
+        assert [(m['mark'], m.get('text')) for m in found] == [(name, text)], found
+
+
 def test_large_forte() -> None:
     staff = {'rows': [155, 175, 195, 215, 235], 'x0': 0, 'x1': 450}
     for paths in ([[(83, 113), (86, 59)], [(76, 71), (118, 49)], [(86, 83), (102, 86), (119, 81)]],
@@ -285,6 +308,7 @@ if __name__ == '__main__':
     test_open_bowls()
     test_script_piano()
     test_pencil_over_print()
+    test_short_words()
     test_large_forte()
     test_handwritten_words()
     test_faint_print()

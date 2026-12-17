@@ -7,7 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .dynamics import LEVELS, WORDS
+from .dynamics import LEVELS, WORDS, word_mark
 
 
 @lru_cache(maxsize=1)
@@ -370,6 +370,10 @@ def _pencil_f(ink: np.ndarray, space: float, staves: list[dict]):
             continue
         if not outside and _word_start(ink[:, ::-1], ink.shape[1] - cx, cy, w, space):
             continue
+        # A flat can touch a half note and form a second loop at the foot.
+        contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        if sum(cv2.contourArea(c, oriented=True) > 0.05 * space**2 for c in contours) > 1:
+            continue
         yield cx, cy, w, 'f'
 
 
@@ -653,6 +657,8 @@ def _script_marks(ink: np.ndarray, space: float, boxes: dict):
             if score < 0.62 or w < 4.6 * space or density > 0.22:
                 continue
         elif style == 'short':
+            if _dotted_letter(ink, (cx, cy, w, h, None)):
+                continue
             if w < 3.3 * space or w > 4.7 * space or w < 1.95 * h or h > 2.0 * space:
                 continue
         elif style == 'broken':
@@ -1063,17 +1069,113 @@ def _dotted_letter(ink: np.ndarray, box: tuple) -> bool:
                for a, b, dx, dy in map(cv2.boundingRect, contours))
 
 
-def _terminal_period(ink: np.ndarray, box: tuple) -> bool:
+def _terminal_period(ink: np.ndarray, box: tuple, *, check_left: bool = True) -> bool:
     """A period can confirm a small abbreviation when the letters lose detail."""
     x, y, width, height, _ = box
     # The last word of a copyright notice can also have a period.
-    if _word_start(ink[:, ::-1], ink.shape[1] - x, y, width, height):
+    if check_left and _word_start(ink[:, ::-1], ink.shape[1] - x, y, width, height):
         return False
     left, top = round(x - width / 2), round(y - height / 2)
     crop = ink[top:top + height, left:left + width]
     contours, _ = cv2.findContours(crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     return any(a + w == width and b > 0.48 * height and 0.10 * height < h < 0.46 * height
                and 0.55 < w / h < 1.8 for a, b, w, h in map(cv2.boundingRect, contours))
+
+
+def _letter_pairs(ink: np.ndarray, space: float, staves: list[dict]):
+    """Use the intact letter when a beam, comma, or slur touches part of an mp or mf."""
+    contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = {}
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if not (1.32 * space < w < 2.24 * space and 0.96 * space < h < 2.1 * space):
+            continue
+        if not _near_staff(x + w / 2, y + h / 2, space, staves):
+            continue
+        if 1.30 < w / h < 1.75:
+            # The first m ends at the baseline. The f extends above and below the m.
+            crops = [('mp', x, y, round(1.75 * w), round(1.47 * h)),
+                     ('mf', x, y - round(0.4 * h), round(1.86 * w), round(1.92 * h))]
+        elif 0.78 < w / h < 0.99:
+            crops = [('mp', x - w, y, 2 * w, h)]
+        else:
+            continue
+        for name, a, b, dx, dy in crops:
+            if a < 0 or b < 0 or a + dx > ink.shape[1] or b + dy > ink.shape[0]:
+                continue
+            crop = ink[b:b + dy, a:a + dx].copy()
+            if not 0.15 < cv2.countNonZero(crop) / crop.size < 0.57:
+                continue
+            if name == 'mp':
+                # Only the p descends below the baseline. Remove other ink around its foot.
+                crop[round(0.65 * dy):, :round(0.42 * dx)] = 0
+                crop[round(0.75 * dy):, round(0.8 * dx):] = 0
+            boxes[a, b, dx, dy, name] = _feature(crop)
+    if not boxes:
+        return
+    names, ratios, features, _ = _templates()
+    scores = cv2.gemm(np.stack(list(boxes.values())), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([w / h for x, y, w, h, name in boxes])
+    scores -= 0.21 * np.abs(np.log(aspects[:, None] / ratios))
+    for (x, y, w, h, name), row in zip(boxes, scores):
+        j = row.argmax()
+        if names[j] != name or row[j] <= 0.81:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        if name == 'mp' and _word_start(ink[:, ::-1], ink.shape[1] - cx, cy, w, space):
+            # The letters mp occur in "temp" and "lamp". A narrow beam may also touch the m.
+            left = ink[y:y + h, max(0, x - round(0.95 * space)):x]
+            if w < 3.0 * space or (left.size and left.mean() > 0.20):
+                continue
+            # In "tempo" the o follows mp at the height of the m. A slur lies below the m.
+            right = ink[round(cy - 0.60 * space):round(cy + 0.12 * space), x + w:x + w + round(1.15 * space)]
+            if right.size and right.mean() > 0.20:
+                continue
+        yield cx, cy, w, name
+
+
+@lru_cache(maxsize=1)
+def _abbreviations():
+    with np.load(Path(__file__).with_name('dynamic_templates.npz'), allow_pickle=False) as data:
+        return data['words'], data['word_ratios'], data['word_features'].astype(np.float32) / 700
+
+
+def _short_words(ink: np.ndarray, space: float, boxes: list[tuple]):
+    """Keep the spelling and modifier when a score uses cres. or decres."""
+    candidates = [b for b in boxes if 2.7 < b[2] / b[3] < 7.0 and b[3] < 1.7 * space]
+    if not candidates:
+        return
+    names, ratios, features = _abbreviations()
+    scores = cv2.gemm(np.stack([b[4] for b in candidates]), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    aspects = np.array([b[2] / b[3] for b in candidates])
+    scores -= 0.32 * np.abs(np.log(aspects[:, None] / ratios))
+    for box, row in zip(candidates, scores):
+        j = row.argmax()
+        text = str(names[j])
+        name = word_mark(text)
+        if not name or row[j] < 0.85:
+            continue
+        x, y, w, h, _ = box
+        left, top, right, bottom = x - w / 2, y - h / 2, x + w / 2, y + h / 2
+        if not _terminal_period(ink, box, check_left=False):
+            continue
+        for a, b, dx, dy, _ in boxes:
+            if not (0 <= left - a - dx / 2 <= 1.4 * h and abs(b - y) < 0.5 * h and dx > 1.3 * h):
+                continue
+            # A separate dot or accent can lie outside the connected box for piu or più.
+            u, v = round(a - dx / 2), max(0, round(b - dy))
+            crop = ink[v:round(b + dy / 2), u:u + dx]
+            _, offset, width, height = cv2.boundingRect(crop)
+            if not height:
+                continue
+            values = features @ _feature(crop[offset:]) - 0.32 * np.abs(np.log(width / height / ratios))
+            k = values.argmax()
+            combined = f'{names[k]} {text}'
+            if values[k] > 0.84 and word_mark(combined) == name:
+                text = combined
+                left, top, bottom = u, min(top, v + offset), max(bottom, b + dy / 2)
+                break
+        if ' ' in text or _terminal_period(ink, box):
+            yield dict(mark=name, text=text, x=x, y=y, box=[left, top, right, bottom])
 
 
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
@@ -1110,6 +1212,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
             if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
                 found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
                 printed.append((xs[i], ys[i], widths[i], heights[i], str(names[j]), scores[i, j]))
+    for item in _short_words(ink, space, boxes):
+        if not any(abs(m['x'] - item['x']) < space and abs(m['y'] - item['y']) < space for m in found):
+            found.append(item)
     for x, y, w, mark in _unruled_marks(ink, space, staves):
         if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
@@ -1123,5 +1228,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     _repeat_letters(ink, space, staves, printed, found)
     for x, y, mark in _curved_f(ink, space, staves):
         if not any(abs(m['x'] - x) < 2 * space and abs(m['y'] - y) < 1.2 * space for m in found):
+            found.append({'x': x, 'y': y, 'mark': mark})
+    # Partial letter pairs can resemble a complete pp. Keep the complete mark when the boxes overlap.
+    for x, y, w, mark in _letter_pairs(ink, space, staves):
+        if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
     return found

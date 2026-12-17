@@ -1,7 +1,7 @@
 """Build the scan templates from Verovio, OpenCV, and italic text fonts.
 
 Use Python with Verovio, CairoSVG, Pillow, OpenCV, and NumPy.
-Install the Liberation Serif, Liberation Mono, and Noto Serif font families.
+Install the Liberation Serif, Liberation Sans, Liberation Mono, and Noto Serif font families.
 """
 from __future__ import annotations
 
@@ -244,6 +244,19 @@ def _large_script():
                 yield name, style, w / h, _feature(ink[y:y + h, x:x + w])
 
 
+def _abbreviations():
+    """Include shorter spellings and their modifiers in the scan templates."""
+    for family in (*FONTS, 'liberation/LiberationSans'):
+        for text in ('cres.', 'decres.', 'piu', 'più', 'poco', 'molto', 'sempre'):
+            for style in ('Italic', 'BoldItalic'):
+                font = ImageFont.truetype(f'/usr/share/fonts/{family}-{style}.ttf', 65)
+                image = Image.new('L', (500, 150))
+                ImageDraw.Draw(image).text((32, 8), text, font=font, fill=255)
+                ink = (np.asarray(image) > 80).astype(np.uint8)
+                x, y, w, h = cv2.boundingRect(ink)
+                yield text, w / h, _feature(ink[y:y + h, x:x + w])
+
+
 def main() -> None:
     rows = []
     for mark, image, limit in _samples():
@@ -260,7 +273,10 @@ def main() -> None:
     script_values = np.clip(np.round(np.stack(script_features) * 700), -127, 127).astype(np.int8)
     hand_names, hand_ratios, hand_features = zip(*_handwriting())
     hand_values = np.clip(np.round(np.stack(hand_features) * 700), -127, 127).astype(np.int8)
+    words, word_ratios, word_features = zip(*_abbreviations())
+    word_values = np.clip(np.round(np.stack(word_features) * 700), -127, 127).astype(np.int8)
     np.savez_compressed(ROOT / 'scorereader' / 'dynamic_templates.npz',
+                        words=words, word_ratios=word_ratios, word_features=word_values,
                         names=names, ratios=ratios, features=values, limits=limits,
                         hand_names=hand_names, hand_ratios=hand_ratios, hand_features=hand_values,
                         compact_names=compact_names, compact_ratios=compact_ratios, compact_features=compact_values,
