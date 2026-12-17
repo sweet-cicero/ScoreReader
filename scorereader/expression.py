@@ -62,10 +62,36 @@ _TEMPOS = frozenset({
 })
 
 
+_ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.I)
+_SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
+_RUBRIC = re.compile(
+    r'\[repeat (?:the above|[\w ]+…|\w+ times for a total of \w+\.)\]'
+    r'|\(twice, without a verse in between\)'
+    r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
+    r'|\(repeat the \w+ above\)\.'
+    r'|\(on [\w -]+, the above is repeated\.\)'
+    r'|repeat (?:twice, then the third time|“[^”]+”) with the (?:following )?final ending:'
+    r'|repeat the same \w+ above, then continue with [\w ]+ on the next page\.'
+    r'|repeat the \w+ above \([^)]+…\)'
+    r'|\(repeat \w+ [a-z] on (?:the )?previous page: “[^”]+”\)'
+    r'|\(?repeat, but (?:instead of “[^”]+”,? we )?end with “[^”]+(?:\.”|”,? have mercy on us\.)\)?'
+    r'|and repeat: “[^”]+”', re.I,
+)
+
+
+def repeat_rubric(text: str) -> bool:
+    return bool(_SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
+                or text.lower() == '(repeat).')
+
+
 @lru_cache(maxsize=512)
 def normalize(text: str) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
-    if not text or len(text) > 128:
+    if not text or len(text) > 256:
+        return None
+    if repeat_rubric(text):
+        return 'repeat'
+    if len(text) > 128:
         return None
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'

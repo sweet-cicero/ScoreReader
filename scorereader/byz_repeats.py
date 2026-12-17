@@ -1,6 +1,8 @@
 """Read repeat instructions and tempo signs on Byzantine pages."""
 from __future__ import annotations
 
+import re
+
 from . import byz_tempo, expression
 
 
@@ -21,7 +23,7 @@ def annotations(page) -> list[dict]:
         lines = text.splitlines()
         height = (item['bottom'] - item['top']) / len(lines)
         for i, line in enumerate(lines):
-            command = expression._quotes(line.strip())
+            command = expression._quotes(' '.join(line.split()))
             if i + 1 < len(lines) and command:
                 joined = expression._quotes(line.strip() + ' ' + lines[i + 1].strip())
                 if expression.normalize(joined) == 'repeat':
@@ -75,11 +77,65 @@ def _sung_count(word, words, rows, events):
                     x=(left + right) / 2, y=y, box=[left, top, right, bottom], **({'_event': 0} if heading else {}))
 
 
+def _instructions(words, rows, events):
+    """Read a complete repeat instruction, including a second line with a title or alternate ending."""
+    if not events:
+        return
+    for word in words:
+        key = expression._key(word['text'].rstrip('.')).split(' ')[0]
+        if not (key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then')
+                or word['text'].lower().startswith(('(on', 'and repeat:'))):
+            continue
+        height = word['bottom'] - word['top']
+        line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
+                      key=lambda w: w['x0'])
+        start = line.index(word)
+        if start and line[start - 1]['text'] in ('(', '['):
+            start -= 1
+        phrase = line[start:]
+        for wrap in (False, True):
+            if wrap:
+                if key != 'repeat':
+                    break
+                phrase += sorted((w for w in words if 0.6 * height < w['bottom'] - word['bottom'] < 1.55 * height),
+                                 key=lambda w: w['x0'])
+            text = expression._quotes(' '.join(w['text'] for w in phrase))
+            text = re.sub(r'(?<=[(\[]) | (?=[]):])', '', text)
+            # The response can end without punctuation immediately before the instruction.
+            if text.lower() in ('(repeat)', '(repeat).'):
+                if not start or expression._key(line[start - 1]['text']) != 'now':
+                    continue
+            elif not expression.repeat_rubric(text):
+                continue
+            left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
+            top, bottom = min(w['top'] for w in phrase), max(w['bottom'] for w in phrase)
+            y = (top + bottom) / 2
+            # The count can sit beside the last neume. A role assignment precedes the new melody.
+            prior = [e['row'] for e in events if rows[e['row']].get('top', rows[e['row']]['y']) <= y]
+            target = None
+            if expression._ASSIGNMENT.fullmatch(text) or not prior:
+                target = next((i for i, e in enumerate(events) if rows[e['row']]['y'] > y), None)
+                if target is None or rows[events[target]['row']]['y'] - y > 10 * height:
+                    break
+                row = events[target]['row']
+            else:
+                row = prior[-1]
+                if expression._SHORT_COUNT.fullmatch(text) and y - rows[row]['y'] > 3 * height:
+                    break
+            yield dict(mark='repeat', text=text, staff=row, placement='above' if target is not None else 'below',
+                       x=(left + right) / 2, y=y, box=[left, top, right, bottom],
+                       **({'_event': target} if target is not None else {}))
+            break
+
+
 def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[dict], list[dict]]:
     """Remove directions from the lyrics and identify their melody rows."""
     repeats = byz_tempo.directions(words, rows, events)
     seen = set()
     printed = [_single_print(w) for w in words]
+    instructions = list(_instructions(printed, rows, events))
+    repeats.extend(instructions)
+    printed = expression.without_markings(printed, instructions)
     for word in printed:
         if expression._key(word['text']) in ('sung', 'sing'):
             if mark := _sung_count(word, printed, rows, events):

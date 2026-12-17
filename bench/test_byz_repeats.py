@@ -83,6 +83,57 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [])
         self.assertEqual(marks[0]['text'], text)
 
+    def test_wrapped_instruction_after_a_verse(self):
+        rows = [dict(y=60), dict(y=160)]
+        events = [dict(row=0), dict(row=1)]
+        for first, second in [('[Repeat four times for a', 'total of forty.]'),
+                              ('(Repeat the Kathisma', 'above).'),
+                              ('Repeat, but instead of “by the intercessions of the Forerunner...” we end with',
+                               '“through the intercessions of (the Patron Saint of the Parish), have mercy on us.”'),
+                              ('Repeat, but end with “through the intercessions,”', 'have mercy on us.')]:
+            words = [_word('Amen.', 20, 87)]
+            words.extend(_word(t, 45 + i * 22, 87) for i, t in enumerate(first.split()))
+            words.extend(_word(t, 45 + i * 22, 99) for i, t in enumerate(second.split()))
+            lyrics, marks = byz_repeats.read(words, rows, events)
+            self.assertEqual(lyrics, words[:1])
+            self.assertEqual([(m['staff'], m['text']) for m in marks], [(0, first + ' ' + second)])
+            note = dict(x=42, onset=0, length=1, step='G', voice=1, alter=0, octave=4, midi=67)
+            parts = [[dict(notes=[note], key=0, clef='G')]]
+            byz_repeats.attach(parts, [dict(staff=0, bar=0)], marks)
+            self.assertEqual(check_exports(parts, {}), {})
+
+    def test_role_assignment_and_page_heading(self):
+        rows = [dict(y=100, top=80), dict(y=230, top=210)]
+        events = [dict(row=0), dict(row=0), dict(row=1)]
+        heading = 'Repeat twice, then the third time with the final ending:'
+        words = [_word(t, 22 * i, 45) for i, t in enumerate(heading.split())]
+        assignment = '[once by the priest, and twice by the choir]'
+        words.extend(_word(t, 22 * i, 160) for i, t in enumerate(('[ ' + assignment[1:-1] + ' ]').split()))
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([(m['staff'], m['_event'], m['text']) for m in marks],
+                         [(0, 0, heading), (1, 2, assignment)])
+
+    def test_condition_and_count_near_the_notes(self):
+        for text in ('(three times)', '[twice]', '(Then, repeat the above.)',
+                     '(On the Sunday before Theophany, the above is repeated.)'):
+            words = [_word(t, 22 * i, 98) for i, t in enumerate(text.split())]
+            lyrics, marks = byz_repeats.read(words, [dict(y=100, top=80)], [dict(row=0)])
+            self.assertEqual(lyrics, [])
+            self.assertEqual([(m['staff'], m['text']) for m in marks], [(0, text)])
+        for text in ('(three times)', 'Let us repeat the above', 'twice by the choir'):
+            words = [_word(t, 22 * i, 190) for i, t in enumerate(text.split())]
+            self.assertEqual(byz_repeats.read(words, [dict(y=100)], [dict(row=0)]), (words, []))
+
+    def test_quoted_title_in_an_annotation(self):
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)
+        item = dict(contents='Glory to the Father.\rAnd Repeat:  "For in Thee..."',
+                    x0=40, x1=240, top=100, bottom=124, data=data)
+        words = byz_repeats.annotations(SimpleNamespace(annots=[item]))
+        lyrics, marks = byz_repeats.read(words, [dict(y=75)], [dict(row=0)])
+        self.assertEqual(lyrics, [])
+        self.assertEqual([m['text'] for m in marks], ['And Repeat: “For in Thee...”'])
+
     def test_visible_pdf_annotation(self):
         text = '(Repeat the Refrain after each verse, both on the next page.)'
         word = _word(text, 35, 85)
