@@ -1006,6 +1006,11 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
     if first.bar < last.bar and shared and 0 < delta <= 3 and last.length >= 2:
         return last
     if first.bar + 1 == last.bar and x < last.x:
+        # An upper whole note can cover a dotted half and a quarter in the lower part.
+        if (side == 'above' and first.voice == 2 and first.length == 3 and not last.onset
+                and any(p.voice == 1 and p.time == first.time and p.length == 4 and not p.rest for p in points)
+                and any(0 < edge - x <= 2 * space for edge in staff.get('barlines', ()))):
+            return replace(last, voice=1)
         for p in points:
             if p.voice != first.voice or p.rest:
                 continue
@@ -1554,6 +1559,20 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                 new = replace(last, onset=last.onset + Fraction(1, 2), x=tip, length=Fraction(0))
                 events[index] = i, symbol, first, new, events[index][4], space
                 continue
+            # A parallel voice can place the tip on the final syllable before a rest.
+            if last.rest and symbol['mark'] == 'diminuendo':
+                sung = {end.time for _, k, other, _, end, gap in group
+                        if k != i and not end.rest and end.bar == last.bar and first.time < end.time < last.time
+                        and abs(other['x2'] - tip) <= space and abs(other['x'] - symbol['x']) <= 2 * space
+                        and abs(end.x - other['x2']) <= 2.5 * gap}
+                if len(sung) == 1:
+                    beat = sung.pop()
+                    held = next((p for p in anchors[i] if p.bar == last.bar and p.voice == first.voice
+                                 and not p.rest and p.onset <= beat[1] < p.onset + p.length == last.onset), None)
+                    if held and (held.onset != beat[1] or abs(held.x - tip) <= 3 * space):
+                        new = replace(held, onset=beat[1], x=tip, length=Fraction(0))
+                        events[index] = i, symbol, first, new, events[index][4], space
+                        continue
             # Resolve a near tie between two columns when another part has an unambiguous attack.
             candidates = []
             for p in anchors[i]:
@@ -1569,7 +1588,15 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                          and distance <= 4 and len(voices) > 1 and distance < abs(last.x - tip) / space + 1.5)
                 close = (first.bar == last.bar == p.bar and last in anchors[i]
                          and distance < 3.5 and distance <= abs(last.x - tip) / space + 0.5)
-                if (len(support) >= 3 or half or (len(peers) == 1 and (chord or close)
+                # A shared chord can precede a passing note in only one voice.
+                prior = (p.bar == last.bar and first.time < p.time < last.time and len(voices) > 1
+                         and distance <= 2.5
+                         and distance < abs(last.x - tip) / space + 0.5
+                         and any(q.voice != p.voice and q.time == p.time and not q.rest for q in anchors[i])
+                         and (min(support.values()) <= 1 or
+                              not any(q.voice != last.voice and q.time == last.time for q in anchors[i])))
+                if (len(support) >= 3 or half or (len(peers) == 1 and prior)
+                        or (len(peers) == 1 and (chord or close)
                         and min(support.values()) + 0.5 < distance)):
                     candidates.append(p)
             if candidates:
