@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import unittest
 
-from scorereader.vector_marks import detect
+from scorereader.vector_marks import detect, text_breaths
 
 
 def _glyph(text, width, x=30, font='Maestro'):
@@ -15,6 +15,15 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_large_commas_above_the_staff(self):
+        staff = dict(x0=10, x1=220, lines=[100, 105, 110, 115, 120])
+        comma = dict(text=',', x0=50, x1=55, top=79, bottom=99, fontname='Times-Bold')
+        marks = text_breaths([comma, dict(comma, x0=160, x1=165, top=84, bottom=104)], [staff])
+        self.assertEqual([m['mark'] for m in marks], ['breath-mark', 'breath-mark'])
+        for other in (dict(comma, top=89), dict(comma, top=119, bottom=139), dict(comma, text='us,')):
+            self.assertEqual(text_breaths([other], [staff]), [])
+        self.assertEqual(text_breaths([dict(comma, text='us', x0=25, x1=47), comma], [staff]), [])
+
     def test_legacy_widths(self):
         for text, width, mark in [('U', .66, 'fermata'), ('u', .66, 'fermata'), ('-', .29, 'tenuto'),
                                   ('>', .39, 'accent'), ('%', .57, 'segno'), ('\uf0de', .48, 'coda'),

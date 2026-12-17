@@ -142,6 +142,29 @@ def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
     return aligned
 
 
+def text_breaths(words: list[dict], staves: list[dict]) -> list[dict]:
+    """Some scores use a large bold comma just above the top staff line."""
+    marks = []
+    for word in words:
+        if word['text'] != ',' or 'bold' not in word.get('fontname', '').lower():
+            continue
+        x = (word['x0'] + word['x1']) / 2
+        size = word['bottom'] - word['top']
+        y = word['bottom'] - 0.22 * size
+        if any(w is not word and abs(w['bottom'] - word['bottom']) < 0.12 * size
+               and 0 <= word['x0'] - w['x1'] < 0.5 * size for w in words):
+            continue
+        for i, staff in enumerate(staves):
+            top = staff['lines'][0]
+            space = (staff['lines'][4] - top) / 4
+            if (0 < 3 * space <= size <= 4.8 * space and staff['x0'] <= x <= staff['x1']
+                    and -0.3 * space <= top - y <= 3 * space):
+                marks.append(dict(mark='breath-mark', x=x, y=y, staff=i,
+                                  box=[word['x0'], word['top'], word['x1'], word['bottom']]))
+                break
+    return marks
+
+
 def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list[dict]:
     """Return symbol centers in PDF points from the upper left corner of the page."""
     marks = []

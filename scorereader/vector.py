@@ -2437,6 +2437,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 clefs[staff['index']] = 'G8vb'
     text_dynamics, words = vector_dynamics.text_marks(words)
     directions = expression.vector(words, staves)
+    directions.extend(vector_marks.text_breaths(words, staves))
     words = expression.without_markings(words, directions)
     staff_bars: dict[int, list[dict]] = {}
     # On 1-staff chant pages, words that act as Ison drone marks over a lower staff belong to that staff's Ison
