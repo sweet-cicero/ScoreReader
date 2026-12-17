@@ -803,7 +803,16 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 box = [row[start]['x0'], top, x1, bottom]
                 heading = start and (row[start - 1]['text'] in ('-', '–')
                                      or start >= 2 and _key(row[start - 2]['text']) in ('tone', 'verse'))
-                location = _repeat_target(staves, text, box, row[0]['x0'] if heading else None)
+                anchor = box
+                if start and ending_label(text):
+                    prior = row[start - 1]
+                    if prior['text'] in ('||', '‖'):
+                        # A guide can use an ending label as a table heading.
+                        continue
+                    if re.fullmatch(r'[1-9][.]', prior['text']) and box[0] - prior['x1'] < height:
+                        # A pass number can occupy the space above the first note of the ending.
+                        anchor = [prior['x0'], *box[1:]]
+                location = _repeat_target(staves, text, anchor, row[0]['x0'] if heading else None)
                 if location:
                     # A lyric under the notes can have a baseline between the two lines of the title.
                     for following in rows[row_num + 1:row_num + 3]:

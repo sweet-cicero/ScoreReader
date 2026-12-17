@@ -87,6 +87,13 @@ class NavigationPositionTest(unittest.TestCase):
         sign, = expression.vector(words, [_staff()])
         self.assertEqual((sign['text'], sign['box'][0]), ('*)ALTERNATIVE ENDING:', 48))
 
+    def test_pass_number_above_the_first_quarter_note(self):
+        words = _words('2. (Optional ending)', 65, 65)
+        signs = expression.vector(words, [_staff()])
+        bars = [dict(notes=[_note(70), _note(104, 1)])]
+        event, = markings.attach([_staff()], {0: bars}, signs)
+        self.assertEqual((event['text'], event['onset']), ('(Optional ending)', 0))
+
     def test_separate_reference_star_in_an_ending(self):
         words = _words('* Final ending:', 56, 70)
         words[0]['x1'] = words[1]['x0'] - 4
@@ -95,7 +102,7 @@ class NavigationPositionTest(unittest.TestCase):
 
     def test_ending_descriptions_in_lyrics_and_prose(self):
         for text, y in [('the final time we sing', 70), ('the final ending', 70), ('final time', 165),
-                        ('Final Litany', 70), ('An alternate ending is available', 70)]:
+                        ('Final Litany', 70), ('Notes || Typical Ending', 66), ('An alternate ending is available', 70)]:
             with self.subTest(text=text):
                 self.assertEqual(expression.vector(_words(text, 58, y), [_staff()]), [])
 
