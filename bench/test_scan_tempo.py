@@ -9,6 +9,19 @@ from scorereader.scan_tempo import before_beat, changes, restore_words
 
 
 class TempoTest(unittest.TestCase):
+    def test_period_at_the_baseline(self):
+        ink = np.zeros((60, 110), np.uint8)
+        cv2.line(ink, (60, 10), (60, 43), 1, 5)
+        cv2.circle(ink, (74, 42), 4, 1, -1)
+        for text, right in [('rit,', 79), ('ritard', 64)]:
+            word = dict(text=text, top=8, bottom=50, x0=2, x1=right)
+            restore_words(ink, [word])
+            self.assertEqual(word['text'], text.rstrip(',') + '.')
+        cv2.line(ink, (74, 42), (71, 51), 1, 3)
+        word = dict(text='rit,', top=8, bottom=55, x0=2, x1=79)
+        restore_words(ink, [word])
+        self.assertEqual(word['text'], 'rit,')
+
     def test_tempo_spacing(self):
         ink = np.zeros((32, 180), np.uint8)
         words = [dict(text='atempo', top=0, bottom=24, x0=0, x1=100)]

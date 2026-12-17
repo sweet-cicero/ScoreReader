@@ -26,10 +26,28 @@ def _conjunction(ink, start, end):
     return dict(x0=left + x, x1=left + x + w, top=start['top'], bottom=start['bottom'], text='e')
 
 
+def _final_period(ink, word: dict) -> bool:
+    """Check the baseline of the t or d. A lyric comma extends below this line."""
+    left, top, right, bottom = (round(word[k]) for k in ('x0', 'top', 'x1', 'bottom'))
+    h = bottom - top
+    crop = ink[top:bottom, max(left, right - h):right + round(0.5 * h)]
+    if not crop.size:
+        return False
+    parts = cv2.connectedComponentsWithStats(crop)[2][1:].tolist()
+    edge = min(h, right - left)
+    return any(0.12 * h < w < 0.33 * h and 0.7 * k <= w <= 1.4 * k and area > 0.5 * w * k
+               and y > 0.45 * h and x + w >= edge - 0.1 * h
+               and any(0 <= x - a - width < 0.42 * h and height > 0.55 * h
+                       and abs(y + k - b - height) < 0.1 * h for a, b, width, height, _ in parts)
+               for x, y, w, k, area in parts)
+
+
 def restore_words(ink, words: list[dict]) -> None:
     """Check the spaces around single letters that OCR can join to a tempo or omit."""
     for word in words.copy():
         text = word['text']
+        if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,') and _final_period(ink, word):
+            word['text'] = text.rstrip(',') + '.'
         if text.lower() == 'atempo':
             crop = ink[word['top']:word['bottom'], max(0, round(word['x0'])):round(word['x1'])]
             spans = np.flatnonzero(np.diff(np.r_[False, crop.any(axis=0), False])).reshape(-1, 2)

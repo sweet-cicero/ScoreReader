@@ -1264,7 +1264,7 @@ def _preceding_hyphen(ink, word: dict) -> bool:
     if not gap.size:
         return False
     parts = cv2.connectedComponentsWithStats(gap)[2][1:]
-    width = h if word['text'] == 'RIT' else 0.8 * h
+    width = h if word['text'].rstrip('.') == 'RIT' else 0.8 * h
     return any(0 < dx and 0 < gap.shape[1] - dx - w <= 2 * h and 0.2 * h <= w <= width
                and 0.4 * h <= y + height / 2 <= 0.75 * h and w >= 2 * height
                and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
