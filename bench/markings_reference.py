@@ -295,7 +295,8 @@ def _inline_word(x: float, y: float, size: float, spans: list[dict]) -> bool:
                 or abs(span['size'] - size) > 0.2 * size):
             continue
         for code, _, (_, baseline), box in reversed(span['chars']):
-            if chr(code).isspace():
+            # A printer can switch to italics inside the parentheses of a spoken response.
+            if chr(code).isspace() or chr(code) == '(':
                 continue
             if (abs(y - baseline) < 0.1 * size and -0.05 * size <= x - box[2] < size
                     and (chr(code).isalpha() or chr(code) in '.!?"”')):

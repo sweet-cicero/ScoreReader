@@ -88,6 +88,14 @@ class ReferenceTest(unittest.TestCase):
                                                 for code, gid, (x, y), (a, b, c, d) in words['chars']])
         self.assertEqual(_page([rotated])['marks'], [])
 
+    def test_spoken_count_in_a_separate_italic_font(self):
+        line = 'Lord, have mercy. ('
+        x = len(line) * 5
+        spans = [_run('Times', line), _run('Times-Italic', '3x', x=x), _run('Times', ')', x=x + 10)]
+        self.assertEqual(_page(spans)['marks'], [])
+        spans[0] = _run('Times', '(', x=x - 5)
+        self.assertEqual(_page(spans)['marks'][0]['mark'], 'repeat')
+
     def test_repeat_with_ordinal_and_quotation(self):
         words = 'Repeat First Sticheron: "I have been entrusted . . . "'
         self.assertEqual(_page([_run('Times-Italic', words)])['marks'],

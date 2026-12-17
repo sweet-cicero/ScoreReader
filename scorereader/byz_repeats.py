@@ -114,6 +114,9 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         # Some instructions follow a block of verses. A mode signature can occupy a row without notes.
         # A count can sit beside the neumes, above the lyrics.
         def precedes(row):
+            if count and 'top' in row:
+                # The center of a small italic count can sit just above the top of the neumes.
+                return row['top'] <= y + 0.25 * height
             return (row.get('top', row['y']) if count or after_verse else row['y']) <= y
 
         row = max((e['row'] for e in events if precedes(rows[e['row']])), default=None)

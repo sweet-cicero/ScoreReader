@@ -72,6 +72,9 @@ class ByzantineRepeatTest(unittest.TestCase):
         lyrics, marks = byz_repeats.read(words, rows, events)
         self.assertEqual(lyrics, words[-1:])
         self.assertEqual([(m['text'], m['staff']) for m in marks], [('(Twice)', 0), ('(Twice)', 1)])
+        lyrics, marks = byz_repeats.read([_word('(thrice)', 125, 84)], rows, events)
+        self.assertEqual(lyrics, [])
+        self.assertEqual([(m['text'], m['staff']) for m in marks], [('(thrice)', 1)])
 
     def test_count_with_verse_instruction(self):
         text = '(Twice without a verse in between)'
