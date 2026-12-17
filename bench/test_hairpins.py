@@ -62,6 +62,32 @@ def test_pencil_and_thick_strokes() -> None:
         assert abs(item['x2'] - item['x'] - 240) <= 10
 
 
+def test_pencil_over_slur() -> None:
+    # A dark slur crosses the lower pencil stroke near the open end.
+    grey = np.full((400, 1100), 255, np.uint8)
+    for y in (180, 270):
+        cv2.line(grey, (120, 225), (920, y), 175, 8, cv2.LINE_AA)
+    cv2.ellipse(grey, (840, 304), (275, 58), 0, 180, 360, 0, 4, cv2.LINE_AA)
+    staves = [dict(rows=[50, 70, 90, 110, 130])]
+    for image, mark in ((grey, 'crescendo'), (cv2.flip(grey, 1), 'diminuendo')):
+        layers = dict(ink=(image < 140).astype(np.uint8), space=20, grey=image)
+        found = detect(layers, staves)
+        assert len(found) == 1 and found[0]['mark'] == mark, found
+        assert abs(found[0]['x2'] - found[0]['x'] - 800) <= 12
+        assert abs(found[0]['y'] - 225) <= 3
+
+
+def test_crossed_strokes() -> None:
+    grey = np.full((400, 1100), 255, np.uint8)
+    for y in (186, 255):
+        cv2.line(grey, (260, 227), (520, y), 0, 4, cv2.LINE_AA)
+    cv2.ellipse(grey, (400, 275), (115, 35), 0, 180, 360, 0, 3, cv2.LINE_AA)
+    staves = [dict(rows=[50, 70, 90, 110, 130])]
+    found = detect(dict(ink=(grey < 140).astype(np.uint8), space=20, grey=grey), staves)
+    assert len(found) == 1 and found[0]['mark'] == 'crescendo', found
+    assert abs(found[0]['x'] - 260) < 6 and abs(found[0]['x2'] - 520) < 6
+
+
 def test_system_cut() -> None:
     ink = np.zeros((400, 500), np.uint8)
     for row in (180, 220):
@@ -82,5 +108,7 @@ if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
     test_pencil_and_thick_strokes()
+    test_pencil_over_slur()
+    test_crossed_strokes()
     test_system_cut()
     print('Hairpin tests passed.')
