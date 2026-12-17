@@ -33,6 +33,11 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times-Bold', 'Un.F#', y=150), _run('Times-Bold', 'Bb', y=220)])
         self.assertEqual([(m['mark'], m['x']) for m in row['marks']], [('sharp', 20), ('flat', 5)])
 
+    def test_small_ison_sign(self):
+        row = _page([_run('Optima-Bold', 'B', size=11), _run('Optima-Bold', 'b', x=5, size=9),
+                     _run('Optima-Bold', 'A', size=11), _run('Optima-Bold', '#', x=28, size=9)])
+        self.assertEqual(row['marks'], [dict(mark='flat', x=5, y=76.37, size=11, ison=True)])
+
     def test_subsets_with_anonymous_names(self):
         row = _page([_run('TT1', 'a', width=10.7), _run('TT1', 'e', x=42),
                      _run('TT1', 'k', x=48, width=4.88), _run('font012', '&', width=14.18, y=155),
@@ -51,6 +56,15 @@ class ReferenceTest(unittest.TestCase):
                      _run('Petrucci', 'œ', x=56)])
         self.assertEqual([(m['mark'], m['target_x']) for m in row['marks']],
                          [('flat-up', 23.5), ('sharp-down', 58.5)])
+
+    def test_repeated_arrow_signature(self):
+        clefs = [_run('Maestro', '&', x=10, y=y, width=14) for y in (60, 130, 200)]
+        arrows = [_run('EngraverFontExtras', 'j', x=26, y=y) for y in (60, 130, 200)]
+        head = _run('Maestro', 'œ', x=34, y=60)
+        row = _page(clefs + arrows + [head])
+        self.assertEqual(row['marks'], [])
+        self.assertEqual(len(row['key_accidentals']), 3)
+        self.assertEqual(_page(clefs + [arrows[0], head])['marks'][0]['target_x'], 36.5)
 
     def test_melody_and_ison_in_separate_runs(self):
         row = _page([_run('Maestro', '˙', x=42), _run('Maestro', 'n', x=26),

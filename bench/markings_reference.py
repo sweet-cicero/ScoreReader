@@ -308,6 +308,13 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         # A sign can belong to the first note. An engraving can leave
         # extra space for a second voice. Keep dense signatures separate.
         close_arrow = sign['mark'] in _ARROWS and note and note['x'] - x < size * 0.42
+        if close_arrow and preceding_clefs and sum(
+                a['mark'] == sign['mark'] and abs(a['x'] - x) < 0.1 * size and abs(a['y'] - y) > size
+                and any(0.30 * size <= a['x'] - c['x'] <= 1.15 * size
+                        and abs(a['y'] - c['y']) < size for c in clefs) for a in arrows) >= 2:
+            # A repeated key can share a line or space with the first note.
+            keys.append(sign)
+            continue
         first_note = (note and note['x'] - x < size * 0.50
                       and (paired or close_arrow
                            or (not after_key and all(x - c['x'] > size * 0.65 for c in preceding_clefs))))
@@ -415,13 +422,22 @@ def _page(spans: list[dict]) -> dict:
     known = False
     aliases = _subset_fonts(spans)
     last_head = None
-    for span in spans:
+    for index, span in enumerate(spans):
         name, size = span['font'], span['size']
         font = aliases.get((name, round(size, 1)), aliases.get(name, name)) if aliases else name
         previous, last_head = last_head, None
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
+            # An ison name can use a smaller accidental on the same baseline.
+            if (index and 'bold' in font.lower() and len(span['chars']) == 1
+                    and chr(span['chars'][0][0]) in _ISON_SIGNS):
+                left = spans[index - 1]
+                if (left['font'] == font and left['size'] > size and left.get('type') != 3
+                        and left.get('opacity') != 0 and len(left['chars']) == 1
+                        and chr(left['chars'][0][0]) in 'ABCDEFG'
+                        and abs(left['chars'][0][2][1] - span['chars'][0][2][1]) < 0.05 * size):
+                    span = dict(left, chars=[left['chars'][0], span['chars'][0]])
             for entry in _text_marks(span, spans):
                 # Some PDF writers paint a bold instruction twice at the same location.
                 key = ('text', entry['mark'], entry['x'], entry['y'])
