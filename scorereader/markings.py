@@ -18,7 +18,7 @@ DIRECTIONS = {
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
 ARTICULATIONS = frozenset({'staccato', 'accent', 'tenuto', 'breath-mark', 'caesura'})
-ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn'})
+ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
 NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'accidental')
 

@@ -141,7 +141,9 @@ class DynamicsExport(unittest.TestCase):
         abc, root = self.check_score([[bar]])
         self.assertIn('!breath!!fermata!z4', abc)
         self.assertEqual({n.tag for n in root.findall('.//articulations/*')}, ARTICULATIONS)
-        self.assertEqual({n.tag for n in root.findall('.//ornaments/*')}, ORNAMENTS)
+        self.assertEqual({n.tag for n in root.findall('.//ornaments/*')},
+                         (ORNAMENTS - {'tremblement'}) | {'other-ornament'})
+        self.assertEqual(root.find('.//other-ornament').get('smufl'), 'ornamentTremblementCouperin')
         self.assertEqual(len(root.findall('.//note/rest')), 1)
 
     def test_printed_accidentals(self):

@@ -1928,7 +1928,9 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
         if marks:
             if not allowed.issuperset(marks):
                 raise ValueError(f'Unknown {group} in {marks!r}.')
-            items.append(f'<{group}>' + ''.join(f'<{name}/>' for name in marks) + f'</{group}>')
+            tags = ['<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>'
+                    if name == 'tremblement' else f'<{name}/>' for name in marks]
+            items.append(f'<{group}>' + ''.join(tags) + f'</{group}>')
     return '<notations>' + ''.join(items) + '</notations>' if items else ''
 
 

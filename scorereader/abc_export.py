@@ -419,7 +419,7 @@ _ABC_DIRECTIONS = {'segno': '!segno!', 'coda': '!coda!', 'da-capo': '!D.C.!', 'd
 _ABC_SYMBOLS = {
     'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!', 'caesura': '"^//"',
     'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
-    'turn': '!turn!', 'inverted-turn': '!invertedturn!',
+    'turn': '!turn!', 'inverted-turn': '!invertedturn!', 'tremblement': '"^Tremblement"',
 }
 
 

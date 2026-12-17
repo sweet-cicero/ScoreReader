@@ -541,6 +541,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         text = annotation[2]
                         if text == '//':
                             articulations.append('caesura')
+                        elif text == 'Tremblement':
+                            ornaments.append('tremblement')
                         elif word_mark(text):
                             dynamics.append({'onset': pos, 'mark': word_mark(text), 'text': text,
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
@@ -1702,7 +1704,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     if el.find('notations/fermata') is not None:
                         symbols['fermata'] = True
                     for group in ('articulations', 'ornaments'):
-                        tags = [node.tag for node in el.findall(f'notations/{group}/*')]
+                        tags = ['tremblement' if node.tag == 'other-ornament'
+                                and node.get('smufl') == 'ornamentTremblementCouperin' else node.tag
+                                for node in el.findall(f'notations/{group}/*')]
                         if tags:
                             symbols[group] = tags
                     if el.find('rest') is not None:

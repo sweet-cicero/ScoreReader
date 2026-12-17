@@ -61,7 +61,9 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('[=C^F]', abc)
         self.assertIn('{/=B}', abc)
         self.assertEqual(xml.count('<fermata/>'), 2)
-        for name in ARTICULATIONS | ORNAMENTS:
+        self.assertIn('<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>', xml)
+        self.assertIn('"^Tremblement"', abc)
+        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement'}:
             self.assertIn(f'<{name}/>', xml)
 
     def test_explicit_accidentals(self):
