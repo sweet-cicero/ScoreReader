@@ -17,6 +17,23 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_single_staff_cadence_with_a_thick_end_barline(self):
+        staff = self.staves[0]
+        staff['thick'] = 5
+        self.layers['staves'] = [staff]
+        # A line fragment beside the first stroke can hide the barline.
+        self.ink[40:121, 200:206] = 1
+        self.ink[56:65, 192:200] = 1
+        self.ink[96:105, 192:200] = 1
+        self.ink[40:121, 333:349] = 1
+        self.ink[40:121, 276:281] = 1
+        self.ink[108:132, 265:281] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [202.5, 340.5]})
+        self.assertEqual(staff['double_barlines'], [340.5])
+        # A stem can cross all five staff lines.
+        self.ink[25:40, 200:206] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: []})
+
     def test_faded_strokes(self):
         # The grayscale image still shows the barlines after the ink mask loses them.
         for i, y in enumerate((40, 240)):

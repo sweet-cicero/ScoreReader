@@ -1,4 +1,4 @@
-"""Find faint barlines and short double barlines on adjacent staves."""
+"""Find faint, tilted, and double barlines on scanned staves."""
 from __future__ import annotations
 
 import cv2
@@ -89,11 +89,45 @@ def _pairs(mask, ink, space, left, far=None):
     return found
 
 
+def _thick_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
+    """Check the four spaces when a thick barline tilts on a single staff."""
+    rows, space = staff['rows'], staff['space']
+    top, bottom = round(rows[0]), round(rows[4])
+    left, right = round(staff['x0'] + 4 * space), round(staff['x1'] - 2 * space)
+    if space < 5 or left >= right or top < space or bottom + space >= len(ink):
+        return []
+    full = ink[top:bottom + 1, left:right].mean(axis=0) >= 0.9
+    found = []
+    for lo, hi in np.flatnonzero(np.diff(np.r_[False, full, False])).reshape(-1, 2):
+        if not 0.2 * space <= hi - lo <= 0.9 * space:
+            continue
+        a, b = left + lo, left + hi
+        # A notehead can sit on an outer line. Reject any stroke that continues past the staff.
+        near, far = round(0.3 * space), round(0.7 * space)
+        if ink[top-far:top-near, a:b].mean() > 0.05 or ink[bottom+near:bottom+far, a:b].mean() > 0.05:
+            continue
+        gap, pad = round(0.25 * space), round(0.52 * space)
+        if any(ink[round(y)+near:round(y)+far, x0:x1].mean() > 0.08
+               for y in rows[:4] for x0, x1 in ((a-pad, a-gap), (b+gap, b+pad))):
+            continue
+        found.append((float(a + b - 1) / 2, b - a))
+    # A narrow single barline and a wide final stroke can enclose one held note.
+    return [(a, b) for (a, u), (b, v) in zip(found, found[1:])
+            if u <= 0.45 * space and v > 0.7 * space and 3 * space < b - a < 10 * space]
+
+
 def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
-    """Require the position and the stroke pattern to agree on both staves."""
+    """Check adjacent bars on a single staff or matching strokes on adjacent staves."""
     staves = layers['staves']
-    for staff in staves:
+    for i, staff in enumerate(staves):
         staff['double_barlines'] = []
+        if (staff.get('thick', 0) >= 0.22 * staff['space']
+                and sum(s['system'] == staff['system'] for s in staves) == 1):
+            for single, double in _thick_bars(layers['ink'], staff):
+                for x in (single, double):
+                    if all(abs(x - edge) >= 0.9 * staff['space'] for edge in bars[i]):
+                        bars[i].append(x)
+                staff['double_barlines'].append(double)
     for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
         if upper['system'] != lower['system']:
             continue
