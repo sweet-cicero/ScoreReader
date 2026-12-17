@@ -10400,6 +10400,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 drone.append({'notes': bar, 'clef': clefs[index], 'key': keys[index]})
         quiet = voice_rests(staff, built, plan_with_rests, bars[index], leftover_rests, space,
                             places.get(staff['number'])) if REST_VOICE else {}
+        if not leftover_rests and not quiet:
+            _music.normalize_choral_voice(built, staff['number'], width)
         if staff_holds.get(index):
             built_notes = [n for bar in built for n in bar if not n.get('rest')]
             for hold in staff_holds[index]:
