@@ -837,6 +837,47 @@ def is_diamond_breve(layers: dict, head: dict) -> bool:
             and _check_chevron(int(round(x1 + 0.02 * sp)), int(round(x1 + 0.95 * sp)), False))
 
 
+def stemless_isons(staves: list[dict], heads: list[dict],
+                bars: dict[int, list[float]]) -> tuple[list[dict], dict[int, list[dict]]]:
+    """Find stemless ison cues beside or below the melody in a printed chant."""
+    groups = {i: [] for i in range(len(staves))}
+    for head in heads:
+        groups[head['staff']].append(head)
+    marks = {i: [] for i in groups}
+    beside = set()
+    for i, staff in enumerate(staves):
+        sp = staff['space']
+        line = sorted(groups[i], key=lambda h: h['cx'])
+        melody = [h for h in line if h.get('stems')]
+        # Opposing stems or a series of stacked notes indicate a written second voice.
+        if any(len(h['stems']) > 1 for h in melody):
+            return heads, {}
+        if sum(b['cx'] - a['cx'] < 0.7 * sp for a, b in zip(melody, melody[1:])) > 1:
+            return heads, {}
+        for h in line:
+            if not h['hollow'] or h.get('stems') or h.get('dot'):
+                continue
+            place = round(h['place'])
+            for note in melody:
+                offset = (note['cx'] - h['cx']) / sp
+                steps = round(note['place']) - place
+                unison = steps == 0 and 1.2 < offset < 2.4
+                below = 1 <= steps <= 7 and -0.5 < offset < 2.3
+                if not (unison or below):
+                    continue
+                if any(min(h['cx'], note['cx']) < x < max(h['cx'], note['cx']) for x in bars.get(i, ())):
+                    continue
+                if unison:
+                    beside.add(i)
+                marks[i].append(dict(x=h['cx'], place=place, voice=1, length=Fraction(4), stem_x=None, head=h))
+                break
+    # A single whole note can end a phrase. Require displaced unisons on separate staves.
+    if len(beside) < 2:
+        return heads, {}
+    cues = {id(m['head']) for row in marks.values() for m in row}
+    return [h for h in heads if id(h) not in cues], marks
+
+
 def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],
                    ends: list[float] | None = None,
                    bars: dict[int, list[float]] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
