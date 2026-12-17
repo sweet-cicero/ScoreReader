@@ -201,6 +201,27 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(mark['onset'], 1)
         self.assertEqual(assignments([self.tempo], [dict(span, chars=chars[1:])], self.paths), [])
 
+    def test_petrucci_subset_with_equal_head_widths(self):
+        chars = []
+        for ch, x, y, width in (('!', 28, 85, 13.52), ('*', 43, 75, 6.60), (')', 43, 85, 6.96),
+                                ('$', 57, 77.5, 2.48), ('$', 57, 82.5, 2.48),
+                                ('%', 80, 80, 5.84), ('&', 110, 80, 5.84)):
+            chars.append((ord(ch), 0, (x - width / 2, y), (x - width / 2, y - 8, x + width / 2, y)))
+        span = dict(font='Petrucci', size=20, chars=chars)
+        paths = self.paths + [_line(50, 70, 50, 90), _line(54, 70, 54, 90)]
+        # Both heads need stems. The first duration can be one or two beats.
+        first, = assignments([dict(self.level, x=x) for x in (80, 110)], [span], paths)
+        self.assertEqual((first['bar'], first['onset'], first['target_x']), (0, 0, 80))
+        self.assertEqual(assignments([self.tempo], [span], self.paths), [])
+        self.assertEqual(assignments([self.tempo], [span], paths[:5] + paths[6:]), [])
+
+    def test_opening_repeat_dots_and_augmentation_dots(self):
+        dots = [_symbol('.', 56, 77.5), _symbol('.', 56, 82.5)]
+        paths = self.paths + [_line(50, 70, 50, 90), _line(53, 70, 53, 90)]
+        level, = assignments([self.level], self.spans + dots + [_symbol('.', 87, 78)], paths)
+        self.assertEqual((level['bar'], level['onset']), (0, 3.5))
+        self.assertEqual(assignments([self.level], self.spans + dots, self.paths), [])
+
     def test_horizontal_and_sloped_beams(self):
         heads = [*self.spans[:2], _symbol('œ', 110), self.spans[-1]]
         block = dict(type='f', rect=(83, 61, 113, 63.5), items=[('re', (83, 61, 113, 63.5), 1)])

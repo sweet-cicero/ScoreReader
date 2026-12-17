@@ -110,6 +110,7 @@ def _staves(paths: list[dict]):
 def _barlines(strokes, top, bottom, space, left, right, dots, digits):
     """Count a double bar once. An opening repeat does not end a bar."""
     edges = [left]
+    repeats = set()
     for x, y, end in strokes:
         if not ((abs(y - top) < 0.08 * space or y < top - 5 * space)
                 and (abs(end - bottom) < 0.08 * space or end > bottom + 5 * space)):
@@ -120,13 +121,16 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits):
         after_meter = x - edges[-1] < 6 * space and all(
             any(edges[-1] < a < x and abs(b - top - line * space) < 0.2 * space
                 for a, b in digits) for line in (1, 3))
-        if (after_meter or (len(edges) == 1 and x < left + 14 * space)) and all(
-                any(0 < a - x < 2 * space and abs(b - top - line * space) < 0.15 * space
-                    for a, b in dots) for line in (1.5, 2.5)):
-            continue
+        if after_meter or (len(edges) == 1 and x < left + 14 * space):
+            pair = [(a, b) for a, b in dots if 0 < a - x < 2 * space]
+            if all(any(abs(b - top - line * space) < 0.15 * space for _, b in pair)
+                   for line in (1.5, 2.5)):
+                if len(pair) == 2 and abs(pair[0][0] - pair[1][0]) < 0.1 * space:
+                    repeats.update(pair)
+                continue
         edges.append(x)
     edges.append(right)
-    return edges
+    return edges, repeats
 
 
 def _beamed(stem, strokes, beams, space) -> bool | None:
@@ -148,6 +152,8 @@ def _beamed(stem, strokes, beams, space) -> bool | None:
 
 def _lengths(group, stems, beams, strokes, signs, x, space):
     """Use stem direction to separate two voices. Each dot must have a clear target."""
+    if any(value is None for _, value in group):
+        return
     dots = sorted(((a, b) for a, b, kind in signs if not kind), key=lambda dot: dot[1])
     if len(dots) > len(group):
         return
@@ -212,7 +218,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or len(group) > 2 or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
-        group.sort()
+        group.sort(key=lambda head: head[0])
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 2 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space]
@@ -282,13 +288,22 @@ def _events(spans: list[dict], geometry, staff):
                 clefs.append(center)
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
+            elif (font == 'Petrucci' and ch not in _NOTES and kind == 'head' and 0.28 < width < 0.30
+                  and abs(size / space - normal) < 0.2):
+                # A remapped quarter note and a half note have equal widths.
+                # Only the attack is certain. Do not infer the duration.
+                heads.append((center, y, None))
+            elif (font == 'Petrucci' and ch in '*)' and 0.32 < width < 0.35
+                  and any(abs(y - top - line * space) < 0.1 * space for line in (1, 3))):
+                digits.append((center, y))
             elif ch in '0123456789' or 0xe080 <= code <= 0xe089 or 0xf030 <= code <= 0xf039:
                 digits.append((center, y))
             elif (kind in ('sharp', 'flat', 'natural') or ch in 'cC ' or code in (0xe08a, 0xe08b, 0xf043)):
                 continue
             elif _level(font, code, gid, width):
                 continue
-            elif ch in ('.', '\uf02e', '\ue1e7'):
+            elif ch in ('.', '\uf02e', '\ue1e7') or (
+                    font == 'Petrucci' and ch in '$%' and abs(width - 0.124) < 0.002):
                 dots.append((center, y))
                 symbols.append((center, y, 0))
             elif ch in _FLAGS and font in _READABLE:
@@ -303,12 +318,13 @@ def _events(spans: list[dict], geometry, staff):
     # A missing set of staff lines must not change the staff numbers below it.
     if len(previous) != staff or len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
         return
-    heads.sort()
+    heads.sort(key=lambda head: head[:2])
     if heads[0][0] <= clefs[0]:
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
                and b < bottom + 3 * space and c > top - 3 * space]
-    edges = _barlines(strokes, top, bottom, space, left, right, dots, digits)
+    edges, repeats = _barlines(strokes, top, bottom, space, left, right, dots, digits)
+    symbols = [s for s in symbols if s[:2] not in repeats]
     split = cue or any(x2 - x1 < 0.5 * space for (x1, *_), (x2, *_) in zip(heads, heads[1:]))
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
