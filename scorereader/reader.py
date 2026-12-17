@@ -10461,6 +10461,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             _music.normalize_choral_voice(built, staff['number'], width)
             if index in piano_upper:
                 piano.normalize_chord_voice(built)
+            from . import choir_voices
+            choir_voices.normalize(built, index, width, piano_pairs)
         if staff_holds.get(index):
             built_notes = [n for bar in built for n in bar if not n.get('rest')]
             for hold in staff_holds[index]:
