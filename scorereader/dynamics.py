@@ -1132,9 +1132,67 @@ def _held_tip(i: int, symbol: dict, first: _Anchor, space: float, original: list
     return None
 
 
+def _shared_peak(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float, original: list,
+                 staves: list[dict], anchors: dict[int, list[_Anchor]]) -> tuple[_Anchor, _Anchor]:
+    """Check parallel crescendos with both ends between attacks."""
+    if (symbol['mark'] != 'crescendo' or first.bar != last.bar or first.voice != last.voice
+            or first.rest or last.rest or first.length != 1 or last.length != 1):
+        return first, last
+    for k, other, start, end, _, _ in original:
+        if (k == i or staves[k].get('system') != staves[i]['system'] or other['mark'] != symbol['mark']
+                or start.bar != first.bar or end.bar != last.bar or start.rest or end.rest
+                or abs(symbol['x'] - other['x']) > space or abs(symbol['x2'] - other['x2']) > space
+                or abs(first.onset - start.onset) != 1 or abs(last.onset - end.onset) != 1):
+            continue
+        left, right = max(first.time, start.time), min(last.time, end.time)
+        if left >= right or start.voice != end.voice:
+            continue
+        # Both rows of notes must confirm the same rhythm on either side of each endpoint.
+        own = {p.time: p for p in anchors[i] if not p.rest and p.length == 1 and p.voice == first.voice}
+        peers = {p.time: p for p in anchors[k] if not p.rest and p.length == 1 and p.voice == start.voice}
+        times = [first.time, start.time, last.time, end.time]
+        if not all(t in own and t in peers and abs(own[t].x - peers[t].x) < space for t in times):
+            continue
+        if all(abs(own[a.time].x + own[b.time].x - symbol[key] - other[key]) < space
+               for a, b, key in ((first, start, 'x'), (last, end, 'x2'))):
+            return own[left], own[right]
+    return first, last
+
+
+def _dotted_falls(group: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> dict:
+    """Use the common timing of short parallel wedges over a dotted half and a quarter."""
+    choices = {}
+    for i, symbol, first, _, side, space in group:
+        system = staves[i].get('system')
+        if system is None or 'rows' not in staves[i] or symbol['mark'] != 'diminuendo':
+            continue
+        x, tip = symbol['x'], symbol['x2']
+        for p in anchors[i]:
+            if p.voice != first.voice or p.rest or p.length != 3 or not p.x + space < x < tip:
+                continue
+            q = next((n for n in anchors[i] if n.bar == p.bar and n.onset == p.onset + p.length and n.length == 1
+                      and n.voice == p.voice and not n.rest and x + space < n.x < tip < n.x + 2 * space), None)
+            if q is None:
+                continue
+            beat = 3 * (x - p.x) / (q.x - p.x)
+            choices.setdefault((system, p.time, side), []).append((i, symbol, p, q, beat))
+    updates = {}
+    for columns in choices.values():
+        if len({i for i, *_ in columns}) < 3:
+            continue
+        # Use the first beat common to all wedges. The openings can differ by a beat across the choir.
+        offset = round(max(col[-1] for col in columns))
+        if 0 < offset < 3 and all(abs(beat - offset) < 1.25 for *_, beat in columns):
+            for i, symbol, p, q, _ in columns:
+                start = replace(p, onset=p.onset + offset, length=p.length - offset, x=symbol['x'])
+                updates[i, symbol['x'], symbol['y']] = start, q
+    return updates
+
+
 def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel hairpins to resolve a tip between adjacent notes."""
     original = [(i, *item) for i, group in wedges.items() for item in group]
+    dotted = _dotted_falls(original, staves, anchors)
     for i, group in wedges.items():
         system = staves[i].get('system')
         if system is None or 'rows' not in staves[i]:
@@ -1214,6 +1272,8 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
                         first = candidate
                     if key == 'x2' and candidate.time > first.time:
                         last = candidate
+            first, last = _shared_peak(i, symbol, first, last, space, original, staves, anchors)
+            first, last = dotted.get((i, symbol['x'], symbol['y']), (first, last))
             group[j] = symbol, first, last, side, space
 
 

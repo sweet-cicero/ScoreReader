@@ -30,6 +30,23 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual((fall['bar'], fall['onset'], fall['end_bar'], fall['end_onset']), expected)
             self.assertEqual(fall['voice'], 1)
 
+    def test_parallel_crescendos_between_quarter_notes(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * n for n in range(5)], system=0, number=i)
+                  for i, y in enumerate((100, 240))]
+        bars = {i: [dict(notes=[dict(x=80 + 50 * t, onset=t, length=1) for t in range(5)])] for i in range(2)}
+        marks = [dict(x=107, x2=207, y=80, mark='crescendo'), dict(x=103, x2=203, y=300, mark='crescendo')]
+        result = attach(staves, bars, marks)
+        self.assertEqual([(m['onset'], m['end_onset']) for m in result], [(1, 2), (1, 2)])
+
+    def test_choir_diminuendo_during_a_dotted_half(self):
+        staves = [dict(x0=10, x1=400, rows=[100 + 120 * i + 10 * n for n in range(5)], system=0, number=i,
+                       barlines=[10, 165, 400]) for i in range(3)]
+        bars = {i: [dict(notes=[dict(x=80, onset=0, length=3), dict(x=140, onset=3, length=1)]),
+                    dict(notes=[dict(x=195, onset=0, length=2)])] for i in range(3)}
+        marks = [dict(x=x, x2=151, y=80 + i * 120, mark='diminuendo') for i, x in enumerate((100, 107, 116))]
+        result = attach(staves, bars, marks)
+        self.assertEqual([(m['onset'], m['end_bar'], m['end_onset']) for m in result], [(2, 0, 3)] * 3)
+
     def test_short_diminuendo_at_a_shared_entrance(self):
         staves = [dict(x0=10, x1=400, rows=[100 + i * 120 + 10 * n for n in range(5)], system=0, number=i)
                   for i in range(4)]
