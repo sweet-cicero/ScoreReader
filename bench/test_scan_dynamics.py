@@ -103,6 +103,18 @@ def test_open_bowls() -> None:
     assert [m['mark'] for m in sorted(found, key=lambda m: m['x'])] == ['pp', 'ppp'], found
 
 
+def test_script_piano() -> None:
+    staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
+    paths = [[(31, 77), (49, 59), (68, 47), (75, 49), (73, 59), (60, 68), (55, 64)],
+             [(49, 59), (49, 78), (54, 96)]]
+    for stroke in (3, 5):
+        grey = np.full((280, 500), 255, np.uint8)
+        cv2.polylines(grey, [np.int32(path) for path in paths], False, 135, stroke)
+        ink = (grey < 150).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20, 'grey': grey}, [staff])
+        assert [m['mark'] for m in found] == ['p'], found
+
+
 def test_faint_print() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
@@ -174,7 +186,7 @@ def test_piano_on_line() -> None:
 def test_small_abbreviations() -> None:
     staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
     for text, scale in (('dim.', 0.61), ('cresc.', 0.81), ('come.', 0.81), ('him.', 0.61),
-                        ('dan.', 1.4), ('reserved.', 0.81)):
+                        ('dan.', 1.4), ('reserved.', 0.81), ('demons', 1.2)):
         image = np.zeros((290, 560), np.uint8)
         cv2.putText(image, text, (62, 89), FONT, scale, 255, 1, cv2.LINE_AA)
         cv2.line(image, (68, 80), (68, 90), 255, 1)
@@ -231,6 +243,7 @@ if __name__ == '__main__':
     test_pencil_contact()
     test_cursive_forte()
     test_open_bowls()
+    test_script_piano()
     test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()

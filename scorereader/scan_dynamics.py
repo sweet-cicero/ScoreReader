@@ -271,6 +271,13 @@ def _unruled_marks(ink: np.ndarray, space: float, staves: list[dict]):
             continue
         if w < 0.85 * len(mark) * space or (mark == 'pp' and w < 2.3 * space):
             continue
+        if mark == 'p' and score < 0.90 and _word_start(clean, x, y, w, space):
+            continue
+        if mark == 'ppp':
+            # In the lyric "peo", only the first letter has a descender.
+            feet = clean[round(y + 0.30 * h):round(y + h / 2), round(x - w / 2):round(x + w / 2)]
+            if any(not part.any() for part in np.array_split(feet, 3, axis=1)):
+                continue
         if mark == 'pp':
             # In the lyric "up", only the second letter extends below the baseline.
             left = clean[round(y + 0.5 * space):round(y + 0.8 * space), round(x - w / 2):round(x - 0.1 * w)]
@@ -368,6 +375,66 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     yield from _pen_letters(_without_rules(ink, space), space, staves, unruled=True)
 
 
+@lru_cache(maxsize=1)
+def _script_templates():
+    with np.load(Path(__file__).with_name('dynamic_templates.npz'), allow_pickle=False) as data:
+        return (data['script_names'], data['script_styles'], data['script_ratios'],
+                data['script_features'].astype(np.float32) / 700)
+
+
+def _script_marks(ink: np.ndarray, space: float, boxes: dict):
+    """Check the lighter pencil strokes that can form a wide or tilted annotation."""
+    entries = []
+    for (x, y, w, h), vector in boxes.items():
+        if not (1.95 * space < w < 6.2 * space and 1.45 * space < h < 4.15 * space):
+            continue
+        crop = ink[y:y + h, x:x + w]
+        density = crop.mean()
+        if density < 0.34 or (w > 3.5 * space and w > 2.3 * h and density < 0.49):
+            entries.append((x, y, w, h, density, vector))
+    if not entries:
+        return
+    labels, styles, ratios, features = _script_templates()
+    vectors = np.stack([e[-1] for e in entries])
+    aspects = np.array([e[2] / e[3] for e in entries])
+    scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
+    scores -= 0.18 * np.abs(np.log(aspects[:, None] / ratios))
+    for (x, y, w, h, density, _), row in zip(entries, scores):
+        j = row.argmax()
+        score, mark, style = row[j], str(labels[j]), str(styles[j])
+        if score < 0.61:
+            continue
+        crop = ink[y:y + h, x:x + w]
+        cx, cy = x + w / 2, y + h / 2
+        if _word_start(ink[:, ::-1], ink.shape[1] - cx, cy, w, space):
+            continue
+        if style != 'broken' and _word_start(ink, cx, cy, w, space):
+            continue
+        if mark == 'p':
+            # A ledger line crosses the full width. A p starts at the left and curves up to the right.
+            if score < 0.67 or density > 0.31 or w > 2.85 * space or h < 2.15 * space:
+                continue
+            if crop.sum(axis=1).max() > 0.69 * w or not crop[round(0.30*h):round(0.72*h), :round(0.15*w)].any():
+                continue
+            if crop[:round(0.38*h), round(0.8*w):].mean() < 0.20:
+                continue
+        elif mark == 'mp':
+            if score < 0.675 or w < 3.5 * space or w < 2.3 * h or not _pen_shape(mark, crop, space):
+                continue
+        elif style == 'capital':
+            if score < 0.62 or w < 4.6 * space or density > 0.22:
+                continue
+        elif style == 'short':
+            if w < 3.3 * space or w > 4.7 * space or w < 1.95 * h or h > 2.0 * space:
+                continue
+        elif style == 'broken':
+            if score < 0.66 or density > 0.24 or h < 2.1 * space:
+                continue
+        elif score < 0.73 or w < 2.5 * space or h < 2 * space:
+            continue
+        yield cx, cy, w, mark
+
+
 def _pen_letters(ink: np.ndarray, space: float, staves: list[dict], *, unruled: bool):
     # A line through a letter can leave a wide gap after line removal.
     gaps = (0, 0.15, 0.38, 0.70) if unruled else (0.08, 0.25, 0.41, 0.58)
@@ -380,13 +447,15 @@ def _pen_letters(ink: np.ndarray, space: float, staves: list[dict], *, unruled: 
         for x, y, w, h in map(cv2.boundingRect, contours):
             x += radius
             w -= 2 * radius
-            if not (1.35 * space < h < 3.6 * space and 0.42 < w / h < 4 and w > min_width * space):
+            if not (1.35 * space < h < 4.15 * space and 0.42 < w / h < 4 and w > min_width * space):
                 continue
             if (x, y, w, h) in boxes or not _near_staff(x + w / 2, y + h / 2, space, staves):
                 continue
             crop = ink[y:y + h, x:x + w]
             if 0.055 < cv2.countNonZero(crop) / crop.size < 0.64:
                 boxes[x, y, w, h] = _feature(crop)
+    yield from _script_marks(ink, space, boxes)
+    boxes = {key: vector for key, vector in boxes.items() if key[3] < 3.6 * space}
     if not boxes:
         return
     aspects = np.array([w / h for x, y, w, h in boxes])
@@ -428,6 +497,9 @@ def _pen_letters(ink: np.ndarray, space: float, staves: list[dict], *, unruled: 
             continue
         crop = ink[y:y + h, x:x + w]
         if not _pen_shape(mark, crop, space):
+            continue
+        # A short italic lyric such as "suf" can also end in a tall f.
+        if mark == 'mf' and h < 2.05 * space and row[j] < 0.72 and crop.mean() < 0.26:
             continue
         if unruled:
             # A thin lyric f can stand alone after line removal.
@@ -732,6 +804,8 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                 if not (names[j] in WORDS and scores[i, j] > 0.70 and heights[i] < 1.2 * space
                         and _terminal_period(ink, boxes[i])):
                     continue
+            if names[j] == 'decresc.' and scores[i, j] < 0.82 and not _terminal_period(ink, boxes[i]):
+                continue
             if names[j] == 'dim.' and scores[i, j] < 0.84 and _closed_middle(ink, boxes[i]):
                 continue
             if names[j] == 'f' and (heights[i] < space or (heights[i] < 1.5 * space and scores[i, j] < 0.86)

@@ -148,6 +148,60 @@ def _compact():
                     yield mark, w / h, _feature(ink[y:y + h, x:x + w])
 
 
+def _script():
+    """Model the entry stroke of a cursive p and the varying height of a handwritten f."""
+    hooked = [[(1, 14), (2, 18), (6, 18), (15, 7), (17, 0), (12, 36)],
+              [(15, 16), (24, 3), (28, 2), (31, 6), (29, 10), (22, 14), (14, 15)]]
+    rising = [[(0, 22), (15, 7), (26, 1), (31, 0), (31, 6), (26, 12), (18, 16), (16, 11)],
+              [(14, 9), (13, 20), (16, 32)]]
+    curved = [[(0, 22), (16, 4), (23, 0), (26, 2), (26, 7), (18, 16), (10, 15)],
+              [(12, 4), (7, 21), (9, 28), (13, 34)]]
+    m = [[(1, 0), (1, 20), (5, 5), (9, 1), (14, 6), (16, 18), (22, 5), (25, 2), (28, 7), (31, 21)]]
+    angular = [[(0, 0), (1, 25), (3, 7), (9, 3), (14, 6), (18, 22), (21, 7), (25, 2), (32, 8), (33, 25)]]
+    broken = [[(2, 2), (2, 18), (5, 5), (10, 2), (16, 7), (17, 17)], [(21, 6), (24, 4), (28, 7), (31, 18)]]
+    worn = [[(0, 19), (1, 1), (7, -2), (14, 0), (18, 14), (23, 3), (28, 2), (32, 6), (34, 21)]]
+    straight = [[(18, -10), (11, -15), (4, -12), (1, -6), (3, 29)], [(-8, 7), (11, 4)]]
+    narrow = [[(9, -11), (4, -6), (2, 4), (3, 31)], [(-6, 9), (9, 8)]]
+    tall = [[(16, -20), (8, -19), (3, -11), (2, -1), (3, 23), (4, 32)], [(-12, 14), (13, 11)]]
+    tail = [[(9, -13), (4, -8), (1, 31)], [(-9, 13), (12, 11)]]
+    cross = [[(0, -11), (1, 19)], [(-11, 14), (13, 14)]]
+    capital_m = [[(0, 9), (8, -22), (15, 3), (21, -21), (25, 12)]]
+    capital_f = [[(0, 12), (0, -12), (25, -31)], [(0, -1), (25, -9)]]
+    wide_m = [[(0, 20), (1, -4), (14, 8), (24, -4), (24, 18)]]
+    p = [[(0, 30), (0, 0), (11, 1), (19, 3), (20, 10), (13, 17), (1, 20)]]
+
+    def pair(first, last, gap):
+        return first + [[(x + gap, y) for x, y in stroke] for stroke in last]
+
+    letters = [('p', 'script', letter) for letter in (hooked, rising, curved)]
+    for gap in (36, 44, 52):
+        for first in (m, angular):
+            for last in (narrow, straight, tall):
+                letters.append(('mf', 'script', pair(first, last, gap)))
+        letters.append(('mp', 'wide', pair(wide_m, p, gap)))
+        letters.append(('mp', 'wide', pair(m, p, gap)))
+        letters.append(('mf', 'capital', pair(capital_m, capital_f, gap)))
+        letters.append(('mf', 'short', pair(worn, cross, gap + 8)))
+        letters.append(('mf', 'broken', pair(broken, tail, gap + 6)))
+    # A pencil annotation can follow a slur at an angle.
+    for angle in (-30, -38):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        for last in (straight, tall):
+            for gap in (36, 43):
+                paths = pair(m, last, gap)
+                tilted = [[(round(c*x - s*y), round(s*x + c*y)) for x, y in stroke] for stroke in paths]
+                letters.append(('mf', 'tilted', tilted))
+    for mark, style, paths in letters:
+        for stroke in (3, 6):
+            for slant in (0, 0.21, -0.20):
+                ink = np.zeros((148, 180), np.uint8)
+                for path in paths:
+                    points = np.int32([(round(x + slant * y + 36), y + 86) for x, y in path])
+                    cv2.polylines(ink, [points], False, 1, stroke)
+                x, y, w, h = cv2.boundingRect(ink)
+                yield mark, style, w / h, _feature(ink[y:y + h, x:x + w])
+
+
 def main() -> None:
     rows = []
     for mark, image, limit in _samples():
@@ -160,13 +214,16 @@ def main() -> None:
     labels, aspects, samples = zip(*_parentheses())
     compact_names, compact_ratios, compact_features = zip(*_compact())
     compact_values = np.clip(np.round(np.stack(compact_features) * 700), -127, 127).astype(np.int8)
+    script_names, styles, script_ratios, script_features = zip(*_script())
+    script_values = np.clip(np.round(np.stack(script_features) * 700), -127, 127).astype(np.int8)
     hand_names, hand_ratios, hand_features = zip(*_handwriting())
     hand_values = np.clip(np.round(np.stack(hand_features) * 700), -127, 127).astype(np.int8)
     np.savez_compressed(ROOT / 'scorereader' / 'dynamic_templates.npz',
                         names=names, ratios=ratios, features=values, limits=limits,
                         hand_names=hand_names, hand_ratios=hand_ratios, hand_features=hand_values,
                         compact_names=compact_names, compact_ratios=compact_ratios, compact_features=compact_values,
-                        labels=labels, aspects=aspects, samples=samples)
+                        script_names=script_names, script_ratios=script_ratios, script_features=script_values,
+                        script_styles=styles, labels=labels, aspects=aspects, samples=samples)
 
 
 if __name__ == '__main__':
