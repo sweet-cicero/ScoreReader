@@ -67,6 +67,18 @@ def test_pencil() -> None:
         assert not detect({'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}, [staff]), text
 
 
+def test_faint_print() -> None:
+    staff = {'x0': 0, 'x1': 560, 'rows': [120, 140, 160, 180, 200]}
+    for text in ('mf', 'mp', 'of', 'for', 'ders.', 'fil'):
+        image = np.zeros((320, 590), np.uint8)
+        cv2.putText(image, text, (63, 70), FONT, 1.6, 255, 3, cv2.LINE_AA)
+        grey = 255 - (image * 0.32).astype(np.uint8)
+        layers = {'ink': np.zeros_like(image), 'space': 20, 'grey': grey}
+        found = detect(layers, [staff])
+        expected = [text] if text in ('mf', 'mp') else []
+        assert [m['mark'] for m in found] == expected, (text, found)
+
+
 def test_margin_forte() -> None:
     staff = {'rows': [100, 120, 140, 160, 180], 'x0': 20, 'x1': 300}
     for x, expected in ((345, ['f']), (410, [])):
@@ -154,6 +166,7 @@ if __name__ == '__main__':
     test_score()
     test_text()
     test_pencil()
+    test_faint_print()
     test_margin_forte()
     test_repeated_dynamics()
     test_obscured_repeat()

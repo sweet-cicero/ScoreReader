@@ -242,7 +242,10 @@ def _pen_shape(mark: str, crop: np.ndarray, space: float) -> bool:
     if mark == 'dim.':
         # A following hyphen can turn the lyric "di" into a long box.
         _, _, _, height = cv2.boundingRect(crop[:, -w // 3:])
-        return len(loops) == 1 and loops[0] < 0.30 and w > 1.8 * h and height > 0.35 * h
+        # A separate stroke for the i distinguishes dim. from the last letters of "wonders".
+        gap = crop[:, round(0.22 * w):round(0.43 * w)]
+        return (len(loops) == 1 and loops[0] < 0.30 and w > 1.8 * h and height > 0.35 * h
+                and np.count_nonzero(~gap.any(axis=0)) >= 0.08 * space)
     if mark == 'mf' and (crop.mean() > 0.45 or crop.shape[1] > 4.4 * space):
         return False
     if mark == 'f':
@@ -282,7 +285,9 @@ def _pencil_f(ink: np.ndarray, space: float, staves: list[dict]):
             continue
         if row[0] > stem - 0.12 * w or row[-1] < stem + 0.20 * w:
             continue
-        if _word_start(ink, cx, cy, w, space):
+        # The next letter can have a low baseline. Include the bottom of the f in the check.
+        band = ink[round(cy - 0.35 * space):round(cy + 0.92 * space), x + w:x + w + round(0.6 * space)]
+        if _word_start(ink, cx, cy, w, space) or np.count_nonzero(band.sum(axis=0) > 0.18 * space) > 0.18 * space:
             continue
         if not outside and _word_start(ink[:, ::-1], ink.shape[1] - cx, cy, w, space):
             continue
@@ -312,9 +317,27 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
                 boxes[x, y, w, h] = _feature(crop)
     if not boxes:
         return
-    names, ratios, features = _pen_templates()
     aspects = np.array([w / h for x, y, w, h in boxes])
-    scores = cv2.gemm(np.stack(list(boxes.values())), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    vectors = np.stack(list(boxes.values()))
+    # A bracket or a fermata can touch printed letters when the scan has dark ink.
+    names, ratios, features, limits = _templates()
+    scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
+    scores -= 0.30 * np.abs(np.log(aspects[:, None] / ratios))
+    printed = []
+    for (x, y, w, h), row in zip(boxes, scores):
+        j = row.argmax()
+        mark = str(names[j])
+        if mark not in ('mf', 'pp', 'mp', 'p') or row[j] < max(limits[j], 0.80 if mark == 'p' else 0.84):
+            continue
+        if mark == 'p' and (w < 1.5 * space or not _slanted_p(ink[y:y + h, x:x + w])):
+            continue
+        if mark == 'p' and _word_start(ink, x + w / 2, y + h / 2, w, space):
+            continue
+        printed.append((len(mark), row[j], x + w / 2, y + h / 2, w, mark))
+    for _, _, x, y, w, mark in sorted(printed, reverse=True):
+        yield x, y, w, mark
+    names, ratios, features = _pen_templates()
+    scores = cv2.gemm(vectors, features, 1, None, 0, flags=cv2.GEMM_2_T)
     scores -= 0.18 * np.abs(np.log(aspects[:, None] / ratios))
     # Single letters can look like lyrics. Require more evidence for these shapes.
     limits = {'f': (0.70, 2.2, 1.6), 'ff': (0.71, 1.8, 2.4), 'mf': (0.655, 1.85, 2.2),
