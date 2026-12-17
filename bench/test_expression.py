@@ -85,6 +85,32 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(check_split(parts, {}), {})
         self.assertFalse(expression._refrain_passes(words[1:], staves))
 
+    def test_ending_labels_above_the_first_note_of_each_ending(self):
+        from fractions import Fraction
+        from bench.audit_markings import check_exports, check_split
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        for name, left, beat in [('Intermediate', 160, 2), ('Final', 40, 0)]:
+            with self.subTest(name=name):
+                words = [_word(name, left, width=80), _word('Ending', left + 85, width=45)]
+                labels = expression.vector(words, _STAVES)
+                notes = [dict(onset=Fraction(i), length=Fraction(1), step='C', octave=4,
+                              alter=0, midi=60, voice=1, x=x) for i, x in enumerate((60, 120, 180, 240))]
+                bars = {0: [dict(clef='G', key=0, notes=notes)]}
+                records = markings.attach(_STAVES, bars, labels)
+                text = name + ' Ending'
+                self.assertEqual([(m['mark'], m['text'], m['onset']) for m in records], [('repeat', text, beat)])
+                parts = [bars[0]]
+                xml = musicxml(parts)
+                self.assertIn(text, xml)
+                self.assertNotIn('<repeat ', xml)
+                self.assertIn(f'"^{text}"C', to_abc(parts))
+                self.assertEqual(check_exports(parts, {}, xml), {})
+                self.assertEqual(check_split(parts, {}), {})
+                self.assertFalse(expression.vector([_word('the', left - 25)] + words, _STAVES))
+                self.assertFalse(expression.vector([dict(w, top=160, bottom=174) for w in words], _STAVES))
+
     def test_quoted_repeat_in_both_exports(self):
         from fractions import Fraction
         from bench.audit_markings import check_exports, check_split

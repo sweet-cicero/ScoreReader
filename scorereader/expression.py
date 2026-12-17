@@ -24,7 +24,7 @@ _NAMES.update({
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
 })
-_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', '3rd'}
+_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | set(SINGER_CUES) | {
     'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
@@ -76,7 +76,7 @@ _RUBRIC = re.compile(
     r'|after completing verse \d+, repeat \w+ \d+, “[^”]+” (?:and )?then sing verse \d+ '
     r'(?:below and continue with|on the following page, and) \w+ \d+\.'
     r'|then,? repeat the above\.'
-    r'|when repeated immediately|last time'
+    r'|when repeated immediately|last time|(?:intermediate|final) ending'
     r'|\((?:3rd|final) time\)|(?:1st|2nd|3rd|[4-9]th) time:'
     r'|third time: (?:clergy|choir|people|the clergy sing “[^”]+” and repeat “[^”]+”)'
     r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
@@ -457,7 +457,10 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
                   and text.lower().startswith('repeat '))
-        if text.lower() == 'when repeated immediately':
+        ending = text.lower() in ('intermediate ending', 'final ending')
+        if ending and not (lines[0] - 9 * space <= y < lines[0]):
+            continue
+        if ending or text.lower() == 'when repeated immediately':
             # The bracket starts at the first note of the optional ending.
             target = x0 + space
         elif quoted and text.lower().startswith('repeat:') and x1 >= staff['x1'] - 4 * space:
