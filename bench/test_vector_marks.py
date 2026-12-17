@@ -15,6 +15,16 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_tempo_with_a_deep_font_descent(self):
+        from scorereader import expression, vector
+
+        char = dict(fontname='Arial,BoldItalic', size=10, text='rit.', x0=60, x1=73, top=85, bottom=95,
+                    upright=True, doctop=85, matrix=(10, 0, 0, 10, 60, 710), y0=706)
+        words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=[char]))
+        mark, = expression.vector(words, [dict(x0=30, x1=240, lines=[100, 105, 110, 115, 120])])
+        self.assertAlmostEqual(mark['y'], 87.7)
+        self.assertEqual(mark['box'], [60, 85, 73, 95])
+
     def test_fermata_between_systems(self):
         from scorereader.markings import attach
 

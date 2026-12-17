@@ -1322,13 +1322,20 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
     raw_words = _extract_words(
         deduped_chars, x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=['fontname', 'size'],
     )
+    # A large font descent can put the box center near the bottom of a short tempo instruction.
+    descents = {(c['fontname'], c['size']): c['matrix'][5] - c['y0'] for c in deduped_chars
+                if c.get('upright') and c.get('matrix') and 'y0' in c}
     norm_words: list[dict] = []
     for w in raw_words:
         fn = w.get('fontname') or ''
         nt = normalize_lyric(w.get('text', ''), fn)
         if not nt.strip():
             continue
-        norm_words.append(dict(w, text=nt))
+        word = dict(w, text=nt)
+        descent = descents.get((fn, w['size']))
+        if descent is not None and 0.3 * w['size'] < descent < 0.5 * w['size']:
+            word['ink_y'] = w['bottom'] - descent - 0.33 * w['size']
+        norm_words.append(word)
 
     # Merge touching same-baseline word fragments split solely by an inline mid-word font/size switch
     # (e.g. `VremyaFWF` 'б' + `CyrillicLasCC` 'ѣ' + `VremyaFWF` 'хъ' -> 'бѣхъ').
