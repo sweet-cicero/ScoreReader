@@ -107,6 +107,7 @@ def _audit(job: tuple) -> dict:
     except Exception as exc:
         report['errors']['open'] = repr(exc)
         return report
+    byz_state = None
     for number in numbers:
         row = {'page': number, 'mode': 'unread', 'marks': [], 'errors': {}}
         report['pages'].append(row)
@@ -117,20 +118,28 @@ def _audit(job: tuple) -> dict:
                 row['mode'] = 'needs-fallback'
                 continue
             if result is None and mode == 'auto':
-                result = cli.drawn_byzantine(path, number, None)
+                result = cli.drawn_byzantine(path, number, None, state_before=byz_state)
+                if result is None and cli._is_digital_prose_page(path, number):
+                    row['mode'] = 'prose'
+                    continue
             if result is None:
                 ready = cli.prepare(path, number, page_sizes=sizes)
                 if ready is None:
                     raise OSError('Cannot render the page.')
-                if not ready['staves']:
+                if not ready['staves'] and mode == 'auto':
+                    result = cli.scanned_byzantine(path, number, None, grey=ready['grey'], state_before=byz_state)
+                if result is None and not ready['staves']:
                     row['mode'] = 'no-staff'
                     continue
-                result = read_page(ready['clean'], ready['places'])
-                cli.attach_pdf_lyrics(path, number, ready, result, page_idx=number - 1)
+                if result is None:
+                    result = read_page(ready['clean'], ready['places'])
+                    cli.attach_pdf_lyrics(path, number, ready, result, page_idx=number - 1)
+            if result.get('byzantine'):
+                byz_state = result.get('byzantine_state') or byz_state
             row['mode'] = 'byzantine' if result.get('byzantine') else ('scan' if ready else 'vector')
             row['notes'] = len(result['notes'])
             marks = page_marks(result)
-            if ready and marks:
+            if ready and marks and not result.get('byzantine'):
                 size = sizes.get(number, ready['grey'].shape[::-1])
                 marks = [_source_position(mark, ready, size) for mark in marks]
             row['marks'] = marks
