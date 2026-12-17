@@ -74,6 +74,7 @@ _PHRASE = re.compile(
     re.I,
 )
 _MODIFIER = re.compile(r'\b(?:poco a poco|poco|molto|sempre|gradual)\s+$', re.I)
+_REPEAT = re.compile(r'\(?repeat\s+(?:the\s+(?:[\w-]+\s+){0,4}[\w-]+|as\s+necessary)[,.)]?', re.I)
 
 
 def _glyph(font: str, code: int, width: float) -> str | None:
@@ -207,11 +208,18 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     if (size >= 16 and font.startswith('TimesNewRoman') and 'Bold' in font and text.strip() == ','):
         _, _, (x, y), box = chars[text.index(',')]
         yield _entry('breath-mark', (x + box[2]) / 2, y, size)
+    instruction = _REPEAT.fullmatch(text.strip().rstrip(':'))
+    if instruction and re.search('bold|italic|oblique', font, re.I):
+        start = len(text) - len(text.lstrip())
+        x0, y = chars[start][2]
+        x1 = chars[start + instruction.end() - 1][3][2]
+        yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
         if key not in _TERMS:
             continue
         if (key == 'rit' and not re.search('italic|bold|oblique', font, re.I)
+                and text.strip().lower() != 'rit:'
                 and not (font.startswith('CIDFont+') and match[0].endswith('.'))):
             continue
         # Short abbreviations and common words can be syllables in the lyrics.
@@ -263,7 +271,7 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
                and abs(y - a['y']) < 0.06 * size for a in arrows):
             continue
         # The baseline of an arrow glyph can shift relative to the note font.
-        tolerance = 0.09 if sign['mark'] in _ARROWS else 0.05
+        tolerance = 0.10 if sign['mark'] in _ARROWS else 0.05
         same_pitch = [h for h in heads if abs(h['y'] - y) < size * tolerance and 0 < h['x'] - x <= size]
         # A PDF can draw each voice separately. Its adjacent sign and head can
         # belong together even when the other voice has a closer head.
@@ -342,9 +350,12 @@ def _subset_fonts(spans: list[dict]) -> dict:
     codes = {}
     for span in spans:
         name, size = span['font'], span['size']
-        if size <= 0 or not name.startswith('CIDFont+'):
+        if size <= 0 or not name.startswith(('CIDFont+', 'TT', 'font')):
             continue
-        widths = codes.setdefault(name, {})
+        # Some PDF writers assign the same subset name to music and lyric
+        # fonts. Only the matching size carries the music notation.
+        key = (name, round(size, 1)) if name.startswith('font') else name
+        widths = codes.setdefault(key, {})
         for code, _, _, box in span['chars']:
             widths[code] = (box[2] - box[0]) / size
     aliases = {}
@@ -353,6 +364,12 @@ def _subset_fonts(spans: list[dict]) -> dict:
             aliases[name] = 'FinaleMaestro'
         elif widths.keys() & {0xF026, 0xF03F} and 0.28 < widths.get(0xF0CF, 0) < 0.34:
             aliases[name] = 'Petrucci' if widths[0xF0CF] < 0.30 else 'Maestro'
+        elif (abs(widths.get(ord('&'), 0) - 0.709) < 0.002
+              and abs(widths.get(ord('œ'), 0) - 0.319) < 0.002):
+            aliases[name] = 'Maestro'
+        elif (abs(widths.get(ord('a'), 0) - 0.535) < 0.002
+              and abs(widths.get(ord('k'), 0) - 0.244) < 0.002):
+            aliases[name] = 'NWC2STDA'
     return aliases
 
 
@@ -384,7 +401,8 @@ def _page(spans: list[dict]) -> dict:
     aliases = _subset_fonts(spans)
     last_head = None
     for span in spans:
-        font, size = aliases.get(span['font'], span['font']), span['size']
+        name, size = span['font'], span['size']
+        font = aliases.get((name, round(size, 1)), aliases.get(name, name)) if aliases else name
         previous, last_head = last_head, None
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue

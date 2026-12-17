@@ -14,6 +14,20 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_repeat_instructions(self):
+        row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
+                     _run('Arial-Italic', '(Repeat as necessary)', y=160),
+                     _run('Times', 'Repeat the words in your heart'),
+                     _run('Times', 'rit:', y=240)])
+        self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat', 'ritardando'])
+
+    def test_subsets_with_anonymous_names(self):
+        row = _page([_run('TT1', 'a', width=10.7), _run('TT1', 'e', x=42),
+                     _run('TT1', 'k', x=48, width=4.88), _run('font012', '&', width=14.18, y=155),
+                     _run('font012', 'b', x=35, y=155), _run('font012', 'œ', x=42, width=6.38, y=155),
+                     _run('font012', 'U', y=210, size=12)])
+        self.assertCountEqual([m['mark'] for m in row['marks']], ['natural', 'flat'])
+
     def test_large_text_commas(self):
         row = _page([_run('TimesNewRoman,Bold', ',', size=19), _run('TimesNewRomanPS-BoldMT', ',', y=170),
                      _run('TimesNewRoman,Bold', 'Lord,', y=225), _run('TimesNewRoman,Bold', ',', size=12)])
