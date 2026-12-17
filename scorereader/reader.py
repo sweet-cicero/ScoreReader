@@ -15,7 +15,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from . import dynamics, expression, hairpins, markings, scan_dynamics
+from . import articulations, dynamics, expression, hairpins, markings, ornaments, scan_dynamics
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties
@@ -10668,6 +10668,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     dynamic_marks.extend(hairpins.detect(dict(layers, grey=grey), staves))
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions = expression.scan(layers, staves)
+    directions.extend(articulations.detect(layers, staves, heads))
+    directions.extend(ornaments.detect(dict(layers, grey=grey), staves))
     printed_marks = markings.attach(staves, staff_bars, directions)
     markings.update_notes(note_pairs)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
