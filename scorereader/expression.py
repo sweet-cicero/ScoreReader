@@ -125,8 +125,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     after = row[end] if end < len(row) else None
     if mark == 'repeat':
         if _COUNT.fullmatch(word['text']):
-            if before and not after and re.fullmatch(r'[A-G][♯♭♮]?', before['text']):
-                # An ison pitch can touch the repeat count above the barline.
+            # An ison pitch can touch the count on either side of a repeat barline.
+            if all(not w or re.fullmatch(r'[A-G][♯♭♮]?', w['text']) for w in (before, after)):
                 return False
             if after and after['text'].lower() in ('third', 'fourth') and word['text'].endswith(':'):
                 return False

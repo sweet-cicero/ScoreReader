@@ -129,6 +129,9 @@ class ExpressionTest(unittest.TestCase):
         bars = {0: [dict(notes=[dict(x=140, onset=1, length=2)]), dict(notes=[dict(x=185, onset=0, length=1)])]}
         count, = markings.attach(_STAVES, bars, [mark])
         self.assertEqual((count['text'], count['bar'], count['onset']), ('Twice:', 0, 3))
+        words = [_word('(twice)', 40), _word('F', 65), _word('C', 160)]
+        count, = markings.attach(_STAVES, bars, expression.vector(words, _STAVES))
+        self.assertEqual((count['bar'], count['onset']), (0, 1))
 
     def test_counted_repeat(self):
         words = [_word(t, 350 + i * 25) for i, t in enumerate(('(', 'Repeat', '3', 'times', ')'))]

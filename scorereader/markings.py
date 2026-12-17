@@ -132,7 +132,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, event = match
             onset, voice = event['onset'], int(event.get('voice', 1))
-            if symbol.get('after_note'):
+            # A count before the first note can label an opening repeat barline.
+            if symbol.get('after_note') and event['x'] <= symbol['target_x'] + 0.45 * space:
                 onset += event['length']
         key = (i, bi, onset, voice, mark)
         if key in seen:
