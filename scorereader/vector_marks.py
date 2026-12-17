@@ -155,12 +155,15 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         if mark == 'tenuto' and not _tenuto(x, y, size, heads, vowels, digits):
             return
         y += size * _offset(font, mark)
-        if mark == 'fermata-below':
+        inverted = mark == 'fermata-below'
+        if inverted:
             mark = 'fermata'
         key = (mark, round(x, 1), round(y, 1))
         if key not in seen:
             seen.add(key)
             marks.append(dict(mark=mark, x=x, y=y))
+            if inverted:
+                marks[-1]['fermata_inverted'] = True
 
     for sign in signs or ():
         if sign['kind'].startswith('symbol '):

@@ -20,7 +20,7 @@ DIRECTIONS = {
 ARTICULATIONS = frozenset({'staccato', 'accent', 'tenuto', 'breath-mark', 'caesura'})
 ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
-NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'accidental')
+NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'fermata_inverted', 'accidental')
 
 
 def _target(bars: list[dict], symbol: dict, side: str, space: float) -> tuple[int, dict] | None:
@@ -125,6 +125,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             bars[bi].setdefault('markings', []).append(direction)
         elif mark == 'fermata':
             event['fermata'] = True
+            if symbol.get('fermata_inverted'):
+                event['fermata_inverted'] = record['fermata_inverted'] = True
         else:
             field = 'articulations' if mark in ARTICULATIONS else 'ornaments'
             event.setdefault(field, []).append(mark)
@@ -171,4 +173,6 @@ def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_ho
             event['fermata'] = True
             records.append(dict(mark='fermata', x=x, y=y, staff=i, bar=bi, voice=int(event.get('voice', 1)),
                                 onset=float(event['onset']), placement=side))
+            if not hold['dome']:
+                event['fermata_inverted'] = records[-1]['fermata_inverted'] = True
     return records

@@ -146,6 +146,24 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(root.find('.//other-ornament').get('smufl'), 'ornamentTremblementCouperin')
         self.assertEqual(len(root.findall('.//note/rest')), 1)
 
+    def test_inverted_hold_on_a_chord_and_a_rest(self):
+        from scorereader.markings import attach, scan_holds
+        from scorereader.vector_marks import detect
+        from types import SimpleNamespace
+
+        staves = [dict(x0=0, x1=300, rows=[10, 20, 30, 40, 50])]
+        notes = [_note(0, 1, 1, 'F', 4, x=60), _note(0, 1, 1, 'A', 4, x=60)]
+        bar = dict(key=0, clef='G', notes=notes, rests=[dict(onset=1, length=1, voice=1, x=150)])
+        signs = detect(SimpleNamespace(chars=[]), set(), [dict(kind='symbol fermata-below', x=56, y=65, wide=8)])
+        mark, = attach(staves, {0: [bar]}, signs)
+        self.assertTrue(mark['fermata_inverted'])
+        hold = dict(top=62, bottom=72, dome=False, x=150)
+        rest, = scan_holds(staves, {0: [bar]}, [hold], {0: [hold]})
+        self.assertTrue(rest['fermata_inverted'])
+        abc, root = self.check_score([[bar]])
+        self.assertIn('!invertedfermata![FA] !invertedfermata!z', abc)
+        self.assertEqual([el.get('type') for el in root.findall('.//fermata')], ['inverted', 'inverted'])
+
     def test_printed_accidentals(self):
         from bench.test_suite import _dummy_head, _dummy_staff
 

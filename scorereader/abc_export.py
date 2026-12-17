@@ -215,6 +215,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'length': _frac(item['length']),
                 'rest': True,
                 'fermata': bool(item.get('fermata')),
+                'fermata_inverted': bool(item.get('fermata_inverted')),
                 'articulations': item.get('articulations', ()),
                 'ornaments': item.get('ornaments', ()),
                 'notes': [],
@@ -256,7 +257,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                             sn['lyric'] = dn['lyric']
                             if 'syllabic' in dn:
                                 sn['syllabic'] = dn['syllabic']
-                        for flag in ('fermata', 'slur_start', 'slur_stop'):
+                        for flag in ('fermata', 'fermata_inverted', 'slur_start', 'slur_stop'):
                             if dn.get(flag):
                                 sn[flag] = True
                         break
@@ -434,6 +435,13 @@ def _marking_abc(item: dict) -> str:
     if re.search(r'["\\|%\r\n]', text):
         text = DIRECTIONS[mark]
     return f'"{side}{text}"'
+
+
+def _fermata_abc(events: list[dict]) -> str:
+    holds = [e for e in events if e.get('fermata')]
+    if not holds:
+        return ''
+    return '!invertedfermata!' if any(e.get('fermata_inverted') for e in holds) else '!fermata!'
 
 
 def _symbols_abc(events: list[dict]) -> str:
@@ -627,13 +635,12 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
     directions = ev.get('directions', '')
     if ev['rest']:
         tied_in.clear()
-        ferm = '!fermata!' if ev.get('fermata') else ''
+        ferm = _fermata_abc([ev])
         return f'{directions}{_symbols_abc([ev])}{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
     slur_start = any(n.get('slur_start') for n in notes)
     slur_stop = any(n.get('slur_stop') for n in notes)
-    has_fermata = any(n.get('fermata') for n in notes)
     is_tied_cont = all(
         n.get('tie_stop') and (str(n['step']).strip().upper(), int(n['octave'])) in tied_in
         for n in notes
@@ -662,7 +669,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
         open_paren = '('
         state['slur_depth'] += 1
 
-    fermata_str = '!fermata!' if has_fermata else ''
+    fermata_str = _fermata_abc(notes)
 
     next_tied: dict[tuple[str, int], int] = {}
     if len(notes) == 1:

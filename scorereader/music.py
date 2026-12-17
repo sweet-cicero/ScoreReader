@@ -1922,7 +1922,7 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
     if note.get('slur_start'):
         items.append('<slur type="start" number="1"/>')
     if note.get('fermata') and not chord:
-        items.append('<fermata/>')
+        items.append('<fermata type="inverted"/>' if note.get('fermata_inverted') else '<fermata/>')
     for group, allowed in (('articulations', ARTICULATIONS), ('ornaments', ORNAMENTS)):
         marks = note.get(group)
         if marks:
@@ -2120,6 +2120,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 graces = sorted((grace for grace in bar.get('graces', []) if int(grace.get('voice', 1)) == voice),
                                 key=lambda grace: (grace['onset'], grace.get('x', 0.0)))
                 fermata_onsets = {note['onset'] for note in notes if not note.get('rest') and note.get('fermata')}
+                inverted = {note['onset'] for note in notes if note.get('fermata') and note.get('fermata_inverted')
+                            and not note.get('rest')}
                 for note in sorted(notes + [dict(rest, rest=True) for rest in quiet],
                                    key=lambda note: (note['onset'], 0 if note.get('rest') else -note['midi'])):
                     chord = note['onset'] == last_onset and not note.get('rest')
@@ -2141,7 +2143,9 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                     if not chord:
                         while graces and graces[0]['onset'] <= note['onset']:
                             out.append(_grace_xml(graces.pop(0)))
-                    emit_note = dict(note, fermata=True) if (not chord and not note.get('fermata') and note['onset'] in fermata_onsets) else note
+                    emit_note = note
+                    if not chord and note['onset'] in fermata_onsets:
+                        emit_note = dict(note, fermata=True, fermata_inverted=note['onset'] in inverted)
                     out.append(_note_xml(emit_note, chord, ticks))
                     last_onset = note['onset']
                 ends = [note['onset'] + note['length'] for note in notes + quiet]
@@ -2295,7 +2299,7 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     active_voices = sorted({1} | {int(n.get('voice', 1)) for n in notes if not n.get('rest')})
     marked_rests: dict[Fraction, dict] = {}
     for rest in src_rests or ():
-        tags = {k: rest[k] for k in ('fermata', 'ornaments', 'articulations') if rest.get(k)}
+        tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations') if rest.get(k)}
         if tags and _exp_frac(rest.get('length', 0)) > 0:
             marked_rests.setdefault(_exp_frac(rest['onset']), {}).update(tags)
     new_rests: list[dict] = []
@@ -2614,6 +2618,8 @@ def _split_staff_bars(
                                             ps_top['slur_stop'] = True
                                         if shared_fermata:
                                             ps_top['fermata'] = True
+                                            if any(n.get('fermata_inverted') for n in col):
+                                                ps_top['fermata_inverted'] = True
                 else:
                     # 1-staff 3- or 4-voice explosion into `num_parts` independent parts.
                     used_ps_here = {ps for ps, _ in locked.values()}

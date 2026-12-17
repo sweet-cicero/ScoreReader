@@ -563,8 +563,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if end == -1:
                             raise AssertionError(f'Unclosed decoration in {b_content!r}')
                         deco = b_content[i + 1:end]
-                        if deco == 'fermata':
-                            pending_fermata = True
+                        if deco in ('fermata', 'invertedfermata'):
+                            pending_fermata = deco
                         elif deco in _ARTICULATIONS:
                             articulations.append(_ARTICULATIONS[deco])
                         elif deco in _ORNAMENTS:
@@ -671,7 +671,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         active_tied.clear()
                         events.append({
                             'onset': pos, 'length': scaled_dur, 'rest': True,
-                            'fermata': pending_fermata, 'notes': [], 'graces': [],
+                            'fermata': bool(pending_fermata), 'fermata_inverted': pending_fermata == 'invertedfermata', 'notes': [], 'graces': [],
                             'articulations': articulations, 'ornaments': ornaments,
                             'slur_start': False, 'slur_stop': False,
                             'slur_depth_after': slur_depth,
@@ -739,7 +739,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             'onset': pos, 'length': scaled_dur, 'rest': False,
                             'notes': chord_notes, 'graces': pending_graces,
                             'tuplet_nonfirst_grace': bool(in_tuplet_nonfirst and pending_graces),
-                            'fermata': pending_fermata,
+                            'fermata': bool(pending_fermata), 'fermata_inverted': pending_fermata == 'invertedfermata',
                             'articulations': articulations, 'ornaments': ornaments,
                             'slur_start': pending_slur_starts > 0, 'slur_stop': False,
                             'slur_depth_after': slur_depth,
@@ -797,7 +797,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                    'tie_start': n_tie, 'tie_stop': is_tstop}],
                         'graces': pending_graces,
                         'tuplet_nonfirst_grace': bool(in_tuplet_nonfirst and pending_graces),
-                        'fermata': pending_fermata,
+                        'fermata': bool(pending_fermata), 'fermata_inverted': pending_fermata == 'invertedfermata',
                         'articulations': articulations, 'ornaments': ornaments,
                         'slur_start': pending_slur_starts > 0, 'slur_stop': False,
                         'slur_depth_after': slur_depth,
@@ -981,8 +981,13 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         want = sorted({(_frac(n['onset']), mark) for n in source for mark in n.get(key, ())})
         got = sorted((e['onset'], mark) for e in parsed['events'] for mark in e[key])
         assert got == want, f'{label} {key} {got} != {want}'
-    want_holds = sorted({_frac(n['onset']) for n in source if n.get('fermata')})
-    got_holds = [e['onset'] for e in parsed['events'] if e['fermata']]
+    holds = {}
+    for n in source:
+        if n.get('fermata'):
+            at = _frac(n['onset'])
+            holds[at] = holds.get(at, False) or bool(n.get('fermata_inverted'))
+    want_holds = sorted(holds.items())
+    got_holds = [(e['onset'], e['fermata_inverted']) for e in parsed['events'] if e['fermata']]
     assert got_holds == want_holds, f'{label} fermatas {got_holds} != {want_holds}'
 
     explicit = Counter()
@@ -1061,6 +1066,8 @@ def _xml_marks(bar: dict) -> Counter:
             if n.get('fermata'):
                 # A chord has one hold even when several chord members carry the mark.
                 marks[('fermata', time, 'rest' if field == 'rests' or n.get('rest') else 'note')] = 1
+                if n.get('fermata_inverted'):
+                    marks[('inverted', time)] = 1
             for group in ('articulations', 'ornaments'):
                 for mark in n.get(group, ()):
                     marks[(mark, time, pitch)] += 1
@@ -1703,8 +1710,11 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             graces.append(g)
                     pending_graces = [g for g in pending_graces if g['voice'] != voice]
                     symbols = {}
-                    if el.find('notations/fermata') is not None:
+                    hold = el.find('notations/fermata')
+                    if hold is not None:
                         symbols['fermata'] = True
+                        if hold.get('type') == 'inverted':
+                            symbols['fermata_inverted'] = True
                     for group in ('articulations', 'ornaments'):
                         tags = ['tremblement' if node.tag == 'other-ornament'
                                 and node.get('smufl') == 'ornamentTremblementCouperin' else node.tag
