@@ -28,3 +28,24 @@ def test_keep_a_time_signature_after_the_key():
 
 def test_keep_a_clear_time_signature_even_if_key_lengths_differ():
     assert _opening_meter(85, 0.98) == (6, 4, None)
+
+
+def _later_meter(second):
+    blank = np.zeros((800, 600), np.uint8)
+    staves = [dict(system=i // 2, rows=[60 + 180 * i + n * 16 for n in range(5)], space=16) for i in range(4)]
+    layers = dict(staves=staves, ink=blank, lines=blank, space=16)
+    opening = dict(x0=120, x1=145, parsed_meter=(4, 4, None), parsed_conf=0.98)
+    change = dict(opening, parsed_meter=(2, 4, None))
+    starts = [dict(time=sign) for sign in (opening, opening, change, second)]
+    return meter.page_meter(layers, starts, {}, [145] * 4)[1]
+
+
+def test_read_matching_meters_at_the_start_of_a_later_system():
+    sign = dict(x0=121, x1=146, parsed_meter=(2, 4, None), parsed_conf=0.95)
+    assert _later_meter(sign) == {2: [(120, (2, 4, None))], 3: [(121, (2, 4, None))]}
+
+
+def test_require_a_matching_digit_pair_on_another_staff():
+    assert _later_meter(None) == {}
+    assert _later_meter(dict(x0=121, x1=146, parsed_meter=(4, 4, None), parsed_conf=0.95)) == {}
+    assert _later_meter(dict(x0=121, x1=146, parsed_meter=(2, 4, None), parsed_conf=0.45)) == {}

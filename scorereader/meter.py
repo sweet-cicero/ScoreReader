@@ -2033,6 +2033,23 @@ def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
             if parsed is not None and conf >= 0.50:
                 raw_changes.setdefault(idx, []).append((float(sign.get('meter_x', sign['x0'])), parsed, conf))
 
+    # A meter after a clef can precede the first column that mid_signs scans.
+    # Require matching readings on two staves to exclude notes and key signatures.
+    later = {}
+    for idx, start in enumerate(starts):
+        if idx in sys0 or not start.get('time') or start['time'].get('common'):
+            continue
+        sign = start['time']
+        parsed, conf = read_meter(layers, staves[idx], sign)
+        if parsed and conf >= 0.85:
+            later[idx] = (sign['x0'], parsed, conf)
+    for idx, (cx, parsed, conf) in later.items():
+        staff = staves[idx]
+        if any(j != idx and staves[j]['system'] == staff['system'] and other == parsed
+               and abs(cx - ox) <= TIME_PAIR * staff['space'] for j, (ox, other, _) in later.items()):
+            if not any(abs(cx - x) <= TIME_PAIR * staff['space'] for x, _, _ in raw_changes.get(idx, ())):
+                raw_changes.setdefault(idx, []).append((cx, parsed, conf))
+
     # Reconcile mid-page meter changes across staves of the same system at matching x-columns,
     # and propagate high-confidence (>= 0.85) or >=2-mate-confirmed changes to mate staves of the same system.
     changes: dict[int, list[tuple[float, tuple[int, int, str | None]]]] = {}
