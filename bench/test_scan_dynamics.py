@@ -85,6 +85,19 @@ def test_faded_letters() -> None:
     assert [m['mark'] for m in found] == ['mf'], found
 
 
+def test_closed_lyric_letters() -> None:
+    staff = {'rows': [35, 55, 75, 95, 115], 'x0': 0, 'x1': 380}
+    paths = [[(50, 190), (51, 172), (56, 169), (63, 171), (67, 187), (73, 173), (80, 172),
+              (83, 177), (85, 191)], [(108, 159), (109, 190)], [(97, 184), (121, 184)]]
+    grey = np.full((240, 400), 255, np.uint8)
+    cv2.polylines(grey, [np.int32(path) for path in paths], False, 185, 3)
+    layers = {'ink': np.zeros_like(grey), 'space': 20, 'grey': grey}
+    assert [m['mark'] for m in detect(layers, [staff])] == ['mf']
+    cv2.line(grey, (51, 188), (84, 188), 185, 3)
+    cv2.ellipse(grey, (102, 177), (7, 7), 0, 0, 360, 185, 3)
+    assert detect(layers, [staff]) == []
+
+
 def test_pencil_contact() -> None:
     staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
     grey = np.full((280, 500), 255, np.uint8)
@@ -432,6 +445,7 @@ if __name__ == '__main__':
     test_text()
     test_pencil()
     test_faded_letters()
+    test_closed_lyric_letters()
     test_pencil_contact()
     test_cursive_forte()
     test_open_bowls()

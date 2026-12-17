@@ -967,6 +967,10 @@ def _script_marks(ink: np.ndarray, space: float, boxes: dict):
             if score < 0.62 or w < 4.6 * space or density > 0.22:
                 continue
         elif style == 'short':
+            # A lyric such as "dead" has several closed letter shapes. A short mf has open arches.
+            contours, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            if sum(cv2.contourArea(c, oriented=True) > 0.01 * h**2 for c in contours) >= 3:
+                continue
             if _dotted_letter(ink, (cx, cy, w, h, None)):
                 continue
             if w < 3.3 * space or w > 4.7 * space or w < 1.95 * h or h > 2.0 * space:
