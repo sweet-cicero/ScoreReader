@@ -10,7 +10,7 @@ _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items
 _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
-    'joyfully (in one)': 'joyfully',
+    'joyfully (in one)': 'joyfully', 'majestic, with marked rhythm': 'majestic',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',

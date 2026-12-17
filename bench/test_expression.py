@@ -96,6 +96,7 @@ class ExpressionTest(unittest.TestCase):
         for text, kind in [('Gently/Slower', 'gently-slower'), ('Not fast.', 'not-fast'),
                            ('Calmly, but not too slowly', 'calmly-but-not-too-slowly'),
                            ('Majestically (beat quarters)', 'majestically'),
+                           ('Majestic, with marked rhythm', 'majestic'),
                            ('Gently flowing (in 2)', 'gently-flowing'), ('A little faster.', 'a-little-faster')]:
             words = [_word(t, 25 + i * 25) for i, t in enumerate(text.split())]
             tempo, = expression.vector(words, _STAVES)
