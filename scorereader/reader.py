@@ -9398,6 +9398,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     notes, part_notes = [], []
     note_pairs: list[tuple[dict, dict]] = []
     heads.extend(_symbols_mod.partial_whole_notes(layers, heads, holds, clefs, keys, symbols['signs'] + found))
+    heads = _symbols_mod.without_split_slashes(layers, heads)
     _symbols_mod.handwritten_cadence(layers, heads, holds, bars)
     plans = {index: staff_columns(staff, [head for head in heads if head['staff'] == index], bars[index], space,
                                   bar_beats=prelim_beats)
