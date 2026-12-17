@@ -99,15 +99,49 @@ def _pencil_strokes(grey: np.ndarray, staff: dict, level: int):
         yield cx, cy, w / sp, h / sp, n / (w * h), shade, profile, y + h == len(band)
 
 
-def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int) -> list[tuple[int, float, float]]:
+def _line_breath(bare: np.ndarray, staff: dict, x: float) -> tuple[float, float] | None:
+    """Check for a matching comma across the bottom line of the upper staff."""
+    sp, bottom = staff['space'], staff['rows'][4]
+    left = max(0, round(x - sp))
+    start = max(0, round(bottom - 1.3 * sp))
+    band = bare[start:round(bottom + 1.6 * sp), left:round(x + sp)]
+    if not band.size:
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(band)
+    for k in range(1, len(stats)):
+        u, v, w, h, area = map(int, stats[k])
+        cx, cy = left + u + w / 2, start + v + h / 2
+        if (abs(cx - x) > 0.45 * sp or not start + v < bottom < start + v + h
+                or not 0.85 * sp < h < 1.75 * sp or not 0.2 < w / h < 0.65
+                or not 0.2 < area / (h * w) < 0.63):
+            continue
+        piece = labels[v:v + h, u:u + w] == k
+        center = piece @ np.arange(w) / piece.sum(axis=1) / w
+        lobe, neck, bend, tip = (part.mean() for part in np.array_split(center, 4))
+        if neck > 0.55 and neck - lobe > 0.12 and bend > 0.53 and bend - tip > 0.18 and tip < 0.46:
+            return cx, cy
+    return None
+
+
+def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int,
+                    bare: np.ndarray) -> list[tuple[int, float, float]]:
     """Check faint curves before the ink mask removes the thin pencil strokes."""
-    upper, lower, circled = [], [], []
+    upper, lower, circled, ends = [], [], [], []
     curves, hooks, margin = [], [], []
     for i, staff in enumerate(staves):
         sp, top = staff['space'], staff['rows'][0]
         for cx, cy, w, h, fill, shade, profile, _ in _pencil_strokes(grey, staff, 190):
             rel = (top - cy) / sp
             lobe, neck, bend, tip = profile
+            # A singer can add a comma on each staff after the last chord.
+            # The upper comma crosses a line. The lower comma can lie beside the lyrics.
+            if (i and staff.get('system') == staves[i - 1].get('system')
+                    and 0.65 * sp < staff['x1'] - cx < 4 * sp and 1.5 < rel < 5
+                    and 0.82 < h < 1.65 and 0.24 < w / h < 0.75 and 0.19 < fill < 0.59
+                    and neck > 0.59 and neck - lobe > 0.08 and bend > 0.48 and bend - tip > 0.19 and tip < 0.46):
+                prior = _line_breath(bare, staves[i - 1], cx)
+                if prior:
+                    ends.extend([(i - 1, *prior), (i, cx, cy)])
             # A singer can add a breath mark beyond the final barline.
             if cx > staff['x1']:
                 if (0.4 < rel < 1.6 and 1.6 < h < 2.4 and 0.55 < w / h < 0.85
@@ -172,7 +206,7 @@ def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int) -> list[tu
                     faint.append((i, cx, cy))
         if len({m[0] for m in faint}) > 1:
             pairs.extend(faint)
-    return pairs
+    return pairs + ends
 
 
 def _comma_profile(bare: np.ndarray, x: float, y: float, sp: float, top: float) -> bool:
@@ -1200,7 +1234,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
     if layers.get('grey') is not None:
         count = sum(m['mark'] == 'breath-mark' for m in out)
-        for i, cx, cy in _pencil_breaths(layers['grey'], staves, count):
+        for i, cx, cy in _pencil_breaths(layers['grey'], staves, count, bare):
             sp = staves[i]['space']
             target = _near_head(by_staff[i], cx, cy, sp, 'breath-mark')
             if target is None or any(m['mark'] == 'breath-mark' and m['staff'] == i

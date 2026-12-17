@@ -307,6 +307,26 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual(sorted((m['staff'], m['target_x']) for m in marks if m['mark'] == 'breath-mark'),
                          [(0, 100), (0, 340), (1, 100), (1, 460)])
 
+    def test_breath_marks_across_a_staff_line_and_beside_the_lyrics(self):
+        bare = np.pad(self.bare, ((0, 160), (0, 0)))
+        staves = [self.staff, dict(self.staff, rows=[300, 320, 340, 360, 380])]
+        heads = self.heads + [dict(h, staff=1, cy=330, stems=[]) for h in self.heads]
+        grey = 255 - bare * 255
+        layers = dict(bare=bare, grey=grey, words=[dict(x0=400, x1=800, top=213, bottom=242)])
+        lower = np.int32([(783, 215), (790, 221), (787, 229), (778, 236)])
+        cv2.polylines(grey, [lower], False, 85, 2)
+        cv2.polylines(bare, [lower], False, 1, 2)
+        self.assertEqual(detect(layers, staves, heads), [])
+        upper = np.int32([(780, 172), (785, 178), (785, 186), (780, 194)])
+        cv2.polylines(bare, [upper], False, 1, 3)
+        cv2.polylines(grey, [upper], False, 85, 3)
+        cv2.line(grey, (20, 180), (830, 180), 0, 2)
+        separate = [dict(self.staff, system=0), dict(staves[1], system=1)]
+        self.assertEqual(detect(layers, separate, heads), [])
+        marks = detect(layers, staves, heads)
+        self.assertEqual([(m['staff'], m['mark'], m['target_x']) for m in marks],
+                         [(0, 'breath-mark', 700), (1, 'breath-mark', 700)])
+
     def test_small_breath_mark_crossing_staff_line(self):
         cv2.circle(self.bare, (620, 93), 5, 1, -1)
         cv2.polylines(self.bare, [np.int32([(624, 93), (624, 99), (621, 103), (617, 106)])], False, 1, 2)
