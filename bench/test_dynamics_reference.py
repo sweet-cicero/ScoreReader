@@ -48,6 +48,10 @@ class TestReference(unittest.TestCase):
         self.assertEqual([m['mark'] for m in marks], ['cresc.', 'dim.', 'dim.'])
         self.assertEqual(marks[0]['x'], 50)
 
+    def test_abbreviated_changes(self):
+        spans = [_span('CIDFont+F3', 'piu cres. . .'), _span('Times-Italic', 'decres. dimin.')]
+        self.assertEqual([m['mark'] for m in _labels(spans)], ['cresc.', 'decresc.', 'dim.'])
+
     def test_overprints_and_uncertain_pages(self):
         page = SimpleNamespace(get_texttrace=lambda: [_span('Maestro', 'p'), _span('Maestro', 'p', x=10.05)],
                                get_cdrawings=lambda: [])

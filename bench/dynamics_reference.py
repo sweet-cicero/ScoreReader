@@ -27,7 +27,7 @@ _SYMBOLS = {
     '\uf046': 'mf', '\uf050': 'mp', '\uf066': 'f', '\uf070': 'p', '\uf0b9': 'pp', '\uf0c4': 'ff',
 }
 _SMUFL_CODES = {0xE520: 'p', 0xE522: 'f', 0xE52B: 'pp'}
-_WORD = re.compile(r'\b(decresc|cresc|dim)\.', re.I)
+_WORD = re.compile(r'\b((?:de)?cresc?|dim(?:in)?)\.', re.I)
 
 
 def _glyph(font: str, code: int, gid: int, width: float) -> str | None:
@@ -79,7 +79,9 @@ def _labels(spans: list[dict]) -> list[dict]:
             # One PDF run can contain several labels on different staves.
             start, end = chars[match.start()], chars[match.end() - 1]
             if abs(start[2][1] - end[2][1]) <= 0.15 * size:
-                marks.append(dict(mark=match[0].lower(), x=(start[2][0] + end[3][2]) / 2,
+                name = match[0].lower()
+                mark = {'cres.': 'cresc.', 'decres.': 'decresc.', 'dimin.': 'dim.'}.get(name, name)
+                marks.append(dict(mark=mark, x=(start[2][0] + end[3][2]) / 2,
                                   y=start[2][1] - 0.2 * size, size=size))
     return marks
 
