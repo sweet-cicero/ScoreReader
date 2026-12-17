@@ -10,7 +10,7 @@ import numpy as np
 
 from bench.audit_markings import check_exports
 from bench.test_abc_roundtrip import _note
-from scorereader import byz_repeats, byz_tempo, cli
+from scorereader import byz_repeats, byz_tempo, byzantine, cli
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
 
@@ -23,6 +23,18 @@ def _header(speed='150'):
 
 
 class ByzantineTempoTest(unittest.TestCase):
+    def test_small_pitch_cue_before_a_verse(self):
+        cue = dict(font='EZPsaltica', code=0x33, x0=100, x1=121, size=14)
+        scale = dict(font='EZFthora', code=0x57, x0=117, size=16)
+        tempo = dict(font='EZSpecialI', code=0x78, x0=130, size=20)
+        pitch = dict(font='EZPsaltica', code=0x6d, x0=150, size=20)
+        items = [cue, scale, tempo, pitch]
+        self.assertTrue(byzantine._is_header_row(dict(items=items), 'EZ'))
+        # A full-size final syllable must stay in the melody.
+        for melody in ([dict(cue, size=20), scale, tempo, pitch], [cue, scale, pitch],
+                       [cue, tempo, pitch], [cue, scale, tempo], [cue, *items]):
+            self.assertFalse(byzantine._is_header_row(dict(items=melody), 'EZ'))
+
     def test_scan_over_a_different_tempo(self):
         old = byz_tempo.words(_header())
         grey = np.full((140, 150), 255, np.uint8)
