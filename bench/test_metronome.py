@@ -31,6 +31,16 @@ class MetronomeTest(unittest.TestCase):
             self.assertIsNone(root.find('.//sound'))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_vector_metric_modulation(self):
+        staves = [dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])]
+        chars = [dict(text=c, x0=i * 5, x1=i * 5 + 5, size=10, top=70, bottom=80,
+                      fontname='Maestro' if c in 'qe' else 'Times')
+                 for i, c in enumerate('q = c. 80(e = e)', 20)]
+        speed, relation = metronome.vector(chars, {'Maestro'}, staves)
+        self.assertEqual((speed['text'], relation['text']), ('♩ = c. 80', '♪ = ♪'))
+        self.assertEqual(speed['target_x'], relation['target_x'])
+        self.assertEqual(metronome.vector([dict(c, fontname='Times') for c in chars], set(), staves), [])
+
     def test_metric_modulation_abc(self):
         for labels, field in [(('♪ = ♪',), '[Q:"♪ = ♪"]'),
                               (('♩ = c. 80', '♪ = ♪'), '[Q:"♩ = c. 80 (♪ = ♪)"]'),

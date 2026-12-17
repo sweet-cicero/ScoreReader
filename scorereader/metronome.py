@@ -136,7 +136,8 @@ def _paired_beats(marks: list[dict]) -> list[dict]:
             continue
         _, _, unit, rate = tempo(a['text'])
         _, _, other, speed = tempo(b['text'])
-        if unit != other and rate.isdigit() and speed.isdigit() and unit * int(rate) == other * int(speed):
+        relation = beat_name(speed) and not beat_name(rate)
+        if relation or (unit != other and rate.isdigit() and speed.isdigit() and unit * int(rate) == other * int(speed)):
             b['target_x'] = a['target_x']
     return marks
 
@@ -145,6 +146,22 @@ def _baseline(char: dict) -> float:
     if 'matrix' in char and 'y1' in char and char['matrix'][1] == 0:
         return char['top'] + char['y1'] - char['matrix'][5]
     return char['bottom']
+
+
+def _relation(chars, note, eq, beat, staves):
+    """Find two beats on the same baseline without an intervening tempo value."""
+    size, x, y = eq['size'], eq['x0'], _baseline(eq)
+    if x - note['x0'] > 1.6 * size or abs(_baseline(note) - y) > 0.24 * size:
+        return None
+    row = sorted((c for c in chars if x < c['x0'] <= x + 2.2 * size and c['text'].strip()
+                  and abs(_baseline(c) - y) <= 0.24 * size), key=lambda c: c['x0'])
+    if not row or row[0]['x0'] - x > 1.6 * size or not (other := _beat(row[0], set())):
+        return None
+    right = row[0]['x1']
+    if len(row) > 1 and row[1]['text'] in ('.', '\uf02e', '\uecb7') and row[1]['x0'] - right < 0.4 * size:
+        other += '.'
+        right = row[1]['x1']
+    return _direction(staves, [note['x0'], y - 0.75 * size, right, y + 0.25 * size], f'{beat} = {other}')
 
 
 def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict]:
@@ -204,6 +221,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
             rate += digit
             right = c['x1']
         if not re.fullmatch(r'[1-9][0-9]{1,2}(?:[-–~][1-9][0-9]{1,2})?', rate):
+            if not rate and not combined and _beat(note, set()):
+                if relation := _relation(chars, note, eq, beat, staves):
+                    marks.append(relation)
             continue
         if approximate:
             rate = approximate + ' ' + rate

@@ -48,6 +48,7 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
                 beat = _LETTERS.get(ch)
             if beat:
                 beats.append((x, y, span['size'], beat))
+                chars.append((x, y, box[2], beat))
             elif ch == 'k' and span['font'].startswith('Petrucci'):
                 chars.append((x, y, box[2], '.'))
             elif ch == '»' and span['font'].startswith(('Maestro', 'Petrucci')):
@@ -71,6 +72,12 @@ def tempo_marks(spans: list[dict]) -> list[dict]:
             text += ch
             ends.append(right)
         match = _TEMPO.match(text)
+        if not match and (relation := re.match(r'([𝅝𝅗𝅥♩♪]\.?)=([𝅝𝅗𝅥♩♪]\.?)', text)):
+            label = f'{relation[1]} = {relation[2]}'
+            end = ends[relation.end() - 1]
+            entries[round(x, 1), round(y, 1), label] = dict(
+                mark='metronome', text=label, x=round((x + end) / 2, 2),
+                y=round(y - 0.24 * size, 2), size=round(size, 2))
         if match:
             end = ends[match.end() - 1]
             rate = (match[2].rstrip('.') + '. ' if match[2] else '') + match[3]

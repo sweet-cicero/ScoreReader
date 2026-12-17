@@ -13,6 +13,11 @@ def _span(font, text, x, y=90, **kwargs):
 
 
 class MetronomeReferenceTest(unittest.TestCase):
+    def test_metric_modulation(self):
+        relation, = tempo_marks([_span('Maestro', 'e', 3), _span('Times', '=', 10), _span('Maestro', 'e', 17)])
+        self.assertEqual(relation['text'], '♪ = ♪')
+        self.assertEqual(tempo_marks([_span('Times', 'e=e', 3)]), [])
+
     def test_split_fonts_and_overprint(self):
         beat = _span('Petrucci', 'h.', 8)
         number = _span('Times', '= 70–78', 19)
