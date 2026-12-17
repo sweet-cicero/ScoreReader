@@ -5458,7 +5458,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             continue
                     if crisp_engraved_page:
                         hd_p_c = float(head.get('handdet_prob', 0.0))
-                        if not (hd_p_c >= 0.85 and float(pk[:3].max()) >= 0.90):
+                        if not ((hd_p_c >= 0.85 and float(pk[:3].max()) >= 0.90)
+                                or _music.aligned_whole(head, heads, staves, bars)):
                             _nn_rejected.add(hi_nn)
                             continue
                     if not head['hollow'] and float(pk[2]) >= 0.85 and float(pk[0]) <= 0.08:
