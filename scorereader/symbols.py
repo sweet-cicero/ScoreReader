@@ -2342,13 +2342,71 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
     return [head for head in heads if id(head) not in rejected] if rejected else heads
 
 
+def _horizontal_beam(ink: np.ndarray, x0: int, x1: int, y: int, space: float) -> int | None:
+    """Check for a single thick beam between the two stem positions."""
+    pad = round(space)
+    if y < pad or y + pad >= ink.shape[0] or x0 < 0 or x1 > ink.shape[1] or x1 <= x0:
+        return None
+    strip = ink[y - pad:y + pad + 1, x0:x1]
+    rows = np.flatnonzero((strip != 0).mean(axis=1) >= 0.92)
+    bands = [b for b in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1) if len(b) >= 0.32 * space]
+    if len(bands) != 1 or len(bands[0]) > 0.8 * space:
+        return None
+    return int(round(y - pad + bands[0].mean()))
+
+
+def _faint_upstem(grey: np.ndarray, x: int, top: int, bottom: int, space: float) -> int | None:
+    """Check the gray image for a continuous thin stem that the binary image lost."""
+    pad = round(0.22 * space)
+    if top < 0 or bottom > grey.shape[0] or bottom - top < 1.5 * space or x < pad or x + pad >= grey.shape[1]:
+        return None
+    band = grey[top:bottom, x-pad:x+pad+1] < 210
+    support = band.mean(axis=0)
+    if support.max() < 0.85 or band.mean() > 0.58:
+        return None
+    return x - pad + int(support.argmax())
+
+
+def _paired_beams(layers: dict, notes: list[dict], edges: list[float], space: float) -> None:
+    """Restore two faint upper stems between two beams at the same pair of notes."""
+    grey, ink = layers.get('grey'), layers.get('ink')
+    if grey is None or ink is None or space < 8:
+        return
+    for i, (first, last) in enumerate(zip(notes, notes[1:])):
+        if (not 2.2 * space <= last['cx'] - first['cx'] <= 6.5 * space
+                or abs(first['cy'] - last['cy']) > 0.20 * space
+                or (i and first['cx'] - notes[i-1]['cx'] < space)
+                or (i + 2 < len(notes) and notes[i+2]['cx'] - last['cx'] < space)
+                or any(first['cx'] <= edge <= last['cx'] for edge in edges)):
+            continue
+        pair = first, last
+        if any(h.get('hollow') or h.get('dot') or len(h['stems']) != 1
+               or h['stems'][0]['direction'] != 'down' or h['tails'].get('down') != 1 for h in pair):
+            continue
+        if not any(m.get('beam') for h in pair for m in h['stems'][0].get('marks', ())):
+            continue
+        y = round((first['cy'] + last['cy']) / 2)
+        xs = [round(h['cx'] + 0.6 * space) for h in pair]
+        above = _horizontal_beam(ink, *xs, round(y - 3.3 * space), space)
+        below = _horizontal_beam(ink, *(round(h['stems'][0]['x']) for h in pair), round(y + 3.3 * space), space)
+        if above is None or below is None:
+            continue
+        stems = [_faint_upstem(grey, x, above + round(0.5 * space), y - round(0.5 * space), space) for x in xs]
+        if None in stems:
+            continue
+        for h, x in zip(pair, stems):
+            h['stems'].append(dict(direction='up', x=x, end=above, length=h['cy'] - above, lost=True))
+            h['tails']['up'] = 1
+
+
 def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
-    """Restore a detached upper stem when two voices repeat a handwritten quarter note in unison."""
+    """Restore detached or faint upper stems where two voices sing in unison."""
     if not layers.get('_handwritten_page') or not layers.get('strokes'):
         return
     for index, staff in enumerate(layers['staves']):
         space = staff['space']
         notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
+        _paired_beams(layers, notes, bars[index], space)
         for i, head in enumerate(notes):
             if (head['hollow'] or head.get('dot') or any(head['tails'].values())
                     or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'
