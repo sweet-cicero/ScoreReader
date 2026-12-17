@@ -61,6 +61,40 @@ class PairedNotesTests(unittest.TestCase):
         first, = paired_notes.recover(self.layers, self.top + self.lower, self.bars)
         self.assertEqual(first['place'], -1)
 
+    def test_half_notes_with_a_shared_downstem(self):
+        high = _head(100, 0, 'down')
+        low = _head(104, -2, 'down')
+        high['stems'][0].update(x=95, end=164, handdet_stem=True)
+        low['stems'][0].update(x=95, end=164)
+        self.layers['bare'] = np.zeros_like(self.ink)
+        cv2.line(self.layers['bare'], (118, 57), (118, 95), 1, 2)
+        paired_notes.recover(self.layers, [high, low], self.bars)
+        self.assertEqual([h['stems'][0]['direction'] for h in (high, low)], ['up', 'down'])
+        self.assertEqual(high['tails'], {'up': 0})
+
+    def test_dotted_half_notes_with_a_ledger_line(self):
+        high = dict(_head(100, 0, 'down'), dot=True)
+        low = dict(_head(113, -7, 'down'), dot=True)
+        high['stems'][0].update(x=100, end=117, handdet_stem=True)
+        low['stems'][0].update(x=94, end=220)
+        cv2.line(self.ink, (120, 51), (120, 94), 1, 4)
+        cv2.line(self.ink, (80, 117), (130, 117), 1, 2)
+        paired_notes._half_upstems(self.ink, [high, low], self.layers['staves'])
+        self.assertEqual(high['stems'][0]['direction'], 'up')
+        self.assertTrue(high['dot'])
+
+    def test_no_upper_stem_on_a_beam_or_a_single_half_note(self):
+        high = _head(100, 0, 'down')
+        low = _head(104, -2, 'down')
+        high['stems'][0].update(x=95, end=164, handdet_stem=True)
+        low['stems'][0].update(x=95, end=164)
+        cv2.line(self.ink, (118, 57), (118, 95), 1, 2)
+        paired_notes._half_upstems(self.ink, [high], self.layers['staves'])
+        self.assertEqual(high['stems'][0]['direction'], 'down')
+        cv2.line(self.ink, (52, 57), (118, 57), 1, 3)
+        paired_notes._half_upstems(self.ink, [high, low], self.layers['staves'])
+        self.assertEqual(high['stems'][0]['direction'], 'down')
+
     def test_upper_stem_stops_above_a_repeated_chord(self):
         row = [_head(x, p, side, False) for x, side in ((100, 'down'), (210, 'up')) for p in (0, -2)]
         row[3]['stems'][0]['direction'] = 'down'

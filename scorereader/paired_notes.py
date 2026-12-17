@@ -47,6 +47,46 @@ def _broken_upstems(row: list[dict], strokes: list[dict], space: float) -> None:
         head['tails'] = {'up': 0}
 
 
+def _half_upstems(bare: np.ndarray, heads: list[dict], staves: list[dict]) -> None:
+    """Check for a missed upper stem when two handwritten half notes share a downstem."""
+    for high in heads:
+        if (not high.get('hollow') or len(high['stems']) != 1 or high['stems'][0]['direction'] != 'down'
+                or not high['stems'][0].get('handdet_stem')):
+            continue
+        x, y = high['cx'], high['cy']
+        space = staves[high['staff']]['space']
+        column = [h for h in heads if h is not high and h['staff'] == high['staff']
+                  and abs(h['cx'] - x) < 0.8 * space]
+        if len(column) != 1 or space < 8:
+            continue
+        low = column[0]
+        if (not low.get('hollow') or low.get('dot') != high.get('dot') or low['cy'] - y < 0.8 * space
+                or len(low['stems']) != 1 or low['stems'][0]['direction'] != 'down'):
+            continue
+        stem, other = high['stems'][0], low['stems'][0]
+        # The upper head can take the lower stem or a short stroke that ends at a ledger line.
+        if (other['end'] - low['cy'] < 1.5 * space
+                or (stem['end'] - y > space and abs(stem['x'] - other['x']) > 0.2 * space)):
+            continue
+        left, right = round(x + 0.1 * space), round(x + 1.6 * space)
+        top, bottom = round(y - 4 * space), round(y - 0.5 * space)
+        if left < 0 or top < 0 or right > bare.shape[1] or bottom > bare.shape[0]:
+            continue
+        patch = bare[top:bottom, left:right]
+        stats = cv2.connectedComponentsWithStats((patch > 0).astype(np.uint8))[2]
+        # Require a narrow stroke above the right edge. A beam or a barline crosses the window.
+        matches = [(left + a + w // 2, top + b, h) for a, b, w, h, area in stats[1:]
+                   if a > 0 and b > 0 and a + w < patch.shape[1] and w < 0.45 * space
+                   and 0.4 * space < left + a + w / 2 - x < 1.2 * space
+                   and h > 1.4 * space and area > 0.08 * space * h
+                   and y - top - b - h < 0.7 * space]
+        if len(matches) == 1:
+            cx, end, height = map(int, matches[0])
+            high['stems'] = [dict(direction='up', x=cx, end=end, length=y - end, slim=height,
+                                  marks=[], beam_only=False)]
+            high['tails'] = {'up': 0}
+
+
 def _detached_upstem(bare: np.ndarray, row: list[dict], space: float) -> None:
     """Separate a repeated chord if its upper stem stops just above the head."""
     pairs = [sorted(col, key=lambda h: h['cy']) for col in _columns(row, space)
@@ -277,6 +317,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
         return []
     staves = layers['staves']
+    if layers.get('bare') is not None:
+        _half_upstems(layers['bare'], heads, staves)
     added = []
     for i, staff in enumerate(staves):
         if staff['number'] != 0 or i + 1 >= len(staves) or staves[i + 1]['system'] != staff['system']:
