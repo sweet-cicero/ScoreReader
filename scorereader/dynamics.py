@@ -562,6 +562,11 @@ def _upper_span(points: list[_Anchor], pair: tuple[_Anchor, _Anchor], x: float, 
 
 def _scan_span(first: _Anchor, last: _Anchor, points: list[_Anchor], x: float, x2: float,
                space: float, margin: float) -> tuple[_Anchor, _Anchor]:
+    # A wedge that spans most of a final dotted whole note ends at its release.
+    if (first.bar < last.bar and last.length >= 6 and not last.rest and last in points
+            and x2 - last.x > 6 * space and x2 - last.x >= 1.5 * (margin - x2)
+            and not any(p.voice == last.voice and p.time > last.time for p in points)):
+        last = replace(last, onset=last.onset + last.length, x=x2)
     # At the end of a system, the tip can be closer to the barline than to the last note.
     if (first.bar < last.bar and last.onset > 0 and x2 >= margin - 2.5 * space
             and x2 - last.x > 2.5 * space and not any(p.time > last.time for p in points)):
@@ -944,6 +949,15 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
+            if first.rest and 'rows' in staves[i]:
+                # A rest can separate the printed level from the first sung triplet.
+                for level, attack, placement in levels:
+                    if (placement == side and attack.voice == first.voice and attack.bar == first.bar
+                            and attack.onset == first.onset + first.length and not attack.rest
+                            and abs(level['x'] - symbol['x']) < 2 * space
+                            and 0 < attack.x - symbol['x'] <= 5 * space and attack.time < last.time):
+                        first = attack
+                        break
             if 'rows' in staves[i] and symbol['mark'] == 'diminuendo':
                 first, last = _after_fortissimo(symbol, first, last, side, space, levels)
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])

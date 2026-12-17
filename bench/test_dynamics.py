@@ -7,6 +7,14 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_hairpin_after_a_level_over_a_rest(self):
+        notes = [dict(x=70, onset=0, voice=1, length=3), dict(x=175, onset=4, voice=1, length=Fraction(2, 3))]
+        rests = [dict(x=130, onset=3, voice=1, length=1)]
+        bars = [dict(notes=notes, rests=rests), dict(notes=[dict(x=250, onset=0, voice=1, length=6)])]
+        marks = [dict(x=131, y=80, mark='mp'), dict(x=137, x2=350, y=80, mark='crescendo')]
+        level, rise = attach(self.staves, {0: bars}, marks)
+        self.assertEqual((level['onset'], rise['onset'], rise['end_bar'], rise['end_onset']), (4, 4, 1, 6))
+
     def test_level_midway_between_repeated_notes(self):
         staves = [dict(x0=10, x1=400, rows=[100 + 120 * i + 10 * j for j in range(5)], system=0, number=i)
                   for i in range(4)]
