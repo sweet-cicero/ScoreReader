@@ -17,6 +17,34 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_numbered_refrain_levels(self):
+        from fractions import Fraction
+        from xml.etree import ElementTree
+        from bench.audit_markings import check_exports, check_split
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        staves = [dict(x0=10, x1=500, number=0, lines=[y + n * 10 for n in range(5)]) for y in (20, 130)]
+        words = [_word(text, x, 90) for x, text in zip(
+            (20, 60, 85, 140, 165, 220, 245, 285), ('REFRAIN', '(1st', 'time:', '2nd', 'time:', '3rd', 'time:', ')'))]
+        labels = expression.vector(words, staves)
+        levels = [dict(mark=mark, x=x, y=91) for mark, x in zip(('pp', 'mf', 'pp'), (111, 191, 271))]
+        dynamics.link_repeats(levels, labels)
+        note = dict(x=56, onset=Fraction(0), length=Fraction(4), step='G', octave=4, alter=0, midi=67, voice=1)
+        bars = {1: [dict(clef='G', key=0, notes=[note])]}
+        records = dynamics.attach(staves, bars, levels)
+        markings.attach(staves, bars, labels)
+        self.assertEqual([(r['staff'], r['onset'], r['pass_number']) for r in records], [(1, 0, n) for n in (1, 2, 3)])
+        parts = [bars[1]]
+        xml = musicxml(parts)
+        root = ElementTree.fromstring(xml)
+        self.assertEqual([s.get('time-only') for s in root.findall('.//direction/sound')], list('112233'))
+        self.assertEqual([s[0].tag for s in root.findall('.//dynamics')], ['pp', 'mf', 'pp'])
+        self.assertIn('"^1st time:"!pp!"^2nd time:"!mf!"^3rd time:"!pp!', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertEqual(check_split(parts, {}), {})
+        self.assertFalse(expression._refrain_passes(words[1:], staves))
+
     def test_quoted_repeat_in_both_exports(self):
         from fractions import Fraction
         from bench.audit_markings import check_exports, check_split

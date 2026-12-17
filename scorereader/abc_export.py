@@ -629,36 +629,38 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
                          if sign in _ARROW_SIGNS)
         directions[Fraction(0)] = labels
-    for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc)):
-        for item in bar.get(group, ()):
-            if int(item.get('voice', 1)) == voice:
-                onset = _frac(item['onset'])
-                if item['mark'] == 'metronome':
-                    # An inline Q field must precede note annotations, slurs, and grace notes.
-                    directions.setdefault(onset, '')
-                    row = tempo_fields.setdefault(onset, [])
-                    from .metronome import beat_name, tempo
-                    _, _, unit, speed = tempo(item.get('text', ''))
-                    if row and beat_name(speed):
-                        # Keep a parenthesized beat relation with its printed speed.
-                        tail = f' ({item["text"]})"'
-                        if row[-1].startswith('"'):
-                            row[-1] = row[-1][:-1] + tail
-                        else:
-                            prefix = row[-1][:-2] if row[-1].endswith('"]') else row[-1][:-1] + ' "'
-                            row[-1] = prefix + tail + ']'
+    # Keep each numbered instruction beside its level when all passes start on the same note.
+    items = [(item, render) for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc))
+             for item in bar.get(group, ())]
+    for item, render in sorted(items, key=lambda pair: pair[0].get('pass_number', 0)):
+        if int(item.get('voice', 1)) == voice:
+            onset = _frac(item['onset'])
+            if item['mark'] == 'metronome':
+                # An inline Q field must precede note annotations, slurs, and grace notes.
+                directions.setdefault(onset, '')
+                row = tempo_fields.setdefault(onset, [])
+                from .metronome import beat_name, tempo
+                _, _, unit, speed = tempo(item.get('text', ''))
+                if row and beat_name(speed):
+                    # Keep a parenthesized beat relation with its printed speed.
+                    tail = f' ({item["text"]})"'
+                    if row[-1].startswith('"'):
+                        row[-1] = row[-1][:-1] + tail
+                    else:
+                        prefix = row[-1][:-2] if row[-1].endswith('"]') else row[-1][:-1] + ' "'
+                        row[-1] = prefix + tail + ']'
+                    continue
+                if speed.isdigit():
+                    key = onset, unit * int(speed)
+                    # abcjs keeps only the last of two opening Q fields. Use one field for equivalent beats.
+                    if key in tempos:
+                        i = tempos.pop(key)
+                        row[i] = row[i][:-1] + f' " ({item["text"]})"]'
                         continue
-                    if speed.isdigit():
-                        key = onset, unit * int(speed)
-                        # abcjs keeps only the last of two opening Q fields. Use one field for equivalent beats.
-                        if key in tempos:
-                            i = tempos.pop(key)
-                            row[i] = row[i][:-1] + f' " ({item["text"]})"]'
-                            continue
-                        tempos[key] = len(row)
-                    row.append(render(item))
-                else:
-                    directions[onset] = directions.get(onset, '') + render(item)
+                    tempos[key] = len(row)
+                row.append(render(item))
+            else:
+                directions[onset] = directions.get(onset, '') + render(item)
     # A tempo annotation belongs to the main note, after any grace notes.
     for onset, fields in tempo_fields.items():
         labels = ''.join(field for field in fields if field.startswith('"'))

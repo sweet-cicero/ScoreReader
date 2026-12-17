@@ -2502,6 +2502,8 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
         symbol = f'<wedge type="{kind}" number="{number}"/>'
     else:
         raise ValueError(f'Unknown score direction {mark!r}.')
+    if 'pass_number' in item:
+        sound = f'<sound time-only="{int(item["pass_number"])}"/>'
     offset = int((item['onset'] - position) * ticks)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
@@ -2610,7 +2612,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
             # Some importers ignore offsets for hairpins. Write directions at the first voice's event boundaries.
             # Keep them in time order so consecutive hairpins can reuse a number across voices.
             directions = deque(sorted((*bar.get('markings', ()), *bar.get('dynamics', ())),
-                                      key=lambda d: (d['onset'], not d['mark'].endswith('-stop'))))
+                                      key=lambda d: (d['onset'], not d['mark'].endswith('-stop'),
+                                                     d.get('pass_number', 0))))
             any_written = False
             cur_pos = Fraction(0)
             max_written = Fraction(0)

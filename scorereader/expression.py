@@ -70,7 +70,7 @@ _RUBRIC = re.compile(
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
     r'|then,? repeat the above\.'
     r'|when repeated immediately'
-    r'|\((?:3rd|final) time\)|3rd time:'
+    r'|\((?:3rd|final) time\)|(?:1st|2nd|3rd|[4-9]th) time:'
     r'|third time: (?:clergy|choir|people|the clergy sing “[^”]+” and repeat “[^”]+”)'
     r'|\(sung (?:twice|thrice)\)|\(repeat if (?:needed|necessary)\)'
     r'|\(repeat this refrain after each verse of the [a-z]+\.\)'
@@ -537,6 +537,34 @@ def _tempo_translation(text: str, box: list, rows: list[list[dict]]) -> str:
     return text
 
 
+def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
+    """Read a sequence of numbered levels above the first staff of a refrain."""
+    if len(row) < 5 or row[0]['text'].lower() != 'refrain':
+        return []
+    labels = row[1:-1] if row[-1]['text'] == ')' else row[1:]
+    if len(labels) % 2:
+        return []
+    bottom = max(w['bottom'] for w in row)
+    for i, staff in enumerate(staves):
+        if staff.get('number', 0) != 0:
+            continue
+        lines = staff.get('lines', staff.get('rows'))
+        if 0 < lines[0] - bottom < 3 * (lines[4] - lines[0]) and staff['x0'] <= row[1]['x0'] < staff['x1']:
+            break
+    else:
+        return []
+    marks = []
+    for n, (ordinal, time) in enumerate(zip(labels[::2], labels[1::2]), 1):
+        text = ordinal['text'].lstrip('(') + ' ' + time['text']
+        if not text.startswith(str(n)) or not text.lower().endswith(' time:') or normalize(text) != 'repeat':
+            return []
+        left, right = ordinal['x0'], time['x1']
+        top, base = min(ordinal['top'], time['top']), max(ordinal['bottom'], time['bottom'])
+        marks.append(dict(mark='repeat', text=text, staff=i, target_x=staff['x0'], pass_number=n,
+                          x=(left + right) / 2, y=(top + base) / 2, box=[left, top, right, base]))
+    return marks
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -557,6 +585,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
+        if passes := _refrain_passes(row, staves):
+            marks.extend(passes)
+            continue
         end = 0
         for i, word in enumerate(row):
             if i < end:

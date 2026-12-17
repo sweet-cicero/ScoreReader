@@ -81,6 +81,8 @@ def link_repeats(marks: list[dict], directions: list[dict]) -> None:
         if candidates:
             level = min(candidates, key=lambda m: m['x'])
             level.update(staff=direction['staff'], target_x=direction['target_x'], repeat=True)
+            if 'pass_number' in direction:
+                level['pass_number'] = direction['pass_number']
 
 
 def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
@@ -1620,6 +1622,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 elif side == 'above':
                     pair = _upper_vector_span(points, pair, x, space)
                 wedges.setdefault(i, []).append((symbol, *pair, side, space))
+        elif 'pass_number' in symbol:
+            first = min(points, key=lambda p: (p.time, p.voice))
+            events.append((i, symbol, first, None, side, space))
         elif symbol.get('repeat'):
             first = _end(staff_bars[i])
             if first is not None:
@@ -1693,7 +1698,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         record = dict(mark=mark, staff=i, placement=side, x=float(symbol['x']), y=float(symbol['y']))
         if last is not None:
             record.update(x2=float(symbol['x2']), end_bar=last.bar, end_onset=float(last.onset))
-        identity = (i, side, first.time, mark, last.time if last else None)
+        identity = (i, side, first.time, mark, last.time if last else None, symbol.get('pass_number'))
         if identity in seen:
             continue
         seen.add(identity)
@@ -1701,6 +1706,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar])
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
+        if 'pass_number' in symbol:
+            direction['pass_number'] = record['pass_number'] = symbol['pass_number']
         if mark in WORDS:
             if symbol.get('text'):
                 record['text'] = direction['text'] = word_text(symbol)
