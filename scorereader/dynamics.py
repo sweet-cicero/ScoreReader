@@ -621,6 +621,26 @@ def _align_wedges(wedges: dict, staves: list[dict], anchors: dict[int, list[_Anc
             group[j] = symbol, first, last, side, space
 
 
+def _peak(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
+          group: list, levels: list, points: list[_Anchor]) -> _Anchor:
+    """Join a crescendo to the next diminuendo across a barline."""
+    if symbol['mark'] != 'crescendo' or first.bar >= last.bar or not last.onset:
+        return last
+    if any(p.bar == last.bar and p.onset > last.onset and p.voice == first.voice for p in points):
+        return last
+    tip = symbol['x2']
+    for other, start, _, placement, _ in group:
+        if (other['mark'] != 'diminuendo' or side != placement or first.voice != start.voice
+                or start.time != (last.bar + 1, 0) or not tip < other['x'] < tip + 12 * space
+                or abs(symbol['y'] - other['y']) > 3 * space):
+            continue
+        if (other['x'] - tip <= 5 * space or any(
+                m['mark'] in LEVELS and tip < m['x'] < other['x'] and event.time == start.time and loc == side
+                for m, event, loc in levels)):
+            return start
+    return last
+
+
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
@@ -687,6 +707,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
         for symbol, first, last, side, space in group:
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
+            if 'rows' in staves[i]:
+                end = _peak(symbol, first, end, side, space, group, levels, anchors[i])
             end = _choir_tip(i, symbol, first, end, space, wedges, staves, anchors)
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)

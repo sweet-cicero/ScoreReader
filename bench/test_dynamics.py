@@ -481,6 +481,19 @@ class DynamicsTest(unittest.TestCase):
         record, = attach(self.staves, {0: bars}, [wedge])
         self.assertEqual((record['end_bar'], record['end_onset']), (2, 0))
 
+    def test_swell_across_the_downbeat(self):
+        self.staves[0]['barlines'] = [140, 265]
+        bars = [dict(notes=[dict(x=70, onset=0, length=2)]),
+                dict(notes=[dict(x=165, onset=0, length=3), dict(x=200, onset=3, length=1)]),
+                dict(notes=[dict(x=285, onset=0, length=2), dict(x=345, onset=2, length=2)])]
+        rise = dict(x=70, x2=225, y=75, mark='crescendo')
+        fall = dict(x=310, x2=345, y=75, mark='diminuendo')
+        result = attach(self.staves, {0: bars}, [rise, fall])
+        self.assertEqual((result[0]['end_bar'], result[0]['end_onset']), (1, 3))
+        peak = dict(x=287, y=75, mark='ff')
+        result = attach(self.staves, {0: bars}, [rise, peak, fall])
+        self.assertEqual((result[0]['end_bar'], result[0]['end_onset']), (2, 0))
+
     def test_final_wedge(self):
         marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
         record, = attach(self.staves, self.bars, marks)
