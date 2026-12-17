@@ -582,6 +582,9 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 if any(other.get('rest') for other in column):
                     continue
                 same_head = any(not other.get('rest') and other['head'] is event['head'] for other in column)
+                # Opposing flags can displace a dotted chord beyond the usual column width.
+                paired = event['head'].get('paired_attack')
+                same_attack = paired is not None and all(other['head'].get('paired_attack') == paired for other in column)
                 same_stem = any(other['voice'] == event['voice'] and other['stem_x'] is not None
                                 and event['stem_x'] is not None and abs(other['stem_x'] - event['stem_x']) <= 0.3 * space
                                 for other in column)
@@ -681,7 +684,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                         for other in column
                     )
                 )
-                if same_head or same_stem or other_voice or one_line or stemless or partner or touching or stacked or twin or stagger_hi_8th:
+                if same_attack or same_head or same_stem or other_voice or one_line or stemless or partner or touching or stacked or twin or stagger_hi_8th:
                     column.append(event)
                     break
             else:
