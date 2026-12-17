@@ -905,6 +905,16 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     'w_lines': [],
                 })
 
+            # ABC omits trailing verses with no new words. An untied or slurred note ends the
+            # hyphen for each omitted verse. Rests and uninterrupted ties preserve the hyphen.
+            if len(w_lines) < len(verse_state) and any(
+                ev['slur_depth_after'] or ev['slur_stop'] or not all(n['tie_stop'] for n in ev['notes'])
+                for events in line_pitched_events for ev in events
+            ):
+                for vnum, vst in verse_state.items():
+                    if vnum > len(w_lines):
+                        vst['hyphen'] = False
+
             # Validate w: lines on this system line
             for v_idx, w_body in enumerate(w_lines):
                 vnum = v_idx + 1
@@ -2285,6 +2295,23 @@ def build_synthetic_fixtures() -> list[tuple[str, list[list[dict]], str, dict[in
         ['(3G/2{/B}A/2B/2 (3G/2A/2{/c}B/2 ((3:2:1F/2 E/2) D/2 (3:2:1C', 'A2- A2- | A2 G2', 'w: mer- cy * * * * _ _ * * | hal- * | * lel', '[D,^D,]2 C,2'],
     ))
 
+    for middle_lyrics in ([], [(1, 'us', 'single')]):
+        fixtures.append((
+            'fx_omitted_verse_before_tie_' + str(len(middle_lyrics)),
+            [[
+                {'clef': 'G', 'key': 0, 'time': (4, 4, None), 'system': 0,
+                 'notes': [_note(0, 4, 1, 'G', 4, lyrics=[(1, 'Save', 'single'), (2, 'mer', 'begin')])]},
+                {'clef': 'G', 'key': 0, 'system': 1,
+                 'notes': [_note(0, 4, 1, 'A', 4, tie_start=True, lyrics=middle_lyrics)]},
+                {'clef': 'G', 'key': 0, 'system': 2,
+                 'notes': [_note(0, 2, 1, 'A', 4, tie_stop=True),
+                           _note(2, 2, 1, 'B', 4, lyrics=[(1, 'now', 'single'), (2, 'cy', 'end')])]},
+            ]],
+            'Omitted verse before a tie',
+            {},
+            ['w: Save\nw: mer-\nA4- |', 'w: _ now\nw: _ cy'],
+        ))
+
     return fixtures
 
 
@@ -2401,6 +2428,7 @@ def run_synthetic_suite(use_external: bool = True, verbose: bool = False) -> int
     for extra_name, bad_abc, strict_m in (
         ('cross_voice_meter_mismatch', 'X:1\nT:Bad\nM:4/4\nL:1/4\n%%score P1 P2\nV:P1 clef=treble\nV:P2 clef=bass\nK:C\n[V:P1]\nG4 | [M:3/4] A3 |]\n[V:P2]\nC,4 | D,3 |]\n', False),
         ('three_note_hyphen_tie_underscore', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nA4- | A4- | A2 B2 |]\nw: mer- | * | _ cy\n', True),
+        ('hyphen_tie_across_omitted_verse', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nA4- |\nw: mer-\nA4- |\nA2 B2 |]\nw: _ cy\n', True),
     ):
         try:
             parse_abc(bad_abc, strict_meter=strict_m)
