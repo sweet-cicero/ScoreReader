@@ -518,6 +518,34 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(expression._period(ink, 112, 39, 24))
         self.assertFalse(expression._period(ink, 112, 54, 24))
 
+    def test_opening_tempo_left_of_an_indented_staff(self):
+        from scorereader import ocr
+        from scorereader.page import clean_page
+        from scorereader.staves import ink_mask
+
+        if not ocr.available() or 'eng' not in ocr._discover_ocr_packs()[0]:
+            self.skipTest('Install Tesseract with English data for the scan test.')
+        grey = np.full((560, 800), 255, np.uint8)
+        lines = [[(250, y), (720, y)] for y in range(400, 481, 20)]
+        for start, end in lines:
+            cv2.line(grey, start, end, 0, 2)
+        # The tempo starts seven staff spaces before the first barline.
+        cv2.putText(grey, 'Allegro', (110, 205), cv2.FONT_HERSHEY_SIMPLEX, 1.25, 0, 2)
+        cv2.ellipse(grey, (310, 199), (8, 6), -25, 0, 360, 0, -1)
+        grey[160:200, 316:318] = 0
+        grey[188:191, 335:353] = 0
+        grey[196:199, 335:353] = 0
+        cv2.putText(grey, '76', (359, 205), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 2)
+
+        staff = dict(left=250, right=720, space=20, lines=lines)
+        clean, (place,) = clean_page(grey, [staff], [[0]])
+        left, right = place['x'][0]
+        staves = [dict(x0=left, x1=right, rows=place['lines'][0])]
+        marks = expression.scan(dict(ink=ink_mask(clean), space=20), staves)
+        self.assertCountEqual([m['text'] for m in marks], ['Allegro', '♩ = 76'])
+        for mark in marks:
+            self.assertEqual((mark['staff'], mark['target_x']), (0, left))
+
     def test_printed_instructions(self):
         from scorereader import ocr
 
