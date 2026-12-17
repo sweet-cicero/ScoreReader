@@ -1,0 +1,99 @@
+"""Read ornaments, segnos, and codas from the ink outside the staff."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+@lru_cache(maxsize=1)
+def _templates() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    with np.load(Path(__file__).with_name('ornament_templates.npz'), allow_pickle=False) as data:
+        return data['names'], data['ratios'], data['features'].astype(np.float32) / 700
+
+
+def _feature(crop: np.ndarray) -> np.ndarray:
+    """Compare the ink distribution after a change in print size or stroke width."""
+    image = cv2.resize(crop.astype(np.float32), (18, 16), interpolation=cv2.INTER_AREA)
+    image = cv2.GaussianBlur(image, (5, 5), 0.83)
+    image -= image.mean()
+    return image.ravel() / max(0.01, np.linalg.norm(image))
+
+
+def _boxes(ink: np.ndarray, staves: list[dict], space: float):
+    mask = np.zeros(ink.shape, np.uint8)
+    for staff in staves:
+        rows, gap = staff['rows'], staff.get('space', space)
+        x0 = max(0, round(staff['x0'] - 2 * gap))
+        x1 = min(ink.shape[1], round(staff['x1'] + 2 * gap))
+        y0 = max(0, round(rows[0] - 9 * gap))
+        y1 = min(ink.shape[0], round(rows[4] + 6 * gap))
+        mask[y0:y1, x0:x1] = ink[y0:y1, x0:x1]
+
+    # A beam on the outer staff line can touch the lower tips of a mordent.
+    # Remove long strokes only from the mask that supplies the bounding boxes.
+    for staff in staves:
+        rows, gap = staff['rows'], staff.get('space', space)
+        top, bottom = round(rows[0]), round(rows[4])
+        mask[top:bottom, max(0, int(staff['x0'])):int(staff['x1'])] = 0
+        edge = round(0.5 * gap)
+        kernel = np.ones((1, 2 * round(1.6 * gap) + 1), np.uint8)
+        for band in (mask[max(0, top - edge):top], mask[bottom:bottom + edge]):
+            if band.size:
+                band[cv2.morphologyEx(band, cv2.MORPH_OPEN, kernel) != 0] = 0
+
+    # A segno has two detached dots. Some fonts also separate the letters of the trill.
+    radius = max(1, round(0.145 * space))
+    joined = cv2.dilate(mask, np.ones((1, 2 * radius + 1), np.uint8))
+    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        x, y, width, height = cv2.boundingRect(contour)
+        x += radius
+        width -= 2 * radius
+        if width < 8 or height < 5 or not 0.24 <= width / height <= 3.8:
+            continue
+        cx, cy = x + width / 2, y + height / 2
+        staff = min(staves, key=lambda s: abs(cy - s['rows'][2]))
+        gap = staff.get('space', space)
+        if not 0.9 * gap <= width <= 6 * gap or not 0.52 * gap <= height <= 6.6 * gap:
+            continue
+        crop = ink[y:y + height, x:x + width]
+        if 0.1 <= cv2.countNonZero(crop) / crop.size <= 0.88:
+            yield cx, cy, width, height, gap, _feature(crop)
+
+
+def detect(layers: dict, staves: list[dict]) -> list[dict]:
+    """Return the mark name and the center of each mark in clean page coordinates."""
+    if not staves:
+        return []
+    space = layers['space']
+    # At low resolution, the threshold for faint staff lines can fill the loops of a turn.
+    if space < 18 and 'grey' in layers:
+        ink = cv2.threshold(layers['grey'], 0, 1, cv2.THRESH_OTSU | cv2.THRESH_BINARY_INV)[1]
+    else:
+        ink = np.asarray(layers['ink'], dtype=np.uint8)
+    boxes = list(_boxes(ink, staves, space))
+    if not boxes:
+        return []
+    names, ratios, features = _templates()
+    xs, ys, widths, heights, gaps, vectors = zip(*boxes)
+    aspects = np.asarray(widths) / np.asarray(heights)
+    scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    scores -= 0.30 * np.abs(np.log(aspects[:, None] / ratios))
+    result = []
+    for i, j in enumerate(scores.argmax(axis=1)):
+        mark = str(names[j])
+        gap = gaps[i]
+        navigation = mark in ('coda', 'segno')
+        if navigation:
+            if heights[i] < 1.65 * gap or widths[i] < 1.2 * gap:
+                continue
+        elif heights[i] > 3 * gap or widths[i] > 4 * gap:
+            continue
+        # One pixel of extra ink can close the loops of a small turn.
+        small_turn = gap < 12 and aspects[i] > 1.6 and mark in ('turn', 'inverted-turn')
+        if scores[i, j] >= (0.73 if navigation or small_turn else 0.815):
+            result.append({'x': xs[i], 'y': ys[i], 'mark': mark})
+    return sorted(result, key=lambda m: m['x'])

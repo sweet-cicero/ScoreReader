@@ -1,0 +1,89 @@
+"""Check scanned ornaments and navigation symbols on drawn and engraved staves."""
+from __future__ import annotations
+
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from bench import drawn_check
+from scorereader.layers import read_layers
+from scorereader.ornaments import detect
+
+
+def _read(grey: np.ndarray) -> list[dict]:
+    staves = drawn_check.find_staves(grey)
+    systems = drawn_check.find_systems(grey, staves)
+    clean, places = drawn_check.clean_page(grey, staves, systems)
+    layers = read_layers(clean, places)
+    return detect(layers, layers['staves'])
+
+
+class OrnamentTest(unittest.TestCase):
+    def test_vertical_stroke(self):
+        staff = dict(rows=[150, 170, 190, 210, 230], x0=20, x1=690, space=20)
+        ink = np.zeros((350, 720), np.uint8)
+        for y in staff['rows']:
+            cv2.line(ink, (20, y), (690, y), 1, 2)
+        zigzag = np.array([[0, 18], [14, 0], [24, 10], [35, 0], [46, 11], [59, 0], [59, 3],
+                           [45, 20], [34, 10], [24, 20], [13, 10], [0, 20]], dtype=np.int32)
+        for x in (90, 240):
+            cv2.fillPoly(ink, [zigzag + (x, 110)], 1)
+        cv2.line(ink, (270, 104), (270, 136), 1, 2)
+        cv2.ellipse(ink, (420, 92), (20, 31), 0, 0, 360, 1, 3)
+        cv2.line(ink, (385, 92), (455, 92), 1, 2)
+        cv2.line(ink, (420, 52), (420, 132), 1, 2)
+        original = ink.copy()
+        marks = detect({'space': 20, 'ink': ink}, [staff])
+        self.assertEqual([m['mark'] for m in marks], ['inverted-mordent', 'mordent', 'coda'])
+        self.assertEqual([m['x'] for m in marks], [120, 270, 420.5])
+        np.testing.assert_array_equal(ink, original)
+
+    def test_lyrics_and_ledger_notes(self):
+        grey = drawn_check.draw()
+        cv2.putText(grey, 'Christ is risen. Glory to Thee!', (520, 475), cv2.FONT_HERSHEY_TRIPLEX, 1.2, 0, 2)
+        cv2.line(grey, (280, 280), (328, 280), 0, 2)
+        cv2.ellipse(grey, (304, 280), (15, 9), 0, 0, 360, 0, 4)
+        self.assertEqual(_read(grey), [])
+        self.assertEqual(detect({}, []), [])
+
+    @unittest.skipUnless(shutil.which('rsvg-convert'), 'Install rsvg-convert for the engraving test.')
+    def test_engraved_score(self):
+        try:
+            import verovio
+        except ImportError:
+            self.skipTest('Install Verovio for the engraving test.')
+        from tools.verovio_synth import SMUFL_FONTS, _render_svg_to_grey
+
+        expected = ['segno', 'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'coda']
+        music = []
+        for mark in expected:
+            notation = ''
+            if mark in ('segno', 'coda'):
+                music.append(f'<direction placement="above"><direction-type><{mark}/></direction-type></direction>')
+            else:
+                notation = f'<notations><ornaments><{mark}/></ornaments></notations>'
+            music.append('<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration>'
+                         f'<type>quarter</type>{notation}</note>')
+        score = ('<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Voice</part-name>'
+                 '</score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions>'
+                 '<time><beats>7</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>'
+                 f'</attributes>{"".join(music)}</measure></part></score-partwise>')
+        for font in SMUFL_FONTS:
+            with self.subTest(font=font):
+                toolkit = verovio.toolkit()
+                toolkit.setOptions(dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
+                                        header='none', footer='none', spacingLinear=0.5, spacingNonLinear=0.5,
+                                        pageMarginTop=150))
+                self.assertTrue(toolkit.loadData(score))
+                grey = _render_svg_to_grey(toolkit.renderToSVG(1), 1200)
+                self.assertEqual([m['mark'] for m in _read(grey)], expected)
+
+
+if __name__ == '__main__':
+    unittest.main()
