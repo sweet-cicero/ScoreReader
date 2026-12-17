@@ -19,7 +19,7 @@ import logging
 import re
 from fractions import Fraction
 
-from . import byz_repeats
+from . import byz_prefix, byz_repeats
 from .music import STEPS, musicxml
 from .scripts import has_lyric_letters, normalize_lyric
 
@@ -2002,6 +2002,7 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
         'vector': True,
         'byzantine': True,
         'byzantine_family': family,
+        **({'_scan_prefix': cue} if (cue := byz_prefix.find(words, melody_rows)) else {}),
         'mode': mode_label,
         'byzantine_state': end_state,
     }

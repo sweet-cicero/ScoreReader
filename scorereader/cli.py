@@ -467,7 +467,14 @@ def drawn_byzantine(source: Path, page: int, name: str | None, state_before: dic
         return None
     try:
         from .byzantine import read_byzantine_page  # noqa: PLC0415
-        return read_byzantine_page(source, page, title=name or '', state_before=state_before)
+        score = read_byzantine_page(source, page, title=name or '', state_before=state_before)
+        if score and (cue := score.pop('_scan_prefix', None)):
+            from . import byz_prefix
+
+            grey, _ = load(source, page)
+            if grey is not None:
+                return byz_prefix.read(grey, cue, score, name or '', state_before)
+        return score
     except (ImportError, OSError):
         return None
     except Exception as exc:
