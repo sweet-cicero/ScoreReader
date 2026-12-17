@@ -167,6 +167,20 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [])
         self.assertEqual([m['text'] for m in marks], ['And Repeat: “For in Thee...”'])
 
+    def test_repeat_in_a_shorter_annotation_line(self):
+        from pdfminer.pdftypes import PDFStream
+        from pdfminer.psparser import LIT
+
+        font = dict(Type=LIT('Font'), Subtype=LIT('Type1'), BaseFont=LIT('Courier'))
+        resources = {'Font': {'F0': font}}
+        stream = PDFStream(dict(Resources=resources),
+                           b'BT /F0 10 Tf 1 0 0 1 0 12 Tm (Glory to the Father.) Tj 1 0 0 1 0 2 Tm (Twice) Tj ET')
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4, AP={'N': stream})
+        item = dict(contents='Glory to the Father.\rTwice', x0=40, x1=160, top=100, bottom=124, data=data)
+        word, = byz_repeats.annotations(SimpleNamespace(annots=[item]))
+        # Courier has a width of six points per character at this size.
+        self.assertEqual((word['x0'], word['x1']), (40, 70))
+
     def test_visible_pdf_annotation(self):
         text = '(Repeat the Refrain after each verse, both on the next page.)'
         word = _word(text, 35, 85)

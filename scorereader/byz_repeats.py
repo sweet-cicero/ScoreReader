@@ -59,6 +59,37 @@ def scan(grey, words):
     return result
 
 
+def _line_right(item, line):
+    """Use the font widths when a longer verse sets the width of a FreeText annotation."""
+    from pdfminer.pdfexceptions import PDFException
+    from pdfminer.pdfinterp import PDFResourceManager
+    from pdfminer.pdftypes import PDFStream, resolve1
+
+    appearance = item['data'].get('AP')
+    stream = appearance.get('N') if isinstance(appearance, dict) else None
+    if not isinstance(stream, PDFStream):
+        return None
+    try:
+        # Only a single font and an unscaled, left-aligned text matrix give a direct width.
+        content = stream.get_data()
+        fonts = re.findall(rb'/(\w+)\s+([\d.]+)\s+Tf\b', content)
+        if len(fonts) != 1 or re.search(rb'\b(?:Tc|Tw|Tz|cm)\b', content):
+            return None
+        encoded = line.encode('cp1252')
+        if not re.search(rb'\b1 0 0 1 0 [-\d.]+ Tm\s*\(' + re.escape(encoded) + rb'\)\s*Tj\b', content):
+            return None
+        name, size = fonts[0]
+        resources = resolve1(stream['Resources'])
+        spec = resolve1(resolve1(resources['Font'])[name.decode('ascii')])
+        font = PDFResourceManager().get_font(None, spec)
+        width = font.string_width(encoded.rstrip()) * float(size)
+    except (PDFException, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    if 0 < width <= item['x1'] - item['x0']:
+        return item['x0'] + width
+    return None
+
+
 def annotations(page) -> list[dict]:
     """Read tempo signs and visible FreeText instructions."""
     words = byz_tempo.words(getattr(page, 'chars', []))
@@ -76,7 +107,7 @@ def annotations(page) -> list[dict]:
         lines = text.splitlines()
         height = (item['bottom'] - item['top']) / len(lines)
         for i, line in enumerate(lines):
-            command = expression._quotes(' '.join(line.split()))
+            single = command = expression._quotes(' '.join(line.split()))
             if i + 1 < len(lines) and command:
                 joined = expression._quotes(line.strip() + ' ' + lines[i + 1].strip())
                 if expression.normalize(joined) == 'repeat':
@@ -86,6 +117,8 @@ def annotations(page) -> list[dict]:
                 # A trailing space extends the annotation by about one quarter of the line height.
                 spaces = len(line) - len(line.rstrip(' '))
                 right = item['x1'] - spaces * height / 4
+                if len(lines) > 1 and command == single:
+                    right = _line_right(item, line) or right
                 if right <= item['x0']:
                     right = item['x1']
                 words.append(dict(text=command, x0=item['x0'], x1=right, top=top, bottom=top + height))
