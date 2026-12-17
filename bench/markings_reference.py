@@ -103,10 +103,14 @@ _REPEAT_CUE = re.compile(
 )
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
+_SUNG_COUNT = re.compile(
+    r'(?:^\s*|[-–]\s*|\btone\s+\d+,\s*|\bverse\s+\d+\s*)'
+    r'(\(?(?:sing|sung)(?:\s+first\s+part)?\s+\d+\s+times\)?)\s*$', re.I)
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
     'not fast', 'not too slowly', 'slowly', 'with motion', 'with stately motion',
+    'with expression', 'freely and boldly',
     'calmly', 'calmly but not too slowly', 'lively', 'joyfully', 'joyously',
     'gently', 'gently flowing', 'flowing', 'quietly flowing', 'fluidly',
     'majestically', 'reverently', 'with reverence', 'quicker', 'a little faster', 'gently slower',
@@ -257,7 +261,7 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
         # EZOmega can print a complete repeat instruction beside the lyrics.
         text = ''.join(chr(c[0]) for c in span['chars']).strip()
         if not (_REPEAT_COUNT.fullmatch(text)
-                or (span['font'].startswith('EZOmega') and _REPEAT.fullmatch(text))):
+                or (span['font'].startswith('EZOmega') and (_REPEAT.fullmatch(text) or _REPEAT_FACTOR.fullmatch(text)))):
             return
     # A PDF can use a single text operation for the same direction on
     # separate staves. Split at the change in baseline before matching words.
@@ -382,10 +386,31 @@ def _above_staff(entry: dict, groups: dict) -> bool:
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
+    cue = text.strip().lower()
+    if cue in ('solo', 'tutti', '(echo)') and re.search('italic|oblique', font, re.I):
+        # A part name or a prose sentence can also contain the word "solo".
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        if not _in_sentence(x0, x1, y, size, font, spans):
+            yield dict(_entry(cue.strip('()'), (x0 + x1) / 2, y - size * 0.33, size), _check_staff=True)
+        return
     if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, font, spans, tempos)):
         yield direction
         return
     count = text.strip()
+    if sung := _SUNG_COUNT.search(text):
+        x0, y = chars[sung.start(1)][2]
+        x1 = chars[sung.end(1) - 1][3][2]
+        yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
+    elif (re.fullmatch(r'[1-9]\d?\s+times', count, re.I)
+          or (re.fullmatch(r'Alleluia\s+\d+[xX]', count) and re.search('italic|oblique', font, re.I))
+          or (count in ('Twice', 'Third time') and re.search('italic|oblique', font, re.I)
+              and any(s['font'] == font and ''.join(chr(c[0]) for c in s['chars']).strip()
+                      == ('Twice' if count == 'Third time' else 'Third time') for s in spans))):
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        if not _inline_word(x0, y, size, spans):
+            yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)
     factor = _REPEAT_FACTOR.fullmatch(count)
     if factor or _REPEAT_COUNT.fullmatch(count):
         x0, y = chars[len(text) - len(text.lstrip())][2]
@@ -807,13 +832,13 @@ def _staccato_rows(dots: list[dict], heads: list[dict]):
 
 
 def _letter_tempos(spans: list[dict], tempos: list[dict]):
-    """Some PDF writers draw each letter of a tempo word separately."""
+    """Some PDF writers draw each character of a direction separately."""
     run = []
     font, size = '', 0
     for span in spans:
         chars = span['chars']
         single = (len(chars) == 1 and span['font'] not in _FONTS and span['size'] > 0
-                  and span.get('type') != 3 and span.get('opacity') != 0 and chr(chars[0][0]).isalpha())
+                  and span.get('type') != 3 and span.get('opacity') != 0 and chr(chars[0][0]).isalnum())
         if run and (not single or span['font'] != font or span['size'] != size
                     or abs(chars[0][2][1] - run[0][2][1]) > 0.05 * size
                     or abs(chars[0][2][0] - run[-1][3][2]) > 0.15 * size):
@@ -827,6 +852,8 @@ def _letter_tempos(spans: list[dict], tempos: list[dict]):
 
 
 def _tempo_word(run, size, font, spans, tempos):
+    if len(run) in (2, 3) and _REPEAT_FACTOR.fullmatch(''.join(chr(c[0]) for c in run)):
+        yield from _line_marks(run, size, font, spans, tempos)
     if len(run) >= 4:
         word = ''.join(chr(c[0]) for c in run)
         if direction := _english_direction(word, run, size, font, spans, tempos):
@@ -853,12 +880,13 @@ def _page(spans: list[dict], page=None) -> dict:
             continue
         if font not in _FONTS:
             # A PDF can print the words on either side of a nonbreaking space separately.
-            if index + 2 < len(spans) and len(span['chars']) == 4:
+            if index + 2 < len(spans) and len(span['chars']) in (1, 2, 4):
                 space, following = spans[index + 1:index + 3]
-                if (''.join(chr(c[0]) for c in span['chars']).lower() == 'with'
+                first = ''.join(chr(c[0]) for c in span['chars']).lower()
+                if ((first == 'with' or first.isdigit())
                         and len(space['chars']) == 1 and chr(space['chars'][0][0]).isspace()
                         and following['font'] == font and following.get('type') != 3 and following.get('opacity') != 0
-                        and ''.join(chr(c[0]) for c in following['chars']).lower() == 'motion'):
+                        and ''.join(chr(c[0]) for c in following['chars']).lower() == ('motion' if first == 'with' else 'times')):
                     span = dict(span, chars=[*span['chars'], *space['chars'], *following['chars']])
             # An ison name can use a smaller accidental on the same baseline.
             if (index and 'bold' in font.lower() and len(span['chars']) == 1

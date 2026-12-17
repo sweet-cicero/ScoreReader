@@ -14,6 +14,21 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_singer_cues_and_part_names(self):
+        staff = _run('Maestro', '%', y=110)
+        for label in ('solo', 'tutti', '(echo)'):
+            cue = _run('Times-Italic', label, x=80, size=10)
+            self.assertEqual([m['mark'] for m in _page([cue, staff])['marks']], [label.strip('()')])
+            self.assertEqual(_page([cue])['marks'], [])
+        words = [_run('Times-Italic', 'Soprano ', x=40, size=10), _run('Times-Italic', 'solo', x=80, size=10)]
+        self.assertEqual(_page([staff, *words])['marks'], [])
+        self.assertEqual(_page([staff, _run('Times-Italic', 'Sing the solo', size=10)])['marks'], [])
+
+    def test_opening_expressions(self):
+        for text in ('Freely and boldly', 'with expression'):
+            mark, = _page([_run('Times-Bold', text)])['marks']
+            self.assertEqual(mark['mark'], text.lower().replace(' ', '-'))
+
     def test_tempo_word_in_separate_letters(self):
         letters = [_run('BookAntiqua', c, x=5 * i, size=10) for i, c in enumerate('Faster')]
         staff = _run('Maestro', '%', y=110)
@@ -43,6 +58,19 @@ class ReferenceTest(unittest.TestCase):
                        _run('Times', '3x5', y=280), _run('Times', '(2x', y=300)])
         self.assertEqual(row['marks'], [dict(mark='repeat', x=len(text) * 2.5, y=40 * i - 6.6, size=20)
                                         for i, text in enumerate(labels)])
+
+    def test_repeat_in_separate_print_operations(self):
+        row = _page([_run('BookAntiqua', '3'), _run('BookAntiqua', 'x', x=5),
+                     _run('Optima-Bold', '3', y=120), _run('Optima-Bold', ' ', x=5, y=120),
+                     _run('Optima-Bold', 'times', x=10, y=120)])
+        self.assertEqual(row['marks'], [dict(mark='repeat', x=17.5, y=113.4, size=20),
+                                        dict(mark='repeat', x=5, y=73.4, size=20)])
+
+    def test_repeat_after_a_heading(self):
+        row = _page([_run('Times', 'Tone 1, Sing 3 times'), _run('Arial', 'Verse 11Sing 3 times', y=120),
+                     _run('Times', 'Read the verse 3 times', y=160),
+                     _run('Times-Italic', 'Twice', y=200), _run('Times-Italic', 'Third time', y=240)])
+        self.assertEqual([m['x'] for m in row['marks']], [70, 70, 12.5, 25])
 
     def test_repeat_instruction_with_font_changes(self):
         row = _page([_run('Times-Bold', 'Repeat the above'), _run('Times-Italic', 'after', x=85),
