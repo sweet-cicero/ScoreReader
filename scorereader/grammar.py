@@ -390,6 +390,25 @@ def _bar_clusters(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list
     return out, edges
 
 
+def _missing_flags(seq: list, peers: list) -> list[dict]:
+    """Find an eighth note after a dotted quarter in a voice with an extra half beat."""
+    if len(peers) < 2:
+        return []
+
+    # Match both boundaries of the short note. A chord gives only one vote per voice.
+    def groups(voice, length):
+        for (start, dotted), (step, notes), (end, _) in zip(voice, voice[1:], voice[2:]):
+            if (step == start + 1 and end == step + 1
+                    and all(n['length'] == Fraction(3, 2) for n in dotted)
+                    and all(n['length'] == length and not n['head'].get('hollow') for n in notes)):
+                yield step, notes
+
+    votes = [step for voice in peers for step, notes in groups(voice, Fraction(1, 2))
+             if any(1 in (n['head'].get('tails') or {}).values() for n in notes)]
+    matches = [notes for step, notes in groups(seq, 1) if votes.count(step) >= 2]
+    return matches[0] if len(matches) == 1 else []
+
+
 def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[int, list[float]],
                            space: float, rests: list[dict] | None = None,
                            meter: tuple[int, int, str | None] | None = None,
@@ -502,6 +521,17 @@ def solve_system_durations(plans: dict[int, list[list[list[dict]]]], bars: dict[
                         continue
                     if any(r['staff'] == st_i for r in bar_rests):
                         continue
+                    if not bar_rests:
+                        peers = [other for key, other in where.items()
+                                 if _v_sums[key] == bar_target and key[0] != st_i]
+                        short = _missing_flags(seq, peers)
+                        if short:
+                            for ev in short:
+                                ev['length'] = Fraction(1, 2)
+                                ev['agreed'] = True
+                                ev['grammar'] = True
+                                changed += 1
+                            continue
                     _bo_cands = []
                     for _si, evs in seq:
                         if all(ev['length'] == Fraction(2) for ev in evs):
