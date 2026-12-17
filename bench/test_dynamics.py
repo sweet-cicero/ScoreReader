@@ -3,7 +3,7 @@ import json
 import unittest
 from fractions import Fraction
 
-from scorereader.dynamics import attach
+from scorereader.dynamics import _staff, attach
 
 
 class DynamicsTest(unittest.TestCase):
@@ -36,6 +36,50 @@ class DynamicsTest(unittest.TestCase):
         self.assertEqual([(m['voice'], m['end_bar']) for m in result], [(2, 1), (2, 1)])
         self.assertEqual([d['number'] for d in self.bars[0][0]['dynamics']], [1, 2])
         self.assertEqual([d['mark'] for d in self.bars[0][1]['dynamics']], ['crescendo-stop', 'diminuendo-stop'])
+
+    def test_shared_row(self):
+        marks = [dict(x=80, y=192, mark='p'), dict(x=130, y=189, mark='mf'),
+                 dict(x=180, y=188, mark='ff')]
+        records = attach(self.staves, self.bars, marks)
+        self.assertEqual([m['staff'] for m in records], [0, 0, 0])
+        self.assertEqual(records[0]['y'], 192)
+
+    def test_swell_on_held_note(self):
+        from bench.test_abc_roundtrip import parse_abc
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+        from xml.etree import ElementTree as ET
+
+        bar = dict(clef='G', key=0, notes=[
+            dict(x=120, onset=0, length=4, voice=1, step='C', octave=4, midi=60, alter=0),
+        ])
+        records = attach(self.staves, {0: [bar]}, [
+            dict(x=90, x2=115, y=80, mark='crescendo'),
+            dict(x=125, x2=155, y=80, mark='diminuendo'),
+        ])
+        self.assertEqual([(m['onset'], m['end_onset']) for m in records], [(0, 2), (2, 4)])
+        root = ET.fromstring(musicxml([[bar]]))
+        self.assertEqual([w.get('type') for w in root.findall('.//wedge')],
+                         ['crescendo', 'stop', 'diminuendo', 'stop'])
+        voice = parse_abc(to_abc([[bar]]))['voices']['P1']
+        self.assertEqual([d['onset'] for d in voice['bars'][0]['dynamics']], [0, 2, 2, 4])
+        self.assertEqual(voice['bars'][0]['duration'], 4)
+
+    def test_rest_and_barline(self):
+        self.staves[0].update(barlines=[240], rest_x=[222])
+        marks = [dict(x=226, y=84, mark='p'), dict(x=255, y=84, mark='p')]
+        records = attach(self.staves, self.bars, marks)
+        self.assertEqual([m['bar'] for m in records], [0, 1])
+
+    def test_final_wedge(self):
+        marks = [dict(x=260, x2=398, y=85, mark='diminuendo')]
+        record, = attach(self.staves, self.bars, marks)
+        self.assertEqual((record['bar'], record['onset'], record['end_onset']), (1, 0, 2))
+
+    def test_assigned_text(self):
+        symbol = dict(x=95, y=-20, mark='allegro', text='Allegro')
+        self.assertIsNone(_staff(self.staves, symbol))
+        self.assertEqual(_staff(self.staves, dict(symbol, staff=0)), (0, 'above', 10))
 
     def test_invalid_marks(self):
         self.assertEqual(attach(self.staves, self.bars, [

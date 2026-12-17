@@ -1,8 +1,9 @@
 """Assign printed dynamics to staff events without changing note timing."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from statistics import median
 
 LEVELS = frozenset({
     'p', 'pp', 'ppp', 'pppp', 'ppppp', 'pppppp', 'f', 'ff', 'fff', 'ffff', 'fffff', 'ffffff',
@@ -18,6 +19,7 @@ class _Anchor:
     onset: Fraction
     voice: int
     x: float
+    length: Fraction
 
     @property
     def time(self) -> tuple[int, Fraction]:
@@ -29,7 +31,8 @@ def _anchors(bars: list[dict]) -> list[_Anchor]:
     for i, bar in enumerate(bars):
         for event in (*bar['notes'], *bar.get('rests', ())):
             if 'x' in event and event.get('length', 0) > 0:
-                points.append(_Anchor(i, Fraction(event['onset']), int(event.get('voice', 1)), float(event['x'])))
+                points.append(_Anchor(i, Fraction(event['onset']), int(event.get('voice', 1)),
+                                      float(event['x']), Fraction(event['length'])))
     return points
 
 
@@ -47,7 +50,8 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
         if symbol.get('placement', side) != side:
             continue
         distance = abs(y - lines[2]) / space
-        if distance <= 12:
+        limit = 18 if 'staff' in symbol and symbol.get('text') else 12
+        if distance <= limit:
             choices.append((distance, i, side, space))
     if choices:
         _, i, side, space = min(choices)
@@ -55,31 +59,96 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
     return None
 
 
-def _span(points: list[_Anchor], x: float, x2: float, space: float) -> tuple[_Anchor, _Anchor] | None:
+def _owner(staves: list[dict], symbol: dict, marks: list[dict],
+           anchors: dict[int, list[_Anchor]]) -> tuple[int, str, float] | None:
+    owner = _staff(staves, symbol)
+    if not owner or 'staff' in symbol:
+        return owner
+    _, _, space = owner
+    # The descender of a p can put its center on the opposite side of the gap between two staves.
+    row = [m['y'] for m in marks if abs(m['y'] - symbol['y']) <= 0.65 * space]
+    if len(row) > 1:
+        owner = _staff(staves, dict(symbol, y=median(row))) or owner
+    if symbol['mark'] not in HAIRPINS:
+        return owner
+    i, side, space = owner
+    x, x2 = symbol['x'], symbol['x2']
+    if any(x - 2 * space <= p.x <= x2 + 2 * space for p in anchors.get(i, ())):
+        return owner
+    # If the adjacent system has only rests here, prefer the row of notes under the wedge.
+    other = i - 1 if side == 'above' else i + 1
+    if 0 <= other < len(staves):
+        a, b = staves[i], staves[other]
+        y0 = (a.get('rows') or a['lines'])[2]
+        y1 = (b.get('rows') or b['lines'])[2]
+        if abs(y1 - symbol['y']) <= abs(y0 - symbol['y']) + 2 * space and any(
+                x - space <= p.x <= x2 + space for p in anchors.get(other, ())):
+            return _staff(staves, dict(symbol, staff=other)) or owner
+    # A printed full-bar rest can leave the lower part without any event in that bar.
+    # Assign the wedge to the active staves of the same system only when the rest confirms the gap.
+    staff = staves[i]
+    edges = staff.get('barlines', ())
+    lo = max((edge for edge in edges if edge < x), default=staff['x0'])
+    hi = min((edge for edge in edges if edge > x), default=staff['x1'])
+    if (x2 <= hi + space and any(lo < rx < hi for rx in staff.get('rest_x', ()))
+            and not any(lo < p.x < hi for p in anchors.get(i, ()))):
+        active = [j for j, s in enumerate(staves) if s.get('system') == staff.get('system')
+                  and any(x - space <= p.x <= x2 + space for p in anchors.get(j, ()))]
+        if active:
+            j = min(active, key=lambda j: abs(j - i))
+            lines = staves[j].get('rows') or staves[j]['lines']
+            return j, side, (lines[4] - lines[0]) / 4
+    return owner
+
+
+def _nearest(points: list[_Anchor], x: float, staff: dict, space: float) -> _Anchor:
+    # A rest can separate a level from the nearest note on the far side of a barline.
+    edges = staff.get('barlines', ())
+    rests = staff.get('rest_x', ())
+    if edges and any(abs(rx - x) <= 3 * space for rx in rests):
+        local = [p for p in points if not any(min(p.x, x) < bx < max(p.x, x) for bx in edges)]
+        if local:
+            points = local
+    return min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
+
+
+def _span(points: list[_Anchor], x: float, x2: float, space: float, staff: dict) -> tuple[_Anchor, _Anchor] | None:
     # A wedge can cross a barline. Both ends must stay in the same ABC voice.
     pairs = []
     for voice in sorted({p.voice for p in points}):
         own = [p for p in points if p.voice == voice]
         left = min(own, key=lambda p: abs(p.x - x))
         right = min(own, key=lambda p: abs(p.x - x2))
-        if left.time >= right.time:
-            # Short wedges can fit between a note and its neighbor.
-            earlier = [p for p in own if p.time < right.time]
-            later = [p for p in own if p.time > left.time]
-            alternatives = []
-            if earlier:
-                alternatives.append((min(earlier, key=lambda p: abs(p.x - x)), right))
-            if later:
-                alternatives.append((left, min(later, key=lambda p: abs(p.x - x2))))
-            if not alternatives:
+        distance = abs(left.x - x) + abs(right.x - x2)
+        # A wedge over one held note ends at its release. The following note can be in another voice.
+        # At the right margin, the end of the last note can be closer than its onset.
+        single = left.time == right.time
+        at_end = (x2 >= staff['x1'] - 1.5 * space and x2 > right.x + space
+                  and not any(p.time > right.time for p in own))
+        if single or at_end:
+            if single and (left.x > x2 + 3 * space or left.x < x - max(12 * space, x2 - x)):
                 continue
-            left, right = min(alternatives, key=lambda pair: abs(pair[0].x - x) + abs(pair[1].x - x2))
-        if left.x < right.x and max(abs(left.x - x), abs(right.x - x2)) <= max(6 * space, x2 - x):
-            pairs.append((abs(left.x - x) + abs(right.x - x2), left, right))
+            right = replace(right, onset=right.onset + right.length, x=x2)
+        if left.time < right.time:
+            pairs.append((distance, left, right))
     if pairs:
         _, first, last = min(pairs, key=lambda pair: pair[0])
         return first, last
     return None
+
+
+def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]]) -> None:
+    # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
+    for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
+        other, start, end, placement, gap = wedges[j + 1]
+        if (symbol['mark'] == other['mark'] or side != placement or first.voice != start.voice
+                or first.time != start.time or last.time != end.time or first.bar != last.bar
+                or last.onset != first.onset + first.length
+                or not -space <= other['x'] - symbol['x2'] <= 6 * space):
+            continue
+        middle = replace(first, onset=first.onset + first.length / 2)
+        wedges[j] = symbol, first, middle, side, space
+        wedges[j + 1] = other, middle, end, placement, gap
 
 
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[dict]) -> list[dict]:
@@ -89,35 +158,42 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     Onsets use quarter notes from the start of the bar. A hairpin has two timed directions.
     """
     detected = []
-    anchors = {}
+    if not marks:
+        return detected
+    anchors = {i: _anchors(bars) for i, bars in staff_bars.items()}
     spans = {}
     seen = set()
+    wedges = {}
+    events = []
     for symbol in sorted(marks, key=lambda m: (m['x'], m['y'])):
         mark = symbol['mark']
         if mark not in LEVELS and mark not in WORDS and mark not in HAIRPINS:
             continue
-        owner = _staff(staves, symbol)
+        owner = _owner(staves, symbol, marks, anchors)
         if owner is None:
             continue
         i, side, space = owner
-        bars = staff_bars.get(i, [])
-        if i not in anchors:
-            anchors[i] = _anchors(bars)
-        points = anchors[i]
+        points = anchors.get(i)
         if not points:
             continue
         x = float(symbol['x'])
-        record = dict(mark=mark, staff=i, placement=side, x=x, y=float(symbol['y']))
         if mark in HAIRPINS:
             x2 = float(symbol['x2'])
-            pair = _span(points, x, x2, space) if x2 > x else None
-            if pair is None:
-                continue
-            first, last = pair
-            record.update(x2=x2, end_bar=last.bar, end_onset=float(last.onset))
+            pair = _span(points, x, x2, space, staves[i]) if x2 > x else None
+            if pair is not None:
+                wedges.setdefault(i, []).append((symbol, *pair, side, space))
         else:
-            first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
-            last = None
+            first = _nearest(points, x, staves[i], space)
+            events.append((i, symbol, first, None, side, space))
+    for i, group in wedges.items():
+        _swells(group)
+        events.extend((i, *wedge) for wedge in group)
+    for i, symbol, first, last, side, space in events:
+        bars = staff_bars[i]
+        mark = symbol['mark']
+        record = dict(mark=mark, staff=i, placement=side, x=float(symbol['x']), y=float(symbol['y']))
+        if last is not None:
+            record.update(x2=float(symbol['x2']), end_bar=last.bar, end_onset=float(last.onset))
         identity = (i, side, first.time, mark, last.time if last else None)
         if identity in seen:
             continue
