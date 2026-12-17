@@ -198,6 +198,19 @@ def test_unequal_hairpin_arms() -> None:
             assert abs(found[0]['x2'] - found[0]['x'] - (tip[0] - a[0])) <= 8
 
 
+def test_slur_over_a_partial_staff_line() -> None:
+    grey = np.full((300, 370), 255, np.uint8)
+    # Staff removal can leave one row of ink below a much thicker slur.
+    x = np.arange(117)
+    y = 157 - 38 * (x / 117) ** 0.72
+    points = np.column_stack((x + 68, np.round(y))).astype(np.int32)
+    cv2.polylines(grey, [points], False, 0, 8, cv2.LINE_AA)
+    cv2.line(grey, (70, 157), (167, 157), 0, 1)
+    for image in (grey, cv2.flip(grey, 1)):
+        layers = dict(ink=ink_mask(image), space=21, grey=image)
+        assert detect(layers, [dict(rows=[5, 26, 47, 68, 89])]) == []
+
+
 def test_separate_slurs_at_a_system_break() -> None:
     grey = np.full((300, 430), 255, np.uint8)
     # A line fit across the two slurs predicts a point in the gap between the strokes.
@@ -250,6 +263,7 @@ if __name__ == '__main__':
     test_nested_slurs()
     test_hyphen_below_slur()
     test_unequal_hairpin_arms()
+    test_slur_over_a_partial_staff_line()
     test_separate_slurs_at_a_system_break()
     test_ties_across_a_barline()
     test_wedge_between_slur_and_punch_hole()

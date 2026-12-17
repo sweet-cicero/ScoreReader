@@ -72,6 +72,12 @@ def _uneven(piece: np.ndarray, space: float) -> tuple[str, float] | None:
         return None
     if min(paired[0], width - 1 - paired[-1]) < 0.04 * width:
         return None
+    # A thin remnant of a staff line can meet a much thicker slur.
+    boundaries = np.nonzero(np.diff(piece[:, paired].T, axis=1, prepend=False, append=False))[1]
+    strokes = boundaries.reshape(-1, 2, 2)
+    thickness = np.median(strokes[:, :, 1] - strokes[:, :, 0], axis=0)
+    if thickness.min() < 0.4 * thickness.max():
+        return None
     x = np.linspace(0, 1, width)
     basis = np.column_stack((1 - x, x))
     edges = np.column_stack((piece.argmax(axis=0), height - 1 - piece[::-1].argmax(axis=0)))
