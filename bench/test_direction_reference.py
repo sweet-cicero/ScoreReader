@@ -32,6 +32,15 @@ class DirectionReferenceTest(unittest.TestCase):
             blocked = self.spans + [_symbol(symbol, 120)]
             self.assertEqual(assignments([breath], blocked, self.paths, notes=True), [])
 
+    def test_pause_inside_a_staff_does_not_change_later_onsets(self):
+        spans = self.spans + [_symbol(',', 90, 71)]
+        breath = dict(mark='breath-mark', x=90, y=71)
+        accent = dict(mark='accent', x=136, y=94)
+        labels = assignments([breath, accent], spans, self.paths, notes=True)
+        self.assertEqual([(m['placement'], m['onset']) for m in labels], [('above', 0), ('below', 3)])
+        level, = assignments([self.level], spans, self.paths)
+        self.assertEqual(level['onset'], 3)
+
     def test_lower_mark_requires_a_distinct_lower_head(self):
         accent = dict(mark='accent', x=80, y=98)
         spans = [_symbol('&', 28, 85), _symbol('w', 80, 75)]

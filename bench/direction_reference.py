@@ -339,6 +339,9 @@ def _events(spans: list[dict], geometry, staff):
                 symbols.append((center, y, _FLAGS[ch]))
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
+            # A dot can change a duration. Other known marks leave the rhythm unchanged.
+            elif kind in _NOTE_MARKS and kind != 'staccato':
+                continue
             elif kind == 'head':
                 cue = True
                 blockers.append(center - 1.4 * space)
@@ -389,9 +392,9 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list) -> l
         if len(rows) != 1:
             continue
         staff, (top, _, _, space), events = rows[0]
-        if y < top - 0.25 * space:
+        if y < top + 1.25 * space:
             side = 'above'
-        elif y > top + 4.25 * space:
+        elif y > top + 2.75 * space:
             side = 'below'
         else:
             continue
@@ -405,7 +408,7 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list) -> l
                    for sx, sy, _ in symbols):
                 continue
         else:
-            choices = [p for p in events if abs(x - p[0]) < 0.65 * space]
+            choices = [p for p in events if abs(x - p[0]) < 1.05 * space]
             if len(choices) != 1:
                 continue
             event = choices[0]
