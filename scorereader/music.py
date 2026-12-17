@@ -1182,6 +1182,40 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
     return out
 
 
+def aligned_whole(head: dict, heads: list[dict], staves: list[dict], bars: dict[int, list[float]]) -> bool:
+    """Check an isolated whole note against a printed chord on the other staff."""
+    kind = (head.get('notenet') or {}).get('kind')
+    if kind is None or not (head.get('handdet_prob', 0) >= 0.80 and kind[2] >= 0.98):
+        return False
+    if (head.get('handdet_ch') != 2 or not head.get('hollow') or head.get('stems') or head.get('dot')
+            or not 1.35 <= head.get('local_ink_w', 0) <= 1.95
+            or abs(head['place']) > 5.25 or abs(head['place'] - round(head['place'])) > 0.25):
+        return False
+    index = head['staff']
+    staff = staves[index]
+    others = [i for i, s in enumerate(staves) if i != index and s['system'] == staff['system']]
+    if len(others) != 1:
+        return False
+    other = others[0]
+    x, space = head['cx'], staff['space']
+    boundaries = bars.get(index, ())
+    for left, right in zip(boundaries, boundaries[1:]):
+        if not left + space < x < right - space:
+            continue
+        if any(h is not head and h['staff'] == index and left < h['cx'] < right for h in heads):
+            return False
+        # The chord must fill the same bar. A rest or a letter can resemble a single open head.
+        edges = bars.get(other, ())
+        if not any(abs(a - left) < space and abs(b - right) < space for a, b in zip(edges, edges[1:])):
+            return False
+        chord = [h for h in heads if h['staff'] == other and left < h['cx'] < right]
+        return (len({round(h['place']) for h in chord}) >= 2
+                and all(abs(h['cx'] - x) <= 0.30 * space and h.get('hollow') and not h.get('stems')
+                        and not h.get('dot') and h.get('symnet') is not None and h['symnet'][2] >= 0.9
+                        for h in chord))
+    return False
+
+
 def _crisp_hollow(head: dict) -> bool:
     """Return True when a head has crisp visual evidence of a printed hollow interior."""
     if not head.get('hollow') or head.get('thin'):
