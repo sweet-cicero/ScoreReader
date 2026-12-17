@@ -1,0 +1,88 @@
+"""Check printed whole-note chords and sharp signs beside half notes."""
+
+import unittest
+
+import cv2
+import numpy as np
+
+from scorereader import scan_chords
+from scorereader.music import staff_columns
+
+
+def _head(x, place, stem=None, sign=None):
+    stems = [dict(direction=stem, x=x + (11 if stem == 'up' else -11))] if stem else []
+    return dict(staff=0, cx=x, cy=100 - 10 * place, place=place, stems=stems, sign=sign,
+                hollow=True, dot=False, tails={}, x0=x - 12, x1=x + 12)
+
+
+class ScanChordTest(unittest.TestCase):
+    def setUp(self):
+        self.ink = np.zeros((200, 320), np.uint8)
+        self.staff = dict(rows=[60, 80, 100, 120, 140], x0=10, x1=300, space=20)
+        self.layers = dict(staves=[self.staff], ink=self.ink, _printed_photocopy=True)
+        for y in self.staff['rows']:
+            self.ink[y - 1:y + 2] = 1
+
+    def stack(self):
+        for point in ((105, 90), (105, 110), (130, 120)):
+            cv2.ellipse(self.ink, point, (10, 9), 0, 0, 360, 1, 6)
+        return [_head(130, -2)]
+
+    def sharp(self):
+        # The upper staff line and the right shaft of the sharp enclose a triangular gap.
+        self.ink[100:145, 60:132] = 1
+        cv2.fillConvexPoly(self.ink, np.array([[88, 102], [103, 102], [91, 117]]), 0)
+        cv2.fillConvexPoly(self.ink, np.array([[76, 129], [82, 126], [82, 133], [76, 136]]), 0)
+        for x, y in ((110, 110), (109, 130)):
+            cv2.ellipse(self.ink, (x, y), (9, 2), -28, 0, 360, 0, -1)
+        return [_head(94, -1, 'down', 1), _head(110, -1, 'up'), _head(109, -3, 'down', 1)]
+
+    def test_one_attack_for_three_whole_notes(self):
+        heads = self.stack()
+        scan_chords.recover(self.layers, heads, {0: []})
+        [[column]] = staff_columns(self.staff, heads, [], 20)
+        self.assertEqual(sorted((n['place'], n['length']) for n in column), [(-2, 4), (-1, 4), (1, 4)])
+
+    def test_require_both_whole_notes_in_the_same_bar(self):
+        heads = self.stack()
+        scan_chords.recover(self.layers, heads, {0: [115]})
+        self.assertEqual(len(heads), 1)
+        self.ink[90, :110] = 0
+        scan_chords.recover(self.layers, heads, {0: []})
+        self.assertEqual(len(heads), 1)
+        self.assertNotIn('paired_attack', heads[0])
+
+    def test_require_the_split_opening_in_the_note_on_the_line(self):
+        heads = self.stack()
+        self.ink[120:125, 122:138] = 1
+        scan_chords.recover(self.layers, heads, {0: []})
+        self.assertEqual(len(heads), 1)
+
+    def test_preserve_existing_chords_and_half_notes(self):
+        self.stack()
+        for row in ([_head(130, -2), _head(105, -1)], [_head(130, -2, 'up')]):
+            original = list(row)
+            scan_chords.recover(self.layers, row, {0: []})
+            self.assertEqual(row, original)
+
+    def test_one_attack_for_two_half_notes_and_a_sharp(self):
+        heads = self.sharp()
+        scan_chords.recover(self.layers, heads, {0: []})
+        [[column]] = staff_columns(self.staff, heads, [], 20)
+        self.assertEqual(sorted((n['place'], n['length']) for n in column), [(-3, 2), (-1, 2)])
+        self.assertEqual([h['sign'] for h in heads], [None, 1])
+
+    def test_keep_notes_without_evidence_of_a_sharp_gap(self):
+        for x, y in ((79, 130), (94, 110), (110, 110), (109, 130)):
+            heads = self.sharp()
+            self.ink[y - 7:y + 8, x - 5:x + 6] = 1
+            scan_chords.recover(self.layers, heads, {0: []})
+            self.assertEqual(len(heads), 3)
+
+    def test_keep_notes_across_a_barline_or_on_a_handwritten_page(self):
+        heads = self.sharp()
+        scan_chords.recover(self.layers, heads, {0: [100]})
+        self.assertEqual(len(heads), 3)
+        self.layers['_printed_photocopy'] = False
+        scan_chords.recover(self.layers, heads, {0: []})
+        self.assertEqual(len(heads), 3)

@@ -1,0 +1,108 @@
+"""Check the white openings inside chords on printed scans."""
+
+from itertools import pairwise
+
+import cv2
+import numpy as np
+
+from .paired_notes import _whole
+
+
+def _openings(ink: np.ndarray, note: dict, space: float):
+    """Measure enclosed areas in staff spaces."""
+    x, y = note['cx'], note['cy']
+    pad = 2.6 * space
+    left, right = max(0, round(x - pad)), round(x + pad)
+    top, bottom = max(0, round(y - pad)), round(y + pad)
+    paper = (ink[top:bottom, left:right] == 0).astype(np.uint8)
+    if not paper.size:
+        return
+    _, _, stats, centers = cv2.connectedComponentsWithStats(paper)
+    for (a, b, w, h, area), (cx, cy) in zip(stats[1:], centers[1:]):
+        if min(a, b) and b + h < paper.shape[0] and a + w < paper.shape[1]:
+            yield (float(left + cx), float(top + cy), w / space, h / space, area / (w * h))
+
+
+def _stack(ink: np.ndarray, staff: dict, note: dict, left: float, right: float) -> list[dict]:
+    """Find two whole notes beside a third note that a staff line bisects."""
+    space = staff['space']
+    x, y = note['cx'], note['cy']
+    place = round(note['place'])
+    if place % 2 or abs(place) > 4 or abs(y - staff['rows'][2 - place // 2]) > 0.24 * space:
+        return []
+    holes = list(_openings(ink, note, space))
+    # Require the two parts of the opening at the staff line.
+    sides = {cy > y for cx, cy, w, h, fill in holes if abs(cx - x) < 0.4 * space
+             and 0.1 * space < abs(cy - y) < 0.35 * space and 0.3 < w < 0.8 and 0.1 < h < 0.4}
+    if len(sides) != 2:
+        return []
+    pair = []
+    for cx, cy, w, h, fill in holes:
+        step = round((y - cy) * 2 / space)
+        if (0.38 < w < 0.8 and 0.42 < h < 0.85 and 0.62 < fill < 0.92
+                and abs(step) in (1, 3) and abs(place + step) < 5
+                and abs(y - cy - step * space / 2) < 0.2 * space
+                and 0.9 * space < abs(cx - x) < 1.6 * space and left + space < cx < right - space):
+            pair.append((cx, cy, step, float(w * h * fill)))
+    if (len(pair) != 2 or pair[0][2] * pair[1][2] != 3 or abs(pair[0][0] - pair[1][0]) > 0.2 * space
+            or not 0.76 * space < abs(pair[0][1] - pair[1][1]) < 1.2 * space):
+        return []
+    # Keep the displacement for pitch and accidental checks. Group the three notes in one column.
+    added = [_whole(staff, note['staff'], cx, cy, place + step, area) for cx, cy, step, area in pair]
+    for head in [note, *added]:
+        head['paired_attack'] = x
+    return added
+
+
+def _sharp_gap(ink: np.ndarray, space: float, note: dict, chord: list[dict]) -> bool:
+    """Check the gap between a sharp and the upper half note of a chord."""
+    if len(chord) != 2 or any(not h['hollow'] or len(h['stems']) != 1 for h in chord):
+        return False
+    upper, lower = sorted(chord, key=lambda h: h['cy'])
+    if (abs(upper['cy'] - note['cy']) > 0.25 * space or abs(upper['cx'] - lower['cx']) > 0.3 * space
+            or not 0.8 * space < lower['cy'] - upper['cy'] < 1.2 * space
+            or upper['stems'][0]['direction'] != 'up' or lower['stems'][0]['direction'] != 'down'
+            or upper.get('sign') is not None or lower.get('sign') != 1):
+        return False
+    holes = list(_openings(ink, note, space))
+    # The sharp has a small opening. Both real half notes have slanted openings.
+    if not any(0.25 < w < 0.6 and 0.30 < h < 0.65 and fill > 0.6
+               and 1.1 * space < lower['cx'] - x < 1.8 * space and abs(y - lower['cy']) < 0.25 * space
+               for x, y, w, h, fill in holes):
+        return False
+    for head in chord:
+        if not any(0.55 < w < 1 and 0.32 < h < 0.65 and w > 1.2 * h and 0.35 < fill < 0.68
+                   and abs(x - head['cx']) < 0.2 * space and abs(y - head['cy']) < 0.2 * space
+                   for x, y, w, h, fill in holes):
+            return False
+    return any(0.6 < w < 1.1 and 0.7 < h < 1 and fill < 0.65
+               and abs(x - note['cx']) < 0.2 * space and abs(y - note['cy']) < 0.2 * space
+               for x, y, w, h, fill in holes)
+
+
+def recover(layers: dict, heads: list[dict], bars: dict) -> None:
+    """Correct printed chords before the reader groups notes by onset."""
+    if not layers.get('_printed_photocopy') or layers.get('ink') is None:
+        return
+    ink = layers['ink']
+    rejected = set()
+    for i, staff in enumerate(layers['staves']):
+        space = staff['space']
+        if space < 10:
+            continue
+        row = [h for h in heads if h['staff'] == i]
+        edges = sorted(x for x in bars.get(i, ()) if staff['x0'] < x < staff['x1'])
+        for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
+            group = [h for h in row if left < h['cx'] < right]
+            for note in group:
+                if not note['hollow'] or note.get('dot') or note.get('half_stemless'):
+                    continue
+                if len(group) == 1 and not note['stems']:
+                    heads.extend(_stack(ink, staff, note, left, right))
+                elif (len(note['stems']) == 1 and note['stems'][0]['direction'] == 'down'
+                      and note.get('sign') == 1):
+                    pair = [h for h in group if 0.5 * space < h['cx'] - note['cx'] < 1.15 * space]
+                    if _sharp_gap(ink, space, note, pair):
+                        rejected.add(id(note))
+    if rejected:
+        heads[:] = [h for h in heads if id(h) not in rejected]
