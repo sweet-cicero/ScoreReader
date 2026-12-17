@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from scorereader.page import _join_mark, _split_at_stems, clean_page
+from scorereader.page import _join_mark, _join_word, _split_at_stems, clean_page
 
 
 def _staff(image, top, right=720, left=60):
@@ -82,6 +82,23 @@ class MarkingMarginsTest(unittest.TestCase):
         row = round(second['lines'][0][0])
         self.assertFalse(result[row - 84:row - 8, col:col + 8].any())
         self.assertTrue(result[round(first['lines'][0][-1]) + 2:first['bottom'], col:col + 8].all())
+
+    def test_word_on_the_cut_between_curved_staves(self):
+        upper = np.full((100, 180), 255, np.uint8)
+        lower = np.full((120, 160), 255, np.uint8)
+        upper[50:80, 130:155] = 0
+        for x in range(30, 110, 16):
+            upper[79:95, x:x + 13] = 0
+        upper[88:95, 110:116] = 0
+        original = upper.copy()
+        _, moved = _join_word(upper, lower, -10, 100, 28, 20)
+        self.assertEqual(moved, 0)
+        lower[:3] = upper[92:95, 10:170]
+        result, moved = _join_word(upper, lower, -10, 100, 28, 20)
+        self.assertGreater(moved, 0)
+        np.testing.assert_array_equal(result[1:moved + 3, 20:106], original[79:95, 30:116])
+        self.assertTrue(upper[:, 30:116].all())
+        np.testing.assert_array_equal(upper[:, 130:155], original[:, 130:155])
 
     def test_faint_line_between_pencil_strokes(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]

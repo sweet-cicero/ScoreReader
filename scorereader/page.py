@@ -324,6 +324,52 @@ def _split_at_stems(previous: np.ndarray, strip: np.ndarray, under: float, over:
     return np.vstack((moved, strip)), extra
 
 
+def _join_word(previous: np.ndarray, strip: np.ndarray, shift: int, under: float, over: float,
+               space: float) -> tuple[np.ndarray, int]:
+    """Recover a short word and period when only the letter tips remain above a staff."""
+    if not (space < over < 2 * space and under > 4 * space and len(strip) > 2 * CUT_MARGIN):
+        return strip, 0
+    pad = 2 * CUT_MARGIN
+    first = strip[:pad] < 190
+    if first[0].sum() < space:
+        return strip, 0
+    tail = previous[-round(1.8 * space):]
+    stats = cv2.connectedComponentsWithStats((tail < 190).astype(np.uint8))[2][1:]
+    row = sorted((x, y, x + w, y + h) for x, y, w, h, _ in stats
+                 if y > 1 and y + h >= len(tail) - 0.45 * space and 0.24 * space < w < 1.1 * space)
+    for i, (x, y, right, base) in enumerate(row):
+        if not (0.16 * space < base - y < 0.45 * space and right - x < 0.5 * space):
+            continue
+        left, top = x, y
+        letters = []
+        for a, b, c, end in reversed(row[:i]):
+            if left - c > 0.3 * space or abs(end - base) > 0.2 * space or not 0.5 * space < end - b < 1.1 * space:
+                break
+            left, top = a, min(top, b)
+            letters.append((a, c))
+        if (len(letters) < 4 or not 1 <= left < right < previous.shape[1]
+                or not 1 <= left + shift < right + shift < strip.shape[1]):
+            continue
+        source = slice(left - 1, right + 1)
+        dest = slice(left + shift - 1, right + shift + 1)
+        # Curved staves can overlap by fewer rows than the normal pad.
+        tips = first[:, dest]
+        if tips[-1].any() or sum(first[0, a + shift:c + shift].any() for a, c in letters) < 3:
+            continue
+        if base >= len(tail) or np.any(tail[top - 1, source] < 190) or np.any(tail[base, source] < 190):
+            continue
+        overlap = int(np.flatnonzero(tips.any(axis=1))[-1]) + 1
+        height = int(base - top + 1 - overlap)
+        if height <= 0:
+            continue
+        patch = np.full((height, strip.shape[1]), 255, np.uint8)
+        patch[:, dest] = tail[top - 1:base - overlap, source]
+        strip[:overlap, dest] = tail[base - overlap:base, source]
+        tail[top - 1:base + 1, source] = 255
+        return np.vstack((patch, strip)), height
+    return strip, 0
+
+
 def _join_mark(previous: np.ndarray, strip: np.ndarray, shift: int, under: float, over: float,
                space: float) -> tuple[np.ndarray, int]:
     """Move a detached letter across the cut if its lower stroke ends above the next staff."""
@@ -389,9 +435,10 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
             strip[:extra, max(0, start - left):max(0, start + stop - left)] = 255
         elif strips:
             previous_under = cuts[len(strips) - 1][1]
-            if start == left and over < 2 * first['space']:
+            strip, moved = _join_word(previous, strip, start - left, previous_under, over, first['space'])
+            if not moved and start == left and over < 2 * first['space']:
                 strip, moved = _split_at_stems(previous, strip, previous_under, over, first['space'])
-            else:
+            elif not moved:
                 strip, moved = _join_mark(previous, strip, start - left, previous_under, over, first['space'])
             if moved:
                 rows = [row + moved for row in rows]
