@@ -7,6 +7,25 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_quarter_rest_below_a_breve(self):
+        held = dict(x=80, voice=1, head=dict(hollow=True, whole=True, breve=True), length=4)
+        bar = [[held], *[[dict(x=100 + i * 20, length=1, voice=2)] for i in range(7)]]
+        self.assertFalse(vector._offset_entry(bar[:-1], 78, 1, 2, 6))
+        self.assertEqual(held['length'], 4)
+        vector._add_voice_rests([bar], [], 0, 6, {0: {(78, 1): {2}}})
+        self.assertEqual(held['length'], 8)
+        self.assertEqual([(e['voice'], e['length']) for e in bar[0]], [(1, 8), (2, 1)])
+        self.assertTrue(bar[0][1]['rest'])
+
+    def test_eighth_rest_separates_displaced_notes(self):
+        held = dict(x=80, voice=2, head=dict(hollow=True, stems=[dict(direction='down')]), length=2)
+        entry = dict(x=90, voice=1, length=1)
+        bar = [[held, entry], [dict(x=120, voice=1, length=Fraction(1, 2))]]
+        vector._add_voice_rests([bar], [], 0, 6, {0: {(74, Fraction(1, 2)): {1}}})
+        self.assertEqual(bar[1], [entry])
+        self.assertEqual(bar[0][1]['length'], Fraction(1, 2))
+        self.assertTrue(bar[0][1]['rest'])
+
     def test_two_rest_lengths_after_a_chord(self):
         bar = [[dict(x=80, length=2, voice=v) for v in (1, 2)],
                [dict(x=180, length=1, voice=2)]]

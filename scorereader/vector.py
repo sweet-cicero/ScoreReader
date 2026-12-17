@@ -2431,6 +2431,30 @@ def _voice_rest(x, length, voice):
     return dict(x=x, length=length, voice=voice, rest=True, head={}, stem_x=None, place=0)
 
 
+def _offset_entry(bar: list, x: float, length: Fraction, voice: int, space: float) -> bool:
+    """Check a displaced entry against the full duration of a half note or breve."""
+    opening = bar[0]
+    if len(opening) > 2 or any(e.get('rest') for e in opening):
+        return False
+    held = opening[0]
+    if not held['head'].get('hollow') or abs(held['x'] - x) > 1.5 * space:
+        return False
+    # A second can put the first two heads in one column even when the rest separates their attacks.
+    split = len(opening) == 2
+    if split and (opening[1]['voice'] != voice or opening[1]['x'] < x + space):
+        return False
+    trial = [[held], *([[opening[1]]] if split else []), *bar[1:]]
+    if held['head'].get('breve'):
+        trial[0] = [dict(held, length=Fraction(8))]
+    if not _entry_under_chord(trial, length, voice):
+        return False
+    if split:
+        bar.insert(1, [opening.pop()])
+    held['length'] = trial[0][0]['length']
+    held['voice'] = 3 - voice
+    return True
+
+
 def _split_pauses(bar: list, offsets: dict, centered: dict, space: float) -> None:
     """Check two rests of different lengths against the notes in each voice."""
     if len(bar) < 2 or any(e.get('rest') for col in bar for e in col):
@@ -2477,7 +2501,9 @@ def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float
             if any(min(x, first) < edge < max(x, first) for edge in barlines):
                 continue
             column = next((c for c in bar if abs(c[0]['x'] - x) < 0.75 * space), None)
-            if column is bar[0] and not paired and _entry_under_chord(bar, length, next(iter(voices))):
+            if not paired and _offset_entry(bar, x, length, next(iter(voices)), space):
+                column = bar[0]
+            elif column is bar[0] and not paired and _entry_under_chord(bar, length, next(iter(voices))):
                 for event in column:
                     event['voice'] = 3 - next(iter(voices))
             elif not matching:
@@ -3282,6 +3308,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 outer = (width >= 2 and length == 2 and 3.1 < abs(offset) <= 4.1
                          and any(h['staff'] == staff['index'] and h.get('whole')
                                  and abs(h['cx'] - x) < 0.75 * staff['gap'] for h in heads))
+                if width >= 2 and length <= 1 and 3.1 < abs(offset) <= 4.6:
+                    outer = any(h['staff'] == staff['index'] and h['hollow']
+                                and abs(h['cx'] - x) < 1.5 * staff['gap'] for h in heads)
                 if (abs(offset) <= 3.1 or outer) and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
