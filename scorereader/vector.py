@@ -2301,6 +2301,40 @@ def _shared_rests(staves: list[dict], centered: dict[int, dict]) -> dict[int, di
     return shared
 
 
+def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float, offsets: dict) -> None:
+    """Use matching rests in two voices or on two staves to confirm a rest column."""
+    for (x, length), voices in sorted(offsets.get(index, {}).items()):
+        paired = len(voices) == 2
+        if not paired and not any(
+            other != index and voices <= pair and size == length and abs(rx - x) < 0.5 * space
+            for other, columns in offsets.items() for (rx, size), pair in columns.items()
+        ):
+            continue
+        for bar in plan:
+            first = bar[0][0]['x']
+            if any(min(x, first) < edge < max(x, first) for edge in barlines):
+                continue
+            column = next((c for c in bar if abs(c[0]['x'] - x) < 0.75 * space), None)
+            if paired:
+                if column:
+                    continue
+                column = []
+                bar.insert(sum(c[0]['x'] < x for c in bar), column)
+            elif column and not any(e.get('rest') for e in column):
+                # A rest in the other voice identifies a stemless chord as a single voice.
+                if all(e['head'].get('whole') for e in column):
+                    singing_voice = 3 - next(iter(voices))
+                    for event in column:
+                        event['voice'] = singing_voice
+                elif any(e['voice'] in voices for e in column):
+                    continue
+            else:
+                continue
+            for voice in sorted(voices):
+                column.append(dict(x=x, length=length, voice=voice, rest=True, head={}, stem_x=None, place=0))
+            break
+
+
 def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: float) -> list[dict]:
     """Restore shared rests and rests with fermatas in bars that also contain notes."""
     if not notes or not rests:
@@ -2746,17 +2780,23 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 holds.setdefault(owner[0], []).append(symbol['x'])
     held_rests = {}
     centered = {}
+    offsets = {}
     for sign in signs:
         if sign['kind'].startswith('rest'):
+            x = sign['x'] + sign['wide'] / 2
+            length = Fraction(sign['kind'].split()[1])
             for staff in staves:
-                if staff['top'] - staff['gap'] <= sign['y'] <= staff['bottom'] + staff['gap'] and staff['x0'] <= sign['x'] <= staff['x1']:
-                    x = sign['x'] + sign['wide'] / 2
+                # PDF rounding can put a rest slightly beyond the first ledger line.
+                offset = (sign['y'] - staff['middle']) / staff['gap']
+                if abs(offset) <= 3.1 and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)
-                    length = Fraction(sign['kind'].split()[1])
                     # An offset rest can belong to only one voice. A whole rest can fill an entire bar.
-                    if length < 4 and abs(sign['y'] - staff['lines'][2]) < 0.55 * staff['gap']:
+                    if length < 4 and abs(offset) < 0.55:
                         centered.setdefault(index, {})[x] = length
+                    elif width >= 2 and length < 4 and abs(offset) >= 1.5:
+                        columns = offsets.setdefault(staff['system'], {}).setdefault(index, {})
+                        columns.setdefault((x, length), set()).add(1 if offset < 0 else 2)
                     if any(abs(x - hx) <= staff['gap'] for hx in holds.get(index, ())):
                         held_rests.setdefault(index, {})[x] = length
     for index, shared in _shared_rests(staves, centered).items():
@@ -2830,6 +2870,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 target = next((i for i, b in enumerate(plan)
                                if any(col[0]['x'] >= cue['x'] - 0.6 * gap for col in b)), len(plan) - 1)
                 marks[target].append(cue)
+            if sys_id in offsets:
+                _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id])
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             built_slot: list[dict] = []
             if not melody and rests.get(index):
@@ -2845,8 +2887,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]],
             )[0][0], gap, holding) if width == 1 else []
             for number, bar in enumerate(melody):
-                built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
                 pauses = _held_rests(bar, bars[index], held_rests.get(index, {}), gap)
+                if sys_id in offsets:
+                    pauses.extend(n for n in bar if n.get('rest'))
+                    bar = [n for n in bar if not n.get('rest')]
+                built_slot.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
                 if pauses:
                     built_slot[-1]['rests'] = pauses
                 for note in bar:
