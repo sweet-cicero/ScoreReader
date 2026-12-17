@@ -159,6 +159,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if (note.get('sign') == 1 and note['hollow'] and not note.get('crisp_page')
                 and _tapered_flat(bare, note, staff)):
             note['sign'] = -1
+            _split_half_notes(layers, note, heads, staff)
             continue
         if note.get('sign') == 1 and _joined_natural(bare, note, space):
             note.update(sign=0, parentheses=True)
@@ -246,6 +247,49 @@ def _empty_sharp(layers, note, space):
         if weights is None or classify.classify_points(layers, points, weights)[:, 9:12].max() >= 0.10:
             return False
     return True
+
+
+def _split_half_notes(layers, note, heads, staff):
+    """Separate two touching half notes if the flat belongs to the lower voice."""
+    if ('ink' not in layers or not note.get('thin') or note.get('dot') or len(note['stems']) != 1
+            or note['stems'][0]['direction'] != 'up' or any(note.get('tails', {}).values())):
+        return
+    space, x = staff['space'], note['cx']
+    if any(h is not note and h['staff'] == note['staff'] and abs(h['cx'] - x) < space for h in heads):
+        return
+    # Keep the staff lines. One line closes the opening of the upper head.
+    holes = sorted((cy, w * h * fill) for cx, cy, w, h, fill in _openings(layers['ink'], note, space)
+                   if abs(cx - x) < 0.42 * space and 0.8 < w < 2 and 0.36 < h < 0.85 and fill > 0.46)
+    if len(holes) != 2:
+        return
+    (high, area), (low, other) = holes
+    place = round(note['place'])
+    if (not high < note['cy'] < low or not 0.82 * space < low - high < 1.18 * space
+            or round(2 * (staff['rows'][2] - low) / space) != place
+            or round(2 * (staff['rows'][2] - high) / space) != place + 2):
+        return
+    # Require a separate down stem to the left of the lower opening.
+    top, left = round(low + 0.25 * space), round(x - 1.1 * space)
+    if left < 0:
+        return
+    patch = layers['bare'][top:round(low + 2.1 * space), left:round(x - 0.4 * space)]
+    if not patch.size:
+        return
+    counts = np.count_nonzero(patch, axis=0)
+    if counts.max() < 1.12 * space:
+        return
+    col = int(np.argmax(counts))
+    end = top + int(np.flatnonzero(patch[:, col])[-1])
+    old = note['stems'][0]
+    up = dict(old, length=high - old['end'])
+    down = dict(direction='down', x=left + col, end=end, length=end - low, marks=[], beam_only=False)
+    pad = round(0.45 * space)
+    heads.append(dict(staff=note['staff'], staff_ref=staff, cx=x, cy=high, place=place + 2,
+                      x0=note['x0'], x1=note['x1'], y0=round(high) - pad, y1=round(high) + pad,
+                      hollow=True, hole=float(area), stems=[up], tails={'up': 0}, dot=False,
+                      ledgers=[], flag_ink=[], sign=None, paired_attack=x))
+    note.update(cy=low, y0=round(low) - pad, y1=round(low) + pad, thin=False, hole=float(other),
+                stems=[down], tails={'down': 0}, paired_attack=x)
 
 
 def _tapered_flat(bare, note, staff):

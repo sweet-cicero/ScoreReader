@@ -230,3 +230,22 @@ def test_require_the_natural_at_the_second_attack():
     layers['grey'] = 255 - layers['bare'] * 255
     scan_signs.recover(layers, heads)
     assert len(heads) == 2
+
+
+def test_flat_belongs_to_the_lower_half_note_of_a_touching_pair():
+    layers, note = _flat()
+    note.update(cy=54, x0=145, x1=175, thin=True, stems=[dict(direction='up', x=175, end=0)])
+    ink = layers['bare']
+    ink[34:74, 144:176] = 1
+    ink[38:51, 148:172] = 0
+    ink[58:71, 148:172] = 0
+    layers['ink'] = ink
+    heads = [note]
+    staff = layers['staves'][0]
+    scan_signs._split_half_notes(layers, note, heads, staff)
+    assert len(heads) == 1
+    ink[70:101, 145:149] = 1
+    scan_signs._split_half_notes(layers, note, heads, staff)
+    assert len(heads) == 2
+    assert (note['place'], note['sign'], note['tails']) == (0, -1, {'down': 0})
+    assert (heads[1]['place'], heads[1]['sign'], heads[1]['tails']) == (2, None, {'up': 0})
