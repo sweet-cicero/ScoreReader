@@ -60,6 +60,16 @@ class MarkingsTest(unittest.TestCase):
         self.assertEqual(record['x'], 55)
         self.assertEqual(len(self.bar['markings']), 1)
 
+    def test_printed_fermata_positions(self):
+        from scorereader.markings import scan_holds
+
+        self.notes[0].update(fermata=True)
+        self.notes[1].update(fermata=True)
+        holds = [dict(x=55, top=70, bottom=86, dome=True), dict(x=220, top=85, bottom=95, dome=True)]
+        found = scan_holds(self.staves, {0: [self.bar]}, holds, {0: holds[:1]})
+        self.assertEqual([(r['x'], r['y'], r['onset']) for r in found], [(55, 78, 0), (220, 90, 3)])
+        self.assertTrue(self.bar['rests'][0]['fermata'])
+
     def test_breath_after_a_long_note(self):
         bar = dict(notes=[dict(x=60, onset=0, length=4), dict(x=210, onset=4, length=1)])
         result = attach(self.staves, {0: [bar]}, [dict(x=198, y=91, mark='breath-mark')])

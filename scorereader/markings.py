@@ -138,3 +138,37 @@ def update_notes(note_pairs: list[tuple[dict, dict]]) -> None:
         for field in NOTE_FIELDS:
             if field in event:
                 note[field] = event[field]
+
+
+def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_holds: dict) -> list[dict]:
+    """Keep one printed location per fermata. A single arc can apply to a chord or a rest."""
+    owners = {id(h): i for i, values in staff_holds.items() for h in values}
+    records = []
+    for hold in holds:
+        x = float(hold['x'])
+        y = float(hold['top'] + hold['bottom']) / 2
+        side = 'above' if hold['dome'] else 'below'
+        preferred = 1 if hold['dome'] else 2
+        if id(hold) in owners:
+            i = owners[id(hold)]
+        else:
+            owner = _staff(staves, dict(mark='fermata', x=x, y=y, placement=side))
+            if not owner:
+                continue
+            i = owner[0]
+        staff = staves[i]
+        space = (staff['rows'][4] - staff['rows'][0]) / 4
+        candidates = []
+        for bi, bar in enumerate(staff_bars.get(i, ())):
+            marked = (n for n in bar['notes'] if n.get('fermata') or n.get('rest'))
+            for event in (*marked, *bar.get('rests', ())):
+                if 'x' not in event or abs(event['x'] - x) > 1.2 * space:
+                    continue
+                rank = (not event.get('fermata'), event.get('voice', 1) != preferred, abs(event['x'] - x))
+                candidates.append((rank, bi, event))
+        if candidates:
+            _, bi, event = min(candidates, key=lambda c: c[0])
+            event['fermata'] = True
+            records.append(dict(mark='fermata', x=x, y=y, staff=i, bar=bi, voice=int(event.get('voice', 1)),
+                                onset=float(event['onset']), placement=side))
+    return records

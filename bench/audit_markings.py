@@ -84,19 +84,19 @@ def page_marks(result: dict) -> list[dict]:
             continue
         staff = staves[note['staff']]
         rows = staff.get('rows', staff.get('lines'))
-        for kind in (note.get('accidental'), 'fermata' if note.get('fermata') and not result.get('vector') else None):
-            if not kind:
-                continue
-            key = (kind, note['staff'], note['x'], note.get('place'))
-            # Two voices can share a notehead with either one printed sign or two separate signs.
-            if kind == note.get('accidental') and 'accidental_x' in note:
-                key = (kind, note['staff'], note['accidental_x'], note['accidental_y'])
-            if key in seen:
-                continue
-            seen.add(key)
-            y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
-            marks.append(dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
-                              voice=note['voice'], onset=float(note['onset'])))
+        kind = note.get('accidental')
+        if not kind:
+            continue
+        key = (kind, note['staff'], note['x'], note.get('place'))
+        # Two voices can share a notehead with either one printed sign or two separate signs.
+        if 'accidental_x' in note:
+            key = (kind, note['staff'], note['accidental_x'], note['accidental_y'])
+        if key in seen:
+            continue
+        seen.add(key)
+        y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
+        marks.append(dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
+                          voice=note['voice'], onset=float(note['onset'])))
     return marks
 
 

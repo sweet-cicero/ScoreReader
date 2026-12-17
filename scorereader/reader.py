@@ -10674,6 +10674,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     directions.extend(articulations.detect(layers, staves, heads))
     directions.extend(ornaments.detect(scan_layers, staves))
     printed_marks = markings.attach(staves, staff_bars, directions)
+    printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))
     markings.update_notes(note_pairs)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
