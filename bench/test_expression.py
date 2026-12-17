@@ -17,6 +17,24 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_quoted_repeat_in_both_exports(self):
+        from fractions import Fraction
+        from bench.audit_markings import check_exports, check_split
+        from bench.test_abc_roundtrip import assert_abc_markings, parse_abc
+        from scorereader.abc_export import to_abc
+
+        note = dict(step='C', octave=4, alter=0, midi=60, voice=1, onset=Fraction(0), length=Fraction(4))
+        item = dict(mark='repeat', text='(repeat "All things are filled" above)', voice=1, onset=Fraction(0))
+        parts = [[dict(clef='G', key=0, notes=[note], markings=[item])]]
+        abc = to_abc(parts)
+        self.assertIn('[r:quotes 8 30]"^(repeat “All things are filled” above)"', abc)
+        self.assertEqual(check_exports(parts, {}), {})
+        self.assertEqual(check_split(parts, {}), {})
+        with self.assertRaisesRegex(AssertionError, 'quote position'):
+            parse_abc(abc.replace('quotes 8', 'quotes 9'))
+        with self.assertRaisesRegex(AssertionError, 'directions'):
+            assert_abc_markings(parts, parse_abc(abc.replace('[r:quotes 8 30]', '')))
+
     def test_normalize(self):
         for mark, text in DIRECTIONS.items():
             self.assertEqual(expression.normalize(text), mark)

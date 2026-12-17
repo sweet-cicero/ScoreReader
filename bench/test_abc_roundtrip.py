@@ -520,6 +520,13 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     if ch.isspace():
                         i += 1
                         continue
+                    quote_positions = []
+                    if b_content.startswith('[r:quotes ', i):
+                        remark = re.match(r'\[r:quotes ((?:\d+ )*\d+)\](?=")', b_content[i:])
+                        assert remark, f'Invalid quote remark in {b_content!r}.'
+                        quote_positions = list(map(int, remark[1].split()))
+                        i += remark.end()
+                        ch = b_content[i]
                     if b_content.startswith('[r:', i):
                         remark = re.match(r'\[r:\(\)([1-9]\d*)\]', b_content[i:])
                         assert remark and not events and not pending_graces, f'Invalid accidental remark in {b_content!r}.'
@@ -581,6 +588,13 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if not annotation:
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
                         text = annotation[2]
+                        if quote_positions:
+                            chars = list(text)
+                            for j, index in enumerate(quote_positions):
+                                assert index < len(chars) and chars[index] == '“”'[j % 2], (
+                                    f'Invalid quote position in {text!r}.')
+                                chars[index] = '"'
+                            text = ''.join(chars)
                         arrow = re.fullmatch(r'(\()?([A-G])(♭↑|♯↓)(-?\d+)(?(1)\))', text)
                         signature = re.fullmatch(r'Key ([A-G])(♭↑|♯↓)', text)
                         sign = re.fullmatch(r'(?:([A-G])(-?\d+) )?(\()?([♭♯♮])(?(3)\))', text)

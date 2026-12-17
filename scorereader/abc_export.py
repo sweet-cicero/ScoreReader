@@ -451,8 +451,14 @@ def _marking_abc(item: dict) -> str:
     if mark in _ABC_DIRECTIONS and (mark in ('segno', 'coda') or text == DIRECTIONS[mark]):
         return _ABC_DIRECTIONS[mark]
     side = '_' if item.get('placement') == 'below' else '^'
-    if re.search(r'["\\|%\r\n]', text):
+    if re.search(r'[\\|%\r\n]', text):
         text = DIRECTIONS[mark]
+    if '"' in text:
+        # Some ABC readers end the annotation at an escaped quote. Keep the source positions in a remark.
+        positions = [str(i) for i, char in enumerate(text) if char == '"']
+        quotes = iter('“”' * len(positions))
+        text = ''.join(next(quotes) if char == '"' else char for char in text)
+        return f'[r:quotes {" ".join(positions)}]"{side}{text}"'
     return f'"{side}{text}"'
 
 
