@@ -49,6 +49,18 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
         self.assertEqual(row['marks'], [dict(mark='natural', x=92.5, y=80, size=20, target_x=97.5, target_y=80)])
 
+    def test_first_note_after_clef(self):
+        row = _page([_run('Maestro', '&', x=10, width=14), _run('Maestro', 'b', x=31, y=77.5),
+                     _run('Maestro', 'œ', x=38, y=77.5)])
+        self.assertEqual(row['marks'][0]['target_x'], 40.5)
+        self.assertEqual(row['key_accidentals'], [])
+        self.assertEqual(row['unclear_accidentals'], [])
+
+    def test_lyric_macron(self):
+        row = _page([_run('Maestro', '-', y=72), _run('Times', 'e', y=80, size=12),
+                     _run('Petrucci', '-', x=20, y=68), _run('Times', 'e', x=20, y=80, size=12)])
+        self.assertEqual([m['x'] for m in row['marks']], [22.5])
+
     def test_later_image_covers_text(self):
         page = Mock()
         page.get_images.return_value = [1]

@@ -185,16 +185,20 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         same_pitch = [h for h in heads if abs(h['y'] - y) < size * 0.05 and 0 < h['x'] - x <= size]
         note = min(same_pitch, key=lambda h: h['x'], default=None)
         # A signature starts after the clef and precedes the first chord.
-        after_clef = any(
+        preceding_clefs = [
+            c for c in clefs if
             0.30 * size <= x - c['x'] <= 1.15 * size and abs(c['y'] - y) <= size * 1.05
             and not any(c['x'] < h['x'] < x and abs(h['y'] - c['y']) < size for h in heads)
-            for c in clefs
-        )
+        ]
         after_key = any(
             k['mark'] == sign['mark'] and 0.1 * size < x - k['x'] <= 0.43 * size
             and abs(k['y'] - y) <= size * 0.65 for k in keys
         )
-        if (after_clef or after_key) and sign['mark'] != 'natural':
+        # A sign can belong to the first note. Require a small gap on the
+        # pitch line and space after the clef. Keep dense signatures separate.
+        first_note = (note and not after_key and note['x'] - x < size * 0.40
+                      and all(x - c['x'] > size * 0.65 for c in preceding_clefs))
+        if (preceding_clefs or after_key) and sign['mark'] != 'natural' and not first_note:
             if note and note['x'] - x < size * 0.50:
                 unclear.append(sign)
             else:
@@ -204,6 +208,19 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         else:
             unclear.append(sign)
     return local, keys, unclear
+
+
+def _above_vowel(mark: dict, spans: list[dict]) -> bool:
+    """A dash above a lyric vowel can indicate vowel length."""
+    for span in spans:
+        if span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0:
+            continue
+        size = span['size']
+        for code, _, (_, y), box in span['chars']:
+            if (chr(code).lower() in 'aeiouy' and 0.4 * size <= y - mark['y'] <= 0.9 * size
+                    and abs((box[0] + box[2]) / 2 - mark['x']) < size * 0.25):
+                return True
+    return False
 
 
 def _page(spans: list[dict]) -> dict:
@@ -235,7 +252,10 @@ def _page(spans: list[dict]) -> dict:
             seen.add(key)
             y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
-            target.append(_entry(mark, x + width / 2, y, size))
+            entry = _entry(mark, x + width / 2, y, size)
+            if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
+                continue
+            target.append(entry)
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear}
