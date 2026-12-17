@@ -2197,8 +2197,8 @@ def _editorial_signs(signs, heads, staves, note_pairs) -> None:
             if not (2.3 <= abs(offset) <= 6 and 1.5 <= distance <= 7.5):
                 continue
             side = 'above' if offset > 0 else 'below'
-            # The nearest head in a chord faces the sign. A shared head can belong to two voices.
-            rank = (round(dx, 2), distance, note['voice'] != (1 if side == 'above' else 2))
+            # Between two systems, choose the closer staff before comparing horizontal alignment.
+            rank = (abs(offset), round(dx, 2), distance, note['voice'] != (1 if side == 'above' else 2))
             candidates.append((rank, event, note, side))
         if candidates:
             _, event, note, side = min(candidates, key=lambda c: c[0])

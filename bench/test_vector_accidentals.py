@@ -19,6 +19,14 @@ def _page(signs, stems=()):
 
 
 class VectorAccidentalsTest(unittest.TestCase):
+    def test_editorial_sharp_between_staves(self):
+        staves = [dict(gap=5, lines=[top + i * 5 for i in range(5)], x0=45, x1=200) for top in (100, 147.5)]
+        signs = [_sign('clef G', 45, 115, 13), _sign('clef G', 45, 162.5, 13),
+                 _sign('head black', 82, 110), _sign('head black', 85, 160), _sign('sharp', 83, 137.5, 4, 16)]
+        result = vector._read(staves, signs, [], [], [], [], 'Test')
+        self.assertEqual([(n['staff'], m['placement']) for n in result['notes'] for m in n.get('accidental_marks', ())],
+                         [(1, 'above')])
+
     def test_ison_with_music_font_accidental(self):
         for kind, alter in [('sharp', 1), ('flat', -1), ('natural', 0)]:
             staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
