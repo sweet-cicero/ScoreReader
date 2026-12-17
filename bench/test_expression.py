@@ -46,6 +46,12 @@ class ExpressionTest(unittest.TestCase):
         syllables = [dict(band=(0, i), x0=200, x1=220) for i in range(2)]
         self.assertEqual(expression.without_markings(syllables, marks, [words[-2], lyrics[4]]), syllables[1:])
 
+    def test_pitch_letters_and_navigation(self):
+        self.assertEqual(expression.vector([_word('D', 20), _word('C', 45)], _STAVES), [])
+        for text in ('D.C.', 'D. C.', 'DC', 'Da capo'):
+            self.assertEqual(expression.normalize(text), 'da-capo')
+        self.assertEqual(expression.normalize('D C al Fine'), 'da-capo-al-fine')
+
     def test_melisma_before_rit(self):
         words = [_word('SPI', 20), _word('RIT', 130)]
         self.assertEqual(expression.vector(words, _STAVES), [])

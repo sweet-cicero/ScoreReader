@@ -35,6 +35,9 @@ def normalize(text: str) -> str | None:
     if not text or len(text) > 80 or re.search(r'[^a-zA-ZùÙ .(),*&]', text):
         return None
     key = ' '.join(text.lower().strip('() *,').replace('.', '').split())
+    # Two separate pitch letters above consecutive notes can specify an ison.
+    if key == 'd c' and '.' not in text:
+        return None
     key = re.sub(r'^d ([cs])\b', r'd\1', key)
     key = re.sub(r'^d([cs])al\b', r'd\1 al', key)
     if _REPEAT.fullmatch(key):
