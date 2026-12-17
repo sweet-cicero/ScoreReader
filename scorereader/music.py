@@ -1566,6 +1566,9 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
     for bi_bar, columns in enumerate(measures):
         if measure_keys is not None:
             base = key_alters(measure_keys[bi_bar])
+        for step, sign in staff.get('key_accidentals', {}).items():
+            # A nontraditional signature can have an A flat without a B flat or an E flat.
+            base[STEPS.index(step)] = ACCIDENTAL_ALTERS[sign]
         incoming_ties = dict(active_ties)
         if bi_bar > 0 and incoming_ties and columns:
             c0_all = [e for e in columns[0] if not e.get('rest')]
@@ -1908,7 +1911,8 @@ def key_signs(bar: dict) -> dict[str, str]:
     """Replace only the affected signs in a key with arrow accidentals."""
     signs = {STEPS[i]: ACCIDENTALS[alter] for i, alter in key_alters(bar['key']).items()}
     for step, sign in bar.get('key_accidentals', {}).items():
-        if step not in signs or ACCIDENTAL_ALTERS.get(sign) != ACCIDENTAL_ALTERS[signs[step]]:
+        if (len(step) != 1 or step not in STEPS or sign not in ('flat-up', 'sharp-down')
+                or (bar['key'] and (step not in signs or ACCIDENTAL_ALTERS[sign] != ACCIDENTAL_ALTERS[signs[step]]))):
             raise ValueError(f'The accidental {sign!r} on {step} does not agree with the key signature.')
         signs[step] = sign
     return signs

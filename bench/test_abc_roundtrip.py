@@ -1649,8 +1649,10 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         alters = [int(node.text) for node in el.findall('key/key-alter')]
                         signs = [node.text for node in el.findall('key/key-accidental')]
                         cur_key = sum(alters)
-                        assert list(zip(steps, alters, strict=True)) == [
-                            (STEPS[i], alter) for i, alter in key_alters(cur_key).items()]
+                        if list(zip(steps, alters, strict=True)) != [
+                                (STEPS[i], alter) for i, alter in key_alters(cur_key).items()]:
+                            assert all(sign in ('flat-up', 'sharp-down') for sign in signs)
+                            cur_key = 0
                         key_arrows = {}
                         for step, sign, alter in zip(steps, signs, alters, strict=True):
                             assert sign in (('flat', 'flat-up') if alter == -1 else ('sharp', 'sharp-down'))

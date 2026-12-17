@@ -181,6 +181,18 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(root.findtext('.//fifths'), '-2')
         self.assertIsNone(root.find('.//note/accidental'))
 
+    def test_nontraditional_key(self):
+        from bench.test_suite import _dummy_head, _dummy_staff
+
+        staff = dict(_dummy_staff(), key_accidentals={'A': 'flat-up'})
+        heads = [_dummy_head(200, -1), _dummy_head(260, 0), _dummy_head(320, -1, sign=0)]
+        notes = build_staff(staff, heads, [], 'G', 0, 20.0, measure_keys=[0])[0]
+        self.assertEqual([(n['step'], n['alter']) for n in notes], [('A', -1), ('B', 0), ('A', 0)])
+        abc, root = self.check_score([[dict(key=0, key_accidentals=staff['key_accidentals'], clef='G', notes=notes)]])
+        self.assertIn('"^Key A♭↑"_A B =A', abc)
+        self.assertEqual(root.findtext('.//key-step'), 'A')
+        self.assertEqual(root.findtext('.//key-accidental'), 'flat-up')
+
     def test_downward_arrow_sharp(self):
         note = _note(0, 1, 1, 'F', 4, 1, accidental='sharp-down')
         abc, root = self.check_score([[dict(key=1, clef='G', notes=[note])]])
