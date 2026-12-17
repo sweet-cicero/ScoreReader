@@ -2212,6 +2212,35 @@ def _upper_swells(group: list, points: list[_Anchor]) -> None:
             break
 
 
+def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
+    """Estimate the common peak of two wedges before a tie crosses a barline."""
+    for j, (rise, first, end, side, space) in enumerate(group[:-1]):
+        fall, entry, stop, placement, gap = group[j + 1]
+        if (rise['mark'] != 'crescendo' or fall['mark'] != 'diminuendo' or side != placement
+                or first.rest or entry.rest or first.voice != entry.voice or first.onset
+                or entry.time != (first.bar + 1, 0) or end.time not in (entry.time, (first.bar, first.length))
+                or not 0 < fall['x'] - rise['x2'] <= 6 * space or abs(rise['y'] - fall['y']) > space):
+            continue
+        # A tie must connect the two downbeats in the same voice.
+        tied = {n['midi'] for n in bars[first.bar]['notes'] if n.get('tie_start') and 'midi' in n
+                and not n['onset'] and n.get('voice', 1) == first.voice}
+        if not any(n.get('tie_stop') and n.get('midi') in tied and not n['onset']
+                   and n.get('voice', 1) == first.voice for n in bars[entry.bar]['notes']):
+            continue
+        left = max((e for e in edges if e < first.x), default=None)
+        right = min((e for e in edges if e > first.x), default=None)
+        if (left is None or right is None or not first.x < rise['x2'] < fall['x'] < right < entry.x
+                or fall['x2'] <= entry.x):
+            continue
+        # Use the nearest quarter beat in the first bar. Both wedges share this estimate.
+        middle = (rise['x2'] + fall['x']) / 2
+        beat = Fraction(round(first.length * (middle - left) / (right - left)))
+        if 0 < beat < first.length:
+            peak = replace(first, x=middle, onset=beat, length=first.length - beat)
+            group[j] = rise, first, replace(peak, length=Fraction(0)), side, space
+            group[j + 1] = fall, peak, stop, placement, gap
+
+
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
@@ -2656,6 +2685,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     for i, group in wedges.items():
         if 'rows' in staves[i]:
             _upper_swells(group, anchors[i])
+        else:
+            _tied_swells(group, staff_bars[i], staves[i].get('barlines', []))
         _swells(group, 'rows' in staves[i])
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
