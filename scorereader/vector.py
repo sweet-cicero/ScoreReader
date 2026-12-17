@@ -1790,7 +1790,7 @@ def covered_score(page) -> bool:
         if isinstance(item, LTChar):
             centers.append(((item.x0 + item.x1) / 2, (item.y0 + item.y1) / 2))
         elif (isinstance(item, LTImage) and not item.imagemask
-              and item.width >= page.width * 0.5 and item.height >= page.height * 0.15
+              and item.width >= page.width * 0.5 and item.height >= page.height * 0.08
               and not item.stream.get_any(('SMask', 'Mask'))):
             if sum(item.x0 <= x <= item.x1 and item.y0 <= y <= item.y1 for x, y in centers) >= 8:
                 return True

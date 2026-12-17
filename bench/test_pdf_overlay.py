@@ -13,7 +13,7 @@ class OverlayTest(unittest.TestCase):
         char = LTChar.__new__(LTChar)
         char.set_bbox((100, 200, 112, 215))
         chars = [char] * 10
-        image = LTImage('scan', PDFStream({}, b''), (50, 100, 550, 700))
+        image = LTImage('scan', PDFStream({}, b''), (50, 170, 550, 240))
         page = SimpleNamespace(images=[image], width=600, height=800, layout=[image, *chars])
         self.assertFalse(covered_score(page))
         page.layout = [*chars, image]
