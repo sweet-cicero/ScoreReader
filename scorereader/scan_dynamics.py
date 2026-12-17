@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .dynamics import LEVELS, WORDS
+
 
 @lru_cache(maxsize=1)
 def _templates() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -35,26 +37,126 @@ def _boxes(ink: np.ndarray, space: float, staves: list[dict]):
                 and 0.42 <= width / height <= 8):
             continue
         cx, cy = x + width / 2, y + height / 2
-        distance = min((abs(cy - staff['rows'][2]) for staff in staves
-                        if staff['x0'] - space <= cx <= staff['x1'] + space), default=float('inf'))
-        if not 2.35 * space <= distance <= 12 * space:
+        if not _near_staff(cx, cy, space, staves):
             continue
         crop = ink[y:y + height, x:x + width]
         if 0.10 <= cv2.countNonZero(crop) / crop.size <= 0.72:
+            # A straight slash has no crossbar or curved foot.
+            if width <= 1.1 * height and crop.sum(axis=1).max() < 1.30 * crop.sum() / height:
+                continue
             yield cx, cy, width / height, _feature(crop)
+
+
+def _parenthesis_pairs(ink: np.ndarray, space: float):
+    """Find pairs of narrow strokes that curve away from each other."""
+    contours, _ = cv2.findContours(ink, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    left, right = [], []
+    for x, y, w, h in map(cv2.boundingRect, contours):
+        if not 0.12 < w / h < 0.50 or not max(8, 0.75 * space) <= h <= 3.6 * space:
+            continue
+        crop = ink[y:y + h, x:x + w]
+        if not 0.12 < cv2.countNonZero(crop) / crop.size < 0.76:
+            continue
+        profile = (crop @ np.arange(w)) / np.maximum(1, crop.sum(axis=1)) / w
+        top = profile[:h // 4].mean()
+        bottom = profile[-(h // 4):].mean()
+        center = profile[h // 3:2 * h // 3].mean()
+        if min(top, bottom) - center > 0.15:
+            left.append((x + w, y, h))
+        if center - max(top, bottom) > 0.15:
+            right.append((x, y, h))
+    for x, y, h in left:
+        for x2, y2, h2 in right:
+            if abs(y2 - y) > 0.22 * h or abs(h - h2) > 0.20 * h or not 0.75 * h < x2 - x < 7 * h:
+                continue
+            top, bottom = min(y, y2), max(y + h, y2 + h2)
+            yield (x + x2) // 2, (top + bottom) // 2, x2 - x + round(0.58 * (bottom - top)), bottom - top
+
+
+@lru_cache(maxsize=1)
+def _parenthesis_templates() -> tuple:
+    with np.load(Path(__file__).with_name('dynamic_templates.npz'), allow_pickle=False) as data:
+        return tuple(zip(data['labels'].tolist(), data['aspects'], data['samples']))
+
+
+def _parenthesized(ink: np.ndarray, space: float, staves: list[dict]):
+    """Read typewritten marks. Include nonmusical text in the comparison to reject similar words."""
+    for x, y, w, h in _parenthesis_pairs(ink, space):
+        if not _near_staff(x, y, space, staves):
+            continue
+        dx, dy = round(w / 2 + 0.27 * h), round(0.80 * h)
+        crop = ink[max(0, y - dy):y + dy, max(0, x - dx):x + dx]
+        patch = cv2.GaussianBlur(crop * 255, (5, 5), h * 0.04)
+        score, mark = 0.0, ''
+        for label, aspect, sample in _parenthesis_templates():
+            if abs(np.log(aspect * h / w)) > 0.28:
+                continue
+            for scale in (0.94, 1.0, 1.06):
+                width = round(scale * w)
+                height = round(width / aspect)
+                if height > patch.shape[0] or width > patch.shape[1]:
+                    continue
+                glyph = cv2.resize(sample, (width, height), interpolation=cv2.INTER_AREA)
+                glyph = cv2.GaussianBlur(glyph, (5, 5), h * 0.04)
+                value = cv2.minMaxLoc(cv2.matchTemplate(patch, glyph, cv2.TM_CCOEFF_NORMED))[1]
+                if value > score:
+                    score, mark = value, label
+        if score >= 0.72 and (mark in LEVELS or mark in WORDS):
+            yield x, y, w, h, score, mark
+
+
+def _near_staff(x: float, y: float, space: float, staves: list[dict]) -> bool:
+    distance = min((abs(y - staff['rows'][2]) for staff in staves
+                    if staff['x0'] - space <= x <= staff['x1'] + space), default=float('inf'))
+    return 2.35 * space <= distance <= 12 * space
+
+
+def _repeat_parentheses(ink: np.ndarray, space: float, staves: list[dict], seeds: list[tuple]) -> list[dict]:
+    """Recover a mark when a staff line or a stem touches one of its parentheses."""
+    found = [{'x': x, 'y': y, 'mark': mark} for x, y, _, _, _, mark in seeds]
+    if not seeds:
+        return found
+    scale = min(1.0, 15 / np.median([row[3] for row in seeds]))
+    page = cv2.resize(ink * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    for mark in sorted({row[5] for row in seeds}):
+        matches = sorted((row for row in seeds if row[5] == mark), key=lambda row: -row[4])
+        # Two samples cover different print densities. New matches cannot seed another search.
+        for x, y, w, h, _, _ in matches[:2]:
+            cx, cy = round(x * scale), round(y * scale)
+            dx, dy = round(w * scale / 2), round(h * scale / 2)
+            if cx < dx or cy < dy or min(dx, dy) < 3:
+                continue
+            patch = page[cy - dy:cy + dy, cx - dx:cx + dx]
+            scores = cv2.matchTemplate(page, patch, cv2.TM_CCOEFF_NORMED)
+            limit = 0.71 if len(mark) == 1 else 0.65
+            peaks = (scores >= limit) & (scores == cv2.dilate(scores, np.ones((9, 9), np.uint8)))
+            for top, left in np.argwhere(peaks):
+                px, py = round((left + dx) / scale), round((top + dy) / scale)
+                if not _near_staff(px, py, space, staves):
+                    continue
+                if not any(abs(px - m['x']) < 0.45 * w and abs(py - m['y']) < 0.65 * h for m in found):
+                    found.append({'x': px, 'y': py, 'mark': mark})
+    return found
 
 
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
         return []
-    boxes = list(_boxes(layers['ink'], layers['space'], staves))
+    ink, space = layers['ink'], layers['space']
+    seeds = list(_parenthesized(ink, space, staves))
+    found = _repeat_parentheses(ink, space, staves, seeds)
+    boxes = list(_boxes(ink, space, staves))
     if not boxes:
-        return []
+        return found
     names, ratios, features, limits = _templates()
     xs, ys, aspects, vectors = zip(*boxes)
     # Retain the aspect ratio separately. A stretched single p can resemble a pair of letters.
     scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
     scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
-    return [{'x': xs[i], 'y': ys[i], 'mark': str(names[j])}
-            for i, j in enumerate(scores.argmax(axis=1)) if scores[i, j] >= limits[j]]
+    for i, j in enumerate(scores.argmax(axis=1)):
+        if scores[i, j] < limits[j]:
+            continue
+        if not any(abs(m['x'] - xs[i]) < space and abs(m['y'] - ys[i]) < space for m in found):
+            found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
+    return found

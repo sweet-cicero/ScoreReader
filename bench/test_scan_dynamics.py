@@ -50,6 +50,27 @@ def test_text() -> None:
             assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
 
 
+def test_parentheses() -> None:
+    # Use an independent font weight when the optional rendering tools are available.
+    font_path = Path('/usr/share/fonts/liberation/LiberationMono-Regular.ttf')
+    if not font_path.exists():
+        return
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return
+    font = ImageFont.truetype(str(font_path), 36)
+    staff = {'rows': [110, 130, 150, 170, 190], 'x0': 0, 'x1': 400}
+    for mark in ('p', 'f', 'mp', 'mf', 'pp', 'dim.', 'cresc.', 's', 'rit.', 'Rit'):
+        image = Image.new('L', (400, 280))
+        ImageDraw.Draw(image).text((40, 35), f'({mark})', font=font, fill=255)
+        ink = (np.asarray(image) > 110).astype(np.uint8)
+        found = detect({'ink': ink, 'space': 20}, [staff])
+        expected = [] if mark in ('s', 'rit.', 'Rit') else [mark]
+        assert [m['mark'] for m in found] == expected, (mark, found)
+
+
 if __name__ == '__main__':
     test_score()
     test_text()
+    test_parentheses()
