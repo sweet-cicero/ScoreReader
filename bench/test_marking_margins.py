@@ -45,6 +45,17 @@ class MarkingMarginsTest(unittest.TestCase):
         np.testing.assert_array_equal(result[row - 240:row - 185, col:col + 240], self.grey[160:215, 110:350])
         self.assertTrue(result[row - 30:row, col:col + 25].all())
 
+    def test_faint_equals_sign_above_the_first_staff(self):
+        staff = _staff(self.grey, 300)
+        self.grey[135:190, 108:110] = 0
+        self.grey[176:190, 90:110] = 0
+        self.grey[174:176, 120:140] = 160
+        self.grey[180:182, 120:140] = 160
+        result, (place,) = clean_page(self.grey, [staff], [[0]])
+        col = place['x'][0][0] + 30
+        row = round(place['lines'][0][0])
+        np.testing.assert_array_equal(result[row - 165:row - 110, col:col + 50], self.grey[135:190, 90:140])
+
     def test_mark_above_the_next_staff(self):
         staves = [_staff(self.grey, 80), _staff(self.grey, 300)]
         # A mark above the second staff crosses every row in the lower half of the gap.

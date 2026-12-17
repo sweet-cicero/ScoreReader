@@ -161,7 +161,7 @@ def _reach(ink: np.ndarray, staff: dict, down: bool, limits: tuple[float, float]
     return float(most)
 
 
-def _opening_margin(ink: np.ndarray, staff: dict) -> float:
+def _opening_margin(ink: np.ndarray, staff: dict, grey: np.ndarray | None = None) -> float:
     """Keep a metronome mark above a blank row near the first staff."""
     over = _reach(ink, staff, False, OVER)
     space = staff['space']
@@ -171,7 +171,12 @@ def _opening_margin(ink: np.ndarray, staff: dict) -> float:
     top = max(0, int(min(y for _, y in line)) - limit)
     bottom = int(max(y for _, y in line))
     if top < bottom and left < right:
-        for x, y in beat_tops(ink[top:bottom, left:right], space):
+        beats = beat_tops(ink[top:bottom, left:right], space)
+        if not beats and grey is not None:
+            # The page threshold can remove a faint equals sign between the beat and the digits.
+            faint = (grey[top:bottom, left:right] < 170).astype(np.uint8)
+            beats = beat_tops(faint, space)
+        for x, y in beats:
             distance = line_y(line, left + x) - (top + y)
             over = max(over, min(limit, round(distance + 0.4 * space)))
     return float(over)
@@ -256,7 +261,7 @@ def _cuts(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> lis
     cuts = []
     for number, system in enumerate(systems):
         if number == 0:
-            over = _opening_margin(ink, staves[system[0]])
+            over = _opening_margin(ink, staves[system[0]], grey)
         else:
             under, gap = keep_under[number - 1]
             over = gap - under
