@@ -13,6 +13,7 @@ from scorereader.dynamics import HAIRPINS, LEVELS, WORDS
 from scorereader.markings import ACCIDENTAL_ALTERS
 
 DYNAMICS = HAIRPINS | LEVELS | WORDS
+EVENT_FIELDS = ('staff', 'bar', 'voice', 'placement', 'onset', 'end_bar', 'end_onset')
 
 
 def _distance(ref: dict, mark: dict, scan: bool) -> float:
@@ -29,7 +30,7 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         delta = max(delta, abs(ref['x2'] - mark['x2']))
     size = ref.get('size', 16)
     tolerance = max(2, size * (0.5 if scan else 0.20))
-    for field in ('staff', 'bar', 'voice', 'placement', 'onset', 'end_bar', 'end_onset', 'ison', 'text'):
+    for field in (*EVENT_FIELDS, 'ison', 'text'):
         if field in ref and ref[field] != mark.get(field):
             return float('inf')
     return delta / tolerance
@@ -103,7 +104,18 @@ def evaluate(reference: Path, reports: list[Path], scope: str, output) -> Counte
             expected = row['marks']
             incomplete = sum(not _has_assignment(mark) for mark in expected)
             counts['without_assignment'] += incomplete
-            misses, extras = compare(expected, actual, page.get('mode') == 'scan')
+            scan = page.get('mode') == 'scan'
+            # Give a verified event priority over a less specific label at the same position.
+            ordered = sorted(expected, key=_has_assignment, reverse=True) if incomplete else expected
+            misses, extras = compare(ordered, actual, scan)
+            counts['assigned_matches'] += len(expected) - incomplete - sum(map(_has_assignment, misses))
+            # Measure detection separately. Keep both hairpin coordinates and the text of a tempo mark.
+            if misses and any(any(k in m for k in EVENT_FIELDS) for m in expected):
+                positions = [{k: v for k, v in m.items() if k not in EVENT_FIELDS} for m in expected]
+                missing_positions, _ = compare(positions, actual, scan)
+            else:
+                missing_positions = misses
+            counts['located'] += len(expected) - len(missing_positions)
             counts['expected'] += len(expected)
             counts['matched'] += len(expected) - len(misses)
             counts['missed'] += len(misses)

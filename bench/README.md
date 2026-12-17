@@ -69,6 +69,9 @@ Include `staff`, `bar`, `voice`, and `onset` for every marking. Include `placeme
 Use zero-based staff and bar numbers. Count the bars within each staff. Voice numbers start at one.
 Measure time in quarter notes from the start of the bar. For hairpins, include `end_bar` and `end_onset`.
 Use `text` to verify the exact spelling of printed instructions.
+The `located` count checks the mark, printed position, and any reference text. This count ignores event assignments.
+The `assigned_matches` count includes only matches with complete event assignments.
+The `matched` count checks all supplied fields, including those of partial labels.
 The `matched_pages` count includes complete pages that match all supplied labels and pass both export checks.
 The `exact_pages` count also requires independent event assignments for every mark.
 The `without_assignment` count identifies how many reference marks lack these fields.

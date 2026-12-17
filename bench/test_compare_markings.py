@@ -76,6 +76,23 @@ class ReferenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Duplicate reference'):
                 evaluate(ref, [report], 'dynamics', io.StringIO())
 
+    def test_location_and_assignment_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref, report = Path(d) / 'labels', Path(d) / 'report'
+            p = dict(mark='p', x=100, y=80)
+            level = dict(p, staff=0, bar=0, voice=1, placement='above', onset=1)
+            row = dict(pdf='a', page=1, coverage='complete', marks=[p, level])
+            ref.write_text(json.dumps(row))
+            for marks, located, assigned in [([level], 1, 1), ([dict(level, voice=2), p], 2, 0),
+                                             ([level, dict(p, x=140)], 1, 1)]:
+                page = dict(page=1, mode='vector', marks=marks, errors={})
+                report.write_text(json.dumps(dict(pdf='a', pages=[page], errors={})))
+                counts = evaluate(ref, [report], 'dynamics', io.StringIO())
+                self.assertEqual(counts['located'], located)
+                self.assertEqual(counts['assigned_matches'], assigned)
+                self.assertEqual(counts['missed'], 1)
+                self.assertEqual(counts['exact_pages'], 0)
+
     def test_partial_reference(self):
         with tempfile.TemporaryDirectory() as d:
             ref, report = Path(d) / 'labels', Path(d) / 'report'
