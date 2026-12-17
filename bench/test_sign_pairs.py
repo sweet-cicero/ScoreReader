@@ -174,3 +174,43 @@ def test_missing_lower_note_with_a_sharp(stem):
         assert notes[1]['cy'] == 120 and notes[1]['tails'] == {'down': 1}
     else:
         assert [h['sign'] for h in notes] == [1]
+
+
+def test_flat_on_the_upper_voice_of_a_collapsed_chord():
+    layers = _scene()
+    ink = layers['bare']
+    upper = dict(_head(140, -1), hollow=False, stems=[dict(direction='up', end=60, x=190)],
+                 y0=118, y1=135, tails={'up': 0})
+    lower = dict(_head(140, None), hollow=False, stems=[dict(direction='down', end=200, x=170)])
+    for y in (120, 140):
+        cv2.ellipse(ink, (180, y), (12, 10), 0, 0, 360, 1, -1)
+    cv2.line(ink, (145, 87), (145, 128), 1, 3)
+    cv2.ellipse(ink, (151, 120), (6, 8), 0, 0, 360, 1, 3)
+    resolve(layers, [upper, lower])
+    assert upper['place'] == 0 and upper['sign'] == -1
+    assert lower['place'] == -2 and lower['sign'] is None
+
+
+@pytest.mark.parametrize('sign', [-1, 0])
+def test_missing_half_note_at_a_staff_line(sign):
+    layers = _scene()
+    ink = layers['bare']
+    if sign == -1:
+        y, direction, end = 90, 'up', 40
+        cv2.line(ink, (145, 87), (145, 128), 1, 3)
+        cv2.ellipse(ink, (151, 120), (6, 8), 0, 0, 360, 1, 3)
+    else:
+        y, direction, end = 140, 'down', 210
+        cv2.line(ink, (144, 92), (144, 128), 1, 3)
+        cv2.line(ink, (155, 112), (155, 148), 1, 3)
+        for row in (112, 128):
+            cv2.line(ink, (144, row), (155, row), 1, 4)
+    note = dict(_head(y, sign), hollow=True, stems=[dict(direction=direction, end=end, x=190)],
+                tails={direction: 0})
+    notes = [note]
+    cv2.line(ink, (190, 50), (190, 120), 1, 3)
+    cv2.ellipse(ink, (180, 120), (13, 8), -25, 0, 360, 1, 4)
+    cv2.line(ink, (160, 120), (200, 120), 1, 2)
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == [None, sign]
+    assert notes[1]['place'] == 0 and notes[1]['hollow']

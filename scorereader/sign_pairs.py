@@ -219,6 +219,80 @@ def _sharp_below(bare, staff, note, heads, marks):
     note.update(sign=None, paired_attack=x)
 
 
+def _collapsed_flat(bare, staff, note, heads, marks):
+    """Check a flat when the reader gives both voices the pitch of the lower note."""
+    if (len(marks) != 1 or note.get('hollow') or len(note.get('stems', ())) != 1
+            or note['stems'][0]['direction'] != 'up' or 'y1' not in note):
+        return
+    space = staff['space']
+    _, dy, _, height = marks[0]
+    place = round(note['place'])
+    x, y = note['cx'], staff['rows'][2] - place * space / 2
+    if (not 0.7 < dy < 1.3 or height < 1.6 or note['y1'] >= y - 0.08 * space
+            or not y - 1.55 * space < note['y0'] < y - 0.75 * space):
+        return
+    if not any(round(h['place']) == place and abs(h['cx'] - x) < 0.25 * space
+               and any(t['direction'] == 'down' for t in h.get('stems', ())) for h in heads):
+        return
+    if any(round(h['place']) == place + 2 and abs(h['cx'] - x) < 0.65 * space for h in heads):
+        return
+    center = y - space
+    core = bare[round(center - 0.2 * space):round(center + 0.2 * space),
+                round(x - 0.4 * space):round(x + 0.4 * space)]
+    if core.size and np.mean(core != 0) > 0.6:
+        note.update(place=place + 2, cy=center)
+        note['stems'][0]['length'] = center - note['stems'][0]['end']
+
+
+def _hollow_at_line(bare, x, y, space):
+    """Look for the two parts of a slanted opening across a staff line."""
+    from .scan_chords import _openings
+
+    offsets = []
+    for u, v, width, height, fill in _openings(bare, dict(cx=x, cy=y), space):
+        dx, dy = (u - x) / space, (v - y) / space
+        if (0.1 < width < 0.9 and 0.1 < height < 0.38 and fill > 0.45
+                and abs(dx) < 0.45 and 0.08 < abs(dy) < 0.34):
+            offsets.append((dx, dy))
+    return any(0.15 < a - b < 0.8 for a, u in offsets for b, v in offsets if u < 0 < v)
+
+
+def _missing_half(bare, staff, note, heads, marks):
+    """Restore a half note if the staff line divides its opening."""
+    if not note.get('hollow') or len(marks) != 1 or len(note.get('stems', ())) != 1:
+        return
+    _, dy, _, _ = marks[0]
+    step = 3 if note['sign'] == -1 else -2
+    place = round(note['place']) - step
+    if place % 2 or abs(place) > 4 or abs(dy - 2 - step / 2) > 0.23:
+        return
+    space = staff['space']
+    x, y = note['cx'], staff['rows'][2] - place * space / 2
+    if any(h['staff'] == note['staff'] and abs(h['cx'] - x) < 0.9 * space and abs(h['cy'] - y) < 0.5 * space
+           for h in heads):
+        return
+    if not _hollow_at_line(bare, x, y, space):
+        return
+    stem = note['stems'][0]
+    if step > 0:
+        if stem['direction'] != 'up':
+            return
+        link = bare[round(note['cy']):round(y), round(x + 0.15 * space):round(x + 0.8 * space)]
+        if not link.size or np.max(np.mean(link != 0, axis=0)) < 0.9:
+            return
+        shaft = dict(stem, length=y - stem['end'])
+    else:
+        shaft = _opposite_stem(bare, x, y, space, -1)
+        if not shaft or stem['direction'] == 'up':
+            return
+    heads.append(dict(staff=note['staff'], staff_ref=staff, cx=x, cy=y, place=place,
+                      x0=round(x - 0.6 * space), x1=round(x + 0.6 * space),
+                      y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                      hollow=True, hole=note.get('hole', 0), stems=[shaft], tails={'up': 0},
+                      dot=False, ledgers=[], flag_ink=[], sign=note['sign'], paired_attack=x))
+    note.update(sign=None, paired_attack=x)
+
+
 def _transfer(bare, staff, note, heads, all_heads):
     """Move a single sign to the pitch at the center of its ink."""
     space = staff['space']
@@ -244,6 +318,10 @@ def _transfer(bare, staff, note, heads, all_heads):
     candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < tolerance]
     if len(candidates) == 1 and candidates[0].get('sign') is None:
         candidates[0]['sign'], note['sign'] = note['sign'], None
+    elif not candidates and note.get('hollow') and note['sign'] in (-1, 0):
+        _missing_half(bare, staff, note, all_heads, marks)
+    elif not candidates and note['sign'] == -1:
+        _collapsed_flat(bare, staff, note, heads, marks)
     elif not candidates and note['sign'] == 0:
         _missing_third(bare, staff, note, all_heads, marks)
     elif not candidates and note['sign'] == 1:
