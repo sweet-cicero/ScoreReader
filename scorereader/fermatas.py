@@ -400,6 +400,12 @@ def fermatas(layers: dict) -> list[dict]:
             staff = next((s for s in staves if s.get('top', 0) > y + high), None)
             hand = (staff is not None and 0 <= staff['rows'][0] - staff['top'] <= 2 * space
                     and staff['x0'] <= x + wide / 2 <= staff['x1'])
+        # One arm of a hand-drawn cup can stop short of the dot.
+        short_arm = (not dome and inner is None and regular and high >= space and area >= 0.25 * wide * high
+                     and any(s['x0'] < x + wide / 2 < s['x1'] and 0.4 * space <= y - s['rows'][4] <= 2 * space
+                             for s in staves))
+        if short_arm:
+            inner = _arc_shape(piece[::-1], hand=True, paired=True)
         if inner is None and (not hand or _arc_shape(piece, hand=True) is None):
             continue
         for dot in dome_dots if dome else dots:
@@ -409,6 +415,11 @@ def fermatas(layers: dict) -> list[dict]:
                     continue
             beside = (middles[dot][0] - (x + wide / 2)) / wide
             under = ((middles[dot][1] - y) if dome else (y + high - 1 - middles[dot][1])) / high
+            if short_arm:
+                _, _, w, h, mass = stats[dot]
+                if (abs(beside) > 0.08 or not 0.8 <= under <= 1.2 or not 0.65 <= w / h <= 1.35
+                        or mass < 0.6 * w * h):
+                    continue
             printed = (inner is not None and stats[dot][3] <= DOT[1] * space
                        and abs(beside) <= DOT[3] and inner - DOT[4] <= under <= 1.0 + DOT[5] * space / high)
             if printed or (hand and abs(beside) <= 0.10 and 0.65 <= under <= 1.3

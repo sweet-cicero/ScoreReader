@@ -8,6 +8,17 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_handwritten_cup_with_one_short_arm(self):
+        ink = np.zeros((264, 410), np.uint8)
+        staff = dict(x0=0, x1=410, rows=[45, 65, 85, 105, 125])
+        cv2.ellipse(ink, (120, 150), (18, 17), 0, 0, 180, 1, 5)
+        ink[:156, :110] = 0
+        cv2.circle(ink, (120, 150), 4, 1, -1)
+        layers = dict(space=20, bare=ink, staves=[staff])
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [False])
+        cv2.circle(ink, (120, 150), 4, 0, -1)
+        self.assertEqual(fermatas(layers), [])
+
     def test_separate_a_note_and_cup_from_a_gray_highlight(self):
         from scorereader.layers import read_layers
 
