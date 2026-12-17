@@ -10,8 +10,7 @@ its middle; both arms come down nearly to its open side. The dot is a small soli
 in the hollow or just past the open side. A slur with a dot under it is longer and flatter, a bracket by hand
 drops at once at its ends, and a letter by hand is no single stroke.
 
-The limits come from a census of every arc with a dot on LitChoir's scan pages: 214 arcs pass, in print and by
-hand, and each was looked at. A fermata that a scan cut and one with a pencil line through it are left out.
+On a hand copy, the dome can tilt and the dot can be tall. Check for these shapes only above a staff.
 """
 from __future__ import annotations
 
@@ -49,26 +48,35 @@ def fermatas(layers: dict) -> list[dict]:
     bare = layers['bare'].astype(np.uint8)
     count, labels, stats, middles = cv2.connectedComponentsWithStats(bare, connectivity=8)
     dots = [number for number in range(1, count)
-            if DOT[0] * space <= stats[number][2] <= DOT[1] * space and DOT[0] * space <= stats[number][3] <= DOT[1] * space
+            if DOT[0] * space <= stats[number][2] <= DOT[1] * space and DOT[0] * space <= stats[number][3] <= 0.95 * space
             and stats[number][4] >= DOT[2] * stats[number][2] * stats[number][3]]
     out = []
     for number in range(1, count):
         x, y, wide, high, area = (int(value) for value in stats[number][:5])
-        if not (ARC[0] * space <= wide <= ARC[1] * space and ARC[2] * space <= high <= ARC[3] * space
-                and ARC[4] <= wide / high <= ARC[5] and area <= ARC[6] * wide * high):
+        if not (ARC[0] * space <= wide <= ARC[1] * space and ARC[2] * space <= high <= 2.5 * space
+                and 1.1 <= wide / high <= ARC[5] and area <= 0.60 * wide * high):
             continue
+        regular = high <= ARC[3] * space and wide / high >= ARC[4] and area <= ARC[6] * wide * high
         piece = labels[y:y + high, x:x + wide] == number
         rows = np.nonzero(piece[:, int(wide * 0.4):max(int(wide * 0.4) + 1, int(wide * 0.6))].any(axis=1))[0]
         if not len(rows):
             continue
         dome = bool(rows.mean() < high / 2)
-        inner = _arc_shape(piece if dome else piece[::-1])
-        if inner is None:
+        inner = _arc_shape(piece if dome else piece[::-1]) if regular else None
+        # A hand-drawn arc can tilt. A pencil stroke can cross the dome.
+        # Require a centered dot and a staff directly below these less regular arcs.
+        hand = dome and any(st['x0'] <= x + wide / 2 <= st['x1']
+                            and 0 <= st['rows'][0] - (y + high) <= 4 * space
+                            for st in layers.get('staves', ()))
+        if inner is None and (not hand or _arc_shape(piece, hand=True) is None):
             continue
         for dot in dots:
             beside = (middles[dot][0] - (x + wide / 2)) / wide
             under = ((middles[dot][1] - y) if dome else (y + high - 1 - middles[dot][1])) / high
-            if abs(beside) <= DOT[3] and inner - DOT[4] <= under <= 1.0 + DOT[5] * space / high:
+            printed = (inner is not None and stats[dot][3] <= DOT[1] * space
+                       and abs(beside) <= DOT[3] and inner - DOT[4] <= under <= 1.0 + DOT[5] * space / high)
+            if printed or (hand and abs(beside) <= 0.10 and 0.65 <= under <= 1.3
+                           and 0.4 <= stats[dot][2] / stats[dot][3] <= 1.35):
                 box = [int(stats[dot][0]), int(stats[dot][1]), int(stats[dot][0] + stats[dot][2] - 1), int(stats[dot][1] + stats[dot][3] - 1)]
                 out.append({'x': x + wide / 2, 'x0': x, 'x1': x + wide, 'top': min(y, box[1]), 'bottom': max(y + high, box[3] + 1),
                             'dome': dome, 'dot': box})
@@ -76,7 +84,7 @@ def fermatas(layers: dict) -> list[dict]:
     return out
 
 
-def _arc_shape(piece: np.ndarray) -> float | None:
+def _arc_shape(piece: np.ndarray, hand: bool = False) -> float | None:
     """Whether a piece of ink, set as a dome, has the shape of the arc of a fermata (see ARC): the inner edge of its
     middle as a share of its height, or None where it is no such arc."""
     high, wide = piece.shape
@@ -96,7 +104,7 @@ def _arc_shape(piece: np.ndarray) -> float | None:
         return columns & inked
 
     middle = part(0.2, 0.8)
-    if not middle.any() or (runs[middle] == 1).sum() < WHOLE[1] * (int(round(wide * 0.8)) - int(wide * 0.2)):
+    if not middle.any() or (runs[middle] == 1).sum() < (0.85 if hand else WHOLE[1]) * (int(round(wide * 0.8)) - int(wide * 0.2)):
         return None
     top = tops[inked].min()
     if not APEX[0] <= float(np.argmax(inked & (tops == top))) / max(1, wide - 1) <= APEX[1]:
@@ -107,7 +115,8 @@ def _arc_shape(piece: np.ndarray) -> float | None:
         if not columns.any():
             return None
         drops.append((tops[columns].mean() - top) / high)
-    if min(drops[0], drops[1]) < ENDS[1] or abs(drops[0] - drops[1]) > ENDS[2] or max(drops[2], drops[3]) > QUARTERS[1]:
+    minimum, difference = (0.17, 0.48) if hand else ENDS[1:]
+    if min(drops[:2]) < minimum or abs(drops[0] - drops[1]) > difference or max(drops[2:]) > QUARTERS[1]:
         return None
     for columns in (part(0.0, ARMS[0]), part(1 - ARMS[0], 1.0)):
         if not columns.any() or (lows[columns].max() + 1) / high < ARMS[1]:
