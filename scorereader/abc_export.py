@@ -856,7 +856,8 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
 
     after = ev.get('after_graces', [])
     trailing = _arrow_accidentals([], after) + _grace_group(after, bar_alters, key_map) if after else ''
-    return f'{open_paren}{grace_str}{directions}{_symbols_abc(notes)}{fermata_str}{body}{close_paren}{tie_suffix}{trailing}'
+    # Keep the tie beside the note duration so ABC readers can identify both signs.
+    return f'{open_paren}{grace_str}{directions}{_symbols_abc(notes)}{fermata_str}{body}{tie_suffix}{close_paren}{trailing}'
 
 
 def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
@@ -875,7 +876,7 @@ def _bar_end_marker(bar: dict, next_bar: dict | None, is_last: bool) -> str:
 
 
 def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
-    """Inserts close_str after the last pitched note/chord (before any '-' tie or trailing rests)."""
+    """Close the slur after the last pitch and its tie, before any trailing rests."""
     i = 0
     n = len(text)
     insert_at: int | None = None
@@ -907,11 +908,9 @@ def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
             i = end + 1
             while i < n and text[i] in '0123456789/':
                 i += 1
-            while i < n and text[i] == ')':
+            while i < n and text[i] in '-)':
                 i += 1
             insert_at = i
-            if i < n and text[i] == '-':
-                i += 1
             continue
         if ch == '(' and i + 1 < n and text[i + 1].isdigit():
             i += 2
@@ -935,11 +934,9 @@ def _close_trailing_slur_in_bar(text: str, close_str: str) -> str | None:
                 i += 1
             while i < n and text[i] in '0123456789/':
                 i += 1
-            while i < n and text[i] == ')':
+            while i < n and text[i] in '-)':
                 i += 1
             insert_at = i
-            if i < n and text[i] == '-':
-                i += 1
             continue
         i = acc_start + 1
     if insert_at is None:

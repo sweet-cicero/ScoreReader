@@ -1743,8 +1743,8 @@ def run_tier2(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
              'notes': [], 'rests': [{'onset': Fraction(0), 'length': Fraction(4), 'voice': 1}]},
         ]]
         abc, _ = validate_parts_abc(parts, title='SlurTieRest', use_external=use_external)
-        assert '(G2 A2)-' in abc, f'bad slur-tie close:\n{abc}'
-        return '(G2 A2)- before rest'
+        assert '(G2 A2-)' in abc, f'bad slur-tie close:\n{abc}'
+        return '(G2 A2-) before rest'
 
     def t2_f3_same_onset_note_rest_and_triplet_rest() -> str:
         # abc_export-only: defensive same-onset note+rest overlap & triplet rest splitting

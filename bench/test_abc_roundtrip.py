@@ -729,8 +729,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         pending_slur_starts += 1
                         i += 1
                         continue
-                    # Slur close (may be followed immediately by '-' tie suffix, e.g. ([F,A,]2)-)
+                    # A tie starts on the note or chord, before the closing slur.
                     if ch == ')':
+                        if i and b_content[i - 1].isspace() and b_content[:i].rstrip().endswith('-'):
+                            raise AssertionError(f'Space between the tie and the closing slur in {b_content!r}')
                         if slur_depth <= 0:
                             raise AssertionError(f'Unmatched closing slur ) in {b_content!r}')
                         if not events or events[-1]['rest']:
@@ -739,10 +741,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         events[-1]['slur_stop'] = True
                         i += 1
                         if i < n and b_content[i] == '-':
-                            for cn in events[-1]['notes']:
-                                cn['tie_start'] = True
-                                active_tied[(cn['step'], cn['octave'])] = cn['alter']
-                            i += 1
+                            raise AssertionError(f'Tie after the closing slur in {b_content!r}')
                         continue
                     # Rest z or x
                     if ch in 'zZxX':
@@ -828,13 +827,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             if acc:
                                 chord_notes[-1]['accidental'] = _ACCIDENTALS[acc]
                         active_tied = next_tied
-                        # Check for malformed )- vs -) even with intervening whitespace
                         nxt_pos = end + 1 + after_m.end()
-                        k_ws = nxt_pos
-                        while k_ws < n and b_content[k_ws].isspace():
-                            k_ws += 1
-                        if chord_tie and k_ws < n and b_content[k_ws] == ')':
-                            raise AssertionError(f'Tie - before closing slur ) in {b_content!r}')
                         ev = {
                             'onset': pos, 'length': scaled_dur, 'rest': False,
                             'notes': chord_notes, 'graces': pending_graces,
@@ -886,11 +879,6 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     else:
                         active_tied = {}
                     nxt_pos = i + nm.end()
-                    k_ws = nxt_pos
-                    while k_ws < n and b_content[k_ws].isspace():
-                        k_ws += 1
-                    if n_tie and k_ws < n and b_content[k_ws] == ')':
-                        raise AssertionError(f'Tie - before closing slur ) in {b_content!r}')
                     ev = {
                         'onset': pos, 'length': scaled_dur, 'rest': False,
                         'notes': [{'step': step, 'alter': alter, 'octave': octave,
@@ -2256,7 +2244,7 @@ def build_synthetic_fixtures() -> list[tuple[str, list[list[dict]], str, dict[in
         ]],
         'Slur Close Before Rest',
         {},
-        ['([F,A,]2)- z2 | z4 |]'],
+        ['([F,A,]2-) z2 | z4 |]'],
     ))
 
     # 9. Non-power-of-2 rest splitting (11/3, 13/6, 6)
@@ -2499,7 +2487,7 @@ NEGATIVE_ABC_SAMPLES: list[tuple[str, str]] = [
     ('false_melisma_before_verse', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG2 A2 |\nw: Lord _\n'),
     ('all_rest_bar_has_star', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG4 | z4 |\nw: Lord | *\n'),
     ('slur_closed_on_rest', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n(G4 | z4) |]\n'),
-    ('tie_before_slur_close', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n([FA]2-) A2 |]\n'),
+    ('tie_after_slur_close', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n([FA]2)- A2 |]\n'),
     ('invalid_rest_dur_1_3_and_11_3', 'X:1\nT:Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG1/3 z11/3 |]\n'),
     ('unescaped_percent_title', 'X:1\nT:100% Bad\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\nG4 |]\n'),
     # Challenger Bug #5 — 10 previously accepted bad inputs

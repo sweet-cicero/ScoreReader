@@ -23,6 +23,16 @@ def _mark(mark, onset, voice=1, placement='below', **extra):
 
 
 class DynamicsExport(unittest.TestCase):
+    def test_tied_note_at_a_slur_end(self):
+        notes = [_note(0, 2, 1, 'G', 4, slur_start=True),
+                 _note(2, 2, 1, 'A', 4, slur_stop=True, tie_start=True)]
+        bar = dict(key=0, clef='G', notes=notes, dynamics=[_mark('mf', 2)])
+        following = dict(key=0, clef='G', notes=[_note(0, 4, 1, 'A', 4, tie_stop=True)])
+        abc, root = self.check_score([[bar, following]])
+        self.assertIn('(G2 !mf!A2-) | A4', abc)
+        self.assertIsNotNone(root.find('.//slur[@type="stop"]'))
+        self.assertIsNotNone(root.find('.//tie[@type="start"]'))
+
     def test_two_release_notes_in_reverse_draw_order(self):
         first = dict(_note(2, 0, 1, 'C', 4), after=True, fermata=True, x=110)
         last = dict(_note(2, 0, 1, 'B', 3, accidental='natural'), after=True, fermata=True, x=125)
