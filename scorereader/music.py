@@ -16,7 +16,7 @@ from math import lcm
 from xml.sax.saxutils import escape
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
-from .markings import ACCIDENTALS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
+from .markings import ACCIDENTALS, ACCIDENTAL_ALTERS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
 
 STEPS = 'CDEFGAB'
 SEMITONES = [0, 2, 4, 5, 7, 9, 11]
@@ -1755,7 +1755,7 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                             'slur_stop': slur_stop,
                             'votes': event.get('votes')}
                     if sign in ACCIDENTALS:
-                        note['accidental'] = ACCIDENTALS[sign]
+                        note['accidental'] = event['head'].get('accidental', ACCIDENTALS[sign])
                         if event['head'].get('parentheses'):
                             note['parentheses'] = True
                     if tie_start:
@@ -1909,7 +1909,7 @@ def _accidental_xml(note: dict) -> str:
     name = note.get('accidental')
     if not name:
         return ''
-    if name != ACCIDENTALS.get(note['alter']):
+    if name not in ACCIDENTAL_ALTERS or ACCIDENTAL_ALTERS[name] != note['alter']:
         raise ValueError(f'The accidental {name!r} does not agree with the pitch.')
     parentheses = ' parentheses="yes"' if note.get('parentheses') else ''
     return f'<accidental{parentheses}>{name}</accidental>'

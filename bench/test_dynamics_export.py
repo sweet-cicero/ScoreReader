@@ -164,6 +164,14 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('!invertedfermata![FA] !invertedfermata!z', abc)
         self.assertEqual([el.get('type') for el in root.findall('.//fermata')], ['inverted', 'inverted'])
 
+    def test_arrow_flat_and_plain_flat_in_one_chord(self):
+        grace = _note(0, 0, 1, 'E', 4, -1, accidental='flat-up')
+        notes = [_note(0, 1, 1, 'B', 4, -1, accidental='flat-up'),
+                 _note(0, 1, 1, 'D', 5, -1, accidental='flat')]
+        abc, root = self.check_score([[dict(key=0, clef='G', notes=notes, graces=[grace])]])
+        self.assertIn('"^(E♭↑4)""^B♭↑4"[_B_d]', abc)
+        self.assertEqual([n.text for n in root.findall('.//accidental')], ['flat-up', 'flat', 'flat-up'])
+
     def test_printed_accidentals(self):
         from bench.test_suite import _dummy_head, _dummy_staff
 

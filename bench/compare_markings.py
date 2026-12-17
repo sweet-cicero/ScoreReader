@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 from scorereader.dynamics import HAIRPINS, LEVELS, WORDS
-from scorereader.markings import ACCIDENTALS
+from scorereader.markings import ACCIDENTAL_ALTERS
 
 DYNAMICS = HAIRPINS | LEVELS | WORDS
 
@@ -20,7 +20,7 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         return float('inf')
     # The reader reports the center of the notehead for a printed accidental.
     x, y = ref['x'], ref['y']
-    if ref['mark'] in ACCIDENTALS.values():
+    if ref['mark'] in ACCIDENTAL_ALTERS:
         x, y = ref.get('target_x', x), ref.get('target_y', y)
     delta = max(abs(x - mark['x']), abs(y - mark['y']))
     if 'x2' in ref:

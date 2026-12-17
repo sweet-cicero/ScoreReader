@@ -20,6 +20,9 @@ DIRECTIONS = {
 ARTICULATIONS = frozenset({'staccato', 'accent', 'tenuto', 'breath-mark', 'caesura'})
 ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
+ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
+# The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.
+ACCIDENTAL_ALTERS['flat-up'] = -1
 NOTE_FIELDS = ('articulations', 'ornaments', 'fermata', 'fermata_inverted', 'accidental')
 
 

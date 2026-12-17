@@ -10,7 +10,7 @@ import re
 from fractions import Fraction
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
-from .markings import ACCIDENTALS, DIRECTIONS
+from .markings import ACCIDENTAL_ALTERS, DIRECTIONS
 from .music import STEPS, direction_text, key_alters
 
 KEY_NAMES: dict[int, str] = {
@@ -387,7 +387,7 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
     cur = bar_alters.get(pkey, key_map.get(step_idx, 0))
     tie_stop = bool(note.get('tie_stop'))
     acc = ''
-    if note.get('accidental') and note['accidental'] != ACCIDENTALS.get(alter):
+    if note.get('accidental') and ACCIDENTAL_ALTERS.get(note['accidental']) != alter:
         raise ValueError(f'The accidental {note["accidental"]!r} does not agree with the pitch.')
     carry = tie_stop and tied_in.get(pkey) == alter and pkey not in bar_alters
     if note.get('accidental') or (alter != cur and not carry):
@@ -442,6 +442,21 @@ def _fermata_abc(events: list[dict]) -> str:
     if not holds:
         return ''
     return '!invertedfermata!' if any(e.get('fermata_inverted') for e in holds) else '!fermata!'
+
+
+def _arrow_flats(notes: list[dict], graces: list[dict]) -> str:
+    """Identify the marked pitch in a chord. ABC uses the ordinary flat for the base pitch."""
+    labels = []
+    for group, grace in ((graces, True), (notes, False)):
+        for note in group:
+            if note.get('accidental') != 'flat-up':
+                continue
+            step = note['step'].upper()
+            if step not in STEPS or len(step) != 1 or note['alter'] != -1:
+                raise ValueError('The upward arrow flat requires a flat pitch.')
+            pitch = f"{step}♭↑{int(note['octave'])}"
+            labels.append(f'"^({pitch})"' if grace else f'"^{pitch}"')
+    return ''.join(labels)
 
 
 def _symbols_abc(events: list[dict]) -> str:
@@ -639,6 +654,7 @@ def _render_single_event(ev: dict, draw_len: Fraction, bar_alters: dict[tuple[st
         return f'{directions}{_symbols_abc([ev])}{ferm}z{_abc_duration(draw_len)}'
 
     notes = ev['notes']
+    directions += _arrow_flats(notes, ev['graces'])
     slur_start = any(n.get('slur_start') for n in notes)
     slur_stop = any(n.get('slur_stop') for n in notes)
     is_tied_cont = all(
