@@ -139,6 +139,24 @@ class MetronomeTest(unittest.TestCase):
         beat['ledgers'] = [72]
         self.assertEqual(metronome.without_beats(layers, heads), heads)
 
+    def test_scanned_approximate_rate(self):
+        import numpy as np
+
+        ink = np.zeros((250, 400), np.uint8)
+        ink[30:79, 44:46] = 1
+        ink[67:79, 31:46] = 1
+        ink[68:71, 50:65] = 1
+        ink[73:76, 50:65] = 1
+        ink[63:82, 75:91] = 1
+        ink[66:79, 78:91] = 0
+        ink[78:82, 94:98] = 1
+        for x in (113, 134, 155):
+            ink[54:82, x:x + 16] = 1
+        staff = dict(x0=10, x1=350, rows=[130, 150, 170, 190, 210])
+        with patch('scorereader.ocr._line', return_value=[('108', 2, 85, 90)]):
+            mark, = metronome.scan(dict(ink=ink, space=20), [staff])
+            self.assertEqual(mark['text'], '♩ = c. 108')
+
     def test_joined_digits(self):
         import numpy as np
 

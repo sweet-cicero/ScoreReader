@@ -216,6 +216,26 @@ def _speed(crop):
     return rate
 
 
+def _after_equals(ink, rects, x, y, w, space):
+    xs = rects[:, 0]
+    left = x + w
+    after = rects[(xs >= left - 1) & (xs < x + 12 * space)]
+    # The abbreviation c. has an open right edge and a dot on the baseline of the digits.
+    for a, top, width, h, _ in after:
+        if (a - left > space or abs(top + h / 2 - y) > 0.3 * space or not 0.6 * space < h < 1.4 * space
+                or not 0.55 * h < width < h):
+            continue
+        glyph = ink[top:top + h, a:a + width]
+        middle = glyph[round(0.35 * h):round(0.65 * h)]
+        if middle[:, width // 2:].any() or not middle[:, :width // 2].any(axis=1).all():
+            continue
+        for px, py, pw, ph, _ in after:
+            if (0 < px - a - width < 0.35 * h and abs(py + ph - top - h) < 0.18 * h
+                    and 0.12 * h <= pw <= 0.37 * h and 0.6 * pw < ph < 1.5 * pw):
+                return after[after[:, 0] >= px + pw], px + pw, 'c. '
+    return after, left, ''
+
+
 def _digit_boxes(rects, left, y, space):
     candidates = sorted(tuple(row) for row in rects if 0.25 * space < row[2] < 3 * space
                         and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.56 * space)
@@ -338,11 +358,10 @@ def without_beats(layers: dict, heads: list[dict]) -> list[dict]:
         if not crop.size:
             return False
         rects = cv2.connectedComponentsWithStats(crop)[2][1:]
-        xs = rects[:, 0]
         for _, left, _, x, y, w in _scan_beats(crop, space, rects):
             if left <= cx - x0 <= min(x, left + 1.6 * space) and abs(cy - y0 - y) < 1.3 * space:
-                after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
-                if _digit_boxes(after, x + w, y, space):
+                after, start, _ = _after_equals(crop, rects, x, y, w, space)
+                if _digit_boxes(after, start, y, space):
                     return True
         return False
 
@@ -363,17 +382,16 @@ def scan(layers: dict, staves: list[dict]) -> list[dict]:
 
     ink, space = layers['ink'], layers['space']
     rects = cv2.connectedComponentsWithStats(ink)[2][1:]
-    xs = rects[:, 0]
     marks = []
     seen = set()
     for beat, left, _, x, y, w in _scan_beats(ink, space, rects):
         if (x, y) in seen:
             continue
-        after = rects[(xs >= x + w - 1) & (xs < x + 12 * space)]
-        digits = _scan_rate(ink, after, x + w, y, space)
+        after, start, prefix = _after_equals(ink, rects, x, y, w, space)
+        digits = _scan_rate(ink, after, start, y, space)
         if digits:
             rate, t, right, bottom = digits
-            mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {rate}')
+            mark = _direction(staves, [int(left), int(t), int(right), int(bottom)], f'{beat} = {prefix}{rate}')
             if mark:
                 if not mark['opening']:
                     mark['target_x'] = _scan_phrase_left(rects, left, t, bottom)
