@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 
-from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks
+from . import dynamics, expression, markings, metronome, vector_dynamics, vector_marks, vector_repeats
 from .music import FLATS, MIDDLE, SHARPS, STEPS, build_staff, held, letter_mark, musicxml, staff_columns
 from .scripts import (
     _unfold_pua_and_std_cid,
@@ -52,7 +52,7 @@ PARENTHESIZED = {
 SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
          0xE0A4: 'head black', 0xE0A3: 'head half', 0xE0A2: 'head whole', 0xE0A0: 'head breve',
          0xF4BE: 'head black', 0xF4BD: 'head half', 0xF4BC: 'head whole', 0xF4BA: 'head breve', 0xF4BB: 'head breve',
-         0xE262: 'sharp', 0xE260: 'flat', 0xE261: 'natural', 0xE1E7: 'dot',
+         0xE262: 'sharp', 0xE260: 'flat', 0xE261: 'natural', 0xE1E7: 'dot', 0xE044: 'repeat dot',
          0xE240: 'flag up 1', 0xE241: 'flag down 1', 0xE242: 'flag up 2', 0xE243: 'flag down 2',
          0xE4E5: 'rest 1', 0xE4E4: 'rest 2', 0xE4E3: 'rest 4', 0xE4E6: 'rest 1/2', 0xE4E7: 'rest 1/4'}
 # Glyph names stored in PDF /Encoding /Differences tables (LilyPond Emmentaler and subsetted Type 1 Sonata/Maestro).
@@ -2501,6 +2501,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 bars[staff['index']].append(stroke['x'])
         else:
             stems.append(stroke)
+    repeats = vector_repeats.edges(staves, bars, signs)
     # Stems of Encore: the pieces that stand at a head's origin. In a chord Encore starts the pile of stem pieces
     # one step inward (at the inner chord head), so a same-hollowness chord neighbor 1 gap below an up-stem (or
     # above a down-stem) with no opposite stem of its own shares that stem.
@@ -2966,6 +2967,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                     **({'parentheses': True} if g.get('parentheses') else {}),
                 })
+            vector_repeats.attach(built_slot, repeats[index])
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
             if staff.get('key_accidentals'):
@@ -3037,6 +3039,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     parts[width].append({
                         'notes': [], 'clef': pad_clef, 'key': sys_key, 'system': sys_id, 'pad_length': ref_dur,
                     })
+
+            # The printed repeat applies to the entire system, including the inferred ison.
+            vector_repeats.share([part[-1] for part in parts if part])
 
     for slot in range(width):
         _reconcile_part_ties(parts[slot])
