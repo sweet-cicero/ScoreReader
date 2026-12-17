@@ -14,6 +14,23 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_large_text_commas(self):
+        row = _page([_run('TimesNewRoman,Bold', ',', size=19), _run('TimesNewRomanPS-BoldMT', ',', y=170),
+                     _run('TimesNewRoman,Bold', 'Lord,', y=225), _run('TimesNewRoman,Bold', ',', size=12)])
+        self.assertEqual([(m['mark'], m['y']) for m in row['marks']], [('breath-mark', 80), ('breath-mark', 170)])
+
+    def test_arrow_accidentals(self):
+        row = _page([_run('EngraverFontExtras', 'j', x=14, y=81.4), _run('Petrucci', 'œ', x=21),
+                     _run('EngraverFontExtras', 'L', x=45), _run('Petrucci', 'a', x=45),
+                     _run('Petrucci', 'œ', x=56)])
+        self.assertEqual([(m['mark'], m['target_x']) for m in row['marks']],
+                         [('flat-up', 23.5), ('sharp-down', 58.5)])
+
+    def test_melody_and_ison_in_separate_runs(self):
+        row = _page([_run('Maestro', '˙', x=42), _run('Maestro', 'n', x=26),
+                     _run('Times', 'Amen'), _run('Maestro', '˙', x=33)])
+        self.assertEqual(row['marks'][0]['target_x'], 44.5)
+
     def test_overprinted_instructions_and_split_lyrics(self):
         word = _run('Academico-Bold', 'poco rit')
         row = _page([word, dict(word), _run('Academico-Bold', 'poco rit', y=170),

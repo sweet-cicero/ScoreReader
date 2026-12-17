@@ -39,6 +39,7 @@ _LEGACY = {
     **dict.fromkeys('œ˙wWϖ', 'head'),
 }
 _OTHER = {
+    'EngraverFontExtras': {'j': 'flat-up', 'L': 'sharp-down', 'A': 'flat', 'a': 'sharp'},
     'Aloisen': {'²': 'fermata', '³': 'fermata', '!': 'sharp', '&': 'sharp', '"': 'flat',
                 '#': 'natural', '(': 'natural', 't': 'head', '|': 'head', 'A': 'head',
                 '\uf080': 'treble', '\uf081': 'bass'},
@@ -47,7 +48,8 @@ _OTHER = {
     'Sonata': {'♭': 'flat', '♯': 'sharp', '♮': 'natural'},
 }
 _FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys()
-_ACCIDENTALS = {'sharp', 'flat', 'natural'}
+_ARROWS = {'flat-up': 'flat', 'sharp-down': 'sharp'}
+_ACCIDENTALS = {'sharp', 'flat', 'natural', *_ARROWS}
 _TERMS = {
     'allegro': 'allegro', 'andante': 'andante', 'moderato': 'moderato',
     'presto': 'presto', 'allegretto': 'allegretto', 'adagio': 'adagio', 'andantino': 'andantino',
@@ -201,6 +203,10 @@ def _text_marks(span: dict, spans: list[dict]):
 
 def _line_marks(chars: list, size: float, font: str, spans: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
+    # Some editions place a large bold comma above the staff as a breath mark.
+    if (size >= 16 and font.startswith('TimesNewRoman') and 'Bold' in font and text.strip() == ','):
+        _, _, (x, y), box = chars[text.index(',')]
+        yield _entry('breath-mark', (x + box[2]) / 2, y, size)
     for match in _PHRASE.finditer(text):
         key = re.sub(r'[\s.]', '', match[0]).lower().replace('ù', 'u')
         if key not in _TERMS:
@@ -249,9 +255,16 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
     keys = []
     local = []
     unclear = []
+    arrows = [s for s in signs if s['mark'] in _ARROWS]
     for sign in sorted(signs, key=lambda s: s['x']):
         x, y, size = sign['x'], sign['y'], sign['size']
-        same_pitch = [h for h in heads if abs(h['y'] - y) < size * 0.05 and 0 < h['x'] - x <= size]
+        # A parenthesized accidental can share its printed position with an arrow glyph.
+        if any(sign['mark'] == _ARROWS[a['mark']] and abs(x - a['x']) < 0.06 * size
+               and abs(y - a['y']) < 0.06 * size for a in arrows):
+            continue
+        # The baseline of an arrow glyph can shift relative to the note font.
+        tolerance = 0.09 if sign['mark'] in _ARROWS else 0.05
+        same_pitch = [h for h in heads if abs(h['y'] - y) < size * tolerance and 0 < h['x'] - x <= size]
         # A PDF can draw each voice separately. Its adjacent sign and head can
         # belong together even when the other voice has a closer head.
         paired = sign.pop('_paired', None)
@@ -271,8 +284,10 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
         )
         # A sign can belong to the first note. An engraving can leave
         # extra space for a second voice. Keep dense signatures separate.
-        first_note = (note and not after_key and note['x'] - x < size * 0.50
-                      and (paired or all(x - c['x'] > size * 0.65 for c in preceding_clefs)))
+        close_arrow = sign['mark'] in _ARROWS and note and note['x'] - x < size * 0.35
+        first_note = (note and note['x'] - x < size * 0.50
+                      and (paired or close_arrow
+                           or (not after_key and all(x - c['x'] > size * 0.65 for c in preceding_clefs))))
         if (preceding_clefs or after_key) and sign['mark'] != 'natural' and not first_note:
             if note and note['x'] - x < size * 0.50:
                 unclear.append(sign)
@@ -367,8 +382,10 @@ def _page(spans: list[dict]) -> dict:
     seen = set()
     known = False
     aliases = _subset_fonts(spans)
+    last_head = None
     for span in spans:
         font, size = aliases.get(span['font'], span['font']), span['size']
+        previous, last_head = last_head, None
         if size <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
             continue
         if font not in _FONTS:
@@ -420,6 +437,13 @@ def _page(spans: list[dict]) -> dict:
                 entries = []
             entries.append(entry)
         _check_run(entries)
+        if len(entries) == 1 and len(chars) == 1 and font in _LEGACY_FONTS:
+            # An exporter can use separate text commands for the melody head
+            # and its sign, then draw the closer ison head at the same pitch.
+            if entries[0]['mark'] == 'head':
+                last_head = entries[0]
+            elif previous and previous['size'] == entries[0]['size']:
+                _check_run([previous, entries[0]])
     # A symbol with its name alongside it denotes one navigation target.
     standalone = []
     for caption in captions:
