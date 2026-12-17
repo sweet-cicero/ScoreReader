@@ -1667,6 +1667,31 @@ def _split_std_durs(length: Fraction) -> list[Fraction]:
     return out
 
 
+def _with_ez_rests(rows: list[dict], events: list[dict]) -> list[dict]:
+    # A leimma adds one silent beat. Keep the note indices for lyrics and repeats.
+    rests = {}
+    for i, row in enumerate(rows):
+        if row.get('_mid_header') or row.get('_mid_martyria'):
+            continue
+        boundary = False
+        for item in row['items']:
+            if _is_quantity(item, 'EZ'):
+                boundary = False
+            elif item['font'] == 'EZPsaltica':
+                if item['code'] in EZ_BARLINES:
+                    boundary = True
+                elif item['code'] == 0x7C:
+                    x = item['cx']
+                    rests.setdefault((i, x), dict(row=i, cx=x, rest=True, length=Fraction(1), bar_before=boundary))
+                    boundary = False
+    if not rests:
+        return events
+    result = list(events)
+    result.extend(rests.values())
+    result.sort(key=lambda ev: (ev['row'], ev['cx']))
+    return result
+
+
 def _build_bars_and_ison(events: list[dict], key_fifths: int, alter_map_init: dict[str, int]) -> tuple[list[list[dict]], dict[int, str], list[dict]]:
     """Splits events into MusicXML measures and builds an optional Ison part."""
     melody_bars: list[dict] = []
@@ -1692,12 +1717,17 @@ def _build_bars_and_ison(events: list[dict], key_fifths: int, alter_map_init: di
 
     for b_idx, grp in enumerate(bar_groups):
         bar_notes: list[dict] = []
+        bar_rests: list[dict] = []
         bar_ison: list[dict] = []
         onset = Fraction(0)
         # Track runs of identical ison within this bar so ison holds smoothly as tied notes!
         ison_runs: list[tuple[Fraction, Fraction, int | str | None, dict]] = []
 
         for ev in grp:
+            if ev.get('rest'):
+                bar_rests.append(dict(onset=onset, length=ev['length'], voice=1, x=ev['cx']))
+                onset += ev['length']
+                continue
             n_dict = {
                 'onset': onset,
                 'length': ev['length'],
@@ -1731,6 +1761,9 @@ def _build_bars_and_ison(events: list[dict], key_fifths: int, alter_map_init: di
             onset += ev['length']
 
         melody_bars.append({'notes': bar_notes, 'clef': 'G', 'key': key_fifths})
+
+        if bar_rests:
+            melody_bars[-1]['rests'] = bar_rests
 
         if has_any_ison:
             for r_on, r_len, r_mark, r_ref in ison_runs:
@@ -1770,6 +1803,11 @@ def _build_bars_and_ison(events: list[dict], key_fifths: int, alter_map_init: di
                 flat_notes.append(dict(inote, staff=0, bar=b_idx,
                                        onset=float(r_on), length=float(r_len), ison=True))
             ison_bars.append({'notes': bar_ison, 'clef': 'G', 'key': key_fifths})
+
+            if bar_rests:
+                ison_bars[-1]['rests'] = [r.copy() for r in bar_rests]
+                if grp[-1].get('rest'):
+                    prev_ison_note = None
 
     parts = [melody_bars]
     names: dict[int, str] = {}
@@ -2010,6 +2048,8 @@ def read_byzantine_page(path, number: int, title: str = '', state_before: dict |
 
     words, repeats = byz_repeats.read(words, melody_rows, events)
     _attach_lyrics(events, melody_rows, words)
+    if family == 'EZ':
+        events = _with_ez_rests(melody_rows, events)
     key_fifths, alter_map_init = SCALES.get(init_scale, (0, {}))
     parts, names, flat_notes = _build_bars_and_ison(events, key_fifths, alter_map_init)
     printed_marks = byz_repeats.attach(parts, flat_notes, repeats)
