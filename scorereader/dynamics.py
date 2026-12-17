@@ -402,6 +402,32 @@ def _owner(staves: list[dict], symbol: dict, marks: list[dict],
     return owner
 
 
+def _beside_rest(points: list[_Anchor], nearest: _Anchor, x: float, above: bool, space: float) -> _Anchor | None:
+    # A level above or below the opening rest can lead into a separate voice.
+    preferred = 1 if above else 2
+    for rest in points:
+        if (rest.rest and rest.voice == preferred and rest.onset == 0 and rest.length == 1
+                and -0.5 * space <= x - rest.x <= 4 * space
+                and any(not p.rest and p.time == rest.time and p.length > rest.length for p in points)):
+            entry = next((p for p in points if not p.rest and p.voice == preferred and p.bar == rest.bar
+                          and p.onset == rest.length and x < p.x <= x + 6 * space), None)
+            if entry is not None:
+                return entry
+    # A rest in the upper part can be slightly closer than a note on the same beat.
+    for rest in points:
+        if not rest.rest:
+            continue
+        follows = (rest.voice != preferred and nearest.bar == rest.bar
+                   and nearest.onset + nearest.length == rest.onset and x - nearest.x > 1.5 * space
+                   and 0 < rest.x - x <= x - nearest.x + 1.5 * space)
+        if rest is not nearest and not follows:
+            continue
+        chord = [p for p in points if not p.rest and p.time == rest.time and abs(p.x - rest.x) < 0.5 * space]
+        if chord:
+            return min(chord, key=lambda p: p.voice)
+    return None
+
+
 def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> _Anchor:
     x = float(symbol['x'])
     # A rest can separate a level from the nearest note on the far side of a barline.
@@ -416,6 +442,10 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             if entries:
                 return min(entries, key=lambda p: (p.time, p.voice))
     nearest = min(points, key=lambda p: abs(p.x - x))
+    if 'rows' not in staff and symbol['mark'] in LEVELS:
+        entry = _beside_rest(points, nearest, x, symbol['y'] < staff['lines'][0], space)
+        if entry is not None:
+            return entry
     opening = (nearest.bar == 0 and nearest.onset == 0 and -4 * space < x - nearest.x <= 0
                and (nearest.length < 1 or x < nearest.x - 0.5 * space))
     if nearest.rest and 'rows' not in staff and (opening or 0.5 * space < x - nearest.x <= 5 * space):
@@ -548,6 +578,8 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             if (len({p.voice for p in entry}) > 1 or (not scan and first.length == 2
                     and after.length == 1 and after.x - x <= x - first.x + 0.25 * space)):
                 shared = entry
+                if not scan and any(not p.rest for p in shared):
+                    shared = [p for p in shared if not p.rest]
     return min(shared, key=lambda p: (p.voice, abs(p.x - x)))
 
 
