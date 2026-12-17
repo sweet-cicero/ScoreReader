@@ -2363,7 +2363,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     head.setdefault('local_signs', []).append(sign)
     for head in heads:
         local = head.get('local_signs', [])
-        if len(local) == 2 and all('paired_head' in s for s in local):
+        if len(local) == 1 and 'paired_head' in local[0] and head['hollow'] and not head['stems']:
+            # A stemless ison can sit between a melody head and the sign drawn with that melody.
+            target = next((h for h in heads if h['staff'] == head['staff'] and h['place'] == head['place']
+                           and h['x0'] == local[0]['paired_head'] and 0 < h['x0'] - head['x0'] <= 2 * head['gap']
+                           and h['stems'] and not h.get('local_signs')), None)
+            if target is not None:
+                target['local_signs'] = head.pop('local_signs')
+        elif len(local) == 2 and all('paired_head' in s for s in local):
             # Use drawing order only when both signs identify distinct heads on the same pitch line.
             positions = {s['paired_head'] for s in local}
             pairs = [h for h in heads if h['staff'] == head['staff'] and h['place'] == head['place']
