@@ -95,6 +95,34 @@ class DashedBarsTest(unittest.TestCase):
         self.assertEqual([part[0].get('bar_style') for part in split], ['dashed', 'dashed'])
         self.assertEqual(check_exports(split, names), {})
 
+    def test_scanned_score(self):
+        from xml.etree import ElementTree as ET
+
+        import cv2
+
+        from bench import drawn_check
+        from bench.audit_markings import check_exports
+
+        image = drawn_check.draw()
+        # Replace the first barline on both staves. Keep the second barline solid.
+        for top in (300, 540):
+            image[top - 3:top + 84, 547:554] = 255
+            for y in range(top, top + 81, 20):
+                image[y - 1:y + 2, 547:554] = 0
+            for y in range(top, top + 80, 27):
+                image[y:y + 13, 549:552] = 0
+        cv2.putText(image, 'mf', (650, 470), cv2.FONT_HERSHEY_TRIPLEX | cv2.FONT_ITALIC, 1.1, 0, 2, cv2.LINE_AA)
+        staves = drawn_check.find_staves(image)
+        systems = drawn_check.find_systems(image, staves)
+        result = drawn_check.read_page(*drawn_check.clean_page(image, staves, systems))
+        self.assertEqual(len(result['notes']), 16)
+        self.assertEqual([(m['mark'], m['bar']) for m in result['dynamics']], [('mf', 1)])
+        root = ET.fromstring(result['musicxml'])
+        styles = [[m.findtext("barline[@location='right']/bar-style") for m in part.findall('measure')]
+                  for part in root.findall('part')]
+        self.assertEqual(styles, [['dashed', None, None], ['dashed', None, None]])
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_different_systems(self):
         self.staves[1]['system'] = 1
         self.draw(0, 180)
