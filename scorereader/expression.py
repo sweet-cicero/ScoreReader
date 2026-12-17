@@ -991,9 +991,11 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
                               input=_encode_tesseract_input(page), capture_output=True,
                               env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=_OCR_TIMEOUT)
     except subprocess.TimeoutExpired:
-        # A dense page can exceed the OCR time limit. Retry each half once.
-        if not split_on_timeout or len(boxes) < 2:
+        # A busy system can delay OCR startup even for one crop. Limit each crop to one retry.
+        if not split_on_timeout:
             return []
+        if len(boxes) == 1:
+            return _scan_words(ink, boxes, program, split_on_timeout=False)
         middle = len(boxes) // 2
         return (_scan_words(ink, boxes[:middle], program, split_on_timeout=False)
                 + _scan_words(ink, boxes[middle:], program, split_on_timeout=False))

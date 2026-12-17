@@ -663,6 +663,12 @@ class ScanTest(unittest.TestCase):
             word, = expression._scan_words(ink, boxes, 'ocr')
         self.assertEqual(run.call_count, 3)
         self.assertEqual((word['text'], word['top']), ('cresc.', 90))
+        with patch('subprocess.run', side_effect=[timeout, success]):
+            word, = expression._scan_words(ink, boxes[:1], 'ocr')
+        self.assertEqual((word['text'], word['top']), ('cresc.', 10))
+        with patch('subprocess.run', side_effect=timeout) as run:
+            self.assertEqual(expression._scan_words(ink, boxes[:1], 'ocr'), [])
+        self.assertEqual(run.call_count, 2)
 
     def test_rit_at_the_cut_between_two_systems(self):
         staves = [dict(rows=[10, 20, 30, 40, 50], x0=0, x1=290, top=0, bottom=90),
