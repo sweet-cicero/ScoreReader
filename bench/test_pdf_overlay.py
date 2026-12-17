@@ -1,6 +1,7 @@
 """Check which PDF layer supplies the printed score."""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from pdfminer.layout import LTChar, LTImage
 from pdfminer.pdftypes import PDFStream
@@ -9,6 +10,15 @@ from scorereader.vector import covered_score
 
 
 class OverlayTest(unittest.TestCase):
+    def test_rendered_size_for_each_rotation(self):
+        from scorereader.cli import _pdf_page_sizes
+
+        output = ''.join(f'Page {i} size: 792 x 612 pts\nPage {i} rot: {angle}\n'
+                         for i, angle in enumerate((0, 90, 180, 270, -90), 1))
+        with patch('scorereader.cli.subprocess.run', return_value=SimpleNamespace(stdout=output)):
+            sizes = _pdf_page_sizes('rotated.pdf', 1, 5)
+        self.assertEqual(sizes, {1: (792, 612), 2: (612, 792), 3: (792, 612), 4: (612, 792), 5: (612, 792)})
+
     def test_drawing_order(self):
         char = LTChar.__new__(LTChar)
         char.set_bbox((100, 200, 112, 215))

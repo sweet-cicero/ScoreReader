@@ -108,6 +108,11 @@ def _pdf_page_sizes(path, first_page: int, last_page: int) -> dict[int, tuple[fl
     sizes: dict[int, tuple[float, float]] = {}
     for m in re.finditer(r'Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts', told):
         sizes[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
+    # pdfinfo gives the unrotated dimensions. pdftoppm applies the rotation before recognition.
+    for page, angle in re.findall(r'Page\s+(\d+)\s+rot:\s+(-?\d+)', told):
+        number = int(page)
+        if number in sizes and int(angle) % 180 == 90:
+            sizes[number] = sizes[number][::-1]
     return sizes
 
 
