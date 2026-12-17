@@ -7,6 +7,16 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_balanced_wedges_over_a_dotted_half_note(self):
+        notes = [dict(x=80, onset=0, voice=1, length=3), dict(x=212, onset=3, voice=1, length=1),
+                 dict(x=80, onset=0, voice=2, length=1), dict(x=125, onset=1, voice=2, length=2),
+                 dict(x=212, onset=3, voice=2, length=1)]
+        for y, voice, peak in [(80, 1, 1.5), (160, 2, 1)]:
+            marks = [dict(x=68, x2=136, y=y, mark='crescendo'), dict(x=154, x2=211, y=y, mark='diminuendo')]
+            rise, fall = attach(self.staves, {0: [dict(notes=notes)]}, marks)
+            self.assertEqual((rise['voice'], fall['voice']), (voice, voice))
+            self.assertEqual((rise['end_onset'], fall['onset'], fall['end_onset']), (peak, peak, 3))
+
     def test_piano_entry_after_two_dotted_half_notes(self):
         staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i)
                   for i, y in enumerate((100, 220), 4)]

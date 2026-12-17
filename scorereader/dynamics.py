@@ -890,6 +890,30 @@ def _peak(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: float,
     return last
 
 
+def _upper_swells(group: list, points: list[_Anchor]) -> None:
+    """Use the midpoint of a held upper note for a pair of balanced hairpins."""
+    for j, (rise, _, _, side, space) in enumerate(group[:-1]):
+        fall, _, _, placement, _ = group[j + 1]
+        if (side != 'above' or placement != side or rise['mark'] != 'crescendo' or fall['mark'] != 'diminuendo'
+                or not 0 <= fall['x'] - rise['x2'] <= 3.5 * space or abs(rise['y'] - fall['y']) > space):
+            continue
+        middle = (rise['x2'] + fall['x']) / 2
+        if abs(2 * middle - rise['x'] - fall['x2']) > 1.5 * space:
+            continue
+        upper = [p for p in points if p.voice == 1 and not p.rest]
+        for start in upper:
+            if start.length < 2 or abs(start.x - rise['x']) > 2 * space:
+                continue
+            end = next((p for p in upper if p.bar == start.bar and p.onset == start.onset + start.length
+                        and abs(p.x - fall['x2']) < space), None)
+            if end is None or abs((start.x + end.x) / 2 - middle) > space:
+                continue
+            peak = replace(start, onset=start.onset + start.length / 2, x=middle)
+            group[j] = rise, start, peak, side, space
+            group[j + 1] = fall, peak, end, side, space
+            break
+
+
 def _swells(wedges: list[tuple[dict, _Anchor, _Anchor, str, float]], scan: bool) -> None:
     # A swell on one sustained note has no printed onset at its peak. Divide the note at its midpoint.
     for j, (symbol, first, last, side, space) in enumerate(wedges[:-1]):
@@ -962,6 +986,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _align_levels(events, staves, anchors)
     _align_wedges(wedges, staves, anchors)
     for i, group in wedges.items():
+        if 'rows' in staves[i]:
+            _upper_swells(group, anchors[i])
         _swells(group, 'rows' in staves[i])
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
