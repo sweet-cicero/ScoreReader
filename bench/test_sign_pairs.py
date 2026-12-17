@@ -214,3 +214,16 @@ def test_missing_half_note_at_a_staff_line(sign):
     resolve(layers, notes)
     assert [h['sign'] for h in notes] == [None, sign]
     assert notes[1]['place'] == 0 and notes[1]['hollow']
+
+
+def test_long_lower_stroke_does_not_change_the_pitch_of_a_natural():
+    layers = _scene()
+    ink = layers['bare']
+    # The two crossbars stay near the upper note.
+    cv2.line(ink, (144, 111), (144, 133), 1, 3)
+    cv2.line(ink, (155, 117), (155, 158), 1, 3)
+    for y in (117, 133):
+        cv2.line(ink, (144, y), (155, y), 1, 4)
+    notes = [_head(120, 0), _head(140, None)]
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == [0, None]

@@ -314,7 +314,7 @@ def _transfer(bare, staff, note, heads, all_heads):
     dx, dy, width, height = marks[0]
     if width >= 1.6 or height > 3.3 or dx >= 2.4:
         return
-    tolerance = 0.3 if len(near) == 1 else 0.25
+    tolerance = 0.3 if len(near) == 1 and note['sign'] != 0 else 0.25
     candidates = [h for h in near if abs((place - round(h['place'])) / 2 - (dy - 2)) < tolerance]
     if len(candidates) == 1 and candidates[0].get('sign') is None:
         candidates[0]['sign'], note['sign'] = note['sign'], None
