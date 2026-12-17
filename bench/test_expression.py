@@ -201,6 +201,13 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(mark['text'], 'Repeat the hymn above: Alleluia.')
         self.assertEqual((mark['staff'], mark['target_x']), (0, 500))
 
+    def test_centered_repeat_and_inline_repeat(self):
+        staves = _STAVES + [dict(x0=20, x1=500, lines=[280, 290, 300, 310, 320])]
+        for x, y, staff, target in [(210, 220, 0, 500), (210, 260, 1, 220), (40, 220, 1, 50)]:
+            words = [_word(t, x + i * 25, y) for i, t in enumerate(('Repeat', '"Sing', 'now"'))]
+            mark, = expression.vector(words, staves)
+            self.assertEqual((mark['staff'], mark['target_x']), (staff, target))
+
     def test_repeat_count_at_a_barline(self):
         for text in ('TWICE', 'TWICE:', '(twice)', '(Thrice)'):
             words = [_word('God.', 460), _word(text, 485)]

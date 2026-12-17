@@ -247,6 +247,9 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
     refers_back = section or 'above' in text.lower().split(':')[0].split() or text.lstrip('(').lower().startswith(
         ('repeat after ', 'after '))
     choices = []
+    quoted = ' “' in text and not refers_back
+    center = (x0 + x1) / 2
+    previous = []
     for index, staff in enumerate(staves):
         lines = staff['lines'] if 'lines' in staff else staff['rows']
         space = (lines[4] - lines[0]) / 4
@@ -255,6 +258,8 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
         if x0 > staff['x1'] + 9 * space or x1 < staff['x0']:
             continue
         distance = abs(y - lines[2]) / space
+        if quoted and y > lines[4] and 6 <= distance <= 18 and staff['x0'] <= center <= staff['x1']:
+            previous.append((distance, index))
         # A repeat on the previous page must precede the first note on the current page.
         if refers_back and y < lines[0]:
             if section and index == 0:
@@ -274,7 +279,15 @@ def _repeat_target(staves: list[dict], text: str, box: list) -> dict | None:
             continue
         choices.append((distance, index, target))
     if choices:
-        _, index, target = min(choices)
+        distance, index, target = min(choices)
+        # A centered repeat between systems follows the preceding release. A cue next to the
+        # notes or beside a short staff belongs at its printed position.
+        if previous and distance >= 6:
+            staff = staves[index]
+            quarter = (staff['x1'] - staff['x0']) / 4
+            if staff['x0'] + quarter <= center <= staff['x1'] - quarter:
+                _, prior = min(previous)
+                return dict(target_x=staves[prior]['x1'], staff=prior, section_repeat=True)
         if _COUNT.fullmatch(text) and target < staves[index]['x1']:
             return dict(target_x=target, staff=index, after_note=True)
         return dict(target_x=target, staff=index, section_repeat=section)
