@@ -134,6 +134,16 @@ def test_open_tip_and_slurs() -> None:
     assert abs(found[0]['x'] - 60) < 4 and abs(found[0]['x2'] - 220) < 4, found
 
 
+def test_slur_over_lyric_extension() -> None:
+    staves = [dict(rows=[40, 60, 80, 100, 120])]
+    for gap in (7, 9, 11):
+        grey = np.full((360, 1080), 255, np.uint8)
+        cv2.ellipse(grey, (530, 215), (390, 45), 0, 12, 168, 0, 3, cv2.LINE_AA)
+        cv2.line(grey, (140, 260 + gap), (920, 260 + gap), 0, 2, cv2.LINE_AA)
+        layers = dict(ink=(grey < 140).astype(np.uint8), space=20, grey=grey)
+        assert detect(layers, staves) == []
+
+
 if __name__ == '__main__':
     test_hairpin_direction()
     test_beams_lyrics_and_accents()
@@ -143,4 +153,5 @@ if __name__ == '__main__':
     test_system_cut()
     test_hairpin_through_meter()
     test_open_tip_and_slurs()
+    test_slur_over_lyric_extension()
     print('Hairpin tests passed.')

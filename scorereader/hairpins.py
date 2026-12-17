@@ -244,6 +244,9 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
     density = piece[center[outer].round().astype(int).clip(0, height - 1), x[outer]].mean()
     support = hit[inside].mean(axis=0)
     coverage = len(matched) / span
+    # A lyric extension and part of a slur can give one horizontal edge.
+    if tilt > 0.77 and (coverage < 0.50 or span < 0.85 * width):
+        return None
     if density > 0.50 or support.min() < 0.48:
         return None
     if span < 12 * space:
@@ -252,7 +255,7 @@ def _crossed(piece: np.ndarray, space: float) -> tuple | None:
             return None
         if opening < 2 * space and support.max() < 0.995:
             return None
-        if 1.1 * space < opening < 2 * space and (tilt > 0.55 or span < 0.75 * width):
+        if 1.1 * space < opening < 2 * space and tilt > 0.50:
             return None
     if support.min() >= 0.93 or (support.min() > 0.85 and opening > 2.8 * space and coverage > 0.45):
         # A slur between the arms can cover the center of a wide hairpin.
@@ -335,12 +338,12 @@ def _paired(ink: np.ndarray, space: float, rows: np.ndarray) -> list[dict]:
     x = columns[::2]
     y = (edges[::2] + edges[1::2]) / 2
     gap = np.diff(y)
-    pairs = (x[:-1] == x[1:]) & (gap < 2 * space) & (gap > 0.08 * space)
-    x = x[:-1][pairs]
+    adjacent = (x[:-1] == x[1:]) & (gap < 2 * space) & (gap > 0.08 * space)
+    x = x[:-1][adjacent]
     if len(x) < space:
         return []
-    mid = ((y[:-1] + y[1:]) / 2)[pairs]
-    gap = gap[pairs]
+    mid = ((y[:-1] + y[1:]) / 2)[adjacent]
+    gap = gap[adjacent]
 
     # A horizontal hairpin has a constant center row and a linear opening.
     counts = np.bincount(mid.round().astype(int), minlength=len(ink)).astype(np.float32)
@@ -350,7 +353,7 @@ def _paired(ink: np.ndarray, space: float, rows: np.ndarray) -> list[dict]:
     found = []
     last = -space
     for peak in peaks:
-        if peak - last < 0.14 * space:
+        if peak - last < 0.09 * space:
             continue
         last = peak
         center = np.median(mid[abs(mid - peak) < 0.16 * space])
@@ -409,7 +412,7 @@ def _trace_pair(ink: np.ndarray, strokes: np.ndarray, space: float, center: floa
     if visible.size:
         near = visible[-1]
     width = abs(end - near) + 1
-    if width < 3 * space or width > 1.13 * span or abs(offset + slope * near) > 0.65 * space:
+    if width < 3 * space or not 0.60 * span < width < 1.13 * span or abs(offset + slope * near) > 0.65 * space:
         return None
     if len(x) < (0.77 if opening > 1.10 * space else 0.48) * width:
         return None
