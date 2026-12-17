@@ -705,8 +705,24 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
 
 def _choir_tip(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
                wedges: dict, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor:
-    """Check the last moving note in a short shared wedge before the next downbeat."""
+    """Check the final release and shared tips near a downbeat."""
     system = staves[i].get('system')
+    edges = staves[i].get('barlines', ())
+    if system is not None and 'rows' in staves[i] and edges:
+        tip = symbol['x2']
+        own = [p for p in anchors[i] if p.voice == first.voice]
+        if (last in own and not last.rest and last.time == max(p.time for p in own)
+                and abs(tip - edges[-1]) <= 4.5 * space and edges[-1] >= last.x
+                and 0 <= staves[i]['x1'] - edges[-1] <= 9 * space):
+            # A courtesy meter can separate the last barline from the right margin.
+            peers = {k for k, group in wedges.items() if staves[k].get('system') == system
+                     for other, _, _, _, _ in group if other['mark'] == symbol['mark']
+                     and abs(other['x2'] - tip) <= 3 * space
+                     and any(p.bar == last.bar and p.onset + p.length == last.onset + last.length
+                             and other['x2'] > p.x + 0.5 * space and not p.rest for p in anchors[k])}
+            if ((len(peers) >= 3 and tip >= last.x - 0.5 * space)
+                    or (last.length == 4 and tip > last.x + 8 * space)):
+                return replace(last, onset=last.onset + last.length, x=tip)
     if (system is None or 'rows' not in staves[i] or first.onset == 0
             or last.bar != first.bar + 1 or last.onset != 0):
         return last

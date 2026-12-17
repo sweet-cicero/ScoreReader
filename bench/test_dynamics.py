@@ -7,6 +7,17 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_parallel_tips_before_a_courtesy_meter(self):
+        staves = [dict(x0=10, x1=400, rows=[y + 10 * j for j in range(5)], system=0, number=i,
+                       barlines=[320]) for i, y in enumerate((100, 220, 340, 460))]
+        for count, expected in [(3, 3), (4, 4)]:
+            bars = {i: [dict(notes=[dict(x=80, onset=0, length=3, voice=1),
+                                    dict(x=280, onset=3, length=1, voice=1)])] for i in range(count)}
+            marks = [dict(x=80, x2=278 if i == 0 else 295, y=80 + 120 * i, mark='crescendo')
+                     for i in range(count)]
+            result = attach(staves[:count], bars, marks)
+            self.assertEqual(result[0]['end_onset'], expected)
+
     def test_poco_a_poco_before_two_barlines(self):
         self.staves[0]['barlines'] = [100, 260]
         bars = [dict(notes=[dict(x=x, onset=0, length=3, voice=1)]) for x in (60, 125, 280)]
