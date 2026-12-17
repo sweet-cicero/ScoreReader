@@ -73,3 +73,16 @@ def test_shared_level_during_a_sustained_soprano_note():
     staves[1]['system'] = 0
     lower['notes'].pop()
     assert attach(staves, bars, [mark])[0]['voice'] == 2
+
+
+def test_diminuendo_between_two_shared_piano_levels():
+    staves = _staves(3)
+    for i, staff in enumerate(staves):
+        staff['gap'] = gap = 13 if i == 0 else 10
+        staff['lines'] = [100 + 130 * i + gap * j for j in range(5)]
+    bars = {i: [_bar((50, 0, 1, 1), (140, 1, 1, 1), (220, 2, 1, 1))] for i in range(3)}
+    marks = [dict(mark='f', x=50, y=300), dict(mark='dim.', x=140, y=320), dict(mark='mf', x=220, y=300)]
+    events = attach(staves, bars, marks)
+    assert [(m['staff'], m['placement'], m['onset']) for m in events] == [(1, 'below', i) for i in range(3)]
+    separate, = attach(staves, bars, marks[1:2])
+    assert (separate['staff'], separate['placement']) == (2, 'above')

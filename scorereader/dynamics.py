@@ -224,6 +224,14 @@ def _between_staves(staves: list[dict], symbol: dict, marks: list[dict], anchors
                 if len(column) == len(group) and y in column and all(
                         2 * space < staves[j]['lines'][2] - level < 7 * space for j, level in zip(group, column)):
                     return _staff(staves, dict(symbol, staff=group[column.index(y)])) or owner
+            # Printed words between two levels can share the upper piano staff.
+            if (symbol['mark'] in WORDS and side == 'above' and i == group[-1] and len(group) >= 3
+                    and delta <= 1.5 * space and staves[group[-3]].get('gap', 0) > 1.1 * space
+                    and abs(near.get('gap', 0) - space) < 0.1 * space):
+                levels = [m['x'] for m in marks if m['mark'] in LEVELS
+                          and near['lines'][-1] < m['y'] < (near['lines'][2] + staff['lines'][2]) / 2]
+                if levels and min(levels) < x < max(levels):
+                    return _staff(staves, dict(symbol, staff=other)) or owner
             if symbol['mark'] in LEVELS and delta <= 1.5 * space:
                 own = anchors.get(i, ())
                 # A level before the first note of both parts usually belongs to the melody.
