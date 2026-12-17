@@ -89,9 +89,13 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return True
     if mark == 'ritardando' and _key(word['text']) == 'rit':
         # The last syllable of "spi-rit" can have a period at the end of a verse.
-        if before and word['x0'] - before['x1'] < 5 * height:
+        if before:
             previous = before['text'].lower().rstrip('-‐–')
-            if previous in ('spi', 'spí', 'me', 'inhe') or before['text'].endswith(('-', '‐', '–')):
+            gap = (word['x0'] - before['x1']) / max(height, 1)
+            # A melisma can separate two syllables by several note columns.
+            if previous in ('spi', 'spí', 'me', 'inhe') and gap < 16 and before.get('fontname') == word.get('fontname'):
+                return True
+            if gap < 5 and before['text'].endswith(('-', '‐', '–')):
                 return True
         if after and after['text'].startswith(('-', '‐', '–')) and after['x0'] - word['x1'] < height:
             return True
