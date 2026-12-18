@@ -177,6 +177,30 @@ def align_delayed_entries(staves: list[dict], plans: dict, bars: dict, rests: li
                                 stem_x=None, rest=True))
 
 
+def delayed_pickup(edges: dict[int, list[float]], plans: dict, rests: list[dict], space: float) -> bool:
+    """Identify a shared pickup where the lower staves start with an empty measure."""
+    if len(edges) < 3 or len({len(xs) for xs in edges.values()}) != 1:
+        return False
+    if any(len(xs) < 2 for xs in edges.values()):
+        return False
+    # Each barline must agree across the system. An isolated stem cannot define a measure.
+    if any(max(xs) - min(xs) > 0.75 * space for xs in zip(*edges.values())):
+        return False
+    if any(r['staff'] in edges and r['x'] < edges[r['staff']][0] for r in rests):
+        return False
+    entries = []
+    for i, (first, second, *_) in edges.items():
+        xs = [col[0]['x'] for bar in plans.get(i, ()) for col in bar if col]
+        if not any(first < x < second for x in xs):
+            return False
+        pickup = [x for x in xs if x < first]
+        if pickup:
+            if len(pickup) > 3 or first - min(pickup) >= 0.7 * (second - first):
+                return False
+            entries.append(i)
+    return entries == [min(edges)]
+
+
 def pickup_length(edges: dict[int, list[float]], plans: dict, rests: list[dict],
                   beats: Fraction | None) -> Fraction | None:
     """Find the pickup duration for a silent staff beside a single active staff."""

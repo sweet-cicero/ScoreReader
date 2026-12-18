@@ -10024,7 +10024,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # interior barline count so an empty/missed-rest bar on one staff stays padded in place instead of shifting later measures.
     _sys_slot_order: dict[int, list[int]] = {}
     _by_sys_slots: dict[int, list[int]] = {}
-    for _si_s, _st_s in (enumerate(staves) if _printed_photocopy_page else ()):
+    for _si_s, _st_s in enumerate(staves):
         _by_sys_slots.setdefault(int(_st_s['system']), []).append(_si_s)
     for _sys_k, _s_list in _by_sys_slots.items():
         if len(_s_list) < 2:
@@ -10033,6 +10033,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             _si: [x for x in sorted(bars[_si]) if staves[_si]['x0'] + 2 * space < x < staves[_si]['x1'] - 1.5 * space]
             for _si in _s_list
         }
+        if not _printed_photocopy_page and not _rests_mod.delayed_pickup(_ed_map, plans, all_rests, space):
+            continue
         if len({len(ed) for ed in _ed_map.values()}) != 1:
             continue
         _n_ed = len(next(iter(_ed_map.values())))

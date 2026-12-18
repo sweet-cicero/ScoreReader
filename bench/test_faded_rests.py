@@ -13,6 +13,18 @@ class FadedRestTests(unittest.TestCase):
         self.ink = np.zeros((220, 1100), dtype=np.uint8)
         self.rows = [60, 80, 100, 120, 140]
 
+    def test_silent_pickup_on_two_lower_staves(self):
+        edges = {0: [200, 480], 1: [202, 480], 2: [203, 477]}
+        plans = {0: [[[dict(x=103)], [dict(x=147)]], [[dict(x=230)]]],
+                 1: [[[dict(x=228)]]], 2: [[[dict(x=232)]]]}
+        self.assertTrue(rests.delayed_pickup(edges, plans, [], 20))
+        self.assertFalse(rests.delayed_pickup(edges, plans, [dict(staff=1, x=140)], 20))
+        self.assertFalse(rests.delayed_pickup(edges, plans | {2: []}, [], 20))
+        self.assertFalse(rests.delayed_pickup(edges | {1: [225, 480]}, plans, [], 20))
+        self.assertFalse(rests.delayed_pickup(edges | {2: [202]}, plans, [], 20))
+        plans[1][0].insert(0, [dict(x=115)])
+        self.assertFalse(rests.delayed_pickup(edges, plans, [], 20))
+
     def test_five_silent_bars(self):
         for x in (140, 340, 540, 740, 940):
             self.ink[80:92, x - 12:x + 13] = 1
