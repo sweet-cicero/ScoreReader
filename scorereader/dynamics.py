@@ -2460,6 +2460,18 @@ def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
         if 0 < beat < first.length:
             peak = replace(first, x=middle, onset=beat, length=first.length - beat)
             group[j] = rise, first, replace(peak, length=Fraction(0)), side, space
+            # A short taper can end inside the tied note, well before the next downbeat.
+            edge = min((e for e in edges if e > entry.x), default=None)
+            if (edge and entry.bar + 1 < len(bars) and entry.length >= 2
+                    and stop.time in ((entry.bar, entry.length), (entry.bar + 1, 0))
+                    and entry.x + gap < fall['x2'] < edge - 3 * gap
+                    and all(n['onset'] == 0 and n['length'] == entry.length
+                            for n in bars[entry.bar]['notes'])):
+                # Quantize the printed distance between barlines to the nearest eighth note.
+                ticks = round(2 * entry.length * (fall['x2'] - right) / (edge - right))
+                offset = Fraction(ticks, 2)
+                if 0 < offset < entry.length:
+                    stop = replace(entry, x=fall['x2'], onset=offset, length=Fraction(0))
             group[j + 1] = fall, peak, stop, placement, gap
 
 

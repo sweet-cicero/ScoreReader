@@ -24,3 +24,21 @@ def test_keep_the_downbeat_without_a_tie_or_both_barlines():
     for options in (dict(pitch=None), dict(pitch=65), dict(edges=(140, 260)), dict(opening=146)):
         _, fall = _swell(**options)
         assert (fall['bar'], fall['onset']) == (1, 0)
+
+
+def test_taper_ends_inside_a_tied_whole_before_the_next_bar():
+    staves = _staves(1)
+    staves[0]['barlines'] = (20, 140, 260, 380)
+    first = _bar((36, 0, 4, 1))
+    second = _bar((156, 0, 4, 1))
+    first['notes'][0].update(midi=64, tie_start=True)
+    second['notes'][0].update(midi=64, tie_stop=True)
+
+    def end_of_taper(tip):
+        marks = [_rise(0, 30, 96), dict(_rise(0, 118, tip), mark='diminuendo')]
+        _, fall = attach(staves, {0: [first, second, _bar((276, 0, 2, 1))]}, marks)
+        return fall['end_bar'], fall['end_onset']
+
+    assert end_of_taper(188) == (1, 1.5)
+    assert end_of_taper(226) == (1, 3)
+    assert end_of_taper(252) in ((1, 4), (2, 0))
