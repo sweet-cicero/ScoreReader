@@ -152,6 +152,27 @@ class FermataTest(unittest.TestCase):
         cv2.circle(ink, (180, 217), 4, 0, -1)
         self.assertEqual(len(fermatas(layers)), 1)
 
+    def test_short_arc_without_another_fermata_on_the_page(self):
+        staff = dict(x0=0, x1=350, rows=[100, 120, 140, 160, 180])
+        for dome in (True, False):
+            with self.subTest(dome=dome):
+                ink = np.zeros((260, 350), np.uint8)
+                cv2.ellipse(ink, (100, 82), (15, 11), 0, 180, 360, 1, 3)
+                cv2.circle(ink, (100, 82), 3, 1, -1)
+                if not dome:
+                    ink = ink[::-1].copy()
+                    staff = dict(staff, rows=[79, 99, 119, 139, 159])
+                hold, = fermatas(dict(space=20, bare=ink, staves=[staff]))
+                self.assertEqual(hold['dome'], dome)
+                self.assertAlmostEqual(hold['x'], 100, delta=1)
+
+    def test_small_speck_beyond_a_shallow_slur(self):
+        staff = dict(x0=0, x1=350, rows=[100, 120, 140, 160, 180])
+        ink = np.zeros((260, 350), np.uint8)
+        cv2.ellipse(ink, (100, 70), (22, 12), 0, 180, 360, 1, 3)
+        ink[76:80, 97:101] = 1
+        self.assertEqual(fermatas(dict(space=20, bare=ink, staves=[staff])), [])
+
     def test_shallow_dome_on_a_hand_copy(self):
         ink = np.zeros((230, 360), np.uint8)
         staff = dict(x0=0, x1=360, rows=[100, 120, 140, 160, 180])

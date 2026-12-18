@@ -181,23 +181,27 @@ def _repeated_holds(bare: np.ndarray, staves: list[dict], space: float, holds: l
     return extra
 
 
-def _hand_holds(stats, labels, staves, space, holds, dots):
-    """Check tilted arcs and shallow cups on pages that already have a fermata."""
-    if not holds or not staves or not dots:
+def _hand_holds(stats, labels, staves, space, holds, dots=None):
+    """Check the arms of a handwritten arc and the dot inside it."""
+    if not staves:
         return []
     x, y, w, h, area = stats.T
-    check = np.flatnonzero((w >= 5) & (w >= 1.25 * space) & (w <= 3.6 * space) &
-                           (h >= 0.62 * space) & (h <= 2.2 * space) &
-                           (w >= 1.15 * h) & (w < 3.0 * h) & (area <= 0.60 * w * h))
-    dots = np.asarray(dots)
+    check = np.flatnonzero((w >= 5) & (w >= 1.2 * space) & (w <= 3.6 * space) &
+                           (h >= 0.54 * space) & (h <= 2.35 * space) &
+                           (w >= h) & (w < 3.85 * h) & (area <= 0.60 * w * h))
+    if dots is None:
+        dots = np.flatnonzero((w >= 0.14 * space) & (w <= 0.85 * space) & (h >= DOT[0] * space)
+                              & (h <= 0.85 * space) & (area >= 0.55 * w * h))
+    else:
+        dots = np.asarray(dots)
+    if not len(dots):
+        return []
     cx, cy = x[dots] + w[dots] / 2, y[dots] + h[dots] / 2
     extra = []
     for i in check:
         a, b, width, high, _ = map(int, stats[i])
         center = a + width / 2
-        if any(abs(s['x'] - center) <= space and abs(s['top'] - b) < space for s in holds):
-            continue
-        near = dots[(abs(cx - center) <= 0.16 * width) & (abs(cy - b - high / 2) <= high)]
+        near = dots[(abs(cx - center) <= 0.16 * width) & (abs(cy - b - high / 2) <= high + 0.1 * space)]
         if not len(near):
             continue
         piece = labels[b:b + high, a:a + width] == i
@@ -205,19 +209,34 @@ def _hand_holds(stats, labels, staves, space, holds, dots):
         if not len(middle):
             continue
         dome = bool(middle.mean() < high / 2)
-        if not any(s['x0'] < center < s['x1'] and
-                   0 <= (s['rows'][0] - b if dome else b + high - s['rows'][4]) <= 6 * space for s in staves):
+        # A system cut can put the same mark in both adjacent strips.
+        if any(abs(s['x'] - center) <= space and abs(s['top'] - b) < (3 if s['dome'] == dome else 1) * space
+               for s in holds):
+            continue
+        if not any(s['x0'] < center < s['x1']
+                   and 0 <= (s['rows'][0] - b if dome else b + high - s['rows'][4]) <= 8 * space
+                   for s in staves):
+            continue
+        if dome and width < ARC[0] * space and high >= space and not holds and not any(
+                0 <= s['rows'][0] - b - high <= space for s in staves):
             continue
         # A tilted arc can have one short arm. Both ends must turn toward the dot.
         runs = (np.diff(np.vstack([np.zeros((1, width), bool), piece]).astype(np.int8), axis=0) == 1).sum(axis=0)
         if (runs == 1).mean() < WHOLE[1]:
             continue
-        top = np.argmax(piece if dome else piece[::-1], axis=0)
+        arc = piece if dome else piece[::-1]
+        top = np.argmax(arc, axis=0)
         arm = max(1, width // 5)
+        # A ledger line across a notehead can look like a dome over a lyric dot.
+        if dome and not (arc[high // 2:, :arm].any() and arc[high // 2:, -arm:].any()):
+            continue
         crown = top[2 * arm:3 * arm].mean()
         left, right = top[:arm].mean() - crown, top[-arm:].mean() - crown
-        if (min(left, right) < 0.03 * high or left + right < 0.35 * high
-                or not 0.2 * width <= top.argmin() <= 0.8 * width or crown > 0.18 * high):
+        balanced = (min(left, right) >= 0.02 * high and left + right >= 0.3 * high
+                    and 0.15 * width <= top.argmin() <= 0.85 * width)
+        short_arm = (not dome and bool(holds) and 1.58 * high <= width <= 2.4 * high
+                     and min(left, right) >= -0.035 * high and max(left, right) >= 0.29 * high)
+        if crown > 0.18 * high or not (balanced or short_arm):
             continue
         for j in near:
             dx, dy, dw, dh, pixels = map(int, stats[j])
@@ -225,8 +244,11 @@ def _hand_holds(stats, labels, staves, space, holds, dots):
             # A staff line can split a notehead into a dot and a shallow arc.
             if any(s['rows'][0] < dy + dh / 2 < s['rows'][4] and s['x0'] < center < s['x1'] for s in staves):
                 continue
-            if (0.56 * high <= delta <= high + 0.46 * space and 0.5 <= dw / dh <= 1.5
-                    and pixels >= 0.55 * dw * dh and 0.1 * width <= dw <= 0.4 * width and dh <= 0.7 * space):
+            # Beyond the tips, exclude small ink spots and the broad strokes of lyrics.
+            if pixels < 0.55 * dw * dh or (delta > 1.2 * high and not 0.10 * width <= dw <= 0.45 * space):
+                continue
+            if (0.48 * high <= delta <= high + 0.47 * space and 0.39 <= dw / dh <= 1.5
+                    and 0.085 * width <= dw <= 0.4 * width):
                 extra.append(dict(x=center, x0=a, x1=a + width, top=min(b, dy), bottom=max(b + high, dy + dh),
                                   dome=dome, dot=[dx, dy, dx + dw - 1, dy + dh - 1]))
                 break
@@ -415,6 +437,8 @@ def fermatas(layers: dict) -> list[dict]:
                     continue
             beside = (middles[dot][0] - (x + wide / 2)) / wide
             under = ((middles[dot][1] - y) if dome else (y + high - 1 - middles[dot][1])) / high
+            if under > 1.2 and stats[dot][2] < 0.10 * wide:
+                continue
             if short_arm:
                 _, _, w, h, mass = stats[dot]
                 if (abs(beside) > 0.08 or not 0.8 <= under <= 1.2 or not 0.65 <= w / h <= 1.35
@@ -432,7 +456,7 @@ def fermatas(layers: dict) -> list[dict]:
                 break
     out.extend(c for c in cups if _paired_cup(c, out, staves, space))
     out.extend(_repeated_holds(bare, staves, space, out))
-    out.extend(_hand_holds(stats, labels, staves, space, out, dots))
+    out.extend(_hand_holds(stats, labels, staves, space, out))
     out.extend(_broken_cups(stats, dots, staves, space, out))
     if out and staves and 'grey' in layers:
         out.extend(_tall_domes(layers['grey'], staves, space, out))
