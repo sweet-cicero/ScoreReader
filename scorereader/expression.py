@@ -31,7 +31,7 @@ _ENDING_STARTS = {
 }
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
-    'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
+    'ten', 'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
 _COUNT = re.compile(
@@ -161,6 +161,8 @@ def normalize(text: str) -> str | None:
         return mark if mark in _TEMPO_CHANGES else None
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'
+    if text.lower() == 'ten.':
+        return 'tenuto-text'
     if text.lower() == 'rit:':
         return 'ritardando'
     if text.lower() == '(echo)':
@@ -330,6 +332,13 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    if mark in ('tenuto-text', 'no-breath', 'strongly', 'cascading'):
+        # The last syllable of a word such as "written" can look like an abbreviation.
+        for neighbor in (before, after):
+            if (neighbor and abs(neighbor['x0'] - word['x0']) < 9 * height
+                    and neighbor.get('fontname') == word.get('fontname')
+                    and (neighbor['text'] in ('-', '‐', '–') or re.search('[a-zA-Z]{2}', neighbor['text']))):
+                return True
     # A footnote can define a tempo that has an asterisk in the heading.
     if mark in _TEMPOS and after and word['text'].startswith('*') and word['text'].endswith(':'):
         return True
@@ -988,6 +997,8 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         0.5 * space <= lines[0] - y <= 5.5 * space
                         or mark in ('echo', 'tutti') and 0.5 * space <= y - lines[4] <= 5.5 * space)):
                     continue
+                if mark == 'tenuto-text' and not 0.45 * space <= lines[0] - y <= 5.5 * space:
+                    continue
                 # A singer can repeat "fast" as part of a lyric under the notes.
                 if mark in ENGLISH_DIRECTIONS and y >= lines[0]:
                     continue
@@ -1028,6 +1039,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
                 box = [x0, top, x1, bottom]
+                # A breathing instruction starts over the first note of a slur.
+                if mark == 'no-breath':
+                    target = x0
                 # Short parenthesized cues can sit between the solo and the first chord.
                 if text.lower() in ('(solo)', '(tutti)'):
                     target = x

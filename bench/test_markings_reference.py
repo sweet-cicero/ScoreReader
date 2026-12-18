@@ -14,6 +14,15 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_printed_tenuto_and_expressions(self):
+        for text, name in [('ten.', 'tenuto-text'), ('no breath', 'no-breath'),
+                           ('strongly', 'strongly'), ('cascading', 'cascading')]:
+            word = _run('Times-Italic', text, x=90, size=10)
+            item, = _page([word])['marks']
+            self.assertEqual(item['mark'], name)
+        self.assertEqual(_page([_run('Times-Italic', 'writ', x=40, size=10),
+                                _run('Times-Italic', 'ten.', x=90, size=10)])['marks'], [])
+
     def test_english_direction_at_the_first_note(self):
         staff = _run('Maestro', '%', y=110)
         for text, name in [('Evenly', 'evenly'), ('With joyful dignity', 'with-joyful-dignity'),

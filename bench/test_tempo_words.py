@@ -26,6 +26,33 @@ def _export(symbols):
 
 
 class TempoWordsTest(unittest.TestCase):
+    def test_printed_tenuto_and_breathing_instructions(self):
+        for text, mark in [('ten.', 'tenuto-text'), ('tenuto', 'tenuto-text'),
+                           ('no breath', 'no-breath'), ('strongly', 'strongly')]:
+            with self.subTest(text=text):
+                words = [_word(t, 60 + 24 * j) for j, t in enumerate(text.split())]
+                item, = expression.vector(words, [_STAFF])
+                self.assertEqual((item['mark'], item['text']), (mark, text))
+                parts = _export([item])
+                self.assertEqual(parts[0][0]['markings'][0]['text'], text)
+        for words in [[_word('ten', 80)], [_word('writ', 25), _word('ten.', 80)], [_word('ten.', 70, top=166)]]:
+            self.assertEqual(expression.vector(words, [_STAFF]), [])
+
+    def test_cascading_selects_the_descending_voice(self):
+        cue, = expression.vector([_word('cascading', 85, width=72)], [_STAFF])
+        for voice in (1, 2):
+            notes = [dict(onset=0, x=95, length=4, voice=3 - voice, midi=74)]
+            notes.extend(dict(onset=j, x=106 + 18 * j, length=1, voice=voice, midi=72 - j) for j in range(4))
+            item, = markings.attach([_STAFF], {0: [dict(notes=notes)]}, [cue])
+            self.assertEqual((item['mark'], item['onset'], item['voice']), ('cascading', 0, voice))
+
+    def test_breathing_instruction_starts_at_the_first_note(self):
+        words = [_word('no', 108), _word('breath', 134, width=60)]
+        cue, = expression.vector(words, [_STAFF])
+        notes = [dict(onset=j, x=98 + 26 * j, length=1) for j in range(3)]
+        item, = markings.attach([_STAFF], {0: [dict(notes=notes)]}, [cue])
+        self.assertEqual((item['mark'], item['onset']), ('no-breath', 0))
+
     def test_english_opening_and_spoken_rhythm(self):
         for text, mark in [('Evenly', 'evenly'), ('Evenly with forward motion', 'evenly-with-forward-motion'),
                            ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit'),

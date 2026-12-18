@@ -414,6 +414,18 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
                         for s in spans)):
             return
     name = None
+    if cue in ('ten.', 'tenuto', 'no breath', 'strongly', 'cascading'):
+        name = 'tenuto-text' if cue.startswith('ten') else cue.replace(' ', '-')
+        if cue == 'ten.' and not (re.search('italic|oblique', font, re.I) or font.startswith('CIDFont+')):
+            return
+        if any(s['font'] == font and s.get('type') != 3 and s.get('opacity') != 0 and s['chars']
+               and abs(s['chars'][0][2][1] - chars[0][2][1]) < 0.1 * size
+               and size < abs(s['chars'][0][2][0] - chars[0][2][0]) < 9 * size
+               and any(chr(c[0]).isalpha() for c in s['chars']) for s in spans):
+            return
+        x0, y = chars[0][2]
+        yield _entry(name, (x0 + chars[-1][3][2]) / 2, y - size * 0.33, size)
+        return
     if cue in ('tutti', '(tutti)', '( tutti )'):
         name = 'tutti'
     elif cue in ('(stagger breathing)', 'stagger breathing'):

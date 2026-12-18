@@ -88,6 +88,7 @@ DIRECTIONS = {
     'senza-ritardando': 'senza rit.',
     'ritenuto': 'ritenuto', 'tempo-primo': 'Tempo primo', 'piu-mosso': 'più mosso',
     'meno-mosso': 'meno mosso', 'dolce': 'dolce', 'espressivo': 'espressivo',
+    'tenuto-text': 'tenuto', 'no-breath': 'no breath', 'strongly': 'strongly', 'cascading': 'cascading',
     'cantabile': 'cantabile', 'marcato': 'marcato', 'legato': 'legato',
     'leggiera-con-moto': 'leggiera con moto', 'leggiero-con-moto': 'leggiero con moto',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
@@ -265,6 +266,21 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                          and e.get('lyrics') and abs(e['x'] - symbol['x']) < abs(event['x'] - symbol['x'])]
             if following:
                 event = min(following, key=lambda e: e['onset'])
+        if mark == 'cascading':
+            # A held upper note can share the first beat of a descending passage in the lower voice.
+            notes = bars[bi]['notes']
+            for start in notes:
+                if start['onset'] != event['onset'] or start.get('midi') is None:
+                    continue
+                if any(n.get('voice', 1) == start.get('voice', 1) and n['onset'] == start['onset'] + start['length']
+                       and n.get('midi') is not None and n['midi'] < start['midi'] for n in notes):
+                    return bi, start
+        if mark in ('no-breath', 'tenuto-text', 'strongly'):
+            # Two heads at one onset can sit on opposite sides of a shared stem.
+            for note in bars[bi]['notes']:
+                if (note.get('voice', 1) == preferred and note['onset'] == event['onset']
+                        and 'x' in note and abs(note['x'] - event['x']) <= 1.5 * space):
+                    return bi, note
         if mark == 'tutti' and event.get('tie_stop'):
             # A soloist can hold a tied note through the rest before the full choir enters.
             entries = [candidate for candidate in candidates if candidate[1] == bi
