@@ -65,6 +65,13 @@ class TestReference(unittest.TestCase):
         words = [m['text'] for m in reference(page)['marks']]
         self.assertEqual(words, ['poco a poco cresc.', 'dim. poco a poco', 'più cres.'])
 
+    def test_extent_with_a_ligature(self):
+        span = _span('Times-Italic', 'poco a poco cresc. al ﬁne')
+        item, = _labels([span])
+        self.assertEqual((item['text'], item['suffix']), ('poco a poco cresc.', 'al fine'))
+        span['chars'][-1] = _span('Times-Italic', 'e', y=75)['chars'][0]
+        self.assertNotIn('suffix', _labels([span])[0])
+
     def test_separate_staves_in_one_run(self):
         span = _span('Times-Italic', 'poco ')
         span['chars'].extend(_span('Times-Italic', 'dim.', y=85)['chars'])

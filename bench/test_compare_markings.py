@@ -12,6 +12,12 @@ from bench.compare_markings import compare, evaluate
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_missing_extent_of_a_change(self):
+        note = dict(mark='cresc.', text='poco a poco cresc.', x=10, y=25)
+        full = dict(note, suffix='al fine')
+        self.assertEqual(compare([full], [note]), ([full], [note]))
+        self.assertEqual(compare([full], [full]), ([], []))
+
     def test_images_in_score_directories(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

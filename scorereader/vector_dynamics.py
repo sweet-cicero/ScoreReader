@@ -1,6 +1,7 @@
 """Read dynamic marks from music fonts, text, and straight PDF strokes."""
 from __future__ import annotations
 
+import re
 from itertools import chain
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_mark
@@ -95,23 +96,26 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
                 # With a trailing modifier, the p descenders can lower the OCR baseline.
                 end = w['x1']
                 bottom = w['bottom']
-                if ' ' not in raw:
-                    tail = []
-                    for candidate in sorted((p for p in words if p['x0'] >= end
-                                             and p['x0'] < end + 16 * height
-                                             and abs(p['top'] - w['top']) < 0.35 * height), key=lambda p: p['x0']):
-                        if candidate['x0'] - (tail[-1]['x1'] if tail else end) > 1.3 * height:
-                            break
-                        tail.append(candidate)
-                        phrase = ' '.join([raw] + [p['text'] for p in tail])
-                        if word_mark(phrase) == mark:
+                tail = []
+                for candidate in sorted((p for p in words if p['x0'] >= end
+                                         and p['x0'] < end + 16 * height
+                                         and abs(p['top'] - w['top']) < 0.35 * height), key=lambda p: p['x0']):
+                    if candidate['x0'] - (tail[-1]['x1'] if tail else end) > 1.3 * height:
+                        break
+                    tail.append(candidate)
+                    phrase = ' '.join([raw] + [p['text'] for p in tail])
+                    if word_mark(phrase) == mark:
+                        suffix = ' '.join(p['text'] for p in tail)
+                        if re.fullmatch(r'al fine[.!]?', suffix, re.I):
+                            item['suffix'] = suffix
+                        else:
                             raw = phrase
-                            modifiers.update(map(id, tail))
-                            end = candidate['x1']
-                            bottom = max(bottom, *(p['bottom'] for p in tail))
-                            break
-                        if len(tail) == 3:
-                            break
+                        modifiers.update(map(id, tail))
+                        end = candidate['x1']
+                        bottom = max(bottom, *(p['bottom'] for p in tail))
+                        break
+                    if len(tail) == 3:
+                        break
                 if word_mark(w['text']) == mark and start == w['x0'] and end == w['x1']:
                     raw = w['text']
                 item.update(text=raw, box=[start, w['top'], end, bottom])

@@ -33,7 +33,7 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         delta = max(delta, abs(ref['x2'] - mark['x2']))
     size = ref.get('size', 16)
     tolerance = max(2, size * (0.5 if scan else 0.20))
-    for field in (*EVENT_FIELDS, 'ison', 'text', 'parentheses', 'pass_number'):
+    for field in (*EVENT_FIELDS, 'ison', 'text', 'suffix', 'parentheses', 'pass_number'):
         if field in ref and ref[field] != mark.get(field):
             return float('inf')
     return delta / tolerance

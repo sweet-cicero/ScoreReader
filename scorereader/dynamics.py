@@ -19,7 +19,8 @@ def word_mark(text: str) -> str | None:
     if (text.startswith('(') and text.endswith(')')) or (text.startswith('[') and text.endswith(']')):
         text = text[1:-1]
     match = re.fullmatch(r'(?:(?:pi[uù]|poco|molto|sempre|gradual|poco a poco) )?'
-                         r'(cres(?:c(?:endo)?)?|decres(?:c(?:endo)?)?|dim(?:in(?:uendo)?)?)\.?(?: poco a poco)?', text, re.I)
+                         r'(cres(?:c(?:endo)?)?|decres(?:c(?:endo)?)?|dim(?:in(?:uendo)?)?)\.?(?: poco a poco)?'
+                         r'(?: al fine[.!]?)?', text, re.I)
     if not match:
         return None
     word = match[1].lower()
@@ -3076,6 +3077,11 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if mark in WORDS:
             if symbol.get('text'):
                 record['text'] = direction['text'] = word_text(symbol)
+                # Keep the extent of the change separate from its name. Print both as one instruction.
+                suffix = symbol.get('suffix')
+                if isinstance(suffix, str) and re.fullmatch(r'al fine[.!]?', suffix, re.I):
+                    record['suffix'] = suffix
+                    direction['text'] += ' ' + suffix
             if 'box' in symbol:
                 record['box'] = list(map(float, symbol['box']))
         if last is not None:

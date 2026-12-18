@@ -29,6 +29,7 @@ _SYMBOLS = {
 _SMUFL_CODES = {0xE520: 'p', 0xE522: 'f', 0xE52B: 'pp'}
 _WORD = re.compile(r'\b((?:de)?cresc?|dim(?:in)?)\.', re.I)
 _PREFIX = re.compile(r'(?:poco\s+a\s+poco|poco|pi[uù]|molto|sempre|gradual)\s+$', re.I)
+_EXTENT = re.compile(r'\s+(al\s+(?:fi|ﬁ)ne\b[.!]?)', re.I)
 _SUFFIX = re.compile(r'\s+poco\s+a\s+poco\b', re.I)
 
 
@@ -85,16 +86,20 @@ def _italic_runs(spans: list[dict]):
         yield run
 
 
+def _continuous(chars, size):
+    # A PDF can store letters from different staves in the same text run.
+    return all(abs(a[2][1] - b[2][1]) <= 0.15 * size and abs(a[3][2] - b[2][0]) <= size
+               for a, b in zip(chars, chars[1:]))
+
+
 def _wording(text, match, chars, size):
     """Check the printed wording without moving the center of the abbreviation."""
     prefix = _PREFIX.search(text[:match.start()])
     suffix = _SUFFIX.match(text, match.end())
     start = prefix.start() if prefix else match.start()
     end = suffix.end() if suffix else match.end()
-    # One PDF text run can contain unrelated directions on different staves.
-    for a, b in zip(chars[start:end - 1], chars[start + 1:end]):
-        if abs(a[2][1] - b[2][1]) > 0.15 * size or abs(a[3][2] - b[2][0]) > size:
-            return match[0]
+    if not _continuous(chars[start:end], size):
+        return match[0]
     return ' '.join(text[start:end].split())
 
 
@@ -127,9 +132,13 @@ def _labels(spans: list[dict]) -> list[dict]:
             if abs(start[2][1] - end[2][1]) <= 0.15 * size:
                 name = match[0].lower()
                 mark = {'cres.': 'cresc.', 'decres.': 'decresc.', 'dimin.': 'dim.'}.get(name, name)
-                marks.append(dict(mark=mark, text=_wording(text, match, chars, size),
-                                  x=(start[2][0] + end[3][2]) / 2,
-                                  y=start[2][1] - 0.2 * size, size=size))
+                # A typesetter can use a single glyph for the first two letters of "fine".
+                extent = _EXTENT.match(text, match.end())
+                entry = dict(mark=mark, text=_wording(text, match, chars, size),
+                             x=(start[2][0] + end[3][2]) / 2, y=start[2][1] - 0.2 * size, size=size)
+                if extent and _continuous(chars[match.end() - 1:extent.end()], size):
+                    entry['suffix'] = ' '.join(extent[1].replace('ﬁ', 'fi').split())
+                marks.append(entry)
     return marks
 
 

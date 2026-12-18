@@ -150,6 +150,26 @@ class DynamicsExport(unittest.TestCase):
         for text in printed:
             self.assertIn(f'"_{text}"C', abc)
 
+    def test_crescendo_to_the_end(self):
+        from scorereader.dynamics import attach
+        from scorereader.vector_dynamics import text_marks
+
+        words = [dict(text=t, x0=10 + 23 * j, x1=30 + 23 * j, top=50, bottom=60)
+                 for j, t in enumerate('poco a poco cresc. al fine'.split())]
+        changes, lyrics = text_marks(words)
+        self.assertEqual(lyrics, [])
+        change, = changes
+        self.assertEqual((change['text'], change['suffix']), ('poco a poco cresc.', 'al fine'))
+        staff = dict(lines=[80, 90, 100, 110, 120], x0=0, x1=250)
+        bar = dict(key=0, clef='G', notes=[_note(0, 4, 1, 'C', 4, x=53)])
+        record, = attach([staff], {0: [bar]}, changes)
+        self.assertEqual(record['suffix'], 'al fine')
+        abc, root = self.check_score([[bar]])
+        self.assertEqual(root.findtext('.//words'), 'poco a poco cresc. al fine')
+        self.assertIn('"^poco a poco cresc. al fine"C', abc)
+        words[-1]['top'] += 45
+        self.assertEqual(text_marks(words)[1], words[-2:])
+
     def test_dynamic_modifier_after_the_mark(self):
         from scorereader.vector_dynamics import text_marks
 
