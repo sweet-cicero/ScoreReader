@@ -287,3 +287,14 @@ if __name__ == '__main__':
     test_ties_across_a_barline()
     test_wedge_between_slur_and_punch_hole()
     print('Hairpin tests passed.')
+
+
+def test_slur_above_a_beam() -> None:
+    grey = np.full((145, 220), 255, np.uint8)
+    cv2.ellipse(grey, (73, 39), (52, 6), 0, 230, 356, 0, 2)
+    cv2.line(grey, (40, 50), (118, 39), 0, 7)
+    cv2.line(grey, (40, 50), (40, 121), 0, 2)
+    cv2.line(grey, (118, 39), (118, 94), 0, 2)
+    staves = [dict(rows=[62, 82, 102, 122, 142])]
+    for image in (grey, cv2.flip(grey, 1)):
+        assert detect(dict(space=20, grey=image), staves) == []

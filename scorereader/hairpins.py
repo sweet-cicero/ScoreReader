@@ -43,6 +43,14 @@ def _shape(piece: np.ndarray, space: float) -> tuple[str, float] | None:
     runs = np.count_nonzero(piece[1:] & ~piece[:-1], axis=0) + piece[0]
     if np.mean((runs[opened] == 2) & keep[opened]) < 0.61:
         return None
+    # A slur can meet a thick beam above a pair of eighth notes.
+    if width < 5 * space:
+        arms = piece[:, opened & (runs == 2)].T
+        changes = np.diff(np.pad(arms.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+        widths = (np.where(changes == -1)[1] - np.where(changes == 1)[1]).reshape(-1, 2)
+        thin, thick = sorted(np.median(widths, axis=0))
+        if thick >= 0.32 * space and thick > 2.5 * thin:
+            return None
     middle = (basis @ ends).mean(axis=1).round().astype(int).clip(0, height - 1)
     if np.mean(piece[middle[opened], np.flatnonzero(opened)]) > 0.17:
         return None
