@@ -117,6 +117,40 @@ class TempoTest(unittest.TestCase):
         ink[:, 111:] = 0
         self.assertFalse(list(changes(ink, [staff])))
 
+    def test_rit_with_a_tall_capital_and_narrow_cross(self):
+        ink = np.zeros((160, 250), np.uint8)
+        staff = dict(x0=10, x1=235, rows=[125, 155, 185, 215, 245])
+        cv2.rectangle(ink, (40, 45), (48, 98), 1, -1)
+        cv2.ellipse(ink, (59, 58), (17, 12), 0, 0, 360, 1, 4)
+        cv2.line(ink, (52, 70), (77, 96), 1, 5)
+        cv2.rectangle(ink, (83, 80), (90, 97), 1, -1)
+        cv2.rectangle(ink, (104, 59), (108, 98), 1, -1)
+        cv2.rectangle(ink, (97, 73), (115, 78), 1, -1)
+        cv2.rectangle(ink, (124, 90), (130, 97), 1, -1)
+        mark, = changes(ink, [staff])
+        self.assertEqual(mark['text'], 'Rit.')
+        ink[:, 123:] = 0
+        self.assertFalse(list(changes(ink, [staff])))
+
+    def test_parentheses_touch_the_r_and_the_staff(self):
+        ink = np.zeros((140, 220), np.uint8)
+        staff = dict(x0=10, x1=210, rows=[96, 120, 144, 168, 192])
+        cv2.ellipse(ink, (59, 74), (12, 17), 0, 90, 260, 1, 3)
+        cv2.line(ink, (60, 66), (60, 90), 1, 3)
+        cv2.line(ink, (60, 72), (76, 66), 1, 3)
+        cv2.rectangle(ink, (84, 72), (89, 86), 1, -1)
+        cv2.rectangle(ink, (80, 83), (95, 86), 1, -1)
+        cv2.circle(ink, (86, 63), 2, 1, -1)
+        cv2.rectangle(ink, (105, 58), (110, 86), 1, -1)
+        cv2.rectangle(ink, (99, 67), (116, 72), 1, -1)
+        cv2.rectangle(ink, (122, 79), (127, 85), 1, -1)
+        cv2.ellipse(ink, (134, 74), (10, 18), 0, -90, 90, 1, 3)
+        mark, = changes(ink, [staff])
+        self.assertEqual(mark['text'], '(rit.)')
+        ink[:, 132:] = 0
+        mark, = changes(ink, [staff])
+        self.assertEqual(mark['text'], 'rit.')
+
     def test_joined_ri_before_dim(self):
         ink = np.zeros((100, 300), np.uint8)
         staff = dict(x0=10, x1=290, rows=[90, 110, 130, 150, 170])

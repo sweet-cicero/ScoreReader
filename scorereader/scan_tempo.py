@@ -156,18 +156,40 @@ def _initial(parts: list, cross: list):
     """Use the dot above the i to distinguish a small r from a capital R."""
     x, y, _, height, _ = cross
     for ix, iy, iw, ih, _ in parts:
-        if not (-0.2 * height < x - ix - iw < 0.4 * height and 0.1 * height < iw < 0.58 * height
+        if not (-0.2 * height < x - ix - iw < 0.4 * height and 0.1 * height < iw < 0.64 * height
                 and 0.3 * height < ih < 0.8 * height and abs(iy + ih - y - height) < 0.22 * height):
             continue
         dotted = any(abs(a + w / 2 - ix - iw / 2) < 0.18 * height and 0.1 * height <= w < 0.34 * height
                      and 0.1 * height <= h < 0.34 * height and y - 0.15 * height < b < iy - 0.15 * height
                      for a, b, w, h, _ in parts)
         for a, b, w, h, _ in parts:
-            if not (0.62 * height < h <= 1.35 * height and abs(y + height - b - h) <= 0.24 * height
-                    and -0.16 * height <= ix - a - w <= 0.4 * height and 0.35 * height < w < 1.2 * height):
+            if not (0.62 * height < h <= 1.45 * height and abs(y + height - b - h) <= 0.24 * height
+                    and -0.16 * height <= ix - a - w <= 0.4 * height and 0.35 * height < w < 1.3 * height):
                 continue
             if dotted or (w >= 0.7 * height and h >= 0.9 * height):
                 return a, b, h, 'rit.' if dotted else 'Rit.'
+    return None
+
+
+def _parentheses(strip, parts, first, period, space):
+    """Check for an opening curve joined to the r and a closing curve after the period."""
+    x, y, height, text = first
+    if text != 'rit.' or height < 1.1 * space:
+        return None
+    start = strip[y:y + height, x:x + round(0.42 * height)]
+    if (not start.size or start[:height // 10, :max(1, height // 10)].any()
+            or not start[height // 3:2 * height // 3, :height // 6].any()
+            or not start[:height // 4, height // 5:].any()):
+        return None
+    for a, b, w, h, _ in parts:
+        if not (0 < a - period < 0.55 * space and abs(b - y) < 0.3 * space
+                and abs(h - height) < 0.3 * space and 0.18 * h < w < 0.6 * h):
+            continue
+        end = strip[b:b + h, a:a + w]
+        if (end[:h // 5, :w // 2].any() and end[-h // 5:, :w // 2].any()
+                and end[h // 3:2 * h // 3, 2 * w // 3:].any()
+                and not end[h // 3:2 * h // 3, :w // 3].any()):
+            return a + w
     return None
 
 
@@ -316,14 +338,17 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False):
                 continue
             for cross in parts:
                 a, b, width, height, _ = cross
-                if not (0 <= x - a - width <= 0.55 * space and 0.7 * space < width < 1.5 * space
+                if not (0 <= x - a - width <= 0.55 * space and 0.62 * space < width < 1.5 * space
                         and space < height < 2.2 * space and 0.5 * height < y + h / 2 - b < height
                         and _cross(strip[b:b + height, a:a + width])):
                     continue
                 initial = _initial(parts, cross)
                 if initial:
                     rx, ry, rh, text = initial
-                    x0, x1 = rx + left, x + w + left
+                    close = _parentheses(strip, parts, initial, x + w, space)
+                    if close:
+                        text = '(rit.)'
+                    x0, x1 = rx + left, (close or x + w) + left
                     y0, y1 = min(b, ry) + top, max(b + height, ry + rh) + top
                     yield dict(mark='ritardando', text=text, staff=i, target_x=x0 + space,
                                x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
