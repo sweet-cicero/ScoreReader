@@ -239,6 +239,24 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(len(root.findall('.//direction')), 4)
         self.assertEqual(first['dynamics'][0]['voice'], 2)
 
+    def test_hairpin_modifier_follows_the_correct_voice(self):
+        from scorereader.dynamics import attach
+
+        staff = dict(lines=[100, 110, 120, 130, 140], x0=0, x1=300)
+        notes = [_note(0, 4, 1, 'G', 4, x=50)]
+        notes.extend(_note(j, 1, 2, 'C', 4, x=50 + 50 * j) for j in range(4))
+        bar = dict(key=0, clef='G', notes=notes)
+        wedge = dict(mark='crescendo', x=100, x2=150, y=166, modifier='poco')
+        record, = attach([staff], {0: [bar]}, [wedge])
+        self.assertEqual(record['modifier'], 'poco')
+        word, = bar['markings']
+        self.assertEqual((word['voice'], word['onset'], word['placement']), (2, 1, 'below'))
+        for parts in ([[bar]], explode_voices([[bar]], {})[0]):
+            abc, root = self.check_score(parts)
+            self.assertEqual(abc.count('"_poco"'), 1)
+            self.assertEqual(root.findtext('.//words'), 'poco')
+            self.assertEqual(len(root.findall('.//wedge')), 2)
+
     def test_inline_wedge_positions(self):
         bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'C', 4) for i in range(4)],
                    dynamics=[_mark('crescendo', 1, number=1), _mark('crescendo-stop', 3, number=1)])

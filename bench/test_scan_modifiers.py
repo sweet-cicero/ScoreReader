@@ -15,6 +15,29 @@ def _words():
 
 
 class ScanModifierTest(unittest.TestCase):
+    def test_hairpin_and_nearby_tempo_change(self):
+        staff = dict(lines=[100, 110, 120, 130, 140], x0=20, x1=330)
+        mark = dict(mark='crescendo', x=40, x2=94, y=73)
+        words = [dict(text='poco', x0=102, x1=147, top=60, bottom=80)]
+        scan_modifiers.hairpin_words(words, [mark], [staff])
+        self.assertEqual(mark.pop('modifier'), 'poco')
+        words.append(dict(text='rit.', x0=155, x1=190, top=60, bottom=80))
+        scan_modifiers.hairpin_words(words, [mark], [staff])
+        self.assertNotIn('modifier', mark)
+
+    def test_hairpin_with_damaged_text_needs_two_parallel_copies(self):
+        rows = (40, 200, 360, 520)
+        ink = np.zeros((670, 330), np.uint8)
+        for y in rows[:3]:
+            cv2.putText(ink, 'poco', (112, y + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.84, 1, 2)
+        words = [dict(text=t, x0=34, x1=183, top=y - 15, bottom=y + 17)
+                 for t, y in zip(('~poco', '=poco', '~pogo'), rows)]
+        staves = [dict(rows=[y + 42 + j * 14 for j in range(5)], x0=10, x1=320, system=0) for y in rows]
+        for count, expected in [(1, [0]), (3, [0, 1, 2])]:
+            hairpins = [dict(mark='crescendo', x=35, x2=108, y=y) for y in rows]
+            scan_modifiers.hairpin_words(words[:count], hairpins, staves, ink)
+            self.assertEqual([j for j, m in enumerate(hairpins) if 'modifier' in m], expected)
+
     def test_two_uncertain_copies_need_open_and_closed_letter_shapes(self):
         words = _words()
         words[1]['text'], words[3]['text'] = 'poce', 'poes'

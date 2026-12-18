@@ -3539,6 +3539,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
     width = max(staff['number'] for staff in staves) + 1
     if width >= 3:
         _choir_clefs(staves, clefs, words, width, opening_layout)
+    if wedges:
+        from .scan_modifiers import hairpin_words
+
+        hairpin_words(words, wedges, staves)
     text_dynamics, words = vector_dynamics.text_marks(words)
     for staff in staves:
         if repeats[staff['index']]:

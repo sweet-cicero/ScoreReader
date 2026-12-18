@@ -893,6 +893,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             if not phrase:
                 continue
             end, mark, text = phrase
+            if mark == 'poco':
+                # This modifier needs a hairpin or a complete change instruction.
+                continue
             # A separate PDF glyph can supply the final period of a tempo.
             if (mark in _TEMPOS and end < len(row) and row[end]['text'] == '.' and not text.endswith('.')
                     and row[end]['x0'] - row[end - 1]['x1'] <= 0.15 * (word['bottom'] - word['top'])):
@@ -1978,6 +1981,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         # The symbol reader handles short levels such as f. OCR can confuse these with music glyphs.
         changes, _ = text_marks(words)
         scan_modifiers.extend(words, changes, ink)
+        scan_modifiers.hairpin_words(words, dynamic_marks, staves, ink)
         dynamic_marks.extend(m for m in changes if m['mark'] in WORDS)
         for word in _dim_words(ink, layers['space'], staves):
             existing = next((m for m in dynamic_marks if word['x0'] <= m['x'] <= word['x1']

@@ -3085,6 +3085,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if 'box' in symbol:
                 record['box'] = list(map(float, symbol['box']))
         if last is not None:
+            # Place the printed modifier with its hairpin in the same voice.
+            modifier = symbol.get('modifier')
+            if isinstance(modifier, str) and modifier.lower() == 'poco':
+                record['modifier'] = modifier
+                bars[first.bar].setdefault('markings', []).append(
+                    dict(mark='poco', text=modifier, onset=first.onset, voice=first.voice, placement=side))
             # MusicXML distinguishes simultaneous wedges by number within each part.
             used = {n for start, end, n in spans.get(i, ()) if start < last.time and first.time < end}
             number = next(n for n in range(1, len(used) + 2) if n not in used)
