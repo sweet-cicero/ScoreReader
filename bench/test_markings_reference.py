@@ -178,6 +178,13 @@ class ReferenceTest(unittest.TestCase):
         x = 5 * len(prefix) + 2.5 * len(command)
         self.assertEqual(row['marks'], [dict(mark='repeat', x=x, y=73.4, size=20)])
 
+    def test_tempo_with_a_definition_in_a_footnote(self):
+        row = _page([_run('Times-Bold', 'Largo*', y=40),
+                     _run('Times', '*Largo: a slow and dignified tempo', y=300),
+                     _run('Times', 'Largo', y=420)])
+        self.assertEqual(row['marks'], [dict(mark='largo', x=15, y=33.4, size=20),
+                                        dict(mark='largo', x=12.5, y=413.4, size=20)])
+
     def test_ritardando_in_a_definition(self):
         row = _page([_run('Times', 'means ('), _run('Times-Italic', 'ritardando', x=35),
                      _run('Times', ', slow down)', x=85), _run('Times', 'ritardando', y=160),

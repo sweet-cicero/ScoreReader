@@ -399,6 +399,14 @@ def _above_staff(entry: dict, groups: dict) -> bool:
 def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: list[dict]):
     text = ''.join(chr(c[0]) for c in chars)
     cue = text.strip().lower()
+    # A footnote can define a term that has an asterisk in the score.
+    if cue.startswith('*') and ':' in cue:
+        term, _, meaning = cue[1:].partition(':')
+        if (_PHRASE.fullmatch(term.strip()) and len(meaning.split()) >= 3
+                and any(s['chars'] and s.get('type') != 3 and s.get('opacity') != 0
+                        and ''.join(chr(c[0]) for c in s['chars']).strip().lower().startswith(term.strip() + '*')
+                        for s in spans)):
+            return
     name = None
     if cue in ('tutti', '(tutti)', '( tutti )'):
         name = 'tutti'
