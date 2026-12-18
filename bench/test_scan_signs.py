@@ -40,6 +40,32 @@ def test_sloped_natural_and_meter_digit():
     assert other.get('sign') is None
 
 
+def test_distant_natural_on_the_same_pitch():
+    layers = _scene()
+    note = _note(layers, 370, 144, 'up')
+    _natural(layers['bare'], 254, 144)
+    recover(layers, [note])
+    assert note['sign'] == 0
+
+
+def test_distant_sign_beside_a_clef_or_on_another_pitch():
+    for x, y in ((112, 144), (240, 156)):
+        layers = _scene()
+        note = _note(layers, x + 116, 144, 'up')
+        _natural(layers['bare'], x, y)
+        recover(layers, [note])
+        assert note.get('sign') is None
+
+
+def test_do_not_copy_a_natural_to_a_second_note():
+    layers = _scene()
+    notes = [_note(layers, x, 144, 'up') for x in (300, 380)]
+    _natural(layers['bare'], 264, 144)
+    recover(layers, notes)
+    assert notes[0]['sign'] == 0
+    assert notes[1].get('sign') is None
+
+
 def test_ignore_a_loop_in_a_tall_clef_before_a_chord():
     layers = _scene()
     ink = layers['bare']

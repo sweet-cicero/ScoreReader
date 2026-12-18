@@ -7,16 +7,17 @@ from . import scan_graces, sign_pairs
 from .scan_chords import _openings
 
 
-def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float):
+def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide: bool = False):
     """Remove the slant of a handwritten natural. Look for a box with two opposite extensions."""
     # Normalize each staff space to 32 pixels. The top of a sloped stroke is to the right.
     step = space / 32
-    mat = np.float32([[step, -step / 2, x - 100 * step], [0, step, y - 56 * step]])
-    patch = cv2.warpAffine(bare, mat, (136, 112), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+    anchor = 160 if wide else 128
+    mat = np.float32([[step, -step / 2, x - (anchor - 28) * step], [0, step, y - 56 * step]])
+    patch = cv2.warpAffine(bare, mat, (anchor + 8, 112), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
     _, _, stats, centers = cv2.connectedComponentsWithStats((patch == 0).astype(np.uint8), connectivity=4)
     for (_, _, w, h, area), (u, v) in zip(stats[1:], centers[1:]):
         if not (12 <= w <= 31 and 10 <= h <= 24 and 0.54 * w * h <= area <= 510
-                and 30 <= u <= 97 and abs(v - 56) <= 14):
+                and 30 <= u <= anchor - 31 and abs(v - 56) <= 14):
             continue
         a, b = round(u), round(v)
         box = patch[b - 37:b + 38, a - 30:a + 31]
@@ -28,7 +29,7 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float):
                     or np.count_nonzero(view[15:33, 5:28].any(axis=1)) < 15):
                 break
         else:
-            cx = x + (u - 128 - (v - 56) / 2) * step
+            cx = x + (u - anchor - (v - 56) / 2) * step
             cy = y + (v - 56) * step
             # Include both digits of a meter when the lower digit has an opening.
             core = bare[max(0, round(cy - 2.4 * space)):round(cy + 2.4 * space),
@@ -42,6 +43,24 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float):
             stats = cv2.connectedComponentsWithStats((strip != 0).astype(np.uint8))[2]
             if not any(height > 5 * space for height in stats[1:, cv2.CC_STAT_HEIGHT]):
                 return cx, cy
+
+
+def _natural_before_note(bare, note, staff, heads):
+    """Check which note follows a handwritten natural."""
+    space = staff['space']
+    natural = _sloped_natural(bare, note['cx'], note['cy'], space, wide=True)
+    if not natural:
+        return False
+    cx, cy = natural
+    if note['cx'] - cx <= 3 * space:
+        return True
+    # A distant sign must agree with the pitch and follow the key signature.
+    row = staff['rows'][2] - round(note['place']) * space / 2
+    if cx < staff.get('x0', 0) + 6 * space or abs(cy - row) >= 0.25 * space:
+        return False
+    # An earlier note on the same line or space can own this sign.
+    return not any(h['staff'] == note['staff'] and cx < h['cx'] < note['cx'] - 0.5 * space
+                   and round(h['place']) == round(note['place']) for h in heads)
 
 
 def _lower_second(bare, note, space, heads):
@@ -330,7 +349,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if lower:
             heads.append(lower)
             continue
-        if _sloped_natural(bare, note['cx'], note['cy'], space):
+        if _natural_before_note(bare, note, staff, heads):
             note['sign'] = 0
         elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
             note['sign'] = 1
