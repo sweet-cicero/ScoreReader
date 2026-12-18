@@ -40,6 +40,14 @@ class TempoChangeTest(unittest.TestCase):
         record, = markings.attach([staff], {0: bars}, [_change(89)])
         self.assertEqual((record['bar'], record['onset']), (0, 2))
 
+    def test_broaden_starts_on_a_pickup(self):
+        staff = dict(_staff(100), barlines=[0, 140, 400])
+        bars = [dict(notes=[_note(84, 0, 0.5), _note(119, 0.5, 0.5)]), dict(notes=[_note(160)])]
+        word = dict(text='broaden', x0=114, x1=166, top=70, bottom=84)
+        change, = expression.vector([word], [staff])
+        record, = markings.attach([staff], {0: bars}, [change])
+        self.assertEqual((record['mark'], record['bar'], record['onset']), ('broaden', 0, 0.5))
+
     def test_scanned_change_over_a_new_meter(self):
         staff = dict(rows=[100, 110, 120, 130, 140], x0=0, x1=400, barlines=[120])
         for left, expected in [(116, (1, 0)), (86, (0, 2))]:

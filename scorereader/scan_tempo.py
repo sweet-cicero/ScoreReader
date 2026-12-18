@@ -75,6 +75,53 @@ def _rising_phrase(ink, words, last):
                 return
 
 
+def _confirm(ink, first, last, expected, *, right=None, scale=1.0):
+    """Read a short instruction on a separate line without the surrounding lyrics."""
+    from .ocr import _line
+
+    left = max(0, round(first['x0']))
+    crop = ink[first['top']:first['bottom'], left:right or round(last['x1'])]
+    if not crop.size:
+        return False
+    h, w = crop.shape
+    transform = np.float32([[scale, 0, 15], [0, scale, 12]])
+    tile = cv2.warpAffine(255 - 255 * crop, transform, (round(w * scale) + 30, round(h * scale) + 24),
+                          borderValue=255)
+    try:
+        retry = _line(tile, lang='eng', psm='7')
+    except OSError:
+        return False
+    text = ' '.join(item[0] for item in retry).replace('( ', '(').replace(' )', ')')
+    return text.lower() == expected.lower() and all(item[3] >= 40 for item in retry)
+
+
+def _retry_short(ink, words, word):
+    """Check damaged letters and punctuation before accepting a tempo or repeat instruction."""
+    text = word['text'].lower()
+    if len(text) == 5 and text.startswith('la') and text.endswith('go') and text != 'largo':
+        if _confirm(ink, word, word, 'Largo'):
+            word['text'] = 'Largo'
+    elif text in ('time!', 'time.'):
+        h = word['bottom'] - word['top']
+        if (any(w['text'].lower() == 'last' and 0 <= word['x0'] - w['x1'] < h
+                and abs(w['bottom'] - word['bottom']) < 0.25 * h for w in words)
+                and _confirm(ink, word, word, 'time:')):
+            word['text'] = 'time:'
+    elif text.startswith('(bro') and 6 <= len(text) <= 10 and not text.endswith(')'):
+        # The last letter and the closing parenthesis can fall outside the first crop.
+        h = word['bottom'] - word['top']
+        end = round(word['x1'])
+        gap = ink[word['top']:word['bottom'], end:end + h]
+        if not gap.size:
+            return
+        for x, _, w, height, _ in cv2.connectedComponentsWithStats(gap)[2][1:].tolist():
+            right = end + x + w
+            if (height > 0.75 * h and 0.13 * h < w < 0.6 * h
+                    and _confirm(ink, word, word, '(broaden)', right=right, scale=1.5)):
+                word.update(text='(broaden)', x1=right)
+                break
+
+
 def _retry_italics(ink, words, first):
     """Check a damaged italic letter against a second reading of the complete phrase."""
     from .ocr import _line
@@ -83,10 +130,16 @@ def _retry_italics(ink, words, first):
     if text.startswith('legg'):
         row = sorted((w for w in words if w['x0'] >= first['x1'] and w['top'] == first['top']
                       and w['bottom'] == first['bottom']), key=lambda w: w['x0'])
-        if [w['text'].lower() for w in row[:2]] != ['con', 'moto']:
+        if len(row) < 2 or row[0]['text'].lower() != 'con':
             return
         last = row[1]
         names = ('leggiera', 'leggiero')
+        tail = last['text'].lower()
+        if tail != 'moto':
+            if (text in names and len(tail) == 4 and sum(a != b for a, b in zip(tail, 'moto')) == 1
+                    and _confirm(ink, first, last, text + ' con moto')):
+                last['text'] = 'moto'
+            return
     else:
         last = first
         names = ('sostenuto',)
@@ -109,6 +162,7 @@ def _retry_italics(ink, words, first):
 def restore_words(ink, words: list[dict]) -> None:
     """Check the spaces around single letters that OCR can join to a tempo or omit."""
     for word in words.copy():
+        _retry_short(ink, words, word)
         text = word['text']
         if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,') and _final_period(ink, word):
             word['text'] = text.rstrip(',') + '.'

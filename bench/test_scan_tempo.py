@@ -49,6 +49,35 @@ class TempoTest(unittest.TestCase):
             mark, = vector(words, staves)
             self.assertEqual(mark['text'], label)
 
+    def test_retry_short_instruction(self):
+        ink = np.zeros((80, 260), np.uint8)
+        for first, retry, expected in [
+                ('Laxgo', 'Largo', 'Largo'),
+                ('Last time!', 'time:', 'Last time:'),
+                ('Last time!', 'time!', 'Last time!'),
+                ('First time!', 'time:', 'First time!'),
+                ('leggiera con molo', 'leggiera con moto', 'leggiera con moto'),
+                ('leggiera con molo', 'leggiero con moto', 'leggiera con molo')]:
+            words = [dict(text=t, top=20, bottom=44, x0=15 + 70 * i, x1=78 + 70 * i)
+                     for i, t in enumerate(first.split())]
+            with patch('scorereader.ocr._line', return_value=[(t, 0, 0, 90) for t in retry.split()]):
+                restore_words(ink, words)
+            self.assertEqual(' '.join(w['text'] for w in words), expected)
+
+    def test_clipped_tempo_requires_closing_parenthesis(self):
+        from scorereader.expression import normalize
+
+        ink = np.zeros((70, 220), np.uint8)
+        word = dict(text='(bronder', top=12, bottom=50, x0=20, x1=160)
+        with patch('scorereader.ocr._line', return_value=[(t, 0, 0, 75) for t in ('(', 'broaden', ')')]):
+            restore_words(ink, [word])
+            self.assertEqual(word['text'], '(bronder')
+            cv2.ellipse(ink, (170, 31), (10, 17), 0, -90, 90, 1, 2)
+            restore_words(ink, [word])
+        self.assertEqual(word['text'], '(broaden)')
+        self.assertGreater(word['x1'], 175)
+        self.assertEqual(normalize(word['text']), 'broaden')
+
     def test_tempo_spacing(self):
         ink = np.zeros((32, 180), np.uint8)
         words = [dict(text='atempo', top=0, bottom=24, x0=0, x1=100)]

@@ -6,6 +6,7 @@ import re
 from .dynamics import _end, _staff
 
 ENGLISH_DIRECTIONS = {
+    'broaden': 'Broaden',
     'gently': 'Gently', 'gently-slower': 'Gently/Slower', 'gently-flowing': 'Gently flowing',
     'calmly': 'Calmly', 'calmly-but-not-too-slowly': 'Calmly, but not too slowly',
     'calmly-flowing': 'Calmly flowing', 'serene-and-spacious': 'Serene and spacious',
@@ -321,13 +322,19 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
     return None
 
 
-_TEMPO_CHANGES = frozenset(('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo'))
+_TEMPO_CHANGES = frozenset(('broaden', 'ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo'))
 
 
 def _change_x(staff: dict, bars: list[dict], symbol: dict, space: float) -> float:
     """Locate a printed tempo change near a phrase or a barline."""
     x = symbol['x']
     left = symbol['target_x']
+    if symbol['mark'] == 'broaden' and symbol.get('box'):
+        # A long instruction can start above a pickup and extend across the barline.
+        start = symbol['box'][0]
+        if x - start >= 2 * space and any(abs(n['x'] - start) <= 0.6 * space
+                                         for bar in bars for n in bar['notes'] if 'x' in n):
+            return start
     if symbol['mark'] == 'a-tempo':
         # A return to tempo can extend over the second syllable after a held note.
         notes = [n for bar in bars for n in bar['notes'] if 'x' in n and n.get('voice', 1) == 1]

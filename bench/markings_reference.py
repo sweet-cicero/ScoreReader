@@ -122,7 +122,7 @@ _ENGLISH_TEMPO = {
     'sing slowly twice', 'slowly and reverently', 'slowly and quietly reverently',
     'slowly solemnly with reverence', 'slowly solemnly with great reverence', 'not too fast smoothly',
     'jubilantly twice as fast', 'very slowly continuously flowing', 'may be sung slightly faster',
-    'broad and majestic', 'sung slowly', 'quickly with no ritard', 'maestoso slowly',
+    'broaden', 'broad and majestic', 'sung slowly', 'quickly with no ritard', 'maestoso slowly',
     'rather quickly', 'sung quickly', 'simply joyously', 'sweetly not too fast',
     'simply not too fast', 'gently joyfully', 'meditatively joyfully', 'gently not too fast',
     'meditatively moderate tempo', 'chant like',

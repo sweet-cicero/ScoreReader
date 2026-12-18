@@ -42,6 +42,12 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([clef, solo])['marks'], [])
         self.assertEqual([m['mark'] for m in _page([clef, solo, tutti])['marks']], ['chanter', 'tutti'])
 
+    def test_parenthesized_tempo_change(self):
+        staff = _run('Maestro', '%', y=110)
+        word = _run('Times-Italic', '(broaden)', x=80, size=10)
+        mark, = _page([staff, word])['marks']
+        self.assertEqual(mark['mark'], 'broaden')
+
     def test_opening_expressions(self):
         for text in ('Chant-like', 'Chant-like;'):
             mark, = _page([_run('Times-Bold', text)])['marks']
