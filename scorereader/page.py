@@ -243,6 +243,20 @@ def _reach(ink: np.ndarray, staff: dict, down: bool, limits: tuple[float, float]
     return float(most)
 
 
+def _boxed_headings(ink: np.ndarray, space: float) -> int | None:
+    """Find two section numbers in square boxes above the left end of a staff."""
+    boxes = []
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(ink.astype(np.uint8))[2][1:]:
+        if (3 * space < w < 5.5 * space and 0.9 * w <= h <= 1.1 * w and 0.04 * w * h < area < 0.3 * w * h
+                and all(ink[t, x:x + w].mean() > 0.75 for t in (y, y + h - 1))):
+            boxes.append((x, y, w))
+    for x, y, w in boxes:
+        if any(abs(x - a) < 0.3 * space and abs(w - size) < 0.3 * space and w < b - y < w + 2 * space
+               for a, b, size in boxes):
+            return int(y)
+    return None
+
+
 def _opening_margin(ink: np.ndarray, staff: dict, grey: np.ndarray | None = None) -> float:
     """Keep a metronome mark above a blank row near the first staff."""
     over = _reach(ink, staff, False, OVER)
@@ -253,6 +267,10 @@ def _opening_margin(ink: np.ndarray, staff: dict, grey: np.ndarray | None = None
     top = max(0, int(min(y for _, y in line)) - limit)
     bottom = int(max(y for _, y in line))
     if top < bottom and left < right:
+        if over >= OVER[1] * space - 1:
+            header = ink[top:bottom, max(0, left - round(2 * space)):left + round(6 * space)]
+            if header.size and (first := _boxed_headings(header, space)) is not None:
+                over = max(over, min(limit, round(line[0][1] - (top + first) + 0.4 * space)))
         beats = beat_tops(ink[top:bottom, left:right], space)
         if not beats and grey is not None:
             # The page threshold can remove a faint equals sign between the beat and the digits.

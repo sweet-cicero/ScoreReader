@@ -100,6 +100,9 @@ def ending_label(text: str) -> bool:
     return text in ('Final', 'Final:', 'FINAL:') or bool(_ENDING_LABEL.fullmatch(text))
 
 
+_SECTION_REPEAT = re.compile(
+    r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
+    r'|\(repeat “[^”]+” on (?:the )?previous page\)', re.I)
 _MARGIN_REPEAT = re.compile(
     r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
 _NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
@@ -136,7 +139,7 @@ _RUBRIC = re.compile(
 def repeat_rubric(text: str) -> bool:
     return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
                 or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
-                or text.lower() == '(repeat).')
+                or _SECTION_REPEAT.fullmatch(text) or text.lower() == '(repeat).')
 
 
 @lru_cache(maxsize=512)
@@ -475,6 +478,18 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
+    if _SECTION_REPEAT.fullmatch(text):
+        for i in reversed(range(len(staves))):
+            staff = staves[i]
+            lines = staff.get('lines', staff.get('rows'))
+            space = (lines[4] - lines[0]) / 4
+            if not staff['x0'] - space <= x0 < staff['x1']:
+                continue
+            if lines[4] < y <= lines[4] + 15 * space:
+                return dict(target_x=staff['x1'], staff=i, section_repeat=True)
+            if not i and lines[0] - 14 * space <= y < lines[0]:
+                return dict(target_x=staff['x0'], staff=i, section_repeat=True)
+        return None
     if _NEXT_ENDING.fullmatch(text):
         for i in reversed(range(len(staves))):
             staff = staves[i]

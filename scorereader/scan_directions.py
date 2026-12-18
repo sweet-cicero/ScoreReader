@@ -395,6 +395,31 @@ def _sung_counts(words, staves, space, existing, grey=None):
     return found
 
 
+def _section_repeats(words, staves, space, existing):
+    """Keep the singer and section number or the complete title from the previous page."""
+    for j, word in enumerate(words):
+        if word.text.lower() not in ('choir:', 'clergy:', 'people:', 'cantor:', '(repeat'):
+            continue
+        # Use reading order because a long title can continue on the next line.
+        for end in range(j + 4, min(j + 18, len(words)) + 1):
+            phrase = words[j:end]
+            text = expression._quotes(' '.join(t.text for t in phrase))
+            if not expression._SECTION_REPEAT.fullmatch(text):
+                continue
+            box = [min(t.x for t in phrase), min(t.y for t in phrase),
+                   max(t.x + t.w for t in phrase), max(t.y + t.h for t in phrase)]
+            left, top, right, bottom = box
+            if min(t.confidence for t in phrase) < 35 or bottom - top > 5.5 * space:
+                break
+            where = expression._repeat_target(staves, text, box)
+            if not where:
+                break
+            if not any(m['mark'] == 'repeat' and m.get('staff') == where['staff']
+                       and left <= m['x'] <= right and top <= m['y'] <= bottom for m in existing):
+                yield dict(mark='repeat', text=text, x=(left + right) / 2, y=(top + bottom) / 2, box=box, **where)
+            break
+
+
 def _combine(page, clear, staves, space, grey, existing):
     page = _without_rit(page, space)
     vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
@@ -403,6 +428,7 @@ def _combine(page, clear, staves, space, grey, existing):
     marks.extend(_repeated(grey, staves, space, existing, marks, page))
     for words in (page, clear):
         marks.extend(_sung_counts(words, staves, space, existing + marks, grey))
+        marks.extend(_section_repeats(words, staves, space, existing + marks))
     return marks
 
 

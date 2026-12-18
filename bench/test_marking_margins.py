@@ -18,6 +18,15 @@ class MarkingMarginsTest(unittest.TestCase):
     def setUp(self):
         self.grey = np.full((600, 800), 255, np.uint8)
 
+    def test_preserve_both_section_numbers_before_the_first_staff(self):
+        staff = _staff(self.grey, 300)
+        for top in (70, 175):
+            self.grey[top:top + 90, 50:140] = 0
+            self.grey[top + 2:top + 88, 52:138] = 255
+            self.grey[top + 25:top + 60, 170:480:15] = 0
+        _, (place,) = clean_page(self.grey, [staff], [[0]])
+        self.assertGreater(place['lines'][0][0] - place['top'], 230)
+
     def test_metronome_above_a_blank_band(self):
         staff = _staff(self.grey, 300)
         self.grey[135:190, 108:110] = 0

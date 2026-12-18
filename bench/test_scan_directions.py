@@ -76,6 +76,23 @@ class ScanDirectionsTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('twilight', 3, 32, 95)]):
             self.assertFalse(self.read(line))
 
+    def test_numbered_response_above_and_below_a_staff(self):
+        for y, target in [(10, 10), (148, 590)]:
+            text = 'Clergy: Repeat No. 1'
+            words = [_word(t, 75 + j * 50, y) for j, t in enumerate(text.split())]
+            repeat, = self.read(words, words)
+            self.assertEqual((repeat['text'], repeat['staff'], repeat['target_x']), (text, 0, target))
+            self.assertFalse(self.read(words[:-1]))
+
+    def test_previous_page_title_on_two_lines(self):
+        first = [_word(t, 340 + j * 50, 137) for j, t in enumerate(['(Repeat', '"Have', 'mercy'])]
+        last = [_word(t, 300 + j * 50, 158) for j, t in enumerate(['on', 'me..."', 'on', 'previous', 'page)'])]
+        repeat, = self.read(first + last)
+        self.assertEqual(repeat['text'], '(Repeat “Have mercy on me...” on previous page)')
+        self.assertEqual((repeat['staff'], repeat['target_x']), (0, 590))
+        self.assertEqual(expression.normalize(repeat['text']), 'repeat')
+        self.assertFalse(self.read(first))
+
     def test_complete_qualifiers(self):
         for phrase, name in [('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
                              ('Tempo 1', 'tempo-primo'), ('Not quickly', 'not-quickly'),
