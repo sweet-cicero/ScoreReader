@@ -1,6 +1,7 @@
 """Check repeated accidentals with the local symbol classifiers."""
 
 from collections import Counter, defaultdict
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -15,7 +16,7 @@ def _votes(layers, sites):
     if acc is None or hand is None or print_net is None:
         return
     grey, bare = layers['grey'], layers['bare']
-    levels = classify.page_levels(grey)
+    levels = classify._cached_levels(layers)
     for start in range(0, len(sites), 512):
         patches = np.stack([classify.extract_patch(grey, bare, s['rows'], s['space'], x, y, levels=levels)
                             for s, x, y in sites[start:start + 512]])
@@ -180,3 +181,170 @@ def recover(layers, heads):
             if h.get('sign') is None and scores[id(h)][2] > 0.9:
                 h['sign'] = 0
     heads[:] = [h for h in heads if id(h) not in remove]
+
+
+class _Shape(NamedTuple):
+    dx: float
+    dy: float
+    height: float
+    width: float
+    flat: bool
+    natural: bool
+
+
+def _components(bare, note, staff, row, edges):
+    """Measure ink to the left of a note. Exclude nearby barlines and other notes."""
+    space = staff['space']
+    x = note['cx']
+    place = round(note['place'])
+    y = staff['rows'][2] - place * space / 2
+    left, top = max(0, round(x - 4.2 * space)), max(0, round(y - 3.25 * space))
+    # A barline can touch the left side of a handwritten flat.
+    beside_bar = False
+    for edge in edges:
+        if 2.8 * space < x - edge < 4.5 * space:
+            beside_bar = True
+            left = max(left, round(edge + 0.47 * space))
+    ink = bare[top:round(y + 2.75 * space), left:round(x - 0.53 * space)]
+    if not ink.size or np.count_nonzero(ink) < 0.21 * space**2:
+        return
+    _, _, stats, centers = cv2.connectedComponentsWithStats(ink)
+    for (a, b, w, h, area), (cx, cy) in zip(stats.tolist()[1:], centers.tolist()[1:]):
+        u = left + a + w / 2
+        dx, dy = (x - u) / space, (top + b + h / 2 - y) / space
+        height, width = h / space, w / space
+        if not (0.68 < dx < 3.4 and 0.3 < width < 1.85 and 0.88 < height < 3.4
+                and 0.2 < area / w / h < 0.85 and u > staff.get('x0', 0) + 5.5 * space):
+            continue
+        if any(abs(u - edge) < 0.55 * space for edge in edges):
+            continue
+        if any(u - (0.9 if n.get('sign') is not None else 0.4) * space < n['cx'] < x - 0.86 * space
+               and abs(round(n['place']) - place) < 2 for n in row):
+            continue
+        natural = (dx < 2.5 and abs(dy) < (0.5 if abs(place) >= 6 else 0.25)
+                   and 0.36 < (cy - b) / h < 0.62)
+        # Center the lower bowl of a flat on the note. Its shaft extends above the pitch.
+        flat = (height > 0.96 and 0.3 < dy + height / 2 < (1.1 if dx < 0.93 else 0.93) and (cx - a) / w < 0.48
+                and (cy - b) / h > 0.46 and (dx < 2.7 or all(abs(u - e) > 2 * space for e in edges)))
+        if (beside_bar and height > 1.6 and 1.4 < dx < 2.6 and width > 1.4
+                and abs(dy) < 0.53 and 0.49 < (cy - b) / h < 0.64):
+            flat = True
+        if flat or natural:
+            yield _Shape(dx, dy, height, width, flat, natural)
+
+
+def _shifted_head(bare, note, staff, row, natural):
+    """Check for a note on the line below a false opening next to the sign."""
+    space = staff['space']
+    x, y = note['cx'], note['cy']
+    place = round(note['place']) - 1
+    if place % 2 or abs(place) > 4 or not note['hollow']:
+        return False
+    center = staff['rows'][2] - place * space / 2
+    if not 0.37 * space < center - y < 0.74 * space:
+        return False
+    stem = next((s for s in note['stems'] if s['direction'] == 'up'), None)
+    if stem is None or not 0.55 * space < stem['x'] - x < 1.1 * space:
+        return False
+    new_x = stem['x'] - 0.57 * space
+    if natural:
+        octave = next((n for n in row if n.get('sign') == 0 and round(n['place']) == place + 7
+                       and abs(n['cx'] - x) < space and not n['hollow']
+                       and len(n['stems']) == 1 and n['stems'][0]['direction'] == 'down'), None)
+        if octave is not None:
+            new_x = octave['cx']
+            stem = dict(octave['stems'][0])
+    core = bare[round(center - 0.27 * space):round(center + 0.27 * space),
+                round(new_x - 0.34 * space):round(new_x + 0.34 * space)]
+    if not core.size or np.count_nonzero(core) < 0.48 * core.size:
+        return False
+    if natural:
+        note.update(hollow=False, hole=0.)
+    stem['length'] = abs(center - stem['end'])
+    note.update(cx=new_x, cy=center, place=place, stems=[stem], tails={stem['direction']: 0},
+                x0=round(new_x - 0.61 * space), x1=round(new_x + 0.61 * space),
+                y0=round(center - 0.5 * space), y1=round(center + 0.5 * space))
+    return True
+
+
+def _natural_stem(bare, note, space):
+    """Use the upstem when the reader took the left side of a natural for a downstem."""
+    if (note.get('sign') != 0 or note['hollow'] or len(note['stems']) != 1
+            or note['tails'].get('down')):
+        return
+    stem, = note['stems']
+    if (stem['direction'] != 'down' or stem.get('length', np.inf) > 1.75 * space
+            or note['cx'] - stem['x'] < 0.85 * space):
+        return
+    shaft = _opposite_stem(bare, note['cx'], note['cy'], space, -1)
+    if shaft and shaft['length'] > 2.4 * space and shaft['x'] - note['cx'] > 0.3 * space:
+        note.update(stems=[shaft], tails={'up': 0})
+
+
+def _single_signs(layers, heads, bars, graces):
+    rows = defaultdict(list)
+    for h in heads:
+        rows[h['staff']].append(h)
+    for k, row in rows.items():
+        staff = layers['staves'][k]
+        space = staff['space']
+        if not np.isfinite(space) or space < 10 or len(row) < 2:
+            continue
+        left = min(n['cx'] for n in row)
+        for note in row:
+            _natural_stem(layers['bare'], note, space)
+            x = note['cx']
+            if (note.get('sign') is not None or x - staff.get('x0', 0) < 6.4 * space or x - left < 1.4 * space
+                    or any(n.get('sign') is not None and abs(n['cx'] - x) < 1.1 * space
+                           and abs(round(n['place']) - round(note['place'])) < 3 for n in row)):
+                continue
+            if any(g.get('staff') == k and 0 < x - g.get('cx', g.get('x', 0)) < 3.9 * space for g in graces):
+                continue
+            shapes = list(_components(layers['bare'], note, staff, row, bars.get(k, ())))
+            if shapes:
+                yield note, row, staff, shapes
+
+
+def isolated(layers, heads, bars, graces):
+    """Confirm a flat or natural at the location of a separate ink component."""
+    if 'grey' not in layers:
+        return
+    sites, checks = [], []
+    for note, row, staff, shapes in _single_signs(layers, heads, bars, graces):
+        space = staff['space']
+        y = staff['rows'][2] - round(note['place']) * space / 2
+        for dx in np.arange(0.95, 3.06, 0.3):
+            close = [s for s in shapes if abs(s.dx - dx) < 0.55]
+            for dy in (-0.58, -0.18, 0.2):
+                for shape in close:
+                    if (shape.flat and dy < 0) or (shape.natural and dy > -0.5):
+                        checks.append((note, row, staff, shape, dy))
+                        sites.append((staff, note['cx'] - dx * space, y + dy * space))
+    if not sites:
+        return
+    batches = list(_votes(layers, sites))
+    if not batches:
+        return
+    votes = np.concatenate(batches)
+    matches = []
+    for (note, row, staff, shape, offset), scores in zip(checks, votes):
+        sharp, flat, natural = scores.mean(axis=0)
+        if shape.natural and offset > -0.5 and natural > 0.56:
+            matches.append((natural, 0, note, row, staff, shape))
+        if (shape.flat and offset < 0 and flat > 0.32 and sharp < 0.25
+                and np.count_nonzero(scores[:, 1] > 0.35) >= 2):
+            matches.append((flat, -1, note, row, staff, shape))
+    for confidence, sign, note, row, staff, shape in sorted(matches, key=lambda m: -m[0]):
+        if note.get('sign') is not None:
+            continue
+        dx, dy, height, width, _, _ = shape
+        if sign == -1 and confidence < 0.67 and not any(n.get('sign') == -1 for n in row):
+            continue
+        if sign == -1 and confidence < 0.48 and not (
+                0.83 < dx < 1.5 and 1.1 < height < 1.65 and width < 0.75
+                and any(n.get('sign') == -1 and round(n['place']) == round(note['place']) for n in row)):
+            continue
+        if dx < 0.93 and note['hollow'] and dy > -0.12:
+            if not _shifted_head(layers['bare'], note, staff, row, sign == 0):
+                continue
+        note['sign'] = sign

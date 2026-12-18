@@ -82,3 +82,43 @@ def test_sharp_moves_only_to_a_better_match_at_the_same_position(monkeypatch):
     heads.append(_note(280, 0, 1))
     sign_consensus.recover(layers, heads)
     assert [h['sign'] for h in heads] == [1, 1, None]
+
+
+def test_flat_bowl_and_grace_note(monkeypatch):
+    def flat(layers, sites):
+        scores = np.zeros((len(sites), 3, 3))
+        scores[:, :, 1] = 0.98
+        yield scores
+
+    monkeypatch.setattr(sign_consensus, '_votes', flat)
+    layers, heads = _scene()
+    ink = layers['bare']
+    ink[:] = 0
+    ink[88:128, 241:244] = ink[111:115, 241:256] = 1
+    ink[113:121, 253:256] = ink[121:125, 244:253] = 1
+    sign_consensus.isolated(layers, heads, {}, [dict(staff=0, cx=263)])
+    assert heads[1]['sign'] is None
+    sign_consensus.isolated(layers, heads, {}, [])
+    assert heads[1]['sign'] == -1
+
+
+def test_natural_stem_does_not_delay_the_next_note():
+    layers, heads = _scene()
+    note = heads[1]
+    note.update(sign=0, stems=[dict(direction='down', x=259, length=28)], tails={'down': 0})
+    layers['bare'][56:121, 291:294] = 1
+    sign_consensus.isolated(layers, heads, {}, [])
+    assert note['tails'] == {'up': 0}
+    assert note['stems'][0]['direction'] == 'up'
+
+
+def test_natural_above_the_wrong_space_requires_a_notehead():
+    layers, heads = _scene()
+    note = _note(280, 1)
+    note.update(hollow=True, stems=[dict(direction='up', x=298, end=30)])
+    staff = layers['staves'][0]
+    assert not sign_consensus._shifted_head(layers['bare'], note, staff, heads, True)
+    assert (note['place'], note['hollow']) == (1, True)
+    layers['bare'][92:109, 278:297] = 1
+    assert sign_consensus._shifted_head(layers['bare'], note, staff, heads, True)
+    assert (note['place'], note['hollow']) == (0, False)

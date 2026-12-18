@@ -415,6 +415,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
 
     _printed_sharp_quarters(layers, heads)
     sign_consensus.recover(layers, heads)
+    sign_consensus.isolated(layers, heads, bars or {}, graces or [])
 
 
 def _plain_breve(bare, x, y, space):
