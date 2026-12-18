@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from scorereader.scan_barlines import restore_single_bars
+from scorereader.scan_barlines import align_repeat_bars, restore_single_bars
 from scorereader.symbols import bar_lines
 
 
@@ -17,6 +17,27 @@ class PairedBarsTest(unittest.TestCase):
         self.ink = lines.copy()
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
+
+    def test_pair_before_a_backward_repeat(self):
+        self.grey[40:121, 231:234] = 0
+        self.grey[240:321, 237:241] = 0
+        self.grey[40:121, 420:424] = 0
+        edges = {0: [232], 1: []}
+
+        def align(heads):
+            align_repeat_bars(self.grey, self.staves, [0, 1], heads, edges)
+
+        align([dict(staff=1, cx=232)])
+        self.assertEqual(edges, {0: [232], 1: []})
+        note = dict(staff=1, cx=209, cy=275, tails={'down': 1})
+        heads = [note, dict(staff=1, cx=222, cy=274, stems=[dict(direction='up', x=237)])]
+        align(heads)
+        self.assertEqual(edges, {0: [232], 1: [238.5]})
+        self.assertEqual(heads, [note])
+        self.grey[295:315, 237:241] = 255
+        edges[1] = []
+        align([])
+        self.assertEqual(edges[1], [])
 
     def test_whole_note_before_a_new_section(self):
         staff = self.staves[0]

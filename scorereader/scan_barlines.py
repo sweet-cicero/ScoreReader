@@ -243,6 +243,64 @@ def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
         bars[i].sort()
 
 
+def _repeat_strokes(grey, staff, notes):
+    """Find a barline that crosses all four spaces before a closing repeat."""
+    rows = staff['rows']
+    space = (rows[4] - rows[0]) / 4
+    left = max(0, round(staff['x0'] + 4 * space))
+    right = min(grey.shape[1], round(staff['x1'] - 2 * space))
+    if space < 8 or right - left < 4 * space or rows[0] < 0 or rows[4] >= len(grey):
+        return
+    gaps = [grey[round(y + 0.24 * space):round(y + 0.76 * space), left:right] for y in rows[:4]]
+    if not all(g.size for g in gaps):
+        return
+    # A tilted stroke can move a few pixels between the first and last lines.
+    kernel = np.ones((1, max(3, round(0.15 * space) | 1)), np.uint8)
+    ink = [cv2.erode(g, kernel) < 215 for g in gaps]
+    crossing = (np.vstack(ink).mean(axis=0) > 0.85) & (np.min([g.mean(axis=0) for g in ink], axis=0) > 0.62)
+    ends = np.flatnonzero(np.diff(np.r_[False, crossing, False]))
+    dark = np.vstack(gaps) < 175
+    pad = round(0.32 * space)
+    for a, b in zip(ends[::2], ends[1::2]):
+        x = left + (a + b - 1) / 2
+        if (b - a >= 0.65 * space or a < space or b + space > right - left
+                or dark[:, a:b].mean(axis=0).max() < 0.29
+                or max(dark[:, a-pad:a].mean(), dark[:, b:b+pad].mean()) >= 0.3
+                or any(abs(h['cx'] - x) <= 0.75 * space for h in notes)):
+            continue
+        yield x
+
+
+def align_repeat_bars(grey, staves, indices, heads, bars):
+    """Keep a shared repeat in the same measure on both staves."""
+    upper, lower = indices
+    space = (staves[upper]['rows'][4] - staves[upper]['rows'][0]) / 4
+    top, bottom = [list(_repeat_strokes(grey, staves[i], [h for h in heads if h['staff'] == i]))
+                   for i in indices]
+    for x in top:
+        for y in bottom:
+            if abs(x - y) > 0.75 * space:
+                continue
+            for i, stroke in ((upper, x), (lower, y)):
+                edges = bars.setdefault(i, [])
+                # The two digits of a time signature can form a stroke next to a barline.
+                if all(abs(b - stroke) > 3 * space for b in edges):
+                    edges.append(stroke)
+                    edges.sort()
+                    # A barline can look like an upstem on the rim of the preceding beamed note.
+                    for h in list(heads):
+                        if (h['staff'] != i or not 0.35 * space < stroke - h['cx'] < 1.1 * space
+                                or h.get('hollow') or len(h.get('stems', ())) != 1):
+                            continue
+                        stem = h['stems'][0]
+                        if stem['direction'] != 'up' or abs(stem['x'] - stroke) > 0.24 * space:
+                            continue
+                        if any(p['staff'] == i and 0 < h['cx'] - p['cx'] < space
+                               and abs(h['cy'] - p['cy']) < 0.25 * space and p.get('tails', {}).get('down')
+                               for p in heads):
+                            heads.remove(h)
+
+
 def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
     """Check adjacent bars on a single staff or matching strokes on adjacent staves."""
     staves = layers['staves']

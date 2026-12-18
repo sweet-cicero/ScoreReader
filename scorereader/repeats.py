@@ -776,11 +776,15 @@ def read_repeats(
                 x = staves[index][field]
                 confirmed[index].append(dict(direction=direction, left=x, right=x, x=x))
 
-        from . import scan_repeat_dots
+        from . import scan_barlines, scan_repeat_dots
         scan_repeat_dots.recover(layers['grey'], staves, by_system, bars_by_staff, confirmed)
 
     if layers.get('heads'):
         for indices in by_system.values():
+            if (len(indices) == 2 and layers.get('grey') is not None and all(
+                    any(hit['direction'] == 'backward' and staves[i]['x1'] - hit['x'] < 2.3 * page_space
+                        for hit in confirmed[i]) for i in indices)):
+                scan_barlines.align_repeat_bars(layers['grey'], staves, indices, layers['heads'], bars_by_staff)
             if len(indices) != 1 or not confirmed[indices[0]]:
                 continue
             i = indices[0]
