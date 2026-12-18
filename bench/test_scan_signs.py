@@ -387,3 +387,48 @@ def test_short_natural_above_a_ledger_line():
     cv2.line(ink, (287, 224), (372, 224), 1, 3)
     recover(layers, [note])
     assert note['sign'] == 0
+
+
+def _parentheses(ink, x, y, width):
+    for side in (-1, 1):
+        points = [(x + side * (width - dx), y + dy) for dx, dy in
+                  [(8, -14), (3, -9), (0, -3), (0, 3), (3, 9), (8, 14)]]
+        cv2.polylines(ink, [np.int32(points)], False, 1, 2)
+
+
+def test_parentheses_around_a_known_sharp():
+    from scorereader import cautionary
+
+    layers = _scene()
+    layers['staves'][0].update(rows=[96, 112, 128, 144, 160], space=16)
+    ink = layers['bare']
+    sharp = _note(layers, 220, 128, 'up')
+    sharp['sign'] = 1
+    for side in (-1, 1):
+        cv2.line(ink, (182 + 4 * side, 108), (182 + 4 * side, 148), 1, 2)
+        cv2.line(ink, (173, 130 + 6 * side), (191, 126 + 6 * side), 1, 3)
+    cautionary.recover(layers, [sharp])
+    assert not sharp.get('parentheses')
+    _parentheses(ink, 182, 128, 18)
+    cautionary.recover(layers, [sharp])
+    assert sharp['parentheses'] and sharp['sign'] == 1
+
+
+def test_parenthesized_flat_beside_a_chord():
+    from scorereader import cautionary
+
+    layers = _scene()
+    layers['staves'][0].update(rows=[96, 112, 128, 144, 160], space=16)
+    ink = layers['bare']
+    first = _note(layers, 220, 128, 'up')
+    other = _note(layers, 220, 144, 'down')
+    other['place'] = -2
+    cv2.line(ink, (180, 104), (180, 137), 1, 2)
+    path = [(180, 125), (184, 121), (189, 121), (190, 127), (187, 132), (180, 137)]
+    cv2.polylines(ink, [np.int32(path)], False, 1, 3)
+    cautionary.recover(layers, [first, other])
+    assert first.get('sign') is None
+    _parentheses(ink, 185, 128, 16)
+    cautionary.recover(layers, [first, other])
+    assert first['parentheses'] and first['sign'] == -1
+    assert other.get('sign') is None

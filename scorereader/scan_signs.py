@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from . import scan_graces, sign_consensus, sign_pairs
+from . import cautionary, scan_graces, sign_consensus, sign_pairs
 from .scan_chords import _openings
 
 
@@ -476,6 +476,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     sign_consensus.isolated(layers, heads, bars or {}, graces or [])
     _angled_naturals(layers, heads)
     sign_consensus.parallel(layers, heads)
+    cautionary.recover(layers, heads)
 
 
 def _plain_breve(bare, x, y, space):
