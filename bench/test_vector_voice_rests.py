@@ -7,6 +7,26 @@ from scorereader import vector
 
 
 class VectorVoiceRestTest(unittest.TestCase):
+    def test_rest_after_shorter_note_before_a_crescendo(self):
+        for upper, lower in ((1, 2), (2, 1)):
+            with self.subTest(moving=upper):
+                def note(x, length, voice):
+                    return dict(x=x, length=length, voice=voice, head={})
+
+                bar = [[note(80, 1, lower), note(80, Fraction(1, 2), upper)],
+                       [note(130, Fraction(3, 4), upper)], [note(160, Fraction(1, 4), upper)],
+                       [note(185, Fraction(1, 2), upper)], [note(210, Fraction(1, 2), upper)]]
+                offsets = {(130, 1): {lower}, (185, 1): {lower}}
+                for rests, center in ((offsets, {105: 1}), ({(130, 1): {lower}}, {105: Fraction(1, 2)}),
+                                      ({(130, 1): {lower}, (185, 2): {lower}}, {105: Fraction(1, 2)})):
+                    vector._split_pauses(bar, rests, center, 6)
+                    self.assertEqual([len(col) for col in bar], [2, 1, 1, 1, 1])
+                vector._add_voice_rests([bar], [60, 230], 0, 6, {0: offsets}, centered={105: Fraction(1, 2)})
+                self.assertEqual([(n['x'], n['voice']) for c in bar for n in c if n.get('rest')],
+                                 [(105, upper), (130, lower), (185, lower)])
+                for voice in (upper, lower):
+                    self.assertEqual(sum(n['length'] for c in bar for n in c if n['voice'] == voice), 3)
+
     def test_quarter_rest_below_a_breve(self):
         held = dict(x=80, voice=1, head=dict(hollow=True, whole=True, breve=True), length=4)
         bar = [[held], *[[dict(x=100 + i * 20, length=1, voice=2)] for i in range(7)]]

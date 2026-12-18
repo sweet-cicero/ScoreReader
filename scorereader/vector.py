@@ -2528,9 +2528,49 @@ def _offset_entry(bar: list, x: float, length: Fraction, voice: int, space: floa
     return True
 
 
+def _alternating_rests(bar: list, offsets: dict, centered: dict, space: float) -> bool:
+    """Check a rest after the shorter note of a chord against rests in the other voice."""
+    if len(bar[0]) != 2 or {n['voice'] for n in bar[0]} != {1, 2}:
+        return False
+    short, long = sorted(bar[0], key=lambda note: note['length'])
+    if short['length'] == long['length'] or not all(
+            len(col) == 1 and col[0]['voice'] == short['voice'] for col in bar[1:]):
+        return False
+    # The first rest fills the interval before the next attack in both voices.
+    pauses = [(x, length) for x, length in centered.items()
+              if max(short['x'], long['x']) + space < x < bar[1][0]['x'] - space]
+    if len(pauses) != 1 or short['length'] + pauses[0][1] != long['length']:
+        return False
+    # Each later rest must align with a note. Both voices must end together.
+    pending = []
+    remaining = 0
+    for column in bar[1:]:
+        note = column[0]
+        rests = [(x, length) for (x, length), voices in offsets.items()
+                 if voices == {long['voice']} and abs(x - note['x']) < 0.75 * space]
+        if remaining == 0:
+            if len(rests) != 1:
+                return False
+            x, remaining = rests[0]
+            pending.append((column, _voice_rest(x, remaining, long['voice'])))
+        elif rests:
+            return False
+        remaining -= note['length']
+        if remaining < 0:
+            return False
+    if remaining:
+        return False
+    for column, rest in pending:
+        column.append(rest)
+    bar.insert(1, [_voice_rest(*pauses[0], short['voice'])])
+    return True
+
+
 def _split_pauses(bar: list, offsets: dict, centered: dict, space: float) -> None:
     """Check two rests of different lengths against the notes in each voice."""
     if len(bar) < 2 or any(e.get('rest') for col in bar for e in col):
+        return
+    if _alternating_rests(bar, offsets, centered, space):
         return
     first, second = bar[:2]
     start, end = first[0]['x'], second[0]['x']
