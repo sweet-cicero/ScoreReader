@@ -156,6 +156,8 @@ def normalize(text: str) -> str | None:
         return mark if mark in _TEMPO_CHANGES else None
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'
+    if text.lower() == 'rit:':
+        return 'ritardando'
     if text.lower() == '(echo)':
         return 'echo'
     if re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', text, re.I):
@@ -1711,13 +1713,18 @@ def _tempo_targets(staves: list[dict], directions: list[dict], levels: list[dict
         pair = (modifier and modifier['mark'] == 'moderato' and modifier['staff'] == direction['staff']
                 and direction['mark'] in ('allegro', 'allegretto', 'andante', 'andantino')
                 and modifier['target_x'] == direction['target_x'])
-        if not pair and direction['mark'] != 'a-tempo':
+        heading = (direction['mark'] in ENGLISH_DIRECTIONS and direction.get('staff') == 0
+                   and 'box' in direction and staves[0].get('rest_x'))
+        if not pair and direction['mark'] != 'a-tempo' and not heading:
             continue
         staff = staves[direction['staff']]
         rows = staff['rows']
         space = (rows[4] - rows[0]) / 4
         left = direction['box'][0]
-        nearby = [m for m in levels if m['mark'] in LEVELS and staff['x0'] <= m['x'] <= staff['x0'] + 10 * space
+        # A dynamic over an opening rest can push the tempo to the first sung syllable.
+        limit = 15 if heading else 10
+        nearby = [m for m in levels if m['mark'] in LEVELS and staff['x0'] <= m['x'] <= staff['x0'] + limit * space
+                  and (not heading or any(abs(m['x'] - x) < 1.5 * space for x in staff['rest_x']))
                   and 0 < left - m['x'] <= 6 * space and m['y'] < rows[0]
                   and abs(m['y'] - direction['y']) < 2 * space
                   and not any(m['x'] < bar < left for bar in staff.get('barlines', ()))]
@@ -1921,4 +1928,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                     direction['target_x'] = beat['target_x']
                     break
         directions.extend(beats)
+        if layers.get('grey') is not None:
+            from . import scan_directions
+
+            directions.extend(scan_directions.read(layers['grey'], staves, layers['space'], directions, exe))
     return directions

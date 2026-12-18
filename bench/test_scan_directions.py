@@ -1,0 +1,89 @@
+"""Check isolated tempo words and their printed positions on a scanned page."""
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from scorereader import expression, scan_directions
+from scorereader.scan_directions import Word
+
+
+def _staff(y):
+    return dict(x0=10, x1=590, rows=list(range(y - 20, y + 21, 10)))
+
+
+def _word(text, x=60, y=55, width=42):
+    return Word(x, y, width, 14, 90, text)
+
+
+class ScanDirectionsTest(unittest.TestCase):
+    def setUp(self):
+        self.grey = np.full((260, 600), 255, np.uint8)
+        self.staves = [_staff(105), _staff(220)]
+
+    def read(self, page, clear=(), existing=None):
+        return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
+
+    def test_complete_qualifiers(self):
+        for phrase, name in [('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
+                             ('Tempo 1', 'tempo-primo'), ('Not quickly', 'not-quickly'),
+                             ('(Sung quickly)', 'sung-quickly'), ('senza rit', 'senza-ritardando'),
+                             ('Slowly if one priest and no deacon', 'slowly')]:
+            with self.subTest(phrase=phrase):
+                words = [_word(t, 30 + i * 50) for i, t in enumerate(phrase.split())]
+                mark, = self.read(words, words)
+                self.assertEqual((mark['mark'], mark['text'], mark['staff']), (name, phrase, 0))
+                self.assertEqual(expression.normalize(mark['text']), name)
+
+    def test_keep_different_staves_and_suppress_partial_copy(self):
+        heading = dict(mark='vivace', x=227, y=59, text='Vivace e leggiero possibile', box=[64, 50, 390, 68])
+        words = [_word('Vivace'), _word('pp', 25, 170, 26), _word('legato', 60, 170)]
+        found = self.read(words, words, [heading])
+        self.assertEqual([(m['staff'], m['text'], m['target_x']) for m in found], [(1, 'legato', 10)])
+
+    def test_recover_period_and_colon_from_print(self):
+        self.grey[65:68, 104:107] = 0
+        self.assertEqual(self.read([_word('rit')])[0]['text'], 'rit.')
+        self.grey[58:61, 104:107] = 0
+        self.grey[66:68, 112:169] = 0
+        mark, = self.read([_word('rit')])
+        self.assertEqual(mark['text'], 'rit:')
+        self.assertEqual(expression.normalize(mark['text']), 'ritardando')
+
+    def test_opening_dynamic_over_a_rest(self):
+        staff = dict(_staff(105), rest_x=[132])
+        tempo = dict(text='Not quickly', mark='not-quickly', staff=0, box=[164, 50, 263, 67],
+                     x=213, y=58, target_x=173)
+        level = dict(mark='p', x=136, y=65)
+        expression._tempo_targets([dict(staff, barlines=[150])], [tempo], [level])
+        self.assertEqual(tempo['target_x'], 173)
+        expression._tempo_targets([staff], [tempo], [level])
+        self.assertEqual(tempo['target_x'], 136)
+
+    def test_return_after_aligned_count(self):
+        found = self.read([], [_word('TIMES', 250), _word('(Quickly)', 300)])
+        self.assertEqual(found[0]['target_x'], 10)
+
+    def test_reject_lyric_syllables_and_titles(self):
+        self.assertEqual(self.read([_word('Spi-', 20), _word('rit', 110)]), [])
+        for text in ('rit,', 'joyfully', 'FAST', 'quickly)', 'Quietly;', 'RIT', 'Slowly,', 'Psalms'):
+            with self.subTest(text=text):
+                self.assertEqual(self.read([_word(text)]), [])
+        self.assertEqual(self.read([_word('Slowly'), _word('and', 107)]), [])
+
+    def test_keep_staff_clipping_local(self):
+        self.grey[105, 8:589] = 0
+        clear = scan_directions._clear_staves(self.grey, self.staves, 10)
+        self.assertEqual(clear[105, 100], 255)
+        self.assertEqual(self.grey[105, 100], 0)
+
+    @patch('subprocess.run')
+    def test_tsv_coordinates_and_failed_ocr(self, run):
+        row = b'5\t1\t1\t1\t1\t1\t76\t71\t42\t14\t91.2\tAllegro\n'
+        run.side_effect = [subprocess.CompletedProcess([], 0, stdout=b'bad row\n' + row),
+                           subprocess.TimeoutExpired('tesseract', 20)]
+        mark, = scan_directions.read(self.grey, self.staves, 10, [], 'tesseract')
+        self.assertEqual((mark['text'], mark['x'], mark['y']), ('Allegro', 81, 62))
+        run.side_effect = FileNotFoundError()
+        self.assertEqual(scan_directions.read(self.grey, self.staves, 10, [], 'tesseract'), [])

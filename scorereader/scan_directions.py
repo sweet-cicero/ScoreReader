@@ -1,0 +1,231 @@
+"""Read music directions that touch a staff line or extend across several text crops."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from typing import NamedTuple
+
+from . import expression
+
+_PAD = 16
+_MARKS = expression._TEMPOS | expression._TEMPO_CHANGES | {
+    'senza-ritardando', 'tempo-primo', 'piu-mosso', 'meno-mosso', 'dolce', 'espressivo',
+    'cantabile', 'marcato', 'legato', 'tranquillo', 'sostenuto',
+}
+# These English words also occur in titles and lyrics.
+_AMBIGUOUS = {'fast', 'quietly', 'flowing', 'joyous', 'majestic', 'lively', 'brightly', 'thoughtfully'}
+
+
+class Word(NamedTuple):
+    x: int
+    y: int
+    w: int
+    h: int
+    confidence: int
+    text: str
+
+    @property
+    def center(self):
+        return self.y + self.h / 2
+
+
+def _words(grey, exe):
+    """Keep the original staff lines when Tesseract reads isolated words."""
+    import cv2
+    from .ocr import _encode_tesseract_input
+
+    page = cv2.copyMakeBorder(grey, _PAD, _PAD, _PAD, _PAD, cv2.BORDER_CONSTANT, value=255)
+    try:
+        result = subprocess.run([exe, 'stdin', 'stdout', '--psm', '11', '-l', 'eng', 'tsv'],
+                                input=_encode_tesseract_input(page), capture_output=True,
+                                env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode:
+        return []
+    words = []
+    for line in result.stdout.decode('utf-8', errors='replace').splitlines():
+        fields = line.split('\t', 11)
+        if len(fields) != 12 or fields[0] != '5' or not fields[11].strip():
+            continue
+        try:
+            x, y, w, h = map(int, fields[6:10])
+            confidence = round(float(fields[10]))
+        except (ValueError, OverflowError):
+            continue
+        words.append(Word(x - _PAD, y - _PAD, w, h, confidence, fields[11].strip()))
+    return words
+
+
+def _phrase(line, vocabulary, grey):
+    """Use the longest direction. Keep a qualifier with its tempo word."""
+    for end in range(min(len(line), 8), 0, -1):
+        phrase = line[:end]
+        text = ' '.join(w.text for w in phrase)
+        if text.count('(') != text.count(')') or text.count('[') != text.count(']'):
+            continue
+        if text.endswith(','):
+            # A smudge beneath a final period can resemble a comma.
+            if len(phrase) == 1 or not expression.normalize(text[:-1]):
+                continue
+            last = phrase[-1]
+            start = max(0, last.x + last.w - last.h)
+            tail = grey[last.y:last.y + last.h, start:last.x + last.w + last.h]
+            if not expression._period((tail < 170).astype('uint8'), last.x + last.w - start, 0, last.h):
+                continue
+            text = text[:-1] + '.'
+        # A final descender can join a note. Require the complete word elsewhere on the page.
+        if len(phrase) > 1 and phrase[-1].text + 'y' in vocabulary:
+            text += 'y'
+        if text.startswith('oco ') and 'poco' in vocabulary:
+            text = 'p' + text
+        mark = expression.normalize(text)
+        if mark in _MARKS and mark not in _AMBIGUOUS:
+            return phrase, text, mark
+    return None
+
+
+def _continued(ink, word):
+    """Look for a colon and a continuation line after a tempo instruction."""
+    import cv2
+
+    right = word.x + word.w
+    h = word.h
+    tail = ink[word.y:word.y + h + 2, right:right + 4 * h]
+    if tail.size == 0:
+        return False
+    parts = cv2.connectedComponentsWithStats(tail)[2][1:].tolist()
+    dots = [(x + w / 2, y + k / 2) for x, y, w, k, _ in parts
+            if 0.1 * h <= min(w, k) <= max(w, k) <= 0.35 * h and x < 0.4 * h]
+    return (any(abs(a - b) < 0.1 * h and v - u > 0.38 * h for a, u in dots for b, v in dots)
+            and any(x < h and y > 0.6 * h and w > 2 * h and k < 0.3 * h for x, y, w, k, _ in parts))
+
+
+def _line(words, index, word):
+    line = [word]
+    for j in range(index + 1, len(words)):
+        part = words[j]
+        gap = part.x - line[-1].x - line[-1].w
+        if gap > 1.7 * word.h:
+            break
+        if (gap >= -0.24 * word.h and abs(part.center - word.center) <= 0.52 * word.h
+                and 0.43 * word.h <= part.h <= 1.65 * word.h):
+            line.append(part)
+            if len(line) == 8:
+                break
+    return line
+
+
+def _overlap(item, left, right, y, mark, space):
+    if item['mark'] not in _MARKS or abs(item['y'] - y) >= 1.8 * space:
+        return False
+    if (item['mark'] == mark and 'box' in item
+            and item['box'][0] <= right and item['box'][2] >= left):
+        return True
+    return left - 3 * space <= item['x'] <= right + 3 * space
+
+
+def _candidates(words, staves, space, grey, existing, vocabulary):
+    # Keep a word after a dynamic. The two directions can share the same note.
+    words = sorted(w for w in words if 0.65 * space <= w.h <= 3.4 * space
+                   and 0 < w.w <= 24 * space and w.confidence >= 24)
+    ink = None
+    found = []
+    for index, word in enumerate(words):
+        key = expression._key(word.text)
+        if key not in expression._STARTS and key != 'oco':
+            if not (word.h >= 2 * space and re.fullmatch('All[ec][gf]ro', word.text)):
+                continue
+            # The loops in a handwritten e and g can look like c and f.
+            word = word._replace(text='Allegro')
+        line = _line(words, index, word)
+        match = _phrase(line, vocabulary, grey)
+        if not match:
+            continue
+        phrase, text, mark = match
+        if mark != 'ritardando' and max(w.confidence for w in phrase) < 38:
+            continue
+        if mark in expression.ENGLISH_DIRECTIONS and not text.lstrip('(')[:1].isupper():
+            continue
+        if text in ('Quickly', 'Slowly', 'Slow') and len(line) > 1 and line[1].text.islower():
+            continue
+        left = word.x
+        right = phrase[-1].x + phrase[-1].w
+        top = min(w.y for w in phrase)
+        bottom = max(w.y + w.h for w in phrase)
+        x, y = (left + right) / 2, (top + bottom) / 2
+        if any(_overlap(m, left, right, y, mark, space) for m in (*existing, *found)):
+            continue
+        if key == 'rit' and word.text.isupper():
+            continue
+        if key == 'rit' and text.isalpha():
+            if ink is None:
+                ink = (grey < 170).astype('uint8')
+            if _continued(ink, word):
+                text += ':'
+        choices = []
+        for i, staff in enumerate(staves):
+            if not staff['x0'] - space <= x <= staff['x1'] + space:
+                continue
+            dy = (y - staff['rows'][2]) / space
+            if -8 <= dy < -2.45 or (key == 'rit' and 2.6 < dy < (7 if text.endswith(':') else 4.3)):
+                choices.append((abs(dy), i, dy))
+        if not choices:
+            continue
+        _, i, dy = min(choices)
+        if key == 'rit':
+            if any(abs(w.center - y) <= word.h * 0.65 and 0 < left - w.x < 21 * word.h
+                   and re.fullmatch(r'sp[i1l]', w.text.strip('.,-–—').lower()) for w in words):
+                continue
+        if key in ('rit', 'moderately') and text.isalpha():
+            if ink is None:
+                ink = (grey < 170).astype('uint8')
+            if expression._period(ink, right, top, bottom - top):
+                text += '.'
+        if dy > 0 and not text.endswith(('.', ':')):
+            continue
+        staff = staves[i]
+        target = left + min(space, (right - left) / 2)
+        count = text.startswith('(') and any(w.text.lower() == 'times' and 0 < left - w.x - w.w < 2 * space
+                                              and abs(w.center - y) < space for w in words)
+        if (mark not in expression._TEMPO_CHANGES and (count or left < staff['x0'] + 18 * space)
+                and not any(staff['x0'] + 5 * space < edge < left for edge in staff.get('barlines', ()))):
+            target = staff['x0']
+        found.append(dict(staff=i, x=x, y=y, mark=mark, text=text,
+                          box=[left, top, right, bottom], target_x=target))
+    return found
+
+
+def _clear_staves(grey, staves, space):
+    """Separate words that touch a staff. Remove long beams from the remaining text."""
+    import cv2
+    import numpy as np
+
+    page = grey.copy()
+    for staff in staves:
+        top = round(staff['rows'][0] - 0.19 * space)
+        bottom = round(staff['rows'][4] + 0.19 * space)
+        left = round(staff['x0'] - 0.12 * space)
+        right = round(staff['x1'] + 0.12 * space)
+        page[max(0, top):bottom, max(0, left):right] = 255
+    page[page > 212] = 255
+    lines = cv2.morphologyEx((page < 105).astype(np.uint8), cv2.MORPH_OPEN,
+                             np.ones((1, max(round(9 * space), 5)), np.uint8))
+    page[lines > 0] = 255
+    return page
+
+
+def _combine(page, clear, staves, space, grey, existing):
+    vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
+    marks = _candidates(page, staves, space, grey, existing, vocabulary)
+    marks.extend(_candidates(clear, staves, space, grey, existing + marks, vocabulary))
+    return marks
+
+
+def read(grey, staves, space, existing, exe):
+    if not staves or not grey.size or space <= 0:
+        return []
+    page = _words(grey, exe)
+    clear = _words(_clear_staves(grey, staves, space), exe)
+    return _combine(page, clear, staves, space, grey, existing)
