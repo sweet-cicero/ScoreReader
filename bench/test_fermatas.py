@@ -271,6 +271,21 @@ class FermataTest(unittest.TestCase):
         grey[:60, :] = 255
         self.assertEqual(read(), [])
 
+    def test_pencil_dome_with_a_break_across_the_top(self):
+        grey = np.full((210, 240), 255, np.uint8)
+        staff = dict(x0=0, x1=240, rows=[100, 120, 140, 160, 180])
+        cv2.ellipse(grey, (80, 69), (25, 19), 0, 180, 360, 224, 2)
+        grey[:62, 78:83] = 255
+        cv2.circle(grey, (80, 73), 6, 60, -1)
+
+        def read():
+            return fermatas(dict(space=20, staves=[staff], bare=grey < 128, grey=grey))
+
+        hold, = read()
+        self.assertAlmostEqual(hold['x'], 80, delta=1)
+        grey[:62, 72:89] = 255
+        self.assertEqual(read(), [])
+
     def test_dot_with_a_thin_extension_across_the_top_line(self):
         ink = np.zeros((180, 200), np.uint8)
         cv2.ellipse(ink, (100, 66), (26, 20), 0, 180, 360, 1, 4)
