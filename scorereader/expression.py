@@ -19,7 +19,7 @@ _NAMES.update({
     'modᵗᵒ': 'moderato', 'modto': 'moderato',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
-    'tempo i': 'tempo-primo', 'piu mosso': 'piu-mosso', 'atempo': 'a-tempo',
+    'tempo 1': 'tempo-primo', 'tempo i': 'tempo-primo', 'piu mosso': 'piu-mosso', 'atempo': 'a-tempo',
     'da capo': 'da-capo', 'dal segno': 'dal-segno',
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
     'dal segno al fine': 'dal-segno-al-fine', 'dal segno al coda': 'dal-segno-al-coda',
@@ -171,6 +171,8 @@ def normalize(text: str) -> str | None:
     english = _NAMES.get(phrase.lower().rstrip('.!;'))
     if english in SINGER_CUES or english in ENGLISH_DIRECTIONS:
         return english
+    if text.lower() == 'slowly if one priest and no deacon':
+        return 'slowly'
     if re.fullmatch(r"\(Sung slowly to [\w ',.-]+\)", text, re.I):
         return 'sung-slowly'
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
@@ -182,8 +184,10 @@ def normalize(text: str) -> str | None:
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
     if text.startswith('[') and text.endswith(']'):
         command = text[1:-1].strip()
-        if _NAMES.get(command.lower().rstrip('.')) in _TEMPOS:
-            return normalize(command)
+        if '[' not in command and ']' not in command:
+            inner = normalize(command)
+            if inner in _TEMPOS or inner in _TEMPO_CHANGES or inner == 'tempo-primo':
+                return inner
         if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain(?: but the following ending)?', command, re.I):
             return 'repeat'
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None

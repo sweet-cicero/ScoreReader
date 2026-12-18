@@ -1192,3 +1192,19 @@ class ScanTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrintedTempoTest(unittest.TestCase):
+    def test_brackets_and_tempo_instructions(self):
+        from scorereader.music import direction_text
+
+        for text, name in (('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
+                           ('[rit.]', 'ritardando'), ('Tempo 1', 'tempo-primo'),
+                           ('Moderately.', 'moderately'), ('Quietly; rhythmically', 'quietly-rhythmically'),
+                           ('Slowly with devotion.', 'slowly-with-devotion'), ('Not quickly', 'not-quickly'),
+                           ('Slowly if one priest and no deacon', 'slowly'), ('senza rit', 'senza-ritardando')):
+            with self.subTest(text=text):
+                self.assertEqual(expression.normalize(text), name)
+                self.assertEqual(direction_text(dict(mark=name, text=text)), text)
+        for text in ('[rit. and continue]', '[[rit.]]', '[poco]', '[repeat after'):
+            self.assertIsNone(expression.normalize(text))
