@@ -216,10 +216,102 @@ def _clear_staves(grey, staves, space):
     return page
 
 
+def _without_rit(words, space):
+    """Use a clear senza to confirm a damaged copy of the instruction on another staff."""
+    clear = [w for w in words if w.text.lower() == 'senza' and w.confidence >= 60]
+    if not clear:
+        return words
+    repaired = list(words)
+    for j, first in enumerate(words[:-1]):
+        last = words[j + 1]
+        if (first.confidence < 55 or last.confidence < 45
+                or not re.fullmatch(r's?en[zs]a', first.text, re.I)
+                or not re.fullmatch(r'ri[ltf]', last.text, re.I)
+                or not 0 <= last.x - first.x - first.w < 2 * space
+                or abs(first.center - last.center) > space
+                or not any(abs(v.x - first.x) <= 3 * space and abs(v.y - first.y) > 5 * space for v in clear)):
+            continue
+        left = first.x - (round(space) if len(first.text) == 4 else 0)
+        repaired[j] = first._replace(text='senza', x=left, w=first.x + first.w - left)
+        repaired[j + 1] = last._replace(text='rit')
+    return repaired
+
+
+def _copies(grey, staves, space, box):
+    """Compare the printed letters with the other staves on the same page."""
+    import cv2
+    left, top, right, bottom = box
+    h, w = bottom - top, right - left
+    if min(h, w) < 0.8 * space or min(left, top) < 0:
+        return
+    sample = grey[top:bottom, left:right]
+    if sample.shape != (h, w) or sample.min() == sample.max():
+        return
+    for k, staff in enumerate(staves):
+        y = staff['rows'][2]
+        if abs(y - (top + bottom) / 2) < 2.4 * space:
+            continue
+        x0 = max(0, int(staff['x0']))
+        x1 = int(staff['x1'])
+        start = max(0, round(y - 8.7 * space))
+        band = grey[start:round(y - 1.8 * space), x0:x1]
+        if band.shape[0] < h or band.shape[1] < w:
+            continue
+        _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(band, sample, cv2.TM_CCOEFF_NORMED))
+        if score < 0.65:
+            continue
+        a, b = x0 + dx, start + dy
+        if abs(b - top) < 2 * space and abs(a - left) < w:
+            continue
+        yield score, k, (a, b, a + w, b + h)
+
+
+def _repeated(grey, staves, space, existing, marks, page):
+    found = []
+    for seed in marks:
+        if seed['mark'] not in ('ritardando', 'senza-ritardando', 'legato') or seed['text'].endswith(':'):
+            continue
+        tasks = [(seed['mark'], seed['text'], seed['box'])]
+        if seed['mark'] == 'senza-ritardando':
+            # The same hand can write rit without the qualifier in the next system.
+            x0, top, x1, bottom = seed['box']
+            for word in page:
+                if word.text == 'rit' and word.x + word.w == x1 and top <= word.center <= bottom:
+                    tasks.append(('ritardando', 'rit', (word.x, word.y, x1, word.y + word.h)))
+                    break
+        for mark, text, box in tasks:
+            copies = list(_copies(grey, staves, space, box))
+            for score, k, (a, b, c, d) in copies:
+                x, y = (a + c) / 2, (b + d) / 2
+                if any(_overlap(m, a, c, y, mark, space) for m in (*existing, *marks, *found)):
+                    continue
+                ending = text.lower().endswith(('rit', 'rit.'))
+                period = ending and expression._period((grey[b:d, a:c + d - b] < 170).astype('uint8'),
+                                                        c - a, 0, d - b)
+                if score < 0.8:
+                    # A slur can cross the piano instruction. Require two clear copies and a final period.
+                    if not period or sum(value >= 0.8 and abs(left - a) < 5 * space
+                                         for value, _, (left, *_rest) in copies) < 2:
+                        continue
+                printed = text + '.' if period and not text.endswith('.') else text
+                # The piano direction can sit below the upper staff of the pair.
+                if (period and k and staves[k - 1]['system'] == staves[k]['system']
+                        and y - staves[k - 1]['rows'][2] < staves[k]['rows'][2] - y):
+                    k -= 1
+                target = a + space
+                if mark == 'legato' and a - staves[k]['x0'] < 18 * space:
+                    target = staves[k]['x0']
+                found.append(dict(mark=mark, text=printed, staff=k, x=x, y=y,
+                                  box=[a, b, c, d], target_x=target))
+    return found
+
+
 def _combine(page, clear, staves, space, grey, existing):
+    page = _without_rit(page, space)
     vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
     marks = _candidates(page, staves, space, grey, existing, vocabulary)
     marks.extend(_candidates(clear, staves, space, grey, existing + marks, vocabulary))
+    marks.extend(_repeated(grey, staves, space, existing, marks, page))
     return marks
 
 

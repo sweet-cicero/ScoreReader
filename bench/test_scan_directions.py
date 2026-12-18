@@ -3,6 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from scorereader import expression, scan_directions
@@ -41,6 +42,26 @@ class ScanDirectionsTest(unittest.TestCase):
         words = [_word('Vivace'), _word('pp', 25, 170, 26), _word('legato', 60, 170)]
         found = self.read(words, words, [heading])
         self.assertEqual([(m['staff'], m['text'], m['target_x']) for m in found], [(1, 'legato', 10)])
+
+    def test_repeated_instructions_need_matching_ink(self):
+        sample = np.full((14, 42), 255, np.uint8)
+        cv2.putText(sample, 'legato', (0, 10), cv2.FONT_HERSHEY_SIMPLEX, 0.4, 0)
+        self.grey[55:69, 180:222] = sample
+        self.grey[167:181, 190:232] = sample
+        words = [_word('legato', 180)]
+        found = self.read(words)
+        self.assertEqual([(m['staff'], m['text']) for m in found], [(0, 'legato'), (1, 'legato')])
+        self.assertEqual(self.read(words, existing=[found[1]]), found[:1])
+        self.grey[167:181, 190:232] = 255
+        self.assertEqual(self.read(words), found[:1])
+
+    def test_do_not_turn_senza_rit_into_ritardando(self):
+        partial = [_word('enza', 280), _word('ril', 326)]
+        self.assertFalse(self.read(partial))
+        other = [_word('senza', 268, 170), _word('il', 314, 170)]
+        found, = self.read(partial + other)
+        self.assertEqual((found['text'], found['mark']), ('senza rit', 'senza-ritardando'))
+        self.assertFalse(self.read(partial + [_word('senza', 50, 170)]))
 
     def test_recover_period_and_colon_from_print(self):
         self.grey[65:68, 104:107] = 0
