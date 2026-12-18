@@ -780,8 +780,9 @@ def _stem_dots(stats: np.ndarray, heads: list[dict], sp: float) -> dict:
     return selected
 
 
-def _between_heads(bare: np.ndarray, heads: list[dict], sp: float) -> list[tuple[float, float, float]]:
+def _between_heads(bare: np.ndarray, heads: list[dict], staff: dict) -> list[tuple[float, float, float]]:
     """A tenuto can touch the opposite notehead of a two-voice chord."""
+    sp = staff['space']
     out = []
     if sp < 10:
         return out
@@ -818,7 +819,11 @@ def _between_heads(bare: np.ndarray, heads: list[dict], sp: float) -> list[tuple
                     if previous.sum() < 0.6 * sp or (stroke & ~previous.astype(bool)).sum() < 0.14 * sp:
                         continue
                     if rows[offset + 2:offset + 4].sum() <= 0.55 * sp:
-                        out.append((x, y + step * offset, float(owner['cx'])))
+                        # Staff removal can flatten the rim of a hollow notehead.
+                        cy = y + step * offset
+                        limit = 0.18 * sp if adjacent.get('hollow') else 0.08 * sp
+                        if min(abs(line - cy) for line in staff['rows']) > max(1, staff.get('thick', 0) / 2, limit):
+                            out.append((x, cy, float(owner['cx'])))
                         break
     return out
 
@@ -1071,10 +1076,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             target = _near_head(own, cx, cy, sp, 'breath-mark')
             if target is not None and not in_words(cx, cy, 'breath-mark'):
                 out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
-        for cx, cy, target_x in _between_heads(bare, own, sp):
-            # The two edges of a printed staff line can survive the removal of its center.
-            if min(abs(line - cy) for line in staff['rows']) <= max(1, staff.get('thick', 0.1 * sp) / 2, 0.08 * sp):
-                continue
+        for cx, cy, target_x in _between_heads(bare, own, staff):
             out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=target_x))
         joined = ((left >= staff['x0']) & (left <= staff['x1']) & (row > top - 5 * sp)
                   & (row < bottom + 4 * sp) & (width > 1.45 * sp) & (width < 4.5 * sp)
@@ -1143,6 +1145,12 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:
                 if _tenuto_fragment(bare, staff, x, y, w, h, fill):
                     continue
+                # A ledger line can sit two or more spaces from the staff.
+                if (rel < -1.5 or rel > 5.5) and abs(rel - round(rel)) < 0.15:
+                    side = -1 if rel < 0 else 1
+                    if any(abs(note['cx'] - cx) < 0.6 * sp and (note['cy'] - cy) * side > 0.3 * sp
+                           for note in own):
+                        continue
                 if fill < 0.77:
                     # A slur can add a short spur to a horizontal stroke.
                     if sh > 0.2 or sw > 1.25 or (labels[y:y + h, x:x + w] == k).mean(axis=1).max() < 0.95:

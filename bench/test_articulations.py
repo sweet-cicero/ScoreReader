@@ -376,6 +376,20 @@ class ArticulationTest(unittest.TestCase):
         cv2.rectangle(self.bare, (325, 227), (355, 228), 1, -1)
         self.assertEqual(self.read(), [])
 
+    def test_ledger_line_between_a_high_note_and_the_staff(self):
+        self.bare[:, 60:140] = 0
+        self.heads[0]['cy'] = 40
+        cv2.ellipse(self.bare, (100, 40), (12, 9), -20, 0, 360, 1, -1)
+        cv2.rectangle(self.bare, (83, 59), (117, 61), 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_hollow_note_with_a_flat_edge_at_the_staff_line(self):
+        self.heads.append(dict(cx=100, cy=90, staff=0, stems=[], hollow=True))
+        cv2.ellipse(self.bare, (100, 90), (12, 9), -20, 0, 360, 1, -1)
+        cv2.ellipse(self.bare, (100, 90), (6, 5), -20, 0, 360, 0, -1)
+        cv2.rectangle(self.bare, (90, 98), (110, 99), 1, -1)
+        self.assertEqual(self.read(), [])
+
     def test_whole_note_with_a_staff_line(self):
         self.bare[:, 60:140] = 0
         self.heads.append(dict(cx=100, cy=90, staff=0, stems=[]))
