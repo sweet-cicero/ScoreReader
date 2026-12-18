@@ -166,13 +166,65 @@ def _thick_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
             if u <= 0.45 * space and v > 0.7 * space and 3 * space < b - a < 10 * space]
 
 
+def _section_bars(ink, staff, notes, edges):
+    """Find a double barline after a whole note and before the next section."""
+    space = staff['space']
+    rows = staff['rows']
+    left = round(staff['x0'] + 8 * space)
+    right = round(staff['x1'] - 5 * space)
+    top, bottom = round(rows[0]), round(rows[4])
+    if right <= left or top < space or bottom + space >= len(ink):
+        return []
+    full = ink[top:bottom + 1, left:right].mean(axis=0) >= 0.9
+    peaks = []
+    near, far = round(0.33 * space), round(0.79 * space)
+    for lo, hi in np.flatnonzero(np.diff(np.r_[False, full, False])).reshape(-1, 2):
+        if not 0.14 * space <= hi - lo <= 0.34 * space:
+            continue
+        a, b = lo + left, hi + left
+        if max(ink[top-far:top-near, a:b].mean(), ink[bottom+near:bottom+far, a:b].mean()) < 0.05:
+            peaks.append(((a + b - 1) / 2, b - a))
+    doubles = []
+    for (a, w), (b, v) in zip(peaks, peaks[1:]):
+        if not 0.4 * space < b - a < 0.85 * space or abs(w - v) > 0.12 * space:
+            continue
+        x = (a + b) / 2
+        if any(min(abs(s['x'] - a), abs(s['x'] - b)) < 0.3 * space for h in notes for s in h['stems']):
+            continue
+        if not any(1.6 * space < x - h['cx'] < 5 * space and h['hollow'] and not h['stems'] for h in notes):
+            continue
+        if any(abs(h['cx'] - x) < 1.5 * space for h in notes):
+            continue
+        if not any(5 * space < h['cx'] - x < 14 * space for h in notes):
+            continue
+        doubles.append(float(x))
+    if not doubles:
+        return []
+    # At least one known barline must have the same height and width as the other strokes.
+    clear = _thick_strokes(ink, staff, paired=True)
+    if len(clear) < 3 or not any(abs(x - e) < 0.5 * space for e in edges for x, _ in clear):
+        return []
+    known = staff.setdefault('double_barlines', [])
+    known.extend(x for x in doubles if all(abs(x - e) > 0.9 * space for e in known))
+    return doubles + [x for x, w in clear if x < max(doubles) and w >= 0.14 * space
+                      and all(abs(h['cx'] - x) >= space for h in notes)
+                      and all(abs(s['x'] - x) >= 0.4 * space for h in notes for s in h['stems'])]
+
+
 def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
     """Check repeated barlines after the reader identifies noteheads and stems."""
     staves = layers['staves']
     for i, staff in enumerate(staves):
         space = staff['space']
-        if (staff.get('thick', 0) < 0.22 * space
-                or sum(s['system'] == staff['system'] for s in staves) != 1):
+        if sum(s['system'] == staff['system'] for s in staves) != 1:
+            continue
+        if layers.get('_handwritten_page') and staff.get('thick', 0) >= 0.15 * space:
+            notes = [h for h in heads if h['staff'] == i]
+            for x in _section_bars(layers['ink'], staff, notes, bars[i]):
+                if all(abs(x - edge) > 0.9 * space for edge in bars[i]):
+                    bars[i].append(x)
+            bars[i].sort()
+        if staff.get('thick', 0) < 0.22 * space:
             continue
         clear = [(x, w) for x, w in _thick_strokes(layers['ink'], staff, paired=False) if w <= 0.45 * space]
         if len(clear) < 2:

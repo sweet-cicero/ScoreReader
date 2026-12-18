@@ -18,6 +18,28 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_whole_note_before_a_new_section(self):
+        staff = self.staves[0]
+        staff.update(thick=3.5)
+        self.layers.update(staves=[staff], _handwritten_page=True)
+        for x in (201, 281, 361, 441, 453):
+            self.ink[40:121, x:x + 4] = 1
+        heads = [dict(staff=0, cx=400, stems=[], hollow=True),
+                 dict(staff=0, cx=560, stems=[], hollow=False)]
+        edges = {0: [202]}
+        restore_single_bars(self.layers, heads, edges)
+        self.assertEqual(edges[0], [202, 282.5, 362.5, 448.5])
+        self.assertEqual(staff['double_barlines'], [448.5])
+        for changed, known in [([dict(heads[0], stems=[dict(x=441)]), heads[1]], [202]),
+                               (heads, []), (heads[1:], [202]), (heads[:1], [202])]:
+            edges = {0: list(known)}
+            restore_single_bars(self.layers, changed, edges)
+            self.assertEqual(edges[0], known)
+        self.ink[121:139, 453:457] = 1
+        edges = {0: [202]}
+        restore_single_bars(self.layers, heads, edges)
+        self.assertEqual(edges[0], [202])
+
     def test_single_staff_cadence_with_a_thick_end_barline(self):
         staff = self.staves[0]
         staff['thick'] = 5
