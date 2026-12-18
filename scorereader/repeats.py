@@ -528,11 +528,6 @@ def read_repeats(
         if len(sys_staves) == 1:
             s_idx = sys_staves[0]
             hits = [c for c in per_staff.get(s_idx, []) if c['has_dots']]
-            if hits and layers.get('heads'):
-                staff = staves[s_idx]
-                notes = [h for h in layers['heads'] if h['staff'] == s_idx]
-                sp = float(staff.get('space') or page_space)
-                hits = list(_single_staff_hits(hits, staff, notes, bars_by_staff.setdefault(s_idx, []), sp))
             confirmed[s_idx] = hits
             continue
 
@@ -739,6 +734,18 @@ def read_repeats(
             for index, direction, field in ((first, 'forward', 'x0'), (last, 'backward', 'x1')):
                 x = staves[index][field]
                 confirmed[index].append(dict(direction=direction, left=x, right=x, x=x))
+
+        from . import scan_repeat_dots
+        scan_repeat_dots.recover(layers['grey'], staves, by_system, bars_by_staff, confirmed)
+
+    if layers.get('heads'):
+        for indices in by_system.values():
+            if len(indices) != 1 or not confirmed[indices[0]]:
+                continue
+            i = indices[0]
+            notes = [h for h in layers['heads'] if h['staff'] == i]
+            sp = float(staves[i].get('space') or page_space)
+            confirmed[i] = list(_single_staff_hits(confirmed[i], staves[i], notes, bars_by_staff.setdefault(i, []), sp))
 
     out: dict[int, dict[int, dict[str, bool]]] = {}
     for s_idx, staff in enumerate(staves):

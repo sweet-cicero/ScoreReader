@@ -69,6 +69,40 @@ class WingedRepeatTest(unittest.TestCase):
         self.assertEqual(read_repeats(self.layers, self.bars), {})
 
 
+class SpaceDotTest(unittest.TestCase):
+    def setUp(self):
+        self.grey = np.full((360, 610), 255, np.uint8)
+        self.staves = []
+        for top in (45, 210):
+            staff = dict(rows=list(range(top, top + 81, 20)), x0=50, x1=550, space=20, system=0)
+            self.staves.append(staff)
+            for y in staff['rows']:
+                cv2.line(self.grey, (50, y), (550, y), 0, 4)
+        self.layers = dict(grey=self.grey, ink=np.zeros_like(self.grey), staves=self.staves)
+
+    def test_repeat_before_the_clef(self):
+        self.staves[1]['system'] = 1
+        for x in (50, 64):
+            cv2.line(self.grey, (x, 45), (x, 125), 0, 4)
+        for y in (75, 95):
+            cv2.circle(self.grey, (76, y), 5, 0, -1)
+        self.assertEqual(read_repeats(self.layers, {0: [50], 1: []}), {0: {0: dict(forward=True, backward=False)}})
+        cv2.line(self.grey, (76, 75), (76, 95), 0, 5)
+        self.assertEqual(read_repeats(self.layers, {0: [50], 1: []}), {})
+
+    def test_matching_dots_before_a_single_barline(self):
+        bars = {0: [260], 1: [260]}
+        for top in (45, 210):
+            cv2.line(self.grey, (260, top), (260, top + 80), 0, 3)
+        for top in (45, 210):
+            for y in (top + 30, top + 50):
+                cv2.circle(self.grey, (247, y), 5, 0, -1)
+            if top == 45:
+                self.assertFalse(read_repeats(self.layers, bars))
+        result = read_repeats(self.layers, bars)
+        self.assertEqual(result, {i: {0: dict(forward=False, backward=True)} for i in (0, 1)})
+
+
 class SingleStaffRepeatTest(unittest.TestCase):
     def test_bar_between_phrases(self):
         staff = dict(x0=90, x1=850)
