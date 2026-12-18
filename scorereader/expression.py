@@ -57,6 +57,7 @@ _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _TIMES = re.compile(
     r'(?:(?:sing|sung)(?: first part)? (?:two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)'
     r'|[1-9][0-9]?) times(?: on the feast)?|(?:sing|sung) (?:twice|thrice)', re.I)
+_CLOSING_COUNT = re.compile(r'\([1-9][0-9]? times\)\.?', re.I)
 _FIRST_PASSES = re.compile(r'(?:first and second|1st and 2nd) times', re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
@@ -180,7 +181,7 @@ def normalize(text: str) -> str | None:
         return 'sung-slowly'
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
             or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text == 'Twice'
-            or _FIRST_PASSES.fullmatch(text) or _THIRD_PASS.fullmatch(text)):
+            or _FIRST_PASSES.fullmatch(text) or _THIRD_PASS.fullmatch(text) or _CLOSING_COUNT.fullmatch(text)):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]

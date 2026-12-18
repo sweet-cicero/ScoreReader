@@ -128,11 +128,19 @@ def _overlap(item, left, right, y, mark, space):
 
 def _candidates(words, staves, space, grey, existing, vocabulary):
     # Keep a word after a dynamic. The two directions can share the same note.
+    # A staff line can hide the tails of Q and y in a tempo after a repeat count.
+    corrections = {w for w in words if re.fullmatch(r'\([QO]uickl[vy]\)', w.text)
+                   and any(t.text.lower() == 'times' and t.confidence >= 80
+                           and 0 < w.x - t.x - t.w < 2 * space and abs(t.center - w.center) < 0.5 * space
+                           for t in words)}
     words = sorted(w for w in words if 0.65 * space <= w.h <= 3.4 * space
-                   and 0 < w.w <= 24 * space and w.confidence >= 24)
+                   and 0 < w.w <= 24 * space and (w.confidence >= 24 or w in corrections))
     ink = None
     found = []
     for index, word in enumerate(words):
+        after_count = word in corrections
+        if after_count:
+            word = word._replace(text='(Quickly)')
         key = expression._key(word.text)
         if key not in expression._STARTS and key != 'oco':
             if not (word.h >= 2 * space and re.fullmatch('All[ec][gf]ro', word.text)):
@@ -144,7 +152,7 @@ def _candidates(words, staves, space, grey, existing, vocabulary):
         if not match:
             continue
         phrase, text, mark = match
-        if mark != 'ritardando' and max(w.confidence for w in phrase) < 38:
+        if not after_count and mark != 'ritardando' and max(w.confidence for w in phrase) < 38:
             continue
         if mark in expression.ENGLISH_DIRECTIONS and not text.lstrip('(')[:1].isupper():
             continue
@@ -306,18 +314,20 @@ def _repeated(grey, staves, space, existing, marks, page):
     return found
 
 
-def _sung_counts(words, staves, space, existing):
-    """Read counts above a staff even when the letters touch a clef or the top line."""
+def _sung_counts(words, staves, space, existing, grey=None):
+    """Read pass headings and counts near the first and last notes."""
     words = sorted(w for w in words if 0.6 * space < w.h < 3.4 * space and w.confidence >= 35)
     found = []
     for index, word in enumerate(words):
-        if word.text.lower() not in ('sing', 'sung', 'first'):
+        closing = re.fullmatch(r'\([1-9][0-9]?', word.text)
+        if not closing and word.text.lower() not in ('sing', 'sung', 'first'):
             continue
         line = _line(words, index, word)
         for end in range(min(6, len(line)), 1, -1):
             phrase = line[:end]
             text = ' '.join(w.text for w in phrase)
-            if expression._TIMES.fullmatch(text) or expression._FIRST_PASSES.fullmatch(text):
+            if (expression._TIMES.fullmatch(text) or expression._FIRST_PASSES.fullmatch(text)
+                    or expression._CLOSING_COUNT.fullmatch(text)):
                 break
         else:
             continue
@@ -326,12 +336,26 @@ def _sung_counts(words, staves, space, existing):
         box = [word.x, min(w.y for w in phrase), phrase[-1].x + phrase[-1].w, max(w.y + w.h for w in phrase)]
         left, top, right, bottom = box
         y = (top + bottom) / 2
-        location = expression._repeat_target(staves, text, box, left)
-        if not location:
-            continue
-        i = location['staff']
-        if not 0 < staves[i]['rows'][0] - y <= 7 * space:
-            continue
+        if closing:
+            # A count beneath the last chord applies at the release of the longest voice.
+            choices = [(y - st['rows'][4], i) for i, st in enumerate(staves)
+                       if 0 < y - st['rows'][4] < 6 * space and -space <= st['x1'] - right < 7 * space]
+            if not choices:
+                continue
+            _, i = min(choices)
+            location = dict(staff=i, target_x=staves[i]['x1'])
+            if grey is not None and text.endswith(')'):
+                last = phrase[-1]
+                tail = grey[last.y:last.y + last.h, last.x:right + last.h]
+                if expression._period((tail < 170).astype('uint8'), last.w, 0, last.h):
+                    text += '.'
+        else:
+            location = expression._repeat_target(staves, text, box, left)
+            if not location:
+                continue
+            i = location['staff']
+            if not 0 < staves[i]['rows'][0] - y <= 7 * space:
+                continue
         if any(m['mark'] == 'repeat' and m.get('staff') == i and left - space < m['x'] < right + space
                and abs(m['y'] - y) < 2 * space for m in (*existing, *found)):
             continue
@@ -346,7 +370,7 @@ def _combine(page, clear, staves, space, grey, existing):
     marks.extend(_candidates(clear, staves, space, grey, existing + marks, vocabulary))
     marks.extend(_repeated(grey, staves, space, existing, marks, page))
     for words in (page, clear):
-        marks.extend(_sung_counts(words, staves, space, existing + marks))
+        marks.extend(_sung_counts(words, staves, space, existing + marks, grey))
     return marks
 
 

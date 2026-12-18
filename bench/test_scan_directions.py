@@ -46,6 +46,26 @@ class ScanDirectionsTest(unittest.TestCase):
         self.assertFalse(scan_directions._sung_counts(words, [_staff(10)], 10, []))
         self.assertFalse(scan_directions._sung_counts(words[:1], [staff], 10, []))
 
+    def test_tempo_after_a_count_that_touches_the_staff(self):
+        line = [_word('SING'), _word('THREE', 110), _word('TIMES', 160)]
+        for word in ('(Ouicklv)', '(Quicklv)'):
+            pace = _word(word, 210)._replace(confidence=21)
+            records = self.read([], line + [pace])
+            self.assertEqual({m['text'] for m in records}, {'SING THREE TIMES', '(Quickly)'})
+            self.assertEqual({m['target_x'] for m in records}, {10})
+            self.assertFalse(self.read([], [pace]))
+
+    def test_count_below_the_final_chord_keeps_a_separate_period(self):
+        words = [_word('(3', 480, 145), _word('Times)', 530, 145)]
+        mark, = self.read(words)
+        self.assertEqual(mark['text'], '(3 Times)')
+        self.grey[155:158, 573:576] = 0
+        mark, = self.read(words, words)
+        self.assertEqual(mark['text'], '(3 Times).')
+        self.assertEqual(expression.normalize(mark['text']), 'repeat')
+        self.assertEqual((mark['staff'], mark['target_x']), (0, 590))
+        self.assertFalse(self.read([w._replace(x=w.x - 210) for w in words]))
+
     def test_complete_qualifiers(self):
         for phrase, name in [('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
                              ('Tempo 1', 'tempo-primo'), ('Not quickly', 'not-quickly'),
