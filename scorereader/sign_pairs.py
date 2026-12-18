@@ -542,6 +542,129 @@ def _printed_natural(bare, staff, note, heads):
         _move_head(low, staff, x, place - 3)
 
 
+def _whole_below_half(bare, staff, note, row, heads):
+    """Find the opening in the sharp and the opening in a whole note below a half note."""
+    from .paired_notes import _whole
+    from .scan_chords import _openings
+
+    space = staff['space']
+    x, place = note['cx'], round(note['place'])
+    if len(note['stems']) != 1 or note['stems'][0]['direction'] != 'up':
+        return
+    lower = place - 2
+    y = staff['rows'][2] - lower * space / 2
+    if any(h is not note and abs(h['cx'] - x) < space and abs(h['cy'] - y) < 0.72 * space for h in row):
+        return
+    marks = _marks(bare, x, y - 2 * space, space, 1, 3, 0.7)
+    if len(marks) != 1:
+        return
+    dx, dy, width, height = marks[0]
+    if not (1.12 < dx < 2 and abs(dy - 2) < 0.2 and 0.9 < width < 1.5 and 2.3 < height < 3.4):
+        return
+    holes = list(_openings(bare, dict(cx=x, cy=y), space))
+    if not any(abs((x - u) / space - dx) < 0.2 and abs(v - y) < 0.16 * space
+               and 0.2 < w < 0.65 and 0.25 < h < 0.7 for u, v, w, h, _ in holes):
+        return
+    for u, v, w, h, fill in holes:
+        if (abs(u - x) < 0.28 * space and abs(v - y) < 0.17 * space
+                and 0.35 < w < 0.76 and 0.52 < h < 0.86 and w < h and fill > 0.6):
+            added = _whole(staff, note['staff'], u, v, lower, float(w * h * fill))
+            added.update(sign=1, paired_attack=x)
+            heads.append(added)
+            note['paired_attack'] = x
+            return
+
+
+def _flat_second(bare, staff, note, row, heads):
+    """Check both sides of an up stem when a flat and two half notes touch a staff line."""
+    from .paired_notes import _whole
+    from .scan_chords import _openings
+
+    space = staff['space']
+    x = note['cx'] - space
+    lower = round(note['place']) - 1
+    y = staff['rows'][2] - lower * space / 2
+    nearby = [h for h in row if h is not note and abs(h['cx'] - x) < 0.55 * space]
+    if any(abs(h['cy'] - y) < 0.45 * space for h in nearby):
+        return
+    signs = _marks(bare, x, y - 2 * space, space, -1, 3, 0.7)
+    if len(signs) != 1:
+        return
+    dx, dy, width, height = signs[0]
+    if not (0.94 < dx < 1.7 and abs(dy - 2) < 0.22 and 0.55 < width < 1.1 and 1.5 < height < 2.7
+            and _hollow_at_line(bare, x, y, space)):
+        return
+    if not any(abs((x - u) / space - dx) < 0.25 and abs(v - y) < 0.38 * space
+               and 0.1 < w < 0.47 and 0.1 < h < 0.6
+               for u, v, w, h, _ in _openings(bare, dict(cx=x, cy=y), space)):
+        return
+    stem = _opposite_stem(bare, x, y, space, -1)
+    if not stem or not 0.26 * space < stem['x'] - x < 0.8 * space or stem['length'] < 2.4 * space:
+        return
+    added = _whole(staff, note['staff'], x, y, lower, 0.25)
+    added['sign'] = -1
+    for h in (note, added):
+        h.update(stems=[dict(stem, length=h['cy'] - stem['end'])], tails={'up': 0}, paired_attack=x)
+    for h in nearby:
+        if any(s['direction'] == 'up' and abs(s['x'] - stem['x']) < 0.3 * space for s in h.get('stems', ())):
+            h['paired_attack'] = x
+    heads.append(added)
+
+
+def _inner_natural(bare, staff, note, row, heads):
+    """Check the pitch of a natural on a chord with a down stem."""
+    from .scan_chords import _openings
+
+    if len(note.get('stems', ())) != 1 or note.get('hollow') or 'y0' not in note:
+        return
+    space = staff['space']
+    x, place = note['cx'], round(note['place'])
+    if note.get('sign') == 0 and note['stems'][0]['direction'] == 'up':
+        # A displaced upper note can cover the ledger line of the lower note.
+        if place < 7:
+            return
+        below = [h for h in row if round(h['place']) == place - 1 and not h['hollow']
+                 and 0.68 * space < h['cx'] - x < 1.4 * space and h.get('sign') is None
+                 and any(s['direction'] == 'down' for s in h.get('stems', ()))]
+        if len(below) != 1:
+            return
+        y = staff['rows'][2] - (place - 1) * space / 2
+        marks = _marks(bare, x, y - 2 * space, space, 0, 3, 0.7)
+        if len(marks) == 1:
+            dx, dy, width, height = marks[0]
+            if (0.85 < dx < 1.7 and abs(dy - 2) < 0.19 and 0.55 < width < 1.1 and 2.2 < height < 3.2
+                    and any(abs((x - u) / space - dx) < 0.18 and abs(v - y) < 0.13 * space
+                            and 0.22 < w < 0.68 and 0.34 < h < 0.7
+                            for u, v, w, h, _ in _openings(bare, note, space))):
+                note['sign'], below[0]['sign'] = None, 0
+        return
+    if note.get('sign') is not None or note['stems'][0]['direction'] != 'down':
+        return
+    # The missing head must lie between two printed heads on the same stem.
+    stem = note['stems'][0]['x']
+    if not any(round(h['place']) <= place - 4 and abs(h['cx'] - x) < 0.55 * space
+               and any(s['direction'] == 'down' and abs(s['x'] - stem) < 0.2 * space
+                       for s in h.get('stems', ())) for h in row):
+        return
+    y = staff['rows'][2] - place * space / 2
+    marks = _marks(bare, x, y - 2 * space, space, 0, 4, 0.7)
+    if len(marks) == 1 and abs(marks[0][1] - 3) < 0.24 and any(
+            abs((x - u) / space - marks[0][0]) < 0.17 and 0.77 < (v - y) / space < 1.23
+            and 0.2 < w < 0.55 and 0.25 < h < 0.72 for u, v, w, h, _ in _openings(bare, note, space)):
+        _missing_third(bare, staff, note, heads, marks)
+
+
+def _inner_signs(bare, staff, row, heads):
+    for note in row:
+        if not note.get('hollow'):
+            _inner_natural(bare, staff, note, row, heads)
+        elif note.get('sign') is None and not note.get('dot') and round(note['place']) % 2:
+            if note.get('stems'):
+                _whole_below_half(bare, staff, note, row, heads)
+            else:
+                _flat_second(bare, staff, note, row, heads)
+
+
 def resolve(layers: dict, heads: list[dict]) -> None:
     """Resolve copied signs and misplaced signs before pitch calculation."""
     for index, staff in enumerate(layers['staves']):
@@ -571,3 +694,4 @@ def resolve(layers: dict, heads: list[dict]) -> None:
                 if note['sign'] == 0:
                     _printed_natural(layers['bare'], staff, note, heads)
                     _natural_above(layers['bare'], staff, note, heads)
+        _inner_signs(layers['bare'], staff, own, heads)

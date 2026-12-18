@@ -374,3 +374,68 @@ def test_natural_touching_a_pair_of_half_notes(lower_y, missing):
         assert [n['stems'][0]['length'] for n in notes] == [80, 100]
     else:
         assert [n['place'] for n in notes] == [1, (120 - lower_y) / 10]
+
+
+@pytest.mark.parametrize('whole', [True, False])
+def test_sharp_on_whole_note_below_half_note(whole):
+    layers = _scene()
+    ink = layers['bare']
+    notes = [dict(_head(110, None), hollow=True, stems=[dict(direction='up', x=190, end=54)])]
+    _sharp(ink, 149, 130)
+    cv2.ellipse(ink, (180, 110), (10, 7), -30, 0, 360, 1, 2)
+    if whole:
+        cv2.ellipse(ink, (180, 130), (15, 10), 0, 0, 360, 1, -1)
+        cv2.ellipse(ink, (180, 130), (5, 7), 0, 0, 360, 0, -1)
+    resolve(layers, notes)
+    assert notes[0]['sign'] is None
+    assert len(notes) == 1 + whole
+    if whole:
+        assert notes[1]['sign'] == 1 and notes[1]['place'] == -1
+        assert notes[1]['stems'] == [] and notes[1]['hollow']
+
+
+@pytest.mark.parametrize('stem', [True, False])
+def test_flat_beside_second_on_a_staff_line(stem):
+    layers = _scene()
+    ink = layers['bare']
+    notes = [dict(_head(110, None, 200), hollow=True, stems=[])]
+    for x, y in [(180, 120), (200, 110)]:
+        cv2.ellipse(ink, (x, y), (11, 6), -30, 0, 360, 1, 2)
+    cv2.line(ink, (166, 120), (190, 120), 1, 2)
+    cv2.line(ink, (150, 89), (150, 128), 1, 2)
+    cv2.ellipse(ink, (156, 120), (6, 7), 30, 0, 360, 1, 2)
+    if stem:
+        cv2.line(ink, (190, 43), (190, 120), 1, 2)
+    resolve(layers, notes)
+    assert len(notes) == 1 + stem
+    if stem:
+        assert notes[1]['place'] == 0 and notes[1]['sign'] == -1
+        assert notes[1]['paired_attack'] == notes[0]['paired_attack']
+        assert notes[1]['stems'][0]['direction'] == 'up'
+
+
+@pytest.mark.parametrize('printed', [True, False])
+def test_natural_on_inner_head_of_beamed_chord(printed):
+    layers = _scene()
+    ink = layers['bare']
+    notes = [dict(_head(y, None), hollow=False, y0=y - 8, tails={'down': 1},
+                  stems=[dict(direction='down', x=169, end=205)]) for y in (90, 160)]
+    for y in (90, 110, 160):
+        cv2.ellipse(ink, (180, y), (12, 10), 0, 0, 360, 1, -1)
+    if printed:
+        _printed_natural(ink, 110)
+    resolve(layers, notes)
+    assert len(notes) == 2 + printed
+    if printed:
+        assert notes[-1]['sign'] == 0 and notes[-1]['cy'] == 110
+        assert notes[-1]['tails'] == {'down': 1}
+
+
+@pytest.mark.parametrize('center', [50, 60])
+def test_natural_between_notes_on_opposite_stems(center):
+    layers = _scene()
+    notes = [dict(_head(50, 0), hollow=False, y0=40, stems=[dict(direction='up', x=190, end=5)]),
+             dict(_head(60, None, 200), hollow=False, y0=50, stems=[dict(direction='down', x=190, end=140)])]
+    _printed_natural(layers['bare'], center)
+    resolve(layers, notes)
+    assert [n['sign'] for n in notes] == ([None, 0] if center == 60 else [0, None])
