@@ -48,3 +48,18 @@ def test_shared_diminuendo_start_in_a_held_note():
     marks = [dict(x=119, x2=265, y=y, mark='diminuendo') for y in (75, 195, 315)]
     assert [m['onset'] for m in attach(_staves(3), bars, marks)] == [1, 1, 1]
     assert attach(_staves(3), bars, marks[1:])[-1]['onset'] == 0
+
+
+def test_level_matches_two_pickups_during_a_rest():
+    staves = _staves(3)
+    for staff in staves:
+        staff['lines'] = staff.pop('rows')
+    beat = _bar((70, 0, 2))
+    beat['rests'] = [dict(x=190, onset=2, length=1, voice=1)]
+    bars = {0: [beat], 1: [_bar((70, 0, 2.5), (220, 2.5, 0.5))],
+            2: [_bar((70, 0, 2.5), (221, 2.5, 0.5))]}
+    for system, expected in ((0, 2.5), (1, 2)):
+        staves[2]['system'] = system
+        mark = dict(x=220, y=75, staff=0, mark='mf')
+        record, = attach(staves, bars, [mark])
+        assert (record['staff'], record['bar'], record['onset']) == (0, 0, expected)

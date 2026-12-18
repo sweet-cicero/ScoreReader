@@ -1769,6 +1769,21 @@ def _align_levels(events: list, staves: list[dict], anchors: dict[int, list[_Anc
             shared = _parallel_beat(i, symbol, first, space, original, staves, anchors[i])
             if shared is None and symbol['mark'] in WORDS and 'box' in symbol:
                 shared = _held_word(i, symbol, first, space, original, staves, anchors)
+            if (shared is None and first.rest and symbol['mark'] in LEVELS
+                    and symbol['x'] - first.x > space):
+                # Two other parts can enter together during a rest in this part.
+                beats = {}
+                for k, points in anchors.items():
+                    if k == i or staves[k].get('system') != staves[i]['system']:
+                        continue
+                    for p in points:
+                        if (not p.rest and p.bar == first.bar and abs(p.x - symbol['x']) < space
+                                and first.onset < p.onset < first.onset + first.length):
+                            beats.setdefault(p.onset, set()).add(k)
+                if len(beats) == 1:
+                    beat, parts = next(iter(beats.items()))
+                    if len(parts) >= 2:
+                        shared = replace(first, x=symbol['x'], onset=beat, length=first.onset + first.length - beat)
             if shared is None and symbol['mark'] in LEVELS and not first.rest:
                 shared = _held_level(i, symbol, first, space, original, staves, anchors)
             if shared is not None:
