@@ -66,6 +66,16 @@ class ScanDirectionsTest(unittest.TestCase):
         self.assertEqual((mark['staff'], mark['target_x']), (0, 590))
         self.assertFalse(self.read([w._replace(x=w.x - 210) for w in words]))
 
+    def test_slur_joins_the_last_letters_of_a_count(self):
+        self.staves[0]['repeat_edges'] = [(200, 'repeat_forward')]
+        line = [_word('Sing', 240), _word('twige', 292)._replace(confidence=0, h=18)]
+        with patch('scorereader.ocr._line', return_value=[('twice', 3, 32, 82)]):
+            repeat, = self.read(line)
+        self.assertEqual((repeat['target_x'], repeat['text']), (200, 'Sing twice'))
+        self.assertTrue(repeat['before_note'])
+        with patch('scorereader.ocr._line', return_value=[('twilight', 3, 32, 95)]):
+            self.assertFalse(self.read(line))
+
     def test_complete_qualifiers(self):
         for phrase, name in [('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
                              ('Tempo 1', 'tempo-primo'), ('Not quickly', 'not-quickly'),

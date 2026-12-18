@@ -123,6 +123,34 @@ def _fine_after_bar(grey, staves, space, i):
     return dict(_direction('Fine', 'fine', box, i, edge), after_note=True)
 
 
+def _interior_repeats(grey, staff, index):
+    """Read a word above a closing repeat or over the note before a pitch cue."""
+    space = (staff['rows'][4] - staff['rows'][0]) / 4
+    y = staff['rows'][0]
+    for edge, kind in staff.get('repeat_edges', ()):
+        if (kind != 'repeat_backward' or space <= 0 or edge >= staff['x1'] - 6 * space
+                or edge <= staff['x0'] + 7 * space):
+            continue
+        top, bottom = max(0, round(y - 2.55 * space)), round(y - 0.3 * space)
+        for offset in (0.35, 3.8):
+            left = max(0, round(edge - (offset + 6.25) * space))
+            right = round(edge - offset * space)
+            image = grey[top:bottom, left:right]
+            if not image.size:
+                continue
+            x, dy, w, h = cv2.boundingRect((image < 160).astype('uint8'))
+            if not (0 < x and x + w < image.shape[1] and 3.5 * space < w < 6 * space and space < h < 2 * space):
+                continue
+            try:
+                words = ocr._line(image, lang='eng')
+            except OSError:
+                continue
+            if len(words) == 1 and words[0][0].lower() == 'repeat' and words[0][3] >= 65:
+                box = left + x, top + dy, left + x + w, top + dy + h
+                yield dict(_direction(words[0][0], 'repeat', box, index, edge), after_note=True)
+                break
+
+
 def read(grey, staves, space, words):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
@@ -146,6 +174,7 @@ def read(grey, staves, space, words):
             break
 
     for i, staff in enumerate(staves):
+        yield from _interior_repeats(grey, staff, i)
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
         if grey.shape[1] - right > 28 * space:

@@ -13,6 +13,23 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_repeat_above_a_note_before_a_change_of_clef(self):
+        self.staff['repeat_edges'] = [(310, 'repeat_backward')]
+        self.grey[60:75, 254:304] = 0
+        with patch('scorereader.ocr._line', return_value=[('Repeat', 2, 53, 90)]):
+            repeat, = scan_navigation.read(self.grey, [self.staff], 10, [])
+        self.assertEqual((repeat['text'], repeat['target_x']), ('Repeat', 310))
+        self.assertTrue(repeat['after_note'])
+        note = dict(step='C', octave=4, midi=60, alter=0, x=270, onset=0, length=4, voice=1)
+        bars = [dict(notes=[note], key=0, clef='G', repeat_backward=True),
+                dict(notes=[dict(note, x=330)], key=0, clef='G')]
+        mark, = markings.attach([self.staff], {0: bars}, [repeat])
+        self.assertEqual((mark['bar'], mark['onset']), (0, 4))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        with patch('scorereader.ocr._line', return_value=[('Repent', 2, 53, 90)]):
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+
     def test_fine_after_a_shared_barline_on_ruled_paper(self):
         upper = dict(self.staff, barlines=[90, 280])
         lower = dict(self.staff, rows=[240, 250, 260, 270, 280])

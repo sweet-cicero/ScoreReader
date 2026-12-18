@@ -314,9 +314,36 @@ def _repeated(grey, staves, space, existing, marks, page):
     return found
 
 
+def _trim_slur(words, grey, space):
+    """Read a count again when a slur touches the last letters."""
+    from . import ocr
+
+    for index, word in enumerate(words):
+        if word.text.lower() != 'sing' or word.confidence < 70:
+            continue
+        line = _line(words, index, word)
+        if len(line) < 2:
+            continue
+        count = line[1]
+        if count.confidence >= 35 or not count.text.lower().startswith('twi') or count.h <= word.h:
+            continue
+        pad = round(0.4 * space)
+        top, bottom = max(0, word.y - pad), round(word.y + 0.85 * word.h)
+        patch = grey[top:bottom, max(0, count.x - pad):count.x + count.w + pad]
+        try:
+            result = ocr._line(patch, lang='eng')
+        except OSError:
+            continue
+        if len(result) == 1 and result[0][0].lower() == 'twice' and result[0][3] >= 70:
+            words[words.index(count, index + 1)] = count._replace(text=result[0][0], h=word.h, confidence=result[0][3])
+
+
 def _sung_counts(words, staves, space, existing, grey=None):
     """Read pass headings and counts near the first and last notes."""
-    words = sorted(w for w in words if 0.6 * space < w.h < 3.4 * space and w.confidence >= 35)
+    words = sorted(w for w in words if 0.6 * space < w.h < 3.4 * space)
+    if grey is not None:
+        _trim_slur(words, grey, space)
+    words = [w for w in words if w.confidence >= 35]
     found = []
     for index, word in enumerate(words):
         closing = re.fullmatch(r'\([1-9][0-9]?', word.text)
@@ -356,6 +383,11 @@ def _sung_counts(words, staves, space, existing, grey=None):
             i = location['staff']
             if not 0 < staves[i]['rows'][0] - y <= 7 * space:
                 continue
+            # A clef and a time signature can separate the count from the opening barline.
+            if text.lower().startswith(('sing ', 'sung ')):
+                for edge, kind in staves[i].get('repeat_edges', ()):
+                    if kind == 'repeat_forward' and left - 7 * space < edge <= left:
+                        location.update(target_x=edge, before_note=True)
         if any(m['mark'] == 'repeat' and m.get('staff') == i and left - space < m['x'] < right + space
                and abs(m['y'] - y) < 2 * space for m in (*existing, *found)):
             continue
