@@ -17,6 +17,16 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_slow_after_the_last_syllable_before_a_faster_verse(self):
+        staves = [dict(_STAVES[0], system=0), dict(_STAVES[0], system=1, lines=[270, 280, 290, 300, 310])]
+        words = [_word('Slow', 331, 199), _word('Fast', 60, 245), _word('Slow', 410, 245)]
+        marks = expression.vector(words, staves)
+        self.assertEqual([m['staff'] for m in marks], [0, 1, 1])
+        self.assertEqual(marks[0]['target_x'], 341)
+        self.assertEqual(expression.vector(words[:2], staves)[0]['staff'], 1)
+        staves[1]['system'] = 0
+        self.assertEqual(expression.vector(words, staves)[0]['staff'], 1)
+
     def test_numbered_levels_after_a_repeat_count(self):
         from fractions import Fraction
         from xml.etree import ElementTree

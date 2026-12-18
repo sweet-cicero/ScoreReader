@@ -765,6 +765,28 @@ def _margin_fine(word: dict, staves: list[dict]) -> dict | None:
     return None
 
 
+def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
+    """Keep the previous verse's final tempo below its lyrics."""
+    for mark in marks:
+        index = mark['staff']
+        if mark['mark'] != 'slow' or not index or 'lines' not in staves[index]:
+            continue
+        prior, staff = staves[index - 1], staves[index]
+        if 'lines' not in prior or prior.get('system') == staff.get('system'):
+            continue
+        x, y = mark['x'], mark['y']
+        space = (prior['lines'][4] - prior['lines'][0]) / 4
+        if not (prior['x0'] < x < prior['x1'] and prior['lines'][4] < y < staff['lines'][0]):
+            continue
+        if y - prior['lines'][2] >= min(staff['lines'][2] - y, 10 * space):
+            continue
+        # The next verse has its own fast opening and slow ending on one line.
+        lower = [m for m in marks if m['staff'] == index and y + space < m['y'] < staff['lines'][0]]
+        if any(a['mark'] in ('fast', 'very-fast') and z['mark'] == 'slow'
+               and a['x'] < x < z['x'] and abs(a['y'] - z['y']) < space for a in lower for z in lower):
+            mark.update(staff=index - 1, target_x=x)
+
+
 def vector(words: list[dict], staves: list[dict]) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -1028,6 +1050,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     target = staves[index]['x1']
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
+    _verse_tempos(staves, marks)
     return marks
 
 
