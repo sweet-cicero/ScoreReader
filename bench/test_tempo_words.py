@@ -26,6 +26,34 @@ def _export(symbols):
 
 
 class TempoWordsTest(unittest.TestCase):
+    def test_english_opening_and_spoken_rhythm(self):
+        for text, mark in [('Evenly', 'evenly'), ('Evenly with forward motion', 'evenly-with-forward-motion'),
+                           ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit'),
+                           ('Sing softly as though spoken', 'sing-softly-as-though-spoken'),
+                           ('Not too slow, with motion', 'not-too-slow-with-motion')]:
+            with self.subTest(text=text):
+                words = [_word(t, 40 + 24 * j) for j, t in enumerate(text.split())]
+                item, = expression.vector(words, [_STAFF])
+                self.assertEqual((item['mark'], item['text']), (mark, text))
+                _export([item])
+
+    def test_tempo_after_beat_equation(self):
+        beat = dict(mark='metronome', text='♩ = 72', x=65, y=76, staff=0, box=[35, 70, 95, 82])
+        tempo, = expression.vector([_word('Simply', 124, width=60)], [_STAFF])
+        for edges, onset in [([], 0), ([104], 2)]:
+            staff = dict(_STAFF, barlines=edges)
+            notes = [dict(onset=j, length=2, x=65 + 35 * j, voice=1) for j in (0, 2)]
+            records = markings.attach([staff], {0: [dict(notes=notes)]}, [tempo, beat])
+            self.assertEqual(next(m['onset'] for m in records if m['mark'] == 'simply'), onset)
+
+    def test_number_is_part_of_the_intonation_label(self):
+        words = [_word('Intonation:', 50, width=70), _word('#12', 124)]
+        self.assertFalse(any(m['text'] == 'Intonation' for m in expression.vector(words, [_STAFF])))
+
+    def test_tranquil_in_a_lyric(self):
+        words = [_word(t, 40 + 55 * j) for j, t in enumerate(('toward', 'thy', 'tranquil', 'haven'))]
+        self.assertEqual(expression.vector(words, [_STAFF]), [])
+
     def test_qualifier_keeps_the_main_word_position(self):
         for text, mark, x in (('Legato sempre', 'legato', 50), ('Più lento.', 'lento', 73),
                               ('Andante, ma con giubilo', 'andante', 50), ('Andante con moto,', 'andante', 50)):

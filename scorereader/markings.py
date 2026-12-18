@@ -7,6 +7,15 @@ from .dynamics import _end, _staff
 
 ENGLISH_DIRECTIONS = {
     'broaden': 'Broaden',
+    'evenly': 'Evenly', 'evenly-with-forward-motion': 'Evenly with forward motion',
+    'festively': 'Festively', 'with-energy': 'With energy', 'not-hurriedly': 'Not hurriedly',
+    'tranquil': 'Tranquil', 'with-joyful-dignity': 'With joyful dignity',
+    'sing-softly-as-though-spoken': 'Sing softly as though spoken',
+    'with-awe-and-wonder': 'With awe and wonder', 'with-gentle-joy': 'With gentle joy',
+    'serenely': 'Serenely', 'simply': 'Simply', 'stately': 'Stately', 'tenderly': 'Tenderly',
+    'with-a-bright-serenity': 'With a bright serenity', 'with-spirit': 'With spirit',
+    'intonation': 'Intonation', 'spoken-rhythm': 'Spoken rhythm',
+    'slowly-peacefully': 'Slowly-peacefully', 'not-too-slow-with-motion': 'Not too slow, with motion',
     'gently': 'Gently', 'gently-slower': 'Gently/Slower', 'gently-flowing': 'Gently flowing',
     'calmly': 'Calmly', 'calmly-but-not-too-slowly': 'Calmly, but not too slowly',
     'calmly-flowing': 'Calmly flowing', 'serene-and-spacious': 'Serene and spacious',
@@ -468,6 +477,14 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                        and 'box' in m and 0 <= left - m['box'][2] <= 5.5 * space
                        and abs(m['y'] - symbol['y']) <= space for m in symbols):
                     symbol = dict(symbol, target_x=staves[i]['x0'])
+            if mark in ENGLISH_DIRECTIONS and 'lines' in staves[i] and 'box' in symbol:
+                # A tempo phrase after a beat equation can extend over the second note.
+                left = symbol['box'][0]
+                beat = next((m for m in symbols if m['mark'] == 'metronome' and m.get('staff') == i
+                             and 'box' in m and 0 <= left - m['box'][2] <= 4 * space
+                             and abs(symbol['y'] - m['y']) < space), None)
+                if beat and not any(beat['x'] < edge < left for edge in staves[i].get('barlines', ())):
+                    symbol = dict(symbol, target_x=beat.get('target_x', beat['x']))
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
                 left, _, right, _ = symbol['box']
                 first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)

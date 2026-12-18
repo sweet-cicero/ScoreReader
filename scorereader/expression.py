@@ -348,6 +348,9 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             if neighbor['text'] in ('-', '–', 'S.', 'A.', 'T.', 'B.') or re.search('[A-Za-z]{2}', neighbor['text']):
                 return True
     if mark in ENGLISH_DIRECTIONS:
+        # A numbered intonation refers to a separate chant melody.
+        if mark == 'intonation' and (word['text'].endswith(':') or after and after['text'].lower() == 'no.'):
+            return True
         # A title or an arranger credit can share the baseline and font of the tempo phrase.
         if word.get('metronome_phrase'):
             return False
@@ -372,7 +375,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         if after and after['text'] == '-' and end + 1 < len(row) and row[end + 1]['text'].lower() == 'tone':
             return False
         if mark in ('fast', 'slow', 'with-joy', 'joyous', 'joyfully', 'joyously',
-                    'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly'):
+                    'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly',
+                    'tenderly', 'tranquil', 'simply', 'stately'):
             # A long melisma can put the hyphen several notes after the lyric.
             if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
                 return True
