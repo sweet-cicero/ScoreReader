@@ -82,9 +82,54 @@ def _direction(text, kind, box, staff, x):
                 x=(left + right) / 2, y=(top + bottom) / 2)
 
 
+def _fine_after_bar(grey, staves, space, i):
+    """Read a final instruction beside a bar that crosses two staves on ruled paper."""
+    staff, lower = staves[i:i + 2]
+    edges = staff.get('barlines')
+    if not edges or staff['x1'] - edges[-1] < 10 * space:
+        return None
+    edge = edges[-1]
+    top = round(staff['rows'][-1] + space)
+    bottom = round(lower['rows'][0] - space)
+    if bottom - top < 2 * space:
+        return None
+    stroke = grey[top:bottom, max(0, round(edge - space)):round(edge + space)]
+    if not stroke.size or (stroke < 160).sum(axis=0).max() < 0.8 * stroke.shape[0]:
+        return None
+    left = round(edge + space)
+    patch = grey[top:bottom, left:round(edge + 14 * space)]
+    if not patch.size:
+        return None
+    ink = (patch < 172).astype('uint8')
+    x, y, w, h = cv2.boundingRect(ink)
+    if not (0 < x < 3 * space and 3 * space < w < 12 * space and 1.2 * space < h < 6 * space
+            and 0 < y < y + h < ink.shape[0]):
+        return None
+    try:
+        words = ocr._line(patch, lang='eng')
+    except OSError:
+        return None
+    if (len(words) == 2 and words[1][0] == 'ne' and words[1][3] >= 70
+            and re.fullmatch(r"f{1,2}[ei]['’]", words[0][0], re.I)):
+        # The loop of a handwritten F can join the i. Check for a separate dot above its body.
+        start, end = words[0][1:3]
+        pieces = cv2.connectedComponentsWithStats(ink[:, start:end])[2][1:]
+        if not any(a > (end - start) / 2 and b < y + h / 2 and 0.04 * h < v < 0.18 * h
+                   and 0.5 * v < u < 1.5 * v for a, b, u, v, _ in pieces):
+            return None
+    elif len(words) != 1 or words[0][0] != 'Fine':
+        return None
+    box = left + x, top + y, left + x + w, top + y + h
+    return dict(_direction('Fine', 'fine', box, i, edge), after_note=True)
+
+
 def read(grey, staves, space, words):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
+
+    for i in range(len(staves) - 1):
+        if fine := _fine_after_bar(grey, staves, space, i):
+            yield fine
 
     # The colon in a singer heading can fall outside the crop of the word TIME.
     for word in words:

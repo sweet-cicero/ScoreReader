@@ -13,6 +13,29 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_fine_after_a_shared_barline_on_ruled_paper(self):
+        upper = dict(self.staff, barlines=[90, 280])
+        lower = dict(self.staff, rows=[240, 250, 260, 270, 280])
+        self.grey[120:240, 279:282] = 0
+        self.grey[151:199, 300:320] = 0
+        self.grey[170:193, 326:332] = 0
+        self.grey[172:189, 339:377] = 0
+        words = [("fe'", 10, 42, 52), ('ne', 49, 87, 90)]
+        staves = [upper, lower]
+        with patch('scorereader.ocr._line', return_value=words):
+            self.assertIsNone(scan_navigation._fine_after_bar(self.grey, staves, 10, 0))
+            self.grey[162:166, 328:331] = 0
+            mark = scan_navigation._fine_after_bar(self.grey, staves, 10, 0)
+            self.assertEqual((mark['text'], mark['target_x']), ('Fine', 280))
+            note = dict(step='F', octave=4, midi=65, alter=0, x=210, onset=0, length=2, voice=1)
+            bar = dict(notes=[note], key=0, clef='G')
+            event, = markings.attach(staves, {0: [bar]}, [mark])
+            self.assertEqual((event['onset'], event['placement']), (2, 'below'))
+            self.assertEqual(check_exports([[bar]], {}), {})
+            self.assertEqual(check_split([[bar]], {}), {})
+            self.grey[120:240, 279:282] = 255
+            self.assertIsNone(scan_navigation._fine_after_bar(self.grey, staves, 10, 0))
+
     def test_directions_beside_and_below_the_staff(self):
         self.grey[90:108, 568:892:3] = 0
         self.grey[202:220, 185:515:3] = 0
