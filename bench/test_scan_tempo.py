@@ -126,6 +126,19 @@ class TempoTest(unittest.TestCase):
         mark, = changes(ink, [staff])
         self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'rit'))
 
+    def test_italic_rit_with_all_three_letters_connected(self):
+        staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
+        ink = np.zeros((240, 220), np.uint8)
+        ink[47:52, 40:69] = ink[48:69, 40:47] = ink[48:69, 60:67] = 1
+        ink[43:69, 73:79] = ink[48:52, 70:82] = ink[64:68, 64:74] = 1
+        ink[63:69, 84:90] = 1
+        self.assertFalse(list(changes(ink, [staff])))
+        ink[40:45, 64:69] = 1
+        mark, = changes(ink, [staff])
+        self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'rit.'))
+        ink[:, 84:] = 0
+        self.assertFalse(list(changes(ink, [staff])))
+
     def test_joined_italic_ri(self):
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
         ink = np.zeros((240, 220), np.uint8)

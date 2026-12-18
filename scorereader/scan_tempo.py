@@ -277,9 +277,42 @@ def _before_dim(strip, parts, space, left, top, staff, dim):
     return None
 
 
+def _joined_rit(strip, parts, box):
+    """Check all three letters when the foot of an italic i touches the t."""
+    x, y, w, h, _ = box
+    period = next((a + width for a, b, width, height, area in parts
+                   if 0 <= a - x - w <= 0.38 * h and abs(b + height - y - h) < 0.15 * h
+                   and 0.12 * h < min(width, height) <= max(width, height) < 0.4 * h
+                   and area > 0.5 * width * height), None)
+    if not period or not any(0.45 * w < a + width / 2 - x < 0.79 * w
+                             and -0.17 * h < y - b - height < 0.4 * h
+                             and 0.12 * h < min(width, height) <= max(width, height) < 0.4 * h
+                             and area > 0.5 * width * height for a, b, width, height, area in parts):
+        return None
+    letters = strip[y:y + h, x:x + w]
+    # The t rises above the r. The shoulder and crossbar align below its top.
+    if (letters[:max(1, h // 10), :w // 2].any() or not letters[0, 2 * w // 3:].any()
+            or letters[:h // 2].sum(axis=1).max() < 0.66 * w):
+        return None
+    row = letters[h // 2] > 0
+    strokes = np.flatnonzero(row & ~np.r_[False, row[:-1]])
+    if (len(strokes) == 3 and strokes[0] < 0.24 * w and 0.3 * w < strokes[1] < 0.61 * w
+            and 0.62 * w < strokes[2] < 0.93 * w):
+        return period
+    return None
+
+
 def _italic_rit(strip, parts, space, left, top, staff):
-    """Identify the separate dot above a joined italic r and i that OCR reads as n."""
+    """Identify italic tempo changes from the strokes and the separate dot above the i."""
     for x, y, w, h, area in parts:
+        if 0.85 * space < h < 1.85 * space and 1.42 * h <= w < 2.6 * h and 0.23 < area / (w * h) < 0.64:
+            stop = _joined_rit(strip, parts, (x, y, w, h, area))
+            if stop:
+                x0, x1 = left + x, left + stop
+                y0, y1 = top + y, top + y + h
+                yield dict(mark='ritardando', text='rit.', staff=staff, target_x=x0 + space,
+                           x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+            continue
         if not (0.75 * space < h < 1.15 * space and 1.02 * h < w < 1.42 * h
                 and 0.4 * h * w < area < 0.68 * h * w):
             continue
