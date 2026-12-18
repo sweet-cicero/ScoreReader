@@ -1803,6 +1803,43 @@ def _klasma_below(crop: np.ndarray) -> bool:
     return False
 
 
+def _separate_apli(row: dict) -> None:
+    """Separate the kentemata before a dotted apostrophos and a running elaphron."""
+    if 'row_mask' not in row or 'neume_scale' not in row:
+        return
+    cols, mask, scale = row['cols'], row['row_mask'], row['neume_scale']
+    for i in range(len(cols) - 2):
+        (a, b), (c, d), (e, f) = cols[i:i + 3]
+        if (max(c - b, e - d) > 4 * scale or not 90 * scale < b - a < 140 * scale
+                or not 43 * scale < d - c < 77 * scale or not 70 * scale < f - e < 120 * scale):
+            continue
+        # A lower curve crosses the two gaps between the upper signs.
+        stats = cv2.connectedComponentsWithStats(mask[:, a:f])[2][1:]
+        pieces = sorted(r for r in stats.tolist() if r[4] > 25 * scale ** 2)
+        if len(pieces) != 7:
+            continue
+        left, right, curve, note, dot, first, last = pieces
+        x, y, w, h, area = left
+        if not (0.17 < w / (b - a) < 0.29 and 0.7 * w < h < 1.3 * w
+                and all(abs(v - u) < 0.22 * w for v, u in zip(right[:4], (x + w, y, w, h)))
+                and abs(right[4] - area) < 0.2 * area):
+            continue
+        if not (abs(note[1] - y) < 0.4 * h and 1.45 * w < note[2] < 2.5 * w
+                and 0.8 * h < note[3] < 1.5 * h and note[0] > right[0] + right[2]):
+            continue
+        if not (curve[1] > note[1] + note[3] and curve[2] > 3 * w
+                and curve[0] + curve[2] > first[0] and 0.20 * w < dot[2] < 0.6 * w
+                and 0.20 * h < dot[3] < 0.6 * h and dot[1] > curve[1]
+                and note[0] < dot[0] < note[0] + note[2]):
+            continue
+        if not (abs(first[1] - last[1]) < 0.3 * h and abs(first[1] - y) < 0.3 * h
+                and first[0] + first[2] <= last[0] < first[0] + first[2] + 0.3 * w):
+            continue
+        start, stop = a + note[0], a + first[0]
+        cols[i:i + 3] = [(a, a + right[0] + right[2]), (start, stop), (stop, f)]
+        row.setdefault('apli', set()).add(start)
+
+
 def _apli_under_curve(crop: np.ndarray) -> bool:
     """Find one duration dot inside the lower curve of an oligon."""
     pieces = cv2.connectedComponentsWithStats((crop > 0.25).astype(np.uint8))[2][1:]
@@ -1940,6 +1977,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     col_meta: list[tuple[int, int, int]] = []  # (row_idx, x0, x1)
     crops_list: list[np.ndarray] = []
     for ri, r in enumerate(rows):
+        _separate_apli(r)
         for x0, x1 in r['cols']:
             col_meta.append((ri, x0, x1))
             crops_list.append(extract_col_crop(clean, r, x0, x1, scale))
@@ -2152,6 +2190,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         steps = s_cls  # tuple of int deltas
         t_id = int(np.argmax(time_p[idx]))
         t_kind = TIME_CLASSES[t_id] if time_p[idx, t_id] >= 0.40 else 'none'
+        if steps == (-1,) and x0 in rows[ri].get('apli', ()):
+            t_kind = 'klasma'
         if t_kind == 'none':
             crop = crops[kept_idx[idx]]
             if ((steps == (1,) and _apli_under_curve(crop))

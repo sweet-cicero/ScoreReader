@@ -10,6 +10,19 @@ from scorereader import byzantine, byz_repeats, byz_scan, byz_tempo
 
 
 class RepeatBoundaryTest(unittest.TestCase):
+    def test_dot_below_the_apostrophos_between_two_pairs(self):
+        ink = np.zeros((115, 290), dtype=np.uint8)
+        for x, y, width, height in [(0, 22, 26, 23), (28, 22, 26, 23), (63, 20, 45, 26),
+                                    (49, 51, 110, 4), (150, 21, 34, 27), (188, 20, 76, 28)]:
+            ink[y:y + height, x:x + width] = 1
+        row = dict(neume_scale=1, row_mask=ink, cols=[(0, 108), (110, 185), (188, 264)])
+        byz_scan._separate_apli(row)
+        self.assertNotIn('apli', row)
+        ink[61:71, 91:102] = 1
+        byz_scan._separate_apli(row)
+        self.assertEqual(row['apli'], {63})
+        self.assertEqual(row['cols'], [(0, 54), (63, 150), (150, 264)])
+
     def test_detached_pitch_cue_after_a_cadence(self):
         def sign(x, code):
             return dict(font='EZPsaltica', code=ord(code), size=20, x0=x, x1=x + 16, cx=x + 8)
