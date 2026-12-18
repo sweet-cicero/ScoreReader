@@ -33,7 +33,14 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float):
             # Include both digits of a meter when the lower digit has an opening.
             core = bare[max(0, round(cy - 2.4 * space)):round(cy + 2.4 * space),
                         max(0, round(cx - 0.6 * space)):round(cx + 0.6 * space)]
-            if core.size and np.count_nonzero(core, axis=0).max() < 2.6 * space:
+            if not core.size or np.count_nonzero(core, axis=0).max() >= 2.6 * space:
+                continue
+            # The loop of a treble clef can look like a sloped natural.
+            # Check the full height of the connected strokes on both sides of the loop.
+            strip = bare[max(0, round(cy - 5 * space)):round(cy + 4 * space),
+                         max(0, round(cx - space)):round(cx + space)]
+            stats = cv2.connectedComponentsWithStats((strip != 0).astype(np.uint8))[2]
+            if not any(height > 5 * space for height in stats[1:, cv2.CC_STAT_HEIGHT]):
                 return cx, cy
 
 

@@ -40,6 +40,18 @@ def test_sloped_natural_and_meter_digit():
     assert other.get('sign') is None
 
 
+def test_ignore_a_loop_in_a_tall_clef_before_a_chord():
+    layers = _scene()
+    ink = layers['bare']
+    _natural(ink, 96, 158)
+    # The upper and lower strokes of the clef extend past the staff.
+    cv2.line(ink, (102, 120), (102, 23), 1, 6)
+    cv2.line(ink, (90, 196), (90, 250), 1, 6)
+    notes = [_note(layers, 192, 158, 'down'), _note(layers, 192, 126, 'up')]
+    recover(layers, notes)
+    assert all(note.get('sign') is None for note in notes)
+
+
 def test_natural_on_touching_half_notes():
     layers = _scene()
     ink = layers['bare']
