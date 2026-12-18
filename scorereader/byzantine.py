@@ -346,6 +346,7 @@ EZ_ADD_STEP: dict[int, int] = {
 }
 
 EZ_PRECOMP_DUR: dict[int, str] = {
+    0x2D: 'gorgon_first_pair',  # The descending hyporrhoe includes a gorgon above its first note.
     0x5F: 'gorgon',       # '_' = syneches elaphron (-1, -1 with gorgon on prev+first)
 }
 
@@ -567,7 +568,7 @@ EZ_GID_MAPS: dict[tuple[str, int], dict[int, int]] = {
         90: 0x59, 91: 0x5E, 94: 0x2F,
     },
     ('EZOxeia', 212): {
-        3: 0x20, 56: 0x72, 78: 0x4E, 80: 0x4D, 83: 0x42, 87: 0x43, 89: 0x3C, 96: 0x56,
+        3: 0x20, 56: 0x72, 75: 0x47, 78: 0x4E, 80: 0x4D, 83: 0x42, 87: 0x43, 89: 0x3C, 96: 0x56,
     },
 }
 
@@ -1243,6 +1244,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             times: list[str] = []
             if family == 'EZ' and fn == 'EZPsaltica' and cd in EZ_PRECOMP_DUR:
                 times.append(EZ_PRECOMP_DUR[cd])
+            if (family == 'EZ' and fn == 'EZPsaltica' and cd == 0x6F
+                    and any(m['font'] == 'EZOxeia' and m['code'] == 0x47 for m in mods)):
+                # The argon divides the first beat and adds one beat to the final note.
+                times.append('argon_gorgon')
             local_acc = pending_acc
             pending_acc = None
             add_step = 0

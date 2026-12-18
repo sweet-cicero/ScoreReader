@@ -32,6 +32,16 @@ class TempoRhythmTest(unittest.TestCase):
         self.assertEqual(check_exports(parts, names), {})
         self.assertEqual(check_split(parts, names), {})
 
+    def test_descending_hyporrhoe_before_an_alternate_ending(self):
+        notes = _events('EZ', [0x31, ('EZPsaltica', 0x6B, 0), 0x2D, 0x21, 0x6F, ('EZOxeia', 0x47, 0)])
+        half = Fraction(1, 2)
+        self._check(notes, [5 * half, half, 1, half, half, 2])
+        self.assertEqual(byzantine.EZ_GID_MAPS['EZOxeia', 212][75], 0x47)
+
+    def test_hyporrhoe_keeps_the_extension_on_its_final_note(self):
+        notes = _events('EZ', [0x31, 0x2D, ('EZPsaltica', 0x61, 0)])
+        self._check(notes, [Fraction(1, 2), Fraction(1, 2), 2])
+
     def test_full_width_tempo_sign_leaves_previous_notes_unchanged(self):
         for code in (0x53, 0x61):
             with self.subTest(code=code):
