@@ -153,3 +153,61 @@ def test_natural_above_the_wrong_space_requires_a_notehead():
     layers['bare'][92:109, 278:297] = 1
     assert sign_consensus._shifted_head(layers['bare'], note, staff, heads, True)
     assert (note['place'], note['hollow']) == (0, False)
+
+
+def _unanimous(sign):
+    def vote(layers, sites):
+        votes = np.zeros((len(sites), 3, 3))
+        votes[:, :, sign] = 0.98
+        yield votes
+    return vote
+
+
+def test_confirm_opening_sign_with_matching_naturals(monkeypatch):
+    layers, _ = _scene()
+    layers['bare'][88:112, 95:101] = 1
+    layers['bare'][95:108, 95:111] = 1
+    notes = [_note(130, 0), _note(200, 0, 0), _note(270, 1, 0)]
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(2))
+    sign_consensus.repeated(layers, notes)
+    assert notes[0]['sign'] is None
+    notes.append(_note(340, 0, 0))
+    sign_consensus.repeated(layers, notes)
+    assert notes[0]['sign'] == 0
+
+
+def test_flat_after_an_eighth_note_over_an_ison(monkeypatch):
+    import cv2
+
+    layers, _ = _scene()
+    bare = layers['bare']
+    bare[:] = 0
+    notes = [_note(152, 0), _note(200, 1), _note(260, 0, -1), _note(320, 0, -1)]
+    for h in notes[:2]:
+        h['tails'] = {'up': 2}
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(1))
+    cv2.ellipse(bare, (89, 149), (14, 7), 0, 0, 360, 1, 2)
+    cv2.ellipse(bare, (84, 110), (10, 7), -35, 0, 360, 1, -1)
+    cv2.line(bare, (93, 106), (93, 65), 1, 2)
+    cv2.line(bare, (121, 93), (121, 107), 1, 2)
+    cv2.ellipse(bare, (126, 103), (5, 4), -30, 0, 360, 1, 2)
+    sign_consensus.repeated(layers, notes)
+    assert notes[0]['sign'] == -1
+    assert len(notes) == 5 and notes[-1]['place'] == -1
+    assert notes[-1]['tails'] == {'up': 1}
+
+
+def test_sharp_below_a_repeated_note_needs_a_down_stem(monkeypatch):
+    layers, _ = _scene()
+    bare = layers['bare']
+    bare[:] = 0
+    notes = [_note(84, 0), _note(83, -2, 1), _note(180, 0), _note(281, -2, 1)]
+    notes[2]['tails']['up'] = 0
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(0))
+    bare[112:128, 165:190] = 1
+    sign_consensus.repeated(layers, notes)
+    assert len(notes) == 4
+    bare[137:182, 165:169] = 1
+    sign_consensus.repeated(layers, notes)
+    assert len(notes) == 5 and notes[-1]['sign'] == 1
+    assert notes[-1]['place'] == -2 and notes[-1]['tails'] == {'down': 0}

@@ -476,6 +476,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     sign_consensus.isolated(layers, heads, bars or {}, graces or [])
     _angled_naturals(layers, heads)
     sign_consensus.parallel(layers, heads)
+    sign_consensus.repeated(layers, heads)
     cautionary.recover(layers, heads)
 
 

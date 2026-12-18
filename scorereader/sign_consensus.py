@@ -438,3 +438,133 @@ def isolated(layers, heads, bars, graces):
             if not _shifted_head(layers['bare'], note, staff, row, sign == 0):
                 continue
         note['sign'] = sign
+
+
+def _confirmed(layers, staff, note, place, distance, sign):
+    """Check a small handwritten sign at two scales and nine nearby positions."""
+    space = staff['space']
+    sites = [(dict(staff, space=size * space), note['cx'] - dx * space,
+              staff['rows'][2] + (dy - place / 2) * space)
+             for size in (0.78, 0.95) for dx in (distance - 0.18, distance, distance + 0.18)
+             for dy in (-0.16, 0, 0.16)]
+    index = {1: 0, -1: 1, 0: 2}[sign]
+    for batch in _votes(layers, sites):
+        votes = batch[:, :, index]
+        if np.any((votes.mean(axis=1) > 0.70) & (votes.min(axis=1) > 0.42)):
+            return True
+    return False
+
+
+def _leading_eighth(bare, staff, note, row):
+    """Look for an eighth note above a hollow ison cue before a pair of sixteenths."""
+    space, x = staff['space'], note['cx']
+    if note.get('tails', {}).get('up') != 2 or not any(
+            space < h['cx'] - x < 3.6 * space and h.get('tails', {}).get('up') == 2 for h in row):
+        return
+    place = round(note['place']) - 1
+    y = staff['rows'][2] - place * space / 2
+    for u, v, w, h, fill in _openings(bare, dict(cx=x - 2 * space, cy=y), space):
+        if not (2.5 * space < x - u < 4 * space and 1.6 * space < v - y < 2.5 * space
+                and 0.95 < w < 1.6 and 0.36 < h < 0.85):
+            continue
+        left = round(u - space)
+        head = bare[round(y - 0.33 * space):round(y + 0.4 * space), left:round(u + 0.55 * space)]
+        stem = bare[max(0, round(y - 2.45 * space)):round(y - 0.65 * space), round(u):round(u + 0.7 * space)]
+        if not head.size or head.mean() < 0.32 or not stem.size:
+            continue
+        counts = np.count_nonzero(stem, axis=0)
+        if counts.max() < space:
+            continue
+        cx = left + np.nonzero(head)[1].mean()
+        stem_x = round(u) + int(np.argmax(counts))
+        if not 0.22 * space < stem_x - cx < 0.76 * space:
+            continue
+        end = round(y - 2.45 * space) + int(np.flatnonzero(stem[:, np.argmax(counts)])[0])
+        return _filled_note(staff, note['staff'], cx, y, place, stem_x, end, 'up', 1)
+
+
+def _filled_note(staff, index, cx, y, place, stem_x, end, direction, flags):
+    space = staff['space']
+    stem = dict(direction=direction, x=stem_x, end=end, length=abs(end - y), marks=[], beam_only=False)
+    return dict(staff=index, staff_ref=staff, cx=cx, cy=y, place=place,
+                x0=round(cx - 0.6 * space), x1=round(cx + 0.6 * space),
+                y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                hollow=False, hole=0, stems=[stem], tails={direction: flags},
+                dot=False, ledgers=[], flag_ink=[], sign=None)
+
+
+def _opening_sign(layers, staff, row, counts, heads):
+    """Use later signs on the same pitch to check the first note after a clef."""
+    note = min(row, key=lambda h: h['cx'])
+    space = staff['space']
+    place, x = round(note['place']), note['cx']
+    signs = [s for s in (-1, 0) if counts[s, place] >= 2]
+    if (note.get('sign') is not None or not note.get('stems') or len(signs) != 1
+            or x < staff.get('x0', 0) + 4 * space):
+        return
+    y = staff['rows'][2] - place * space / 2
+    left, top = round(x - 2.72 * space), max(0, round(y - 2.1 * space))
+    tile = layers['bare'][top:round(y + 1.36 * space), left:round(x - 0.38 * space)]
+    if not tile.size:
+        return
+    sign = signs[0]
+    for a, b, w, h, area in cv2.connectedComponentsWithStats(tile)[2][1:].tolist():
+        dx = (x - left - a - w / 2) / space
+        dy = (top + b + h / 2 - y) / space
+        if (a and b and a + w < tile.shape[1] and b + h < tile.shape[0]
+                and 0.88 <= dx <= 2.24 and abs(dy) < 0.42 and 0.45 < w / space < 1.15
+                and 0.53 < h / space < 1.65 and 0.33 < area / w / h < 0.82
+                and _confirmed(layers, staff, note, place, dx, sign)):
+            note['sign'] = sign
+            if sign == -1 and (extra := _leading_eighth(layers['bare'], staff, note, row)):
+                heads.append(extra)
+            return
+
+
+def _detached_third(layers, staff, row, counts, heads):
+    """Check for a lower sharp and a broken down stem on a repeated third."""
+    space = staff['space']
+    for note in row:
+        x, place = note['cx'], round(note['place']) - 2
+        if (counts[1, place] < 2 or note.get('sign') is not None or note.get('hollow')
+                or len(note.get('stems', ())) != 1 or note['stems'][0]['direction'] != 'up'
+                or note.get('tails', {}).get('up') or x < staff.get('x0', 0) + 6 * space
+                or any(h is not note and abs(h['cx'] - x) < 1.3 * space for h in row)):
+            continue
+        if not any(h.get('sign') == 1 and round(h['place']) == place and any(
+                abs(u['cx'] - h['cx']) < 0.65 * space and round(u['place']) == place + 2 for u in row)
+                   for h in row):
+            continue
+        y = staff['rows'][2] - place * space / 2
+        left, top = round(x - 1.12 * space), round(y + 0.7 * space)
+        shaft = layers['bare'][top:round(y + 3.6 * space), left:round(x - 0.28 * space)]
+        ink = layers['bare'][round(y - 0.34 * space):round(y + 0.4 * space),
+                             round(x - 0.67 * space):round(x + 0.52 * space)]
+        if not shaft.size or not ink.size or ink.mean() < 0.35:
+            continue
+        counts_x = np.count_nonzero(shaft, axis=0)
+        if counts_x.max() < 1.75 * space or not _confirmed(layers, staff, note, place, 1.5, 1):
+            continue
+        col = int(np.argmax(counts_x))
+        end = top + int(np.flatnonzero(shaft[:, col])[-1])
+        added = _filled_note(staff, note['staff'], x, y, place, left + col, end, 'down', 0)
+        added.update(sign=1, paired_attack=x)
+        note['paired_attack'] = x
+        heads.append(added)
+
+
+def repeated(layers, heads):
+    """Check small signs with two other occurrences on the staff."""
+    if 'grey' not in layers:
+        return
+    rows = defaultdict(list)
+    for h in heads:
+        rows[h['staff']].append(h)
+    for index, row in rows.items():
+        staff = layers['staves'][index]
+        if staff['space'] < 10 or not np.isfinite(staff['space']):
+            continue
+        counts = Counter((h['sign'], round(h['place'])) for h in row if h.get('sign') is not None)
+        if counts and max(counts.values()) >= 2:
+            _opening_sign(layers, staff, row, counts, heads)
+            _detached_third(layers, staff, row, counts, heads)
