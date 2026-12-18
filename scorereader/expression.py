@@ -8,6 +8,7 @@ from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SING
 
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
 _NAMES.update({
+    'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
     'legato sempre': 'legato', 'più lento': 'lento', 'piu lento': 'lento',
     'andante, ma con giubilo': 'andante', 'andante con moto': 'andante',
     'maestoso e jubiloso': 'maestoso', 'vivace e leggiero possibile': 'vivace',
@@ -293,6 +294,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and token != '&'
                            and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
                            and not (token == '-' and ending_label(' '.join(words)))
+                           and not (words[-1].lower() == 'brisk' and token == '4)')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
         else:
@@ -385,7 +387,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if mark in ('fast', 'slow', 'with-joy', 'joyous', 'joyfully', 'joyously',
                     'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly',
-                    'tenderly', 'tranquil', 'simply', 'stately'):
+                    'tenderly', 'tranquil', 'simply', 'stately', 'fervently', 'gentle', 'with-life'):
             # A long melisma can put the hyphen several notes after the lyric.
             if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
                 return True
@@ -690,7 +692,8 @@ def _tempo_translation(text: str, box: list, rows: list[list[dict]]) -> str:
                 last = row[j]
                 if not last['text'].endswith(')'):
                     continue
-                if abs(start['x0'] + last['x1'] - left - right) > 2 * height:
+                if (abs(start['x0'] + last['x1'] - left - right) > 2 * height
+                        and abs(start['x0'] - left) > height):
                     break
                 full = ' '.join([text, *(w['text'] for w in row[i:j + 1])])
                 if normalize(full) == normalize(text):
@@ -851,7 +854,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
         row.sort(key=lambda w: w['x0'])
         if passes := _refrain_passes(row, staves):
             marks.extend(passes)
-            continue
+            # A conducting instruction can follow the closing parenthesis of a numbered heading.
+            if row[0]['text'].lower() != '(sing':
+                continue
+            row = row[9:]
         end = 0
         for i, word in enumerate(row):
             if i < end:
@@ -1058,7 +1064,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                             box[2] = row[j]['x1']
                             end = j + 1
                             break
-                if mark == 'maestoso':
+                if mark in ('maestoso', 'with-vigor-rhythm-strongly-marked'):
                     text = _tempo_translation(text, box, rows[row_num + 1:row_num + 3])
                 # The tempo at the end of a verse or tone heading applies to the first note.
                 if ('rows' in staves[index] and mark in _TEMPOS and y < staves[index]['rows'][0]
@@ -1066,6 +1072,9 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         and start and x0 - row[start - 1]['x1'] < 4 * height
                         and re.search(r'(?:^(?:verse|stichos)\s*\d*|\btone\s*\d+)\s*[-–—]?$',
                                       ' '.join(w['text'] for w in row[:start]), re.I)):
+                    target = staves[index]['x0']
+                if mark in ('beat-halves', 'in-a-brisk-4'):
+                    # A conducting instruction can follow a title or several repeat counts.
                     target = staves[index]['x0']
                 if opening:
                     target = staves[0]['x0']

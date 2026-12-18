@@ -26,6 +26,31 @@ def _export(symbols):
 
 
 class TempoWordsTest(unittest.TestCase):
+    def test_expression_with_a_qualifier(self):
+        for text, name in [('dynamic & joyful', 'dynamic-joyful'), ('dynamic, with life', 'dynamic-with-life'),
+                           ('crisp, with life', 'crisp-with-life'), ('still slower', 'still-slower'),
+                           ('(in a brisk 4)', 'in-a-brisk-4'), ("Don't hurry!", 'dont-hurry')]:
+            words = [_word(t, 35 + j * 30) for j, t in enumerate(text.split())]
+            item, = expression.vector(words, [_STAFF])
+            self.assertEqual((item['mark'], item['text']), (name, text))
+            _export([item])
+
+    def test_beat_instruction_after_numbered_dynamics(self):
+        words = [_word(t, 25 + j * 28) for j, t in enumerate('(Sing three times, 1 , 2 , 3 ) (beat halves)'.split())]
+        marks = expression.vector(words, [_STAFF])
+        self.assertEqual([m.get('pass_number') for m in marks], [1, 2, 3, None])
+        self.assertEqual((marks[-1]['text'], marks[-1]['target_x']), ('(beat halves)', _STAFF['x0']))
+        _export(marks)
+
+    def test_left_aligned_qualifier_on_the_next_line(self):
+        first = 'With vigor; rhythm strongly marked'
+        second = '(but not too fast!)'
+        words = [_word(t, 40 + j * 26, top) for row, top in [(first, 47), (second, 64)]
+                 for j, t in enumerate(row.split())]
+        item, = expression.vector(words, [_STAFF])
+        self.assertEqual(item['text'], first + ' ' + second)
+        _export([item])
+
     def test_printed_tenuto_and_breathing_instructions(self):
         for text, mark in [('ten.', 'tenuto-text'), ('tenuto', 'tenuto-text'),
                            ('no breath', 'no-breath'), ('strongly', 'strongly')]:

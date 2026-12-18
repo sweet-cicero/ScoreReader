@@ -14,6 +14,14 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_conducting_instructions(self):
+        staff = _run('Maestro', '%', y=110)
+        for text, name in [('(beat halves)', 'beat-halves'), ('(in a brisk 4)', 'in-a-brisk-4'),
+                           ('crisp, with life', 'crisp-with-life'), ("Don't hurry!", 'dont-hurry')]:
+            word = _run('Times-Bold', text, x=60, size=12)
+            item, = _page([word, staff])['marks']
+            self.assertEqual(item['mark'], name)
+
     def test_printed_tenuto_and_expressions(self):
         for text, name in [('ten.', 'tenuto-text'), ('no breath', 'no-breath'),
                            ('strongly', 'strongly'), ('cascading', 'cascading')]:

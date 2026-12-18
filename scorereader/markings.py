@@ -7,6 +7,13 @@ from .dynamics import _end, _staff
 
 ENGLISH_DIRECTIONS = {
     'broaden': 'Broaden',
+    'dynamic': 'Dynamic', 'dynamic-crisp': 'Dynamic & crisp', 'dynamic-joyful': 'Dynamic & joyful',
+    'dynamic-with-life': 'Dynamic, with life', 'dynamic-with-much-life': 'Dynamic, with much life',
+    'with-life': 'With life', 'crisp-with-life': 'Crisp, with life', 'crisp': 'Crisp',
+    'gentle': 'Gentle', 'distinctly': 'Distinctly', 'delicately': 'Delicately',
+    'more-quickly': 'More quickly', 'still-slower': 'Still slower', 'fervently': 'Fervently',
+    'with-vigor-rhythm-strongly-marked': 'With vigor; rhythm strongly marked',
+    'dont-hurry': "Don't hurry", 'in-a-brisk-4': 'In a brisk 4', 'beat-halves': 'Beat halves',
     'evenly': 'Evenly', 'evenly-with-forward-motion': 'Evenly with forward motion',
     'festively': 'Festively', 'with-energy': 'With energy', 'not-hurriedly': 'Not hurriedly',
     'tranquil': 'Tranquil', 'with-joyful-dignity': 'With joyful dignity',
@@ -158,7 +165,7 @@ def align_headings(staves: list[dict], staff_bars: dict[int, list[dict]], direct
             continue
         # A pitch cue or beat equation can move the heading to the right of the first syllable.
         limit = 22 if mark in ('sung-slowly', 'with-reverence', 'flowing', 'with-expression', 'with-joy',
-                               'fast', 'quicker', 'joyous') else 12
+                               'fast', 'quicker', 'joyous', 'delicately', 'with-life') else 12
         if x < left + limit * gap and not any(e < x for e in edges):
             direction['target_x'] = left
             continue

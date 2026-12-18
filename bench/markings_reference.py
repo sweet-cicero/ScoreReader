@@ -110,6 +110,10 @@ _SUNG_COUNT = re.compile(
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
+    'dynamic', 'dynamic crisp', 'dynamic joyful', 'dynamic with life', 'dynamic with much life',
+    'with life', 'crisp with life', 'crisp', 'gentle', 'distinctly', 'delicately',
+    'more quickly', 'still slower', 'fervently', 'with vigor rhythm strongly marked',
+    'dont hurry', 'in a brisk 4', 'beat halves',
     'evenly', 'evenly with forward motion', 'festively', 'with energy', 'not hurriedly', 'tranquil',
     'with joyful dignity', 'sing softly as though spoken', 'with awe and wonder', 'with gentle joy',
     'serenely', 'simply', 'stately', 'tenderly', 'with a bright serenity', 'with spirit',
@@ -354,6 +358,10 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
     key = ' '.join(re.findall('[a-z]+', words))
     if words.startswith('(sung slowly to cover ') and words.endswith(')'):
         key = 'sung slowly'
+    if words.strip('() ') == 'in a brisk 4':
+        key = 'in a brisk 4'
+    if key == 'don t hurry':
+        key = 'dont hurry'
     if key == 'intonation' and words.strip('() ') != key:
         return None
     if key not in _ENGLISH_TEMPO or phrase.endswith(('-', '‐')):
@@ -374,9 +382,10 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
         if key in ('fast', 'quickly', 'with joy', 'brightly', 'reverently', 'flowing', 'joyous', 'joyously'):
             if phrase == source and phrase[0].islower():
                 return None
-        if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully', 'tranquil', 'tenderly', 'simply') and phrase == source and (
-                phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans)):
-            return None
+        if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully', 'tranquil', 'tenderly',
+                   'simply', 'fervently', 'gentle', 'with life') and phrase == source:
+            if phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans):
+                return None
         # An appendix can repeat the tempo in a section title above the actual direction.
         if source.lower().startswith('glory &') and ('bold' in font.lower() or size > 18):
             return None
