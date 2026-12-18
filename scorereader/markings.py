@@ -580,6 +580,30 @@ def update_notes(note_pairs: list[tuple[dict, dict]]) -> None:
                 note[field] = event[field]
 
 
+def _hold_staff(staves: list[dict], x: float, y: float, side: str) -> int | None:
+    """Exclude the white margin if a system cut separates a fermata from its chord."""
+    symbol = dict(mark='fermata', x=x, y=y, placement=side)
+    owner = _staff(staves, symbol)
+    if owner:
+        return owner[0]
+    for before, after in zip(staves, staves[1:]):
+        if 'bottom' not in before or 'top' not in after:
+            continue
+        gap = after['top'] - before['bottom']
+        if gap <= 0:
+            continue
+        if side == 'below' and after['top'] <= y < after['rows'][0]:
+            symbol['y'] = y - gap
+        elif side == 'above' and before['rows'][4] < y < before['bottom']:
+            symbol['y'] = y + gap
+        else:
+            continue
+        owner = _staff(staves, symbol)
+        if owner:
+            return owner[0]
+    return None
+
+
 def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_holds: dict) -> list[dict]:
     """Keep one printed location per fermata. A single arc can apply to a chord or a rest."""
     from .fermatas import complete_holds
@@ -595,10 +619,9 @@ def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_ho
         if id(hold) in owners:
             i = owners[id(hold)]
         else:
-            owner = _staff(staves, dict(mark='fermata', x=x, y=y, placement=side))
-            if not owner:
+            i = _hold_staff(staves, x, y, side)
+            if i is None:
                 continue
-            i = owner[0]
         staff = staves[i]
         space = (staff['rows'][4] - staff['rows'][0]) / 4
         candidates = []
