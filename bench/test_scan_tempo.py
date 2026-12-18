@@ -194,6 +194,21 @@ class TempoTest(unittest.TestCase):
         ink[60:, 71:78] = 0
         self.assertFalse(list(changes(ink, [staff], [dim])))
 
+    def test_abbreviated_allegro_before_a_beat(self):
+        ink = np.zeros((150, 360), np.uint8)
+        ink[50:92, 75:108] = ink[50:94, 116:126] = ink[53:93, 134:144] = 1
+        ink[58:70, 84:99] = ink[76:92, 85:98] = 0
+        ink[49:74, 151:177] = 1
+        ink[55:63, 158:166] = 0
+        beat = dict(box=[225, 45, 335, 78], staff=0, target_x=225)
+        mark = before_beat(ink, beat, [])
+        self.assertEqual((mark['mark'], mark['text']), ('allegro', 'Allᵒ'))
+        self.assertEqual((beat['target_x'], mark['target_x']), (75, 75))
+        self.assertIsNone(before_beat(ink, beat, [mark]))
+        ink[55:63, 158:166] = 1
+        with patch('scorereader.ocr._line', return_value=[]):
+            self.assertIsNone(before_beat(ink, beat, []))
+
     def test_tempo_words_touch_the_metronome_crop(self):
         ink = np.zeros((120, 350), np.uint8)
         for x in range(35, 180, 16):

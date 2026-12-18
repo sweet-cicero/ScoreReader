@@ -439,18 +439,59 @@ def _prefix(ink, beat: dict) -> tuple | None:
     return start + x0, row + y0, start + x1, row + y1
 
 
+def _short_allegro(ink, beat):
+    """Check for Allᵒ with a raised, underlined o before a metronome mark."""
+    left, top, _, bottom = map(round, beat['box'])
+    h = bottom - top
+    x0, y0 = max(0, left - 7 * h), max(0, top - h)
+    strip = ink[y0:bottom + h, x0:left]
+    if not strip.size:
+        return None
+    rects = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+    letters = sorted((x, y, w, a) for x, y, w, a, _ in rects
+                     if 0.55 * h < a < 1.6 * h and abs(y0 + y - top) < 0.55 * h)
+    if len(letters) < 4:
+        return None
+    capital, first, second, end = letters[-4:]
+    x, y, w, height = capital
+    a, b, width, size = end
+    if not (0.55 * height < w < height and 0.45 * height < size < 0.8 * height
+            and abs(b - y) < 0.2 * height and 0.7 * size < width < 1.4 * size
+            and 0 < left - x0 - a - width < 2.2 * h):
+        return None
+    right = x + w
+    for px, py, pw, ph in (first, second):
+        if not (0 <= px - right < 0.5 * height and pw < 0.4 * height and abs(py - y) < 0.2 * height
+                and 0.8 * height < ph < 1.2 * height):
+            return None
+        right = px + pw
+    if not 0 <= a - right < 0.5 * height:
+        return None
+    # The A and the raised letter each enclose one small space.
+    for px, py, pw, ph in (capital, end):
+        crop = strip[py:py + ph, px:px + pw]
+        if cv2.connectedComponents(1 - np.pad(crop, 1))[0] != 3:
+            return None
+    return x0 + x, y0 + min(y, b), x0 + a + width, y0 + max(u + v for _, u, _, v in letters[-4:])
+
+
 def before_beat(ink, beat: dict, directions: list[dict]) -> dict | None:
     """Read a tempo phrase that the OCR crop joined to a metronome mark."""
     from .expression import _TEMPOS, normalize
     from .ocr import _line
 
-    box = _prefix(ink, beat)
+    short = _short_allegro(ink, beat)
+    box = short or _prefix(ink, beat)
     if not box:
         return None
     x0, y0, x1, y1 = box
     if any(m['mark'] in _TEMPOS and m['staff'] == beat['staff']
            and x0 <= m['x'] <= x1 and y0 <= m['y'] <= y1 for m in directions):
         return None
+    if short:
+        beat['target_x'] = min(beat['target_x'], x0)
+        return dict(mark='allegro', text='Allᵒ', box=list(box), staff=beat['staff'], target_x=beat['target_x'],
+                    x=(x0 + x1) / 2, y=(y0 + y1) / 2)
     crop = ink[y0:y1, x0:x1]
     raw = cv2.copyMakeBorder(255 - 255 * crop, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=255)
     try:

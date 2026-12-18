@@ -162,6 +162,8 @@ def normalize(text: str) -> str | None:
     if suffix := _CHANGE_SUFFIX.search(text):
         mark = normalize(text[:suffix.start()])
         return mark if mark in _TEMPO_CHANGES else None
+    if text.lower().rstrip('.') == 'allᵒ':
+        return 'allegro'
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'
     if re.fullmatch(r'(?:soprano|alto|tenor|bass) \(ad lib\.?\)', text, re.I):

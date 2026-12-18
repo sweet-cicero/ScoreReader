@@ -22,6 +22,16 @@ def test_tempo_at_opening_rest():
     assert later['onset'] == 2
 
 
+def test_opening_tempo_above_a_silent_upper_voice():
+    staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
+    bars = [dict(notes=[_note(100, 0, voice=2), _note(130, 1, voice=2)]), dict(notes=[_note(200, 0)])]
+    tempo = dict(mark='allegro', text='Allᵒ', x=48, y=74, target_x=42)
+    results = markings.attach([staff], {0: bars}, [tempo, _speed(72)])
+    assert [(r['onset'], r['voice']) for r in results] == [(0, 1), (0, 1)]
+    lower, = markings.attach([staff], {0: bars[:1]}, [_speed(72)])
+    assert lower['voice'] == 2
+
+
 def test_tempo_after_a_level_above_a_sustained_chord():
     notes = [_note(100, 0, 3), _note(100, 0, 2, 2), _note(145, 2, 1, 2)]
     level = dict(mark='p', onset=0, voice=1, placement='above')

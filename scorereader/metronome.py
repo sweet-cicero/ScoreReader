@@ -375,7 +375,9 @@ def _digit_boxes(rects, left, y, space):
         digits.append((x, top, w, h))
         right = x + w
     if (len(digits) >= 3 and digits[-1][3] > 1.10 * max(d[3] for d in digits[:-1])
-            and digits[-1][2] < 0.55 * digits[0][3]):
+            and (digits[-1][2] < 0.55 * digits[0][3]
+                 or (digits[-1][3] > 1.6 * max(d[3] for d in digits[:-1])
+                     and digits[-1][1] < min(d[1] for d in digits[:-1])))):
         # A closing bracket can share the upper edge of the first digit.
         digits.pop()
     # Two adjacent digits can share one connected component.
@@ -452,7 +454,7 @@ def _equals(space, rects):
 
     xs, ys, ws, hs, areas = rects.T
     bars = rects[(ws > 0.4 * space) & (ws < 1.8 * space) & (hs <= 0.42 * space)
-                 & (hs < ws * 0.4) & (areas > 0.55 * ws * hs)]
+                 & (hs < ws * 0.5) & (areas > 0.55 * ws * hs)]
     for x, top, w, h, _ in bars:
         lower = bars[(np.abs(bars[:, 0] - x) <= 0.13 * space) & (np.abs(bars[:, 2] - w) <= 0.22 * space)
                      & (bars[:, 1] > top + h) & (bars[:, 1] - top <= 0.68 * space)]
@@ -465,7 +467,7 @@ def _joined_equals(ink, space, rects):
     """Detect two thick bars that touch at a few pixels."""
     _, _, ws, hs, areas = rects.T
     joined = rects[(ws > 0.65 * space) & (ws < 1.6 * space) & (hs > 0.36 * space) & (hs >= 3)
-                   & (hs < 0.8 * ws) & (areas > 0.55 * ws * hs)]
+                   & (hs < 0.95 * ws) & (areas > 0.55 * ws * hs)]
     for x, top, w, h, _ in joined:
         rows = ink[top:top + h, x:x + w].mean(axis=1)
         if (rows[h // 3:2 * h // 3].min() < 0.25
@@ -478,7 +480,7 @@ def _bracketed_beats(ink, space, rects):
     xs, ys, ws, hs, areas = rects.T
     blocks = rects[(ws > 0.5 * space) & (ws < space) & (hs > 0.55 * ws) & (hs < ws)
                    & (areas > 0.7 * ws * hs)]
-    brackets = rects[(ws < 0.55 * space) & (hs > 1.4 * space) & (hs < 2.3 * space)]
+    brackets = rects[(ws < 0.55 * space) & (hs > 1.2 * space) & (hs < 2.3 * space)]
     for x, top, w, h, _ in blocks:
         y = top + h / 2
         # Require parentheses around the beat and the number to exclude staff symbols.
@@ -508,6 +510,7 @@ def _scan_beats(ink, space, rects):
         before = rects[(xs < x) & (xs > x - 3 * space) & (xs + ws <= x + 1)]
         for rect in before:
             left, btop, width, height, _ = rect
+            detached = False
             # A handwritten head can end just below and to the left of a separate stem.
             if 0.7 * space < width < 1.4 * space and 0.5 * width < height < width:
                 for sx, sy, sw, sh, _ in before:
@@ -515,12 +518,14 @@ def _scan_beats(ink, space, rects):
                             and abs(sy + sh - btop) < 0.2 * space):
                         width, height, btop = sx + sw - left, btop + height - sy, sy
                         rect = (left, btop, width, height, 0)
+                        detached = True
                         break
-            if not (0.35 * space <= width <= 1.6 * space and 1.2 * space <= height <= 4 * space
-                    and 1.8 * width <= height <= 5 * width and y < btop + height < y + 1.75 * space):
+            if not (0.35 * space <= width <= 2 * space and 1.2 * space <= height <= 4 * space
+                    and 1.1 * width <= height <= 5 * width and y < btop + height < y + 1.75 * space):
                 continue
             beat = _scan_beat(ink, rect)
-            if not beat:
+            # A broad oval can have a short stem. Require a hollow head or a separate stem.
+            if not beat or (beat != '𝅗𝅥' and not detached and (width > 1.6 * space or height < 1.8 * width)):
                 continue
             if any(left + width <= px and abs(py + ph / 2 - (btop + height - width / 3)) < 0.4 * space
                    and 0.08 * space <= pw <= 0.45 * space and 0.6 * pw < ph < 1.5 * pw for px, py, pw, ph, _ in before):

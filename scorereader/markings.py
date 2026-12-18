@@ -585,6 +585,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, event = match
             onset, voice = event['onset'], int(event.get('voice', 1))
+            # An opening tempo above the clef also sets the duration of a silent upper voice.
+            if (voice > 1 and not bi and not onset and not i and side == 'above' and 'rows' in staves[i]
+                    and (mark == 'metronome' or mark in _ITALIAN_TEMPOS)
+                    and symbol.get('target_x', symbol['x']) < event['x'] - 2 * space
+                    and not any(n.get('voice', 1) == 1 for n in bars[0]['notes'])
+                    and any(n.get('voice', 1) == 1 for bar in bars[1:] for n in bar['notes'])):
+                voice = 1
             # A count before the first note can label an opening repeat barline.
             if symbol.get('after_note') and event['x'] <= symbol['target_x'] + 0.45 * space:
                 onset += event['length']

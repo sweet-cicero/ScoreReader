@@ -236,6 +236,27 @@ class MetronomeTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('|00', 12, 109, 64)]):
             self.assertEqual(metronome.scan(dict(ink=ink, space=30), [staff]), [])
 
+    def test_short_stems_and_thick_equals_signs(self):
+        import numpy as np
+
+        ink = np.zeros((300, 370), np.uint8)
+        staff = dict(x0=10, x1=360, rows=[150, 180, 210, 240, 270])
+        ink[86:95, 121:142] = ink[98:107, 121:142] = 1
+        ink[78:113, 159:187] = ink[78:113, 198:222] = 1
+        ink[51:124, 223:245] = 1
+        ink[46:111, 92:98] = ink[88:111, 42:98] = 1
+        ink[93:105, 50:89] = 0
+        with patch('scorereader.ocr._line', return_value=[('72', 12, 78, 90)]):
+            mark, = metronome.scan(dict(ink=ink, space=30), [staff])
+            self.assertEqual(mark['text'], '𝅗𝅥 = 72')
+            self.assertEqual(mark['box'][2], 222)
+            ink[:, :110] = 0
+            ink[49:96, 88:98] = ink[96:114, 52:86] = 1
+            mark, = metronome.scan(dict(ink=ink, space=30), [staff])
+            self.assertEqual(mark['text'], '♩ = 72')
+            ink[49:96, 88:98] = 0
+            self.assertEqual(metronome.scan(dict(ink=ink, space=30), [staff]), [])
+
     def test_handwritten_quarter_with_a_separate_stem(self):
         import numpy as np
 
