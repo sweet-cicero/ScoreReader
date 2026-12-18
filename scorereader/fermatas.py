@@ -413,6 +413,39 @@ def _faint_domes(grey, stats, dots, staves, space, holds):
     return extra
 
 
+def _pencil_domes(grey, stats, dots, staves, space, holds):
+    """Find a thin pencil arc around a dark dot above the staff."""
+    extra = []
+    for i in dots:
+        a, b, w, h, area = map(int, stats[i])
+        if (not 0.2 * space < w < 0.7 * space or not 0.23 * space < h < 0.7 * space
+                or not 0.6 < w / h < 1.4 or area < 0.6 * w * h):
+            continue
+        cx, cy = a + w // 2, b + h // 2
+        if not any(s['x0'] < cx < s['x1'] and 0.65 * space < s['rows'][0] - cy < 4.5 * space for s in staves):
+            continue
+        if any(abs(r['x'] - cx) < space and abs(r['dot'][1] - b) < space for r in (*holds, *extra)):
+            continue
+        # Keep the tips of both arms below the center of the dot.
+        left, top = max(0, cx - round(2 * space)), max(0, cy - round(2.3 * space))
+        patch = grey[top:cy + round(space), left:cx + round(2 * space)]
+        count, labels, boxes, _ = cv2.connectedComponentsWithStats((patch < 220).astype(np.uint8))
+        for j in range(1, count):
+            x, y, width, high, mass = map(int, boxes[j])
+            center = left + x + width / 2
+            if (not 1.4 * space < width < 3.3 * space or not 0.75 * space < high < 2.3 * space
+                    or abs(center - cx) > 0.12 * width or not 0.48 < (cy - top - y) / high < 0.95
+                    or mass > 0.3 * width * high):
+                continue
+            piece = labels[y:y + high, x:x + width] == j
+            if patch[y:y + high, x:x + width][piece].mean() < 60 or _arc_shape(piece, hand=True) is None:
+                continue
+            extra.append(dict(x=center, x0=left + x, x1=left + x + width, top=top + y, bottom=top + y + high,
+                              dome=True, dot=[a, b, a + w - 1, b + h - 1]))
+            break
+    return extra
+
+
 def _tall_domes(grey, staves, space, holds):
     """Check a tall pencil dome above the staff on a hand copy."""
     # A faint pencil arc can break into separate strokes on the binary page.
@@ -560,6 +593,8 @@ def fermatas(layers: dict) -> list[dict]:
         out.extend(_tall_domes(layers['grey'], staves, space, out))
         out.extend(_highlight_holds(layers['grey'], bare, stats, staves, space, out))
         out.extend(_faint_domes(layers['grey'], stats, dots, staves, space, out))
+    if staves and 'grey' in layers:
+        out.extend(_pencil_domes(layers['grey'], stats, dots, staves, space, out))
     return out
 
 

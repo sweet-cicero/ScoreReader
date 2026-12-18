@@ -253,6 +253,24 @@ class FermataTest(unittest.TestCase):
         cv2.circle(grey, (80, 68), 4, 255, -1)
         self.assertEqual(len(read()), 1)
 
+    def test_single_pencil_dome_needs_a_centered_dot(self):
+        grey = np.full((210, 240), 255, np.uint8)
+        staff = dict(x0=0, x1=240, rows=[100, 120, 140, 160, 180])
+        cv2.ellipse(grey, (80, 80), (21, 29), 0, 180, 360, 198, 2)
+        cv2.circle(grey, (90, 72), 4, 0, -1)
+
+        def read():
+            return fermatas(dict(space=20, staves=[staff], bare=grey < 128, grey=grey))
+
+        self.assertEqual(read(), [])
+        cv2.circle(grey, (90, 72), 4, 255, -1)
+        cv2.circle(grey, (80, 72), 4, 0, -1)
+        hold, = read()
+        self.assertTrue(hold['dome'])
+        self.assertAlmostEqual(hold['x'], 80, delta=1)
+        grey[:60, :] = 255
+        self.assertEqual(read(), [])
+
     def test_dot_with_a_thin_extension_across_the_top_line(self):
         ink = np.zeros((180, 200), np.uint8)
         cv2.ellipse(ink, (100, 66), (26, 20), 0, 180, 360, 1, 4)
