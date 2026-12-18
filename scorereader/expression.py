@@ -1929,6 +1929,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     for word in words:
         word = scan_counts.trim_specks(ink, word)
         key = _key(word['text'])
+        if key == 'thrice' and scan_counts.lyric_thrice(word, words, layers['space']):
+            continue
         if key in ('rit', 'fast') and _lyric_tempo(word, words):
             continue
         if key in ('rit', 'twice') and _preceding_hyphen(ink, word):

@@ -34,6 +34,26 @@ class FalseCountTest(unittest.TestCase):
             mark, = expression.vector([dict(count, text=text)], [staff])
             self.assertEqual(mark['mark'], 'repeat')
 
+    def test_lyric_across_voices(self):
+        count = dict(text='THRICE', x0=50, x1=150, top=100)
+        part = dict(count, top=278, x0=52)
+        words = [count, part, dict(count, x0=470, text="HO'"), dict(count, x0=840, text='LY')]
+        for first in (count, part):
+            self.assertTrue(scan_counts.lyric_thrice(first, words, 20))
+        for other in (dict(part, x0=90), dict(part, top=395)):
+            self.assertFalse(scan_counts.lyric_thrice(other, words, 20))
+        self.assertFalse(scan_counts.lyric_thrice(count, words[:-1], 20))
+
+    def test_ledger_line_above_and_below_notes(self):
+        staff = dict(rows=[100, 120, 140, 160, 180])
+        for middle, line in [(50, 60), (200, 200), (210, 200)]:
+            mark = dict(mark='repeat', staff=0, text='X 3', box=[30, middle - 11, 70, middle + 11], y=middle)
+            ink = np.zeros((240, 110), np.uint8)
+            cv2.ellipse(ink, (50, middle), (13, 10), -20, 0, 360, 1, -1)
+            self.assertFalse(scan_counts.ledger_note(mark, [staff], ink))
+            cv2.line(ink, (30, line), (70, line), 1, 2)
+            self.assertTrue(scan_counts.ledger_note(mark, [staff], ink))
+
     def test_same_count_in_overlapping_system_images(self):
         grey = np.full((180, 120), 255, np.uint8)
         cv2.putText(grey, '3X', (30, 128), cv2.FONT_HERSHEY_SIMPLEX, 1, 0, 2)

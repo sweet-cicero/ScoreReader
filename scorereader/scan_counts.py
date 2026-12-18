@@ -19,15 +19,40 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
     x, y, right, bottom = map(round, mark['box'])
     width, height = right - x, bottom - y
     # OCR can split a single slanted notehead and its ledger line into two letters.
-    if not (1.1 * space < rows[0] - mark['y'] < 1.9 * space and 0.7 * space <= height <= 1.45 * space
+    distance = max(rows[0] - mark['y'], mark['y'] - rows[4])
+    if not (0.75 * space < distance < 2.75 * space and 0.7 * space <= height <= 1.7 * space
             and 1.2 * space <= width <= 2.7 * space):
         return False
     crop = ink[max(0, y):bottom, max(0, x):right]
-    if not crop.size or (crop[-max(1, round(0.3 * space)):] != 0).sum(axis=1).max() < 0.8 * width:
+    if not crop.size:
+        return False
+    # The line can touch either edge of the head or cross its center.
+    top = rows[0] if mark['y'] < rows[0] else rows[4]
+    lines = (np.flatnonzero((crop != 0).sum(axis=1) >= 0.8 * width) + max(0, y) - top) / space
+    if not np.any((abs(lines) >= 0.75) & (abs(lines - np.rint(lines)) < 0.25)):
         return False
     parts = cv2.connectedComponentsWithStats(crop)[2][1:]
     return any(w >= 0.8 * width and h >= 0.8 * height and area >= 0.25 * crop.size
                for _, _, w, h, area in parts)
+
+
+def lyric_thrice(word: dict, words: list[dict], space: float) -> bool:
+    """Identify the sung words “thrice holy” across parts with different note lengths."""
+    if word['text'].lower() != 'thrice':
+        return False
+    for copy in words:
+        # A note can hide the other words in one voice. Check the same syllable in an adjacent part.
+        if (copy['text'].lower() != 'thrice' or abs(copy['x0'] - word['x0']) > space
+                or abs(copy['top'] - word['top']) > 11 * space):
+            continue
+        row = sorted((w for w in words if abs(w['top'] - copy['top']) < 0.6 * space
+                      and w['x0'] >= copy['x1']), key=lambda w: w['x0'])
+        if not row or row[0]['x0'] - copy['x1'] > 20 * space:
+            continue
+        tail = [w['text'].strip("'-").lower() for w in row]
+        if tail[0] == 'holy' or tail[:2] == ['ho', 'ly']:
+            return True
+    return False
 
 
 def clipped_copy(mark: dict, count: dict, grey, space: float) -> bool:
