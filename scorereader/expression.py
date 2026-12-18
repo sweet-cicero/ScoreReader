@@ -56,7 +56,8 @@ _THIRD_PASS = re.compile(
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _TIMES = re.compile(
     r'(?:(?:sing|sung)(?: first part)? (?:two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)'
-    r'|[1-9][0-9]?) times(?: on the feast)?', re.I)
+    r'|[1-9][0-9]?) times(?: on the feast)?|(?:sing|sung) (?:twice|thrice)', re.I)
+_FIRST_PASSES = re.compile(r'(?:first and second|1st and 2nd) times', re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
@@ -179,7 +180,7 @@ def normalize(text: str) -> str | None:
         return 'sung-slowly'
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
             or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text == 'Twice'
-            or _THIRD_PASS.fullmatch(text)):
+            or _FIRST_PASSES.fullmatch(text) or _THIRD_PASS.fullmatch(text)):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
@@ -491,7 +492,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
-    third = _THIRD_PASS.fullmatch(text)
+    pass_heading = _THIRD_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
     ending = ending_label(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
@@ -533,10 +534,14 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             continue
         if text.lower() in ('2nd ending', '3rd ending') and x0 > staff['x0'] + 14 * space:
             continue
-        if third:
-            # A third pass starts at the first event of the next staff or at an interior ending.
+        if pass_heading:
+            # A pass starts at the first event of the next staff or at an interior ending.
             if not 0 < lines[0] - y <= 9 * space:
                 continue
+            if _FIRST_PASSES.fullmatch(text):
+                for x, kind in staff.get('repeat_edges', ()):
+                    if kind == 'repeat_forward' and x0 - 3 * space <= x <= x1:
+                        return dict(target_x=x, staff=index, before_note=True)
             target = staff['x0'] if x0 <= staff['x0'] + 14 * space else x0 + space
         elif ending or text.lower() == 'when repeated immediately':
             # The bracket starts at the first note of the optional ending.

@@ -306,12 +306,47 @@ def _repeated(grey, staves, space, existing, marks, page):
     return found
 
 
+def _sung_counts(words, staves, space, existing):
+    """Read counts above a staff even when the letters touch a clef or the top line."""
+    words = sorted(w for w in words if 0.6 * space < w.h < 3.4 * space and w.confidence >= 35)
+    found = []
+    for index, word in enumerate(words):
+        if word.text.lower() not in ('sing', 'sung', 'first'):
+            continue
+        line = _line(words, index, word)
+        for end in range(min(6, len(line)), 1, -1):
+            phrase = line[:end]
+            text = ' '.join(w.text for w in phrase)
+            if expression._TIMES.fullmatch(text) or expression._FIRST_PASSES.fullmatch(text):
+                break
+        else:
+            continue
+        if max(w.confidence for w in phrase) < 70:
+            continue
+        box = [word.x, min(w.y for w in phrase), phrase[-1].x + phrase[-1].w, max(w.y + w.h for w in phrase)]
+        left, top, right, bottom = box
+        y = (top + bottom) / 2
+        location = expression._repeat_target(staves, text, box, left)
+        if not location:
+            continue
+        i = location['staff']
+        if not 0 < staves[i]['rows'][0] - y <= 7 * space:
+            continue
+        if any(m['mark'] == 'repeat' and m.get('staff') == i and left - space < m['x'] < right + space
+               and abs(m['y'] - y) < 2 * space for m in (*existing, *found)):
+            continue
+        found.append(dict(mark='repeat', text=text, box=box, x=(left + right) / 2, y=y, **location))
+    return found
+
+
 def _combine(page, clear, staves, space, grey, existing):
     page = _without_rit(page, space)
     vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
     marks = _candidates(page, staves, space, grey, existing, vocabulary)
     marks.extend(_candidates(clear, staves, space, grey, existing + marks, vocabulary))
     marks.extend(_repeated(grey, staves, space, existing, marks, page))
+    for words in (page, clear):
+        marks.extend(_sung_counts(words, staves, space, existing + marks))
     return marks
 
 

@@ -26,6 +26,26 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_pass_heading_starts_after_the_opening_response(self):
+        words = [_word(t, x=150 + j * 50) for j, t in enumerate(('First', 'and', 'second', 'times'))]
+        staff = _staff(100)
+        staff['repeat_edges'] = [(145, 'repeat_forward')]
+        record, = scan_directions._sung_counts(words, [staff], 10, [])
+        self.assertEqual(record['text'], 'First and second times')
+        self.assertEqual(record['target_x'], 145)
+        self.assertTrue(record['before_note'])
+        self.assertEqual(expression.normalize(record['text']), 'repeat')
+        self.assertFalse(scan_directions._sung_counts(words, [staff], 10, [record]))
+
+    def test_sing_twice_above_the_clef(self):
+        words = [_word('Sing'), _word('Twice', x=110)]
+        staff = _staff(100)
+        record, = scan_directions._sung_counts(words, [staff], 10, [])
+        self.assertEqual((record['text'], record['target_x']), ('Sing Twice', staff['x0']))
+        self.assertEqual(expression.normalize(record['text']), 'repeat')
+        self.assertFalse(scan_directions._sung_counts(words, [_staff(10)], 10, []))
+        self.assertFalse(scan_directions._sung_counts(words[:1], [staff], 10, []))
+
     def test_complete_qualifiers(self):
         for phrase, name in [('[poco rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'),
                              ('Tempo 1', 'tempo-primo'), ('Not quickly', 'not-quickly'),
