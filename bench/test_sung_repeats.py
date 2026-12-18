@@ -33,6 +33,16 @@ class SungRepeatTest(unittest.TestCase):
         count, = markings.attach(staves, {0: [_bar(140)]}, signs)
         self.assertEqual((count['text'], count['onset']), (text, 0))
 
+    def test_count_beside_an_ison_above_a_later_section(self):
+        staves = [_staff(90, 80), _staff(90, 180)]
+        words = _words('D (sung three times)', 125, 163)
+        signs = expression.vector(words, staves)
+        count, = markings.attach(staves, {0: [_bar(134)], 1: [_bar(134)]}, signs)
+        self.assertEqual((count['text'], count['staff'], count['onset']), ('(sung three times)', 1, 0))
+        self.assertEqual(expression.without_markings(words, signs), words[:1])
+        prose = _words('verse D (sung three times)', 105, 163)
+        self.assertFalse(expression.vector(prose, staves))
+
     def test_count_at_an_interior_repeat(self):
         staves = [dict(_staff(100, 170), repeat_edges=[(194, 'repeat_forward')])]
         words = _words('(Sung three times)', 155, 144)

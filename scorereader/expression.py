@@ -320,6 +320,12 @@ def _cue_lyric(word: dict, after: dict | None) -> bool:
             and after['bottom'] - after['top'] > 1.1 * height)
 
 
+def _ison_before_count(row: list[dict], start: int) -> bool:
+    """An ison pitch can precede a repeat count over the first note of a section."""
+    return (start == 1 and bool(re.fullmatch(r'[A-G][♯♭♮]?', row[0]['text']))
+            and row[start]['text'].lower() in ('(sing', '(sung'))
+
+
 def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> bool:
     word = row[i]
     before = row[i - 1] if i > 0 else None
@@ -407,6 +413,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if (_key(word['text']) in ('sing', 'sung') and before
                 and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
+            if _ison_before_count(row, i):
+                return False
             # An italic measure number can sit immediately before the command.
             if (before['text'].isdigit() and before.get('fontname') != word.get('fontname')
                     and re.search('italic|oblique', before.get('fontname', ''), re.I)):
@@ -931,7 +939,7 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                     x = (core['x0'] + core['x1']) / 2
             if mark == 'repeat':
                 box = [row[start]['x0'], top, x1, bottom]
-                heading = start and (row[start - 1]['text'] in ('-', '–')
+                heading = start and (row[start - 1]['text'] in ('-', '–') or _ison_before_count(row, start)
                                      or start >= 2 and _key(row[start - 2]['text']) in ('tone', 'verse'))
                 anchor = box
                 if start and ending_label(text):
