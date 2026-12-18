@@ -67,3 +67,23 @@ class WingedRepeatTest(unittest.TestCase):
         self.draw(0, True)
         self.grey[425:436, 594:605] = 255
         self.assertEqual(read_repeats(self.layers, self.bars), {})
+
+
+class PairedDotTest(unittest.TestCase):
+    def test_same_dots_on_the_thick_side_of_both_barlines(self):
+        ink = np.zeros((330, 500), np.uint8)
+        staves = []
+        for top in (45, 190):
+            staves.append(dict(rows=list(range(top, top + 81, 20)), x0=50, x1=450, space=20, system=0))
+            ink[top:top+81, 200:203] = 1
+            ink[top:top+81, 210:217] = 1
+        bars = {0: [208], 1: [208]}
+        for top in (45, 190):
+            cv2.circle(ink, (230, top + 30), 4, 1, -1)
+            cv2.circle(ink, (230, top + 50), 4, 1, -1)
+            if top == 45:
+                self.assertEqual(read_repeats(dict(ink=ink, staves=staves), bars), {})
+        result = read_repeats(dict(ink=ink, staves=staves), bars)
+        for i, staff in enumerate(staves):
+            self.assertEqual(result[i], {1: dict(forward=True, backward=False)})
+            self.assertEqual(staff['repeat_edges'], [(208, 'repeat_forward')])

@@ -236,6 +236,7 @@ def _has_repeat_dots(
     sp: float,
     cand: dict,
     allow_space34: bool = False,
+    *, clear_middle: bool = False,
 ) -> bool:
     """Checks for two vertically stacked repeat dots in spaces 2 & 3 (or 3 & 4 when allow_space34) beside a thin bar."""
     height, width = no_lines.shape
@@ -261,6 +262,9 @@ def _has_repeat_dots(
         return False
 
     band = no_lines[y_lo:y_hi, x_lo:x_hi].copy()
+    if clear_middle:
+        # A dot can touch the middle line. Test this case only across multiple staves.
+        band[int(round(r2)) - y_lo] = 0
     # Mask out any full-height bar columns inside the search window.
     for bar_a, bar_b in cand['runs']:
         ca = max(0, bar_a - x_lo)
@@ -435,11 +439,39 @@ def _edge_pairs(grey: np.ndarray, staves: list[dict], systems: dict[int, list[in
             start = None
 
 
+def _paired_dots(no_lines: np.ndarray, staves: list[dict], indices: list[int], per_staff: dict, space: float) -> None:
+    """Check both sides when a handwritten bar has uneven strokes on different staves."""
+    bars = [(i, c) for i in indices for c in per_staff[i]]
+    dotted = [(i, c) for i, c in bars if c['has_dots']]
+    extra = []
+    for i, cand in bars:
+        x = cand['x']
+        if cand['right'] - cand['left'] < 0.4 * space or not any(
+                j != i and abs(other['x'] - x) <= SYS_ALIGN * space for j, other in bars):
+            continue
+        for direction, edge in (('forward', 'right'), ('backward', 'left')):
+            if any(j == i and c['direction'] == direction and abs(c['x'] - x) < space for j, c in dotted):
+                continue
+            test = dict(cand, direction=direction, thin_edge=cand[edge], thin_pair=True,
+                        is_end=direction == 'backward' and x >= staves[i]['x1'] - END_MARGIN * space)
+            if _has_repeat_dots(no_lines, staves[i], space, test, clear_middle=True):
+                test['has_dots'] = True
+                dotted.append((i, test))
+                extra.append((i, test))
+    # Require matching dot pairs. An isolated pair can belong to dotted notes.
+    for i, cand in extra:
+        if any(j != i and c['direction'] == cand['direction'] and abs(c['x'] - cand['x']) <= SYS_ALIGN * space
+               for j, c in dotted):
+            per_staff[i].append(cand)
+
+
 def read_repeats(
     layers: dict,
     bars_by_staff: dict[int, list[float]],
 ) -> dict[int, dict[int, dict[str, bool]]]:
     """Detects forward and backward repeat barlines for each staff on a clean page.
+
+    Store the repeat positions in each staff for the text reader.
 
     Returns `{staff_idx: {bar_idx: {'forward': bool, 'backward': bool}}}` using raw bar slot
     indices `0..len(staff_edges)` where `staff_edges` are interior barlines strictly inside
@@ -478,6 +510,7 @@ def read_repeats(
             continue
 
         sys_sp = float(np.median([float(staves[i].get('space') or page_space) for i in sys_staves]))
+        _paired_dots(no_lines, staves, sys_staves, per_staff, sys_sp)
         clusters: list[dict] = []
         for s_idx in sys_staves:
             for cand in per_staff.get(s_idx, []):
@@ -497,6 +530,8 @@ def read_repeats(
                         'items': {s_idx: cand},
                     })
                 else:
+                    if matched['items'].get(s_idx, {}).get('has_dots') and not cand['has_dots']:
+                        continue
                     matched['items'][s_idx] = cand
                     matched['is_end'] = matched['is_end'] or cand['is_end']
                     matched['x'] = float(np.median([it['x'] for it in matched['items'].values()]))
@@ -681,6 +716,7 @@ def read_repeats(
     out: dict[int, dict[int, dict[str, bool]]] = {}
     for s_idx, staff in enumerate(staves):
         hits = confirmed.get(s_idx)
+        staff['repeat_edges'] = sorted((hit['x'], 'repeat_' + hit['direction']) for hit in hits)
         if not hits:
             continue
         sp = float(staff.get('space') or page_space)
