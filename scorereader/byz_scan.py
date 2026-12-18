@@ -1803,6 +1803,90 @@ def _klasma_below(crop: np.ndarray) -> bool:
     return False
 
 
+def _tripli_below(mask: np.ndarray) -> bool:
+    """Check for a third dot below a sign that the classifier reads as dipli."""
+    width = mask.shape[1]
+    parts = cv2.connectedComponentsWithStats(mask)[2][1:].tolist()
+    if not parts:
+        return False
+    _, top, _, height, _ = max(parts, key=lambda p: p[4])
+    dots = sorted((x, y, w, h) for x, y, w, h, area in parts
+                  if y >= top + height and 0.07 * width < w < 0.21 * width
+                  and 0.57 * w < h < 1.5 * w and area > 0.53 * w * h)
+    if len(dots) != 3:
+        return False
+    x, y, w, h = dots[0]
+    gap = dots[1][0] - x
+    return (w < gap < 2.2 * w and abs(dots[2][0] - x - 2 * gap) < 0.3 * w
+            and all(abs(v - y) < 0.4 * h and abs(r - w) < 0.3 * w and abs(s - h) < 0.3 * h
+                    for _, v, r, s in dots[1:]))
+
+
+def _dotted_gorgon(mask: np.ndarray) -> bool:
+    """Find a gorgon with a dot to its right above kentemata."""
+    width = mask.shape[1]
+    pieces = cv2.connectedComponentsWithStats(mask)[2][1:].tolist()
+    for x, y, w, h, area in pieces:
+        if not (0.16 * width < w < 0.31 * width and 1.15 * h < w < 1.8 * h
+                and 0.35 * w * h < area < 0.6 * w * h and x > width / 2):
+            continue
+        if not any(abs(a - x - w) < 0.18 * w and abs(b - y) < 0.3 * h
+                   and 0.23 * w < c < 0.5 * w and 0.25 * h < d < 0.6 * h
+                   and 0.19 * area < s < 0.45 * area for a, b, c, d, s in pieces):
+            continue
+        # Two strokes below the gorgon confirm the ascending pair.
+        below = [(a, b) for a, b, c, d, s in pieces
+                 if 0.7 * h < b - y < 1.6 * h and 0.6 * w < c < 1.2 * w
+                 and 0.7 * h < d < 1.5 * h and 0.85 * area < s < 1.6 * area]
+        if len(below) == 2 and 0.5 * w < abs(below[0][0] - below[1][0]) < 1.1 * w:
+            return True
+    return False
+
+
+def _split_dotted_pair(row: dict) -> None:
+    """Separate two descending signs above a shared duration curve."""
+    if 'row_mask' not in row or 'neume_scale' not in row:
+        return
+    cols, scale = row['cols'], row['neume_scale']
+    stats = cv2.connectedComponentsWithStats(row['row_mask'])[2][1:]
+    pieces = sorted(p for p in stats.tolist() if p[4] > 30 * scale ** 2)
+    for x, y, w, h, area in pieces:
+        if not (38 * scale < w < 66 * scale and 0.50 * w < h < 0.75 * w
+                and 0.22 < area / w / h < 0.45):
+            continue
+        # A dotted curve below the first sign crosses into the second sign.
+        if not any(abs(a - x + 0.3 * w) < 0.15 * w and abs(b - y - h) < 0.2 * h
+                   and 1.6 * w < c < 2 * w and 0.6 * h < d < h and 1.4 * area < s < 2.2 * area
+                   for a, b, c, d, s in pieces):
+            continue
+        for u, v, cw, ch, ink in pieces:
+            if not (1.1 * w < u - x < 1.5 * w and abs(y - v) < 0.2 * h
+                    and abs(cw - w) < 0.15 * w and abs(ch - h) < 0.15 * h
+                    and abs(ink - area) < 0.2 * area):
+                continue
+            # The gorgon sits above the second apostrophos.
+            if not any(abs(a + c / 2 - u - cw / 2) < 0.2 * w and 0.8 * h < v - b < 1.5 * h
+                       and 0.42 * w < c < 0.72 * w and 0.43 * h < d < 0.82 * h
+                       for a, b, c, d, s in pieces):
+                continue
+            i = next((i for i, (a, b) in enumerate(cols) if a <= x < b), None)
+            if i is None:
+                continue
+            a, b = cols[i]
+            if x - a > 0.65 * w:
+                continue
+            if u + cw <= b < u + 1.4 * cw:
+                mid = (x + w + u) // 2
+                cols[i:i + 1] = [(a, mid), (mid, b)]
+            elif i + 1 < len(cols) and x + w <= b <= u:
+                mid, end = cols[i + 1]
+                if not (mid <= u and u + cw <= end < u + 1.4 * cw):
+                    continue
+            else:
+                continue
+            row.setdefault('dotted_pair', {}).update({a: 'none', mid: 'gorgon_dot_l'})
+
+
 def _separate_apli(row: dict) -> None:
     """Separate the kentemata before a dotted apostrophos and a running elaphron."""
     if 'row_mask' not in row or 'neume_scale' not in row:
@@ -1977,6 +2061,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
     col_meta: list[tuple[int, int, int]] = []  # (row_idx, x0, x1)
     crops_list: list[np.ndarray] = []
     for ri, r in enumerate(rows):
+        _split_dotted_pair(r)
         _separate_apli(r)
         for x0, x1 in r['cols']:
             col_meta.append((ri, x0, x1))
@@ -1995,8 +2080,15 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
 
     # Post-CNN row filtering: reject blurred lyric/title/footer rows and overlapping fake rows!
     row_col_indices: dict[int, list[int]] = {ri: [] for ri in range(len(rows))}
-    for idx, (ri, _, _) in enumerate(col_meta):
+    for idx, (ri, start, _) in enumerate(col_meta):
         row_col_indices[ri].append(idx)
+        # A mode label can hide the gorgon in the normalized crop.
+        timing = rows[ri].get('dotted_pair', {}).get(start)
+        if timing:
+            step_p[idx] = 0
+            step_p[idx, STEP_TO_ID[(-1,)]] = 1
+            time_p[idx] = 0
+            time_p[idx, TIME_TO_ID[timing]] = 1
 
     w_img = clean.shape[1]
     u_page = float(seg.get('neume_scale', scale))
@@ -2192,6 +2284,9 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         t_kind = TIME_CLASSES[t_id] if time_p[idx, t_id] >= 0.40 else 'none'
         if steps == (-1,) and x0 in rows[ri].get('apli', ()):
             t_kind = 'klasma'
+        if (steps in ((1, 1), (0, 1)) and t_kind in ('none', 'gorgon') and 'row_mask' in rows[ri]
+                and _dotted_gorgon(rows[ri]['row_mask'][:, x0:x1])):
+            t_kind = 'heteron_2note'
         if t_kind == 'none':
             crop = crops[kept_idx[idx]]
             if ((steps == (1,) and _apli_under_curve(crop))
@@ -2237,7 +2332,8 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         elif t_kind == 'klasma':
             events[last_i]['length'] += Fraction(1)
         elif t_kind == 'dipli':
-            events[last_i]['length'] += Fraction(2)
+            tripli = 'row_mask' in rows[ri] and _tripli_below(rows[ri]['row_mask'][:, x0:x1])
+            events[last_i]['length'] += Fraction(3 if tripli else 2)
         elif t_kind == 'gorgon_dot_l':
             if first_i > 0:
                 events[first_i - 1]['length'] = Fraction(3, 2)

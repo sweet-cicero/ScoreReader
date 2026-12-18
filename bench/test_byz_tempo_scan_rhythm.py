@@ -10,6 +10,49 @@ from scorereader import byz_scan, byz_tempo
 
 
 class ScannedTempoRhythmTest(unittest.TestCase):
+    def test_gorgon_above_two_descending_signs(self):
+        mask = np.zeros((130, 140), dtype=np.uint8)
+        for x in (20, 74):
+            mask[65:71, x:x + 42] = 1
+            mask[71:91, x + 31:x + 37] = 1
+        mask[92:99, 8:83] = 1
+        mask[99:113, 46:54] = 1
+        mask[35:40, 84:107] = 1
+        mask[40:51, 84:89] = 1
+        for cols in ([(8, 116)], [(8, 64), (65, 116)]):
+            row = dict(neume_scale=0.8, row_mask=mask, cols=cols)
+            byz_scan._split_dotted_pair(row)
+            self.assertEqual(len(row['cols']), 2)
+            self.assertEqual(row['dotted_pair'], {8: 'none', row['cols'][1][0]: 'gorgon_dot_l'})
+        mask[:52] = 0
+        row = dict(neume_scale=0.8, row_mask=mask, cols=[(8, 116)])
+        byz_scan._split_dotted_pair(row)
+        self.assertEqual(row['cols'], [(8, 116)])
+
+    def test_dot_next_to_gorgon_above_kentemata(self):
+        mask = np.zeros((110, 94), dtype=np.uint8)
+        mask[74:88, :91] = 1
+        mask[37:42, 60:84] = 1
+        mask[42:53, 60:65] = 1
+        for x in (28, 47):
+            mask[54:73, x:x + 10] = 1
+            mask[70:73, x:x + 18] = 1
+        self.assertFalse(byz_scan._dotted_gorgon(mask))
+        mask[39:45, 85:94] = 1
+        self.assertTrue(byz_scan._dotted_gorgon(mask))
+
+    def test_three_duration_dots_form_a_tripli(self):
+        mask = np.zeros((70, 96), dtype=np.uint8)
+        mask[20:34, :] = 1
+        mask[46:55, 29:41] = 1
+        mask[46:55, 45:57] = 1
+        self.assertFalse(byz_scan._tripli_below(mask))
+        mask[46:55, 61:73] = 1
+        self.assertTrue(byz_scan._tripli_below(mask))
+        mask[46:55, 61:73] = 0
+        mask[37:46, 61:73] = 1
+        self.assertFalse(byz_scan._tripli_below(mask))
+
     def test_klasma_below_a_petasti(self):
         ink = np.zeros((48, 48), dtype=np.float32)
         ink[22:24, 10:17] = 1
