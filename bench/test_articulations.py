@@ -288,6 +288,23 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual(len(read()), 2)
         self.assertEqual(upper['voice'], 2)
 
+    def test_faint_comma_keeps_its_staff_between_verses(self):
+        bare = np.pad(self.bare, ((0, 230), (0, 0)))
+        lower = dict(self.staff, rows=[400, 420, 440, 460, 480])
+        heads = self.heads + [dict(h, staff=1, cy=430, stems=[]) for h in self.heads]
+        grey = 255 - bare * 255
+        points = np.int32([(146, 248), (154, 252), (158, 260), (157, 269), (149, 278)])
+        for offset in (0, 80):
+            cv2.polylines(grey, [points + [0, offset]], False, 208, 2)
+
+        def read():
+            marks = detect(dict(bare=bare, grey=grey), [self.staff, lower], heads)
+            return [(m['staff'], m['mark'], m['target_x']) for m in marks]
+
+        self.assertEqual(read(), [(0, 'breath-mark', 100), (1, 'breath-mark', 100)])
+        grey[grey == 208] = 0
+        self.assertEqual(read(), [])
+
     def test_pencil_breath_marks_on_two_staves(self):
         bare = np.pad(self.bare, ((0, 160), (0, 0)))
         grey = 255 - bare * 255

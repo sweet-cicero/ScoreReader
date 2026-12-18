@@ -75,7 +75,7 @@ def _breath_tick(piece: np.ndarray) -> bool:
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 
-def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, inset=0.15):
+def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, inset=0.15, extent=5.7):
     """Measure each stroke in a band above or below the staff."""
     sp, top = staff['space'], staff['rows'][0]
     if below:
@@ -83,7 +83,7 @@ def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, i
         start = max(0, round(bottom + inset * sp))
         band = grey[start:round(bottom + 4 * sp)]
     else:
-        start = max(0, round(top - 5.7 * sp))
+        start = max(0, round(top - extent * sp))
         band = grey[start:max(0, round(top - inset * sp))]
     if sp < 12 or not band.size:
         return
@@ -210,6 +210,45 @@ def paired_breaths(grey: np.ndarray, staff: dict, index: int, bars: list) -> lis
     return marks
 
 
+def _light_commas(grey: np.ndarray, staves: list[dict]):
+    """Check faint pencil curves beside the lyrics and in the space above the notes."""
+    candidates = []
+    for i, staff in enumerate(staves):
+        sp, top = staff['space'], staff['rows'][0]
+        if sp < 12:
+            continue
+        prior = i > 0 and staff.get('system') == staves[i - 1].get('system')
+        extent = min(14, (top - staves[i - 1]['rows'][4]) / sp - 0.23) if prior else 4.8
+        for below in (False, True):
+            if below and i + 1 < len(staves) and staff.get('system') == staves[i + 1].get('system'):
+                continue
+            for x, y, w, h, fill, shade, profile, cut in _pencil_strokes(
+                    grey, staff, 235, below=below, extent=extent):
+                lobe, neck, bend, tip = profile
+                if (cut or not 165 < shade < 221 or not 0.9 < h < 2.5 or not 0.25 < w / h < 1.3
+                        or not 0.19 < fill < 0.51 or neck < 0.5 or bend < 0.5 or neck + bend < 1.17
+                        or tip > 0.55 or max(neck, bend) - tip < 0.19 or bend - tip < 0.14):
+                    continue
+                if shade < 190 and not (h > 1.4 and neck > 0.73 and tip < 0.36):
+                    continue
+                if not below and prior and y - staves[i - 1]['rows'][4] < 3 * sp:
+                    continue
+                if any(abs(x - px) < sp and abs(y - py) < sp for _, px, py, *_ in candidates):
+                    continue
+                single = (1.35 < h and w / h < 0.65 and neck > 0.65 and fill < 0.46
+                          and (neck - lobe > 0.14 or tip < 0.35))
+                candidates.append((i, x, y, shade, single, below, prior))
+    for i, x, y, shade, single, below, prior in candidates:
+        sp = staves[i]['space']
+        # A pencil comma can follow each verse between two staves.
+        other = [(px, py) for j, px, py, g, *_ in candidates if j == i and abs(g - shade) < 30
+                 and abs(px - x) < 1.4 * sp and 1.7 * sp < abs(py - y) < 5.5 * sp]
+        if other and prior and not below:
+            yield i - int(y < other[0][1]), x, y
+        elif single or any(i != j and abs(shade - g) < 20 for j, _, _, g, *_ in candidates):
+            yield i, x, y
+
+
 def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int,
                     bare: np.ndarray) -> list[tuple[int, float, float]]:
     """Check faint curves before the ink mask removes the thin pencil strokes."""
@@ -293,6 +332,7 @@ def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int,
                     faint.append((i, cx, cy))
         if len({m[0] for m in faint}) > 1:
             pairs.extend(faint)
+    pairs.extend(_light_commas(grey, staves))
     return pairs + ends
 
 
