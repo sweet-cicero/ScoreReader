@@ -104,6 +104,16 @@ class FermataTest(unittest.TestCase):
         cv2.circle(ink, (305, 75), 4, 0, -1)
         self.assertEqual(len(fermatas(layers)), 1)
 
+    def test_handwritten_hold_in_the_first_staff_space(self):
+        ink = np.zeros((250, 410), np.uint8)
+        staff = dict(x0=5, x1=405, rows=[110, 130, 150, 170, 190])
+        for y in (129, 169):
+            cv2.ellipse(ink, (110, y), (13, 11), 0, 180, 360, 1, 3)
+            cv2.ellipse(ink, (110, y - 3), (2, 4), 0, 0, 360, 1, -1)
+        hold, = fermatas(dict(bare=ink, space=20, staves=[staff]))
+        self.assertTrue(hold['dome'])
+        self.assertLess(hold['bottom'], 135)
+
     def test_notehead_inside_staff_does_not_form_a_cup(self):
         ink = np.zeros((250, 410), np.uint8)
         cv2.ellipse(ink, (90, 77), (24, 21), 0, 180, 360, 1, 4)

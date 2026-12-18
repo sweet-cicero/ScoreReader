@@ -201,7 +201,7 @@ def _hand_holds(stats, labels, staves, space, holds, dots=None):
     for i in check:
         a, b, width, high, _ = map(int, stats[i])
         center = a + width / 2
-        near = dots[(abs(cx - center) <= 0.16 * width) & (abs(cy - b - high / 2) <= high + 0.1 * space)]
+        near = dots[(abs(cx - center) <= 0.20 * width) & (abs(cy - b - high / 2) <= high + 0.1 * space)]
         if not len(near):
             continue
         piece = labels[b:b + high, a:a + width] == i
@@ -213,8 +213,9 @@ def _hand_holds(stats, labels, staves, space, holds, dots=None):
         if any(abs(s['x'] - center) <= space and abs(s['top'] - b) < (3 if s['dome'] == dome else 1) * space
                for s in holds):
             continue
+        limit = -0.4 * space if dome else 0
         if not any(s['x0'] < center < s['x1']
-                   and 0 <= (s['rows'][0] - b if dome else b + high - s['rows'][4]) <= 8 * space
+                   and limit <= (s['rows'][0] - b if dome else b + high - s['rows'][4]) <= 8 * space
                    for s in staves):
             continue
         if dome and width < ARC[0] * space and high >= space and not holds and not any(
@@ -241,8 +242,19 @@ def _hand_holds(stats, labels, staves, space, holds, dots=None):
         for j in near:
             dx, dy, dw, dh, pixels = map(int, stats[j])
             delta = dy + dh / 2 - b if dome else b + high - dy - dh / 2
-            # A staff line can split a notehead into a dot and a shallow arc.
-            if any(s['rows'][0] < dy + dh / 2 < s['rows'][4] and s['x0'] < center < s['x1'] for s in staves):
+            # The top line can cut through a small dome. A split notehead can also resemble an arc.
+            inside = next((s for s in staves if s['x0'] < center < s['x1']
+                           and s['rows'][0] < dy + dh / 2 < s['rows'][4]), None)
+            offset = abs(dx + dw / 2 - center) / width
+            if inside:
+                line = inside['rows'][0]
+                if not (dome and balanced and width <= 2 * space and high <= 1.2 * space
+                        and abs(b - line) <= 0.4 * space and dy + dh / 2 <= line + 1.1 * space
+                        and dh >= 0.24 * space and pixels >= 0.6 * dw * dh):
+                    continue
+                if offset > 0.1 and not (b < line and width <= 1.5 * space):
+                    continue
+            elif offset > 0.16:
                 continue
             # Beyond the tips, exclude small ink spots and the broad strokes of lyrics.
             if pixels < 0.55 * dw * dh or (delta > 1.2 * high and not 0.10 * width <= dw <= 0.45 * space):
