@@ -452,8 +452,109 @@ def _held_quarter(layers: dict, i: int, x: float, row: list[dict]) -> dict | Non
                 ledgers=[], flag_ink=[], sign=None)
 
 
+def _repeated_chords(staves, heads, i, pitch):
+    """Get four-part whole chords with the same visible bass pitch."""
+    found = set()
+    for j, staff in enumerate(staves[:-1]):
+        if j == i or staff['system'] != staves[j + 1]['system'] or staff['number'] != 0:
+            continue
+        for bass in heads:
+            if bass['staff'] != j + 1 or round(bass['place']) != pitch or not bass['hollow'] or bass['stems']:
+                continue
+            chord = [[h for h in heads if h['staff'] == k and abs(h['cx'] - bass['cx']) < 1.2 * staff['space']]
+                     for k in (j, j + 1)]
+            if (any(len(pair) != 2 for pair in chord)
+                    or any(not h['hollow'] or h['stems'] or h.get('sign') is not None or h.get('accidental')
+                           for pair in chord for h in pair)):
+                continue
+            places = tuple(p for pair in chord for p in sorted((round(h['place']) for h in pair), reverse=True))
+            if places[-1] == pitch:
+                found.add(places)
+    return found
+
+
+def _open_rim(grey, x, y, space, upper):
+    """Require a light center, side strokes, and the outer end of a broken oval."""
+    if min(x, y, grey.shape[1] - x, grey.shape[0] - y) < space:
+        return False
+
+    def ink(a, b, c, d):
+        patch = grey[round(y + c * space):round(y + d * space), round(x + a * space):round(x + b * space)]
+        return (patch < 160).mean()
+
+    edge = ink(-0.54, 0.54, -0.62, -0.2) if upper else ink(-0.54, 0.54, 0.2, 0.62)
+    return (edge >= 0.38 and ink(-0.25, 0.25, -0.22, 0.22) < 0.38
+            and min(ink(-0.75, -0.3, -0.4, 0.4), ink(0.3, 0.75, -0.4, 0.4)) >= 0.14)
+
+
+def _held_halves(layers, heads, bars, holds, i, x):
+    """Check four opposed stems and a repeated chord when the copy has gaps in three noteheads."""
+    from .symbols import place_row
+
+    staves = layers['staves']
+    upper, lower = staves[i:i+2]
+    space = upper['space']
+    if (space < 10 or not bars[i] or not bars[i + 1] or not 2 * space < x - max(bars[i]) < 7 * space
+            or not 0 < upper['x1'] - x < 8 * space or any(
+                h['staff'] == i and h['cx'] > max(bars[i]) for h in heads)):
+        return []
+    last = [h for h in heads if h['staff'] == i + 1 and h['cx'] > max(bars[i + 1])]
+    if len(last) != 1:
+        return []
+    bass = last[0]
+    bx = bass['cx']
+    if (not bass['hollow'] or len(bass['stems']) != 1 or bass['stems'][0]['direction'] != 'up'
+            or bass.get('dot') or bass.get('sign') is not None or abs(bx - x) > 1.6 * space
+            or not any(not h['dome'] and abs(h['x'] - bx) <= 1.2 * space
+                       and 0 <= h['top'] - lower['rows'][-1] < 3 * space for h in holds)):
+        return []
+    matches = []
+    for places in _repeated_chords(staves, heads, i, round(bass['place'])):
+        ys = [place_row(staves[i + k // 2], p) for k, p in enumerate(places)]
+        stems = []
+        for k, (y, anchor) in enumerate(zip(ys, (x, x, bx, bx))):
+            up = k % 2 == 0
+            if k == 2:
+                # The long upstem can touch both lower heads.
+                stem = bass['stems'][0]
+                if not space <= y - stem['end'] <= 3.8 * space:
+                    break
+                stems.append(dict(x=stem['x'], y0=stem['end']))
+                continue
+            # A small break can separate a stem from its head.
+            possible = [s for s in layers['strokes'] if s['slim'] and abs(s['x'] - anchor) <= 1.35 * space
+                        and abs((s['y1'] if up else s['y0']) - y) <= space
+                        and space <= (y - s['y0'] if up else s['y1'] - y) <= 3.8 * space]
+            if len(possible) != 1:
+                break
+            stems.append(possible[0])
+        if len(stems) != 4 or any(not 0.8 * space <= a['x'] - b['x'] <= 1.9 * space
+                                  for a, b in (stems[:2], stems[2:])):
+            continue
+        cx = (stems[0]['x'] + stems[1]['x']) / 2
+        if abs(cx - x) <= space and all(_open_rim(layers['grey'], a, y, space, k % 2 == 0)
+                                        for k, (a, y) in enumerate(zip((cx, cx, bx, bx), ys))):
+            matches.append((cx, places, ys, stems))
+    if len(matches) != 1:
+        return []
+    cx, places, ys, stems = matches[0]
+    added = []
+    for k, (p, y, s) in enumerate(zip(places, ys, stems)):
+        j = i + k // 2
+        if k == 3:
+            h = bass
+        else:
+            h = _whole(staves[j], j, cx if k < 2 else bx, y, p, 0.0)
+            h['from_fragment'] = True
+            added.append(h)
+        direction, end = ('up', s['y0']) if k % 2 == 0 else ('down', s['y1'])
+        h['stems'] = [dict(direction=direction, x=s['x'], end=end, length=abs(y - end), marks=[], beam_only=False)]
+        h['tails'] = {direction: 0}
+    return added
+
+
 def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], rests: list[dict]) -> list[dict]:
-    """Read a single held quarter or whole notes in an empty bar."""
+    """Check the printed noteheads under a fermata in a gap in the music."""
     if not holds:
         return []
     grey, staves = layers['grey'], layers['staves']
@@ -473,6 +574,9 @@ def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], r
                     if note:
                         added.append(note)
                 continue
+            if (peers == {i + 1} and layers.get('_handwritten_page') and layers.get('strokes')
+                    and not any(r['staff'] in (i, i + 1) and r['x'] > x - 3 * space for r in rests)):
+                added.extend(_held_halves(layers, heads + added, bars, holds, i, x))
             edges = sorted(bars.get(i, ()))
             limits = next(((a, b) for a, b in pairwise(edges) if a + 2 * space < x < b - 2 * space), None)
             if limits is None:

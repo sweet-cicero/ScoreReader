@@ -281,3 +281,26 @@ class HeldNotesTests(unittest.TestCase):
         self.layers['strokes'][0]['x'] = 195
         bare[:, :] = np.roll(bare, -15, axis=1)
         self.assertEqual(self.read(), [])
+
+    def test_damaged_half_notes_require_the_repeated_chord_and_the_rims(self):
+        staves = self.layers['staves']
+        for j, staff in enumerate(staves):
+            staff.update(number=j, x1=300)
+        staves.extend([dict(staff, system=1, rows=[y + 400 for y in staff['rows']]) for staff in staves])
+        self.layers.update(_handwritten_page=True, strokes=[
+            dict(x=212, y0=20, y1=65, slim=True), dict(x=188, y0=102, y1=155, slim=True),
+            dict(x=181, y0=290, y1=326, slim=True)])
+        self.holds.append(dict(x=190, top=345, dome=False))
+        self.bars = {0: [115], 1: [110], 2: [], 3: []}
+        bass = dict(_head(195, 0, 'up', staff=1), stems=[dict(direction='up', x=207, end=218)])
+        self.heads = [bass]
+        for x, y in ((200, 70), (200, 100), (195, 260), (195, 280)):
+            cv2.ellipse(self.grey, (x, y), (12, 9), 0, 0, 360, 0, 4)
+        self.assertEqual(self.read(), [])
+        self.heads.extend(_head(110, p, None, staff=i) for i, p in ((2, 2), (2, -1), (3, 2), (3, 0)))
+        self.grey[57:72, :] = 255
+        self.assertEqual(self.read(), [])
+        self.assertEqual(bass['stems'][0]['direction'], 'up')
+        cv2.ellipse(self.grey, (200, 70), (12, 9), 0, 0, 360, 0, 4)
+        self.assertEqual([(h['staff'], h['place']) for h in self.read()], [(0, 2), (0, -1), (1, 2)])
+        self.assertEqual(bass['stems'][0]['direction'], 'down')
