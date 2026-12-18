@@ -598,7 +598,9 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                 # A single slash can match either arm of the pair.
                 ys = np.arange(4, 26)
                 xs = np.rint(3 + (26 - ys) * run / 23).astype(int)
-                if any((band[row + ys, col + xs + shift] > 70).mean() < 0.61 for shift in (0, gap)):
+                # A sloped natural has two parallel strokes. Only one reaches each end.
+                strokes = [band[row + ys, col + xs + shift] > 70 for shift in (0, gap)]
+                if any(s.mean() < 0.61 or s[:6].sum() < 3 or s[-6:].sum() < 3 for s in strokes):
                     continue
             if mark == 'breath-mark':
                 # A round dot can match the lobe. Require the descending tail as well.

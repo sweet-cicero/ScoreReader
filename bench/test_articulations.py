@@ -420,6 +420,13 @@ class ArticulationTest(unittest.TestCase):
             cv2.line(self.bare, (x, 119), (x + 19, 79), 1, 2)
         self.assertEqual(self.read(), [(580, 'caesura')])
 
+    def test_sloped_natural_is_not_a_caesura(self):
+        cv2.line(self.bare, (625, 107), (638, 79), 1, 2)
+        cv2.line(self.bare, (631, 119), (645, 91), 1, 2)
+        for x, y in ((632, 92), (626, 105)):
+            cv2.line(self.bare, (x, y), (x + 12, y), 1, 1)
+        self.assertEqual(self.read(), [])
+
     def test_caesura_angles(self):
         for x in (375, 384):
             cv2.line(self.bare, (x, 117), (x + 10, 79), 1, 2)
