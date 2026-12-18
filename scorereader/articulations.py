@@ -514,6 +514,11 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
             mirror = np.fliplr(piece).astype(np.uint8)
             if cv2.matchTemplate(left, mirror, cv2.TM_CCORR_NORMED).max() > 0.82:
                 return False
+            # A short instruction can separate two parentheses.
+            phrase = bare[y:y + h, max(0, x - round(6 * sp)):x]
+            if (phrase.sum() > sp ** 2
+                    and cv2.matchTemplate(phrase, mirror, cv2.TM_CCORR_NORMED).max() > 0.75):
+                return False
         # A note stem extends straight upward from a wide notehead.
         return (0.28 < fill and w / h < 0.42 and mass.max() < 0.8 * w and start < 0.75
                 and max(mid, neck) > 0.64 and max(mid, neck, lower) - end > 0.14)
@@ -522,7 +527,11 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
         return True
     # A faint tail can break away at the bottom of the bend.
     if fill < 0.35 and 0.28 < w / h < 0.72 and start < 0.32 and neck > 0.76 and end > 0.66:
-        ys, xs = np.nonzero(bare[y + h + 1:y + h + round(0.75 * sp), x:x + w])
+        # A beam can sit below the tip of a slur. A detached tail is much narrower.
+        below = bare[y + h + 1:y + h + round(0.75 * sp)]
+        if below[:, max(0, x - round(sp)):x + w + round(sp)].any(axis=0).sum() > sp:
+            return False
+        ys, xs = np.nonzero(below[:, x:x + w])
         return len(xs) > 0.02 * sp ** 2 and xs.mean() < 0.73 * w and np.ptp(ys) > 0.15 * sp
     return False
 
@@ -556,6 +565,10 @@ def _v_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
                 or np.mean(abs(lower - 0.5) < 0.17) < 0.28):
             continue
         if any(np.mean(sign * (upper - 0.5) > 0.29) < 0.12 for sign in (-1, 1)):
+            continue
+        # Separate stems and pencil marks can form the tips without both arms.
+        middle = (0.35 < v) & (v < 0.65)
+        if any(np.mean(middle & (sign * (u - 0.5) > 0.05)) < 0.06 for sign in (-1, 1)):
             continue
         if np.mean(abs(abs(2 * u - 1) - (1 - v))) < 0.24:
             found.append((float(x0 + x + cols.min() + w / 2), float(y0 + y + rows.min() + h / 2)))
@@ -623,6 +636,10 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
 def _near_head(heads: list[dict], x: float, y: float, sp: float, mark: str) -> dict | None:
     if mark in ('breath-mark', 'staccato') and any(
             abs(h['cx'] - x) < 0.4 * sp and abs(h['cy'] - y) < 0.4 * sp for h in heads):
+        return None
+    # The right rim of a hollow note can resemble a comma after staff removal.
+    if mark == 'breath-mark' and any(h.get('hollow') and abs(h['cx'] - x) < 0.7 * sp
+                                    and abs(h['cy'] - y) < 0.4 * sp for h in heads):
         return None
     if mark in ('breath-mark', 'caesura'):
         # A slash can produce a false notehead inside the caesura.

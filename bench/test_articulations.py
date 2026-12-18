@@ -157,6 +157,31 @@ class ArticulationTest(unittest.TestCase):
         self.bare[:, 498:513] = 0
         self.assertEqual(self.read(), [])
 
+    def test_right_rim_of_a_hollow_note(self):
+        self.heads.append(dict(cx=493, cy=88, hollow=True, staff=0))
+        cv2.circle(self.bare, (505, 80), 7, 1, -1)
+        cv2.polylines(self.bare, [np.int32([(511, 80), (510, 89), (507, 94), (501, 98)])], False, 1, 2)
+        self.assertEqual(self.read(), [])
+
+    def test_short_instruction_in_parentheses(self):
+        stroke = [(0, 35), (5, 44), (8, 61), (7, 74), (3, 79)]
+        for x, direction in [(505, 1), (427, -1)]:
+            cv2.polylines(self.bare, [np.int32([(x + direction * dx, y) for dx, y in stroke])], False, 1, 3)
+        cv2.rectangle(self.bare, (450, 48), (466, 67), 1, -1)
+        cv2.circle(self.bare, (476, 61), 5, 1, -1)
+        self.assertEqual(self.read(), [])
+
+    def test_broken_line_beside_a_sloping_stroke(self):
+        cv2.line(self.bare, (114, 23), (149, 86), 1, 3)
+        cv2.line(self.bare, (184, 23), (168, 51), 1, 1)
+        cv2.line(self.bare, (162, 65), (149, 86), 1, 1)
+        self.assertEqual(self.read(), [])
+
+    def test_tip_of_a_slur_above_a_beam(self):
+        cv2.polylines(self.bare, [np.int32([(497, 35), (505, 43), (507, 49), (507, 58)])], False, 1, 2)
+        cv2.rectangle(self.bare, (460, 67), (506, 73), 1, -1)
+        self.assertEqual(self.read(), [])
+
     def test_no_breath_on_an_inverted_v(self):
         cv2.polylines(self.bare, [np.int32([(114, 86), (149, 23), (184, 86)])], False, 1, 2)
         self.assertEqual(self.read(), [])
