@@ -351,10 +351,17 @@ def _after_equals(ink, rects, x, y, w, space):
 
 def _digit_boxes(rects, left, y, space):
     candidates = sorted(tuple(row) for row in rects if 0.13 * space < row[2] < 3 * space
-                        and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.56 * space)
+                        and 0.7 * space < row[3] < 2.8 * space and abs(row[1] + row[3] / 2 - y) < 0.8 * space)
     digits = []
     right = left
     for x, top, w, h, _ in candidates:
+        # A low equals sign can put the center of a round digit just above the search band.
+        if abs(top + h / 2 - y) >= 0.56 * space:
+            if not digits or x - right > 0.6 * space:
+                continue
+            _, first, _, height = digits[0]
+            if max(abs(top - first), abs(top + h - first - height)) > 0.18 * space:
+                continue
         # A comma or the lower part of a semicolon can follow the speed.
         if len(digits) >= 2 and h < 0.65 * digits[0][3] and top >= y:
             break

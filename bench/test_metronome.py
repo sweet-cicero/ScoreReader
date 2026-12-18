@@ -207,6 +207,14 @@ class MetronomeTest(unittest.TestCase):
             ink[56:59, 80:98] = 0
             self.assertEqual(metronome.scan(layers, staves), [])
 
+    def test_low_equals_sign_before_three_digits(self):
+        # The round last digit extends one pixel above the other two.
+        rects = [(18, 15, 16, 27, 225), (36, 15, 16, 27, 225), (52, 14, 22, 28, 330)]
+        digits = metronome._digit_boxes(rects, 15, 40, 21)
+        self.assertEqual(digits, [r[:4] for r in rects])
+        for extra in [(52, 10, 22, 35, 330), (75, 14, 22, 28, 330)]:
+            self.assertEqual(metronome._digit_boxes(rects[:2] + [extra], 15, 40, 21), digits[:2])
+
     def test_handwritten_one_before_two_digits_and_a_parenthesis(self):
         import numpy as np
 
