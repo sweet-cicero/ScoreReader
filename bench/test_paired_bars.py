@@ -176,3 +176,22 @@ class PairedBarsTest(unittest.TestCase):
         self.assertIn('|:', abc)
         self.assertNotIn('||', abc)
         self.assertEqual(check_exports([bars], {}, xml), {})
+
+
+class ShortBarTests(unittest.TestCase):
+    def test_tilt_before_a_paired_fermata(self):
+        from scorereader.scan_barlines import restore_held_bars
+
+        staves = [dict(x0=10, rows=list(range(y, y + 81, 20)), system=0, space=20) for y in (80, 280)]
+        strokes = [dict(x=x, xs=np.linspace(x + 2, x - 2, 70), left=[2] * 70, right=[2] * 70,
+                        y0=y + 6, y1=y + 75, width=3, slim=True)
+                   for x, y in ((190, 80), (178, 280), (330, 80), (316, 280))]
+        layers = dict(staves=staves, strokes=strokes, _handwritten_page=True)
+        holds = [dict(x=430, bottom=70, dome=True), dict(x=414, top=376, dome=False)]
+        bars = {0: [190], 1: [178]}
+        restore_held_bars(layers, [], bars, holds[:1])
+        self.assertEqual(bars[0], [190])
+        restore_held_bars(layers, [dict(staff=1, cx=321)], bars, holds)
+        self.assertEqual(bars[1], [178])
+        restore_held_bars(layers, [], bars, holds)
+        self.assertEqual(bars, {0: [190, 330], 1: [178, 316]})

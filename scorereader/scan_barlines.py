@@ -236,3 +236,60 @@ def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
                     bars[j].append(cx)
                 if double:
                     staves[j]['double_barlines'].append(cx)
+
+
+def _short_strokes(layers: dict, heads: list[dict], i: int, end: float) -> list[tuple[float, float]]:
+    """Find thin barlines that stop just short of an outer line."""
+    staff = layers['staves'][i]
+    rows, space = staff['rows'], staff['space']
+    out = []
+    for stroke in layers['strokes']:
+        x = stroke['x']
+        if (not stroke['slim'] or stroke['width'] > 0.24 * space or not staff['x0'] + 5 * space < x < end - 2 * space
+                or not -0.25 * space <= stroke['y0'] - rows[0] <= 0.6 * space
+                or not -0.6 * space <= stroke['y1'] - rows[4] <= 0.25 * space
+                or stroke['y1'] - stroke['y0'] < 3.4 * space
+                or any(h['staff'] == i and abs(h['cx'] - x) <= 1.3 * space for h in heads)):
+            continue
+        xs = stroke['xs']
+        # A notehead widens the stroke at its stem.
+        if len(xs) < 2 or max(max(stroke['left']), max(stroke['right'])) > 0.35 * space:
+            continue
+        slope = (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)
+        if abs(slope) <= 0.14:
+            out.append((x, slope))
+    return sorted(out)
+
+
+def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[dict]) -> None:
+    """Check tilted barlines on both staves before a shared handwritten fermata."""
+    if not holds or not layers.get('_handwritten_page') or not layers.get('strokes'):
+        return
+    staves = layers['staves']
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if upper['system'] != lower['system']:
+            continue
+        space = upper['space']
+        pairs = [(a['x'], b['x']) for a in holds for b in holds if a['dome'] and not b['dome']
+                 and -0.5 * space <= upper['rows'][0] - a['bottom'] <= 4 * space
+                 and -0.5 * space <= b['top'] - lower['rows'][4] <= 4 * space
+                 and abs(a['x'] - b['x']) < 2 * space]
+        if not pairs:
+            continue
+        top, bottom = max(pairs)
+        a = _short_strokes(layers, heads, i, top)
+        b = _short_strokes(layers, heads, i + 1, bottom)
+        gap = lower['rows'][2] - upper['rows'][2]
+        aligned = [(x, y) for x, u in a for y, v in b if u * v > 0 and abs(u - v) < 0.065
+                   and abs(x + gap * (u + v) / 2 - y) < 0.5 * space]
+        if len(aligned) < 2:
+            continue
+        # Require a known barline on both staves to confirm the direction of the tilt.
+        if not any(any(abs(x - p) < 0.5 * space for p in bars[i])
+                   and any(abs(y - q) < 0.5 * space for q in bars[i + 1]) for x, y in aligned):
+            continue
+        for x, y in aligned:
+            for j, cx in ((i, x), (i + 1, y)):
+                if all(abs(cx - p) >= 0.9 * space for p in bars[j]):
+                    bars[j].append(cx)
+                    bars[j].sort()
