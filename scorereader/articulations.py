@@ -75,11 +75,16 @@ def _breath_tick(piece: np.ndarray) -> bool:
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 
-def _pencil_strokes(grey: np.ndarray, staff: dict, level: int):
-    """Measure the width, shade, and center of each stroke above the staff."""
+def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, inset=0.15):
+    """Measure each stroke in a band above or below the staff."""
     sp, top = staff['space'], staff['rows'][0]
-    start = max(0, round(top - 5.7 * sp))
-    band = grey[start:max(0, round(top - 0.15 * sp))]
+    if below:
+        bottom = staff['rows'][4]
+        start = max(0, round(bottom + inset * sp))
+        band = grey[start:round(bottom + 4 * sp)]
+    else:
+        start = max(0, round(top - 5.7 * sp))
+        band = grey[start:max(0, round(top - inset * sp))]
     if sp < 12 or not band.size:
         return
     _, labels, stats, _ = cv2.connectedComponentsWithStats((band < level).astype(np.uint8))
@@ -96,7 +101,8 @@ def _pencil_strokes(grey: np.ndarray, staff: dict, level: int):
             continue
         center = piece @ np.arange(w) / piece.sum(axis=1) / w
         profile = tuple(part.mean() for part in np.array_split(center, 4))
-        yield cx, cy, w / sp, h / sp, n / (w * h), shade, profile, y + h == len(band)
+        cut = y == 0 if below else y + h == len(band)
+        yield cx, cy, w / sp, h / sp, n / (w * h), shade, profile, cut
 
 
 def _line_breath(bare: np.ndarray, staff: dict, x: float) -> tuple[float, float] | None:
@@ -121,6 +127,87 @@ def _line_breath(bare: np.ndarray, staff: dict, x: float) -> tuple[float, float]
         if neck > 0.55 and neck - lobe > 0.12 and bend > 0.53 and bend - tip > 0.18 and tip < 0.46:
             return cx, cy
     return None
+
+
+def _paired_commas(grey: np.ndarray, staff: dict):
+    """Find a comma for each voice on the same staff."""
+    sp, top = staff['space'], staff['rows'][0]
+    lower = None
+    # Leave space for the top line when the staff curves across the page.
+    for x, y, w, h, fill, shade, profile, cut in _pencil_strokes(grey, staff, 235, inset=0.24):
+        lobe, neck, bend, tip = profile
+        if cut:
+            if not (0.54 < h < 2.2 and 0.22 < w / h < 1.4 and 0.17 < fill < 0.47
+                    and lobe < 0.46 and neck - lobe > 0.125 and bend > 0.53 and tip > 0.55):
+                continue
+        elif not (shade > 145 and 1.1 < h < 2.05 and 0.19 < w / h < 0.65 and 0.21 < fill < 0.54
+                  and lobe < 0.65 and neck - lobe > 0.12 and bend > 0.6 and 0.36 < tip < 0.8
+                  and 1.1 < (top - y) / sp < 2.4):
+            continue
+        if lower is None:
+            lower = list(_pencil_strokes(grey, staff, 235, below=True))
+        for bx, by, bw, bh, density, grey_value, curve, clipped in lower:
+            if (abs(x - bx) > 1.1 * sp or abs(shade - grey_value) > 85
+                    or not 0.85 < bh < 2.5 or not 0.19 < bw / bh < 0.83 or not 0.15 < density < 0.54):
+                continue
+            start, mid, turn, end = curve
+            # A line can hide the upper tail and the lower lobe.
+            if clipped:
+                if not (cut and shade > 60 and start > 0.45 and end < 0.53 and max(start, mid) - end > 0.2):
+                    continue
+            elif not (mid > 0.5 and turn > 0.52 and
+                      (mid - start > 0.15 or (not cut and end < 0.55 and mid - end > 0.24))):
+                continue
+            yield x, y, bx, by
+            break
+
+
+def _opposed_chord(grey: np.ndarray, column: list[dict], sp: float) -> None:
+    """Separate two voices if a scan puts both stems on one head or loses a stem."""
+    if (len(column) not in (2, 3) or len({id(n['head']) for n in column}) != 2
+            or len({n['length'] for n in column}) != 1):
+        return
+    high, low = max(column, key=lambda n: n['place']), min(column, key=lambda n: n['place'])
+    if high['place'] == low['place'] or abs(high['x'] - low['x']) > 0.6 * sp:
+        return
+    if len(column) == 2 and high['voice'] == 1 and low['voice'] == 2:
+        return
+    # Check for an upstem on the right and a downstem on the left.
+    stems = []
+    for n, step in ((high, -1), (low, 1)):
+        x, y = round(n['x']), round(n['head']['cy'])
+        strip = grey[y + step * round(0.5 * sp):y + step * round(2.1 * sp):step,
+                     x - step * round(0.36 * sp):x - step * round(1.3 * sp):-step]
+        if not strip.size:
+            return
+        ink = (strip < 170).astype(np.uint8)
+        coverage = cv2.dilate(ink, np.ones((1, max(1, round(0.13 * sp))), np.uint8)).mean(axis=0)
+        if coverage.max() < 0.7:
+            return
+        stems.append(x - step * (round(0.36 * sp) + int(coverage.argmax())))
+    column[:] = [high, low]
+    for voice, (n, stem) in enumerate(zip(column, stems), 1):
+        n.update(voice=voice, stem_x=stem)
+
+
+def paired_breaths(grey: np.ndarray, staff: dict, index: int, bars: list) -> list[dict]:
+    """Use two pencil commas and the stems to identify the voices before timing the notes."""
+    sp = staff['space']
+    marks = []
+    for x, y, bx, by in _paired_commas(grey, staff):
+        earlier = [(n['x'], bar, j) for bar in bars for j, col in enumerate(bar) for n in col
+                   if not n.get('rest') and 0.25 * sp <= min(x, bx) - n['x'] <= 22 * sp]
+        if not earlier:
+            continue
+        target, bar, j = max(earlier, key=lambda q: q[0])
+        if len({n['place'] for n in bar[j] if not n.get('rest')}) == 2:
+            # A short stem can also disappear from the adjacent chord in the same passage.
+            for col in bar[max(0, j - 1):j + 2]:
+                if not any(n.get('rest') for n in col):
+                    _opposed_chord(grey, col, sp)
+        for cx, cy in ((x, y), (bx, by)):
+            marks.append(dict(mark='breath-mark', staff=index, x=cx, y=cy, target_x=target))
+    return marks
 
 
 def _pencil_breaths(grey: np.ndarray, staves: list[dict], known: int,

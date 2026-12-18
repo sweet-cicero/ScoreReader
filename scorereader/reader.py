@@ -10105,7 +10105,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _rests_mod.align_delayed_entries(staves, plans, bars, all_rests, bar_beats)
     _rests_mod.piano_entries(layers, plans, piano_pairs, all_rests)
     _rests_mod.triplet_rests(staves, plans, triplets, all_rests)
+    paired_breaths = []
     for index, staff in enumerate(staves):
+        paired_breaths.extend(articulations.paired_breaths(grey, staff, index, plans[index]))
         staff_rests = [r for r in all_rests if r['staff'] == index]
         # Exclude blocks trapped between stems (ties printed into staff lines).
         if REST_APART is not None:
@@ -10792,6 +10794,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions.extend(articulations.detect(layers, staves, heads))
+    directions.extend(paired_breaths)
     directions.extend(ornaments.detect(scan_layers, staves))
     printed_marks = markings.attach(staves, staff_bars, directions)
     printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))

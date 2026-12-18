@@ -4,7 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader.articulations import detect
+from scorereader.articulations import detect, paired_breaths
 
 
 class ArticulationTest(unittest.TestCase):
@@ -257,6 +257,36 @@ class ArticulationTest(unittest.TestCase):
         for offset in (0, 140):
             cv2.fillConvexPoly(self.bare, points + [0, offset], 1)
         self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), [])
+
+    def test_pencil_commas_above_and_below_one_chord(self):
+        grey = np.full_like(self.bare, 255)
+        cv2.line(grey, (20, 100), (830, 100), 0, 2)
+        cv2.line(grey, (20, 180), (830, 180), 0, 2)
+        cv2.line(grey, (113, 85), (113, 140), 0, 2)
+        cv2.line(grey, (87, 160), (87, 210), 0, 2)
+        upper = dict(x=100, place=0, head=dict(cy=140), length=2, voice=2)
+        lower = dict(x=100, place=-2, head=dict(cy=160), length=2, voice=2)
+        column = [lower, upper]
+
+        def read():
+            return paired_breaths(grey, self.staff, 0, [[column]])
+
+        points = np.int32([(154, 68), (166, 75), (171, 85), (171, 96), (168, 101)])
+        cv2.polylines(grey, [points], False, 145, 3)
+        self.assertEqual(read(), [])
+        self.assertEqual(upper['voice'], 2)
+        points = np.int32([(155, 201), (165, 208), (169, 220), (167, 228), (161, 234)])
+        cv2.polylines(grey, [points], False, 135, 3)
+        self.assertEqual([(m['mark'], m['target_x'], m['y'] < 100) for m in read()],
+                         [('breath-mark', 100, True), ('breath-mark', 100, False)])
+        self.assertEqual((upper['voice'], lower['voice']), (1, 2))
+        column.append(dict(upper, voice=2))
+        self.assertEqual(len(read()), 2)
+        self.assertEqual(column, [upper, lower])
+        upper['voice'] = 2
+        grey[:, 110:118] = 255
+        self.assertEqual(len(read()), 2)
+        self.assertEqual(upper['voice'], 2)
 
     def test_pencil_breath_marks_on_two_staves(self):
         bare = np.pad(self.bare, ((0, 160), (0, 0)))
