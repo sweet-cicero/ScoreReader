@@ -92,6 +92,34 @@ class FermataTest(unittest.TestCase):
         ink[329:341, 135:140] = 0
         self.assertEqual([h['dome'] for h in fermatas(layers)], [True])
 
+    def test_second_ending_line_touches_a_single_dome(self):
+        staff = dict(x0=10, x1=410, rows=[100, 120, 140, 160, 180])
+        ink = np.zeros((230, 420), np.uint8)
+        cv2.line(ink, (100, 72), (300, 72), 1, 3)
+        cv2.ellipse(ink, (200, 86), (15, 12), 0, 180, 360, 1, 3)
+        layers = dict(space=20, bare=ink, staves=[staff])
+        self.assertEqual(fermatas(layers), [])
+        cv2.circle(ink, (200, 85), 4, 1, -1)
+        hold, = fermatas(layers)
+        self.assertTrue(hold['dome'])
+        self.assertAlmostEqual(hold['x'], 200, delta=1)
+        self.assertGreater(hold['top'], 72)
+
+    def test_broken_dome_has_an_aligned_cup(self):
+        staves = [dict(x0=10, x1=410, rows=[y + 20 * i for i in range(5)], top=10, bottom=370)
+                  for y in (85, 240)]
+        ink = np.zeros((390, 420), np.uint8)
+        cv2.ellipse(ink, (180, 70), (13, 12), 0, 180, 360, 1, 4)
+        ink[:68, 176:184] = 0
+        cv2.circle(ink, (180, 70), 4, 1, -1)
+        layers = dict(space=20, bare=ink, staves=staves)
+        self.assertEqual(fermatas(layers), [])
+        cv2.ellipse(ink, (169, 340), (23, 17), 0, 0, 180, 1, 4)
+        cv2.circle(ink, (169, 341), 4, 1, -1)
+        self.assertEqual(sorted(h['dome'] for h in fermatas(layers)), [False, True])
+        ink[:82, 184:210] = 0
+        self.assertEqual([h['dome'] for h in fermatas(layers)], [False])
+
     def test_dome_touches_a_horizontal_line(self):
         ink = np.zeros((250, 415), np.uint8)
         staff = dict(x0=10, x1=400, rows=[110, 130, 150, 170, 190])

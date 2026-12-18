@@ -300,6 +300,81 @@ def _broken_cups(stats, dots, staves, space, holds):
     return extra
 
 
+def _bracket_dome(patch, space):
+    """Separate a small dome from the horizontal line of a numbered ending."""
+    rows = np.flatnonzero(patch.mean(axis=1) > 0.93)
+    if not len(rows):
+        return None
+    # The bracket can slope by a few pixels across the dome.
+    y = int(rows[-1]) + 1 + round(0.06 * space)
+    if len(patch) - y < 0.6 * space:
+        return None
+    count, labels, boxes, _ = cv2.connectedComponentsWithStats(patch[y:])
+    for j in range(1, count):
+        left, top, w, h, area = map(int, boxes[j])
+        if (abs(left + w / 2 - patch.shape[1] / 2) <= 0.12 * w and top <= 0.14 * space
+                and 1.2 * space <= w <= 2.3 * space and 0.55 * space <= h <= 1.3 * space
+                and area < 0.52 * w * h):
+            piece = labels[top:top + h, left:left + w] == j
+            if _arc_shape(piece, hand=True, paired=True, clipped=True) is not None:
+                return left, y + top, w, h
+    return None
+
+
+def _paired_dome(patch, space, row):
+    """Use a lower fermata to check the two arms of a broken dome at the same chord."""
+    center = patch.shape[1] // 2
+    top = row - round(1.1 * space)
+    arc = patch[top:row + round(0.22 * space)]
+    # Look on both sides of the dot. A dynamic or a break in the ink can hide the crown.
+    arms = []
+    for side in (arc[:, :center][:, ::-1], arc[:, center:]):
+        part = side[:, round(0.34 * space):round(0.96 * space)]
+        if not part.size or not 0.14 < part.mean() < 0.66:
+            return None
+        y, x = np.nonzero(part)
+        if not 0.7 * space <= y.max() <= 1.32 * space or np.ptp(x) < 0.28 * space:
+            return None
+        arms.append((int(y.min()), int(y.max())))
+    if abs(arms[0][1] - arms[1][1]) > 0.32 * space:
+        return None
+    first = max(a for a, _ in arms)
+    last = max(b for _, b in arms)
+    if row - top - first <= 0.5 * space or last - first < 0.33 * space:
+        return None
+    inset = round(0.9 * space)
+    return center - inset, top + first, 2 * inset, last - first + 1
+
+
+def _obscured_domes(bare, stats, dots, staves, space, holds):
+    """Look for a dot near the top line when another sign touches the arc."""
+    extra = []
+    for j in dots:
+        x, y, w, h, mass = map(int, stats[j])
+        if not (0.2 * space <= w <= 0.64 * space and 0.5 <= w / h <= 1.42 and mass >= 0.6 * w * h):
+            continue
+        cx, cy = x + w // 2, y + h // 2
+        staff = next((s for s in staves if s['x0'] < cx < s['x1'] and 0 <= s['rows'][0] - cy < 1.5 * space), None)
+        if not staff or any(abs(hd['x'] - cx) < space and abs(hd['bottom'] - cy) < space for hd in (*holds, *extra)):
+            continue
+        left, right = cx - round(1.18 * space), cx + round(1.18 * space)
+        top = cy - round(1.8 * space)
+        if left < 0 or top < 0 or right > bare.shape[1]:
+            continue
+        patch = bare[top:cy + round(0.32 * space), left:right]
+        box = _bracket_dome(patch, space)
+        if not box and any(not hd['dome'] and abs(hd['x'] - cx) < 1.35 * space
+                           and staff['rows'][4] < hd['top'] <= staff.get('bottom', staff['rows'][4] + 4 * space)
+                           for hd in holds):
+            box = _paired_dome(patch, space, cy - top)
+        if box:
+            a, b, width, high = box
+            extra.append(dict(x=left + a + width / 2, x0=left + a, x1=left + a + width,
+                              top=top + b, bottom=max(top + b + high, y + h), dome=True,
+                              dot=[x, y, x + w - 1, y + h - 1]))
+    return extra
+
+
 def _faint_domes(grey, stats, dots, staves, space, holds):
     """Check a faint dome above a staff that has an inverted fermata below it."""
     extra = []
@@ -470,6 +545,8 @@ def fermatas(layers: dict) -> list[dict]:
     out.extend(_repeated_holds(bare, staves, space, out))
     out.extend(_hand_holds(stats, labels, staves, space, out))
     out.extend(_broken_cups(stats, dots, staves, space, out))
+    if staves:
+        out.extend(_obscured_domes(bare, stats, dots, staves, space, out))
     if out and staves and 'grey' in layers:
         out.extend(_tall_domes(layers['grey'], staves, space, out))
         out.extend(_highlight_holds(layers['grey'], bare, stats, staves, space, out))
@@ -477,7 +554,8 @@ def fermatas(layers: dict) -> list[dict]:
     return out
 
 
-def _arc_shape(piece: np.ndarray, hand: bool = False, paired: bool = False) -> float | None:
+def _arc_shape(piece: np.ndarray, hand: bool = False, paired: bool = False,
+               clipped: bool = False) -> float | None:
     """Whether a piece of ink, set as a dome, has the shape of the arc of a fermata (see ARC): the inner edge of its
     middle as a share of its height, or None where it is no such arc."""
     high, wide = piece.shape
@@ -500,7 +578,10 @@ def _arc_shape(piece: np.ndarray, hand: bool = False, paired: bool = False) -> f
     if not middle.any() or (runs[middle] == 1).sum() < (0.85 if hand else WHOLE[1]) * (int(round(wide * 0.8)) - int(wide * 0.2)):
         return None
     top = tops[inked].min()
-    if not APEX[0] <= float(np.argmax(inked & (tops == top))) / max(1, wide - 1) <= APEX[1]:
+    # When a bracket cuts across the crown, the highest row can extend across the whole center.
+    peak = inked & (tops == top)
+    apex = np.flatnonzero(peak).mean() if clipped else np.argmax(peak)
+    if not APEX[0] <= float(apex) / max(1, wide - 1) <= APEX[1]:
         return None
     drops = []
     for share in (ENDS[0], 1 - ENDS[0], QUARTERS[0], 1 - QUARTERS[0]):
