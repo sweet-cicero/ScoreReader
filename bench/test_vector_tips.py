@@ -105,3 +105,16 @@ def test_two_half_notes_over_a_held_whole_note():
     assert (mark['end_bar'], mark['end_onset']) == (0, 2)
     rise['x2'] = 179
     assert attach(staves, bars, [rise])[0]['end_bar'] == 1
+
+
+def test_opening_over_the_key_signature_ends_on_a_moving_part():
+    staves = _staves(3)
+    chord = _bar((100, 0, 2, 1), (100, 0, 2, 1), (216, 2, 1, 1))
+    moving = _bar((100, 0, 1, 1), (146, 1, 0.5, 1), (182, 1.5, 0.5, 1), (216, 2, 1, 1))
+    bars = {0: [moving], 1: [chord]}
+    mark = _rise(1, 42, 124)
+    rise, = attach(staves[:2], bars, [mark])
+    assert (rise['onset'], rise['end_onset']) == (0, 1)
+    bars[2] = [_bar((100, 0, 0.5, 1), (124, 0.5, 1.5, 1), (216, 2, 1, 1))]
+    uncertain, = attach(staves, bars, [mark])
+    assert uncertain['end_onset'] == 2

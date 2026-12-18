@@ -2099,6 +2099,16 @@ def _sustained_peak(i: int, symbol: dict, first: _Anchor, end: _Anchor, space: f
     x = symbol['x2']
     if system is None or end.length not in (2, 3):
         return end
+    # A crescendo can start over the key signature and end during the first chord.
+    if (first.time == (0, 0) and first.length == end.length and end.time == (0, first.length)
+            and symbol['x'] < first.x - 3 * space and first.x + space < x < first.x + 4 * space
+            and not first.rest):
+        beats = {p.onset for k, points in anchors.items()
+                 if k != i and staves[k].get('system') == system for p in points
+                 if not p.rest and not p.bar and 0 < p.onset < first.length
+                 and abs(p.x - x) <= 2.5 * space}
+        if len(beats) == 1:
+            return replace(end, x=x, onset=beats.pop(), length=Fraction(0))
     for p in anchors[i]:
         if (p.bar != end.bar or p.voice != first.voice or p.length != end.length or p.rest
                 or end.onset not in (p.onset, p.onset + p.length) or x - p.x < 4 * space):
