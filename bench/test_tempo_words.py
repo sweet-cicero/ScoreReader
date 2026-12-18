@@ -26,6 +26,34 @@ def _export(symbols):
 
 
 class TempoWordsTest(unittest.TestCase):
+    def test_changes_and_return_to_tempo(self):
+        for text, mark in [('in tempo', 'in-tempo'), ('Tempo 1', 'tempo-primo'), ('Tempo Io', 'tempo-primo'),
+                           ('con motto', 'con-moto'), ('poco allarg.', 'allargando'), ('ATTOS*', 'at-the-tempo-of-speech'),
+                           ('Steady, march-like tempo.', 'steady-march-like-tempo'),
+                           ('allargando molto al fine!', 'allargando')]:
+            with self.subTest(text=text):
+                words = [_word(t, 48 + j * 26) for j, t in enumerate(text.split())]
+                item, = expression.vector(words, [_STAFF])
+                self.assertEqual((item['mark'], item['text']), (mark, text))
+                _export([item])
+        self.assertEqual(expression.vector([_word('tempo', 40), _word('-', 80), _word('ral', 150)], [_STAFF]), [])
+
+    def test_joint_change_in_tempo_and_volume(self):
+        from scorereader.vector_dynamics import text_marks
+
+        words = [_word(t, 40 + j * 26) for j, t in enumerate('poco cresc. e poco allarg.'.split())]
+        changes, rest = text_marks(words)
+        cue, = expression.vector(rest, [_STAFF], changes)
+        self.assertEqual(cue['text'], 'e poco allarg.')
+        self.assertEqual(cue['target_x'], changes[0]['x'])
+        _export([cue])
+
+    def test_optional_singing_part(self):
+        words = [_word('Tenor', 48, 51), _word('(Ad', 44, 68), _word('lib)', 68, 68)]
+        item, = expression.vector(words, [_STAFF])
+        self.assertEqual(item['text'], 'Tenor (Ad lib)')
+        _export([item])
+
     def test_expression_with_a_qualifier(self):
         for text, name in [('dynamic & joyful', 'dynamic-joyful'), ('dynamic, with life', 'dynamic-with-life'),
                            ('crisp, with life', 'crisp-with-life'), ('still slower', 'still-slower'),

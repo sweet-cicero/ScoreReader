@@ -20,6 +20,8 @@ _NAMES.update({
     'modᵗᵒ': 'moderato', 'modto': 'moderato',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
+    'tempo io': 'tempo-primo', 'allarg': 'allargando', 'con motto': 'con-moto',
+    'e poco allarg': 'allargando', 'e poco allargando': 'allargando',
     'tempo 1': 'tempo-primo', 'tempo i': 'tempo-primo', 'piu mosso': 'piu-mosso', 'atempo': 'a-tempo',
     'da capo': 'da-capo', 'dal segno': 'dal-segno',
     'da capo al fine': 'da-capo-al-fine', 'da capo al coda': 'da-capo-al-coda',
@@ -41,7 +43,7 @@ _COUNT = re.compile(
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
 )
 _CHANGE_SUFFIX = re.compile(
-    r' (?:more and more|to the end|(?:final|last) time|'
+    r' (?:more and more|to the end|molto al fine!?|(?:final|last) time|'
     r'\(repeat and (?:ritard|ritardando|rit\.) (?:very )?(?:last|final) verse only[!.]?\))$', re.I)
 _MODIFIERS = ('poco a poco ', 'poco ', 'molto ', 'sempre ', 'gradual ')
 _REPEAT = re.compile(
@@ -162,6 +164,10 @@ def normalize(text: str) -> str | None:
         return mark if mark in _TEMPO_CHANGES else None
     if text.lower().rstrip('.') == 'modᵗᵒ':
         return 'moderato'
+    if re.fullmatch(r'(?:soprano|alto|tenor|bass) \(ad lib\.?\)', text, re.I):
+        return 'ad-lib'
+    if text == 'ATTOS*':
+        return 'at-the-tempo-of-speech'
     if text.lower() == 'ten.':
         return 'tenuto-text'
     if text.lower() == 'rit:':
@@ -294,6 +300,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and token != '&'
                            and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
                            and not (token == '-' and ending_label(' '.join(words)))
+                           and not (words[-1].lower() == 'tempo' and token == '1')
                            and not (words[-1].lower() == 'brisk' and token == '4)')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):
             break
@@ -334,6 +341,16 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
     word = row[i]
     before = row[i - 1] if i > 0 else None
     after = row[end] if end < len(row) else None
+    if mark == 'ad-lib' and not word['text'].startswith('('):
+        if any(n and re.search('[A-Za-z]{2}', n['text']) for n in (before, after)):
+            return True
+    if mark == 'tempo':
+        # The first syllable of "temporal" can precede a long melisma.
+        if any(n and not n['text'].isdigit() and abs(n['x0'] - word['x0']) < 12 * height
+               for n in (before, after)):
+            return True
+        if word.get('fontname') and not re.search('italic|oblique', word['fontname'], re.I):
+            return True
     if mark in ('tenuto-text', 'no-breath', 'strongly', 'cascading'):
         # The last syllable of a word such as "written" can look like an abbreviation.
         for neighbor in (before, after):
@@ -832,7 +849,7 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
-def vector(words: list[dict], staves: list[dict]) -> list[dict]:
+def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = ()) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
         return []
@@ -880,6 +897,10 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
             if (mark in _TEMPOS and end < len(row) and row[end]['text'] == '.' and not text.endswith('.')
                     and row[end]['x0'] - row[end - 1]['x1'] <= 0.15 * (word['bottom'] - word['top'])):
                 text += '.'
+                end += 1
+            if (mark == 'at-the-tempo-of-speech' and end < len(row) and row[end]['text'] == '*'
+                    and row[end]['x0'] - word['x1'] < word['bottom'] - word['top']):
+                text += '*'
                 end += 1
             if mark == 'suggested-tempo':
                 # The parenthesis can enclose both the words and the equation.
@@ -1073,6 +1094,21 @@ def vector(words: list[dict], staves: list[dict]) -> list[dict]:
                         and re.search(r'(?:^(?:verse|stichos)\s*\d*|\btone\s*\d+)\s*[-–—]?$',
                                       ' '.join(w['text'] for w in row[:start]), re.I)):
                     target = staves[index]['x0']
+                if mark == 'allargando' and text.lower().startswith('e '):
+                    # In "cresc. e poco allarg.", both changes start together.
+                    change = next((m for m in changes if 'box' in m and m['mark'] in ('cresc.', 'decresc.', 'dim.')
+                                   and 0 <= x0 - m['box'][2] <= height and top <= m['y'] <= bottom), None)
+                    if change:
+                        target = change['x']
+                if mark == 'ad-lib' and row_num:
+                    # An optional part can have its name on the line above the instruction.
+                    for name in rows[row_num - 1]:
+                        if (name['text'].lower() in ('soprano', 'alto', 'tenor', 'bass')
+                                and abs(name['x0'] - x0) < height
+                                and 0 < bottom - name['bottom'] < 2 * height):
+                            text = name['text'] + ' ' + text
+                            box[1] = name['top']
+                            break
                 if mark in ('beat-halves', 'in-a-brisk-4'):
                     # A conducting instruction can follow a title or several repeat counts.
                     target = staves[index]['x0']
@@ -1970,7 +2006,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if exe and layers.get('grey') is not None:
         phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
     _cue_words(ink, phrases)
-    directions = [m for m in vector(phrases, staves) if not scan_counts.ledger_note(m, staves, layers['ink'])]
+    directions = [m for m in vector(phrases, staves, dynamic_marks or ())
+                  if not scan_counts.ledger_note(m, staves, layers['ink'])]
     heading = staves[0].get('tempo_heading')
     if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                            and abs(m['y'] - heading['y']) < layers['space'] for m in directions):

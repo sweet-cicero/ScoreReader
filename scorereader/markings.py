@@ -6,7 +6,8 @@ import re
 from .dynamics import _end, _staff
 
 ENGLISH_DIRECTIONS = {
-    'broaden': 'Broaden',
+    'broaden': 'Broaden', 'steady-march-like-tempo': 'Steady, march-like tempo',
+    'at-the-tempo-of-speech': 'ATTOS',
     'dynamic': 'Dynamic', 'dynamic-crisp': 'Dynamic & crisp', 'dynamic-joyful': 'Dynamic & joyful',
     'dynamic-with-life': 'Dynamic, with life', 'dynamic-with-much-life': 'Dynamic, with much life',
     'with-life': 'With life', 'crisp-with-life': 'Crisp, with life', 'crisp': 'Crisp',
@@ -92,7 +93,8 @@ DIRECTIONS = {
     'largo': 'Largo', 'larghetto': 'Larghetto', 'lento': 'Lento', 'presto': 'Presto',
     'vivace': 'Vivace', 'maestoso': 'Maestoso', 'ritardando': 'ritardando',
     'accelerando': 'accelerando', 'a-tempo': 'a tempo', 'rallentando': 'rallentando',
-    'senza-ritardando': 'senza rit.',
+    'senza-ritardando': 'senza rit.', 'allargando': 'allargando', 'con-moto': 'con moto',
+    'in-tempo': 'in tempo', 'tempo': 'tempo', 'ad-lib': 'ad lib.',
     'ritenuto': 'ritenuto', 'tempo-primo': 'Tempo primo', 'piu-mosso': 'più mosso',
     'meno-mosso': 'meno mosso', 'dolce': 'dolce', 'espressivo': 'espressivo',
     'tenuto-text': 'tenuto', 'no-breath': 'no breath', 'strongly': 'strongly', 'cascading': 'cascading',
@@ -307,7 +309,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 or mark.startswith(('da-capo', 'dal-segno'))
                 or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
                 or not scanned and mark == 'tutti'
-                or side == 'above' and mark in ('ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo')):
+                or side == 'above' and mark in _TEMPO_CHANGES
+                or mark in ('con-moto', 'tempo-primo', 'in-tempo', 'tempo')):
             # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             if (not scanned and mark in _ITALIAN_TEMPOS and len(shared) > 1
@@ -354,7 +357,9 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
     return None
 
 
-_TEMPO_CHANGES = frozenset(('broaden', 'ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo'))
+_TEMPO_CHANGES = frozenset({
+    'allargando', 'broaden', 'ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo',
+})
 
 
 def _change_x(staff: dict, bars: list[dict], symbol: dict, space: float) -> float:

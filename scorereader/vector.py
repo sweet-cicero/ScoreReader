@@ -3544,7 +3544,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         if repeats[staff['index']]:
             staff['repeat_edges'] = sorted(repeats[staff['index']])
     heading_words = words
-    directions = expression.vector(words, staves)
+    directions = expression.vector(words, staves, text_dynamics)
     if options := _pitch_options(words, signs, staves[0]):
         directions.append(options)
     directions.extend(vector_marks.text_breaths(words, staves))

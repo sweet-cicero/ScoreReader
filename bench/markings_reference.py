@@ -70,6 +70,8 @@ _TERMS = {
     'rall': 'rallentando', 'rallentando': 'rallentando', 'piumosso': 'piu-mosso', 'menomosso': 'meno-mosso',
     'ritardando': 'ritardando', 'ritard': 'ritardando', 'rit': 'ritardando',
     'accel': 'accelerando', 'accelerando': 'accelerando', 'atempo': 'a-tempo',
+    'allarg': 'allargando', 'allargando': 'allargando', 'conmotto': 'con-moto',
+    'intempo': 'in-tempo', 'tempoio': 'tempo-primo',
     'dolce': 'dolce', 'espressivo': 'espressivo', 'espress': 'espressivo', 'espr': 'espressivo',
     'cantabile': 'cantabile', 'segno': 'segno', 'coda': 'coda', 'tocoda': 'to-coda',
     'legato': 'legato', 'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto',
@@ -82,6 +84,7 @@ _PHRASE = re.compile(
     r'(?:presto|allegretto|adagio|andantino|largo|lento|maestoso|marcato|'
     r'rall(?:entando)?|(?:pi[uù]|meno)\s+mosso)\b\.?|'
     r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
+    r'in\s+tempo|tempo\s+io|allarg(?:ando)?|con\s+motto|'
     r'dolce|espr(?:ess(?:ivo)?)?|cantabile|legato|tranquillo|sostenuto|'
     r'segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
     re.I,
@@ -110,6 +113,7 @@ _SUNG_COUNT = re.compile(
 _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+singing\s+\d+\s+LHMs\.'
                            r'|\s+\(final time [\w ]+\))', re.I)
 _ENGLISH_TEMPO = {
+    'steady march like tempo',
     'dynamic', 'dynamic crisp', 'dynamic joyful', 'dynamic with life', 'dynamic with much life',
     'with life', 'crisp with life', 'crisp', 'gentle', 'distinctly', 'delicately',
     'more quickly', 'still slower', 'fervently', 'with vigor rhythm strongly marked',
@@ -423,6 +427,30 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
                         for s in spans)):
             return
     name = None
+    if cue in ('attos', 'attos*', 'ttos'):
+        # Small capitals can put the initial and the footnote symbol into separate font runs.
+        x0, y = chars[0][2]
+        x1 = chars[-1][3][2]
+        if cue == 'ttos':
+            first = next((s['chars'][0] for s in spans if s['font'] == font and len(s['chars']) == 1
+                          and s['chars'][0][0] == ord('A') and abs(s['chars'][0][2][1] - y) < 0.1 * size
+                          and abs(s['chars'][0][3][2] - x0) < 0.1 * size), None)
+            if not first:
+                return
+            x0 = first[2][0]
+        for span in spans:
+            run = span['chars']
+            if (len(run) == 1 and run[0][0] == ord('*') and 0 <= run[0][2][0] - x1 < 0.5 * size
+                    and abs(run[0][2][1] - y) < 0.5 * size):
+                x1 = run[0][3][2]
+                break
+        yield _entry('at-the-tempo-of-speech', (x0 + x1) / 2, y - size * 0.33, size)
+        return
+    if cue in ('(ad lib)', '(ad lib.)', 'tempo') and (cue != 'tempo' or re.search('italic|oblique', font, re.I)):
+        start = len(text) - len(text.lstrip())
+        yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
+                     chars[start][2][1] - size * 0.33, size)
+        return
     if cue in ('ten.', 'tenuto', 'no breath', 'strongly', 'cascading'):
         name = 'tenuto-text' if cue.startswith('ten') else cue.replace(' ', '-')
         if cue == 'ten.' and not (re.search('italic|oblique', font, re.I) or font.startswith('CIDFont+')):
@@ -573,6 +601,8 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         before = text[:match.start()]
         prefix = _MODIFIER.search(before)
         x0, y = chars[prefix.start() if prefix else match.start()][2]
+        if key in ('allarg', 'allargando') and prefix and before[:prefix.start()].endswith('e '):
+            x0 = chars[prefix.start() - 2][2][0]
         # A font size change or a separate initial can split a tempo modifier.
         if not prefix and before.endswith(' '):
             for span in spans:

@@ -14,6 +14,18 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_italian_changes_and_initials(self):
+        words = [_run('Times-Italic', t, x=20, y=y, size=10) for y, t in
+                 [(30, 'Tempo Io ('), (51, 'poco allarg.'), (73, 'in tempo')]]
+        marks = _page(words)['marks']
+        self.assertEqual([m['mark'] for m in marks], ['tempo-primo', 'allargando', 'in-tempo'])
+        tail = _run('Times-BoldItalic', 'TTOS', x=40, size=10)
+        self.assertEqual(_page([tail])['marks'], [])
+        first = _run('Times-BoldItalic', 'A', x=35, size=12)
+        star = _run('Times-Italic', '*', x=62, size=10)
+        item, = _page([first, tail, star])['marks']
+        self.assertEqual((item['mark'], item['x']), ('at-the-tempo-of-speech', 51))
+
     def test_conducting_instructions(self):
         staff = _run('Maestro', '%', y=110)
         for text, name in [('(beat halves)', 'beat-halves'), ('(in a brisk 4)', 'in-a-brisk-4'),
