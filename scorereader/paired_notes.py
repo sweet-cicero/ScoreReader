@@ -413,8 +413,47 @@ def _held_rim(grey: np.ndarray, x: float, y: float, space: float) -> float:
     return float((center > 140).sum()) / space ** 2
 
 
+def _held_quarter(layers: dict, i: int, x: float, row: list[dict]) -> dict | None:
+    """Check the filled oval at the foot of an isolated final upstem."""
+    from .symbols import pitch_place
+
+    staff = layers['staves'][i]
+    space, rows = staff['space'], staff['rows']
+    if not row or space < 10 or not 2 * space <= x - max(h['cx'] for h in row) <= 10 * space:
+        return None
+    stems = [s for s in layers.get('strokes', ()) if s['slim'] and abs(s['x'] - x) < 0.4 * space
+             and rows[2] < s['y1'] < rows[-1] + space and 2.5 * space <= s['y1'] - s['y0'] <= 4.5 * space]
+    if len(stems) != 1:
+        return None
+    stem = stems[0]
+    left, right = round(x - 2 * space), round(x + space)
+    top, bottom = round(stem['y1'] - 1.5 * space), round(stem['y1'] + space)
+    if min(left, top) < 0 or bottom > layers['bare'].shape[0] or right > layers['bare'].shape[1]:
+        return None
+    # Remove the thin stem and any staff line that crosses the head.
+    bare = layers['bare'][top:bottom, left:right].astype(np.uint8)
+    size = 2 * round(0.23 * space) + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    n, _, stats, centers = cv2.connectedComponentsWithStats(cv2.morphologyEx(bare, cv2.MORPH_OPEN, kernel))
+    if n != 2:
+        return None
+    a, b, w, h, area = map(int, stats[1])
+    cx, cy = map(float, centers[1] + (left, top))
+    if (not 0.9 * space <= w <= 1.8 * space or not 0.7 * space <= h <= 1.3 * space
+            or not 0.58 <= area / (w * h) <= 0.9 or abs(stem['x'] - (left + a + w)) > 0.28 * space
+            or abs(stem['y1'] - cy) > 0.55 * space or not 0 < x - cx < 1.2 * space):
+        return None
+    place = pitch_place(staff, cy)
+    if abs(round(place) - place) > 0.3:
+        return None
+    mark = dict(direction='up', x=stem['x'], end=stem['y0'], length=cy - stem['y0'], marks=[], beam_only=False)
+    return dict(staff=i, staff_ref=staff, cx=cx, cy=cy, x0=left+a, x1=left+a+w-1, y0=top+b, y1=top+b+h-1,
+                hollow=False, hole=0.0, place=round(place), stems=[mark], tails={'up': 0}, dot=False,
+                ledgers=[], flag_ink=[], sign=None)
+
+
 def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], rests: list[dict]) -> list[dict]:
-    """Read whole notes under a fermata in an empty bar opposite a whole note."""
+    """Read a single held quarter or whole notes in an empty bar."""
     if not holds:
         return []
     grey, staves = layers['grey'], layers['staves']
@@ -422,12 +461,18 @@ def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], r
     for i, staff in enumerate(staves):
         space, rows = staff['space'], staff['rows']
         peers = {j for j, other in enumerate(staves) if i != j and other['system'] == staff['system']}
-        if not peers:
-            continue
         for hold in holds:
             if not hold['dome'] or not -0.3 * space <= rows[0] - hold['bottom'] <= 3 * space:
                 continue
             x = hold['x']
+            if not peers:
+                if 0 < staff['x1'] - x < 7 * space and not any(
+                        r['staff'] == i and r['x'] > x - 2 * space for r in rests):
+                    row = [h for h in heads + added if h['staff'] == i]
+                    note = _held_quarter(layers, i, x, row)
+                    if note:
+                        added.append(note)
+                continue
             edges = sorted(bars.get(i, ()))
             limits = next(((a, b) for a, b in pairwise(edges) if a + 2 * space < x < b - 2 * space), None)
             if limits is None:

@@ -266,3 +266,18 @@ class HeldNotesTests(unittest.TestCase):
         self.heads.pop()
         self.grey[124:136, 194:206] = 0
         self.assertEqual(self.read(), [])
+
+    def test_last_quarter_on_a_single_staff(self):
+        self.layers['staves'] = [dict(self.layers['staves'][0], x1=300)]
+        self.layers['strokes'] = [dict(x=201, y0=42, y1=114, slim=True)]
+        self.heads = [_head(100, -1, 'up', False)]
+        bare = self.layers['bare'] = np.zeros_like(self.grey)
+        cv2.line(bare, (201, 42), (201, 110), 1, 2)
+        cv2.line(bare, (120, 110), (240, 110), 1, 2)
+        self.assertEqual(self.read(), [])
+        cv2.ellipse(bare, (187, 110), (15, 9), -23, 0, 360, 1, -1)
+        note, = self.read()
+        self.assertEqual((note['place'], note['stems'][0]['direction'], note['hollow']), (-2, 'up', False))
+        self.layers['strokes'][0]['x'] = 195
+        bare[:, :] = np.roll(bare, -15, axis=1)
+        self.assertEqual(self.read(), [])
