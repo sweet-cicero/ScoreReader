@@ -10,6 +10,26 @@ from scorereader import byz_scan, byz_tempo
 
 
 class ScannedTempoRhythmTest(unittest.TestCase):
+    def test_klasma_below_a_petasti(self):
+        ink = np.zeros((48, 48), dtype=np.float32)
+        ink[22:24, 10:17] = 1
+        ink[22:24, 32:37] = 1
+        ink[24:29, 35:38] = 1
+        ink[29:32, 24:35] = 1
+        ink[2:8, 13:29] = 1
+        self.assertFalse(byz_scan._klasma_below(ink))
+        # A single dot cannot establish a second curve.
+        ink[33:36, 21:24] = 1
+        self.assertFalse(byz_scan._klasma_below(ink))
+        ink[32:37, :] = 0
+        ink[33:35, 15:17] = 1
+        ink[35:37, 17:25] = 1
+        ink[32:36, 24:27] = 1
+        self.assertTrue(byz_scan._klasma_below(ink))
+        ink[32:, :] = 0
+        ink[34:36, 13:35] = 1
+        self.assertFalse(byz_scan._klasma_below(ink))
+
     def test_thin_barlines_must_cross_the_neume_band(self):
         for scale in (1, 2):
             with self.subTest(scale=scale):

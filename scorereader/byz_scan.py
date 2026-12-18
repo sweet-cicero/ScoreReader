@@ -1757,6 +1757,38 @@ def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
     return seq
 
 
+def _klasma_below(crop: np.ndarray) -> bool:
+    """Find a short curved duration sign below a petasti."""
+    size = crop.shape[0]
+    ink = crop > 0.45
+    # The two tips of the larger curve point up. A second curve sits below its left half.
+    for top in range(round(size * 0.39), round(size * 0.55)):
+        xs = np.flatnonzero(ink[top:top + 2].any(axis=0))
+        if xs.size < 2:
+            continue
+        x, right = int(xs[0]), int(xs[-1])
+        width = right - x + 1
+        if not 0.49 * size < width < 0.8 * size or np.diff(xs).max() < 0.14 * width:
+            continue
+        bottom = top + round(0.35 * width)
+        main = ink[top:bottom, x:right + 1]
+        if main[-4:, width // 2:].mean() <= 0.22 or main[-3:, :width // 3].mean() >= 0.1:
+            continue
+        sign = ink[bottom:bottom + round(0.24 * width)]
+        small = np.flatnonzero(sign.any(axis=0))
+        if not small.size or not 0.25 * width <= np.ptp(small) <= 0.5 * width:
+            continue
+        left, end = small[0], small[-1]
+        if not (x + 0.09 * width < left and x + 0.48 * width < end < x + 0.71 * width):
+            continue
+        sub = sign[:, left:end + 1]
+        y = np.flatnonzero(sub.any(axis=1))
+        if (0.08 * width <= np.ptp(y) <= 0.24 * width and 0.20 < sub.mean() < 0.70
+                and sub[:3, :3].any() and sub[:3, -4:].any() and sub[3:, 3:-2].any()):
+            return True
+    return False
+
+
 def _apli_under_curve(crop: np.ndarray) -> bool:
     """Find one duration dot inside the lower curve of an oligon."""
     pieces = cv2.connectedComponentsWithStats((crop > 0.25).astype(np.uint8))[2][1:]
@@ -2106,8 +2138,11 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         steps = s_cls  # tuple of int deltas
         t_id = int(np.argmax(time_p[idx]))
         t_kind = TIME_CLASSES[t_id] if time_p[idx, t_id] >= 0.40 else 'none'
-        if steps == (1,) and t_kind == 'none' and _apli_under_curve(crops[kept_idx[idx]]):
-            t_kind = 'klasma'
+        if t_kind == 'none':
+            crop = crops[kept_idx[idx]]
+            if ((steps == (1,) and _apli_under_curve(crop))
+                    or (time_p[idx, TIME_TO_ID['klasma']] >= 0.08 and _klasma_below(crop))):
+                t_kind = 'klasma'
         cx = (x0 + x1) / 2.0
         emitted: list[int] = []
         for s_idx, delta in enumerate(steps):
