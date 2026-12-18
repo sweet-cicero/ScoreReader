@@ -112,6 +112,17 @@ class ByzantineRepeatTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('(Mode 2)', 8, 130, 95)]):
             self.assertEqual(byz_repeats.scan(grey, []), [])
 
+    def test_repeat_in_widely_spaced_parentheses(self):
+        grey = np.full((140, 2400), 255, np.uint8)
+        cv2.ellipse(grey, (90, 65), (11, 16), 0, 90, 270, 0, 2)
+        cv2.ellipse(grey, (513, 65), (11, 16), 0, -90, 90, 0, 2)
+        text = '(repeat Troparion G)'
+        with patch('scorereader.ocr._line', return_value=[(text, 5, 438, 93)]):
+            words = byz_repeats.scan(grey, [])
+        self.assertEqual([w['text'] for w in words], [text])
+        with patch('scorereader.ocr._line', return_value=[('(Mode 1)', 5, 438, 90)]):
+            self.assertEqual(byz_repeats.scan(grey, []), [])
+
     def test_same_row_and_next_row_share_a_measure(self):
         rows = [dict(y=50), dict(y=100)]
         words = [_word('God', 15, 66), _word('(', 147, 66), _word('Repeat', 168, 66), _word(')', 189, 66)]

@@ -16,7 +16,7 @@ def _brackets(grey):
     arcs = []
     for n, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1):
         if not (0.01 * width < h < 0.023 * width and 0.26 * h < w < 0.6 * h
-                and 0.11 * w * h < area < 0.35 * w * h):
+                and 0.11 * w * h < area < 0.42 * w * h):
             continue
         # An italic letter can enter the bounding box of a bracket.
         mask = labels[y:y + h, x:x + w] == n
@@ -32,7 +32,7 @@ def _brackets(grey):
         if curve <= 0:
             continue
         for a, b, u, v, size, bend in arcs:
-            if (bend < 0 and 2.8 * h < a - x < 11 * h and abs(y - b) < 0.2 * h
+            if (bend < 0 and 2.8 * h < a - x < 14 * h and abs(y - b) < 0.2 * h
                     and abs(h - v) < 0.18 * h and abs(w - u) < 0.22 * w and abs(area - size) < 0.3 * area):
                 yield x, min(y, b), a + u, max(y + h, b + v)
 
