@@ -265,3 +265,23 @@ def reminders(grey, staves: list[dict], median: float, tempos: set[str]):
         words = _confirmed(_words(grey, x, y, space), tempos)
         if words:
             yield words, box
+
+
+def trim_specks(ink: np.ndarray, word: dict) -> dict:
+    """Separate small ink spots from a repeat count in parentheses."""
+    if not re.fullmatch(r'[*.]+\((?:twice|thrice)\)', word['text'], re.I):
+        return word
+    left, top = max(0, round(word['x0'])), max(0, round(word['top']))
+    crop = ink[top:round(word['bottom']), left:round(word['x1'])].astype(np.uint8)
+    if not crop.size:
+        return word
+    _, _, stats, _ = cv2.connectedComponentsWithStats(crop)
+    letters = [box for box in stats[1:].tolist() if box[3] >= 0.45 * crop.shape[0]]
+    if len(letters) < 4:
+        return word
+    start = min(x for x, *_ in letters)
+    height = max(h for _, _, _, h, _ in letters)
+    if start < 0.35 * height or any(x < start and h > 0.32 * height for x, _, _, h, _ in stats[1:]):
+        return word
+    return dict(word, text=word['text'].lstrip('*.'), x0=left + start,
+                top=top + min(y for _, y, *_ in letters), bottom=top + max(y + h for _, y, _, h, _ in letters))

@@ -128,3 +128,16 @@ class ReminderTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=self.words):
             (words, _), = scan_counts.reminders(self.grey, [self.staff], 25, {'Slowly', 'Quickly'})
         self.assertEqual(words[-1]['text'], '(Slowly)')
+
+
+class CountSpeckTest(unittest.TestCase):
+    def test_separate_small_spots_and_keep_a_footnote_symbol(self):
+        ink = np.zeros((60, 260), np.uint8)
+        for x in range(50, 230, 25):
+            ink[14:50, x:x+12] = 1
+        ink[19:25, 8:14] = 1
+        word = dict(text='*(THRICE)', x0=0, x1=242, top=0, bottom=54)
+        count = scan_counts.trim_specks(ink, word)
+        self.assertEqual(count, dict(word, x0=50, top=14, bottom=50, text='(THRICE)'))
+        ink[14:34, 8:14] = 1
+        self.assertEqual(scan_counts.trim_specks(ink, word), word)

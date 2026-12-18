@@ -1864,6 +1864,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             dynamic_marks.extend(text_marks([word])[0])
     phrases = []
     for word in words:
+        word = scan_counts.trim_specks(ink, word)
         key = _key(word['text'])
         if key in ('rit', 'fast') and _lyric_tempo(word, words):
             continue
