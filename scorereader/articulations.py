@@ -71,7 +71,7 @@ def _breath_tick(piece: np.ndarray) -> bool:
     h, w = piece.shape
     end = h // 3
     lobe = piece[:2 * end].mean()
-    return (lobe >= 0.72 and piece[end:2 * end].mean() >= 0.72
+    return (lobe >= 0.72 and piece[end:2 * end].mean() >= 0.62
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 

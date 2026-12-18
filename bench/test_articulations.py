@@ -246,6 +246,10 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual([(m['staff'], m['mark'], m['target_x']) for m in marks],
                          [(0, 'breath-mark', 100), (1, 'breath-mark', 100)])
 
+        # A scan can remove one pixel from each side of the lower tick.
+        self.bare[276:282, [152, 158]] = 0
+        self.assertEqual(detect(dict(bare=self.bare), [self.staff, lower], heads), marks)
+
     def test_tapered_strokes_above_noteheads(self):
         lower = dict(self.staff, rows=[240, 260, 280, 300, 320])
         heads = self.heads + [dict(h, staff=1, cy=270, stems=[]) for h in self.heads]
