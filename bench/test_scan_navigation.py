@@ -13,6 +13,21 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_count_on_the_right_of_a_short_staff(self):
+        self.grey[102:117, 541:673] = 0
+        with patch('scorereader.ocr.available', return_value=True):
+            with patch.object(scan_navigation, '_read', return_value='(Repeat 4 times)'):
+                self.assertEqual(scan_navigation.right_edge(self.grey, 520, 80, 120, 10), 683)
+                mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+            with patch.object(scan_navigation, '_read', return_value='(continued)'):
+                self.assertFalse(scan_navigation.right_edge(self.grey, 520, 80, 120, 10))
+        self.assertEqual((mark['text'], mark['target_x']), ('(Repeat 4 times)', 520))
+        note = dict(step='G', octave=4, midi=67, alter=0, x=350, onset=3, length=3, voice=1)
+        bars = [dict(notes=[note], key=0, clef='G')]
+        record, = markings.attach([self.staff], {0: bars}, [mark])
+        self.assertEqual((record['placement'], record['onset']), ('below', 6))
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_repeat_above_a_note_before_a_change_of_clef(self):
         self.staff['repeat_edges'] = [(310, 'repeat_backward')]
         self.grey[60:75, 254:304] = 0

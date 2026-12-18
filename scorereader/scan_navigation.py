@@ -32,8 +32,30 @@ def _bands(grey, space, left, top, right, bottom):
                 yield left + int(run[0]), top + a, left + int(run[-1]), top + b
 
 
+def _short_repeat(grey, end, top, bottom, space):
+    """Read a short count in the blank area after a staff."""
+    if space <= 0 or grey.shape[1] - end <= 16 * space:
+        return None
+    left, right = round(end + 0.65 * space), round(end + 22 * space)
+    start = max(0, round(top - space))
+    region = grey[start:round(bottom + 1.5 * space), left:right]
+    if not region.size:
+        return None
+    x, y, w, h = cv2.boundingRect((region < 165).astype('uint8'))
+    if not (0 < x < 5 * space and x + w < region.shape[1] and 4 * space < w < 19 * space
+            and 0.9 * space < h < 3 * space and 0 < y and y + h < region.shape[0] and ocr.available()):
+        return None
+    box = left + x, start + y, left + x + w, start + y + h
+    text = _read(grey, box, space)
+    if re.fullmatch(r'\((?:repeat )?(?:twice|thrice|[1-9][0-9]? times)\)', text, re.I):
+        return text, box
+    return None
+
+
 def right_edge(grey, end, top, bottom, space):
     """Keep an isolated direction beside a short staff."""
+    if count := _short_repeat(grey, end, top, bottom, space):
+        return min(round(count[1][2] + space), grey.shape[1])
     if grey.shape[1] - end > 28 * space:
         for x, _, right, _ in _bands(grey, space, end + space, top, grey.shape[1], bottom):
             if x - end <= 7 * space and right - x > 28 * space:
@@ -177,6 +199,9 @@ def read(grey, staves, space, words):
         yield from _interior_repeats(grey, staff, i)
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
+        if count := _short_repeat(grey, right, top, bottom, space):
+            text, box = count
+            yield _direction(text, 'repeat', box, i, right)
         if grey.shape[1] - right > 28 * space:
             for box in _bands(grey, space, right + space, top, grey.shape[1], bottom):
                 if box[0] - right > 7 * space or box[2] - box[0] < 28 * space:
