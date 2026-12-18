@@ -313,11 +313,61 @@ def _short_strokes(layers: dict, heads: list[dict], i: int, end: float) -> list[
     return sorted(out)
 
 
+def _before_hold(strokes, staff, notes, bars, holds):
+    """Check thin barlines that cross a slur before a held chord on one staff."""
+    rows, space = staff['rows'], staff['space']
+    targets = [h['x'] for h in holds if h['dome'] and -0.5 * space < rows[0] - h['bottom'] < 4 * space]
+    if not targets or not notes:
+        return
+    candidates = []
+    for stroke in strokes:
+        x = stroke['x']
+        if (not stroke['slim'] or stroke['width'] > 0.22 * space
+                or not -0.2 * space <= stroke['y0'] - rows[0] <= 0.55 * space
+                or not -0.3 * space <= stroke['y1'] - rows[4] <= 0.4 * space
+                or stroke['y1'] - stroke['y0'] < 3.45 * space
+                or np.ptp(stroke['xs']) > 0.23 * space
+                or any(abs(h['cx'] - x) < 1.4 * space for h in notes)
+                or any(abs(stem['x'] - x) < 0.52 * space for h in notes for stem in h['stems'])):
+            continue
+        thick = np.maximum(stroke['left'], stroke['right']) > 0.3 * space
+        if thick.mean() < 0.09:
+            candidates.append(x)
+    candidates.sort()
+    for a, b in zip(candidates, candidates[1:]):
+        # A pair of strokes divides two short responses.
+        if (0.2 * space <= b - a <= 0.65 * space and any(h['cx'] < a for h in notes)
+                and any(h['cx'] > b for h in notes) and b < max(targets)):
+            x = (a + b) / 2
+            if all(abs(x - edge) >= space for edge in bars):
+                bars.append(x)
+                staff.setdefault('double_barlines', []).append(x)
+    for x in candidates:
+        if any(abs(x - edge) < space for edge in bars):
+            continue
+        if not any(1.4 * space <= x - h['cx'] <= 3 * space and not h['hollow'] for h in notes):
+            continue
+        for target in targets:
+            if not 3 * space <= target - x <= 5.5 * space:
+                continue
+            # A slur can touch the barline near its top. Confirm both voices at the fermata.
+            if any(x < h['cx'] < target - space for h in notes):
+                continue
+            chord = [h for h in notes if h['hollow'] and abs(h['cx'] - target) < space]
+            if len(chord) == 2 and {s['direction'] for h in chord for s in h['stems']} == {'up', 'down'}:
+                bars.append(x)
+                break
+    bars.sort()
+
+
 def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[dict]) -> None:
-    """Check tilted barlines on both staves before a shared handwritten fermata."""
+    """Check barlines before handwritten fermatas on one or more staves."""
     if not holds or not layers.get('_handwritten_page') or not layers.get('strokes'):
         return
     staves = layers['staves']
+    for i, staff in enumerate(staves):
+        if sum(other['system'] == staff['system'] for other in staves) == 1:
+            _before_hold(layers['strokes'], staff, [h for h in heads if h['staff'] == i], bars[i], holds)
     for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
         if upper['system'] != lower['system']:
             continue

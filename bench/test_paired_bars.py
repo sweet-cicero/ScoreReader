@@ -201,6 +201,36 @@ class PairedBarsTest(unittest.TestCase):
 
 
 class ShortBarTests(unittest.TestCase):
+    def test_barline_under_a_slur_before_a_held_chord(self):
+        from scorereader.scan_barlines import restore_held_bars
+
+        def stroke(x):
+            widths = [2] * 74
+            widths[2:6] = [56] * 4
+            return dict(x=x, xs=[x] * 74, left=widths, right=widths,
+                        y0=48, y1=122, width=3, slim=True)
+
+        staff = dict(system=0, space=20, rows=list(range(40, 121, 20)))
+        layers = dict(staves=[staff], strokes=[stroke(200)], _handwritten_page=True)
+        heads = [dict(staff=0, cx=166, hollow=False, stems=[dict(x=179, direction='up')]),
+                 dict(staff=0, cx=280, hollow=True, stems=[dict(x=290, direction='up')]),
+                 dict(staff=0, cx=281, hollow=True, stems=[dict(x=271, direction='down')])]
+        holds = [dict(x=280, bottom=42, dome=True)]
+        bars = {0: []}
+        restore_held_bars(layers, heads[:2], bars, holds)
+        self.assertEqual(bars[0], [])
+        restore_held_bars(layers, heads, bars, holds)
+        self.assertEqual(bars[0], [200])
+        layers['strokes'] = [stroke(225), stroke(231)]
+        bars = {0: []}
+        restore_held_bars(layers, heads[:2], bars, holds)
+        self.assertEqual(bars[0], [228])
+        self.assertEqual(staff['double_barlines'], [228])
+        layers['strokes'][0]['left'] = [18] * 74
+        bars = {0: []}
+        restore_held_bars(layers, heads[:2], bars, holds)
+        self.assertEqual(bars[0], [])
+
     def test_tilt_before_a_paired_fermata(self):
         from scorereader.scan_barlines import restore_held_bars
 
