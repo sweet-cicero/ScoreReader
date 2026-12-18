@@ -475,6 +475,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     sign_consensus.recover(layers, heads)
     sign_consensus.isolated(layers, heads, bars or {}, graces or [])
     _angled_naturals(layers, heads)
+    sign_consensus.parallel(layers, heads)
 
 
 def _plain_breve(bare, x, y, space):

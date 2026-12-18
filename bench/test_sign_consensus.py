@@ -27,6 +27,37 @@ def _votes(layers, sites):
     yield votes
 
 
+def test_matching_sharps_in_adjacent_parts(monkeypatch):
+    layers, heads = _scene()
+    staff = dict(layers['staves'][0], system=0)
+    layers['staves'] = [staff, dict(staff, system=1)]
+    heads.extend(dict(_note(x, 3, 1), staff=1) for x in (90, 275))
+    monkeypatch.setattr(sign_consensus, '_votes', _votes)
+    sign_consensus.parallel(layers, heads)
+    assert heads[1]['sign'] is None
+    layers['staves'][1]['system'] = 0
+    heads[2]['place'] = 2
+    sign_consensus.parallel(layers, heads)
+    assert heads[1]['sign'] is None
+    heads[2]['place'] = 3
+    sign_consensus.parallel(layers, heads)
+    assert heads[1]['sign'] == 1
+    heads[1]['sign'] = 0
+    sign_consensus.parallel(layers, heads)
+    assert heads[1]['sign'] == 0
+
+
+def test_matching_notes_without_a_local_sharp(monkeypatch):
+    layers, heads = _scene()
+    staff = dict(layers['staves'][0], system=0)
+    layers['staves'] = [staff, staff]
+    heads.extend(dict(_note(x, 3, 1), staff=1) for x in (90, 275))
+    layers['bare'].fill(0)
+    monkeypatch.setattr(sign_consensus, '_votes', lambda layers, sites: [np.zeros((len(sites), 3, 3))])
+    sign_consensus.parallel(layers, heads)
+    assert heads[1]['sign'] is None
+
+
 def test_repeated_sharp_requires_ink_and_model_support(monkeypatch):
     layers, heads = _scene()
     monkeypatch.setattr(sign_consensus.classify, 'load_acc_weights', lambda: None)

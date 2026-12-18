@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from . import classify
+from .scan_chords import _openings
 from .sign_pairs import _opposite_stem
 
 
@@ -180,6 +181,95 @@ def recover(layers, heads):
         for h in _upper_thirds(note, row, space):
             if h.get('sign') is None and scores[id(h)][2] > 0.9:
                 h['sign'] = 0
+    heads[:] = [h for h in heads if id(h) not in remove]
+
+
+def _parallel_notes(staves, heads):
+    """Find an unsigned note opposite a sharp in a repeated pair of pitches."""
+    by_staff = defaultdict(list)
+    signed = defaultdict(list)
+    for h in heads:
+        by_staff[h['staff']].append(h)
+        if h.get('sign') == 1:
+            signed[h['staff']].append(h)
+    for k, signs in signed.items():
+        staff = staves[k]
+        space = staff['space']
+        if staff.get('system') is None or not np.isfinite(space) or space < 10:
+            continue
+        for other in (k - 1, k + 1):
+            if other not in signed or staves[other].get('system') != staff['system']:
+                continue
+            # Establish the pitch relation from two printed signs in the same system.
+            pairs = {(round(a['place']), round(b['place'])) for a in signs for b in signed[other]
+                     if abs(a['cx'] - b['cx']) <= space}
+            for h in by_staff[k]:
+                if (h.get('sign') is not None or h.get('crisp_page') or not h.get('stems')
+                        or h['cx'] < staff.get('x0', 0) + 6 * space):
+                    continue
+                place = round(h['place'])
+                if any(abs(a['cx'] - h['cx']) < 2 * space and abs(round(a['place']) - place) < 4 for a in signs):
+                    continue
+                if any(abs(h['cx'] - b['cx']) < 0.85 * space and (place, round(b['place'])) in pairs
+                       for b in signed[other]):
+                    yield h, staff, by_staff[k]
+
+
+def _sharp_in_third(bare, note, row, space):
+    """Check the openings on both sides of the staff line in a chord with two stems."""
+    if not any(s['direction'] == 'down' for s in note['stems']):
+        return False
+    if not any(abs(h['cx'] - note['cx']) < 0.8 * space and round(h['place']) == round(note['place']) + 2
+               and any(s['direction'] == 'up' for s in h['stems']) for h in row):
+        return False
+    x, y = note['cx'], note['cy']
+    holes = [((x - u) / space, (v - y) / space) for u, v, w, h, _ in _openings(bare, note, space)
+             if 0.12 < w < 0.55 and 0.08 < h < 0.55 and 0.56 < (x - u) / space < 2.2]
+    return any(abs(a - b) < 0.35 and -0.4 < dy < 0 < ey < 0.4 for a, dy in holes for b, ey in holes)
+
+
+def _short_sharp(bare, note, space):
+    """A thick pen can fill the spaces in a sharp before a unison."""
+    if len(note['stems']) != 2:
+        return False
+    x, y = note['cx'], note['cy']
+    left, top = max(0, round(x - 3.7 * space)), max(0, round(y - 1.9 * space))
+    strip = bare[top:round(y + 1.9 * space), left:round(x - 0.85 * space)]
+    if not strip.size:
+        return False
+    return any(0 < a and a + w < strip.shape[1] and abs(b + top + h / 2 - y) < 0.4 * space
+               and space < w < 2 * space and 1.2 * space < h < 2.4 * space and 0.3 < area / (w * h) < 0.65
+               for a, b, w, h, area in cv2.connectedComponentsWithStats(strip)[2][1:].tolist())
+
+
+def parallel(layers, heads):
+    """Require local ink as well as a matching sharp in the adjacent part."""
+    if 'grey' not in layers:
+        return
+    sites = {id(h): (h, staff, row) for h, staff, row in _parallel_notes(layers['staves'], heads)}
+    if not sites:
+        return
+    scores = _sharp_scores(layers, [site[0] for site in sites.values()])
+    remove = set()
+    for key, (note, staff, row) in sites.items():
+        if key not in scores or key in remove:
+            continue
+        sharp, _, natural = scores[key]
+        bare, space = layers['bare'], staff['space']
+        if natural > 0.15:
+            continue
+        if _sharp_in_third(bare, note, row, space):
+            # A sharp joined to a half note can supply a false hollow head.
+            if note['hollow']:
+                remove.update(id(h) for h in row if h is not note and h['hollow'] and h.get('sign') is None
+                              and round(h['place']) == round(note['place']) and 0 < note['cx'] - h['cx'] < space
+                              and any(s['direction'] == 'up' for s in h['stems']))
+            elif note.get('x1', 0) - note.get('x0', 0) > 2 * space:
+                stem = next(s for s in note['stems'] if s['direction'] == 'down')
+                note['cx'] = stem['x'] + 0.6 * space
+        elif sharp < 0.45 and not (sharp >= 0.12 and _short_sharp(bare, note, space)):
+            continue
+        note['sign'] = 1
     heads[:] = [h for h in heads if id(h) not in remove]
 
 
