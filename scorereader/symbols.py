@@ -2909,6 +2909,30 @@ def wide_whole_chords(layers: dict, heads: list[dict], bars: dict, rests: list[d
     return added
 
 
+def _top_line_hole(grey: np.ndarray, staff: dict, i: int, x: float) -> dict | None:
+    """Find one closed opening on the top line above the damaged part of a staff."""
+    space, y = staff['space'], staff['rows'][0]
+    left, right = round(x - space), round(x + space)
+    top, bottom = round(y - 0.8 * space), round(y + 0.8 * space)
+    if space < 10 or left < 0 or top < 0 or right > grey.shape[1] or bottom > grey.shape[0]:
+        return None
+    # A faint rim can disappear when the reader removes the staff line.
+    paper = (grey[top:bottom, left:right] > 185).astype(np.uint8)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(paper, connectivity=4)
+    holes = []
+    for (a, b, w, h, area), (cx, cy) in zip(stats[1:], centers[1:]):
+        if (min(a, b) > 0 and a + w < right - left and b + h < bottom - top
+                and abs(left + cx - x) <= 0.25 * space and abs(top + cy - y) <= 0.2 * space
+                and 0.28 * space <= w <= 0.8 * space and 0.22 * space <= h <= 0.7 * space
+                and 0.05 * space ** 2 <= area <= 0.35 * space ** 2):
+            holes.append(float(area) / space ** 2)
+    if len(holes) != 1:
+        return None
+    return dict(staff=i, cx=x, cy=y, place=4, x0=round(x - 0.65 * space), x1=round(x + 0.65 * space),
+                y0=round(y - 0.5 * space), y1=round(y + 0.5 * space), hollow=True, hole=holes[0],
+                stems=[], tails={}, ledgers=[], sign=None, dot=False, from_fragment=True)
+
+
 def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
                         clefs: list[str], keys: list[int], signs: list[dict]) -> list[dict]:
     """Read a damaged bass note only when a printed rim and a repeated chord agree."""
@@ -2935,13 +2959,24 @@ def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
         return []
     anchor = max(bottom, key=lambda h: h['cx'])
     x = anchor['cx']
+    # When both bass clef heads have damage, use the final chord above to locate the column.
+    upper_x = max((h['cx'] for h in heads if h['staff'] == up), default=x)
+    missing = upper_x > x + 2 * space
+    if missing:
+        x = upper_x
     paired = [h for h in holds if abs(h['x'] - x) <= 1.2 * space]
     if not (any(h['dome'] and 0 <= staves[up]['rows'][0] - h['bottom'] <= 4 * space for h in paired)
             and any(not h['dome'] and 0 <= h['top'] - staff['rows'][4] <= 4 * space for h in paired)):
         return []
     high = column(up, x)
-    if len(high) != 2 or len(column(low, x)) != 1:
+    if len(high) != 2 or len(column(low, x)) != (0 if missing else 1):
         return []
+    if missing:
+        if layers.get('grey') is None:
+            return []
+        anchor = _top_line_hole(layers['grey'], staff, low, x)
+        if not anchor:
+            return []
     if any(not h['hollow'] or h.get('stems') or h.get('dot') or h.get('half_stemless')
            or h.get('sign') is not None or h.get('accidental') for h in [*high, anchor]):
         return []
@@ -2976,9 +3011,10 @@ def partial_whole_notes(layers: dict, heads: list[dict], holds: list[dict],
     if not rim:
         return []
     x0, y0, w, h = rim
-    return [dict(staff=low, cx=x, cy=staff['rows'][2 - place // 2], place=place,
-                 x0=x0, y0=y0, x1=x0 + w - 1, y1=y0 + h - 1, hollow=True, hole=0.0,
-                 stems=[], tails={}, ledgers=[], sign=None, dot=False, from_fragment=True)]
+    bass = dict(staff=low, cx=x, cy=staff['rows'][2 - place // 2], place=place,
+                x0=x0, y0=y0, x1=x0 + w - 1, y1=y0 + h - 1, hollow=True, hole=0.0,
+                stems=[], tails={}, ledgers=[], sign=None, dot=False, from_fragment=True)
+    return [anchor, bass] if missing else [bass]
 
 
 def ledger_fragment(head: dict, heads: list[dict], space: float) -> bool:

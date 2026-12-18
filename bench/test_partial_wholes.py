@@ -69,3 +69,15 @@ class PartialWholeTest(unittest.TestCase):
         self.assertIsNone(_rim_in_gap(ink, dict(staff, space=1), 200, 0))
         self.assertIsNone(_rim_in_gap(ink, staff, 2, 0))
         self.assertIsNone(_rim_in_gap(ink, dict(staff, rows=[]), 200, 0))
+
+    def test_damage_to_both_heads_requires_a_hole_and_a_rim(self):
+        self.heads[-1]['cx'] = 120
+        grey = self.layers['grey'] = 255 - 255 * self.layers['ink']
+        self.assertEqual(self.read(), [])
+        cv2.ellipse(grey, (200, 240), (10, 8), 0, 0, 360, 60, -1)
+        cv2.ellipse(grey, (200, 240), (5, 3), 0, 0, 360, 235, -1)
+        notes = self.read()
+        self.assertEqual([(h['staff'], h['place']) for h in notes], [(5, 4), (5, 0)])
+        self.assertTrue(all(h['from_fragment'] for h in notes))
+        self.layers['ink'][270:295] = 0
+        self.assertEqual(self.read(), [])
