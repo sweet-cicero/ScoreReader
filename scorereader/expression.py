@@ -2018,7 +2018,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                            and abs(m['y'] - heading['y']) < layers['space'] for m in directions):
         directions.append(heading)
-    for mark in scan_tempo.changes(ink, staves, dynamic_marks or (), read_words=bool(exe)):
+    for mark in scan_tempo.changes(ink, staves, dynamic_marks or (), read_words=bool(exe), grey=layers.get('grey')):
         if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
                    and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
             directions.append(mark)

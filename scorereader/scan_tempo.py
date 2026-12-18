@@ -291,12 +291,12 @@ def _italic_rit(strip, parts, space, left, top, staff):
         legs = np.flatnonzero(row & ~np.r_[False, row[:-1]])
         if len(legs) != 2 or legs[0] > 0.22 * w or legs[1] < 0.48 * w:
             continue
-        if not any(abs(a + width / 2 - x - w) < 0.19 * h and 0.33 * h < y - b - height / 2 < 0.56 * h
-                   and 0.15 * h < min(width, height) <= max(width, height) < 0.31 * h
+        if not any(abs(a + width / 2 - x - w) < 0.19 * h and 0.15 * h < y - b - height / 2 < 0.56 * h
+                   and 0.12 * h < min(width, height) <= max(width, height) < 0.38 * h
                    and size >= 0.55 * width * height for a, b, width, height, size in parts):
             continue
         for a, b, width, height, size in parts:
-            if not (0 < a - x - w < 0.26 * h and 1.25 * h < height < 1.62 * h
+            if not (-0.12 * h < a - x - w < 0.26 * h and 1.1 * h < height < 1.62 * h
                     and 0.4 * h < width < 0.9 * h and abs(b + height - y - h) < 0.18 * h
                     and 0.25 * h * height < size < 0.46 * h * height):
                 continue
@@ -359,7 +359,44 @@ def _clef_tempo(strip, box, left, top, staff, space):
     return None
 
 
-def changes(ink, staves: list[dict], dynamics=(), *, read_words=False):
+def _pencil_rit(grey, space, left, top, staff):
+    """Check faint handwriting between a slur and the staff above it."""
+    if not grey.size or space < 10:
+        return
+    # Separate light pencil strokes from dark stems, slurs and printed words.
+    dark = cv2.dilate((grey < 62).astype('uint8'), np.ones((3, 3), np.uint8))
+    ink = (grey < 236).astype('uint8') & (1 - dark)
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    xs, ys, ws, hs, areas = rects.T
+    initials = rects[(hs > 1.2 * space) & (hs < 2.7 * space) & (ws > 0.85 * hs) & (ws < 1.55 * hs)
+                     & (areas > 0.1 * hs * ws) & (areas < 0.38 * hs * ws)]
+    for x, y, w, h, _ in initials.tolist():
+        # The R and i join at the baseline. The dot sits near the right edge of the pair.
+        if not np.any((abs(xs + ws / 2 - x - w) < 0.16 * h) & (abs(ys + hs / 2 - y) < 0.21 * h)
+                      & (hs > 0.1 * h) & (hs < 0.28 * h) & (ws > 0.06 * h) & (ws < 0.22 * h)):
+            continue
+        pair = ink[y:y + h, x:x + w]
+        if (pair[:, :w // 4].any(axis=1).mean() < 0.65
+                or pair[h // 5:h // 2, w // 2:].any(axis=1).mean() < 0.7):
+            continue
+        # A sloping crossbar can meet the vertical stroke at the top of a capital T.
+        tails = rects[(xs >= x + w) & (xs - x - w < 0.4 * h) & (abs(ys - y) < 0.3 * h)
+                      & (hs > 0.7 * h) & (hs < 1.25 * h) & (ws > 0.45 * h) & (ws < h)]
+        for a, b, width, height, _ in tails.tolist():
+            cross = ink[b:b + height, a:a + width]
+            stem = cross[height // 2:]
+            end = np.flatnonzero(stem.any(axis=0))
+            if (cross[:height // 2].any(axis=0).mean() < 0.9 or stem.any(axis=1).mean() < 0.9
+                    or len(end) > 0.36 * width or not 0.2 * width < end.mean() < 0.8 * width):
+                continue
+            x0, x1 = x + left, a + width + left
+            y0, y1 = min(y, b) + top, max(y + h, b + height) + top
+            yield dict(mark='ritardando', text='Rit', staff=staff, target_x=x0,
+                       x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+            break
+
+
+def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
         rows = staff.get('rows') or staff['lines']
@@ -376,6 +413,9 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False):
             if tempo := _clef_tempo(strip, box, left, top, i, space):
                 yield tempo
         yield from _italic_rit(strip, parts, space, left, top, i)
+        if grey is not None:
+            high = max(0, round(edge - 7 * space))
+            yield from _pencil_rit(grey[high:edge, left:round(staff['x1'])], space, left, high, i)
         # The last part can repeat the tempo below its staff.
         if i == len(staves) - 1:
             start = round(rows[4] + 0.12 * space)

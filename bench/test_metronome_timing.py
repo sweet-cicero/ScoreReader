@@ -32,6 +32,16 @@ def test_opening_tempo_above_a_silent_upper_voice():
     assert lower['voice'] == 2
 
 
+def test_tempo_change_over_a_shared_down_stem():
+    staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
+    bar = dict(notes=[_note(100, 0, voice=2), _note(101, 0, voice=2)])
+    change = dict(mark='ritardando', text='rit', x=103, y=75)
+    upper, = markings.attach([staff], {0: [bar, dict(notes=[_note(200, 0)])]}, [change])
+    assert upper['voice'] == 1
+    lower, = markings.attach([staff], {0: [bar]}, [change])
+    assert lower['voice'] == 2
+
+
 def test_tempo_after_a_level_above_a_sustained_chord():
     notes = [_note(100, 0, 3), _note(100, 0, 2, 2), _note(145, 2, 1, 2)]
     level = dict(mark='p', onset=0, voice=1, placement='above')

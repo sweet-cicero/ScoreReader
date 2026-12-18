@@ -100,6 +100,32 @@ class TempoTest(unittest.TestCase):
         restore_words(ink, words)
         self.assertEqual(len(words), 4)
 
+    def test_light_pencil_over_a_slur(self):
+        staff = dict(x0=5, x1=310, rows=[220, 250, 280, 310, 340])
+        grey = np.full((360, 316), 255, np.uint8)
+        cv2.line(grey, (0, 145), (315, 145), 0, 6)
+        for path in [[(70, 143), (71, 99), (87, 84), (94, 90), (94, 106), (72, 123),
+                      (96, 128), (111, 120), (117, 112), (118, 98)],
+                     [(117, 112), (127, 119)], [(132, 102), (174, 79)], [(146, 96), (153, 133)]]:
+            cv2.polylines(grey, [np.int32(path)], False, 145, 3)
+        ink = (grey < 90).astype('uint8')
+        self.assertFalse(list(changes(ink, [staff], grey=grey)))
+        cv2.line(grey, (125, 83), (125, 90), 150, 4)
+        mark, = changes(ink, [staff], grey=grey)
+        self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'Rit'))
+        grey[96:138, 140:168] = 255
+        self.assertFalse(list(changes(ink, [staff], grey=grey)))
+
+    def test_italic_rit_with_a_low_dot_and_short_t(self):
+        staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
+        ink = np.zeros((240, 220), np.uint8)
+        ink[47:52, 40:67] = ink[48:69, 40:47] = ink[48:69, 60:67] = 1
+        ink[43:69, 70:77] = ink[48:52, 68:80] = 1
+        self.assertFalse(list(changes(ink, [staff])))
+        ink[41:45, 61:69] = 1
+        mark, = changes(ink, [staff])
+        self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'rit'))
+
     def test_joined_italic_ri(self):
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])
         ink = np.zeros((240, 220), np.uint8)

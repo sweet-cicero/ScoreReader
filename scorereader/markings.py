@@ -313,7 +313,10 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 or mark in ('con-moto', 'tempo-primo', 'in-tempo', 'tempo')):
             # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
-            if (not scanned and mark in _ITALIAN_TEMPOS and len(shared) > 1
+            upper_tempo = (not scanned and mark in _ITALIAN_TEMPOS
+                           or scanned and side == 'above' and mark in _TEMPO_CHANGES
+                           and any(n.get('voice', 1) == 1 for bar in bars for n in bar['notes']))
+            if (upper_tempo and len(shared) > 1
                     and all(e.get('voice', 1) == 2 and not e.get('rest') and e['length'] == event['length']
                             for e in shared)):
                 # A single chord with down stems can have only voice 2 in the note data.
