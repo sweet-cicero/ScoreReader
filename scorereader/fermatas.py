@@ -543,7 +543,16 @@ def fermatas(layers: dict) -> list[dict]:
                 break
     out.extend(c for c in cups if _paired_cup(c, out, staves, space))
     out.extend(_repeated_holds(bare, staves, space, out))
-    out.extend(_hand_holds(stats, labels, staves, space, out))
+    # A shallow arc below a staff pair can match a handwritten dome on the same pass.
+    hand = _hand_holds(stats, labels, staves, space, out)
+    shallow = {(c['x'], c['bottom']) for c in cups}
+    for h in hand:
+        if not h['dome'] and (h['x'], h['bottom']) in shallow:
+            pair = any('system' in a and a['system'] == b.get('system')
+                       and 0 <= h['top'] - b['rows'][4] <= 3 * space for a, b in zip(staves, staves[1:]))
+            if pair and not _paired_cup(h, out + hand, staves, space):
+                continue
+        out.append(h)
     out.extend(_broken_cups(stats, dots, staves, space, out))
     if staves:
         out.extend(_obscured_domes(bare, stats, dots, staves, space, out))
