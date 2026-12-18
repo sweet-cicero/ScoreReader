@@ -104,6 +104,26 @@ class SpaceDotTest(unittest.TestCase):
 
 
 class SingleStaffRepeatTest(unittest.TestCase):
+    def test_whole_note_before_a_closing_repeat_on_a_ledger_line(self):
+        grey = np.full((240, 900), 255, np.uint8)
+        staff = dict(x0=30, x1=850, rows=[40, 60, 80, 100, 120])
+        for x in (280, 520):
+            cv2.line(grey, (x, 40), (x, 120), 0, 3)
+        hits = [dict(x=650, direction='backward')]
+        whole = dict(cx=580, cy=140, hollow=True, place=-6, half_stemless=True, stems=[dict(end=149)])
+        notes = [dict(cx=x) for x in (210, 355, 450, 760)] + [whole]
+        edges = []
+        list(_single_staff_hits(hits, staff, notes, edges, 20, grey))
+        self.assertEqual(edges, [280, 520, 650])
+        self.assertFalse(whole.get('half_stemless'))
+        self.assertFalse(whole['stems'])
+        cv2.line(grey, (595, 140), (595, 75), 0, 4)
+        whole['half_stemless'] = True
+        edges = []
+        list(_single_staff_hits(hits, staff, notes, edges, 20, grey))
+        self.assertEqual(edges, [650])
+        self.assertTrue(whole['half_stemless'])
+
     def test_bar_between_phrases(self):
         staff = dict(x0=90, x1=850)
         hits = [dict(x=410, direction='forward'), dict(x=690, direction='backward')]

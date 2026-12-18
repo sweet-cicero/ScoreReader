@@ -465,7 +465,46 @@ def _paired_dots(no_lines: np.ndarray, staves: list[dict], indices: list[int], p
             per_staff[i].append(cand)
 
 
-def _single_staff_hits(hits, staff, notes, edges, space):
+def _closing_whole(grey, staff, notes, edges, space, repeat):
+    """Recover the bars of a solo cadence with a whole note on a ledger line."""
+    last = max((h for h in notes if h['cx'] < repeat), key=lambda h: h['cx'], default=None)
+    if (not last or not last.get('hollow') or last.get('dot') or abs(last.get('place', 0) + 6) > 0.2
+            or not 2 * space < repeat - last['cx'] < 5 * space
+            or any(abs(s['end'] - last['cy']) > space for s in last['stems'])):
+        return
+    # Check above the oval for an upright stem. The lyric can touch the oval from below.
+    left, right = round(last['cx'] - 1.3 * space), round(last['cx'] + 1.3 * space)
+    a, b = round(last['cy'] - 1.65 * space), round(last['cy'] - 0.75 * space)
+    crop = grey[max(0, a):b, max(0, left):right]
+    if not crop.size or (crop < 150).sum(axis=0).max() > 0.5 * space:
+        return
+    top, bottom = round(staff['rows'][0]), round(staff['rows'][4]) + 1
+    start = round(staff['x0'] + 6 * space)
+    mask = (grey[top:bottom, start:left] < 150).astype('uint8')
+    if not mask.size:
+        return
+    width = 2 * round(0.1 * space) + 1
+    full = cv2.dilate(mask, np.ones((1, width), 'uint8')).mean(axis=0) > 0.93
+    bars = []
+    for a, b in _extract_runs(full, start):
+        x = (a + b) / 2
+        if (b - a <= 0.52 * space and all(abs(x - h['cx']) > 1.3 * space for h in notes)
+                and any(h['cx'] < x for h in notes)):
+            bars.append(x)
+    if len(bars) < 2 or not 2 * space < last['cx'] - bars[-1] < 4 * space:
+        return
+    # An isolated ledger line through a wide oval can resemble a short stem.
+    last['stems'] = []
+    last['tails'] = {}
+    last.pop('half_stemless', None)
+    last.pop('half_stemless_multi', None)
+    for x in bars:
+        if all(abs(x - edge) > space for edge in edges):
+            edges.append(x)
+    edges.sort()
+
+
+def _single_staff_hits(hits, staff, notes, edges, space, grey=None):
     """Separate augmentation dots from repeat dots. Restore a double bar before the next clef."""
     for hit in hits:
         x = hit['x']
@@ -483,6 +522,8 @@ def _single_staff_hits(hits, staff, notes, edges, space):
                 and any(h['cx'] < x for h in notes) and any(h['cx'] > x for h in notes)):
             edges.append(x)
             edges.sort()
+        if grey is not None and not forward and x < staff['x1'] - 6 * space:
+            _closing_whole(grey, staff, notes, edges, space, x)
         yield hit
 
 
@@ -745,7 +786,8 @@ def read_repeats(
             i = indices[0]
             notes = [h for h in layers['heads'] if h['staff'] == i]
             sp = float(staves[i].get('space') or page_space)
-            confirmed[i] = list(_single_staff_hits(confirmed[i], staves[i], notes, bars_by_staff.setdefault(i, []), sp))
+            edges = bars_by_staff.setdefault(i, [])
+            confirmed[i] = list(_single_staff_hits(confirmed[i], staves[i], notes, edges, sp, layers.get('grey')))
 
     out: dict[int, dict[int, dict[str, bool]]] = {}
     for s_idx, staff in enumerate(staves):
