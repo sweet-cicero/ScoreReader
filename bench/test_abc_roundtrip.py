@@ -597,7 +597,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         annotation = re.match(r'"([_^])([^"\\|]+)"', b_content[i:])
                         if not annotation:
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
-                        text = annotation[2]
+                        # Restore the canonical semicolon in directions without changing accented syllables.
+                        text = annotation[2].replace('\u037e', ';')
                         if quote_positions:
                             chars = list(text)
                             for j, index in enumerate(quote_positions):

@@ -140,6 +140,26 @@ class ExpressionTest(unittest.TestCase):
                 self.assertEqual(check_exports([bars[0]], {}), {})
                 self.assertEqual(check_split([bars[0]], {}), {})
 
+    def test_semicolon_stays_on_the_same_line_in_an_abc_annotation(self):
+        from unicodedata import normalize
+        from bench.audit_markings import check_exports, check_split
+        from bench.test_abc_roundtrip import assert_abc_markings, parse_abc
+        from scorereader.abc_export import to_abc
+
+        note = dict(step='C', octave=4, alter=0, midi=60, voice=1, onset=0, length=4)
+        for text, mark in [('Quietly; rhythmically', 'quietly-rhythmically'), ('Slowly;', 'slowly'),
+                           ('(Repeat "Have mercy; O Lord" on previous page)', 'repeat')]:
+            item = dict(mark=mark, text=text, voice=1, onset=0)
+            parts = [[dict(clef='G', key=0, notes=[note], markings=[item])]]
+            abc = to_abc(parts)
+            self.assertNotIn(';', abc)
+            self.assertIn('\u037e', abc)
+            self.assertEqual(check_exports(parts, {}), {})
+            self.assertEqual(check_split(parts, {}), {})
+            assert_abc_markings(parts, parse_abc(normalize('NFC', abc)))
+            with self.assertRaises(AssertionError):
+                assert_abc_markings(parts, parse_abc(abc.replace('\u037e', ',')))
+
     def test_quoted_repeat_in_both_exports(self):
         from fractions import Fraction
         from bench.audit_markings import check_exports, check_split

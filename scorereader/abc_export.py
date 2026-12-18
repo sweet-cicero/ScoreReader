@@ -455,6 +455,8 @@ def _marking_abc(item: dict) -> str:
     side = '_' if item.get('placement') == 'below' else '^'
     if re.search(r'[\\|%\r\n]', text):
         text = DIRECTIONS[mark]
+    # abcjs splits annotations at every ASCII semicolon. U+037E has the same Unicode canonical form.
+    text = text.replace(';', '\u037e')
     if '"' in text:
         # Some ABC readers end the annotation at an escaped quote. Keep the source positions in a remark.
         positions = [str(i) for i, char in enumerate(text) if char == '"']
