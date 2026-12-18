@@ -142,15 +142,16 @@ def _deskew_byz(clean: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(clean, mat, (w, h), flags=cv2.INTER_LINEAR, borderValue=255)
 
 
-def _margin_martyria(ccs, y, scale, width):
-    """Find both parts of a martyria at the right margin."""
+def _margin_martyria(ccs, y, scale, width, *, after=None):
+    """Find both parts of a martyria to the right of the final note."""
     right = [(a, b, u, v) for _, a, b, u, v, _, _ in ccs
-             if a > 0.70 * width and y <= b < y + 95 * scale]
+             if (a > 0.70 * width if after is None else after < a < after + 140 * scale)
+             and y <= b < y + 95 * scale]
     return [(a, u) for a, b, u, v in right
             if 12 * scale <= u <= 35 * scale and 18 * scale <= v <= 50 * scale
             and b - y <= 36 * scale and any(
                 abs(c + p / 2 - a - u / 2) <= 12 * scale and 0 < d - b - v <= 30 * scale
-                and 28 * scale <= p <= 60 * scale and 22 * scale <= q <= 52 * scale
+                and 22 * scale <= p <= 60 * scale and 22 * scale <= q <= 52 * scale
                 for c, d, p, q in right)]
 
 
@@ -166,19 +167,25 @@ def _ending_candidates(ccs, first, scale, width):
 
 
 def _klasma_ending(ccs, first, scale, width):
-    """Find a single descending sign with a klasma above it and a syllable below it."""
+    """Find one or two descending signs with a klasma above the last sign."""
     for x, y, w, h, pieces in _ending_candidates(ccs, first, scale, width):
         if not any(abs(a - x) < 0.25 * w and 0.6 * w < u < w and 0.3 * h < v < 0.75 * h
                    and 0 < y - b - v < 0.5 * h for a, b, u, v in pieces):
             continue
-        marks = _margin_martyria(ccs, y, scale, width)
+        prior = [(a, a + u) for a, b, u, v in pieces if 1.4 * w < x - a < 2.6 * w
+                 and abs(y - b) < 0.15 * h and abs(v - h) < 0.15 * h and abs(u - w) < 0.15 * w]
+        pair = len(prior) == 1
+        marks = _margin_martyria(ccs, y, scale, width, after=x + w if pair else None)
+        left = prior[0][0] if pair else x
         letters = [(b, b + v) for a, b, u, v in pieces
-                   if x - w <= a < x + 3 * w and 40 * scale <= b - y - h <= 95 * scale
-                   and 11 * scale <= u <= 40 * scale and 16 * scale <= v <= 50 * scale]
+                   if left - w <= a < x + 3 * w and 40 * scale <= b - y - h <= 95 * scale
+                   and 11 * scale <= u <= (68 if pair else 40) * scale and 16 * scale <= v <= 50 * scale]
         if len(marks) == 1 and len(letters) >= 3:
             a, u = marks[0]
-            return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=2, x_span=a + u - x,
-                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), klasma_ending=True)
+            columns = (prior if pair else []) + [(x, x + w), (a, a + u)]
+            return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=len(columns), x_span=a + u - left,
+                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), klasma_ending=True,
+                        ending_columns=columns)
     return None
 
 
@@ -429,14 +436,21 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
             rows.append(ending)
     elif len(rows) >= 2:
         endings = []
-        for prior, following in zip(rows, rows[1:]):
-            if following['yc'] - prior['yc'] < 380 * scale:
-                continue
-            ending = _dipli_ending(ccs, prior, scale, w, margin=True)
+        for i, prior in enumerate(rows):
+            following = rows[i + 1] if i + 1 < len(rows) else None
+            gap = following is not None and following['yc'] - prior['yc'] >= 380 * scale
+            ending = _dipli_ending(ccs, prior, scale, w, margin=True) if gap else None
             if ending is None:
                 ending = _klasma_ending(ccs, prior, scale, w)
-            if ending and ending['lyr_y1'] + 60 * scale < following['y0']:
+            if not ending:
+                continue
+            if following is None or (gap and ending['lyr_y1'] + 60 * scale < following['y0']):
                 endings.append(ending)
+            elif (following['x_span'] < 0.4 * w and following['n_wide'] < 8
+                  and len(ending.get('ending_columns', ())) == 3
+                  and abs(following['yc'] - ending['yc']) < 65 * scale):
+                # A repeat instruction can join the short cadence in the row projection.
+                rows[i + 1] = ending
         if endings:
             rows = sorted(rows + endings, key=lambda r: r['yc'])
 
@@ -666,7 +680,7 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         final_cols = merged_cols
         r['y_top'] = y_top
         r['y_bot'] = y_bot
-        r['cols'] = final_cols
+        r['cols'] = r.get('ending_columns', final_cols)
         r['row_mask'] = row_mask
 
     return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows, 'lyr_proj': lyr_proj}
@@ -1970,9 +1984,9 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         if r.get('dipli_ending') and (not used_cnn or n_notes != 1 or n_mart != 1 or not any(
                 pred >= 3 and time_p[i, TIME_TO_ID['dipli']] > 0.9 for pred, i in zip(preds, cidxs))):
             continue
-        if r.get('klasma_ending') and (not used_cnn or n_notes != 1 or n_mart != 1 or not any(
-                pred == STEP_TO_ID[(-1,)] and time_p[i, TIME_TO_ID['klasma']] > 0.9
-                for pred, i in zip(preds, cidxs))):
+        if r.get('klasma_ending') and (
+                not used_cnn or preds != [STEP_TO_ID[(-1,)]] * (len(cidxs) - 1) + [STEP_TO_ID['martyria']]
+                or time_p[cidxs[-2], TIME_TO_ID['klasma']] <= 0.9):
             continue
         # Reject header/footer/blurred-text rows with too few actual neumes (preserve 1-note + martyria concluding lines)
         if n_notes < 1 or (n_notes == 1 and n_mart == 0) or (used_cnn and frac_notes < 0.42):

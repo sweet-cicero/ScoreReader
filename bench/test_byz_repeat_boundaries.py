@@ -50,6 +50,22 @@ class RepeatBoundaryTest(unittest.TestCase):
         self.assertTrue(row['klasma_ending'])
         self.assertEqual((row['yc'], row['lyr_y0'], row['lyr_y1']), (545, 612, 644))
 
+    def test_a_two_note_ending_beside_an_instruction(self):
+        first = dict(yc=330, x_span=1880, n_wide=14)
+        cadence = [(310, 580, 54, 34), (410, 580, 54, 34), (411, 555, 43, 19)]
+        letters = [(297, 660, 42, 39), (342, 670, 25, 29), (381, 670, 55, 29), (438, 670, 61, 29)]
+        martyria = [(548, 605, 27, 26), (550, 643, 24, 44)]
+
+        def ending(parts):
+            boxes = [(i, x, y, w, h, w * h, w / h) for i, (x, y, w, h) in enumerate(parts)]
+            return byz_scan._klasma_ending(boxes, first, 1, 2400)
+
+        self.assertIsNone(ending(cadence + letters))
+        self.assertIsNone(ending(cadence[1:] + letters + martyria))
+        self.assertIsNone(ending(cadence + martyria))
+        row = ending(cadence + letters + martyria)
+        self.assertEqual(row['ending_columns'], [(310, 364), (410, 464), (548, 575)])
+
     def test_two_accents_confirm_a_run_without_a_tempo_sign(self):
         image = np.full((120, 720), 255, np.uint8)
         columns = [(0, x, x + 100) for x in range(0, 720, 120)]
