@@ -465,13 +465,34 @@ def _paired_dots(no_lines: np.ndarray, staves: list[dict], indices: list[int], p
             per_staff[i].append(cand)
 
 
+def _single_staff_hits(hits, staff, notes, edges, space):
+    """Separate augmentation dots from repeat dots. Restore a double bar before the next clef."""
+    for hit in hits:
+        x = hit['x']
+        nearby = [h for h in notes if abs(h['cx'] - x) <= 3 * space]
+        forward = hit['direction'] == 'forward'
+        # A long stem through a chord can look like the bar to the left of two dots.
+        # At the closing bar, the same dots can look like a backward repeat.
+        left, right = (-0.8, 0.8) if forward else (0.5, 3)
+        if sum(left * space <= x - h['cx'] <= right * space
+               for h in nearby if h.get('dot')) >= 2:
+            continue
+        if (staff['x0'] + 6 * space < x < staff['x1'] - 6 * space
+                and all(abs(x - edge) > 1.4 * space for edge in edges)
+                and all(abs(x - h['cx']) > space for h in nearby)
+                and any(h['cx'] < x for h in notes) and any(h['cx'] > x for h in notes)):
+            edges.append(x)
+            edges.sort()
+        yield hit
+
+
 def read_repeats(
     layers: dict,
     bars_by_staff: dict[int, list[float]],
 ) -> dict[int, dict[int, dict[str, bool]]]:
     """Detects forward and backward repeat barlines for each staff on a clean page.
 
-    Store the repeat positions in each staff for the text reader.
+    Store the repeat positions in each staff. Add confirmed interior repeats to the barlines.
 
     Returns `{staff_idx: {bar_idx: {'forward': bool, 'backward': bool}}}` using raw bar slot
     indices `0..len(staff_edges)` where `staff_edges` are interior barlines strictly inside
@@ -506,7 +527,13 @@ def read_repeats(
     for sys_staves in by_system.values():
         if len(sys_staves) == 1:
             s_idx = sys_staves[0]
-            confirmed[s_idx] = [c for c in per_staff.get(s_idx, []) if c['has_dots']]
+            hits = [c for c in per_staff.get(s_idx, []) if c['has_dots']]
+            if hits and layers.get('heads'):
+                staff = staves[s_idx]
+                notes = [h for h in layers['heads'] if h['staff'] == s_idx]
+                sp = float(staff.get('space') or page_space)
+                hits = list(_single_staff_hits(hits, staff, notes, bars_by_staff.setdefault(s_idx, []), sp))
+            confirmed[s_idx] = hits
             continue
 
         sys_sp = float(np.median([float(staves[i].get('space') or page_space) for i in sys_staves]))

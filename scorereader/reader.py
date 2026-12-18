@@ -7968,7 +7968,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 slurs.extend(found_slurs)
     # Detect forward and backward repeat barlines when scorereader.repeats exposes read_repeats().
     read_repeats_fn = getattr(_repeats_mod, 'read_repeats', None) if _repeats_mod is not None else None
-    page_repeats = read_repeats_fn(dict(layers, grey=grey), bars) if read_repeats_fn is not None else {}
+    page_repeats = read_repeats_fn(dict(layers, grey=grey, heads=heads), bars) if read_repeats_fn is not None else {}
     # Choir rule: in a system of three or more staves, a treble staff over the bass staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
     if width >= 3 and (width == 6 or not piano_pairs):

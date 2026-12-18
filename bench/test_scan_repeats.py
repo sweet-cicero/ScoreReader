@@ -8,7 +8,7 @@ import numpy as np
 from bench.audit_markings import check_exports, check_split
 from scorereader.abc_export import to_abc
 from scorereader.music import musicxml
-from scorereader.repeats import read_repeats
+from scorereader.repeats import _single_staff_hits, read_repeats
 
 
 class WingedRepeatTest(unittest.TestCase):
@@ -67,6 +67,25 @@ class WingedRepeatTest(unittest.TestCase):
         self.draw(0, True)
         self.grey[425:436, 594:605] = 255
         self.assertEqual(read_repeats(self.layers, self.bars), {})
+
+
+class SingleStaffRepeatTest(unittest.TestCase):
+    def test_bar_between_phrases(self):
+        staff = dict(x0=90, x1=850)
+        hits = [dict(x=410, direction='forward'), dict(x=690, direction='backward')]
+        edges = [265, 580]
+        notes = [dict(cx=x) for x in (310, 390, 510, 625, 790)]
+        self.assertEqual(list(_single_staff_hits(hits, staff, notes, edges, 15)), hits)
+        self.assertEqual(edges, [265, 410, 580, 690])
+        self.assertEqual(list(_single_staff_hits(hits, staff, notes, edges, 15)), hits)
+        self.assertEqual(edges, [265, 410, 580, 690])
+
+    def test_chord_dots_near_a_stem_or_a_barline(self):
+        staff = dict(x0=90, x1=850)
+        hits = [dict(x=410, direction='forward'), dict(x=850, direction='backward')]
+        notes = [dict(cx=x, dot=True) for x in (403, 406, 810, 814)]
+        self.assertEqual(list(_single_staff_hits(hits, staff, notes, [850], 15)), [])
+        self.assertEqual(list(_single_staff_hits(hits, staff, notes[1:3], [850], 15)), hits)
 
 
 class PairedDotTest(unittest.TestCase):
