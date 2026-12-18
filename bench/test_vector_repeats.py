@@ -45,7 +45,14 @@ class RepeatBarlinesTest(unittest.TestCase):
 
     def test_musicxml_count_on_all_parts(self):
         for label, at_start, count in [('3x', False, '3'), ('(x5)', False, '5'), ('Sing 3 times', True, '3'),
-                                       ('Thrice', False, '3'), ('4 times:', False, '4')]:
+                                       ('Thrice', False, '3'), ('4 times:', False, '4'),
+                                       ('(3 Times).', False, '3'), ('(Repeat three times)', False, '3'),
+                                       ('SING THREE TIMES', True, '3'), ('Sing first part 3 times', True, '3'),
+                                       ('3 times (Final time more majestic)', True, '3'),
+                                       ('Sing Twice', True, '2'), ('[twice]', False, '2'),
+                                       ('Sung four times', True, '4'), ('(twice)', False, '2'),
+                                       ('Repeat two more times', False, None), ('First and second times', True, None),
+                                       ('3 times on the feast', True, None)]:
             parts = [[dict(notes=[], clef=clef, key=0, pad_length=4, repeat_forward=True),
                       dict(notes=[], clef=clef, key=0, pad_length=4, repeat_backward=True)] for clef in ('G', 'F')]
             parts[0][0 if at_start else 1]['markings'] = [
@@ -53,6 +60,14 @@ class RepeatBarlinesTest(unittest.TestCase):
             root = ElementTree.fromstring(musicxml(parts))
             self.assertEqual([e.get('times') for e in root.iter('repeat')], [None, count, None, count])
             self.assertEqual(root.findtext('.//words'), label)
+
+    def test_conflicting_counts_stay_in_the_score_without_a_playback_count(self):
+        bars = [dict(notes=[], clef='G', key=0, pad_length=4, repeat_forward=True, repeat_backward=True)]
+        bars[0]['markings'] = [dict(mark='repeat', text=t, placement='above', onset=o, voice=1)
+                               for t, o in [('Sing three times', 0), ('Twice', 4)]]
+        root = ElementTree.fromstring(musicxml([bars]))
+        self.assertEqual([n.text for n in root.iter('words')], ['Sing three times', 'Twice'])
+        self.assertEqual([n.get('times') for n in root.iter('repeat')], [None, None])
 
     def test_printed_repeat_above_and_below_the_closing_barline(self):
         from bench.audit_markings import check_exports

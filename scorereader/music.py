@@ -2582,6 +2582,25 @@ def _xml_divisions(bars: list[dict]) -> int:
     return ticks
 
 
+def _printed_count(text: str) -> int | None:
+    """Read an unconditional number of passes. Leave instructions for individual passes as text."""
+    label = text.lower().strip().rstrip(':.').strip()
+    if label.startswith('(') and label.endswith(')') or label.startswith('[') and label.endswith(']'):
+        label = label[1:-1].strip()
+    multiplier = re.fullmatch(r'[x×] ?[1-9]\d?|[1-9]\d? ?[x×]', label)
+    if multiplier:
+        return int(re.search(r'\d+', label)[0])
+    match = re.fullmatch(r'(?:(?:(?:sing|sung)(?: first part)?|repeat) )?'
+                         r'(?:(twice|thrice)|([a-z]+|[1-9]\d?) times(?: \(final time [a-z ,.-]+\))?)', label)
+    if not match:
+        return None
+    count = match[1] or match[2]
+    if count.isdigit():
+        return int(count)
+    return {'twice': 2, 'thrice': 3, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6,
+            'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}.get(count)
+
+
 def _repeat_counts(parts: list[list[dict]]) -> dict[int, int]:
     """Apply a shared printed count at the backward repeat, even if the count precedes the first note."""
     counts = {}
@@ -2598,14 +2617,9 @@ def _repeat_counts(parts: list[list[dict]]) -> dict[int, int]:
                     at_repeat = opening if mark['onset'] == 0 else closing
                     if mark['mark'] != 'repeat' or not at_repeat:
                         continue
-                    text = (mark.get('text') or '').strip('() :')
-                    if text.lower() == 'thrice':
-                        pending.add(3)
-                        continue
-                    match = re.fullmatch(r'(?:[x×] ?[1-9]\d?|[1-9]\d? ?[x×]|'
-                                         r'(?:(?:sing|sung|repeat) )?[1-9]\d? times)', text, re.I)
-                    if match:
-                        pending.add(int(re.search(r'\d+', text)[0]))
+                    count = _printed_count(mark.get('text') or '')
+                    if count is not None:
+                        pending.add(count)
         if closing:
             # Alternate endings specify their own pass numbers. A conflicting count is ambiguous.
             if len(pending) == 1 and not any(b.get('ending_stop') or b.get('ending_start') for b in bars):
