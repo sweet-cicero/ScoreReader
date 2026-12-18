@@ -393,3 +393,66 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
             _lost_stem(layers['ink'], lower, space)
             _half_chords(upper, lower, space)
     return added
+
+
+def _held_rim(grey: np.ndarray, x: float, y: float, space: float) -> float:
+    """Measure the light center between the dark sides of a whole note."""
+    if min(x, y, grey.shape[1] - x, grey.shape[0] - y) < space or space < 10:
+        return 0.0
+
+    def patch(a, b, c, d):
+        return grey[round(y + c * space):round(y + d * space), round(x + a * space):round(x + b * space)]
+
+    center = patch(-0.17, 0.17, -0.26, 0.26)
+    sides = (patch(-0.63, -0.27, -0.24, 0.24), patch(0.27, 0.63, -0.24, 0.24))
+    if center.mean() < 145 or any(side.mean() > 90 for side in sides):
+        return 0.0
+    for edge in (patch(-0.36, 0.36, -0.5, -0.3), patch(-0.36, 0.36, 0.3, 0.5)):
+        if (edge < 135).mean() < 0.23:
+            return 0.0
+    return float((center > 140).sum()) / space ** 2
+
+
+def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], rests: list[dict]) -> list[dict]:
+    """Read whole notes under a fermata in an empty bar opposite a whole note."""
+    if not holds:
+        return []
+    grey, staves = layers['grey'], layers['staves']
+    added = []
+    for i, staff in enumerate(staves):
+        space, rows = staff['space'], staff['rows']
+        peers = {j for j, other in enumerate(staves) if i != j and other['system'] == staff['system']}
+        if not peers:
+            continue
+        for hold in holds:
+            if not hold['dome'] or not -0.3 * space <= rows[0] - hold['bottom'] <= 3 * space:
+                continue
+            x = hold['x']
+            edges = sorted(bars.get(i, ()))
+            limits = next(((a, b) for a, b in pairwise(edges) if a + 2 * space < x < b - 2 * space), None)
+            if limits is None:
+                continue
+            left, right = limits
+            if (any(h['staff'] == i and left < h['cx'] < right for h in heads + added)
+                    or any(r['staff'] == i and left < r['x'] < right for r in rests)):
+                continue
+            chord = [h for h in heads if h['staff'] in peers and left < h['cx'] < right]
+            if not chord or any(not h['hollow'] or h['stems'] or h.get('dot')
+                                or abs(h['cx'] - x) > 0.65 * space for h in chord):
+                continue
+            # A ledger line touches the top of the low oval. Check the line beyond the rim.
+            y = rows[-1] + 1.5 * space
+            hole = _held_rim(grey, x, y, space)
+            if hole:
+                line = y - 0.5 * space
+                strip = grey[round(line - 0.17 * space):round(line + 0.17 * space),
+                             round(x - 0.9 * space):round(x + 0.9 * space)]
+                if (strip < 175).mean(axis=1).max() > 0.85:
+                    added.append(dict(_whole(staff, i, x, y, -7, hole), ledgers=[line]))
+                continue
+            # Two touching ovals can form a single component across adjacent staff lines.
+            rings = [(4 - 2 * j, y, _held_rim(grey, x, y, space)) for j, y in enumerate(rows)]
+            rings = [ring for ring in rings if ring[2]]
+            if len(rings) == 2 and rings[0][0] - rings[1][0] == 2 and len(chord) >= 2:
+                added.extend(_whole(staff, i, x, y, place, hole) for place, y, hole in rings)
+    return added

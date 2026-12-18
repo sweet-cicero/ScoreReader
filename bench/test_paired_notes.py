@@ -229,3 +229,40 @@ class PairedNotesTests(unittest.TestCase):
         self.ink[162:170, 110] = 0
         paired_notes._lost_stem(self.ink, bottom, 20)
         self.assertFalse(high['stems'])
+
+
+class HeldNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.grey = np.full((400, 420), 255, np.uint8)
+        staves = [dict(space=20, system=0, rows=list(range(y, y + 81, 20))) for y in (50, 240)]
+        self.layers = dict(grey=self.grey, staves=staves)
+        self.heads = [_head(200, p, None, staff=1) for p in (1, -1)]
+        self.holds = [dict(x=200, bottom=40, dome=True)]
+        self.bars = {0: [95, 315], 1: [94, 315]}
+
+    def oval(self, y):
+        cv2.ellipse(self.grey, (200, y), (15, 10), 0, 0, 360, 30, -1)
+        cv2.ellipse(self.grey, (200, y), (4, 7), -15, 0, 360, 230, -1)
+
+    def read(self, rests=()):
+        return paired_notes.held_notes(self.layers, self.heads, self.bars, self.holds, rests)
+
+    def test_tangent_ledger_line(self):
+        self.oval(160)
+        self.assertEqual(self.read(), [])
+        self.grey[149:152, 180:221] = 0
+        note, = self.read()
+        self.assertEqual((note['staff'], note['place'], note['ledgers']), (0, -7, [150]))
+        self.assertEqual(self.read([dict(staff=0, x=165)]), [])
+        self.heads[0]['stems'] = [dict(direction='up')]
+        self.assertEqual(self.read(), [])
+
+    def test_two_rims_on_staff_lines(self):
+        self.oval(110)
+        self.oval(130)
+        self.assertEqual([h['place'] for h in self.read()], [-2, -4])
+        self.heads.append(_head(205, -4, None))
+        self.assertEqual(self.read(), [])
+        self.heads.pop()
+        self.grey[124:136, 194:206] = 0
+        self.assertEqual(self.read(), [])
