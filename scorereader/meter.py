@@ -719,6 +719,21 @@ def start_sign(layers: dict, staff: dict, first: float, last: float, key_end: fl
     return min(found, key=lambda sign: sign['x0']) if found else None
 
 
+def _ison_cue(layers, staff, sign):
+    """A note over an ison cue can resemble a bold common time sign."""
+    from .scan_chords import _openings
+
+    if sign.get('cut') or 'bare' not in layers:
+        return False
+    x = (sign['x0'] + sign['x1']) / 2
+    y, space = staff['rows'][2], staff['space']
+    if not 0.72 * space < sign['x1'] - sign['x0'] < 1.4 * space:
+        return False
+    return any(abs(u - x) < 0.52 * space and 2.16 * space < v - y < 2.85 * space
+               and 0.9 < w < 1.72 and 0.38 < h < 0.86
+               for u, v, w, h, _ in _openings(layers['bare'], dict(cx=x, cy=y + space), space))
+
+
 def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
     """The time signatures after the start of each staff: {staff index: [{'x0', 'x1'}]}. `ends` says where the notes
     of each staff begin, and `bars` holds the bar lines of each staff. In a system of two or more staves, the
@@ -780,6 +795,8 @@ def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
                         abs((other['x0'] + other['x1']) / 2.0 - mid_x) <= TIME_PAIR * space
                         for mate in mates for other in bold_by_staff[mate]
                     )
+            if at_start and not mates and not bars.get(index) and _ison_cue(layers, staff, sign):
+                continue
             if (at_start or at_bar) and _apart(sign, kept[index]):
                 kept[index] = sorted(kept[index] + [sign], key=lambda found_: found_['x0'])
     _add_paired_post_bar_time_signs(layers, ends, bars, kept)

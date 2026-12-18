@@ -421,6 +421,40 @@ def _bridged_sixteenth_rests(layers: dict, ends: list[float], seen: list[tuple[i
     return out
 
 
+def _broken_quarter(bare, staff, left, right):
+    """Check the two diagonal strokes of a handwritten rest across a staff line."""
+    space, y = staff['space'], staff['rows'][2]
+    if not 5 * space < right - left < 16 * space:
+        return
+    shape = np.zeros((55, 43), np.uint8)
+    cv2.polylines(shape, [np.int32([(23, 7), (27, 12), (11, 25)])], False, 1, 3)
+    cv2.line(shape, (33, 24), (10, 51), 1, 3)
+    step = space / 16
+    transform = np.float32([[step, 0, left], [0, step, y - 31 * step]])
+    ink = cv2.warpAffine(bare, transform, (round((right - left) / step), 71),
+                         flags=cv2.WARP_INVERSE_MAP | cv2.INTER_NEAREST)
+    _, score, _, (u, v) = cv2.minMaxLoc(cv2.matchTemplate(ink, shape, cv2.TM_CCOEFF_NORMED))
+    x = left + (u + 21) * step
+    if score < 0.55 or abs(v - 7) > 5 or not left + 2.3 * space < x < right - 2.3 * space:
+        return
+    overlap = cv2.bitwise_and(ink[v:v + 55, u:u + 43], shape)
+    if all(cv2.countNonZero(arm) >= 0.4 * cv2.countNonZero(mask)
+           for arm, mask in ((overlap[:24], shape[:24]), (overlap[26:], shape[26:]))):
+        return dict(x=x, x0=round(x - 0.8 * space), x1=round(x + 0.8 * space),
+                    top=round(y + (v - 24) * step), bottom=round(y + (v + 20) * step),
+                    middle=(v - 2) / 16, kind='quarter', length=Fraction(1), hand_zig=True)
+
+
+def before_accidentals(layers, staff, index, row, rests):
+    """Find a rest that separates a note and a printed accidental on an unbarred staff."""
+    for a, b in zip(row, row[1:]):
+        if b.get('sign') is None or any(r['staff'] == index and a['cx'] < r['x'] < b['cx'] for r in rests):
+            continue
+        rest = _broken_quarter(layers['bare'], staff, a['cx'], b['cx'])
+        if rest:
+            rests.append(dict(rest, staff=index))
+
+
 def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) -> list[dict]:
     """The printed quarter rests of a page: [{'staff', 'x', 'x0', 'x1', 'top', 'bottom', 'middle', 'kind', 'length'}],
     where 'middle' is how many staff spaces the rest's middle lies under the middle line of its staff.

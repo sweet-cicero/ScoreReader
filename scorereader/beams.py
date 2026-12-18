@@ -225,8 +225,48 @@ def _measure(layers: dict, row: list[dict], i: int, rest: dict) -> list[dict]:
     return prefix + dotted + short + final if dotted else []
 
 
+def _interrupted_beam(ink, row, staff):
+    """Check a beam that follows a staff line before it slopes down to a sharp."""
+    space = staff['space']
+    for a, b, left, right in zip(row, row[1:], row[2:], row[3:]):
+        if (right.get('sign') != 1 or left.get('sign') is not None
+                or round(left['place']) - round(right['place']) != 1
+                or left.get('tails') != {'up': 0}
+                or any(h.get('tails') != {'up': 1} for h in (a, b, right))
+                or any(h.get('hollow') or len(h.get('stems', ())) != 1 for h in (a, b, left, right))):
+            continue
+        first, last = left['stems'][0], right['stems'][0]
+        if 'end' not in first or 'end' not in last or 'length' not in first:
+            continue
+        x, y = first['x'], first['end']
+        if (not 2.2 * space < last['x'] - x < 5.5 * space or not 0.28 * space < last['end'] - y < space
+                or not 1.5 * space < first['length'] < 2.5 * space
+                or min(abs(y - line) for line in staff['rows']) > 0.18 * space):
+            continue
+        strip = ink[round(y - 0.1 * space):round(last['end'] + 0.12 * space),
+                    round(last['x'] - 1.6 * space):round(last['x'] - 0.2 * space)]
+        if strip.size and strip.any(axis=0).mean() >= 0.62:
+            left['tails']['up'] = 1
+
+
+def _unbarred(layers, heads, bars, rests):
+    from .rests import before_accidentals
+
+    if 'bare' not in layers:
+        return
+    ensemble = {s.get('system') for s in layers['staves'] if s.get('number', 0)}
+    for i, staff in enumerate(layers['staves']):
+        if (staff.get('system') in ensemble or bars.get(i)
+                or not np.isfinite(staff['space']) or staff['space'] < 10):
+            continue
+        row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        before_accidentals(layers, staff, i, row, rests)
+        _interrupted_beam(layers['bare'], row, staff)
+
+
 def restore(layers: dict, heads: list[dict], bars: dict, rests: list[dict], beats) -> None:
     """Correct both voices only when the printed rhythm fills the measure."""
+    _unbarred(layers, heads, bars, rests)
     if beats != 4 or layers.get('_handwritten_page') or not rests:
         return
     for i, staff in enumerate(layers['staves']):

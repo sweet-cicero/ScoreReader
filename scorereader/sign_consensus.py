@@ -493,9 +493,8 @@ def _filled_note(staff, index, cx, y, place, stem_x, end, direction, flags):
                 dot=False, ledgers=[], flag_ink=[], sign=None)
 
 
-def _opening_sign(layers, staff, row, counts, heads):
-    """Use later signs on the same pitch to check the first note after a clef."""
-    note = min(row, key=lambda h: h['cx'])
+def _opening_sign(layers, staff, note, counts, row, heads):
+    """Check the opening note or a beamed sixteenth after it against later signs on the same pitch."""
     space = staff['space']
     place, x = round(note['place']), note['cx']
     signs = [s for s in (-1, 0) if counts[s, place] >= 2]
@@ -516,8 +515,9 @@ def _opening_sign(layers, staff, row, counts, heads):
                 and 0.53 < h / space < 1.65 and 0.33 < area / w / h < 0.82
                 and _confirmed(layers, staff, note, place, dx, sign)):
             note['sign'] = sign
-            if sign == -1 and (extra := _leading_eighth(layers['bare'], staff, note, row)):
-                heads.append(extra)
+            if sign == -1 and not any(h['cx'] < x for h in row):
+                if extra := _leading_eighth(layers['bare'], staff, note, row):
+                    heads.append(extra)
             return
 
 
@@ -566,5 +566,9 @@ def repeated(layers, heads):
             continue
         counts = Counter((h['sign'], round(h['place'])) for h in row if h.get('sign') is not None)
         if counts and max(counts.values()) >= 2:
-            _opening_sign(layers, staff, row, counts, heads)
+            first = min(row, key=lambda h: h['cx'])
+            for note in row:
+                if note is first or (note.get('tails', {}).get('up') == 2
+                                     and note['cx'] < first['cx'] + 4 * staff['space']):
+                    _opening_sign(layers, staff, note, counts, row, heads)
             _detached_third(layers, staff, row, counts, heads)

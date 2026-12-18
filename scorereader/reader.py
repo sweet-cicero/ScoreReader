@@ -584,8 +584,17 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
                 continue
 
             if not shifted:
+                voices_here = active_voices
+                if not edges and rest.get('hand_zig') and len(active_voices) == 2:
+                    # An opening ison can continue through a rest in the melody.
+                    lower = [ev for ev in bar_events if ev['voice'] == 2]
+                    if (len(lower) == 1 and lower[0]['length'] == 4 and lower[0]['x'] < rest['x']
+                            and any(ev['voice'] == 1 and ev['x'] > rest['x'] for ev in bar_events)):
+                        free = _voice_free_before(bar_map[m_idx], rest['x'])
+                        if free[1] + length <= free[2]:
+                            voices_here = [1]
                 rest_col = [{'x': float(rest['x']), 'place': 0, 'voice': v, 'head': {},
-                             'length': length, 'stem_x': None, 'rest': True} for v in active_voices]
+                             'length': length, 'stem_x': None, 'rest': True} for v in voices_here]
                 bar_map[m_idx].append(rest_col)
                 continue
 
