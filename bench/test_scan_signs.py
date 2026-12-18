@@ -310,3 +310,56 @@ def test_natural_with_a_detached_lower_stroke():
             cv2.line(ink, (151, 153), (151, 161), 1, 3)
         recover(layers, [note])
         assert note['sign'] == (0 if tip else -1)
+
+
+def _sharp_on_line(ink, x, y):
+    for height in (-32, 0, 32):
+        cv2.line(ink, (x - 45, y + height), (x + 45, y + height), 1, 3)
+    for side in (-1, 1):
+        u = x + side * 10
+        cv2.line(ink, (u + 19, y - 38), (u - 19, y + 38), 1, 3)
+        cv2.line(ink, (x - 27, y + side * 14), (x + 27, y + side * 14), 1, 3)
+
+
+def test_handwritten_sharp_on_a_line():
+    for hollow in (True, False):
+        layers = _scene()
+        note = _note(layers, 355, 96, 'up', hollow)
+        if hollow:
+            note['stems'] = []
+        _sharp_on_line(layers['bare'], 285, 96)
+        recover(layers, [note])
+        assert note['sign'] == 1
+
+
+def test_sharp_at_the_clef_and_on_a_different_pitch():
+    for x, y in ((110, 96), (285, 112)):
+        layers = _scene()
+        note = _note(layers, x + 70, y, 'up', True)
+        _sharp_on_line(layers['bare'], x, 96)
+        recover(layers, [note])
+        assert note.get('sign') is None
+
+
+def test_gap_between_a_sharp_and_two_half_notes():
+    layers = _scene()
+    notes = [_note(layers, 350, y, direction, True) for y, direction in [(96, 'up'), (128, 'down')]]
+    gap = _note(layers, 312, 117, 'up', True)
+    gap.update(stems=[], x0=291, x1=333)
+    _sharp_on_line(layers['bare'], 298, 96)
+    notes.append(gap)
+    recover(layers, notes)
+    assert len(notes) == 2
+    assert notes[0]['sign'] == 1
+    assert notes[1].get('sign') is None
+
+
+def test_short_natural_above_a_ledger_line():
+    layers = _scene()
+    ink = layers['bare']
+    note = _note(layers, 350, 224, 'down')
+    _natural(ink, 269, 224)
+    ink[:193] = 0
+    cv2.line(ink, (287, 224), (372, 224), 1, 3)
+    recover(layers, [note])
+    assert note['sign'] == 0

@@ -7,13 +7,22 @@ from . import scan_graces, sign_pairs
 from .scan_chords import _openings
 
 
-def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide: bool = False):
-    """Remove the slant of a handwritten natural. Look for a box with two opposite extensions."""
+def _upright(bare, x, y, space, anchor):
+    """Remove the slant of handwritten accidentals before checking the openings."""
     # Normalize each staff space to 32 pixels. The top of a sloped stroke is to the right.
     step = space / 32
-    anchor = 160 if wide else 128
     mat = np.float32([[step, -step / 2, x - (anchor - 28) * step], [0, step, y - 56 * step]])
-    patch = cv2.warpAffine(bare, mat, (anchor + 8, 112), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+    return cv2.warpAffine(bare, mat, (anchor + 8, 112), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+
+
+def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide: bool = False,
+                    ledger: bool = False):
+    """Look for a box with two opposite extensions."""
+    step = space / 32
+    anchor = 160 if wide else 128
+    patch = _upright(bare, x, y, space, anchor)
+    # On ledger lines a writer can shorten one end of a natural to avoid the adjacent note.
+    reach = 5 if ledger else 9
     _, _, stats, centers = cv2.connectedComponentsWithStats((patch == 0).astype(np.uint8), connectivity=4)
     for (_, _, w, h, area), (u, v) in zip(stats[1:], centers[1:]):
         if not (12 <= w <= 31 and 10 <= h <= 24 and 0.54 * w * h <= area <= 510
@@ -24,7 +33,7 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
         # The upper left stroke extends above the box. The lower right stroke extends below the box.
         for view in (box, box[::-1, ::-1]):
             tip = view[:13, 7:28]
-            if (np.count_nonzero(tip.any(axis=1)) < 9 or np.count_nonzero(tip) < 40
+            if (np.count_nonzero(tip.any(axis=1)) < reach or np.count_nonzero(tip) < 40
                     or np.count_nonzero(view[:13, 30:52]) > 0.34 * np.count_nonzero(tip)
                     or np.count_nonzero(view[15:33, 5:28].any(axis=1)) < 15):
                 break
@@ -48,7 +57,9 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
 def _natural_before_note(bare, note, staff, heads):
     """Check which note follows a handwritten natural."""
     space = staff['space']
-    natural = _sloped_natural(bare, note['cx'], note['cy'], space, wide=True)
+    line = 2 * round(note['place'] / 2)
+    ledger = abs(line) >= 6 and abs(note['place'] - line) < 0.35
+    natural = _sloped_natural(bare, note['cx'], note['cy'], space, wide=True, ledger=ledger)
     if not natural:
         return False
     cx, cy = natural
@@ -61,6 +72,48 @@ def _natural_before_note(bare, note, staff, heads):
     # An earlier note on the same line or space can own this sign.
     return not any(h['staff'] == note['staff'] and cx < h['cx'] < note['cx'] - 0.5 * space
                    and round(h['place']) == round(note['place']) for h in heads)
+
+
+def _sloped_sharp(bare, note, staff):
+    """Check for a sharp where the staff lines divide the space between both uprights."""
+    space = staff['space']
+    x, y = note['cx'], note['cy']
+    if (x < staff.get('x0', 0) + 6 * space or abs(note['place']) > 4.4
+            or abs(note['place'] - 2 * round(note['place'] / 2)) > 0.4):
+        return None
+    patch = _upright(bare, x, y, space, 160)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(1 - patch, connectivity=4)
+    holes = [(u, v, w) for (a, b, w, h, area), (u, v) in zip(stats[1:].tolist(), centers[1:].tolist())
+             if 17 < a < 127 and 6 < b < 96 and 5 <= w <= 25 and 3 <= h <= 21
+             and area >= max(17, 0.35 * w * h)]
+    for u, v, width in holes:
+        if not 38 <= u <= 121 or abs(v - 56) > 10:
+            continue
+        # Check for openings on both sides of a crossbar that overlaps a staff line.
+        row = [b for a, b, w in holes if abs(a - u) < 6 and 7 < abs(b - v) < 25
+               and 0.5 * width <= w <= 2 * width]
+        if len(row) < 2 or not min(row) < v < max(row) or max(row) - min(row) < 21:
+            continue
+        cx = x + (u - 160 - (v - 56) / 2) * space / 32
+        if cx > staff.get('x0', 0) + 6 * space and x - cx < 3 * space:
+            return cx
+    return None
+
+
+def _sharp_gap(heads, note, cx, space):
+    """Remove a false hollow note between the sharp and two half notes with opposite stems."""
+    if not note['hollow'] or not any(s['direction'] == 'up' for s in note['stems']):
+        return
+    x, y = note['cx'], note['cy']
+    if not any(n['staff'] == note['staff'] and n['hollow'] and abs(n['cx'] - x) < 0.3 * space
+               and 0.75 * space < n['cy'] - y < 1.3 * space
+               and any(s['direction'] == 'down' for s in n['stems']) for n in heads):
+        return
+    for n in heads[:]:
+        if (n['staff'] == note['staff'] and n['hollow'] and not n['stems'] and n.get('sign') is None
+                and cx <= n['cx'] < x - 0.6 * space and n['x0'] < cx < n['x1']
+                and 0.3 * space < n['cy'] - y < 0.85 * space):
+            heads.remove(n)
 
 
 def _lower_second(bare, note, space, heads):
@@ -343,7 +396,13 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 note['sign'] = -1
                 continue
             _caution(bare, note, staff, heads)
-        if note.get('sign') is not None or note.get('crisp_page') or not note.get('stems'):
+        if note.get('sign') is not None or note.get('crisp_page'):
+            continue
+        if (sharp := _sloped_sharp(bare, note, staff)) is not None:
+            note['sign'] = 1
+            _sharp_gap(heads, note, sharp, space)
+            continue
+        if not note.get('stems'):
             continue
         lower = _lower_second(bare, note, space, heads)
         if lower:
