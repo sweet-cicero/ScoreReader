@@ -2545,6 +2545,32 @@ def _paired_beams(layers: dict, notes: list[dict], edges: list[float], space: fl
             h['tails']['up'] = 1
 
 
+def _pickup_stem(notes, strokes, edges, space):
+    """Check the upper stem of a shared pickup before two voices separate."""
+    if len(notes) < 5:
+        return
+    head = notes[0]
+    x, y = head['cx'], head['cy']
+    if (head['hollow'] or head.get('dot') or any(head['tails'].values()) or len(head['stems']) != 1
+            or head['stems'][0]['direction'] != 'down' or head['stems'][0]['length'] < 1.2 * space
+            or not any(x + 2 * space < edge < notes[1]['cx'] - space for edge in edges)):
+        return
+    # Require a chord with separate stems after the pickup.
+    if not any(abs(a['cx'] - b['cx']) < 0.65 * space and abs(a['place'] - b['place']) > 1.5
+               and len(a['stems']) == len(b['stems']) == 1
+               and a['stems'][0]['direction'] != b['stems'][0]['direction']
+               for a, b in zip(notes[1:8], notes[2:9])):
+        return
+    candidates = [s for s in strokes if s['slim'] and 0.55 * space < s['x'] - x < 1.25 * space
+                  and 2.5 * space < y - s['y0'] < 3.8 * space and abs(y - s['y1']) < 0.25 * space
+                  and all(abs(s['x'] - edge) > 0.7 * space for edge in edges)]
+    if len(candidates) == 1:
+        stroke = candidates[0]
+        head['stems'].append(dict(direction='up', x=round(stroke['x']), end=stroke['y0'],
+                                  length=y - stroke['y0'], lost=True))
+        head['tails']['up'] = 0
+
+
 def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
     """Restore detached or faint upper stems where two voices sing in unison."""
     if not layers.get('_handwritten_page') or not layers.get('strokes'):
@@ -2553,6 +2579,7 @@ def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[f
         space = staff['space']
         notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
         _paired_beams(layers, notes, bars[index], space)
+        _pickup_stem(notes, layers['strokes'], bars[index], space)
         for i, head in enumerate(notes):
             if (head['hollow'] or head.get('dot') or any(head['tails'].values())
                     or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'

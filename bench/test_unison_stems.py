@@ -21,6 +21,22 @@ class UnisonStemTest(unittest.TestCase):
         self.heads = [quarter(100), quarter(190, unison=True)]
         self.bars = {0: []}
 
+    def test_two_voices_share_the_pickup(self):
+        self.stroke.update(y1=151, y0=86)
+        upper = dict(quarter(202), place=2, cy=130, stems=[dict(direction='up', x=214, end=73, length=57)])
+        notes = [quarter(100), quarter(200), upper, quarter(255), quarter(296)]
+        restore_unison_stems(self.layers, notes, {0: [151]})
+        bar = staff_columns(self.layers['staves'][0], notes, [151], 20)[0]
+        self.assertEqual([n['voice'] for n in bar[0]], [1, 2])
+        for end, edges in [(130, [151]), (151, []), (151, [121, 151])]:
+            self.stroke['y1'] = end
+            notes[0] = quarter(100)
+            restore_unison_stems(self.layers, notes, {0: edges})
+            self.assertEqual(len(notes[0]['stems']), 1)
+        notes[2] = quarter(202)
+        restore_unison_stems(self.layers, notes, {0: [151]})
+        self.assertEqual(len(notes[0]['stems']), 1)
+
     def test_restore_first_upper_stem(self):
         restore_unison_stems(self.layers, self.heads, self.bars)
         notes = staff_columns(self.layers['staves'][0], self.heads, [], 20)
