@@ -47,3 +47,32 @@ class SectionClefTest(unittest.TestCase):
         self.assertEqual(self.read(shapes, 6), 'GGGFGG')
         shapes[-1]['over'] = 2.4
         self.assertEqual(self.read(shapes, 6), 'GGGFGF')
+
+    def test_hymns_with_different_clefs_and_keys(self):
+        shapes = self.shapes('GF' + 'GG' * 2)
+        staves = []
+        for i, shape in enumerate(shapes):
+            y = i * 120 + (90 if i >= 2 else 0)
+            staves.append(dict(system=i // 2, number=i % 2, space=10, x0=10,
+                               rows=[y + 10 * n for n in range(5)]))
+            key, kind = (1, 'sharp') if i < 2 else (-2, 'flat')
+            signs = [dict(x0=55 + j * 10, x1=65 + j * 10) for j in range(abs(key))]
+            shape.update(key=key, key_clef=shape['clef'], miss=0.2, end=signs[-1]['x1'],
+                         chains={(shape['clef'], kind): (signs, 0)})
+        with (patch.object(starts, 'read_start', side_effect=shapes),
+              patch.object(starts.headnet, 'weights', return_value=None),
+              patch.object(starts, 'KEY_PLACES', False),
+              patch.object(starts, 'TIME', None)):
+            result = starts.read_starts(dict(staves=staves))
+        self.assertEqual(result['clefs'], list('GFGGGG'))
+        self.assertEqual(result['keys'], [1, 1, -2, -2, -2, -2])
+        self.assertEqual(result['ends'][:2], [65, 65])
+
+        shapes[0]['key_clef'] = 'F'
+        self.assertFalse(starts._distinct_sections(shapes, staves))
+        shapes[0]['key_clef'] = 'G'
+        shapes[0]['key'] = shapes[1]['key'] = -1
+        self.assertFalse(starts._distinct_sections(shapes, staves))
+        shapes[0]['key'] = shapes[1]['key'] = 1
+        staves[2]['rows'] = [240 + j * 10 for j in range(5)]
+        self.assertFalse(starts._distinct_sections(shapes, staves))

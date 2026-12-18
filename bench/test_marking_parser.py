@@ -29,6 +29,23 @@ class MarkingParserTest(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, xml
 
+    def test_key_and_clef_change_between_hymns(self):
+        parts = [[dict(key=1, clef='F', notes=[_note(0, 1, 1, 'D', 3)]),
+                  dict(key=-2, clef='G', notes=[_note(0, 1, 1, 'G', 4)])]]
+        abc, xml = to_abc(parts), musicxml(parts)
+        assert_abc_markings(parts, parse_abc(abc))
+        assert_marking_roundtrip(parts, musicxml_to_parts(StringIO(xml))[0])
+        for field in ('key', 'clef'):
+            parsed = parse_abc(abc)
+            measures = parsed['voices']['P1']['bars']
+            measures[1][field] = measures[0][field]
+            with self.assertRaisesRegex(AssertionError, field):
+                assert_abc_markings(parts, parsed)
+            restored = musicxml_to_parts(StringIO(xml))[0]
+            restored[0][1][field] = restored[0][0][field]
+            with self.assertRaisesRegex(AssertionError, field):
+                assert_marking_roundtrip(parts, restored)
+
     def test_missing_accidental_parentheses(self):
         note = _note(0, 1, 1, 'G', 4, accidental='natural', parentheses=True)
         parts = [[dict(notes=[note], key=0, clef='G')]]

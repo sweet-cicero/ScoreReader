@@ -13,6 +13,7 @@ the staff has, and that is a second witness for the clef.
 """
 from __future__ import annotations
 
+from collections import Counter
 import math
 import cv2
 import numpy as np
@@ -1301,6 +1302,31 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
     return keys
 
 
+def _distinct_sections(starts: list[dict], staves: list[dict]) -> bool:
+    """Check for two printed key signatures separated by a gap between hymns."""
+    if not KEY_SYSTEM or len(starts) < 4 or not all(
+            s.get('key') and s.get('clef') and s['clef'] == s.get('key_clef')
+            and s.get('miss', 1) <= KEY_SYSTEM for s in starts):
+        return False
+    changes = [i for i in range(1, len(starts)) if starts[i]['key'] != starts[i - 1]['key']]
+    if len(changes) != 1:
+        return False
+    boundary = changes[0]
+    before, after = staves[boundary - 1], staves[boundary]
+    if before['system'] == after['system'] or 'rows' not in before or 'rows' not in after:
+        return False
+    if after['rows'][0] - before['rows'][4] < 14 * max(before['space'], after['space']):
+        return False
+    # A worn copy can lose a sign. If the sign type stays the same, check two systems on each side.
+    for group in (staves[:boundary], staves[boundary:]):
+        systems = Counter(s['system'] for s in group)
+        if min(systems.values()) < 2:
+            return False
+        if len(systems) < 2 and starts[0]['key'] * starts[-1]['key'] > 0:
+            return False
+    return True
+
+
 def _section_clefs(starts: list[dict], staves: list[dict], clefs: list[str]) -> None:
     """Keep a printed bass clef above another choir or a piano."""
     width = len(clefs)
@@ -1720,4 +1746,9 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
                 ends[index] = max(ends[index], end)
     if TIME:
         paired_whole_time(layers, starts, ends)
+    if _distinct_sections(starts, staves):
+        # The next hymn can also change from bass to treble in the same part.
+        for i, start in enumerate(starts):
+            keys[i], clefs[i] = start['key'], start['clef']
+            ends[i] = max(start['end'], (start.get('time') or {}).get('x1', 0))
     return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys}

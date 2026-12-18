@@ -1210,6 +1210,15 @@ def _check_double_bar(part: list[dict], index: int, parsed: dict, label: str) ->
     assert (parsed.get('bar_style') == 'light-light') == expected, f'{label} double barline changed.'
 
 
+def _check_signature(source: dict, parsed: dict, voice: str, bar: int) -> None:
+    """Check the active key and clef after each bar line."""
+    for field in ('key', 'clef'):
+        if field in source:
+            assert source[field] == parsed.get(field), (
+                f'{voice} bar {bar} changed {field} from {source[field]} to {parsed.get(field)}.'
+            )
+
+
 def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
     """Check the markings in each ABC voice, including bars with no source marks."""
     # Both score writers emit one empty bar for a part with no measures.
@@ -1230,6 +1239,7 @@ def assert_abc_markings(parts: list[list[dict]], parsed_abc: dict) -> None:
             assert len(bars) == total, f'Wrong bar count in {vid}.'
             for j, parsed in enumerate(bars):
                 source = part[j] if j < len(part) else {'notes': []}
+                _check_signature(source, parsed, vid, j)
                 for key in ('repeat_forward', 'repeat_backward', 'ending_stop'):
                     assert bool(source.get(key)) == bool(parsed.get(key)), f'{vid} bar {j} changed {key}.'
                 for key in ('ending_start', 'ending_num'):
@@ -1299,6 +1309,7 @@ def assert_marking_roundtrip(parts: list[list[dict]], restored: list[list[dict]]
         source = source or [{'notes': []}]
         assert len(source) == len(parsed), f'P{i} MusicXML bar count changed.'
         for j, (left, right) in enumerate(zip(source, parsed)):
+            _check_signature(left, right, f'P{i}', j)
             expected, actual = _xml_marks(left), _xml_marks(right)
             assert expected == actual, f'P{i} bar {j} missing {expected - actual}, extra {actual - expected}.'
 
