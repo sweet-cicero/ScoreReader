@@ -27,6 +27,30 @@ def _natural(ink, x, y, slant=0.5):
         cv2.line(ink, point(-13, side * 12), point(13, side * 12), 1, 5)
 
 
+def test_sloped_natural_with_a_broken_crossbar():
+    from scorereader.scan_signs import _angled_naturals
+
+    layers = _scene()
+    ink = layers['bare']
+    first = _note(layers, 250, 144, 'up')
+    other = _note(layers, 413, 144, 'up')
+    _natural(ink, 190, 144)
+    _natural(ink, 350, 144)
+    ink[127:138, 351:361] = 0
+    other['sign'] = 1
+    _angled_naturals(layers, [first, other])
+    assert other['sign'] == 1
+    first['sign'] = 0
+    _angled_naturals(layers, [first, other])
+    assert other['sign'] == 0
+    # A real sharp has two upper and two lower extensions.
+    other['sign'] = 1
+    cv2.line(ink, (382, 106), (344, 182), 1, 6)
+    cv2.line(ink, (356, 106), (318, 182), 1, 6)
+    _angled_naturals(layers, [first, other])
+    assert other['sign'] == 1
+
+
 def test_sloped_natural_and_meter_digit():
     layers = _scene()
     ink = layers['bare']

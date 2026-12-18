@@ -54,6 +54,64 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
                 return cx, cy
 
 
+def _opposite_tips(mask):
+    """Measure the two extensions of a natural after removal of the slant."""
+    offset = 0
+    reach = 0
+    for view in (mask, mask[::-1, ::-1]):
+        stroke = view[3:18, 6:26]
+        height = stroke.any(axis=1).sum()
+        reach = max(reach, height)
+        # A sharp has a second extension beside the first. A stem can touch a crossbar.
+        if (height < 6 or stroke.sum() < 30
+                or view[3:18, 30:51].sum() > min(32, 0.34 * stroke.sum())
+                or view[17:37, 7:29].any(axis=1).sum() < 17
+                or view[22:37, 19:40].any(axis=0).sum() < 14
+                or view[29:52, :21].any(axis=0).sum() > 16):
+            return None
+        offset += 25 - np.nonzero(view[3:18, 4:28])[1].mean()
+    return offset if reach >= 10 else None
+
+
+def _angled_box(bare, note, staff, *, sample):
+    """Check for a small enclosed box on a line or a space before the note."""
+    space = staff['space']
+    if (space < 10 or not np.isfinite(space) or note.get('crisp_page') or not note.get('stems')
+            or note['cx'] < staff.get('x0', 0) + 6 * space):
+        return False
+    row = staff['rows'][2] - round(note['place']) * space / 2
+    patch = _upright(bare, note['cx'], row, space, 160)
+    # A staff line can cut through a thin crossbar. Require an intact example on the page.
+    for repair in ((False,) if sample else (False, True)):
+        ink = cv2.morphologyEx(patch, cv2.MORPH_CLOSE, np.ones((3, 12), np.uint8)) if repair else patch
+        _, _, stats, centers = cv2.connectedComponentsWithStats(1 - ink, connectivity=4)
+        for (_, _, w, h, area), (x, y) in zip(stats[1:].tolist(), centers[1:].tolist()):
+            if not (6 <= w <= 27 and 5 <= h <= 24 and max(20, 0.45 * w * h) <= area <= 460
+                    and 47 <= x <= 128 and abs(y - 56) < 12):
+                continue
+            a, b = round(x), round(y)
+            # Use the original strokes. Exclude adjacent heads from the measurement.
+            labels = cv2.connectedComponents(patch[b - 40:b + 41, a - 29:a + 30])[1]
+            side = labels[40, 29:]
+            if not side.any():
+                continue
+            offset = _opposite_tips(labels == side[np.flatnonzero(side)[0]])
+            if offset is not None and offset <= (26 if sample else 32):
+                return True
+    return False
+
+
+def _angled_naturals(layers, heads):
+    """Use another handwritten natural to confirm the slope of the pen strokes."""
+    bare, staves = layers['bare'], layers['staves']
+    if not any(n.get('sign') == 0 and _angled_box(bare, n, staves[n['staff']], sample=True) for n in heads):
+        return
+    for note in heads:
+        if (note.get('sign') in (None, 1) and not note.get('parentheses')
+                and _angled_box(bare, note, staves[note['staff']], sample=False)):
+            note['sign'] = 0
+
+
 def _natural_before_note(bare, note, staff, heads):
     """Check which note follows a handwritten natural."""
     space = staff['space']
@@ -416,6 +474,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     _printed_sharp_quarters(layers, heads)
     sign_consensus.recover(layers, heads)
     sign_consensus.isolated(layers, heads, bars or {}, graces or [])
+    _angled_naturals(layers, heads)
 
 
 def _plain_breve(bare, x, y, space):
