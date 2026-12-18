@@ -204,6 +204,19 @@ class ByzantineRepeatTest(unittest.TestCase):
             byz_repeats.attach(parts, [dict(staff=0, bar=0)], marks)
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_refrain_with_a_new_ending_after_the_verses(self):
+        rows = [dict(y=80), dict(y=195), dict(y=224)]
+        events = [dict(row=0), dict(row=0), dict(row=2)]
+        text = '[Repeat the hymn with the refrain but the following ending]'
+        words = [_word(t, 22 * i, 173) for i, t in enumerate(text.split())]
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, [])
+        mark, = marks
+        self.assertEqual((mark['text'], mark['staff'], mark['placement'], mark['_event']), (text, 2, 'above', 2))
+        _, (previous,) = byz_repeats.read(words, rows, events[:2])
+        self.assertEqual((previous['staff'], previous['placement']), (0, 'below'))
+        self.assertNotIn('_event', previous)
+
     def test_role_assignment_and_page_heading(self):
         rows = [dict(y=100, top=80), dict(y=230, top=210)]
         events = [dict(row=0), dict(row=0), dict(row=1)]

@@ -347,6 +347,13 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         x0, x1 = line[start]['x0'], line[end - 1]['x1']
         top, bottom = _bounds(line[start:end])
         y = (top + bottom) / 2
+        # A replacement ending starts with the next melody after the printed verses.
+        if text.lower().rstrip(']).').endswith('but the following ending'):
+            target = next((i for i, e in enumerate(events) if rows[e['row']]['y'] > bottom), None)
+            if target is not None and rows[events[target]['row']]['y'] - bottom < 10 * height:
+                repeats.append(dict(mark='repeat', text=text, staff=events[target]['row'], placement='above',
+                                    x=(x0 + x1) / 2, y=y, box=[x0, top, x1, bottom], _event=target))
+                continue
         # Some instructions follow a block of verses. A mode signature can occupy a row without notes.
         # A count can sit beside the neumes, above the lyrics.
         def precedes(row):
