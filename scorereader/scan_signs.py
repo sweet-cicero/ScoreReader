@@ -582,12 +582,14 @@ def _flat_ink(bare, x, y, space):
     above = bare[top:mid, left:right]
     bottom = round(y + 0.75 * space)
     below = bare[mid:bottom, left:right]
-    # Some handwritten flats have a short stem and a closed bowl.
-    box = bare[top:bottom, left:right]
+    # A wide gap before a chord can put the left side of a closed bowl outside the stroke search.
+    margin = max(0, left - round(0.25 * space))
+    box = bare[top:bottom, margin:right]
     if not box.size:
         return True
     _, _, stats, _ = cv2.connectedComponentsWithStats((box == 0).astype(np.uint8), connectivity=4)
     if any(a and b and a + w < box.shape[1] and b + h < box.shape[0]
+           and (margin + a > left or abs(top + b + h / 2 - y) < 0.5 * space)
            and w < space and h < space and area > 0.03 * space ** 2
            for a, b, w, h, area in stats[1:]):
         return True

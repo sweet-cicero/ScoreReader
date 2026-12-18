@@ -80,6 +80,20 @@ def test_keep_the_bowl_of_a_flat_with_a_short_stem():
     assert not scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
 
 
+def test_keep_a_closed_flat_well_before_a_chord():
+    layers, note = _flat()
+    ink = layers['bare']
+    ink[34:77, 63:68] = 1
+    ink[58:76, 64:83] = 1
+    ink[62:71, 68:78] = 0
+    assert scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
+    # A loop high above the pitch can belong to the previous note.
+    assert not scan_signs._flat_ink(ink, note['cx'], note['cy'] + 21, 20)
+    # A separate stem at the same distance does not prove that the page has a flat.
+    ink[58:76, 68:83] = 0
+    assert not scan_signs._flat_ink(ink, note['cx'], note['cy'], 20)
+
+
 def test_ledger_line_before_a_note_is_not_a_sharp():
     layers, note = _flat()
     note['sign'] = 1
