@@ -3977,6 +3977,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     for staff in staves:
         staff['barlines'] = bars[staff['index']]
         staff['rest_x'] = rests.get(staff['index'], ())
+    vector_endings.attach(parts, staves, heading_words, endings or [])
     dynamics.link_repeats(dynamic_marks, directions)
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     markings.align_headings(staves, staff_bars, directions, heading_words)
@@ -3989,7 +3990,6 @@ def _read(staves, signs, level, upright, shapes, words, title,
     # A rest in the silent voice must not take the dynamic from a simultaneous note.
     for bar, staff, dotted in dotted_bars:
         _dotted_half_rest(bar, staff, dotted)
-    vector_endings.attach(parts, staves, heading_words, endings or [])
     markings.update_notes(note_pairs)
     _editorial_signs(signs, heads + grace_heads, staves, note_pairs)
     res_out = {

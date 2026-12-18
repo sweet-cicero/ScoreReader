@@ -3096,8 +3096,19 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             number = next(n for n in range(1, len(used) + 2) if n not in used)
             spans.setdefault(i, []).append((first.time, last.time, number))
             direction['number'] = number
-            stop = dict(direction, mark=mark + '-stop', onset=last.onset)
-            bars[last.bar].setdefault('dynamics', []).append(stop)
+            # Keep the detected downbeat in the page coordinates. Put the stop before a repeat boundary
+            # so each pass closes the hairpin, even when playback skips the first ending.
+            stop_bar, stop_onset = last.time
+            if first.bar < stop_bar and not stop_onset:
+                previous, following = bars[stop_bar - 1], bars[stop_bar]
+                if (following.get('ending_start') or following.get('repeat_forward')
+                        or previous.get('repeat_backward') or previous.get('ending_stop')):
+                    release = _end([previous])
+                    if release is not None:
+                        stop_bar -= 1
+                        stop_onset = release.onset
+            stop = dict(direction, mark=mark + '-stop', onset=stop_onset)
+            bars[stop_bar].setdefault('dynamics', []).append(stop)
         bars[first.bar].setdefault('dynamics', []).append(direction)
         detected.append(record)
     for i in anchors:

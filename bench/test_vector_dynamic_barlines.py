@@ -39,6 +39,19 @@ class VectorDynamicBarlineTest(unittest.TestCase):
         result = self.event(_rise(0, 146, 208), _bar((140, 0, 1, 1)), _bar((195, 0, 3, 1)))
         self.assertEqual((result['bar'], result['end_bar'], result['end_onset']), (0, 1, 0))
 
+    def test_hairpin_stops_before_a_repeat_or_ending(self):
+        for field in ('ending_start', 'repeat_backward', 'repeat_forward', 'ending_stop', None):
+            with self.subTest(field=field):
+                bars = [_bar((50, 0, 2, 1), (110, 2, 1, 1)), _bar((180, 0, 4, 1))]
+                if field:
+                    side = int(field in ('repeat_forward', 'ending_start'))
+                    bars[side][field] = '1' if field == 'ending_start' else True
+                event = self.event(_rise(0, 95, 178), *bars)
+                self.assertEqual((event['end_bar'], event['end_onset']), (1, 0))
+                stops = [(i, d['onset']) for i, b in enumerate(bars) for d in b.get('dynamics', ())
+                         if d['mark'] == 'crescendo-stop']
+                self.assertEqual(stops, [(0, 3)] if field else [(1, 0)])
+
     def test_hairpin_over_the_final_sustained_note(self):
         bars = [_bar((50, 0, 2, 1), (117, 2, 1, 1)), _bar((180, 0, 3, 1))]
         result = self.event(_rise(0, 139, 270), *bars)
