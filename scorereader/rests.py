@@ -177,6 +177,80 @@ def align_delayed_entries(staves: list[dict], plans: dict, bars: dict, rests: li
                                 stem_x=None, rest=True))
 
 
+def _last_block(ink: np.ndarray, staff: dict, x: float, end: float, space: float) -> tuple | None:
+    """Find a rest on a short staff fragment after a break in the staff lines."""
+    mid = staff['rows'][2]
+    top, bottom = max(0, round(mid - 3 * space)), round(mid + 3 * space)
+    left, right = round(staff['x1'] + 1.5 * space), round(end - 1.5 * space)
+    if right - left < 4 * space:
+        return None
+    fragment = ink[top:bottom, left:right] > 0
+    ruled = np.flatnonzero(fragment.mean(axis=1) >= 0.65)
+    lines = np.split(ruled, np.where(np.diff(ruled) > 1)[0] + 1)
+    if not 3 <= len(lines) <= 5 or not all(0.8 * space < d < 1.2 * space for d in np.diff([r.mean() for r in lines])):
+        return None
+    y0, y1 = top + lines[0][0], top + lines[-1][-1]
+    upright = ink[y0:y1 + 1, right:round(end + space)] > 0
+    columns = np.flatnonzero(upright.mean(axis=0) >= 0.9)
+    if not columns.size or np.ptp(columns) > 0.6 * space:
+        return None
+    # Remove the staff lines. Require one solid block between two adjacent lines.
+    margin = max(1, round(0.10 * space))
+    for line in lines:
+        fragment[max(0, line[0] - margin):line[-1] + margin + 1] = False
+    for above, below in zip(lines, lines[1:]):
+        start, stop = above[-1] + 1, below[0]
+        strip = fragment[start:stop]
+        dense = np.flatnonzero(strip.mean(axis=0) >= 0.38)
+        if not dense.size or not 0.9 * space <= np.ptp(dense) <= 2.6 * space:
+            continue
+        first, last = dense[0], dense[-1]
+        if abs(left + (first + last) / 2 - x) > 0.65 * space:
+            continue
+        rows = np.flatnonzero(strip[:, first:last + 1].mean(axis=1) >= 0.72)
+        if not 0.32 * space <= len(rows) <= 0.8 * space:
+            continue
+        if fragment[lines[0][0]:lines[-1][-1]].sum() - strip[:, first:last + 1].sum() > 0.45 * space ** 2:
+            continue
+        return (float(right + columns.mean()), int(left + first), int(left + last),
+                int(top + start + rows[0]), int(top + start + rows[-1]), bool(rows[0] < len(strip) - 1 - rows[-1]))
+    return None
+
+
+def restore_last_rests(layers: dict, bars: dict, heads: list[dict], rests: list[dict]) -> None:
+    """Keep the final silent measure when a staff stops at a change of key."""
+    staves, space = layers['staves'], layers['space']
+    for rest in list(rests):
+        if rest.get('kind') != 'block' or rest.get('dot'):
+            continue
+        src, x = rest['staff'], rest['x']
+        other = staves[src]
+        for k, staff in enumerate(staves):
+            if staff['system'] != other['system'] or x - staff['x1'] < 3 * space:
+                continue
+            if not bars[k] or abs(bars[k][-1] - staff['x1']) > space:
+                continue
+            edge = bars[k][-1]
+            if not any(abs(edge - a) < space for a in bars[src]):
+                continue
+            end = other['x1']
+            if end - x < 3 * space or any(edge + space < a < end - space for a in bars[src]):
+                continue
+            if any(h['staff'] in (src, k) and h['cx'] > edge + space for h in heads):
+                continue
+            if any(r is not rest and r['staff'] in (src, k) and r['x'] > edge + space for r in rests):
+                continue
+            block = _last_block(layers['ink'], staff, x, end, space)
+            if block is None:
+                continue
+            finish, x0, x1, top, bottom, hangs = block
+            staff['x1'] = round(finish)
+            bars[k].append(finish)
+            rests.append(dict(staff=k, kind='block', x=(x0 + x1) / 2, x0=x0, x1=x1, top=top, bottom=bottom,
+                              length=Fraction(4 if hangs else 2), whole_bar=True, hangs=hangs, sits=not hangs,
+                              middle=(0.5 * (top + bottom) - staff['rows'][2]) / space))
+
+
 def delayed_pickup(edges: dict[int, list[float]], plans: dict, rests: list[dict], space: float) -> bool:
     """Identify a shared pickup where the lower staves start with an empty measure."""
     if len(edges) < 3 or len({len(xs) for xs in edges.values()}) != 1:

@@ -9451,6 +9451,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     from . import paired_notes, scan_barlines
     scan_barlines.restore_single_bars(layers, heads, bars)
     scan_barlines.restore_held_bars(layers, heads, bars, holds)
+    if layers.get('_handwritten_page'):
+        _rests_mod.restore_last_rests(layers, bars, heads, all_rests)
     heads.extend(paired_notes.recover(layers, heads, bars))
     heads.extend(paired_notes.held_notes(layers, heads, bars, holds, all_rests))
     from . import scan_chords

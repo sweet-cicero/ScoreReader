@@ -25,6 +25,29 @@ class FadedRestTests(unittest.TestCase):
         plans[1][0].insert(0, [dict(x=115)])
         self.assertFalse(rests.delayed_pickup(edges, plans, [], 20))
 
+    def test_final_rest_after_a_break_in_the_lines(self):
+        staves = [dict(system=1, x1=x, rows=self.rows) for x in (1040, 520)]
+        masks = dict(staves=staves, space=20, ink=self.ink)
+        edges = {0: [510, 1040], 1: [510]}
+        blocks = [dict(staff=0, kind='block', x=780)]
+        for y in (86, 106, 126):
+            self.ink[y:y + 2, 525:1040] = 1
+        self.ink[86:128, 1038:1041] = 1
+        rests.restore_last_rests(masks, edges, [], blocks)
+        self.assertEqual(len(blocks), 1)
+        self.ink[114:126, 760:797] = 1
+        rests.restore_last_rests(masks, edges, [dict(staff=1, cx=690)], blocks)
+        self.assertEqual(staves[1]['x1'], 520)
+        rests.restore_last_rests(masks, edges, [], blocks)
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(blocks[-1]['sits'])
+        self.assertEqual(edges[1], [510, 1039])
+        self.assertEqual(staves[1]['x1'], 1039)
+        columns, extra = reader._insert_shared_rests(staves[1] | dict(x0=10), [], edges[1],
+                                                       blocks[-1:], 20, Fraction(3))
+        self.assertEqual(extra, [])
+        self.assertEqual(columns[0][0][0]['length'], Fraction(3))
+
     def test_five_silent_bars(self):
         for x in (140, 340, 540, 740, 940):
             self.ink[80:92, x - 12:x + 13] = 1
