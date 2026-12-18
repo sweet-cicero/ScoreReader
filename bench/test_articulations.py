@@ -387,6 +387,20 @@ class ArticulationTest(unittest.TestCase):
         self.bare[:80, :130] = 0
         self.assertEqual(detect(layers, [self.staff], self.heads), [])
 
+    def test_thick_tenutos_above_chords(self):
+        heads = []
+        for x in (100, 220, 340, 460):
+            heads.append(dict(cx=x, cy=130, staff=0, stems=[dict(end=78, direction='up')]))
+            heads.append(dict(cx=x, cy=160, staff=0, stems=[dict(end=210, direction='down')]))
+        heads[0]['stems'][0]['end'] = 40
+        for x in (100, 220, 340, 460):
+            cv2.rectangle(self.bare, (x - 12, 56), (x + 12, 63), 1, -1)
+        row = dict(x0=420, x1=490, top=54, bottom=70)
+        marks = detect(dict(bare=self.bare, words=[row]), [self.staff], heads)
+        self.assertCountEqual([(m['mark'], m['target_x']) for m in marks],
+                              [('tenuto', 100), ('tenuto', 220), ('tenuto', 340)])
+        self.assertFalse(detect(dict(bare=self.bare), [self.staff], heads[::2]))
+
     def test_sparse_hyphens_and_lyric_overline(self):
         for x in (100, 220, 340):
             cv2.rectangle(self.bare, (x - 8, 224), (x + 8, 227), 1, -1)

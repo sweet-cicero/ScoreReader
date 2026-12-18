@@ -1017,6 +1017,46 @@ def _written_tenutos(bare: np.ndarray, stats: np.ndarray, staff: dict, heads: li
     return out
 
 
+def _heavy_tenutos(bare: np.ndarray, stats: np.ndarray, staff: dict, heads: list[dict],
+                   words: list[dict] | tuple, index: int, known: set) -> list[dict]:
+    """Find thick horizontal strokes above chords with opposite stems."""
+    sp = staff['space']
+    top = staff['rows'][0]
+    _, y0, width, height, area = stats.T
+    strong = ((y0 >= top - 3.5 * sp) & (y0 < top - 0.6 * sp)
+              & (width >= sp) & (width <= 1.8 * sp) & (height >= 0.28 * sp) & (height <= 0.43 * sp)
+              & (width >= 3 * height) & (area >= 0.62 * width * height))
+    candidates = []
+    for x, y, w, h, count in stats[strong]:
+        cx, cy = float(x + w / 2), float(y + h / 2)
+        if any(r['x0'] <= cx <= r['x1'] and r['top'] <= cy <= r['bottom'] for r in words):
+            continue
+        head = _near_head(heads, cx, cy, sp, 'tenuto')
+        if (not head or abs(head['cx'] - cx) > 0.75 * sp or not 2.5 * sp < head['cy'] - cy < 4.5 * sp
+                or not any(s.get('direction') == 'up' for s in head.get('stems', ()))):
+            continue
+        if not any(abs(n['cx'] - head['cx']) < sp and n['cy'] > head['cy']
+                   and any(s.get('direction') == 'down' for s in n.get('stems', ())) for n in heads):
+            continue
+        if not _clear(bare, x, y, w, h, sp):
+            continue
+        near = any(s.get('direction') == 'up' and 0.25 * sp < s['end'] - cy < 1.25 * sp
+                   for s in head['stems'])
+        single = near and count >= 0.8 * w * h and h >= 0.33 * sp
+        candidates.append((cx, cy, float(head['cx']), near, single))
+    # A word over the stroke can extend a detected stem past the stroke.
+    out = []
+    for cx, cy, target, _, single in candidates:
+        if (index, target) in known:
+            continue
+        if not single and not any(close and 1.5 * sp < abs(cx - x) < 15 * sp and abs(cy - y) < 1.5 * sp
+                                  for x, y, _, close, _ in candidates):
+            continue
+        known.add((index, target))
+        out.append(dict(mark='tenuto', x=cx, y=cy, staff=index, target_x=target))
+    return out
+
+
 def _tenuto_fragment(bare: np.ndarray, staff: dict, x: int, y: int, w: int, h: int, fill: float) -> bool:
     """Reject staff lines, page edges, and text strokes that overlap a note column."""
     sp = staff['space']
@@ -1237,6 +1277,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     continue
             out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
         _paired_tenutos(stats[keep], staff, own, words, i, out)
+        seen = {(i, m['target_x']) for m in out if m['staff'] == i and m['mark'] == 'tenuto'}
+        out.extend(_heavy_tenutos(bare, stats[keep], staff, own, words, i, seen))
         _quarter_dots(stats[keep], staff, own, out, i)
         if len(own) >= 3:
             _accent_rows(labels, stats, keep, staff, own, i, out)
