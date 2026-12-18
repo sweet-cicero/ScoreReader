@@ -2545,6 +2545,12 @@ def _paired_beams(layers: dict, notes: list[dict], edges: list[float], space: fl
             h['tails']['up'] = 1
 
 
+def _add_upper_stem(head, stroke):
+    head['stems'].append(dict(direction='up', x=round(stroke['x']), end=stroke['y0'],
+                              length=head['cy'] - stroke['y0'], lost=True))
+    head['tails']['up'] = 0
+
+
 def _pickup_stem(notes, strokes, edges, space):
     """Check the upper stem of a shared pickup before two voices separate."""
     if len(notes) < 5:
@@ -2565,10 +2571,27 @@ def _pickup_stem(notes, strokes, edges, space):
                   and 2.5 * space < y - s['y0'] < 3.8 * space and abs(y - s['y1']) < 0.25 * space
                   and all(abs(s['x'] - edge) > 0.7 * space for edge in edges)]
     if len(candidates) == 1:
-        stroke = candidates[0]
-        head['stems'].append(dict(direction='up', x=round(stroke['x']), end=stroke['y0'],
-                                  length=y - stroke['y0'], lost=True))
-        head['tails']['up'] = 0
+        _add_upper_stem(head, candidates[0])
+
+
+def _held_stem(notes, strokes, edges, space):
+    """Check the last dotted half note for a detached upper stem."""
+    if len(notes) < 3:
+        return
+    head = notes[-1]
+    x, y = head['cx'], head['cy']
+    if (not head['hollow'] or not head.get('dot') or x - notes[-2]['cx'] < 2 * space
+            or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'
+            or head['stems'][0]['length'] < 1.25 * space
+            or not any(n['hollow'] and abs(n['place'] - head['place']) < 0.55
+                       and {s['direction'] for s in n['stems']} == {'up', 'down'} for n in notes[:-1])):
+        return
+    # A small gap can separate the lower tip of the upper stem from the hollow rim.
+    candidates = [s for s in strokes if s['slim'] and 0.28 * space <= s['x'] - x <= 0.8 * space
+                  and 1.75 * space <= y - s['y0'] <= 3.8 * space and 0.3 * space <= y - s['y1'] < 0.95 * space
+                  and s['y1'] - s['y0'] > 1.3 * space and all(abs(s['x'] - edge) > 0.6 * space for edge in edges)]
+    if len(candidates) == 1:
+        _add_upper_stem(head, candidates[0])
 
 
 def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
@@ -2580,6 +2603,7 @@ def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[f
         notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
         _paired_beams(layers, notes, bars[index], space)
         _pickup_stem(notes, layers['strokes'], bars[index], space)
+        _held_stem(notes, layers['strokes'], bars[index], space)
         for i, head in enumerate(notes):
             if (head['hollow'] or head.get('dot') or any(head['tails'].values())
                     or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'
@@ -2609,10 +2633,7 @@ def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[f
                            and all(abs(s['x'] - edge) > 0.5 * space for edge in bars[index])]
                 if len(strokes) != 1:
                     continue
-                stem = strokes[0]
-                head['stems'].append(dict(direction='up', x=round(stem['x']), end=stem['y0'],
-                                          length=y - stem['y0'], lost=True))
-                head['tails']['up'] = 0
+                _add_upper_stem(head, strokes[0])
                 break
 
 

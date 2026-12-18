@@ -37,6 +37,23 @@ class UnisonStemTest(unittest.TestCase):
         restore_unison_stems(self.layers, notes, {0: [151]})
         self.assertEqual(len(notes[0]['stems']), 1)
 
+    def test_detached_stem_on_the_last_dotted_half(self):
+        first = dict(quarter(70, unison=True), hollow=True)
+        middle = quarter(150)
+        last = dict(quarter(235), hollow=True, dot=True)
+        self.stroke.update(x=246, y0=107, y1=138)
+        notes = [first, middle, last]
+        restore_unison_stems(self.layers, notes, {0: [246]})
+        self.assertEqual(len(last['stems']), 1)
+        first['place'] = 2
+        restore_unison_stems(self.layers, notes, self.bars)
+        self.assertEqual(len(last['stems']), 1)
+        first['place'] = 0
+        restore_unison_stems(self.layers, notes, self.bars)
+        self.assertEqual(last['tails'], {'up': 0, 'down': 0})
+        bar, = staff_columns(self.layers['staves'][0], notes, [], 20)
+        self.assertEqual([(n['voice'], n['length']) for n in bar[-1]], [(1, 3), (2, 3)])
+
     def test_restore_first_upper_stem(self):
         restore_unison_stems(self.layers, self.heads, self.bars)
         notes = staff_columns(self.layers['staves'][0], self.heads, [], 20)
