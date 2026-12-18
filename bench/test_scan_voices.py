@@ -213,3 +213,34 @@ class RestGapTest(unittest.TestCase):
         for change in (dict(kind='quarter'), dict(length=4), dict(hangs=True), dict(sits=False)):
             block = dict(self.block, **change)
             self.assertEqual(rest_gap_start([self.rest], block, 1, 1, 4), 1)
+
+
+class HeldUnisonTest(unittest.TestCase):
+    def setUp(self):
+        def note(x, place, direction, hollow=False):
+            stem = dict(x=x + (5 if direction == 'up' else -5), direction=direction)
+            return dict(cx=x, x0=x - 5, x1=x + 5, place=place, hollow=hollow, dot=hollow,
+                        stems=[stem], tails={direction: 0})
+
+        self.notes = [note(40, -4, 'up'), note(59, -4, 'down', True),
+                      note(98, -3, 'up'), note(138, -2, 'up'),
+                      note(177, -1, 'up'), note(178, -5, 'down')]
+
+    def first(self, bars=()):
+        plan = staff_columns(dict(x0=0, x1=220), self.notes, bars, 10)
+        return [n['length'] for n in plan[0][0]]
+
+    def test_dotted_half_under_three_quarters(self):
+        self.assertEqual(self.first(), [1, 3])
+
+    def test_separate_delayed_entry(self):
+        self.assertEqual(self.first([49]), [1])
+        self.notes[-1]['cx'] += 18
+        self.assertEqual(self.first(), [1])
+
+    def test_require_the_first_pitch_and_full_duration(self):
+        self.notes[1]['place'] = -6
+        self.assertEqual(self.first(), [1])
+        self.notes[1]['place'] = -4
+        self.notes.pop(2)
+        self.assertEqual(self.first(), [1])

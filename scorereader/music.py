@@ -561,6 +561,27 @@ def meter_change_bar(cx: float, edges: list[float], note_xs: list[float], space:
     return m_idx
 
 
+def _opening_unison(measure: list[dict], space: float) -> bool:
+    """Check a quarter beside a longer note on the same pitch at the start of the bar."""
+    if len(measure) < 5:
+        return False
+    upper, lower = measure[:2]
+    if (upper['voice'] != 1 or lower['voice'] != 2 or upper['place'] != lower['place']
+            or upper['length'] != 1 or lower['length'] not in (2, 3)
+            or upper['stem_x'] is None or lower['stem_x'] is None
+            or not upper['x'] < upper['stem_x'] < lower['stem_x'] < lower['x']
+            or lower['stem_x'] - upper['stem_x'] > space or lower['x'] - upper['x'] > 2.1 * space):
+        return False
+    # The upper quarters must fill the duration of the lower note before both voices enter again.
+    end = 1 + int(lower['length'])
+    run = measure[2:end]
+    if (len(measure) < end + 2 or run[0]['x'] - lower['x'] < 1.6 * space
+            or any(n['voice'] != 1 or n['length'] != 1 or n['stem_x'] is None for n in run)):
+        return False
+    following = [n for n in measure[end:] if n['x'] - measure[end]['x'] < COLUMN * space and not n.get('rest')]
+    return {n['voice'] for n in following} == {1, 2}
+
+
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
                   rests: list[dict] | None = None, bar_beats: Fraction | None = None,
                   meter_changes: list[tuple[float, tuple[int, int, str | None]]] | None = None) -> list[list[list[dict]]]:
@@ -647,6 +668,8 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 # Opposing flags can displace a dotted chord beyond the usual column width.
                 paired = event['head'].get('paired_attack')
                 same_attack = paired is not None and all(other['head'].get('paired_attack') == paired for other in column)
+                if len(column) == 1 and event is measure[1] and _opening_unison(measure, space):
+                    same_attack = True
                 same_stem = any(other['voice'] == event['voice'] and other['stem_x'] is not None
                                 and event['stem_x'] is not None and abs(other['stem_x'] - event['stem_x']) <= 0.3 * space
                                 for other in column)
