@@ -173,6 +173,18 @@ def _interior_repeats(grey, staff, index):
                 break
 
 
+def replaces_prefix(full: dict, part: dict, space: float) -> bool:
+    """Keep the complete repeat instruction when word OCR stops before a quoted title."""
+    if not full.get('section_repeat') or part['mark'] != 'repeat' or full['staff'] != part['staff']:
+        return False
+    command, quote, _ = full['text'].partition(' “')
+    if not quote or command.rstrip(':,') != part['text'].rstrip('.:,'):
+        return False
+    left, top, right, bottom = full['box']
+    x, y, end, base = part['box']
+    return abs(x - left) < space and end < right and min(base, bottom) > max(y, top)
+
+
 def read(grey, staves, space, words):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize

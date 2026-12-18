@@ -1957,6 +1957,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
 
         navigation = scan_navigation.read(layers['grey'], staves, layers['space'], words)
         for mark in chain(_highlighted_counts(layers['grey'], staves, layers['space']), navigation):
+            if mark.get('section_repeat'):
+                directions = [m for m in directions if not scan_navigation.replaces_prefix(mark, m, layers['space'])]
             if mark.get('text') == '3X':
                 directions = [m for m in directions
                               if not scan_counts.clipped_copy(m, mark, layers['grey'], layers['space'])]

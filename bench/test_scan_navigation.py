@@ -13,6 +13,15 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_full_title_replaces_a_partial_repeat_on_the_same_line(self):
+        part = dict(mark='repeat', text='Repeat First Sticheron.', staff=0, box=[50, 290, 200, 310])
+        full = dict(part, text='Repeat First Sticheron: “Let us pray . . .”', section_repeat=True,
+                    box=[51, 291, 460, 307])
+        self.assertTrue(scan_navigation.replaces_prefix(full, part, 10))
+        for other in (dict(part, staff=1), dict(part, text='Repeat Second Sticheron.'),
+                      dict(part, box=[50, 245, 200, 267]), dict(part, box=[214, 290, 375, 310])):
+            self.assertFalse(scan_navigation.replaces_prefix(full, other, 10))
+
     def test_count_on_the_right_of_a_short_staff(self):
         self.grey[102:117, 541:673] = 0
         with patch('scorereader.ocr.available', return_value=True):
