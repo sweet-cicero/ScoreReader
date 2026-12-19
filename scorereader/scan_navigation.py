@@ -341,6 +341,75 @@ def _interior_repeats(grey, staff, index, first):
                 break
 
 
+def _ending_captions(grey, staff):
+    """Find short captions above the barlines of a handwritten staff."""
+    space = staff['space']
+    left = max(0, round(staff['x0'] + 3 * space))
+    top = max(0, round(staff['rows'][0] - 2.8 * space))
+    patch = grey[top:round(staff['rows'][0] - 0.24 * space), left:round(staff['x1'])]
+    if not patch.size:
+        return
+    ink = patch < 160
+    columns = np.flatnonzero(ink.sum(axis=0) > 0.07 * space)
+    for run in np.split(columns, np.flatnonzero(np.diff(columns) > 1.47 * space) + 1):
+        if not run.size:
+            continue
+        x, end = int(run[0]), int(run[-1]) + 1
+        if not 6.8 * space < end - x < 11.2 * space:
+            continue
+        glyphs = ink[:, x:end]
+        rows = np.flatnonzero(glyphs.sum(axis=1) > 0.18 * space)
+        if not rows.size:
+            continue
+        y, bottom = int(rows[0]), int(rows[-1]) + 1
+        if y and space < bottom - y < 2.2 * space and 0.1 < glyphs[y:bottom].mean() < 0.5:
+            yield left + x, top + y, left + end, top + bottom
+
+
+def _ending_number(grey, box, staff, number):
+    """Check the ordinal and the word after it. A page crop can cut the top of the ordinal."""
+    x, y, right, bottom = box
+    space = staff['space']
+    pad = round(0.33 * space)
+    limit = round(staff['rows'][0] - 0.24 * space)
+    crop = grey[max(0, y - pad):min(bottom + pad, limit), x:right]
+    for border, scale in ((0, 1), (round(0.4 * space), 1.5)):
+        image = np.pad(crop, border, constant_values=255)
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        try:
+            text = ''.join(w[0].replace(' ', '') for w in ocr._line(image, lang='eng')).lower()
+        except OSError:
+            return False
+        if number == 1 and re.fullmatch(r'[1|l][s456]?[t7]ending', text):
+            return True
+        if (number == 2 and text.startswith('2n') and len(text) >= 8
+                and ocr._edit_dist(text[3:], 'ending') <= (3 if text[2] == 'd' else 2)):
+            return True
+    return False
+
+
+def _ending_pair(grey, staves):
+    """Match the two endings on one staff or across a system break."""
+    captions = []
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if (space < 6 or staff.get('thick', 0) < 0.18 * space
+                or sum(s.get('system') == staff.get('system') for s in staves) != 1):
+            continue
+        for box in _ending_captions(grey, staff):
+            edge = max((x for x in staff.get('barlines', ()) if x < box[0]), default=staff['x0'])
+            if box[0] - edge < 12 * space:
+                captions.append((i, box, space, edge))
+    for (i, first, _, _), (j, second, gap, end) in zip(captions, captions[1:]):
+        if i == j and not first[2] < end < second[0]:
+            continue
+        if i != j and (j != i + 1 or second[0] > staves[j]['x0'] + 12 * gap):
+            continue
+        if _ending_number(grey, first, staves[i], 1) and _ending_number(grey, second, staves[j], 2):
+            yield dict(_direction('1st ending', 'repeat', first, i, first[0]), pass_number=1)
+            yield dict(_direction('2nd ending', 'repeat', second, j, second[0]), pass_number=2)
+
+
 def replaces_prefix(full: dict, part: dict, space: float) -> bool:
     """Keep the complete repeat instruction when word OCR stops before a quoted title."""
     if not full.get('section_repeat') or part['mark'] != 'repeat' or full['staff'] != part['staff']:
@@ -357,6 +426,7 @@ def read(grey, staves, space, words):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
 
+    yield from _ending_pair(grey, staves)
     for i in range(len(staves) - 1):
         if fine := _fine_after_bar(grey, staves, space, i):
             yield fine

@@ -83,7 +83,7 @@ _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.
 _SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
 _ENDING_LABEL = re.compile(
     r'(?:(?:intermediate|final|original|alternate|alternative|typical|optional|o?ikos|for the|prior to final|'
-    r'optional third|final refrain|alternate first|third|final & third|for the final|2nd|3rd) ending|'
+    r'optional third|final refrain|alternate first|third|final & third|for the final|1st|2nd|3rd) ending|'
     r'final (?:time|refrain|phrase|cadence|response)|finale|first time endings|'
     r'alternate melody [(]for the third time[)]|alternat(?:e|ive) ending (?:- sticheron [1-9]|'
     r'[1-9] [(][a-z .’‘-]+[)]|by [a-z .’‘-]+)|'

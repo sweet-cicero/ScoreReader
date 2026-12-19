@@ -211,6 +211,50 @@ def _section_bars(ink, staff, notes, edges):
                       and all(abs(s['x'] - x) >= 0.4 * space for h in notes for s in h['stems'])]
 
 
+def _last_double(ink, staff, notes):
+    """Find two tilted strokes after the last note when the ruled staff continues past the music."""
+    space = staff['space']
+    if not notes or staff.get('end_bar', True):
+        return None
+    last = max(h['cx'] for h in notes)
+    if staff['x1'] - last < 8 * space:
+        return None
+    left = round(last + 1.3 * space)
+    right = round(min(staff['x1'] - 3 * space, last + 7 * space))
+    centers = []
+    for y in staff['rows'][:-1]:
+        strip = ink[round(y + 0.25 * space):round(y + 0.75 * space), left:right]
+        if not strip.size:
+            return None
+        profile = strip.mean(axis=0)
+        peaks = _pairs(profile > 0.72, profile, space, left)
+        if len(peaks) != 1:
+            return None
+        centers.extend(peaks)
+    if len(centers) == 4 and max(centers) - min(centers) < 0.35 * space:
+        return sum(centers) / 4
+    return None
+
+
+def _last_measure(ink, staff, notes, edges):
+    """Check for a broad barline before an ending on a partly empty staff."""
+    space = staff['space']
+    end = _last_double(ink, staff, notes)
+    if end is None:
+        return
+    for x, w in _thick_strokes(ink, staff, paired=False):
+        if (0.22 * space <= w <= 0.48 * space and 7 * space < end - x < 20 * space
+                and edges and x > max(edges) + 4 * space
+                and all(abs(x - h['cx']) > 1.3 * space for h in notes)
+                and any(1.3 * space < x - h['cx'] < 5 * space for h in notes)
+                and sum(x < h['cx'] < end for h in notes) >= 2
+                and all(abs(x - s['x']) > 0.4 * space for h in notes for s in h['stems'])):
+            edges.extend((x, end))
+            edges.sort()
+            staff.setdefault('double_barlines', []).append(end)
+            return
+
+
 def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
     """Check repeated barlines after the reader identifies noteheads and stems."""
     staves = layers['staves']
@@ -220,6 +264,7 @@ def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
             continue
         if layers.get('_handwritten_page') and staff.get('thick', 0) >= 0.15 * space:
             notes = [h for h in heads if h['staff'] == i]
+            _last_measure(layers['ink'], staff, notes, bars[i])
             for x in _section_bars(layers['ink'], staff, notes, bars[i]):
                 if all(abs(x - edge) > 0.9 * space for edge in bars[i]):
                     bars[i].append(x)

@@ -91,6 +91,25 @@ class MarginalNavigationTest(unittest.TestCase):
             mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
             self.assertEqual((mark['text'], mark['target_x']), ('3 times', 520))
 
+    def test_two_ending_captions_over_separate_measures(self):
+        self.staff.update(thick=2, barlines=[110, 255])
+        for x in (132, 196, 292, 355):
+            self.grey[60:76, x:x + 5] = 0
+        for x in (146, 166, 183, 305, 323, 339):
+            self.grey[64:76, x:x + 7] = 0
+        for x in (132, 292):
+            self.grey[58:60, x:x + 70] = 0
+        with patch('scorereader.ocr._line', side_effect=[[('1st ending', 0, 70, 95)], [('2nd ending', 0, 68, 94)]]):
+            marks = list(scan_navigation._ending_pair(self.grey, [self.staff]))
+        self.assertEqual([(m['text'], m['pass_number']) for m in marks], [('1st ending', 1), ('2nd ending', 2)])
+        note = dict(step='E', octave=4, midi=64, alter=0, onset=0, length=4, voice=1)
+        bars = [dict(notes=[dict(note, x=x)], key=0, clef='G') for x in (80, 145, 278)]
+        records = markings.attach([self.staff], {0: bars}, marks)
+        self.assertEqual([(m['bar'], m['onset']) for m in records], [(1, 0), (2, 0)])
+        self.assertEqual(check_exports([bars], {}), {})
+        self.grey[:, 260:] = 255
+        self.assertFalse(list(scan_navigation._ending_pair(self.grey, [self.staff])))
+
     def test_count_on_the_right_of_a_short_staff(self):
         self.grey[102:117, 541:673] = 0
         with patch('scorereader.ocr.available', return_value=True):

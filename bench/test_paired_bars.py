@@ -68,6 +68,23 @@ class PairedBarsTest(unittest.TestCase):
         align([])
         self.assertEqual(edges[1], [])
 
+    def test_first_ending_before_unused_staff_lines(self):
+        staff = self.staves[0]
+        staff.update(thick=4, end_bar=False)
+        self.layers.update(staves=[staff], _handwritten_page=True)
+        self.ink[40:121, 220:226] = 1
+        for x in (450, 460):
+            self.ink[40:121, x:x + 3] = 1
+        heads = [dict(staff=0, cx=x, stems=[], hollow=False) for x in (166, 306, 380)]
+        edges = {0: [130]}
+        restore_single_bars(self.layers, heads, edges)
+        self.assertEqual(edges[0], [130, 222.5, 456])
+        self.assertEqual(staff['double_barlines'], [456])
+        self.ink[90:121, 460:463] = 0
+        edges = {0: [130]}
+        restore_single_bars(self.layers, heads, edges)
+        self.assertEqual(edges[0], [130])
+
     def test_whole_note_before_a_new_section(self):
         staff = self.staves[0]
         staff.update(thick=3.5)
