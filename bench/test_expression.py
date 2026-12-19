@@ -306,6 +306,8 @@ class ExpressionTest(unittest.TestCase):
         from bench.audit_markings import check_exports
 
         for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo'),
+                           ('Full Choir', 'tutti'), ('(Unison)', 'unison'),
+                           ('Unison, ISON = G', 'unison'), ('Unison Ison=G', 'unison'),
                            ('(optional solo)', 'solo'), ('(may be sung as a solo)', 'solo'),
                            ('Chanter (solo)', 'solo'), ('( tutti )', 'tutti'),
                            ('(stagger breathing)', 'stagger-breathing'),
@@ -319,6 +321,11 @@ class ExpressionTest(unittest.TestCase):
             event, = markings.attach(_STAVES, {0: bars}, [mark])
             self.assertEqual((event['mark'], event['text'], event['onset']), (name, text, 1))
             self.assertEqual(check_exports([bars], {}), {})
+
+    def test_singer_cue_excludes_a_role_heading_and_a_lyric(self):
+        self.assertEqual(expression.vector([_word('Full', 60), _word('Choir:', 85)], _STAVES), [])
+        self.assertEqual(expression.vector([_word('in', 135), _word('unison', 160)], _STAVES), [])
+        self.assertEqual(expression.vector([_word('unison', 160, 165)], _STAVES), [])
 
     def test_full_choir_after_a_tied_solo_note(self):
         tied = dict(x=120, voice=1, onset=0, length=1, tie_stop=True)

@@ -80,7 +80,7 @@ BYZANTINE_TEMPOS = {
 }
 BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
 SINGER_CUES = {
-    'solo': 'solo', 'tutti': 'tutti', 'echo': '(echo)', 'chanter': 'Chanter',
+    'solo': 'solo', 'tutti': 'tutti', 'unison': 'Unison', 'echo': '(echo)', 'chanter': 'Chanter',
     'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
 }
 DIRECTIONS = {

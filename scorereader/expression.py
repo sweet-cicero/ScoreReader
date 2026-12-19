@@ -15,6 +15,7 @@ _NAMES.update({
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
     'slowly (in 4)': 'slowly', 'not too fast (beat quarters)': 'not-too-fast',
     'joyfully (in one)': 'joyfully', 'majestic, with marked rhythm': 'majestic',
+    'full choir': 'tutti',
     'optional solo': 'solo', 'may be sung as a solo': 'solo', 'chanter (solo)': 'solo',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
     'modᵗᵒ': 'moderato', 'modto': 'moderato',
@@ -177,6 +178,8 @@ def normalize(text: str) -> str | None:
         return 'tenuto-text'
     if text.lower() == 'rit:':
         return 'ritardando'
+    if re.fullmatch(r'unison,? ison *= *[a-g][♯♮♭]?', text, re.I):
+        return 'unison'
     if text.lower() == '(echo)':
         return 'echo'
     if re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', text, re.I):
@@ -302,6 +305,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and not (repeat and token == '×')
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
+                           and not (key == 'unison' and token == '=' and words[-1].lower() == 'ison')
                            and token != '&'
                            and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
                            and not (token == '-' and ending_label(' '.join(words)))
@@ -368,7 +372,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         return True
     if mark in SINGER_CUES:
         # A staff name such as "Soprano solo" or a verse heading can include a cue word.
-        if word['text'].endswith(':'):
+        if row[end - 1]['text'].endswith(':'):
             return True
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
@@ -1027,9 +1031,11 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 opening = index == 0 and mark in _TEMPOS and _opening(x0, x1, y, staff, space)
                 if space <= 0:
                     continue
+                # A dynamic can sit between the staff and the ison pitch in a unison cue.
+                cue_height = 7 if mark == 'unison' and '=' in text else 5.5
                 # The piano can repeat the echo instruction between the two staves.
                 if mark in SINGER_CUES and not (staff['x0'] + space < x < staff['x1'] and (
-                        0.5 * space <= lines[0] - y <= 5.5 * space
+                        0.5 * space <= lines[0] - y <= cue_height * space
                         or mark in ('echo', 'tutti') and 0.5 * space <= y - lines[4] <= 5.5 * space)):
                     continue
                 if mark == 'tenuto-text' and not 0.45 * space <= lines[0] - y <= 5.5 * space:
