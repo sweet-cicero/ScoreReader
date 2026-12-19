@@ -22,6 +22,7 @@ outside the staves.
 from __future__ import annotations
 
 import cv2
+import cv2
 import numpy as np
 
 from .staves import _blank, faint_lines, ink_mask, line_ink, line_y
@@ -420,6 +421,28 @@ def _mean_row(points: list, left: float, right: float) -> float:
     return float(np.mean([line_y(points, x) for x in np.linspace(left, right, 9)]))
 
 
+def _ruled_footer(ink, staff):
+    """Check for a page ornament across an unused staff after the last system."""
+    width = staff['right'] - staff['left']
+    space = staff['space']
+    if width < 30 * space:
+        return False
+    mid = (staff['left'] + staff['right']) / 2
+    left, right = round(mid - 0.1 * width), round(mid + 0.1 * width)
+    if not (_blank(ink, dict(staff, right=left)) and _blank(ink, dict(staff, left=right))):
+        return False
+    # A centered rest or a lone note does not extend beyond both sides of the staff.
+    top = round(line_y(staff['lines'][0], mid) - 3 * space)
+    bottom = round(line_y(staff['lines'][4], mid) + 1.25 * space)
+    if top < 0 or bottom > ink.shape[0] or bottom <= top:
+        return False
+    patch = ink[top:bottom, left:right].astype(np.uint8)
+    if not patch.size:
+        return False
+    stats = cv2.connectedComponentsWithStats(patch)[2][1:]
+    return any(h == len(patch) and area > space * space * 10 for _, _, _, h, area in stats)
+
+
 def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -> tuple[list[dict], list[list[int]]]:
     """(staves, systems) with the staves that the copy lost.
 
@@ -506,6 +529,9 @@ def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) 
         if best:
             added += [(number, staff) for staff in best[1]]
     if not added:
+        if (len(whole) >= 2 and len(whole) == len(systems) - 1 and systems[-1] == [len(staves) - 1]
+                and _ruled_footer(ink, staves[-1])):
+            return staves[:-1], systems[:-1]
         return staves, systems
     owner = {id(staves[index]): number for number, system in enumerate(systems) for index in system}
     owner.update({id(staff): number for number, staff in added})

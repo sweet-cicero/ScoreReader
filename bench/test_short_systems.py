@@ -11,6 +11,22 @@ from scorereader import cli
 
 
 class SystemLinkTest(unittest.TestCase):
+    def test_ignore_a_footer_ornament_on_an_unused_staff(self):
+        from scorereader.systems import _ruled_footer
+
+        ink = np.zeros((220, 680), np.uint8)
+        staff = dict(left=40, right=640, space=12, lines=[])
+        for y in range(100, 149, 12):
+            ink[y, 40:641] = 1
+            staff['lines'].append([(40, y), (640, y)])
+        cv2.circle(ink, (340, 124), 6, 1, -1)
+        self.assertFalse(_ruled_footer(ink, staff))
+        for y in (60, 88, 116, 144):
+            cv2.ellipse(ink, (340, y), (24, 18), 0, 0, 360, 1, 3)
+        self.assertTrue(_ruled_footer(ink, staff))
+        cv2.circle(ink, (135, 118), 8, 1, -1)
+        self.assertFalse(_ruled_footer(ink, staff))
+
     def test_continuous_choir_line_with_a_mark_above_it(self):
         from scorereader.systems import group_staves
 
