@@ -9467,7 +9467,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         _rests_mod.restore_last_rests(layers, bars, heads, all_rests)
     heads.extend(paired_notes.recover(layers, heads, bars))
     heads.extend(paired_notes.held_notes(layers, heads, bars, holds, all_rests))
-    from . import scan_chords
+    from . import ocr, scan_chords, scan_navigation
+    if layers.get('_handwritten_page') and ocr.program():
+        ending_rows = [dict(staff, barlines=bars.get(i, ())) for i, staff in enumerate(staves)]
+        layers['ending_captions'] = list(scan_navigation.endings(grey, ending_rows))
+        heads = scan_navigation.without_numbers(heads, layers['ending_captions'])
     scan_chords.recover(layers, heads, bars)
     from . import ledger as _ledger_mod
     _ledger_mod.restore_quarters(layers, heads, bars, all_rests, nn_w)

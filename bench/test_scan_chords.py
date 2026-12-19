@@ -37,6 +37,28 @@ class ScanChordTest(unittest.TestCase):
             cv2.ellipse(self.ink, (x, y), (9, 2), -28, 0, 360, 0, -1)
         return [_head(94, -1, 'down', 1), _head(110, -1, 'up'), _head(109, -3, 'down', 1)]
 
+    def test_whole_note_in_the_last_measure_of_an_ending(self):
+        self.layers.update(_handwritten_page=True, _printed_photocopy=False)
+        self.staff['end_bar'] = True
+        cv2.ellipse(self.ink, (214, 140), (15, 10), 0, 0, 360, 1, 4)
+        self.ink[138:143] = 1
+        self.ink[60:143, 296:300] = 1
+        heads = [_head(80, 2)]
+        for _ in range(2):
+            scan_chords.recover(self.layers, heads, {0: [125]})
+        self.assertEqual(len(heads), 2)
+        self.assertEqual((heads[-1]['place'], heads[-1]['hollow'], heads[-1]['stems']), (-4, True, []))
+        self.assertAlmostEqual(heads[-1]['cx'], 214, delta=1)
+
+        for row in ([_head(178, 1)], []):
+            count = len(row)
+            scan_chords.recover(self.layers, row, {0: [125] if row else []})
+            self.assertEqual(len(row), count)
+        self.ink[78:142, 228:231] = 1
+        row = []
+        scan_chords.recover(self.layers, row, {0: [125]})
+        self.assertEqual(row, [])
+
     def test_chord_with_a_break_in_the_staff_line(self):
         # A small gap through the staff line connects the openings of two whole notes.
         self.staff['system'] = 0

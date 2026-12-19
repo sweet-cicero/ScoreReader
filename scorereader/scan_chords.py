@@ -128,8 +128,51 @@ def _sharp_gap(ink: np.ndarray, space: float, note: dict, chord: list[dict]) -> 
                for x, y, w, h, fill in holes)
 
 
+def _ending_whole(ink, staff, i, notes, edges):
+    """Check an empty final measure for a wide whole note on a staff line."""
+    space, end = staff['space'], staff['x1']
+    start = max((x for x in edges if x < end - space), default=staff['x0'])
+    if (space < 10 or not staff.get('end_bar') or not 5 * space <= end - start <= 14 * space
+            or any(n['cx'] > start for n in notes)):
+        return None
+    left, right = round(start + space), round(end - space)
+    matches = []
+    for row, y in enumerate(staff['rows']):
+        top = round(y - 0.85 * space)
+        crop = ink[max(0, top):round(y + 0.85 * space), left:right]
+        if not crop.size or top < 0:
+            continue
+        stats = cv2.connectedComponentsWithStats((crop == 0).astype(np.uint8))[2]
+        # The staff line divides the enclosed white area in two.
+        holes = sorted((top + v + h / 2, left + x + w / 2, w, size) for x, v, w, h, size in stats[1:].tolist()
+                       if x and v and x + w < crop.shape[1] and v + h < crop.shape[0]
+                       and 0.92 * space < w < 1.8 * space and 0.12 * space < h < 0.43 * space
+                       and size > 0.48 * w * h)
+        if len(holes) != 2:
+            continue
+        (above, u, w, a), (below, v, width, b) = holes
+        x = (u + v) / 2
+        if (abs(u - v) > 0.18 * space or abs(w - width) > 0.22 * space
+                or not 0.08 * space < min(y - above, below - y) <= max(y - above, below - y) < 0.4 * space
+                or min(end - x, x - start) < 2 * space):
+            continue
+        # Reject a half note with a stem on either side.
+        column = ink[max(0, round(y - 1.5 * space)):round(y + 1.5 * space),
+                     round(x - 1.25 * space):round(x + 1.25 * space)]
+        if column.size and column.sum(axis=0).max() < 1.72 * space:
+            matches.append(_whole(staff, i, x, y, 4 - 2 * row, (a + b) / (1.6 * space ** 2)))
+    return matches[0] if len(matches) == 1 else None
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
-    """Correct printed chords before the reader groups notes by onset."""
+    """Recover whole notes and correct chords before the reader groups notes by onset."""
+    if layers.get('_handwritten_page') and layers.get('ink') is not None:
+        for i, staff in enumerate(layers['staves']):
+            if sum(s.get('system') == staff.get('system') for s in layers['staves']) != 1:
+                continue
+            row = [n for n in heads if n['staff'] == i]
+            if note := _ending_whole(layers['ink'], staff, i, row, bars.get(i, ())):
+                heads.append(note)
     if not layers.get('_printed_photocopy') or layers.get('ink') is None:
         return
     ink = layers['ink']

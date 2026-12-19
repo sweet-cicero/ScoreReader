@@ -2028,7 +2028,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if exe and layers.get('grey') is not None:
         from itertools import chain
 
-        navigation = scan_navigation.read(layers['grey'], staves, layers['space'], words)
+        navigation = scan_navigation.read(layers['grey'], staves, layers['space'], words, layers.get('ending_captions'))
         for mark in chain(_highlighted_counts(layers['grey'], staves, layers['space']), navigation):
             if mark.get('section_repeat'):
                 directions = [m for m in directions if not scan_navigation.replaces_prefix(mark, m, layers['space'])]

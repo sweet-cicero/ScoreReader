@@ -91,6 +91,36 @@ class MarginalNavigationTest(unittest.TestCase):
             mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
             self.assertEqual((mark['text'], mark['target_x']), ('3 times', 520))
 
+    def test_handwritten_endings_require_a_matching_word(self):
+        a = dict(self.staff, system=0, thick=2, top=20)
+        b = dict(a, system=1, rows=[280, 290, 300, 310, 320], top=210)
+        for x, y, number in [(385, 60, 1), (88, 260, 2)]:
+            self.grey[y:y + 14, x:x + (4 if number == 1 else 10)] = 0
+            self.grey[y:y + 8, x + 14:x + 25] = 0
+            for j in range(6):
+                offset = x + 35 + 9 * j
+                self.grey[y:y + 12, offset:offset + 6] = 0
+        with patch('scorereader.ocr._line', return_value=[('ehding', 0, 50, 82)]):
+            first, second = scan_navigation.endings(self.grey, [a, b])
+            self.assertEqual((first['staff'], first['pass_number'], first['target_x']), (0, 1, 385))
+            self.assertEqual((second['staff'], second['pass_number'], second['target_x']), (1, 2, 88))
+        with patch('scorereader.ocr._line', return_value=[('praise', 0, 50, 82)]):
+            self.assertFalse(list(scan_navigation.endings(self.grey, [a, b])))
+        with patch('scorereader.ocr._line', side_effect=OSError):
+            self.assertFalse(list(scan_navigation.endings(self.grey, [a, b])))
+        self.grey[260:274] = 255
+        with patch('scorereader.ocr._line', return_value=[('1st ending', 0, 80, 99)]):
+            a['barlines'] = [360]
+            only, = scan_navigation.endings(self.grey, [a, b])
+            self.assertEqual((only['staff'], only['pass_number']), (0, 1))
+
+    def test_remove_only_a_head_and_stem_inside_an_ending_number(self):
+        heading = dict(staff=1, box=[87, 260, 171, 274])
+        two = dict(staff=1, cx=92, cy=271, stems=[dict(end=260)], hollow=False)
+        real = [dict(two, staff=0), dict(two, cx=141), dict(two, stems=[dict(end=306)]),
+                dict(two, hollow=True), dict(two, cy=298)]
+        self.assertEqual(scan_navigation.without_numbers([two] + real, [heading]), real)
+
     def test_two_ending_captions_over_separate_measures(self):
         self.staff.update(thick=2, barlines=[110, 255])
         for x in (132, 196, 292, 355):

@@ -410,6 +410,32 @@ def _ending_pair(grey, staves):
             yield dict(_direction('2nd ending', 'repeat', second, j, second[0]), pass_number=2)
 
 
+def endings(grey, staves):
+    """Keep explicit ordinal readings when the same caption matches both checks."""
+    from . import scan_endings
+
+    pairs = list(_ending_pair(grey, staves))
+    yield from pairs
+    for i, number, box in scan_endings.detect(grey, staves, {m['staff'] for m in pairs}):
+        label = '1st ending' if number == 1 else '2nd ending'
+        staff = staves[i]
+        target = staff['x0'] if box[1] < staff.get('top', 0) else box[0]
+        yield dict(_direction(label, 'repeat', box, i, target), pass_number=number)
+
+
+def without_numbers(heads, captions):
+    """Discard a false note if both its head and its stem lie in an ending number."""
+    removed = set()
+    for mark in captions:
+        x, y, right, bottom = mark['box']
+        for head in heads:
+            if (head['staff'] == mark['staff'] and x <= head['cx'] <= x + 0.2 * (right - x)
+                    and y <= head['cy'] <= bottom and head['stems'] and not head['hollow']
+                    and all(y <= s.get('end', -1) <= bottom for s in head['stems'])):
+                removed.add(id(head))
+    return [h for h in heads if id(h) not in removed] if removed else heads
+
+
 def replaces_prefix(full: dict, part: dict, space: float) -> bool:
     """Keep the complete repeat instruction when word OCR stops before a quoted title."""
     if not full.get('section_repeat') or part['mark'] != 'repeat' or full['staff'] != part['staff']:
@@ -422,11 +448,11 @@ def replaces_prefix(full: dict, part: dict, space: float) -> bool:
     return abs(x - left) < space and end < right and min(base, bottom) > max(y, top)
 
 
-def read(grey, staves, space, words):
+def read(grey, staves, space, words, captions=None):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
 
-    yield from _ending_pair(grey, staves)
+    yield from endings(grey, staves) if captions is None else captions
     for i in range(len(staves) - 1):
         if fine := _fine_after_bar(grey, staves, space, i):
             yield fine
