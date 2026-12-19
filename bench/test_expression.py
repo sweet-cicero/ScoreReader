@@ -755,6 +755,17 @@ class ExpressionTest(unittest.TestCase):
         short, = expression.vector([_word('(Repeat)', 440)], _STAVES)
         self.assertEqual(short['target_x'], 500)
 
+    def test_repeat_after_a_verse_before_the_alternate_ending(self):
+        staves = _STAVES + [dict(x0=20, x1=400, lines=[300, 310, 320, 330, 340])]
+        words = [_word(t, 270 + i * 25, 247) for i, t in enumerate(('now', '...', '(and', 'repeat)'))]
+        mark, = expression.vector(words, staves)
+        self.assertEqual((mark['text'], mark['staff'], mark['target_x']), ('(and repeat)', 0, 500))
+        self.assertEqual(expression.without_markings(words, [mark]), words[:2])
+        bars = {0: [dict(notes=[dict(x=385, onset=4, voice=1, length=3)])]}
+        event, = markings.attach(staves, bars, [mark])
+        self.assertEqual((event['mark'], event['placement'], event['onset']), ('repeat', 'below', 7))
+        self.assertEqual(expression.vector(words[-2:], staves[1:]), [])
+
     def test_numbered_repeat_between_verses(self):
         label = dict(mark='repeat', staff=0, x=160, y=420, target_x=500, text='Repeat verse 1')
         self.assertIsNone(dynamics._staff(_STAVES, label))

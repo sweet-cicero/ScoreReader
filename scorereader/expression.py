@@ -106,7 +106,7 @@ def ending_label(text: str) -> bool:
 
 _SECTION_REPEAT = re.compile(
     r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
-    r'|\(repeat “[^”]+” on (?:the )?previous page\)', re.I)
+    r'|\(repeat “[^”]+” on (?:the )?previous page\)|\(and repeat\)', re.I)
 _MARGIN_REPEAT = re.compile(
     r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
 _NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
@@ -452,7 +452,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
                 and _key(word['text']) == 'repeat' and end > i + 1
                 and any(_key(w['text']) in ('read', 'intone') for w in row[:i])):
             return False
-        if (_key(word['text']) in ('sing', 'sung') and before
+        if (_key(word['text']) in ('sing', 'sung', 'and') and before
                 and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
             if _ison_before_count(row, i):
                 return False
@@ -536,7 +536,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
                 continue
             if lines[4] < y <= lines[4] + 15 * space:
                 return dict(target_x=staff['x1'], staff=i, section_repeat=True)
-            if not i and lines[0] - 14 * space <= y < lines[0]:
+            if not i and text.lower() != '(and repeat)' and lines[0] - 14 * space <= y < lines[0]:
                 return dict(target_x=staff['x0'], staff=i, section_repeat=True)
         return None
     if _NEXT_ENDING.fullmatch(text):
@@ -893,7 +893,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 continue
             if key == 'alleluia' and (i + 1 == len(row) or not _COUNT.fullmatch(row[i + 1]['text'])):
                 continue
-            if key not in _STARTS and not _numeric_start(word['text'], row, i):
+            if key not in _STARTS and word['text'].lower() != '(and' and not _numeric_start(word['text'], row, i):
                 continue
             if margin := _margin_repeat(rows, row_num, word, staves):
                 marks.append(margin)
