@@ -145,6 +145,59 @@ def _fine_after_bar(grey, staves, space, i):
     return dict(_direction('Fine', 'fine', box, i, edge), after_note=True)
 
 
+def _vertical_count(grey, staff, space):
+    """Read a number and five capital letters in a column beside the repeat bar."""
+    left = round(staff['x1'] + 0.15 * space)
+    top = max(0, round(staff['rows'][4] - 2 * space))
+    strip = grey[top:top + round(13 * space), left:left + round(4.5 * space)]
+    if not strip.size:
+        return None
+    boxes = cv2.connectedComponentsWithStats((strip < 160).astype(np.uint8))[2][1:]
+    letters = sorted([(x, y, w, h) for x, y, w, h, n in boxes.tolist()
+                      if 0.17 * space < w < 1.9 * space and 0.65 * space < h < 2.2 * space
+                      and n > 0.17 * w * h], key=lambda q: q[1])
+    if len(letters) != 6 or letters[2][2] > 0.66 * letters[1][2]:
+        return None
+    for a, b in zip(letters, letters[1:]):
+        if not 0 <= b[1] - a[1] - a[3] < 1.1 * space or abs(a[0] - b[0]) > 0.85 * space:
+            return None
+    # Place the letters on one baseline for the word reader.
+    height = max(h for _, _, _, h in letters)
+    pieces = [np.pad(strip[y:y + h, x:x + w], ((height - h, 0), (3, 3)), constant_values=255)
+              for x, y, w, h in letters]
+    pieces.insert(1, np.full((height, height // 3), 255, np.uint8))
+    image = np.pad(np.hstack(pieces), 12, constant_values=255)
+    try:
+        text = ''.join(word[0] for word in ocr._line(image, lang='eng', psm='7'))
+    except OSError:
+        return None
+    # The narrow I can merge with a handwritten M.
+    count = re.fullmatch(r'([2-9])T[IMWV~]{1,3}E{1,2}S', text, re.I)
+    if count:
+        box = (left + min(x for x, _, _, _ in letters), top + letters[0][1],
+               left + max(x + w for x, _, w, _ in letters), top + letters[-1][1] + letters[-1][3])
+        return count[1] + ' TIMES', box
+    return None
+
+
+def _count_above(grey, staff, space):
+    """Check the short caption above the last notes of a repeated passage."""
+    top = max(0, round(staff['rows'][0] - 2.8 * space))
+    left = max(0, round(staff['x1'] - 12 * space))
+    strip = grey[top:round(staff['rows'][0] - 0.22 * space), left:round(staff['x1'])]
+    if not strip.size:
+        return None
+    x, y, w, h = cv2.boundingRect((strip < 165).astype(np.uint8))
+    if not (x and y and w + x < strip.shape[1] and y + h < strip.shape[0]
+            and 4.5 * space < w < 10 * space and space < h < 2.45 * space):
+        return None
+    box = (left + x, top + y, left + x + w, top + y + h)
+    text = _read(grey, box, space)
+    if re.fullmatch(r'[2-9] [t+]imes', text, re.I):
+        return text.replace('+', 't'), box
+    return None
+
+
 def _interior_repeats(grey, staff, index):
     """Read a word above a closing repeat or over the note before a pitch cue."""
     space = (staff['rows'][4] - staff['rows'][0]) / 4
@@ -211,6 +264,12 @@ def read(grey, staves, space, words):
         yield from _interior_repeats(grey, staff, i)
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
+        gap = (bottom - top) / 4
+        if gap >= 6 and any(kind == 'repeat_backward' and abs(edge - right) < 2 * gap
+                            for edge, kind in staff.get('repeat_edges', ())):
+            if count := _vertical_count(grey, staff, gap) or _count_above(grey, staff, gap):
+                text, box = count
+                yield _direction(text, 'repeat', box, i, right)
         if count := _short_repeat(grey, right, top, bottom, space):
             text, box = count
             yield _direction(text, 'repeat', box, i, right)

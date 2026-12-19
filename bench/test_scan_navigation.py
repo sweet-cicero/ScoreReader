@@ -22,6 +22,25 @@ class MarginalNavigationTest(unittest.TestCase):
                       dict(part, box=[50, 245, 200, 267]), dict(part, box=[214, 290, 375, 310])):
             self.assertFalse(scan_navigation.replaces_prefix(full, other, 10))
 
+    def test_vertical_pass_count_requires_the_full_column(self):
+        self.staff['repeat_edges'] = [(518, 'repeat_backward')]
+        for j in range(6):
+            left = 530 if j == 2 else 526
+            self.grey[115 + j * 15:126 + j * 15, left:535] = 0
+        with patch('scorereader.ocr._line', return_value=[('3', 0, 10, 90), ('Times', 15, 87, 86)]):
+            mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+            self.assertEqual((mark['text'], mark['target_x']), ('3 TIMES', 520))
+            self.grey[190:, :] = 255
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+
+    def test_handwritten_count_above_a_closing_repeat(self):
+        self.grey[56:73, 424:500] = 0
+        with patch.object(scan_navigation, '_read', return_value='3 +imes'):
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+            self.staff['repeat_edges'] = [(518, 'repeat_backward')]
+            mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+            self.assertEqual((mark['text'], mark['target_x']), ('3 times', 520))
+
     def test_count_on_the_right_of_a_short_staff(self):
         self.grey[102:117, 541:673] = 0
         with patch('scorereader.ocr.available', return_value=True):
