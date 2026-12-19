@@ -288,6 +288,22 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual(len(read()), 2)
         self.assertEqual(upper['voice'], 2)
 
+    def test_pair_of_short_pencil_commas_across_outer_lines(self):
+        grey = np.full_like(self.bare, 255)
+        for y in self.staff['rows']:
+            cv2.line(grey, (20, y), (830, y), 0, 2)
+        column = [dict(x=100, place=p, head=dict(cy=y), length=1, voice=v)
+                  for p, y, v in [(0, 140, 1), (-2, 160, 2)]]
+        upper = np.int32([(154, 83), (160, 93), (161, 100), (157, 113)])
+        lower = np.int32([(158, 170), (161, 181), (158, 190), (152, 197)])
+        cv2.polylines(grey, [upper], False, 135, 4)
+        self.assertEqual(paired_breaths(grey, self.staff, 0, [[column]]), [])
+        cv2.polylines(grey, [lower], False, 145, 4)
+        marks = paired_breaths(grey, self.staff, 0, [[column]])
+        self.assertEqual([(m['target_x'], m['y'] < 100) for m in marks], [(100, True), (100, False)])
+        cv2.line(grey, (157, 106), (157, 173), 0, 3)
+        self.assertEqual(paired_breaths(grey, self.staff, 0, [[column]]), [])
+
     def test_faint_comma_keeps_its_staff_between_verses(self):
         bare = np.pad(self.bare, ((0, 230), (0, 0)))
         lower = dict(self.staff, rows=[400, 420, 440, 460, 480])

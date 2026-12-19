@@ -75,7 +75,8 @@ def _breath_tick(piece: np.ndarray) -> bool:
             and 0.23 < piece[-end:].mean() < lobe - 0.12 and piece[-1].sum() <= 0.72 * w)
 
 
-def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, inset=0.15, extent=5.7):
+def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, inset=0.15, extent=5.7,
+                    crossing=False):
     """Measure each stroke in a band above or below the staff."""
     sp, top = staff['space'], staff['rows'][0]
     if below:
@@ -89,9 +90,11 @@ def _pencil_strokes(grey: np.ndarray, staff: dict, level: int, *, below=False, i
         return
     _, labels, stats, _ = cv2.connectedComponentsWithStats((band < level).astype(np.uint8))
     left, _, width, height, area = stats.T
-    keep = ((width >= 0.35 * sp) & (width <= 1.65 * sp) & (height >= 0.58 * sp)
+    # A line can hide most of a pencil comma. Check the rest of that stroke inside the staff.
+    min_height, max_fill = (0.42, 0.76) if crossing else (0.58, 0.65)
+    keep = ((width >= 0.35 * sp) & (width <= 1.65 * sp) & (height >= min_height * sp)
             & (height <= 2.55 * sp) & (left > staff['x0'] + 2 * sp) & (left < staff['x1'] + 3 * sp)
-            & (area > 0.17 * width * height) & (area < 0.65 * width * height))
+            & (area > 0.17 * width * height) & (area < max_fill * width * height))
     for k in np.flatnonzero(keep):
         x, y, w, h, n = map(int, stats[k])
         cx, cy = x + w / 2, y + start + h / 2
@@ -129,20 +132,52 @@ def _line_breath(bare: np.ndarray, staff: dict, x: float) -> tuple[float, float]
     return None
 
 
+def _crosses_line(grey: np.ndarray, x: float, line: float, sp: float, direction: int) -> bool:
+    """Check for a narrow stroke in the first space inside the staff."""
+    top, bottom = sorted(round(line + direction * d * sp) for d in (0.27, 0.68))
+    band = grey[top:bottom, max(0, round(x - 0.5 * sp)):round(x + 0.5 * sp)] < 235
+    return bool(band.size and 0.08 < band.mean() < 0.55 and band.any(axis=1).mean() >= 0.5)
+
+
+def _crossing_tail(grey: np.ndarray, staff: dict, x: float, shade: float) -> tuple[float, float] | None:
+    """Find the tail of the lower comma across the bottom line."""
+    sp, lines = staff['space'], staff['rows']
+    # Two flags on a chord can have the same shape. Check for a clear gap between the commas.
+    gap = grey[round(lines[1] + 0.22 * sp):round(lines[3] - 0.22 * sp),
+               max(0, round(x - 0.55 * sp)):round(x + 0.55 * sp)]
+    if not gap.size or (gap < 170).any(axis=1).mean() > 0.45:
+        return None
+    strokes = _pencil_strokes(grey, staff, 235, below=True, inset=0.25, crossing=True)
+    for bx, by, w, h, fill, value, curve, cut in strokes:
+        start, mid, turn, end = curve
+        if (cut and abs(x - bx) <= 0.72 * sp and abs(shade - value) <= 65 and value > 70
+                and 0.42 < h < 1.7 and 0.32 < w / h < 1.4 and 0.21 < fill < 0.68
+                and end < 0.4 and max(start, mid, turn) - end > 0.14
+                and _crosses_line(grey, bx, lines[4], sp, -1)):
+            return bx, by
+    return None
+
+
 def _paired_commas(grey: np.ndarray, staff: dict):
     """Find a comma for each voice on the same staff."""
     sp, top = staff['space'], staff['rows'][0]
     lower = None
     # Leave space for the top line when the staff curves across the page.
-    for x, y, w, h, fill, shade, profile, cut in _pencil_strokes(grey, staff, 235, inset=0.24):
+    for x, y, w, h, fill, shade, profile, cut in _pencil_strokes(grey, staff, 235, inset=0.24, crossing=True):
         lobe, neck, bend, tip = profile
-        if cut:
-            if not (0.54 < h < 2.2 and 0.22 < w / h < 1.4 and 0.17 < fill < 0.47
-                    and lobe < 0.46 and neck - lobe > 0.125 and bend > 0.53 and tip > 0.55):
+        if cut and not (0.58 <= h < 2.2 and 0.22 < w / h < 1.4 and 0.17 < fill < 0.47
+                        and lobe < 0.46 and neck - lobe > 0.125 and bend > 0.53 and tip > 0.55):
+            # The lobe starts to the left of the neck. The lower tail turns back to the left.
+            if not (0.42 < h < 1.4 and 0.55 < w / h < 1.3 and 0.34 < fill < 0.76 and shade > 75
+                    and lobe < 0.38 and tip - lobe > 0.12 and bend > lobe and tip > neck
+                    and _crosses_line(grey, x, top, sp, 1)):
                 continue
-        elif not (shade > 145 and 1.1 < h < 2.05 and 0.19 < w / h < 0.65 and 0.21 < fill < 0.54
-                  and lobe < 0.65 and neck - lobe > 0.12 and bend > 0.6 and 0.36 < tip < 0.8
-                  and 1.1 < (top - y) / sp < 2.4):
+            if tail := _crossing_tail(grey, staff, x, shade):
+                yield x, y, *tail
+            continue
+        if not cut and not (shade > 145 and 1.1 < h < 2.05 and 0.19 < w / h < 0.65 and 0.21 < fill < 0.54
+                            and lobe < 0.65 and neck - lobe > 0.12 and bend > 0.6 and 0.36 < tip < 0.8
+                            and 1.1 < (top - y) / sp < 2.4):
             continue
         if lower is None:
             lower = list(_pencil_strokes(grey, staff, 235, below=True))
