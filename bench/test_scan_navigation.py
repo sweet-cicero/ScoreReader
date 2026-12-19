@@ -51,6 +51,38 @@ class MarginalNavigationTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('E', 1, 31, 85)]):
             self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
 
+    def test_opening_pass_list_and_another_pass_after_the_repeat(self):
+        from scorereader.music import musicxml
+
+        self.staff['repeat_edges'] = [(310, 'repeat_backward')]
+        for x in (26, 46, 66):
+            self.grey[50:65, x:x + 9] = 0
+        for x, y in ((79, 52), (79, 60), (331, 59), (331, 67)):
+            self.grey[y:y + 4, x:x + 4] = 0
+        self.grey[56:74, 314:326] = 0
+
+        def read(patch, **kwargs):
+            return [('3:' if patch.shape[1] == 37 else '124', 1, 30, 90)]
+
+        with patch('scorereader.ocr._line', side_effect=read):
+            marks = list(scan_navigation.read(self.grey, [self.staff], 10, []))
+            self.assertEqual([m['text'] for m in marks], ['1, 2, 4:', '3:'])
+            self.grey[67:71, 331:335] = 255
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+        note = dict(step='D', octave=4, midi=62, alter=0, onset=0, length=4, voice=1)
+        bars = [dict(notes=[dict(note, x=120)], key=0, clef='G', repeat_backward=True),
+                dict(notes=[dict(note, x=335)], key=0, clef='G')]
+        records = markings.attach([self.staff], {0: bars}, marks)
+        self.assertEqual([(m['bar'], m['onset']) for m in records], [(0, 0), (1, 0)])
+        xml = musicxml([bars])
+        self.assertIsNone(expression.normalize('3, 1:'))
+        self.assertIsNone(expression.normalize('1, 1:'))
+        self.assertIn('time-only="1,2,4"', xml)
+        self.assertIn('time-only="3"', xml)
+        self.assertEqual(check_exports([bars], {}, xml), {})
+        self.assertIn('musicxml', check_exports([bars], {}, xml.replace('1,2,4', '1,2,3')))
+        self.assertEqual(check_split([bars], {}), {})
+
     def test_handwritten_count_above_a_closing_repeat(self):
         self.grey[56:73, 424:500] = 0
         with patch.object(scan_navigation, '_read', return_value='3 +imes'):

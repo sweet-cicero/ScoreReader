@@ -1935,6 +1935,9 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         elif symbol.tag == 'words':
                             from scorereader.expression import normalize
                             mark = normalize(symbol.text or '')
+                            if mark == 'repeat' and re.fullmatch(r'[1-9](?:, [1-9])+:', symbol.text):
+                                passes = symbol.text[:-1].split(', ')
+                                assert sound is not None and sound.get('time-only', '').split(',') == passes
                             if mark:
                                 markings.append(dict(item, mark=mark, text=symbol.text))
                             continue

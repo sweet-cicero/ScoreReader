@@ -218,7 +218,80 @@ def _count_above(grey, staff, space):
     return None
 
 
-def _interior_repeats(grey, staff, index):
+def _pass_number(grey, staff, edge, space):
+    """Read a digit and a colon just after the closing repeat."""
+    left = max(0, round(edge - 0.1 * space))
+    top = max(0, round(staff['rows'][0] - 2.85 * space))
+    patch = grey[top:round(staff['rows'][0] - 0.18 * space), left:left + round(3.7 * space)]
+    if not patch.size:
+        return None
+    stats = cv2.connectedComponentsWithStats((patch < 160).astype('uint8'))[2]
+    shapes = sorted((x, y, w, h) for x, y, w, h, n in stats[1:].tolist() if n > 0.05 * space ** 2)
+    if len(shapes) != 3:
+        return None
+    (x, y, w, h), a, b = shapes
+    if not (x > 0 and y > 0 and 1.1 * space < h < 2.25 * space and x + w < a[0]
+            and abs(a[0] - b[0]) < 0.2 * space and 0.45 * space < abs(a[1] - b[1]) < 1.2 * space
+            and all(0.2 * space < size < 0.7 * space for dot in (a, b) for size in dot[2:])):
+        return None
+    try:
+        text = ''.join(word[0] for word in ocr._line(patch, lang='eng'))
+    except OSError:
+        return None
+    if re.fullmatch(r'[2-8]:', text):
+        end = max(a[0] + a[2], b[0] + b[2])
+        return int(text[0]), (left + x, top + y, left + end, top + y + h)
+    return None
+
+
+def _pass_list(grey, staff, omitted):
+    """Check that an opening list skips the pass shown after the repeat."""
+    space = (staff['rows'][4] - staff['rows'][0]) / 4
+    if space < 6:
+        return None
+    left = max(0, round(staff['x0'] - 0.3 * space))
+    top = max(0, round(staff['rows'][0] - 3.5 * space))
+    patch = grey[top:round(staff['rows'][0] - 0.48 * space), left:left + round((3 * omitted + 1) * space)]
+    if not patch.size:
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((patch < 160).astype('uint8'))
+    digits = sorted((x, y, w, h, j) for j, (x, y, w, h, n) in enumerate(stats.tolist())
+                    if j and 0.35 * space < w < 1.4 * space and 1.1 * space < h < 1.8 * space
+                    and 0 < y < 0.85 * space and n > w * h * 0.15)
+    if len(digits) != omitted or any(not 1.35 * space < b[0] - a[0] < 3 * space
+                                    for a, b in zip(digits, digits[1:])):
+        return None
+    x, y, w, h, _ = digits[-1]
+    dots = [(u, v, dw, dh) for u, v, dw, dh, _ in stats[1:].tolist()
+            if x + w < u < x + w + space and y <= v <= y + h
+            and 0.2 * space < dw < 0.7 * space and 0.2 * space < dh < 0.7 * space]
+    if len(dots) != 2 or abs(dots[0][0] - dots[1][0]) > 0.2 * space:
+        return None
+    # Remove commas and any part of the clef that touches them before number recognition.
+    height = max(r[3] for r in digits)
+    images = [np.where(labels[v:v + dh, u:u + dw] == k, patch[v:v + dh, u:u + dw], 255)
+              for u, v, dw, dh, k in digits]
+    row = np.hstack([np.pad(im, ((height - im.shape[0], 0), (2, 2)), constant_values=255) for im in images])
+    try:
+        text = ''.join(word[0] for word in ocr._line(np.pad(row, 9, constant_values=255), lang='eng'))
+    except OSError:
+        return None
+    prefix = ''.join(map(str, range(1, omitted)))
+    if not text.startswith(prefix):
+        return None
+    if text[len(prefix):] != str(omitted + 1):
+        # A blunt pen can close the top of a five. Check its left stroke and the turn to the right.
+        start = np.argmax(images[-1] < 160, axis=1)
+        if (omitted + 1 != 5 or text[len(prefix):] not in ('8', 's', 'S')
+                or start[h // 4:h // 2 + 1].max() > 0.35 * w
+                or start[h // 2:round(0.75 * h)].max() < 0.55 * w):
+            return None
+    box = (left + digits[0][0], top + min(r[1] for r in digits),
+           left + max(u + dw for u, _, dw, _ in dots), top + max(r[1] + r[3] for r in digits))
+    return ', '.join(prefix + str(omitted + 1)) + ':', box
+
+
+def _interior_repeats(grey, staff, index, first):
     """Read a word above a closing repeat or over the note before a pitch cue."""
     space = (staff['rows'][4] - staff['rows'][0]) / 4
     y = staff['rows'][0]
@@ -226,6 +299,12 @@ def _interior_repeats(grey, staff, index):
         if (kind != 'repeat_backward' or space <= 0 or edge >= staff['x1'] - 6 * space
                 or edge <= staff['x0'] + 7 * space):
             continue
+        if label := _pass_number(grey, staff, edge, space):
+            number, box = label
+            if heading := _pass_list(grey, first, number):
+                yield _direction(heading[0], 'repeat', heading[1], 0, first['x0'])
+                yield dict(_direction(f'{number}:', 'repeat', box, index, box[2]), pass_number=number)
+                continue
         # A count can start above a thick bar and extend over the empty staff.
         left = max(0, round(edge - 0.25 * space))
         top = max(0, round(y - 2.75 * space))
@@ -297,7 +376,7 @@ def read(grey, staves, space, words):
             break
 
     for i, staff in enumerate(staves):
-        yield from _interior_repeats(grey, staff, i)
+        yield from _interior_repeats(grey, staff, i, staves[0])
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
         gap = (bottom - top) / 4

@@ -155,6 +155,9 @@ def normalize(text: str) -> str | None:
         text = _quotes(re.sub(' +', ' ', text))
     if repeat_rubric(text):
         return 'repeat'
+    if re.fullmatch(r'[1-9](?:, [1-9])*:', text):
+        numbers = text[:-1].split(', ')
+        return 'repeat' if numbers == sorted(set(numbers)) else None
     if re.fullmatch(r'proceed to the (?:first|second|third|fourth|next) (?:hymn|verse|refrain)(?: of [a-z ]+)?\.', text, re.I):
         return 'proceed'
     if len(text) > 128:

@@ -2563,6 +2563,9 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
         raise ValueError(f'Unknown score direction {mark!r}.')
     if 'pass_number' in item:
         sound = f'<sound time-only="{int(item["pass_number"])}"/>'
+    elif mark == 'repeat' and re.fullmatch(r'[1-9](?:, [1-9])+:', direction_text(item)):
+        passes = item['text'][:-1].replace(' ', '')
+        sound = f'<sound time-only="{passes}"/>'
     offset = int((item['onset'] - position) * ticks)
     voice = int(item.get('voice', 1))
     return (f'<direction placement="{placement}"><direction-type>{symbol}</direction-type>'
