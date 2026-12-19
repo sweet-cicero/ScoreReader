@@ -27,6 +27,61 @@ def _natural(ink, x, y, slant=0.5):
         cv2.line(ink, point(-13, side * 12), point(13, side * 12), 1, 5)
 
 
+def _hand_staff():
+    layers = _scene()
+    layers['_handwritten_page'] = True
+    layers['staves'][0].update(x0=4, x1=468, thick=6, system=0)
+    return layers
+
+
+def test_ledger_line_beside_a_low_natural():
+    layers = _hand_staff()
+    bare = layers['bare']
+    _natural(bare, 250, 240)
+    cv2.line(bare, (264, 220), (365, 220), 1, 4)
+    note = _note(layers, 322, 240, 'up')
+    recover(layers, [note])
+    assert note['sign'] == 0
+
+
+def test_natural_beside_a_half_note_that_touches_the_lyrics():
+    layers = _hand_staff()
+    bare = layers['bare']
+    cv2.ellipse(bare, (326, 246), (24, 13), 0, 0, 360, 1, 5)
+    cv2.line(bare, (277, 224), (356, 224), 1, 4)
+    cv2.line(bare, (319, 261), (319, 282), 1, 3)
+    bare[245:247, 297:311] = 0
+    row = []
+    recover(layers, row)
+    assert not row
+    _natural(bare, 230, 240)
+    recover(layers, row)
+    assert not row
+    cv2.line(bare, (349, 153), (349, 244), 1, 5)
+    recover(layers, row)
+    recover(layers, row)
+    half, = row
+    assert half['place'] == -7 and half['hollow'] and half['sign'] == 0
+    assert half['stems'][0]['direction'] == 'up'
+
+
+def test_pencil_circle_across_a_natural():
+    for thickness in (2, 7):
+        layers = _hand_staff()
+        bare = layers['bare']
+        _natural(bare, 244, 128)
+        cv2.line(bare, (221, 139), (221, 211), 1, thickness)
+        ghost = _note(layers, 241, 151, 'down', hollow=True)
+        real = _note(layers, 324, 128, 'up')
+        row = [ghost, real]
+        recover(layers, row)
+        if thickness == 2:
+            assert row == [real] and real['sign'] == 0
+        else:
+            # A solid stem can belong to another note. Keep both notes.
+            assert row == [ghost, real]
+
+
 def test_sloped_natural_with_a_broken_crossbar():
     from scorereader.scan_signs import _angled_naturals
 

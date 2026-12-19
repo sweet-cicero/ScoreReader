@@ -16,7 +16,7 @@ def _upright(bare, x, y, space, anchor):
 
 
 def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide: bool = False,
-                    ledger: bool = False):
+                    ledger: bool = False, separate: bool = False):
     """Look for a box with two opposite extensions."""
     step = space / 32
     anchor = 160 if wide else 128
@@ -30,6 +30,12 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
             continue
         a, b = round(u), round(v)
         box = patch[b - 37:b + 38, a - 30:a + 31]
+        if separate:
+            # Exclude a nearby ledger line that does not touch the natural.
+            _, labels, areas, _ = cv2.connectedComponentsWithStats(box)
+            if len(areas) <= 1:
+                continue
+            box = labels == 1 + int(areas[1:, cv2.CC_STAT_AREA].argmax())
         # The upper left stroke extends above the box. The lower right stroke extends below the box.
         for view in (box, box[::-1, ::-1]):
             tip = view[:13, 7:28]
@@ -52,6 +58,103 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
             stats = cv2.connectedComponentsWithStats((strip != 0).astype(np.uint8))[2]
             if not any(height > 5 * space for height in stats[1:, cv2.CC_STAT_HEIGHT]):
                 return cx, cy
+
+
+def _ledger_halves(bare, staff, i, row):
+    """Recover a half note below a ledger line when the lower rim touches a lyric."""
+    space = staff['space']
+    cy = staff['rows'][2] + 3.5 * space
+    left = max(0, round(staff['x0'] + 6 * space))
+    top = max(0, round(cy - 1.3 * space))
+    tile = bare[top:round(cy + 1.25 * space), left:round(staff['x1'])]
+    if not tile.size:
+        return
+    # A gap can divide the rim where the stem of a letter meets it.
+    width = 2 * max(1, round(0.05 * space)) + 1
+    closed = cv2.morphologyEx(tile, cv2.MORPH_CLOSE, np.ones((width, width), np.uint8))
+    stats = cv2.connectedComponentsWithStats(1 - closed, connectivity=4)[2]
+    for a, b, w, h, area in stats[1:].tolist():
+        if not (1.05 * space < w < 1.7 * space and 0.39 * space < h < 0.86 * space
+                and 0.57 * w * h < area < 0.92 * w * h and a and b and b + h < tile.shape[0]):
+            continue
+        x, y = left + a + w / 2, top + b + h / 2
+        if abs(y - cy) > 0.4 * space or any(abs(n['cx'] - x) < space for n in row):
+            continue
+        line = bare[round(cy - 0.75 * space):round(cy - 0.25 * space),
+                    round(x - 1.2 * space):round(x + 0.6 * space)]
+        if not line.size or line.sum(axis=1).max() < 1.46 * space:
+            continue
+        start = max(0, round(y - 3.8 * space))
+        edge = round(x + w / 2)
+        stem = bare[start:round(y), edge:edge + round(0.55 * space)]
+        if not stem.size or stem.sum(axis=0).max() < 2.25 * space:
+            continue
+        pos = int(stem.sum(axis=0).argmax())
+        end = start + int(np.flatnonzero(stem[:, pos])[0])
+        natural = _sloped_natural(bare, x, cy, space, wide=True, ledger=True)
+        if not natural or not 1.4 * space < x - natural[0] < 3.6 * space:
+            continue
+        shaft = dict(direction='up', x=edge + pos, end=end, length=cy - end, marks=[], beam_only=False)
+        yield dict(staff=i, staff_ref=staff, cx=x, cy=cy, place=-7, hollow=True, sign=0,
+                   x0=round(x - w / 2 - space * 0.2), x1=edge + pos, y0=top + b, y1=top + b + h,
+                   hole=area / space ** 2, tails={'up': 0}, stems=[shaft], flag_ink=[], ledgers=[], dot=False)
+
+
+def _circled_natural(bare, staff, row):
+    """Separate a natural from a pencil circle that looks like a hollow head and stem."""
+    space = staff['space']
+    for loop in row:
+        if (not loop['hollow'] or loop.get('sign') is not None or len(loop['stems']) != 1
+                or loop['stems'][0]['direction'] != 'down'):
+            continue
+        x, y = loop['cx'], loop['cy']
+        for note in row:
+            if (note['hollow'] or note.get('sign') is not None or not any(
+                    s['direction'] == 'up' for s in note['stems'])
+                    or not 2.15 * space < note['cx'] - x < 3.7 * space
+                    or not 0.35 * space < y - note['cy'] < 0.9 * space):
+                continue
+            # Keep the thick pen strokes. The pencil line vanishes at this scale.
+            radius = round(0.07 * space)
+            start = max(0, round(x - 2.2 * space))
+            top = max(0, round(y - 4.5 * space))
+            crop = bare[top:round(y + 3.7 * space), start:round(note['cx'] + space)]
+            pen = cv2.morphologyEx(crop, cv2.MORPH_OPEN, np.ones((2 * radius + 1,) * 2, np.uint8))
+            base = staff['rows'][2] - round(note['place']) * space / 2
+            sign = _sloped_natural(pen, note['cx'] - start, base - top, space, wide=True)
+            if (not sign or abs(sign[0] + start - x) > 0.6 * space
+                    or not 0.52 * space < y - top - sign[1] < 1.15 * space):
+                continue
+            tip = loop['stems'][0]['x'] - start
+            rows = slice(round(y - top + 0.7 * space), round(y - top + 1.78 * space))
+            cols = slice(round(tip - 0.3 * space), round(tip + 0.3 * space))
+            original = crop[rows, cols]
+            if (original.size and original.any(axis=1).mean() > 0.75
+                    and pen[rows, cols].sum(axis=0).max() < 0.32 * space):
+                note['sign'] = 0
+                yield loop
+                break
+
+
+def _hand_naturals(bare, staves, heads):
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if (not np.isfinite(space) or space < 12 or staff.get('thick', 0) < 0.15 * space or 'x1' not in staff
+                or sum(s.get('system') == staff.get('system') for s in staves) != 1):
+            continue
+        row = [n for n in heads if n['staff'] == i]
+        false_heads = {id(h) for h in _circled_natural(bare, staff, row)}
+        if false_heads:
+            heads[:] = [n for n in heads if id(n) not in false_heads]
+            row = [n for n in row if id(n) not in false_heads]
+        for note in row:
+            if (note.get('sign') is None and not note['hollow'] and round(note['place']) == -7
+                    and any(s['direction'] == 'up' for s in note['stems'])):
+                natural = _sloped_natural(bare, note['cx'], staff['rows'][2] + 3.5 * space,
+                                          space, wide=True, separate=True)
+                if natural and 1.33 * space < note['cx'] - natural[0] < 3 * space:
+                    note['sign'] = 0
+        heads.extend(_ledger_halves(bare, staff, i, row))
 
 
 def _opposite_tips(mask):
@@ -405,6 +508,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     """Check the printed accidentals before pitch calculation."""
     if graces is not None:
         scan_graces.recover(layers, heads, graces)
+    if layers.get('_handwritten_page'):
+        _hand_naturals(layers['bare'], layers['staves'], heads)
     sign_pairs.resolve(layers, heads)
     bare, staves = layers['bare'], layers['staves']
     for st, staff in enumerate(staves):
