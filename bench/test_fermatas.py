@@ -8,6 +8,47 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_dot_touches_the_arch_above_and_below_a_staff(self):
+        ink = np.zeros((255, 420), np.uint8)
+        staff = dict(x0=5, x1=410, rows=[80, 100, 120, 140, 160])
+        for x in (100, 230):
+            cv2.ellipse(ink, (x, 78), (18, 19), 0, 180, 360, 1, 5)
+        cv2.line(ink, (100, 61), (100, 72), 1, 5)
+        ink[161:201] = ink[40:80][::-1]
+        layers = dict(bare=ink, space=20, staves=[staff])
+        holds = fermatas(layers)
+        self.assertEqual(sorted((round(h['x']), h['dome']) for h in holds), [(100, False), (100, True)])
+        for mark in holds:
+            left, top, right, bottom = mark['dot']
+            self.assertTrue(left < 100 < right and mark['top'] < top < bottom < mark['bottom'])
+
+    def test_dot_touches_one_arm_of_a_broken_arch(self):
+        ink = np.zeros((310, 220), np.uint8)
+        staff = dict(x0=0, x1=210, rows=[135, 161, 187, 213, 239])
+        cv2.ellipse(ink, (100, 97), (17, 14), 0, 180, 243, 1, 4)
+        cv2.ellipse(ink, (100, 97), (17, 14), 0, 289, 360, 1, 4)
+        cv2.circle(ink, (97, 91), 5, 1, -1)
+        cv2.line(ink, (94, 91), (89, 91), 1, 4)
+        layers = dict(staves=[staff], bare=ink, space=26)
+        hold, = fermatas(layers)
+        self.assertTrue(hold['dome'])
+        self.assertAlmostEqual(hold['x'], 100, delta=1)
+        ink[:, 104:] = 0
+        self.assertFalse(fermatas(layers))
+
+    def test_staff_line_through_a_fermata_requires_parallel_holds(self):
+        ink = np.zeros((570, 350), np.uint8)
+        staves = [dict(system=0, x0=10, x1=340, rows=list(range(y, y + 81, 20))) for y in (90, 260, 410)]
+        cv2.ellipse(ink, (200, 90), (16, 14), 0, 180, 360, 1, 4)
+        ink[88:92, 182:219] = 1
+        cv2.circle(ink, (200, 92), 4, 1, -1)
+        layers = dict(bare=ink, space=20, staves=staves)
+        self.assertFalse(fermatas(layers))
+        for y in (249, 399):
+            cv2.ellipse(ink, (200, y), (18, 18), 0, 180, 360, 1, 3)
+            cv2.circle(ink, (200, y - 5), 4, 1, -1)
+        self.assertEqual(len(fermatas(layers)), 3)
+
     def test_handwritten_cup_with_one_short_arm(self):
         ink = np.zeros((264, 410), np.uint8)
         staff = dict(x0=0, x1=410, rows=[45, 65, 85, 105, 125])

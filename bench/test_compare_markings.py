@@ -12,6 +12,12 @@ from bench.compare_markings import compare, evaluate
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_inverted_fermata_on_the_lower_voice(self):
+        mark = dict(mark='fermata', x=35, y=68, placement='below', voice=2)
+        cup = dict(mark, fermata_inverted=True)
+        self.assertEqual(compare([cup], [mark]), ([cup], [mark]))
+        self.assertEqual(compare([cup], [cup]), ([], []))
+
     def test_missing_extent_of_a_change(self):
         note = dict(mark='cresc.', text='poco a poco cresc.', x=10, y=25)
         full = dict(note, suffix='al fine')

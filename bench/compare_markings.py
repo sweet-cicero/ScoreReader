@@ -26,6 +26,8 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
         if ref.get('editorial', False) != mark.get('editorial', False):
             return float('inf')
         x, y = ref.get('target_x', x), ref.get('target_y', y)
+    if 'fermata_inverted' in ref and ref['fermata_inverted'] != mark.get('fermata_inverted', False):
+        return float('inf')
     delta = max(abs(x - mark['x']), abs(y - mark['y']))
     if 'x2' in ref:
         if 'x2' not in mark:

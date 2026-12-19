@@ -267,6 +267,123 @@ def _hand_holds(stats, labels, staves, space, holds, dots=None):
     return extra
 
 
+def _joined_dot(piece):
+    """Find the dot where it touches the center of an arch."""
+    h, w = piece.shape
+    # The top of an arch curves down on both sides. An italic m can have three similar legs.
+    top = np.argmax(piece, axis=0)
+    arm = w // 5
+    if (min(top[:arm].mean(), top[-arm:].mean()) < 0.17 * h
+            or top[:arm].mean() + top[-arm:].mean() < 0.54 * h
+            or min(top[:arm].max(), top[-arm:].max()) < 0.45 * h
+            or top[w // 4:3 * w // 4].max() > 0.21 * h):
+        return None
+    changes = np.diff(np.pad(piece.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows = np.flatnonzero((changes == 1).sum(axis=1) == 3)
+    dot = []
+    for y in rows:
+        left, end, a, b, start, right = np.flatnonzero(changes[y])
+        if (0.29 * h < y < 0.98 * h and left < 0.25 * w and right > 0.75 * w
+                and min(end - left, right - start) > 0.04 * w
+                and 0.27 * w <= a < b <= 0.73 * w and 0.06 * w <= b - a <= 0.39 * w):
+            dot.append((int(a), int(b), int(y)))
+    if len(dot) >= 0.26 * h:
+        return min(p[0] for p in dot), dot[0][2], max(p[1] for p in dot) - 1, dot[-1][2]
+    return None
+
+
+def _split_arch(patch, x, y, w, h, space):
+    """Check a gap in the crown when the dot touches one arm."""
+    if y == 0 or not (0.7 * space < w < 1.05 * space and 0.54 * space < h < 0.96 * space):
+        return None
+    right = patch[max(0, y - 1):y + h + round(0.24 * space), x + w:x + w + round(0.85 * space)]
+    if not right.size:
+        return None
+    dx, dy, width, height = cv2.boundingRect(right)
+    if not (0 < dx < 0.24 * space and dy < 0.13 * space and 0.36 * space <= width <= 0.67 * space
+            and 0.9 * h <= height < 1.3 * h):
+        return None
+    # The ink at the top must curve out on both sides. Only the left arm touches the dot.
+    full = w + dx + width
+    depth = max(h, height + dy - 1)
+    piece = patch[y:y + depth, x:x + full]
+    middle = piece[:, 2 * full // 5:3 * full // 5]
+    top = np.argmax(piece, axis=0)
+    if (top[0] < 0.35 * h or top[-1] < 0.35 * h
+            or top[w - 1] < 0.27 * h or top[w + dx] > 0.4 * h
+            or middle[:depth // 4].mean() > 0.1 or middle[-depth // 5:].mean() > 0.15
+            or middle[depth // 3:2 * depth // 3].mean() < 0.7):
+        return None
+    _, v, _, length = cv2.boundingRect(middle)
+    return full, depth, (2 * full // 5, v, w - 1, v + length - 1)
+
+
+def _crossed_dot(bare, staff, x, y, w, h, holds, staves, space):
+    """Check for a dot below a staff line through the arch of a shared fermata."""
+    if (h < 7 or 'system' not in staff or not 1.2 * space <= w <= 2.4 * space
+            or not 0.45 * space <= h <= 0.88 * space):
+        return None
+    if sum(any(mark['dome'] and abs(mark['x'] - x - w / 2) <= 1.5 * space
+               and abs(mark['top'] - other['rows'][0]) <= 1.5 * space for mark in holds)
+           for other in staves if other is not staff and other.get('system') == staff['system']) < 2:
+        return None
+    piece = bare[y:y + h, x:x + w]
+    if (piece[-2:].mean() < 0.8 or piece[:h // 2, w // 3:2 * w // 3].mean() < 0.5
+            or piece[:h // 3, :w // 6].mean() > 0.2 or piece[:h // 3, -w // 6:].mean() > 0.2
+            or piece[h // 2:-2, w // 3:2 * w // 3].mean() > 0.2):
+        return None
+    skip = round(0.12 * space)
+    under = bare[y + h + skip:y + h + round(0.65 * space), x:x + w]
+    if under.size:
+        left, top, width, height = cv2.boundingRect(under)
+        if (abs(left + width / 2 - w / 2) < 0.15 * w and 0.13 * w < width < 0.42 * w
+                and 0.14 * space < height < 0.46 * space and top < 0.16 * space):
+            return left, h + skip + top, left + width - 1, h + skip + top + height - 1
+    return None
+
+
+def _joined_holds(bare, staves, space, holds):
+    """Separate a fermata from a staff line before checking the dot and the two arms."""
+    extra = []
+    for staff in staves:
+        s = staff.get('space', space)
+        left, right = max(0, round(staff['x0'])), round(staff['x1'])
+        if s < 6 or left >= right:
+            continue
+        for dome in (True, False):
+            edge = round(staff['rows'][0 if dome else 4])
+            if not 0 < edge < len(bare):
+                continue
+            y0 = max(0, edge - round(2.5 * s)) if dome else edge
+            patch = bare[y0:edge if dome else edge + round(2.5 * s), left:right]
+            if not patch.size:
+                continue
+            _, labels, stats, _ = cv2.connectedComponentsWithStats(patch)
+            for j, (x, y, w, h, area) in enumerate(stats.tolist()):
+                if not j or not 0.7 * s <= w <= 3.4 * s or not 0.45 * s <= h <= 1.9 * s:
+                    continue
+                a, b = x + left, y + y0
+                dot = None
+                if (1.2 * h < w < 2.75 * h and w >= 1.2 * s and 0.23 < area / (w * h) < 0.72
+                        and (edge - b - h if dome else b - edge) < 0.85 * s):
+                    piece = labels[y:y + h, x:x + w] == j
+                    dot = _joined_dot(piece if dome else piece[::-1])
+                if not dot and dome and b + h == edge:
+                    dot = _crossed_dot(bare, staff, a, b, w, h, holds, staves, s)
+                    if dot:
+                        h = dot[3] + 1
+                if not dot and dome and (split := _split_arch(patch, x, y, w, h, s)):
+                    w, h, dot = split
+                center = a + w / 2
+                if dot and not any(abs(m['x'] - center) < s and abs(m['top'] - b) < s for m in holds):
+                    x0, top, x1, bottom = dot
+                    if not dome:
+                        top, bottom = h - 1 - bottom, h - 1 - top
+                    extra.append(dict(x=center, x0=a, x1=a + w, top=b, bottom=b + h, dome=dome,
+                                      dot=[a + x0, b + top, a + x1, b + bottom]))
+    return extra
+
+
 def _broken_cups(stats, dots, staves, space, holds):
     """Check the two arms of a broken cup under a paired dome."""
     if not holds or not dots:
@@ -590,6 +707,7 @@ def fermatas(layers: dict) -> list[dict]:
             if pair and not _paired_cup(h, out + hand, staves, space):
                 continue
         out.append(h)
+    out.extend(_joined_holds(bare, staves, space, out))
     out.extend(_broken_cups(stats, dots, staves, space, out))
     if staves:
         out.extend(_obscured_domes(bare, stats, dots, staves, space, out))
