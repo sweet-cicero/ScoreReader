@@ -392,6 +392,67 @@ def _clef_tempo(strip, box, left, top, staff, space):
     return None
 
 
+def _script_rit(strip, parts, space, left, top, staff):
+    """Find a cursive rit. above a staff. The period can touch the crossbar."""
+    if space < 10:
+        return
+    dots = [(x, y, w, h) for x, y, w, h, area in parts
+            if 0.15 * space < min(w, h) <= max(w, h) < 0.41 * space and area > 0.55 * w * h]
+    for x, y, w, h in dots:
+        dot = x + w / 2
+        for tx, ty, tw, th, area in parts:
+            if (not -0.18 * space < ty - y < 0.19 * space or not 0.69 * space < th < 1.47 * space
+                    or not 0.55 * space < tx + tw - dot < 1.48 * space):
+                continue
+            # A connected r and i form a low shoulder to the left of the t.
+            merged = 1.27 * space < dot - tx < 2.45 * space
+            if merged:
+                if not (2 * space < tw < 3.65 * space and 0.21 < area / (tw * th) < 0.49):
+                    continue
+                start, bottom = tx, ty + th
+            else:
+                if not (-0.26 * space < tx - dot < 0.32 * space and 0.5 * space < tw < 1.26 * space):
+                    continue
+                initials = [(a, b + d) for a, b, c, d, n in parts
+                            if 1.23 * space < dot - a < 2.3 * space and 0.27 * space < b - y < 0.82 * space
+                            and 0.44 * space < d < 0.92 * space and 0.7 * space < c < 3 * space
+                            and -0.52 * space < a + c - dot < 1.24 * space and 0.25 < n / (c * d) < 0.63]
+                if len(initials) != 1:
+                    continue
+                start, bottom = initials[0]
+            end = tx + tw
+            period = next((a + c for a, b, c, d in dots if -0.09 * space < a - end < 0.38 * space
+                           and 0.72 * space < b + d - y < 1.45 * space
+                           and abs(b + d - bottom) < 0.33 * space), None)
+            if not period and not merged:
+                continue
+            height = bottom - ty
+            if not 0.93 * space < height < 1.46 * space:
+                continue
+            body = strip[ty:bottom, start:end]
+            mid = round(dot - start)
+            # The upper stroke of the t rises above the first two letters.
+            if body[:round(height * 0.26), :mid - w].any():
+                continue
+            cross = body[:, mid + w // 2:] if merged else strip[ty:bottom, tx:end]
+            if (not cross[:max(1, height // 5)].any() or not cross.size
+                    or cross[height // 3:2 * height // 3].sum(axis=1).max() < 0.46 * space):
+                continue
+            prefix = body[height // 3:, :mid]
+            if (prefix.any(axis=0).mean() < 0.8 or not 0.23 < prefix.mean() < 0.53
+                    or not prefix[-max(1, height // 5):, :mid // 3].any()):
+                continue
+            if not period:
+                # A joined period has ink below the right tip of the crossbar.
+                if not cross[round(0.65 * height):, -max(1, w):].any():
+                    continue
+            x0, x1 = left + start, left + (period or end)
+            y0, y1 = top + min(ty, y), top + bottom
+            yield dict(mark='ritardando', text='rit.', staff=staff, target_x=(x0 + x1) / 2,
+                       x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+            break
+
+
 def _pencil_rit(grey, space, left, top, staff):
     """Check faint handwriting between a slur and the staff above it."""
     if not grey.size or space < 10:
@@ -446,6 +507,8 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
             if tempo := _clef_tempo(strip, box, left, top, i, space):
                 yield tempo
         yield from _italic_rit(strip, parts, space, left, top, i)
+        if staff.get('thick', 0) >= 0.15 * space:
+            yield from _script_rit(strip, parts, space, left, top, i)
         if grey is not None:
             high = max(0, round(edge - 7 * space))
             yield from _pencil_rit(grey[high:edge, left:round(staff['x1'])], space, left, high, i)

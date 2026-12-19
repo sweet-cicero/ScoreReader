@@ -22,6 +22,29 @@ class TempoTest(unittest.TestCase):
         restore_words(ink, [word])
         self.assertEqual(word['text'], 'rit,')
 
+    def test_cursive_rit_with_joined_and_separate_letters(self):
+        staff = dict(x0=10, x1=250, rows=[100, 126, 152, 178, 204], thick=5)
+        for joined in (False, True):
+            ink = np.zeros((240, 280), np.uint8)
+            cv2.polylines(ink, [np.array([[68, 80], [80, 66], [85, 74], [94, 75], [100, 68]])], False, 1, 4)
+            cv2.circle(ink, (108, 55), 3, 1, -1)
+            cv2.line(ink, (119, 54), (112, 78), 1, 5)
+            cv2.line(ink, (107, 66), (126, 66), 1, 4)
+            cv2.circle(ink, (133, 76), 3, 1, -1)
+            if joined:
+                cv2.line(ink, (98, 73), (114, 73), 1, 4)
+                cv2.line(ink, (126, 66), (133, 76), 1, 4)
+            mark, = changes(ink, [staff])
+            self.assertEqual((mark['mark'], mark['text'], mark['staff']), ('ritardando', 'rit.', 0))
+            self.assertAlmostEqual(mark['target_x'], 101, delta=2)
+            self.assertFalse(list(changes(ink, [dict(staff, thick=2)])))
+            if not joined:
+                no_period = ink.copy()
+                no_period[:, 130:] = 0
+                self.assertFalse(list(changes(no_period, [staff])))
+            ink[52:59, 105:112] = 0
+            self.assertFalse(list(changes(ink, [staff])))
+
     def test_rising_tempo(self):
         words = [dict(text='Sken', x0=20, x1=85, top=45, bottom=80),
                  dict(text='Fast', x0=95, x1=160, top=25, bottom=60)]
