@@ -32,6 +32,26 @@ def _bands(grey, space, left, top, right, bottom):
                 yield left + int(run[0]), top + a, left + int(run[-1]), top + b
 
 
+def _refrain(grey, staff, space):
+    """Read a short repeat instruction below the last staff."""
+    end = staff['x1']
+    top = round(staff['rows'][4] + 1.75 * space)
+    left = max(0, round(end - 15 * space))
+    strip = grey[top:top + round(3.5 * space), left:round(end + 5 * space)]
+    if not strip.size:
+        return None
+    x, y, w, h = cv2.boundingRect((strip < 160).astype(np.uint8))
+    if not (x and y and x + w < strip.shape[1] and y + h < strip.shape[0]
+            and abs(left + x + w - end) < 3 * space and 6 * space < w < 17 * space
+            and space < h < 2.5 * space):
+        return None
+    box = left + x, top + y, left + x + w, top + y + h
+    text = _read(grey, box, space, psm='8')
+    if re.fullmatch(r"Repeat: [\w ,’'-]+(?:\.{3}|…)", text, re.I):
+        return text, box
+    return None
+
+
 def _short_repeat(grey, end, top, bottom, space):
     """Read a short count in the blank area after a staff."""
     if space <= 0 or grey.shape[1] - end <= 16 * space:
@@ -83,7 +103,7 @@ def lower_margin(grey, staff, under):
     return under
 
 
-def _read(grey, box, space):
+def _read(grey, box, space, psm='7'):
     from .expression import _quotes
 
     x, y, right, bottom = box
@@ -91,7 +111,7 @@ def _read(grey, box, space):
     raw = grey[max(0, y - pad):bottom + pad, max(0, x - pad):right + pad]
     image = cv2.resize(raw, None, fx=1.4, fy=1.4, interpolation=cv2.INTER_CUBIC)
     try:
-        words = ocr._line(image, lang='eng', psm='7')
+        words = ocr._line(image, lang='eng', psm=psm)
     except OSError:
         return ''
     text = ' '.join(w[0] for w in words)
@@ -265,6 +285,10 @@ def read(grey, staves, space, words):
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
         gap = (bottom - top) / 4
+        if i == len(staves) - 1 and gap >= 6:
+            if refrain := _refrain(grey, staff, gap):
+                text, box = refrain
+                yield dict(_direction(text, 'repeat', box, i, right), section_repeat=True)
         if gap >= 6 and any(kind == 'repeat_backward' and abs(edge - right) < 2 * gap
                             for edge, kind in staff.get('repeat_edges', ())):
             if count := _vertical_count(grey, staff, gap) or _count_above(grey, staff, gap):

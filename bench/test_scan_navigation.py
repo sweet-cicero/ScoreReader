@@ -33,6 +33,15 @@ class MarginalNavigationTest(unittest.TestCase):
             self.grey[190:, :] = 255
             self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
 
+    def test_repeat_with_the_start_of_a_refrain_below_the_music(self):
+        self.grey[146:163, 422:539] = 0
+        with patch.object(scan_navigation, '_read', return_value='Repeat: Our song...'):
+            mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+            self.assertEqual((mark['mark'], mark['text'], mark['target_x']), ('repeat', 'Repeat: Our song...', 520))
+            self.assertTrue(mark['section_repeat'])
+        with patch.object(scan_navigation, '_read', return_value='Our song...'):
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+
     def test_handwritten_count_above_a_closing_repeat(self):
         self.grey[56:73, 424:500] = 0
         with patch.object(scan_navigation, '_read', return_value='3 +imes'):
