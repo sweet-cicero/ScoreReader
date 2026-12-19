@@ -261,6 +261,19 @@ def group_staves(links: list[dict], count: int) -> list[list[int]]:
     other systems: a staff over the first system that is no music, or a verse for one voice over a refrain for the
     choir. With CONTRAST, a page without opening lines takes the number of staves whose notes stand in the same
     columns."""
+    # On a large choir score the system line can extend to a rehearsal number.
+    # Keep the choir together when the accompaniment has full bars and the voices align.
+    if (count >= 7 and all(link.get('shadow') for link in links)
+            and links[-1]['bars'] >= 2
+            and all(link.get('step') is not None and link['step'] > 0.3 for link in links)
+            and sum(link['step'] > 0.65 for link in links) >= len(links) - 2):
+        return [list(range(count))]
+    # One incomplete stroke between independent rows of chant can come from a margin note.
+    if (count >= 6 and sum(link['opening'] >= COVER for link in links) == 1
+            and sum(link.get('step') is not None for link in links) >= len(links) - 1
+            and all(link['opening'] < 0.9 and not link['bars']
+                    and (link.get('aligned') or 0) <= APART and (link.get('step') or 0) < 0.2 for link in links)):
+        return [[i] for i in range(count)]
     weights = [link['weight'] for link in links]
     # Where some systems of the page have an opening line, a gap without any line there is likely between systems.
     if any(link['opening'] >= COVER for link in links):

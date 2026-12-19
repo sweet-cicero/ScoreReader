@@ -10,6 +10,27 @@ import numpy as np
 from scorereader import cli
 
 
+class SystemLinkTest(unittest.TestCase):
+    def test_continuous_choir_line_with_a_mark_above_it(self):
+        from scorereader.systems import group_staves
+
+        links = [dict(opening=0, bars=0, aligned=0.66, step=0.8, weight=1, shadow=True) for _ in range(9)]
+        links[-1].update(bars=3, weight=2, step=0.45)
+        links[-2].update(step=0.4, weight=0)
+        self.assertEqual(group_staves(links, 10), [list(range(10))])
+        links[4]['step'] = 0.02
+        self.assertNotEqual(group_staves(links, 10), [list(range(10))])
+
+    def test_single_margin_stroke_between_chant_lines(self):
+        from scorereader.systems import group_staves
+
+        links = [dict(opening=0, bars=0, aligned=None, step=0.06, weight=0) for _ in range(7)]
+        links[1].update(opening=0.76, step=None, weight=2)
+        self.assertEqual(group_staves(links, 8), [[i] for i in range(8)])
+        links[1]['bars'] = 2
+        self.assertIn([1, 2], group_staves(links, 8))
+
+
 class ShortSystemTest(unittest.TestCase):
     def is_noise(self, *, bar=True, shift=0, count=2, right=640, closing=0):
         grey = np.full((900, 1600), 255, np.uint8)
