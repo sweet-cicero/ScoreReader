@@ -837,6 +837,16 @@ def is_diamond_breve(layers: dict, head: dict) -> bool:
             and _check_chevron(int(round(x1 + 0.02 * sp)), int(round(x1 + 0.95 * sp)), False))
 
 
+def copy_navigation(melody: list[dict], drone: list[dict]) -> None:
+    """Give the ison the repeat signs and endings of its printed staff."""
+    if len(melody) != len(drone):
+        return
+    for source, target in zip(melody, drone):
+        for key in ('repeat_forward', 'repeat_backward', 'ending_start', 'ending_stop', 'ending_num'):
+            if key in source:
+                target[key] = source[key]
+
+
 def _ison_unison(head: dict, space: float) -> bool:
     """Check for opposing stems, including short stems between two beams."""
     if _opposite_stems(head, space):

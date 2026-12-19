@@ -10777,6 +10777,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         rn['tie_stop'] = pn.get('tie_stop', False)
     names = {}
     if any(bar['notes'] for bar in drone):
+        from .drone import copy_navigation
+        copy_navigation(parts[0], drone)
         parts.append(drone)
         names[width] = 'Ison'
     # The notes are read: the step of the words gets the rows that stand staggered too.

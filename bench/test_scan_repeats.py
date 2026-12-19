@@ -11,6 +11,39 @@ from scorereader.music import musicxml
 from scorereader.repeats import _single_staff_hits, read_repeats
 
 
+class IsonRepeatTest(unittest.TestCase):
+    def test_repeat_signs_in_both_parts_with_a_single_caption(self):
+        from scorereader.drone import copy_navigation
+
+        note = dict(x=90, midi=60, step='C', alter=0, octave=4, onset=0, length=4, voice=1)
+        bars = [dict(notes=[note], clef='G', key=0) for _ in range(2)]
+        ison = [dict(b) for b in bars]
+        bars[0]['repeat_forward'] = bars[1]['repeat_backward'] = True
+        bars[1]['markings'] = [dict(mark='repeat', text='3x', placement='above', onset=4, voice=1)]
+        copy_navigation(bars, ison)
+        self.assertNotIn('markings', ison[1])
+        parts = [bars, ison]
+        xml = musicxml(parts, names={1: 'Ison'})
+        repeats = ElementTree.fromstring(xml).iter('repeat')
+        self.assertEqual([(m.get('direction'), m.get('times')) for m in repeats],
+                         [('forward', None), ('backward', '3')] * 2)
+        abc = to_abc(parts)
+        self.assertEqual((abc.count('|:'), abc.count(':|'), abc.count('3x')), (2, 2, 1))
+        self.assertEqual(check_exports(parts, {1: 'Ison'}, xml), {})
+        self.assertEqual(check_split(parts, {1: 'Ison'}), {})
+
+    def test_share_endings_only_between_aligned_parts(self):
+        from scorereader.drone import copy_navigation
+
+        bars = [dict(ending_start='1', ending_stop=True, ending_num='1'), dict(ending_start='2')]
+        ison = [{}]
+        copy_navigation(bars, ison)
+        self.assertEqual(ison, [{}])
+        ison.append({})
+        copy_navigation(bars, ison)
+        self.assertEqual(ison, bars)
+
+
 class WingedRepeatTest(unittest.TestCase):
     def setUp(self):
         self.grey = np.full((560, 700), 255, np.uint8)
