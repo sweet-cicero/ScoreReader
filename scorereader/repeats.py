@@ -465,6 +465,61 @@ def _paired_dots(no_lines: np.ndarray, staves: list[dict], indices: list[int], p
             per_staff[i].append(cand)
 
 
+def _wide_repeat(grey, staff, notes, edges):
+    """Find a solid repeat bar before a long blank part of the staff."""
+    rows = staff['rows']
+    space = (rows[4] - rows[0]) / 4
+    if not notes or space < 8:
+        return None
+    top, bottom = round(rows[0]), round(rows[4]) + 1
+    start = max(0, round(max(staff['x0'] + 7 * space, max(h['cx'] for h in notes) - 3 * space)))
+    ink = (grey[top:bottom, start:round(staff['x1'])] < 158).astype('uint8')
+    if top < 0 or bottom > grey.shape[0] or ink.shape[1] < 9 * space or not ink.size:
+        return None
+    for a, b in _extract_runs(ink.mean(axis=0) > 0.68, start):
+        if not (0.9 * space < b - a + 1 < 2.1 * space and b + 8 * space < staff['x1']):
+            continue
+        if a - start < 1.7 * space or any(h['cx'] > b for h in notes):
+            continue
+        if any(ink[round((y + z) / 2 - top), round(b - start + space):-round(space)].mean() > 0.01
+               for y, z in zip(rows, rows[1:])):
+            continue
+        # Check the two middle spaces for aligned dots and the outer spaces for blank paper.
+        dots = []
+        for j in range(4):
+            lo, hi = round(rows[j] - top + 0.19 * space), round(rows[j + 1] - top - 0.19 * space)
+            band = ink[lo:hi, round(a - start - 1.7 * space):round(a - start - 0.19 * space)]
+            if not band.size:
+                return None
+            cols = np.flatnonzero(band.mean(axis=0) > 0.38)
+            if j in (0, 3):
+                if len(cols) > 0.1 * space:
+                    return None
+            elif 0.22 * space < len(cols) < 0.9 * space and np.ptp(cols) < space:
+                dots.append(cols.mean())
+        if len(dots) != 2 or abs(dots[0] - dots[1]) > 0.35 * space:
+            continue
+        last = max((h for h in notes if h['cx'] < a), key=lambda h: h['cx'], default=None)
+        if not last or not 2 * space < a - last['cx'] < 8 * space:
+            continue
+        # Check for a bar before a whole note. A broken stroke can disappear with the staff lines.
+        if last.get('hollow') and not last.get('stems'):
+            left, right = round(max(staff['x0'], last['cx'] - 7 * space)), round(last['cx'] - 1.5 * space)
+            patch = (grey[top:bottom, left:right] < 158).astype('uint8')
+            if patch.size:
+                width = 2 * round(0.1 * space) + 1
+                full = cv2.dilate(patch, np.ones((1, width), 'uint8')).mean(axis=0) > 0.91
+                for p, q in _extract_runs(full, left):
+                    x = (p + q) / 2
+                    if (q - p < 0.7 * space and any(h['cx'] < x for h in notes)
+                            and all(abs(h['cx'] - x) > 1.5 * space for h in notes)
+                            and all(abs(edge - x) > space for edge in edges)):
+                        edges.append(x)
+                        edges.sort()
+        return dict(x=(a + b) / 2, left=a, right=b, direction='backward')
+    return None
+
+
 def _closing_whole(grey, staff, notes, edges, space, repeat):
     """Recover the bars of a solo cadence with a whole note on a ledger line."""
     last = max((h for h in notes if h['cx'] < repeat), key=lambda h: h['cx'], default=None)
@@ -785,12 +840,25 @@ def read_repeats(
                     any(hit['direction'] == 'backward' and staves[i]['x1'] - hit['x'] < 2.3 * page_space
                         for hit in confirmed[i]) for i in indices)):
                 scan_barlines.align_repeat_bars(layers['grey'], staves, indices, layers['heads'], bars_by_staff)
-            if len(indices) != 1 or not confirmed[indices[0]]:
+            if len(indices) != 1:
                 continue
             i = indices[0]
             notes = [h for h in layers['heads'] if h['staff'] == i]
             sp = float(staves[i].get('space') or page_space)
-            edges = bars_by_staff.setdefault(i, [])
+            edges = bars_by_staff.get(i, [])
+            if layers.get('grey') is not None:
+                hit = _wide_repeat(layers['grey'], staves[i], notes, edges)
+                if hit:
+                    if not any(abs(h['x'] - hit['x']) < sp for h in confirmed[i]):
+                        confirmed[i].append(hit)
+                    # The ink in a solid repeat bar can look like a filled notehead.
+                    for h in list(notes):
+                        if hit['left'] <= h['cx'] <= hit['right'] and not h.get('hollow'):
+                            notes.remove(h)
+                            layers['heads'].remove(h)
+            if not confirmed[i]:
+                continue
+            bars_by_staff[i] = edges
             confirmed[i] = list(_single_staff_hits(confirmed[i], staves[i], notes, edges, sp, layers.get('grey')))
 
     out: dict[int, dict[int, dict[str, bool]]] = {}

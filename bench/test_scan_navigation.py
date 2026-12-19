@@ -42,6 +42,15 @@ class MarginalNavigationTest(unittest.TestCase):
         with patch.object(scan_navigation, '_read', return_value='Our song...'):
             self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
 
+    def test_short_count_over_an_interior_repeat(self):
+        self.grey[58:77, 335:369] = 0
+        self.staff['repeat_edges'] = [(330, 'repeat_backward')]
+        with patch('scorereader.ocr._line', return_value=[('2x', 1, 31, 85)]):
+            mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+            self.assertEqual((mark['text'], mark['target_x'], mark['after_note']), ('2x', 330, True))
+        with patch('scorereader.ocr._line', return_value=[('E', 1, 31, 85)]):
+            self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+
     def test_handwritten_count_above_a_closing_repeat(self):
         self.grey[56:73, 424:500] = 0
         with patch.object(scan_navigation, '_read', return_value='3 +imes'):

@@ -104,6 +104,28 @@ class SpaceDotTest(unittest.TestCase):
 
 
 class SingleStaffRepeatTest(unittest.TestCase):
+    def test_solid_repeat_bar_before_an_empty_staff_segment(self):
+        grey = np.full((200, 850), 255, np.uint8)
+        staff = dict(x0=30, x1=800, rows=[40, 60, 80, 100, 120], space=20, system=0)
+        for y in staff['rows']:
+            cv2.line(grey, (30, y), (800, y), 0, 3)
+        grey[40:121, 430:460] = 0
+        grey[40:121, 252:258] = 0
+        cv2.circle(grey, (410, 70), 6, 0, -1)
+        notes = [dict(staff=0, cx=x) for x in (210, 445)]
+        notes.append(dict(staff=0, cx=350, hollow=True, stems=[], place=-4))
+        layers = dict(grey=grey, heads=notes, staves=[staff], ink=np.zeros_like(grey), space=20)
+        bars = {0: []}
+        self.assertFalse(read_repeats(layers, bars))
+        self.assertEqual(len(notes), 3)
+        cv2.circle(grey, (410, 90), 6, 0, -1)
+        grey[40:121, 625:630] = 0
+        self.assertFalse(read_repeats(layers, bars))
+        grey[40:121, 625:630] = 255
+        self.assertEqual(read_repeats(layers, bars), {0: {1: dict(forward=False, backward=True)}})
+        self.assertEqual([h['cx'] for h in notes], [210, 350])
+        self.assertEqual(bars, {0: [254.5]})
+
     def test_whole_note_before_a_closing_repeat_on_a_ledger_line(self):
         grey = np.full((240, 900), 255, np.uint8)
         staff = dict(x0=30, x1=850, rows=[40, 60, 80, 100, 120])

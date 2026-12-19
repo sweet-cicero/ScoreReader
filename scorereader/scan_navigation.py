@@ -226,6 +226,22 @@ def _interior_repeats(grey, staff, index):
         if (kind != 'repeat_backward' or space <= 0 or edge >= staff['x1'] - 6 * space
                 or edge <= staff['x0'] + 7 * space):
             continue
+        # A count can start above a thick bar and extend over the empty staff.
+        left = max(0, round(edge - 0.25 * space))
+        top = max(0, round(y - 2.75 * space))
+        image = grey[top:round(y - 0.12 * space), left:round(edge + 5.4 * space)]
+        if image.size:
+            x, dy, w, h = cv2.boundingRect((image < 160).astype('uint8'))
+            if (0 < x < 1.7 * space and x + w < image.shape[1] and 1.9 * space < w < 5 * space
+                    and 0 < dy and 1.1 * space < h < 2.5 * space):
+                try:
+                    text = ''.join(w[0] for w in ocr._line(image, lang='eng', psm='8'))
+                except OSError:
+                    text = ''
+                if re.fullmatch(r'[2-9][xX]', text):
+                    box = left + x, top + dy, left + x + w, top + dy + h
+                    yield dict(_direction(text, 'repeat', box, index, edge), after_note=True)
+                    continue
         top, bottom = max(0, round(y - 2.55 * space)), round(y - 0.3 * space)
         for offset in (0.35, 3.8):
             left = max(0, round(edge - (offset + 6.25) * space))
