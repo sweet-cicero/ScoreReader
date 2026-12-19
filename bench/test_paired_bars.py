@@ -298,6 +298,28 @@ class ShortBarTests(unittest.TestCase):
         restore_held_bars(layers, heads[:2], bars, holds)
         self.assertEqual(bars[0], [])
 
+    def test_flat_touches_the_barline_before_a_fermata(self):
+        from scorereader.scan_barlines import restore_held_bars
+
+        staff = dict(system=0, space=20, rows=list(range(40, 121, 20)))
+        stroke = dict(x=200, xs=[200] * 81, left=[2] * 81, right=[2] * 20 + [19] * 21 + [2] * 40,
+                      y0=40, y1=120, width=3, slim=True)
+        layers = dict(staves=[staff], strokes=[stroke], _handwritten_page=True)
+        heads = [dict(staff=0, cx=138, hollow=False, stems=[dict(x=150, direction='up')]),
+                 dict(staff=0, cx=243, cy=80, hollow=True, stems=[dict(x=254, direction='up')]),
+                 dict(staff=0, cx=242, cy=100, hollow=True, stems=[dict(x=230, direction='down')])]
+        holds = [dict(x=250, bottom=21, dome=True)]
+        bars = {0: []}
+        restore_held_bars(layers, heads, bars, holds)
+        self.assertEqual(bars[0], [])
+        heads[1]['sign'] = -1
+        restore_held_bars(layers, heads, bars, holds)
+        self.assertEqual(bars[0], [200])
+        stroke['left'] = stroke['right']
+        bars = {0: []}
+        restore_held_bars(layers, heads, bars, holds)
+        self.assertEqual(bars[0], [])
+
     def test_tilt_before_a_paired_fermata(self):
         from scorereader.scan_barlines import restore_held_bars
 

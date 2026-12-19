@@ -22,6 +22,21 @@ class FermataTest(unittest.TestCase):
             left, top, right, bottom = mark['dot']
             self.assertTrue(left < 100 < right and mark['top'] < top < bottom < mark['bottom'])
 
+    def test_separate_dot_and_two_short_arms(self):
+        ink = np.zeros((300, 220), np.uint8)
+        staff = dict(x0=0, x1=210, rows=[98, 124, 150, 176, 202])
+        cv2.ellipse(ink, (100, 66), (16, 15), 0, 180, 245, 1, 5)
+        cv2.ellipse(ink, (100, 66), (16, 15), 0, 295, 360, 1, 5)
+        layers = dict(staves=[staff], bare=ink, space=26)
+        self.assertEqual(fermatas(layers), [])
+        cv2.circle(ink, (100, 61), 4, 1, -1)
+        ink[215:260] = ink[40:85][::-1]
+        holds = fermatas(layers)
+        self.assertEqual([(h['dome'], h['dot']) for h in holds],
+                         [(True, [96, 57, 104, 65]), (False, [96, 234, 104, 242])])
+        ink[:, 109:] = 0
+        self.assertEqual(fermatas(layers), [])
+
     def test_dot_touches_one_arm_of_a_broken_arch(self):
         ink = np.zeros((310, 220), np.uint8)
         staff = dict(x0=0, x1=210, rows=[135, 161, 187, 213, 239])

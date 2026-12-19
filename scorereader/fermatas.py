@@ -318,6 +318,44 @@ def _split_arch(patch, x, y, w, h, space):
     return full, depth, (2 * full // 5, v, w - 1, v + length - 1)
 
 
+def _broken_arch(labels, stats, j, space, dome):
+    """Find a small detached dot between the two arms of a broken fermata."""
+    x, y, w, h, _ = map(int, stats[j])
+    if not (0.34 * space <= w < 0.7 * space and 0.51 * space < h < 1.1 * space and w < h):
+        return None
+
+    def bends(k, side):
+        # Both arms must bend away from the dot.
+        a, b, width, height, _ = map(int, stats[k])
+        ink = labels[b:b + height, a:a + width] == k
+        if not dome:
+            ink = ink[::-1]
+        third = max(1, height // 3)
+        return side * (np.nonzero(ink[-third:])[1].mean() - np.nonzero(ink[:third])[1].mean()) > 0.16 * width
+
+    if not bends(j, -1):
+        return None
+    window = labels[max(0, y - round(0.25 * h)):y + round(1.25 * h), x:x + round(1.8 * space)]
+    other = [k for k in np.unique(window) if k and k != j and stats[k, 4] > 0.025 * space ** 2]
+    if len(other) != 2:
+        return None
+    dot, right = sorted(other, key=lambda k: stats[k, 0])
+    a, b, width, height, _ = map(int, stats[right])
+    full = a + width - x
+    if not (1.15 * space < full < 1.9 * space and abs(b - y) < 0.15 * space and 0.72 * h < height < 1.32 * h
+            and 0.6 * w < width < 1.5 * w and width < height and bends(right, 1)):
+        return None
+    u, v, dw, dh, area = map(int, stats[dot])
+    if (0.19 * space < dw < 0.58 * space and 0.65 < dw / dh < 1.6 and area >= 0.55 * dw * dh
+            and abs(u + dw / 2 - x - full / 2) <= 0.12 * full and v >= max(y, b)
+            and v + dh <= min(y + h, b + height)):
+        top, bottom = min(y, b), max(y + h, b + height)
+        inset = v - top if dome else bottom - v - dh
+        if inset > 0.12 * h:
+            return top, full, bottom - top, (u - x, inset, u + dw - x - 1, inset + dh - 1)
+    return None
+
+
 def _crossed_dot(bare, staff, x, y, w, h, holds, staves, space):
     """Check for a dot below a staff line through the arch of a shared fermata."""
     if (h < 7 or 'system' not in staff or not 1.2 * space <= w <= 2.4 * space
@@ -360,7 +398,7 @@ def _joined_holds(bare, staves, space, holds):
                 continue
             _, labels, stats, _ = cv2.connectedComponentsWithStats(patch)
             for j, (x, y, w, h, area) in enumerate(stats.tolist()):
-                if not j or not 0.7 * s <= w <= 3.4 * s or not 0.45 * s <= h <= 1.9 * s:
+                if not j or not 0.34 * s <= w <= 3.4 * s or not 0.45 * s <= h <= 1.9 * s:
                     continue
                 a, b = x + left, y + y0
                 dot = None
@@ -374,6 +412,9 @@ def _joined_holds(bare, staves, space, holds):
                         h = dot[3] + 1
                 if not dot and dome and (split := _split_arch(patch, x, y, w, h, s)):
                     w, h, dot = split
+                if w < 0.7 * s and (broken := _broken_arch(labels, stats, j, s, dome)):
+                    top, w, h, dot = broken
+                    b = y0 + top
                 center = a + w / 2
                 if dot and not any(abs(m['x'] - center) < s and abs(m['top'] - b) < s for m in holds):
                     x0, top, x1, bottom = dot

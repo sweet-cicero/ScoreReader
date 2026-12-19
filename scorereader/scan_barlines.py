@@ -500,6 +500,7 @@ def _before_hold(strokes, staff, notes, bars, holds):
     if not targets or not notes:
         return
     candidates = []
+    flats = {}
     for stroke in strokes:
         x = stroke['x']
         if (not stroke['slim'] or stroke['width'] > 0.22 * space
@@ -513,6 +514,15 @@ def _before_hold(strokes, staff, notes, bars, holds):
         thick = np.maximum(stroke['left'], stroke['right']) > 0.3 * space
         if thick.mean() < 0.09:
             candidates.append(x)
+        elif thick.mean() <= 0.36 and max(stroke['left']) <= 0.3 * space:
+            # The loop of a flat can touch the right side of the barline just above the note.
+            rows_touched = np.flatnonzero(thick) + stroke['y0']
+            for head in notes:
+                if (head.get('sign') == -1 and head['hollow'] and 1.5 * space < head['cx'] - x < 3 * space
+                        and head['cy'] - 1.4 * space < rows_touched[0] < head['cy']
+                        and abs(rows_touched[-1] - head['cy']) < 0.42 * space):
+                    flats[x] = head['cx']
+                    break
     candidates.sort()
     for a, b in zip(candidates, candidates[1:]):
         # A pair of strokes divides two short responses.
@@ -522,13 +532,17 @@ def _before_hold(strokes, staff, notes, bars, holds):
             if all(abs(x - edge) >= space for edge in bars):
                 bars.append(x)
                 staff.setdefault('double_barlines', []).append(x)
-    for x in candidates:
+    for x in [*candidates, *flats]:
         if any(abs(x - edge) < space for edge in bars):
             continue
-        if not any(1.4 * space <= x - h['cx'] <= 3 * space and not h['hollow'] for h in notes):
+        reach = 3.3 if x in flats else 3
+        if not any(1.4 * space <= x - h['cx'] <= reach * space and not h['hollow'] for h in notes):
             continue
         for target in targets:
-            if not 3 * space <= target - x <= 5.5 * space:
+            if x in flats:
+                if abs(flats[x] - target) > space:
+                    continue
+            elif not 3 * space <= target - x <= 5.5 * space:
                 continue
             # A slur can touch the barline near its top. Confirm both voices at the fermata.
             if any(x < h['cx'] < target - space for h in notes):
