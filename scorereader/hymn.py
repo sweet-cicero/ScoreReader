@@ -122,6 +122,35 @@ def _pad_bar_meta(active_parts: list[list[dict]], bar_idx: int, clef: str, key: 
     return entry
 
 
+def align_systems(parts: list[list[dict]], ranges: dict, clefs: dict[int, str]) -> None:
+    """Insert silent measures where a scan omits a part for an entire system."""
+    if not ranges or all(len(group) == len(parts) for group in ranges.values()):
+        return
+    # Mismatched bar counts need a check of the printed barlines first.
+    if any(len({count for _, _, count in group}) != 1 for group in ranges.values()):
+        return
+    aligned = [[] for _ in parts]
+    for group in ranges.values():
+        present = {index: parts[index][first:first + count] for index, first, count in group}
+        active = list(present.values())
+        count = len(active[0])
+        if not count:
+            continue
+        for i, part in enumerate(aligned):
+            if i in present:
+                part.extend(present[i])
+                continue
+            clef = part[-1]['clef'] if part else clefs[i]
+            for j in range(count):
+                bar = _pad_bar_meta(active, j, clef, active[0][j]['key'])
+                # A rest in a silent part must last until all singing voices finish.
+                span = max(voice[j].get(key, 0) for voice in active for key in ('pad_to', 'pad_length'))
+                if span > bar.get('pad_length', 0):
+                    bar['pad_length'] = span
+                part.append(bar)
+    parts[:] = aligned
+
+
 def join_pages(pages: list[dict]) -> tuple[list[list[dict]], dict[int, str]]:
     """Joins the pages of a hymn into full-score parts and part names.
 

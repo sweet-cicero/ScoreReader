@@ -20,6 +20,16 @@ class SectionClefTest(unittest.TestCase):
             result = starts.read_starts(dict(staves=staves))
         return ''.join(result['clefs'])
 
+    def test_divided_choir_requires_both_clef_patterns(self):
+        shapes = self.shapes('GFGGFGF')
+        staves = [dict(system=j, number=i) for j, width in enumerate((2, 3, 2)) for i in range(width)]
+        self.assertIsNone(starts.divided_choir(staves, shapes))
+        for shape in shapes:
+            shape['key_clef'] = shape['clef']
+        self.assertEqual(starts.divided_choir(staves, shapes), [0, 2, 0, 1, 2, 0, 2])
+        shapes[-1].update(clef='G', key_clef='G')
+        self.assertIsNone(starts.divided_choir(staves, shapes))
+
     def test_two_choirs(self):
         shapes = self.shapes('GGTFGGTFGF')
         shapes[6]['eight'] = False

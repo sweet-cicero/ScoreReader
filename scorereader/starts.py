@@ -1327,6 +1327,27 @@ def _distinct_sections(starts: list[dict], staves: list[dict]) -> bool:
     return True
 
 
+def divided_choir(staves: list[dict], starts: list[dict]) -> list[int] | None:
+    """Keep the bass in the same part when the treble voices use separate staves."""
+    groups = {}
+    for i, staff in enumerate(staves):
+        groups.setdefault(staff['system'], []).append(i)
+    if {len(group) for group in groups.values()} != {2, 3}:
+        return None
+    # Check both the clefs and the key signatures in each layout.
+    verified = set()
+    numbers = []
+    for group in groups.values():
+        pattern = 'GGF' if len(group) == 3 else 'GF'
+        if all(starts[i].get('key_clef') == starts[i].get('clef') == clef for i, clef in zip(group, pattern)):
+            verified.add(pattern)
+        if any(starts[i].get('key_clef') == starts[i].get('clef') != clef
+               for i, clef in zip(group, pattern) if starts[i].get('clef')):
+            return None
+        numbers.extend((0, 1, 2) if len(group) == 3 else (0, 2))
+    return numbers if len(verified) == 2 else None
+
+
 def _section_clefs(starts: list[dict], staves: list[dict], clefs: list[str]) -> None:
     """Keep a printed bass clef above another choir or a piano."""
     width = len(clefs)
@@ -1577,14 +1598,15 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             if tally[n]['F'] - tally[n]['G'] < 3.0:
                 slot_clefs[n] = 'G'
     _section_clefs(starts, staves, slot_clefs)
+    divided = divided_choir(staves, starts) if width == 3 else None
     clefs, ends = [], []
     # A clef that the copy lost still takes its room: as much as the clefs that the page shows, from the staff's left end.
     rooms = [(start['x1'] - start['left']) / staff['space'] for start, staff in zip(starts, staves) if start['clef']]
     room = float(np.median(rooms)) if rooms else LOST_CLEF
     kind = 'sharp' if key > 0 else 'flat'
     seen = []          # for each staff: (where its notes begin, what shows it: 'key', 'clef' or None)
-    for start, staff in zip(starts, staves):
-        clefs.append(slot_clefs[staff['number']])
+    for index, (start, staff) in enumerate(zip(starts, staves)):
+        clefs.append('GGF'[divided[index]] if divided else slot_clefs[staff['number']])
         # Where the notes of this staff begin: after its own key signature when it shows the page's key; if not,
         # after the room that the page's key signature takes.
         own = [found for (clef, sort), (found, _) in start['chains'].items() if sort == kind and len(found) >= abs(key)] if key else []
@@ -1751,4 +1773,4 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
         for i, start in enumerate(starts):
             keys[i], clefs[i] = start['key'], start['clef']
             ends[i] = max(start['end'], (start.get('time') or {}).get('x1', 0))
-    return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys}
+    return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys, 'divided': divided}

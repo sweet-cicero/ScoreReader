@@ -11,6 +11,35 @@ from scorereader.music import musicxml
 from scorereader.repeats import _single_staff_hits, read_repeats
 
 
+class PartialSystemTest(unittest.TestCase):
+    def test_bass_entry_after_a_repeated_solo(self):
+        from scorereader.hymn import align_systems
+
+        solo = dict(notes=[], rests=[dict(voice=1, onset=0, length=3)], clef='G', key=1, repeat_backward=True)
+        soprano = dict(notes=[], clef='G', key=1, repeat_forward=True, pad_length=4)
+        bass = dict(soprano, clef='F')
+        parts = [[solo, soprano], [bass]]
+        align_systems(parts, {0: [(0, 0, 1)], 1: [(0, 1, 1), (1, 0, 1)]}, {0: 'G', 1: 'F'})
+        self.assertIs(parts[1][1], bass)
+        self.assertEqual(parts[1][0], dict(notes=[], clef='F', key=1, repeat_backward=True, pad_length=3))
+        self.assertEqual(check_exports(parts, {}), {})
+        self.assertEqual(check_split(parts, {}), {})
+
+    def test_silent_alto_does_not_take_the_bass_notes_or_dynamics(self):
+        from scorereader.hymn import align_systems
+
+        first = dict(notes=[], clef='G', key=0)
+        bass = dict(notes=[], clef='F', key=0)
+        last = dict(bass, pad_length=4, dynamics=[dict(mark='mf', placement='below', voice=1, onset=0)])
+        parts = [[first, first], [first], [bass, last]]
+        ranges = {0: [(0, 0, 1), (1, 0, 1), (2, 0, 1)], 1: [(0, 1, 1), (2, 1, 1)]}
+        align_systems(parts, ranges, {0: 'G', 1: 'G', 2: 'F'})
+        self.assertNotIn('dynamics', parts[1][1])
+        self.assertEqual(parts[1][1]['clef'], 'G')
+        self.assertEqual(parts[1][1]['pad_length'], 4)
+        self.assertIs(parts[2][1], last)
+
+
 class IsonRepeatTest(unittest.TestCase):
     def test_repeat_signs_in_both_parts_with_a_single_caption(self):
         from scorereader.drone import copy_navigation

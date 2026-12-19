@@ -18,7 +18,7 @@ import numpy as np
 from . import articulations, dynamics, expression, hairpins, markings, ornaments, scan_dynamics
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, stemless_isons, without_breves
 from .fermatas import fermatas, on_fermata
-from .hymn import _page_ties
+from .hymn import _page_ties, align_systems
 from .layers import read_layers
 from .meter import COMMON_ROWS, mid_signs, page_meter
 from . import meter as _meter_mod
@@ -7980,6 +7980,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     page_repeats = read_repeats_fn(dict(layers, grey=grey, heads=heads), bars) if read_repeats_fn is not None else {}
     # Choir rule: in a system of three or more staves, a treble staff over the bass staff is the tenors'.
     width = max(staff['number'] for staff in staves) + 1
+    divided = begin.get('divided')
+    part_numbers = divided or [staff['number'] for staff in staves]
     if width >= 3 and (width == 6 or not piano_pairs):
         # In a 6-staff S / A / T / B + Piano RH / LH open choral score ([G, G, G, F, G, F]),
         # the choral bass staff is slot 3 (Tenor G8vb = slot 2), while slot 4 is Piano RH (G).
@@ -8017,7 +8019,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             if any(abs(ux - dx) <= 0.8 * space for dx in dn_xs):
                                 cnt += 1
                     return cnt
-                if _opp_stem_cols(width - 1) >= 3 and _opp_stem_cols(0) <= 1:
+                if divided or (_opp_stem_cols(width - 1) >= 3 and _opp_stem_cols(0) <= 1):
                     tenors = []
         for index in tenors:
             clefs[index] = 'G8vb'
@@ -8035,7 +8037,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         for index, staff in enumerate(staves):
             if clefs[index] == 'G' and clefs_before[staff['number']] == 'G8vb':
                 clefs[index] = 'G8vb'
-    system_clefs = {staff['number']: clef for staff, clef in zip(staves, clefs)}
+    system_clefs = dict(zip(part_numbers, clefs))
     # The ison's letters over the staves of a chant page, and the breve that a print sets under a letter for the
     # ison's note: it is no note of the melody (scorereader.drone.BREVE).
     letters = {index: letter_marks(layers, index, clefs[index]) for index in range(len(staves))} if width == 1 else {}
@@ -10108,6 +10110,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _rests_mod.triplet_rests(staves, plans, triplets, all_rests)
     paired_breaths = []
     for index, staff in enumerate(staves):
+        part_index = part_numbers[index]
         paired_breaths.extend(articulations.paired_breaths(grey, staff, index, plans[index]))
         staff_rests = [r for r in all_rests if r['staff'] == index]
         # Exclude blocks trapped between stems (ties printed into staff lines).
@@ -10128,10 +10131,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 for bp in plan_with_rests if bp and bp[0]
             }
             plan_with_rests = [_slot_map.get(sl, []) for sl in _sys_slot_order[int(staff['system'])]]
-        if parts[staff['number']] and plan_with_rests and plan_with_rests[0]:
+        if parts[part_index] and plan_with_rests and plan_with_rests[0]:
             prev_tied_alters = {
                 int(round(n['place'])): int(n['alter'])
-                for n in parts[staff['number']][-1].get('notes', [])
+                for n in parts[part_index][-1].get('notes', [])
                 if not n.get('rest') and n.get('tie_start') and n.get('place') is not None
             }
             if prev_tied_alters:
@@ -10544,9 +10547,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 else:
                     for n in col_notes:
                         n['fermata'] = True
-        first = len(parts[staff['number']])
+        first = len(parts[part_index])
         if first > 0 and built:
-            _page_ties(parts[staff['number']][:first], [{'notes': b} for b in built])
+            _page_ties(parts[part_index][:first], [{'notes': b} for b in built])
         staff_edges = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - space]
         built_note_xs = [float(n['x']) for b_n in built for n in b_n if not n.get('rest')]
         change_bars = {
@@ -10577,16 +10580,16 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 bar_entry['repeat_forward'] = True
             if number in rep_bwd:
                 bar_entry['repeat_backward'] = True
-            if opening_meter is not None and not parts[staff['number']] and number == 0:
+            if opening_meter is not None and not parts[part_index] and number == 0:
                 bar_entry['time'] = opening_meter
                 active_bar_meter = opening_meter
             elif (bar_slots[number] if (_printed_photocopy_page and number < len(bar_slots)) else number) in change_bars:
                 _chg_m = change_bars[bar_slots[number] if (_printed_photocopy_page and number < len(bar_slots)) else number]
                 bar_entry['time'] = _chg_m
                 active_bar_meter = _chg_m
-            parts[staff['number']].append(bar_entry)
+            parts[part_index].append(bar_entry)
             if quiet.get(number):
-                parts[staff['number']][-1]['rests'] = quiet[number]
+                parts[part_index][-1]['rests'] = quiet[number]
             # In un-metered bars (active_bar_meter is None), do not let agree_lengths() shorten a clearly
             # dotted stemless whole note (o., 6 beats) down to an undotted whole/half duration (4 or 2).
             if active_bar_meter is None and bar:
@@ -10617,7 +10620,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             _vw_ns[0]['onset'] = Fraction(0)
                             for _na in _vo_after:
                                 _na['onset'] -= _w_len
-                            _cur_rests = parts[staff['number']][-1].get('rests')
+                            _cur_rests = parts[part_index][-1].get('rests')
                             if _cur_rests:
                                 _new_rs = []
                                 for _r in _cur_rests:
@@ -10626,7 +10629,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                     if _r.get('voice') == (3 - _vw) and _r.get('onset', Fraction(0)) >= _after_on_w:
                                         _r['onset'] -= _w_len
                                     _new_rs.append(_r)
-                                parts[staff['number']][-1]['rests'] = _new_rs
+                                parts[part_index][-1]['rests'] = _new_rs
             bar_end = max((item['onset'] + item['length'] for item in bar), default=Fraction(0))
             bar_sum_ok = (bar_end == bar_target) if (bar_target is not None and bar) else None
             for note in bar:
@@ -10660,7 +10663,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             place = int(round(grace['place']))
             sign = grace.get('sign')
             default = key_alters(keys[index]).get((MIDDLE[clefs[index]] + place) % 7, 0)
-            entry = parts[staff['number']][first + number]
+            entry = parts[part_index][first + number]
             alter = _music.grace_alter(entry, place, grace['cx'], default) if sign is None else sign
             step, alter, octave, midi = pitch_of(place, clefs[index], alter)
             entry.setdefault('graces', []).append(
@@ -10669,9 +10672,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                  **({'slash': False} if grace.get('slash') is False else {}),
                  **({'accidental': markings.ACCIDENTALS[sign]} if sign in markings.ACCIDENTALS else {})})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
-        staff_bars[index] = parts[staff['number']][first:]
+        staff_bars[index] = parts[part_index][first:]
         _symbols_mod.apply_bar_styles(staff, staff_edges, bar_slots, staff_bars[index])
-        sys_bar_ranges.setdefault(int(staff['system']), []).append((int(staff['number']), first, len(built)))
+        sys_bar_ranges.setdefault(int(staff['system']), []).append((part_index, first, len(built)))
     # Keep multi-staff systems rhythmically synchronized across measure boundaries when all staves
     # of a system have the same bar count so a single missed rest or short note never shifts later bars.
     for _sys_ranges in sys_bar_ranges.values():
@@ -10776,6 +10779,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     for pn, rn in note_pairs:
         rn['tie_start'] = pn.get('tie_start', False)
         rn['tie_stop'] = pn.get('tie_stop', False)
+    align_systems(parts, sys_bar_ranges, system_clefs)
     names = {}
     if any(bar['notes'] for bar in drone):
         from .drone import copy_navigation
@@ -10808,8 +10812,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             'meter': effective_meter, 'opening_meter': opening_meter,
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
             'ties_out': [
-                ([staves[head['staff']]['number'], int(round(head['place'])), int(head['resolved_alter'])]
-                 if 'resolved_alter' in head else [staves[head['staff']]['number'], int(round(head['place']))])
+                ([part_numbers[head['staff']], int(round(head['place'])), int(head['resolved_alter'])]
+                 if 'resolved_alter' in head else [part_numbers[head['staff']], int(round(head['place']))])
                 for head in heads if head.get('tie_out')
             ],
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
