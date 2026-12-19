@@ -27,6 +27,42 @@ class PairedNotesTests(unittest.TestCase):
             cv2.circle(self.ink, (x, 120), 9, 1, 3)
         self.ink[119:122, :] = 1
 
+    def test_dotted_unison_at_a_closing_repeat(self):
+        self.layers['_handwritten_page'] = False
+        grey = self.layers['grey'] = np.full_like(self.ink, 255)
+        for i, staff in enumerate(self.layers['staves']):
+            staff['repeat_edges'] = [(444, 'repeat_backward')]
+            self.bars[i] = [346, 444]
+            for y in staff['rows']:
+                grey[y - 1:y + 2, :] = 0
+            for y in (90, 110):
+                cv2.circle(grey, (431, y + 150 * i), 3, 0, -1)
+        upper = dict(_head(400, -2, 'up'), y0=128, y1=146)
+        upper['stems'][0].update(x=407, end=82)
+        lower = _head(390, 1, 'up', staff=1)
+        lower['stems'].append(dict(direction='down'))
+        other = dict(_head(382, -4, 'down'), y0=134, y1=152)
+        other['stems'][0].update(x=373, end=191)
+        heads = [upper, lower, other]
+        cv2.ellipse(grey, (390, 140), (19, 8), -17, 0, 360, 0, 2)
+        grey[82:138, 406:409] = 0
+        grey[145:192, 372:375] = 0
+        cv2.circle(grey, (414, 240), 3, 0, -1)
+        paired_notes.recover(self.layers, heads, self.bars)
+        self.assertEqual(len(heads), 3)
+        cv2.circle(grey, (414, 134), 3, 0, -1)
+        grey[239:244, 410:418] = 255
+        paired_notes.recover(self.layers, heads, self.bars)
+        self.assertEqual(len(heads), 3)
+        self.assertFalse(lower.get('dot'))
+        cv2.circle(grey, (414, 240), 3, 0, -1)
+        paired_notes.recover(self.layers, heads, self.bars)
+        self.assertEqual(heads, [upper, lower])
+        self.assertEqual(upper['place'], -4)
+        for h in heads:
+            self.assertEqual({s['direction'] for s in h['stems']}, {'up', 'down'})
+            self.assertTrue(h['dot'] and h['hollow'])
+
     def test_printed_dot_before_paired_triplets(self):
         self.layers['_handwritten_page'] = False
         upper = dict(_head(100, 0, 'up'), dot=True)

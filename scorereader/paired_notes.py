@@ -347,8 +347,110 @@ def _triplet_dot(ink: np.ndarray, heads: list[dict], staves: list[dict]) -> None
                 h['dot'] = True
 
 
+def _dot_pair(grey, staff, head):
+    """Find the duration dot to the left of the two repeat dots."""
+    space = staff['space']
+    top, bottom = round(staff['rows'][0]), round(staff['rows'][4])
+    left, right = round(head['cx']), round(staff['x1'])
+    patch = grey[top:bottom, left:right]
+    if not patch.size:
+        return False
+    stats = cv2.connectedComponentsWithStats((patch < 160).astype(np.uint8))[2]
+    dots = [(left + x + w / 2, top + y + h / 2) for x, y, w, h, area in stats[1:]
+            if 0.18 * space <= min(w, h) <= max(w, h) <= 0.54 * space and area > 0.35 * w * h]
+    for x, y in dots:
+        if not 0.8 * space < x - left < 1.6 * space or abs(y - head['cy']) > 0.4 * space:
+            continue
+        for u, v in dots:
+            if 0.65 * space < u - x < 1.3 * space and abs(v - y) < 0.25 * space:
+                if any(abs(p - u) < 0.2 * space and 0.7 * space < abs(q - v) < 1.3 * space for p, q in dots):
+                    return True
+    return False
+
+
+def _split_half(grey, staff, group, bass):
+    """Find the two halves of the white center where a line cuts a wide notehead."""
+    space = staff['space']
+    mid = np.mean([(h['y0'] + h['y1']) / 2 for h in group])
+    row, y = min(enumerate(staff['rows']), key=lambda pair: abs(pair[1] - mid))
+    if abs(y - mid) > 0.42 * space:
+        return
+    left, right = round(bass['cx'] - 1.6 * space), round(staff['x1'])
+    top, bottom = round(y - 1.2 * space), round(y + 1.2 * space)
+    if left < 0 or top < 0 or right <= left or bottom > grey.shape[0]:
+        return
+    patch = (grey[top:bottom, left:right] < 144).astype(np.uint8)
+    size = max(3, round(0.18 * space) | 1)
+    ink = cv2.morphologyEx(patch, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
+    stats = cv2.connectedComponentsWithStats(1 - ink)[2]
+    holes = [(left + a + w / 2, top + b + h / 2) for a, b, w, h, area in stats[1:]
+             if 0 < a < patch.shape[1] - w and 0 < b < patch.shape[0] - h
+             and 0.27 * space < w < 1.2 * space and 0.12 * space < h < 0.52 * space
+             and 0.1 * space < abs(top + b + h / 2 - y) < 0.42 * space and area > 0.4 * w * h]
+    if len(holes) != 2:
+        return
+    (a, b), (c, d) = sorted(holes)
+    x = (a + c) / 2
+    if not (d < y < b and 0.42 * space < c - a < 1.2 * space and abs(x - bass['cx']) < space):
+        return
+    # Check the dot above the line. The line can touch the bottom of the dot.
+    band = grey[round(y - 0.45 * space):round(y - 0.2 * space), round(x + space):round(x + 1.65 * space)]
+    if not band.size or not 0.15 * space <= ((band < 144).mean(axis=0) >= 0.55).sum() <= 0.52 * space:
+        return
+    stems = []
+    for side, direction in ((1, 'up'), (-1, 'down')):
+        a, b = sorted(round(x + side * t * space) for t in (0.5, 1.3))
+        c, d = sorted(round(y - side * t * space) for t in (0.6, 1.9))
+        if min(a, c) < 0 or b > grey.shape[1] or d > grey.shape[0]:
+            return
+        profile = cv2.dilate((grey[c:d, a:b] < 190).astype(np.uint8), np.ones((1, 3), np.uint8)).mean(axis=0)
+        pixels = np.flatnonzero(profile >= 0.55)
+        if not pixels.size or np.ptp(pixels) > 0.45 * space:
+            return
+        stem = round(a + np.median(pixels))
+        end = c if side == 1 else d
+        for head in group:
+            for old in head['stems']:
+                if old['direction'] == direction and abs(old['x'] - stem) < 0.3 * space:
+                    end = old['end']
+        stems.append(dict(direction=direction, x=stem, end=end, length=abs(y - end), marks=[], beam_only=False))
+    return dict(cx=float(x), cy=y, place=4 - 2 * row, stems=stems, tails={'up': 0, 'down': 0},
+                x0=stems[1]['x'], x1=stems[0]['x'] + 1, y0=round(y - 0.55 * space),
+                y1=round(y + 0.55 * space), hollow=True, dot=True)
+
+
+def _repeat_unisons(grey, staves, heads, bars):
+    """Check for a single dotted half note in both voices before a closing repeat."""
+    for i, (upper, lower) in enumerate(pairwise(staves)):
+        space = upper['space']
+        if (space < 10 or upper.get('number', 0) or upper['system'] != lower['system']
+                or i + 2 < len(staves) and staves[i + 2]['system'] == upper['system']
+                or not all(any(kind == 'repeat_backward' and abs(x - s['x1']) < 2 * space
+                               for x, kind in s.get('repeat_edges', ())) for s in (upper, lower))):
+            continue
+        edges = [max((x for x in bars.get(j, ()) if x < s['x1'] - 2 * space), default=s['x0'])
+                 for j, s in ((i, upper), (i + 1, lower))]
+        if not all(3.2 * space < s['x1'] - x < 7.5 * space for x, s in zip(edges, (upper, lower))):
+            continue
+        group, peer = [[h for h in heads if h['staff'] == j and h['cx'] > x] for j, x in enumerate(edges, i)]
+        if (len(peer) != 1 or not peer[0]['hollow'] or len(group) not in (1, 2)
+                or {s['direction'] for s in peer[0]['stems']} != {'up', 'down'}
+                or any(h.get('sign') is not None or any(h.get('tails', {}).values())
+                       or abs(h['cx'] - peer[0]['cx']) > 1.5 * space for h in group + peer)
+                or not _dot_pair(grey, lower, peer[0])):
+            continue
+        note = _split_half(grey, upper, group, peer[0])
+        if note:
+            group[0].update(note)
+            if len(group) == 2:
+                heads.remove(group[1])
+            peer[0]['dot'] = True
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
     """Check handwritten chords and paired staves before the reader assigns voices."""
+    if layers.get('grey') is not None and any(s.get('repeat_edges') for s in layers['staves']):
+        _repeat_unisons(layers['grey'], layers['staves'], heads, bars)
     if layers.get('ink') is not None and any(h.get('triplet') for h in heads):
         _triplet_dot(layers['ink'], heads, layers['staves'])
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
