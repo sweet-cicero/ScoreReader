@@ -243,7 +243,7 @@ def restore_single_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
         bars[i].sort()
 
 
-def _repeat_strokes(grey, staff, notes):
+def _repeat_strokes(grey, staff, notes, *, faded=False):
     """Find a barline that crosses all four spaces before a closing repeat."""
     rows = staff['rows']
     space = (rows[4] - rows[0]) / 4
@@ -257,7 +257,12 @@ def _repeat_strokes(grey, staff, notes):
     # A tilted stroke can move a few pixels between the first and last lines.
     kernel = np.ones((1, max(3, round(0.15 * space) | 1)), np.uint8)
     ink = [cv2.erode(g, kernel) < 215 for g in gaps]
-    crossing = (np.vstack(ink).mean(axis=0) > 0.85) & (np.min([g.mean(axis=0) for g in ink], axis=0) > 0.62)
+    coverage = np.vstack(ink).mean(axis=0)
+    filled = np.array([g.mean(axis=0) for g in ink])
+    if faded:
+        crossing = (coverage > 0.77) & (filled.min(axis=0) > 0.34) & ((filled > 0.72).sum(axis=0) >= 3)
+    else:
+        crossing = (coverage > 0.85) & (filled.min(axis=0) > 0.62)
     ends = np.flatnonzero(np.diff(np.r_[False, crossing, False]))
     dark = np.vstack(gaps) < 175
     pad = round(0.32 * space)
@@ -269,6 +274,78 @@ def _repeat_strokes(grey, staff, notes):
                 or any(abs(h['cx'] - x) <= 0.75 * space for h in notes)):
             continue
         yield x
+
+
+def _crossed_out(grey, staff, left):
+    """Find at least three separate diagonal strokes across the last measure."""
+    rows, space = staff['rows'], staff['space']
+    top, bottom = round(rows[0]), round(rows[4]) + 1
+    a, b = round(left + 0.6 * space), round(staff['x1'] - 0.5 * space)
+    if top < 0 or bottom > len(grey) or b <= a or a < 0 or b > grey.shape[1]:
+        return False
+    mask = (grey[top:bottom, a:b] < 170).astype(np.uint8)
+    for y in rows:
+        mask[max(0, round(y - top - 0.15 * space)):round(y - top + 0.15 * space) + 1] = 0
+    mask = cv2.dilate(mask, np.ones((1, 3), np.uint8))
+    lines = cv2.HoughLinesP(mask, 1, np.pi / 180, round(0.9 * space),
+                            minLineLength=2 * space, maxLineGap=round(0.72 * space))
+    if lines is None:
+        return False
+    centers = []
+    for x, y, u, v in lines.reshape(-1, 4):
+        if abs(v - y) < 1.65 * space or not -1.4 < (u - x) / (v - y) < -0.4:
+            continue
+        center = x + (u - x) * (2 * space - y) / (v - y)
+        if all(abs(center - x) > 0.77 * space for x in centers):
+            centers.append(center)
+    return len(centers) >= 3
+
+
+def align_before_repeat(grey, staves, heads, bars):
+    """Check the last measure on each staff before a shared repeat in a later system."""
+    systems = {}
+    for i, staff in enumerate(staves):
+        systems.setdefault(staff['system'], []).append(i)
+    repeat = False
+    for pair in reversed(list(systems.values())):
+        if len(pair) != 2:
+            continue
+        if all(staves[i].get('repeat_edges') for i in pair):
+            repeat = True
+            continue
+        if not repeat or any(staves[i].get('repeat_edges') for i in pair):
+            continue
+        space = staves[pair[0]]['space']
+        if space < 8:
+            continue
+        edges = [[x for x in bars.get(i, ()) if staves[i]['x0'] + 3 * space < x < staves[i]['x1'] - 2 * space]
+                 for i in pair]
+        if not all(edges):
+            continue
+        j, k = sorted(range(2), key=lambda t: len(edges[t]))
+        if any(abs(x - y) > space for x, y in zip(edges[j], edges[k])):
+            continue
+        if len(edges[j]) + 1 == len(edges[k]):
+            # One stroke can fade in a single space. Require notes on both sides and a matching bar.
+            index, x = pair[j], edges[k][-1]
+            row = [h for h in heads if h['staff'] == index]
+            if (x - edges[j][-1] < 3 * space or not any(h['cx'] > x + space for h in row)
+                    or not any(edges[j][-1] < h['cx'] < x - space for h in row)):
+                continue
+            matches = [b for b in _repeat_strokes(grey, staves[index], row, faded=True) if abs(b - x) < 0.75 * space]
+            if len(matches) == 1:
+                bars[index].append(matches[0])
+                bars[index].sort()
+        elif len(edges[j]) == len(edges[k]):
+            # Overlapping pencil strokes can look like a single hollow notehead.
+            notes = [[h for h in heads if h['staff'] == i and h['cx'] > e[-1]] for i, e in zip(pair, edges)]
+            if sorted(map(len, notes)) != [0, 1]:
+                continue
+            head = (notes[0] or notes[1])[0]
+            if (head.get('hollow') and head.get('sign') is None
+                    and all(5 * space < staves[i]['x1'] - e[-1] < 20 * space
+                            and _crossed_out(grey, staves[i], e[-1]) for i, e in zip(pair, edges))):
+                heads.remove(head)
 
 
 def align_repeat_bars(grey, staves, indices, heads, bars):

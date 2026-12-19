@@ -18,6 +18,35 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_faded_bar_in_one_space_before_a_shared_repeat(self):
+        from scorereader.scan_barlines import align_before_repeat
+
+        self.staves.extend([dict(system=1, repeat_edges=[(400, 'repeat_backward')]) for _ in range(2)])
+        heads = [dict(staff=1, cx=x) for x in (310, 510)]
+        bars = {0: [210, 425], 1: [210]}
+        self.grey[240:321, 418:422] = 0
+        self.grey[280:300, 418:422] = 255
+        align_before_repeat(self.grey, self.staves, heads, bars)
+        self.assertEqual(bars[1], [210])
+        self.grey[280:290, 418:422] = 0
+        align_before_repeat(self.grey, self.staves, heads, bars)
+        self.assertEqual(bars[1], [210, 419.5])
+
+    def test_require_diagonal_strokes_on_both_staves_to_discard_a_note(self):
+        import cv2
+        from scorereader.scan_barlines import align_before_repeat
+
+        self.staves.extend([dict(system=1, repeat_edges=[(400, 'repeat_backward')]) for _ in range(2)])
+        heads = [dict(staff=0, cx=x, hollow=True) for x in (180, 516)]
+        bars = {0: [310], 1: [311]}
+        for y in (40, 240):
+            for x in (340, 382, 425, 470):
+                cv2.line(self.grey, (x, y + 80), (x + 70, y), 0, 3)
+            align_before_repeat(self.grey, self.staves, heads, bars)
+            if y == 40:
+                self.assertEqual(len(heads), 2)
+        self.assertEqual([h['cx'] for h in heads], [180])
+
     def test_pair_before_a_backward_repeat(self):
         self.grey[40:121, 231:234] = 0
         self.grey[240:321, 237:241] = 0
