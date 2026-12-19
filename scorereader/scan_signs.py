@@ -443,6 +443,81 @@ def _sharp_strokes(bare, sx, sy, space):
     return len(cols) > 1 and cols[-1] - cols[0] >= 0.39 * space
 
 
+def _sharp_beside_natural(bare, staff, upper, row):
+    """Check for a sharp on the lower note of a third when the two signs touch."""
+    space = staff['space']
+    x, place = upper['cx'], round(upper['place'])
+    if not any(s['direction'] == 'up' for s in upper['stems']):
+        return
+    lower = [n for n in row if round(n['place']) == place - 2 and abs(n['cx'] - x) < 0.4 * space
+             and n.get('sign') is None and any(s['direction'] == 'down' for s in n['stems'])]
+    if len(lower) != 1:
+        return
+    y = staff['rows'][2] - (place - 2) * space / 2
+    holes = list(_openings(bare, dict(cx=x - 1.5 * space, cy=y), space))
+    for u, v, w, h, fill in holes:
+        if not (2 * space < x - u < 3.4 * space and abs(v - y) < 0.2 * space
+                and 0.15 < w < 0.5 and 0.41 < h < 0.97 and fill > 0.6):
+            continue
+        if _sharp_strokes(bare, u, v, space) and any(
+                0.72 * space < a - u < 1.65 * space and abs(b - y + space) < 0.22 * space
+                and 0.24 < width < 0.68 and 0.35 < height < 0.87 and f > 0.55
+                for a, b, width, height, f in holes):
+            lower[0]['sign'] = 1
+            return
+
+
+def _upper_sharp(bare, staff, lower, row):
+    """Check a missing upper note when the pen joins its head to a sharp."""
+    space = staff['space']
+    x = lower['cx']
+    if (abs(lower['place'] + 6) > 0.38 or lower['hollow'] or lower.get('dot') or any(lower.get('tails', {}).values())
+            or len(lower['stems']) != 1 or lower['stems'][0]['direction'] != 'down'
+            or any(n is not lower and abs(n['cx'] - x) < 1.1 * space for n in row)):
+        return
+    # The surrounding chords have an upper voice and the same bass note.
+    high = [u['cx'] for u in row if -4 <= u['place'] <= 0 and any(t['direction'] == 'up' for t in u['stems'])]
+    chords = [n['cx'] for n in row if round(n['place']) == -6 and any(t['direction'] == 'down' for t in n['stems'])
+              and any(abs(u - n['cx']) < 0.72 * space for u in high)]
+    for side in (-1, 1):
+        if not any(1.8 * space < side * (u - x) < 7 * space for u in chords):
+            return
+    y = staff['rows'][2] + 1.5 * space
+    # A staff line closes the space between the sharp and the upstem.
+    holes = [((x - u) / space, (v - y) / space, w, h) for u, v, w, h, fill in
+             _openings(bare, dict(cx=x - space, cy=y), space) if fill > 0.42]
+    if not any(0.1 < dx < 0.85 and -0.41 < dy < -0.07 and 1.04 < w < 2.17 and 0.28 < h < 0.72
+               for dx, dy, w, h in holes):
+        return
+    # Check the central opening and the short spaces under the crossing strokes.
+    if not any(1.02 < dx < 1.96 and abs(dy) < 0.16 and 0.15 < w < 0.56 and 0.12 < h < 0.57
+               and all(any(0.23 < side * (a - dx) < 0.91 and 0.19 < b < 0.58 and c > 0.17 and d > 0.09
+                           for a, b, c, d in holes) for side in (-1, 1))
+               for dx, dy, w, h in holes):
+        return
+    top, left = max(0, round(y - 3.75 * space)), round(x + 0.29 * space)
+    band = bare[top:round(y - 0.25 * space), left:round(x + 1.1 * space)]
+    cols = np.flatnonzero(band.sum(axis=0) > 2.3 * space)
+    if not cols.size or cols[-1] - cols[0] > 0.45 * space:
+        return
+    pos = int(np.median(cols))
+    end = top + int(np.flatnonzero(band[:, pos])[0])
+    upper = sign_consensus._filled_note(staff, lower['staff'], x, y, -3, left + pos, end, 'up', 0)
+    upper.update(sign=1, paired_attack=x)
+    lower['paired_attack'] = x
+    return upper
+
+
+def _chord_sharps(bare, staff, row, heads):
+    for upper in row:
+        if upper.get('sign') == 0:
+            _sharp_beside_natural(bare, staff, upper, row)
+    if staff.get('thick', 0) >= 0.15 * staff['space']:
+        for lower in row:
+            if note := _upper_sharp(bare, staff, lower, row):
+                heads.append(note)
+
+
 def _accented_sharp(bare, note, staff, heads):
     """Restore a quarter note when the reader mistakes an accent for a notehead."""
     from .articulations import _accent
@@ -583,6 +658,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         for note in list(_unprinted_sharps(bare, own, staff['space'], (bars or {}).get(st, ()))):
             note['sign'] = None
         _flat_chords(layers, own, staff)
+        _chord_sharps(bare, staff, own, heads)
         for extra in _repeat_natural(layers, own, staff):
             heads.append(extra)
             own.append(extra)

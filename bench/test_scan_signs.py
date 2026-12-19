@@ -34,6 +34,56 @@ def _hand_staff():
     return layers
 
 
+def test_sharp_and_natural_in_a_third():
+    from scorereader.scan_signs import _sharp_beside_natural
+
+    layers = _hand_staff()
+    bare = layers['bare']
+    staff = layers['staves'][0]
+    upper = dict(_note(layers, 280, 48, 'up'), sign=0)
+    lower = _note(layers, 280, 80, 'down')
+    _natural(bare, 233, 48, slant=0)
+    for y in (64, 96):
+        cv2.line(bare, (182, y), (246, y), 1, 3)
+    for x in (190, 205):
+        cv2.line(bare, (x, 33), (x, 127), 1, 3)
+    row = [upper, lower]
+    _sharp_beside_natural(bare, staff, upper, row)
+    assert upper['sign'] == 0 and lower['sign'] == 1
+    lower['sign'] = None
+    bare[:60, :213] = 0
+    _sharp_beside_natural(bare, staff, upper, row)
+    assert lower['sign'] is None
+
+
+def test_sharp_touches_an_upper_note_and_a_staff_line():
+    from scorereader.scan_signs import _upper_sharp
+
+    layers = _hand_staff()
+    bare = layers['bare']
+    staff = layers['staves'][0]
+    low = _note(layers, 240, 224, 'down')
+    row = [low]
+    for x in (112, 366):
+        row.extend((_note(layers, x, 224, 'down'), _note(layers, x, 160, 'up')))
+    # The upper stem and staff line connect the sharp to the note.
+    cv2.line(bare, (263, 75), (263, 167), 1, 5)
+    cv2.line(bare, (186, 160), (263, 160), 1, 4)
+    cv2.line(bare, (219, 184), (263, 167), 1, 6)
+    for x in (186, 199):
+        cv2.line(bare, (x, 151), (x, 195), 1, 4)
+    for y in (167, 185):
+        cv2.line(bare, (169, y), (222, y), 1, 5)
+    cv2.rectangle(bare, (167, 182), (222, 194), 1, 3)
+    assert _upper_sharp(bare, staff, low, row[:-1]) is None
+    high = _upper_sharp(bare, staff, low, row)
+    assert high and high['sign'] == 1 and high['place'] == -3
+    assert high['paired_attack'] == low['paired_attack']
+    assert _upper_sharp(bare, staff, low, row + [high]) is None
+    bare[:146] = 0
+    assert _upper_sharp(bare, staff, low, row) is None
+
+
 def test_ledger_line_beside_a_low_natural():
     layers = _hand_staff()
     bare = layers['bare']
