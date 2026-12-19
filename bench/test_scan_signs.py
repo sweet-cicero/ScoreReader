@@ -65,6 +65,53 @@ def test_natural_beside_a_half_note_that_touches_the_lyrics():
     assert half['stems'][0]['direction'] == 'up'
 
 
+def test_natural_cancels_a_sharp_in_the_same_voice():
+    from scorereader.scan_signs import _cancel_sharps
+
+    layers = _hand_staff()
+    bare = layers['bare']
+    _natural(bare, 310, 144)
+    a = dict(_note(layers, 180, 144, 'down'), sign=1)
+    b = dict(_note(layers, 380, 144, 'down'), sign=1)
+    _cancel_sharps(bare, layers['staves'], [a, b], {0: [211]})
+    assert b['sign'] == 1
+    _cancel_sharps(bare, layers['staves'], [a, b], {})
+    assert (a['sign'], b['sign']) == (1, 0)
+    b['sign'] = 1
+    cv2.line(bare, (343, 106), (307, 182), 1, 6)
+    cv2.line(bare, (315, 106), (277, 182), 1, 6)
+    _cancel_sharps(bare, layers['staves'], [a, b], {})
+    assert b['sign'] == 1
+
+
+def test_sharp_under_a_ledger_line_is_not_a_second_stem():
+    from scorereader.music import staff_columns
+    from scorereader.scan_signs import _sharp_columns
+
+    layers = _hand_staff()
+    staff = layers['staves'][0]
+    upper = _note(layers, 132, 16, 'up')
+    upper['stems'].append(dict(direction='down', x=104, end=84))
+    upper['tails']['down'] = 0
+    lower = dict(_note(layers, 164, 80, 'down'), sign=1)
+    first = _note(layers, 278, 32, 'up')
+    second = _note(layers, 309, 80, 'down')
+    heads = [upper, lower, first, second]
+    for n in heads:
+        n.update(x0=n['cx'] - 20, x1=n['cx'] + 20)
+    _sharp_columns(heads, staff, [236])
+    assert len(upper['stems']) == 2
+    upper['stems'][1]['end'] = 132
+    _sharp_columns(heads, staff, [])
+    assert len(upper['stems']) == 2
+    upper['stems'][1]['end'] = 84
+    _sharp_columns(heads, staff, [])
+    assert [s['direction'] for s in upper['stems']] == ['up']
+    assert lower['sign'] == 1
+    columns, = staff_columns(staff, heads, [], 32)
+    assert [[n['voice'] for n in col] for col in columns] == [[1, 2], [1, 2]]
+
+
 def test_pencil_circle_across_a_natural():
     for thickness in (2, 7):
         layers = _hand_staff()

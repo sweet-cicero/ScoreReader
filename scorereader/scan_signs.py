@@ -60,6 +60,67 @@ def _sloped_natural(bare: np.ndarray, x: float, y: float, space: float, *, wide:
                 return cx, cy
 
 
+def _sharp_columns(row, staff, edges):
+    """Separate a sharp from the stem of an upper note on a ledger line."""
+    space = staff['space']
+    for j, lower in enumerate(row):
+        if (not j or j + 2 >= len(row) or lower.get('sign') != 1
+                or len(lower['stems']) != 1 or lower['stems'][0]['direction'] != 'down'):
+            continue
+        upper, next_high, next_low = row[j - 1], row[j + 1], row[j + 2]
+        stems = {s['direction']: s for s in upper['stems']}
+        gap = lower['cx'] - upper['cx']
+        if (len(stems) != 2 or upper['place'] < 5.5 or not 0.65 * space < gap < 1.25 * space
+                or not 3 <= round(upper['place']) - round(lower['place']) <= 5
+                or any(h['hollow'] or h.get('dot') for h in (lower, upper, next_high, next_low))
+                or any(h['tails'].get(side) for h in (lower, upper) for side in ('up', 'down'))):
+            continue
+        # The short downstroke ends inside the sharp. The bass has its own long stem.
+        tip = stems['down']
+        if (abs(tip['end'] - lower['cy']) > 0.46 * space
+                or not 1.45 * space < lower['cx'] - tip['x'] < 2.6 * space
+                or lower['stems'][0]['end'] - lower['cy'] < 1.9 * space):
+            continue
+        # Require a second pair with the same displacement in this measure.
+        if (not 1.8 * space < next_high['cx'] - lower['cx'] < 7 * space
+                or abs(next_low['cx'] - next_high['cx'] - gap) > 0.3 * space
+                or any(upper['cx'] < x < next_low['cx'] for x in edges)
+                or round(next_low['place']) != round(lower['place'])
+                or next_high['place'] - next_low['place'] < 1.6
+                or [s['direction'] for s in next_high['stems']] != ['up']
+                or [s['direction'] for s in next_low['stems']] != ['down']):
+            continue
+        upper['stems'] = [stems['up']]
+        upper['tails'].pop('down', None)
+        upper['paired_attack'] = lower['paired_attack'] = lower['cx']
+        next_high['paired_attack'] = next_low['paired_attack'] = next_low['cx']
+
+
+def _cancel_sharps(bare, staves, heads, bars):
+    """Check a repeated sharp for the two opposite extensions of a natural."""
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if not np.isfinite(space) or space < 12 or staff.get('thick', 0) < 0.15 * space:
+            continue
+        row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        edges = bars.get(i, ())
+        _sharp_columns(row, staff, edges)
+        previous = {}
+        for head in row:
+            if head.get('sign') is None:
+                continue
+            place = round(head['place'])
+            other = previous.get(place)
+            previous[place] = head
+            if (head['sign'] != 1 or not other or other['sign'] != 1 or head.get('parentheses')
+                    or any(other['cx'] < x < head['cx'] for x in edges)):
+                continue
+            y = staff['rows'][2] - place * space / 2
+            sign = _sloped_natural(bare, head['cx'], y, space, wide=True)
+            if sign and 1.3 * space < head['cx'] - sign[0] < 3 * space and abs(sign[1] - y) < 0.22 * space:
+                head['sign'] = 0
+
+
 def _ledger_halves(bare, staff, i, row):
     """Recover a half note below a ledger line when the lower rim touches a lyric."""
     space = staff['space']
@@ -583,6 +644,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     sign_consensus.parallel(layers, heads)
     sign_consensus.repeated(layers, heads)
     cautionary.recover(layers, heads)
+    if layers.get('_handwritten_page'):
+        _cancel_sharps(bare, staves, heads, bars or {})
 
 
 def _plain_breve(bare, x, y, space):
