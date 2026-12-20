@@ -310,6 +310,30 @@ def _missing_half(bare, staff, note, heads, marks):
     note.update(sign=None, paired_attack=x)
 
 
+def _broken_sharp(bare, x, y, space):
+    """Find two separate crossbars when the scan loses both uprights between them."""
+    top = max(0, round(y - 2 * space))
+    left = max(0, round(x - 2.7 * space))
+    patch = bare[top:round(y + 2 * space), left:round(x - 0.72 * space)]
+    if not patch.size:
+        return False
+    _, labels, boxes, _ = cv2.connectedComponentsWithStats(patch.astype(np.uint8, copy=False))
+    bars = []
+    for label, (a, b, w, h, _) in enumerate(boxes[1:], 1):
+        if not (0.55 * space < w < 1.42 * space and 0.72 * space < h < 1.8 * space):
+            continue
+        # The horizontal strokes are thicker than the remaining pieces of the uprights.
+        widths = (labels[b:b + h, a:a + w] == label).sum(axis=1)
+        thick = np.flatnonzero(widths >= 0.55 * w)
+        if 0.12 * space <= len(thick) <= 0.5 * space:
+            bars.append((a + w / 2, top + b + np.mean(thick) - y))
+    if len(bars) != 2:
+        return False
+    (x1, y1), (x2, y2) = sorted(bars, key=lambda bar: bar[1])
+    return (abs(x2 - x1) < 0.2 * space and 0.58 * space < y2 - y1 < 1.2 * space
+            and abs(y1 + y2) < 0.4 * space)
+
+
 def _transfer(bare, staff, note, heads, all_heads):
     """Move a single sign to the pitch at the center of its ink."""
     space = staff['space']
@@ -326,6 +350,14 @@ def _transfer(bare, staff, note, heads, all_heads):
         # A ledger line can join the sharp to a barline.
         marks = _marks(bare, x, y, space, 1, 4, 0.8, 2.25)
     marks = [m for m in marks if m[0] <= 2.6 and abs(m[1] - 2) < 1.8]
+    if (note['sign'] == 1 and len(near) == 1 and near[0].get('sign') is None
+            and (not marks or (len(marks) == 1 and marks[0][3] < 1.8))):
+        # One crossbar can look like a complete sign on the adjacent note.
+        if _broken_sharp(bare, x, y + 2 * space, space):
+            return
+        if _broken_sharp(bare, x, staff['rows'][2] - round(near[0]['place']) * space / 2, space):
+            near[0]['sign'], note['sign'] = 1, None
+            return
     if len(marks) != 1:
         return
     dx, dy, width, height = marks[0]

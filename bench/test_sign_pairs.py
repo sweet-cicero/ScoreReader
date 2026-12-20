@@ -33,6 +33,39 @@ def test_sharp_on_lower_note(copied, offset, x):
     assert [h['sign'] for h in notes] == [None, 1]
 
 
+@pytest.mark.parametrize('pitch', [120, 140])
+def test_broken_sharp_changes_only_the_note_between_the_crossbars(pitch):
+    layers = _scene()
+    ink = layers['bare']
+    _sharp(ink, 150, pitch)
+    ink[pitch - 3:pitch + 4] = 0
+    notes = [_head(120, 1 if pitch == 140 else None), _head(140, 1 if pitch == 120 else None)]
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == ([1, None] if pitch == 120 else [None, 1])
+
+
+def test_lower_crossbar_cannot_take_the_sharp_from_the_upper_voice():
+    layers = _scene()
+    ink = layers['bare']
+    for top, bottom in ((99, 115), (123, 152)):
+        cv2.line(ink, (147, top), (147, bottom), 1, 1)
+        cv2.line(ink, (156, top), (156, bottom), 1, 1)
+    for y in (113, 133):
+        cv2.line(ink, (143, y + 2), (160, y - 2), 1, 5)
+    notes = [_head(120, 1), _head(140, None)]
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == [1, None]
+
+
+def test_one_crossbar_does_not_move_a_sharp():
+    layers = _scene()
+    _sharp(layers['bare'], 150, 120)
+    layers['bare'][:124] = 0
+    notes = [_head(120, None), _head(140, 1)]
+    resolve(layers, notes)
+    assert [h['sign'] for h in notes] == [None, 1]
+
+
 def test_unison_uses_one_printed_sharp():
     layers = _scene()
     _sharp(layers['bare'], 150, 120)
