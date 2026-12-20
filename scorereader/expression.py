@@ -180,6 +180,8 @@ def normalize(text: str) -> str | None:
         return 'ritardando'
     if re.fullmatch(r'unison,? ison *= *[a-g][♯♮♭]?', text, re.I):
         return 'unison'
+    if speed := re.fullmatch(r'(slower|faster) by 1/[2-9]', text, re.I):
+        return speed[1].lower()
     if text.lower() == '(echo)':
         return 'echo'
     if re.search(r'\beither [A-G][♯♮♭] or [A-G][♯♮♭]', text, re.I):
@@ -309,6 +311,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
                            and token != '&'
                            and not (token == '-' and words[0].lower() in ('jubilantly', 'meditatively'))
                            and not (token == '-' and ending_label(' '.join(words)))
+                           and not (key in ('slower', 'faster') and re.fullmatch(r'1/[2-9]', token))
                            and not (words[-1].lower() == 'tempo' and token == '1')
                            and not (words[-1].lower() == 'brisk' and token == '4)')
                            and not (words[-1].lower() == '(in' and token.endswith(')'))):

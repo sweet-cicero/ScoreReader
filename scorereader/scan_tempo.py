@@ -490,6 +490,58 @@ def _pencil_rit(grey, space, left, top, staff):
             break
 
 
+def _fractional_tempo(grey, left, top, staff, space):
+    """Read a change of speed with a small numerator above a diagonal stroke."""
+    from .ocr import _line
+
+    # Thin the marker strokes to separate the letters from rules and stems.
+    size = max(1, round(0.18 * space)) | 1
+    ink = cv2.erode((grey < 150).astype(np.uint8), np.ones((size, size), np.uint8), borderValue=0)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    glyphs = sorted(((x, y, w, h), i) for i, (x, y, w, h, area) in enumerate(stats.tolist())
+                    if i and 0.17 * space < w < 2.3 * space and 0.44 * space < h < 2.7 * space
+                    and area > 0.16 * space ** 2)
+    # SLOWER BY and FASTER BY each have eight letters. The fraction adds three strokes.
+    if len(glyphs) < 11:
+        return None
+    boxes = [box for box, _ in glyphs[:11]]
+    letters = boxes[:8]
+    baseline = letters[0][1] + letters[0][3]
+    if any(h < space or abs(y + h - baseline) > 0.55 * space for x, y, w, h in letters):
+        return None
+    (x, y, w, h), (a, b, width, height), (u, v, dw, dh) = boxes[8:11]
+    if not (w < 0.7 * h and 0.25 * height < h < 0.65 * height and y + h < v + dh
+            and x - letters[-1][0] - letters[-1][2] < 1.5 * space and a < x + w + 0.5 * space
+            and 1.6 * space < height and 0.25 * height < width < 0.75 * height
+            and u < a + width + 0.4 * space and 0.45 * height < dh < height):
+        return None
+    # The diagonal runs down to the left between the two digits.
+    slash = labels[b:b + height, a:a + width] == glyphs[9][1]
+    third = height // 3
+    if np.nonzero(slash[:third])[1].mean() - np.nonzero(slash[-third:])[1].mean() < 0.35 * width:
+        return None
+
+    def read(group, mode):
+        x0, y0 = min(z[0] for z in group), min(z[1] for z in group)
+        x1, y1 = max(x + w for x, _, w, _ in group), max(y + h for _, y, _, h in group)
+        tile = np.pad(255 - 255 * ink[y0:y1, x0:x1], round(space / 2), constant_values=255)
+        return [z[0].lower() for z in _line(tile, lang='eng', psm=mode)]
+
+    try:
+        words = read(letters, '8')
+        if len(words) != 2 or words[0] not in ('slower', 'faster') or read(letters[-2:], '7') != ['by']:
+            return None
+        digit = read(boxes[10:11], '7')
+    except OSError:
+        return None
+    if len(digit) != 1 or len(digit[0]) != 1 or digit[0] not in '23456789':
+        return None
+    x0, x1 = left + letters[0][0], left + u + dw
+    y0, y1 = top + min(z[1] for z in boxes), top + max(z[1] + z[3] for z in boxes)
+    return dict(mark=words[0], text=f'{words[0].upper()} BY 1/{digit[0]}', staff=staff, target_x=x0,
+                x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+
+
 def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
@@ -509,6 +561,11 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
         yield from _italic_rit(strip, parts, space, left, top, i)
         if staff.get('thick', 0) >= 0.15 * space:
             yield from _script_rit(strip, parts, space, left, top, i)
+            if read_words and grey is not None and space >= 10:
+                start = max(0, round(staff['x0'] - 1.5 * space))
+                band = grey[top:edge, start:left + round(22 * space)]
+                if tempo := _fractional_tempo(band, start, top, i, space):
+                    yield tempo
         if grey is not None:
             high = max(0, round(edge - 7 * space))
             yield from _pencil_rit(grey[high:edge, left:round(staff['x1'])], space, left, high, i)

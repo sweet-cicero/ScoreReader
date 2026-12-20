@@ -178,6 +178,24 @@ class TempoTest(unittest.TestCase):
         self.assertEqual([m['text'] for m in result], ['rit', 'rit.'])
         self.assertEqual([m['staff'] for m in result], [0, 0])
 
+    def test_fraction_after_a_tempo_in_heavy_capitals(self):
+        staff = dict(rows=[100, 120, 140, 160, 180], x0=40, x1=560, thick=4)
+        ink = np.zeros((240, 590), np.uint8)
+        for x in [40, 65, 90, 115, 140, 165, 212, 237]:
+            ink[48:83, x:x + 18] = 1
+        ink[47:65, 264:274] = 1
+        cv2.line(ink, (294, 46), (275, 87), 1, 9)
+        ink[61:88, 298:319] = 1
+        replies = [[('SLOWER', 0, 125, 90), ('BY', 172, 215, 88)], [('by', 0, 43, 91)], [('3', 0, 21, 94)]]
+        with patch('scorereader.ocr._line', side_effect=replies):
+            mark, = changes(ink, [staff], read_words=True, grey=255 - 255 * ink)
+        self.assertEqual((mark['mark'], mark['text'], mark['staff']), ('slower', 'SLOWER BY 1/3', 0))
+        self.assertLess(mark['target_x'], 60)
+        with patch('scorereader.ocr._line', side_effect=[*replies[:2], []]):
+            self.assertEqual(list(changes(ink, [staff], read_words=True, grey=255 - 255 * ink)), [])
+        ink[:, 264:274] = 0
+        self.assertEqual(list(changes(ink, [staff], read_words=True, grey=255 - 255 * ink)), [])
+
     def test_tempo_over_a_clef(self):
         ink = np.zeros((160, 240), np.uint8)
         staff = dict(x0=10, x1=225, rows=[100, 120, 140, 160, 180])

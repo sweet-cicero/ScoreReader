@@ -398,6 +398,14 @@ class ExpressionTest(unittest.TestCase):
         words[-1] = _word('majestic)', 440, 72, 50)
         self.assertEqual(expression.vector(words, _STAVES)[0]['text'], 'Maestoso')
 
+    def test_fractional_tempo_change(self):
+        for mark in ('slower', 'faster'):
+            text = mark.title() + ' by 1/2'
+            words = [_word(w, 60 + 24 * i) for i, w in enumerate(text.split())]
+            tempo, = expression.vector(words, _STAVES)
+            self.assertEqual((tempo['mark'], tempo['text']), (mark, text))
+        self.assertIsNone(expression.normalize('Slower by 1/0'))
+
     def test_english_tempo(self):
         for text, kind in [('Gently/Slower', 'gently-slower'), ('Not fast.', 'not-fast'),
                            ('Calmly, but not too slowly', 'calmly-but-not-too-slowly'),
