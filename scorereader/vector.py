@@ -4414,6 +4414,31 @@ def _verse_ison(cue: dict, following: list[dict], gap: float) -> bool:
     return True
 
 
+def _chant_with_halves(columns):
+    """Check for a chant with several open ison heads and double stems on unisons."""
+    paired = False
+    for column in columns:
+        if len(column) < 2:
+            continue
+        if len(column) > 2:
+            return False
+        sung = [n for n in column if n['stem_x'] is not None]
+        if len(sung) == 2:
+            if sung[0]['head'] is not sung[1]['head']:
+                return False
+        elif len(sung) == 1:
+            cue = next(n for n in column if n is not sung[0])
+            head = cue['head']
+            if (not head.get('hollow') or cue['place'] > sung[0]['place']
+                    or head.get('lyric') or head.get('lyrics_all')):
+                return False
+            if not head.get('whole') and not head.get('breve'):
+                paired = True
+        elif column[0]['place'] != column[1]['place']:
+            return False
+    return paired
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -4422,7 +4447,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     rest of the melody."""
     columns = [column for bar in plan for column in bar]
     single = sum(1 for column in columns if len(column) == 1)
-    melody = single >= 0.7 * len(columns)
+    melody = single >= 0.7 * len(columns) or _chant_with_halves(columns)
     closing = _closing_voices(plan, gap)
     out = []
     for i, bar in enumerate(plan):

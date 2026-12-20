@@ -363,6 +363,25 @@ def _offset_heads(onsets, strokes, space, split, targets):
     return pairs
 
 
+def _chant_halves(notes, strokes, space, targets):
+    """Find open ison heads below the melody or just before it on a single staff."""
+    def stems(x, y):
+        return [a for a, b, c in strokes if 0.25 * space < abs(x - a) < 0.95 * space
+                and abs(y - (c if a > x else b)) < 0.35 * space and c - b > 1.2 * space]
+
+    for x, y, duration in notes:
+        if duration == 2 and not stems(x, y):
+            # A lower note can share the column with the melody. A unison needs a separate column.
+            melody = [a for a, b, value in notes if value in (1, 2) and -0.25 * space < a - x < 3 * space
+                      and y >= b - 0.1 * space and (y - b > 0.7 * space or a - x > 1.3 * space)
+                      and any(u > a for u in stems(a, b))]
+            if len(melody) == 1:
+                if targets is not None:
+                    targets[round(x, 2), round(y, 2)] = melody[0]
+                continue
+        yield x, y, duration
+
+
 def _before_chant(heads, rests, space):
     """Check a stemless ison just before the matching pitch or the higher melody."""
     for i, (x, y, duration) in enumerate(heads):
@@ -537,7 +556,7 @@ def _grace_symbols(spans, top, space, vertical):
     return found
 
 
-def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None):
+def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -705,6 +724,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             limits.append(x - 1.4 * space)
         signs = [s for s in symbols if start < s[0] < end]
+        if not joined and any(d == 2 for _, _, d in notes):
+            notes = list(_chant_halves(notes, strokes, space, ison_targets))
         if not split and not joined and not pairs and any(d == 4 for _, _, d in notes):
             notes = list(_before_chant(notes, pauses, space))
         for x, y, onset, count in _attacks(

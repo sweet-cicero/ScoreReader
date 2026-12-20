@@ -356,7 +356,7 @@ def add_timing(labels, spans, paths, page=None):
     music, geometry = rhythm._music_geometry(visible, paths)
     images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
-    events, heads, signs, graces, lower = {}, {}, [], {}, {}
+    events, heads, signs, graces, lower, isons = {}, {}, [], {}, {}, {}
     notes = []
     for span in music:
         font = span['font']
@@ -387,16 +387,21 @@ def add_timing(labels, spans, paths, page=None):
         if k not in events:
             graces[k] = {}
             lower[k] = {}
-            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k]))
+            isons[k] = {}
+            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k], isons[k]))
             heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
         key = x, mark['target_y']
-        target = graces[k].get(key, lower[k].get(key, x))
+        target = graces[k].get(key, lower[k].get(key, isons[k].get(key, x)))
         choices = [event for event in events[k] if abs(event[0] - target) < 0.26 * space]
         if len(choices) != 1:
             counts['rhythm'] += 1
             continue
         _, _, bar, onset, _, _ = choices[0]
-        voice = 2 if key in lower[k] else _voice(mark, heads[k], geometry[k], signs)
+        if key in isons[k]:
+            # The ison has a separate part with one voice.
+            voice = 1
+        else:
+            voice = 2 if key in lower[k] else _voice(mark, heads[k], geometry[k], signs)
         if voice is None:
             counts['voice'] += 1
             continue

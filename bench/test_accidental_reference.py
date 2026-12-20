@@ -110,6 +110,24 @@ class AccidentalTimingTest(unittest.TestCase):
         for extra in [symbol('w', 60, 80, 20), symbol('Œ', 88, 80, 20)]:
             self.assertEqual(add_timing(labels, self.spans + [extra], self.paths), {'rhythm': 1})
 
+    def test_stemless_half_note_with_the_chant_melody(self):
+        from bench.test_direction_reference import _line
+
+        for x in (72, 78, 80):
+            lower = symbol('˙', x, 85, 20)
+            spans = self.spans + [lower]
+            signs = [dict(self.flat, clef_pitch='G4', clef_y=85),
+                     dict(self.flat, target_x=x, target_y=85, clef_pitch='G4', clef_y=85)]
+            self.assertEqual(add_timing(signs, spans, self.paths), {'timed': 2})
+            self.assertEqual([(m['onset'], m['voice']) for m in signs], [(1, 1), (0, 1)])
+            # A brace or a separate stem can indicate two voices.
+            if x == 80:
+                joined = self.paths + [_line(20, 70, 20, 150)]
+                self.assertEqual(add_timing([dict(signs[0])], spans, joined), {'rhythm': 1})
+                voiced = dict(self.flat, target_x=x, target_y=85, clef_pitch='G4', clef_y=85)
+                self.assertEqual(add_timing([voiced], spans, self.paths + [_line(77, 85, 77, 102)]), {'timed': 1})
+                self.assertEqual(voiced['voice'], 2)
+
     def test_bass_octave_on_one_stem(self):
         from bench.test_direction_reference import _line
 

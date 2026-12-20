@@ -22,6 +22,24 @@ class PrintedIson(unittest.TestCase):
             else:
                 self.assertEqual(bar[1], [up, following])
 
+    def test_open_half_notes_and_a_shared_unison_in_one_chant(self):
+        def half(x, place):
+            event = _event(x, place=place, whole=True)
+            event['head']['whole'] = False
+            return event
+
+        first = half(60, 2)
+        second = half(112, 4)
+        shared = _event(135)
+        unison = [shared, dict(shared, voice=2, stem_x=132)]
+        sung = [_event(60, place=4, lyric='O'), _event(91, lyric='Lord'), _event(120, place=4)]
+        bar = [[first, sung[0]], [sung[1]], [second, sung[2]], unison]
+        # Another sung pitch on its own stem indicates harmony.
+        chord = [shared, dict(_event(135, voice=2, place=1), stem_x=132)]
+        self.assertEqual(_drones([bar[:-1] + [chord]], [], 5), [[]])
+        self.assertEqual(_drones([bar], [], 5), [[first, second]])
+        self.assertEqual(bar, [[sung[0]], [sung[1]], [sung[2]], unison])
+
     def test_ison_label_is_not_a_sung_syllable(self):
         cue = _event(50, whole=True, lyric='Ison')
         melody = _event(60)
