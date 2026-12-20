@@ -983,6 +983,47 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     return [replacements.get(id(h), h) for h in heads if id(h) not in cues], marks
 
 
+def opening_isons(staves, heads, bars, letters):
+    """Separate repeated low ison cues from the first melody note of an unbarred chant."""
+    if len(staves) < 4 or not any(letters.values()):
+        return []
+    starts = []
+    for i, staff in enumerate(staves):
+        if bars.get(i):
+            continue
+        space = staff['space']
+        line = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
+        if len(line) < 4:
+            continue
+        cue, note = sorted(line[:2], key=lambda n: n['place'])
+        if (not cue['hollow'] or cue.get('dot') or cue.get('sign') is not None or note['hollow']
+                or cue['place'] > -4.5 or cue['cx'] > staff['x0'] + 8 * space
+                or not -0.6 * space < note['cx'] - cue['cx'] < 2.7 * space
+                or not 1.5 < note['place'] - cue['place'] < 6
+                or [s['direction'] for s in note['stems']] != ['up']):
+            continue
+        if cue['stems']:
+            # An accidental between the cue and the melody can look like an up stem on the cue.
+            if (len(cue['stems']) != 1 or cue['stems'][0]['direction'] != 'up'
+                    or note.get('sign') is None
+                    or not 0.7 * space < note['cx'] - cue['stems'][0]['x'] < 1.7 * space):
+                continue
+        starts.append((i, cue, note))
+    # Require a repeated open head with no stem on several independent lines.
+    places = {round(cue['place']) for _, cue, _ in starts}
+    if len(places) != 1 or sum(not cue['stems'] for _, cue, _ in starts) < max(3, len(staves) // 3):
+        return []
+    removed = []
+    for i, cue, note in starts:
+        x = note['cx']
+        if any(mark['x'] < x + staves[i]['space'] for mark in letters[i]):
+            continue
+        letters[i].insert(0, dict(x=x, place=round(cue['place']), length=Fraction(4), voice=1,
+                                  stem_x=None, head=dict(cue, stems=[], tails={})))
+        removed.append(cue)
+    return removed
+
+
 def _diamond_neighbor(head, cue, space):
     """Keep a melody note beside the right point of a diamond when it has its own stem."""
     if len(head['stems']) != 1:

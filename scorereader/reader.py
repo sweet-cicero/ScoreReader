@@ -9489,6 +9489,13 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         separate_diamonds(staves, heads, diamond_cues)
     scan_barlines.restore_signed_bars(layers, heads, bars)
     _symbols_mod.restore_solo_bars(layers, heads, bars)
+    if width == 1 and not diamond_cues and layers.get('_handwritten_page'):
+        from .drone import opening_isons
+        lifted = opening_isons(staves, heads, bars, letters)
+        if lifted:
+            removed = {id(h) for h in lifted}
+            heads = [h for h in heads if id(h) not in removed]
+            layers['ocr_breves'].extend(dict(h, is_breve=True) for h in lifted)
     # A natural can identify a quarter note that touches a stemless ison cue.
     if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
         heads, cues = stemless_isons(staves, heads, bars, all_rests)

@@ -72,3 +72,37 @@ def test_diamond_and_flat_do_not_add_a_half_note():
         assert heads == [part, note]
         separate_diamonds([dict(space=20)], heads, {0: [cue]})
         assert heads == [note]
+
+
+def test_repeated_opening_cues_with_one_displaced_sharp():
+    from scorereader.drone import opening_isons
+
+    staves = [dict(space=20, x0=0) for _ in range(4)]
+    letters = {i: [] for i in range(4)}
+    letters[0].append(dict(x=490, place=-5))
+    heads = []
+    for i in range(4):
+        cue = dict(staff=i, place=-5, hollow=True, cx=95, stems=[])
+        if i == 2:
+            cue['stems'] = [dict(direction='up', x=108)]
+        heads.append(cue)
+        heads.extend(dict(staff=i, place=-3, hollow=False, cx=x, stems=[dict(direction='up', x=x + 11)],
+                          sign=1 if i == 2 else None) for x in [131, 204, 286])
+    # A bar in the middle of the line prevents the reader from using it as evidence.
+    assert not opening_isons(staves, heads, {1: [174]}, letters)
+    lifted = opening_isons(staves, heads, {}, letters)
+    assert len(lifted) == 4
+    assert [mark['x'] for mark in letters[0]] == [131, 490]
+    assert not letters[2][0]['head']['stems']
+    assert heads[9]['sign'] == 1
+
+
+def test_isolated_low_whole_note_stays_in_the_music():
+    from scorereader.drone import opening_isons
+
+    staves = [dict(space=20, x0=0) for _ in range(4)]
+    letters = {0: [dict(x=290, place=-5)]}
+    heads = [dict(staff=0, place=-5, hollow=True, cx=60, stems=[])]
+    heads.extend(dict(staff=0, place=0, hollow=False, cx=x, stems=[dict(direction='up')]) for x in (94, 164, 225))
+    assert not opening_isons(staves, heads, {}, letters)
+    assert len(letters[0]) == 1
