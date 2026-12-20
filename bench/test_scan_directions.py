@@ -26,6 +26,17 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_a_section_number_restores_a_clipped_choir_cue(self):
+        words = [_word('7.', 40, width=10), _word('CHOIR', 61), _word('TO', 108, width=20), _word('END', 136)]
+        marks = self.read(words, words)
+        self.assertEqual([m['text'] for m in marks], ['7. CHOIR TO END'])
+        existing = [dict(mark='choir', text='CHOIR TO END', x=120, y=62, staff=0)]
+        self.assertEqual(self.read(words, words, existing), [])
+        self.assertEqual(existing[0]['text'], '7. CHOIR TO END')
+        self.assertEqual(existing[0]['box'][0], 40)
+        words[0] = words[0]._replace(confidence=15)
+        self.assertEqual(self.read(words), [])
+
     def test_recitative_at_two_entries(self):
         words = [_word('Recitative', width=86), _word('Recitative', y=170, width=86)]
         marks = self.read(words, words)

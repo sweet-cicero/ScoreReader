@@ -117,6 +117,33 @@ class TempoWordsTest(unittest.TestCase):
                 self.assertEqual((item['mark'], item['text']), (mark, text))
                 _export([item])
 
+    def test_ensemble_entries_use_the_upper_voice(self):
+        for text, name in [('Choir', 'choir'), ('2. CLERGY', 'clergy'), ('4. FEMALE TRIO', 'trio'),
+                           ('7. CHOIR TO END', 'choir'), ('Women’s Trio:', 'trio'), ('#8 - Choir', 'choir')]:
+            with self.subTest(text=text):
+                words = [_word(t, 46 + 24 * j) for j, t in enumerate(text.split())]
+                cue, = expression.vector(words, [_STAFF])
+                self.assertEqual((cue['text'], cue['mark']), (text, name))
+                notes = [dict(onset=0, x=x, voice=v, length=1) for v, x in ((1, 78), (2, 76))]
+                mark, = markings.attach([_STAFF], {0: [dict(notes=notes)]}, [cue])
+                self.assertEqual(mark['voice'], 1)
+                _export([cue])
+
+    def test_centered_choir_heading_and_mid_staff_entry(self):
+        heading, = expression.vector([_word('First', 145, 5), _word('Choir:', 169, 5)], [_STAFF])
+        entry, = expression.vector([_word('Choir', 280)], [_STAFF])
+        self.assertEqual(heading['target_x'], _STAFF['x0'])
+        notes = [dict(onset=j, x=x, voice=1, length=1) for j, x in enumerate([66, 230, 280])]
+        marks = markings.attach([_STAFF], {0: [dict(notes=notes)]}, [heading, entry])
+        self.assertEqual([m['onset'] for m in marks], [0, 2])
+
+    def test_ensemble_names_in_credits_and_lyrics(self):
+        for line in ['The Choir of the Saints', 'For Male Choir', 'Choir:', 'Choir Director', 'choir', 'A Trio of']:
+            words = [_word(t, 40 + 24 * j) for j, t in enumerate(line.split())]
+            self.assertFalse(expression.vector(words, [_STAFF]), line)
+        self.assertFalse(expression.vector([_word('Trio', 80, 162)], [_STAFF]))
+        self.assertFalse(expression.vector([dict(_word('Choir', 50), fontname='Times-Roman')], [_STAFF]))
+
     def test_tempo_after_beat_equation(self):
         beat = dict(mark='metronome', text='♩ = 72', x=65, y=76, staff=0, box=[35, 70, 95, 82])
         tempo, = expression.vector([_word('Simply', 124, width=60)], [_STAFF])

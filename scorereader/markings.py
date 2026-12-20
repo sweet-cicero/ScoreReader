@@ -79,13 +79,14 @@ BYZANTINE_TEMPOS = {
     'agogi-gorgoteri': '𝂠', 'agogi-poli-gorgi': '𝂡',
 }
 BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
+ENSEMBLE_CUES = {'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio'}
 SINGER_CUES = {
     'solo': 'solo', 'tutti': 'tutti', 'unison': 'Unison', 'echo': '(echo)', 'chanter': 'Chanter',
     'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
 }
 DIRECTIONS = {
     'pitch-options': 'Pitch options', 'suggested-tempo': 'suggested tempo',
-    **SINGER_CUES,
+    **SINGER_CUES, **ENSEMBLE_CUES,
     **BYZANTINE_DIRECTIONS,
     **ENGLISH_DIRECTIONS,
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
@@ -305,13 +306,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 if (rest.get('voice') == 2 and rest['onset'] == event['onset'] and rest['length'] == event['length']
                         and 'x' in rest and abs(rest['x'] - x) < 0.5 * space):
                     return bi, rest
-        if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS
+        if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS or mark in ENSEMBLE_CUES
                 or mark.startswith(('da-capo', 'dal-segno'))
                 or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
                 or not scanned and mark == 'tutti'
                 or side == 'above' and mark in _TEMPO_CHANGES
                 or mark in ('con-moto', 'tempo-primo', 'in-tempo', 'tempo')):
-            # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
+            # A small shift between heads must not change the voice of a shared direction.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
             # A printed upper rest can lack an x coordinate after the reader assigns the voices.
             if (scanned and side == 'above' and not bi and not event['onset'] and x < event['x']

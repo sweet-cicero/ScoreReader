@@ -335,7 +335,8 @@ def _instruction_end(x: float, y: float, size: float, spans: list[dict]) -> floa
     return x
 
 
-def _in_sentence(x0: float, x1: float, y: float, size: float, font: str, spans: list[dict]) -> bool:
+def _in_sentence(x0: float, x1: float, y: float, size: float, font: str, spans: list[dict], *,
+                 numbered=False) -> bool:
     """Find adjacent lyrics and prose, including syllables that use separate hyphens."""
     for span in spans:
         if (span['font'] in _FONTS or span.get('type') == 3 or span.get('opacity') == 0
@@ -345,7 +346,7 @@ def _in_sentence(x0: float, x1: float, y: float, size: float, font: str, spans: 
             if abs(y - baseline) > 0.1 * size:
                 continue
             gap = max(left - x1, x0 - box[2])
-            if chr(code) in '-‐' and gap < size:
+            if chr(code) in '-‐' and gap < size and not (numbered and x0 < left < x1):
                 return True
             # Lyrics in bold type can have a large gap between notes.
             limit = 2.5 if span['font'] == font and 'bold' in font.lower() else 0.8
@@ -407,6 +408,8 @@ def _above_staff(entry: dict, groups: dict) -> bool:
         # A bass part can switch between the chanter above the staff and the full choir below.
         if any(c['x'] < x and 0.55 < abs(c['y'] - y) / c['size'] < 2 for c in groups['bass']):
             return True
+    if entry['mark'] == 'choir' and entry.get('text', '').endswith('Choir:'):
+        reach = 4
     if entry['mark'] in ('fast', 'majestic'):
         reach = 1.98
     if any(c['x'] - c['size'] < x and 0.72 < (c['y'] - y) / c['size'] < reach for c in groups['treble']):
@@ -463,6 +466,29 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         x0, y = chars[0][2]
         yield _entry(name, (x0 + chars[-1][3][2]) / 2, y - size * 0.33, size)
         return
+    # Separate font runs can split an italic heading before its final letter.
+    if cue == 'tri' and re.search('italic|oblique', font, re.I):
+        end = chars[-1][3][2]
+        for span in spans:
+            if span['font'] != font or span.get('type') == 3 or span.get('opacity') == 0 or len(span['chars']) != 1:
+                continue
+            last = span['chars'][0]
+            if (chr(last[0]) == 'o' and abs(end - last[2][0]) < 0.1 * size
+                    and abs(chars[-1][2][1] - last[2][1]) < 0.1 * size):
+                text, cue, chars = text + 'o', 'trio', [*chars, last]
+                break
+    title = ' '.join(text.split())
+    title = re.sub(r'^([1-9]\.) *(?=[A-Z])', r'\1 ', title)
+    group = re.sub(r'^(?:[1-9]\. |#[1-9] [-–] )', '', title.lower())
+    numbered = group != title.lower()
+    if (re.search('bold|italic|oblique', font, re.I) and title[:1].isupper()
+            or numbered and 'bold' in font.lower()):
+        if group in ('choir', 'choir to end', 'first choir:', 'second choir:'):
+            name = 'choir'
+        elif group == 'clergy':
+            name = 'clergy'
+        elif group in ('trio', 'female trio', 'male trio', "women's trio:", 'women’s trio:'):
+            name = 'trio'
     if cue in ('tutti', '(tutti)', '( tutti )'):
         name = 'tutti'
     elif cue in ('(stagger breathing)', 'stagger breathing'):
@@ -480,8 +506,9 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         # A part name or a prose sentence can also contain the word "solo".
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
-        if not _in_sentence(x0, x1, y, size, font, spans):
-            yield dict(_entry(name, (x0 + x1) / 2, y - size * 0.33, size), text=text.strip(), _check_staff=True)
+        if not _in_sentence(x0, x1, y, size, font, spans, numbered=numbered):
+            label = title if numbered else text.strip()
+            yield dict(_entry(name, (x0 + x1) / 2, y - size * 0.33, size), text=label, _check_staff=True)
         return
     if 4 <= len(text) <= 100 and (direction := _english_direction(text, chars, size, font, spans, tempos)):
         yield direction

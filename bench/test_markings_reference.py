@@ -56,6 +56,18 @@ class ReferenceTest(unittest.TestCase):
         title = _run('Times', 'Intonation: #7', x=70, size=12)
         self.assertEqual(_page([staff, title])['marks'], [])
 
+    def test_ensemble_above_a_staff_and_a_split_font_run(self):
+        staff = _run('Maestro', '%', y=110)
+        for text, expected in [('4.MALE TRIO', '4. MALE TRIO'), ('#2 - Clergy', '#2 - Clergy')]:
+            label = _run('Times-Bold', text, x=48, size=12)
+            cue, = _page([staff, label])['marks']
+            self.assertEqual(cue['text'], expected)
+        trio = [_run('Times-Italic', text, x=x, size=12) for text, x in [('Tri', 40), ('o', 55)]]
+        self.assertEqual(_page([staff, *trio])['marks'][0]['text'], 'Trio')
+        self.assertFalse(_page([staff, *trio[:-1]])['marks'])
+        words = [_run('Times-Bold', text, x=x, size=12) for text, x in [('The', 30), ('Choir', 55)]]
+        self.assertFalse(_page([staff, *words])['marks'])
+
     def test_singer_cues_and_part_names(self):
         staff = _run('Maestro', '%', y=110)
         for label in ('solo', 'tutti', '(echo)'):

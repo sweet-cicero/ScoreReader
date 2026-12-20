@@ -4,9 +4,13 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, SINGER_CUES, _TEMPO_CHANGES
+from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, ENSEMBLE_CUES, SINGER_CUES, _TEMPO_CHANGES
 
-_NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items()}
+_ENSEMBLE_START = re.compile(r"[1-9]\.|#[1-9]|choir|clergy|trio|female|male|women[’']s|first|second", re.I)
+_ENSEMBLE = re.compile(
+    r'(?:(?:[1-9]\. |#[1-9] [-–] )?(?:(?:female |male )?(trio)|(clergy)|(choir)(?: to end)?)'
+    r'|(?:first|second) (choir):|women[’\']s (trio):)', re.I)
+_NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items() if mark not in ENSEMBLE_CUES}
 _NAMES.update({
     'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
     'legato sempre': 'legato', 'più lento': 'lento', 'piu lento': 'lento',
@@ -172,6 +176,8 @@ def normalize(text: str) -> str | None:
         return 'moderato'
     if re.fullmatch(r'(?:soprano|alto|tenor|bass) \(ad lib\.?\)', text, re.I):
         return 'ad-lib'
+    if group := _ENSEMBLE.fullmatch(text):
+        return group[group.lastindex].lower()
     if text == 'ATTOS*':
         return 'at-the-tempo-of-speech'
     if text.lower() == 'ten.':
@@ -861,6 +867,61 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
+def _ensemble_heading(row, i, staves):
+    """Locate an ensemble name above the first staff of its system."""
+    word = row[i]
+    if not _ENSEMBLE_START.fullmatch(word['text']):
+        return None
+    height = word['bottom'] - word['top']
+    if height <= 0:
+        return None
+    if i and word['x0'] - row[i - 1]['x1'] <= 1.5 * height:
+        # A boxed rehearsal letter can precede the group name.
+        if not re.fullmatch('[A-Z0-9]', row[i - 1]['text']):
+            return None
+    end = i + 1
+    while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= 1.5 * height:
+        end += 1
+    if end - i > 4:
+        return None
+    group = row[i:end]
+    text = ' '.join(w['text'] for w in group)
+    if not text[0].isupper() and not text.startswith('#') and not text[0].isdigit():
+        return None
+    match = _ENSEMBLE.fullmatch(text)
+    if not match:
+        return None
+    # A lyric or a credit can include the same word in regular type.
+    font = word.get('fontname', '')
+    if font and not re.search('bold|italic|oblique', font, re.I):
+        return None
+    x0, x1 = word['x0'], group[-1]['x1']
+    top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
+    x, y = (x0 + x1) / 2, (top + bottom) / 2
+    for index, staff in enumerate(staves):
+        if staff.get('number', 0) != 0:
+            continue
+        lines = staff.get('lines') or staff['rows']
+        space = (lines[4] - lines[0]) / 4
+        if space <= 0 or not (staff['x0'] - space <= x0 < x < staff['x1'] and 0.7 * space < height < 3.8 * space):
+            continue
+        # A centered heading for the first or second choir starts at the left edge of the system.
+        centered = text.lower() in ('first choir:', 'second choir:')
+        # A clergy response can have no printed notes. The next numbered choir entry follows it.
+        response = text[0].isdigit() and text.lower().endswith('clergy')
+        reach = 10 if 'rows' in staff else 8
+        if response or centered:
+            reach = 14 if response else 12
+        if not 0.5 * space < lines[0] - y < reach * space:
+            continue
+        if 'rows' in staff and not text.isupper():
+            continue
+        target = staff['x0'] if centered or x0 < staff['x0'] + 12 * space else x0 + space
+        return end, dict(mark=match[match.lastindex].lower(), text=text, staff=index, x=x, y=y,
+                         target_x=target, box=[x0, top, x1, bottom])
+    return None
+
+
 def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = ()) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -891,6 +952,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         for i, word in enumerate(row):
             if i < end:
                 continue
+            if heading := _ensemble_heading(row, i, staves):
+                end, cue = heading
+                marks.append(cue)
+                continue
             key = _key(word['text']).split(' ')[0]
             if key == 'the' and (i + 1 == len(row) or _key(row[i + 1]['text']) != 'third'):
                 continue
@@ -905,6 +970,8 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             if not phrase:
                 continue
             end, mark, text = phrase
+            if mark in ENSEMBLE_CUES:
+                continue
             if mark == 'poco':
                 # This modifier needs a hairpin or a complete change instruction.
                 continue

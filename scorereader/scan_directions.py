@@ -420,6 +420,31 @@ def _section_repeats(words, staves, space, existing):
             break
 
 
+def _numbered_ensembles(words, staves, space, existing):
+    """Recover the number when a crop of the singer name omits its left edge."""
+    for j, word in enumerate(words):
+        if not re.fullmatch(r'[1-9]\.', word.text) or word.confidence < 40:
+            continue
+        row = []
+        for item in words[j:j + 4]:
+            if abs(item.center - word.center) > 0.5 * space or item.confidence < 40:
+                break
+            if row and not -0.2 * space <= item.x - row[-1]['x1'] < 1.25 * space:
+                break
+            row.append(dict(text=item.text, x0=item.x, top=item.y, x1=item.x + item.w, bottom=item.y + item.h))
+        heading = expression._ensemble_heading(row, 0, staves)
+        if not heading:
+            continue
+        _, cue = heading
+        left, top, right, bottom = cue['box']
+        prior = next((m for m in existing if m['mark'] == cue['mark'] and m.get('staff') == cue['staff']
+                      and left <= m['x'] <= right and top <= m['y'] <= bottom), None)
+        if prior is None:
+            yield cue
+        elif cue['text'].endswith(' ' + prior['text']):
+            prior.update(cue)
+
+
 def _combine(page, clear, staves, space, grey, existing):
     page = _without_rit(page, space)
     vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
@@ -429,6 +454,7 @@ def _combine(page, clear, staves, space, grey, existing):
     for words in (page, clear):
         marks.extend(_sung_counts(words, staves, space, existing + marks, grey))
         marks.extend(_section_repeats(words, staves, space, existing + marks))
+        marks.extend(_numbered_ensembles(words, staves, space, existing + marks))
     return marks
 
 
