@@ -28,6 +28,13 @@ class ShortBarlineTest(unittest.TestCase):
                 strokes = [dict(x=148, top=y + start, bottom=y + end) for y in (100, 180)]
                 self.assertEqual(self.read(strokes), [(0, 1, 0), (1, 1, 0)])
 
+    def test_short_barlines_with_offset_endpoints(self):
+        for start, end in [(0.82, 12.28), (-0.25, 11.24)]:
+            with self.subTest(start=start, end=end):
+                strokes = [dict(x=148, top=y + start, bottom=y + end) for y in (100, 180)]
+                self.assertEqual(self.read(strokes), [(0, 1, 0), (1, 1, 0)])
+                self.assertEqual(self.read(strokes[:1]), [(0, 0, 4), (1, 0, 4)])
+
     def test_unmatched_strokes(self):
         upper = dict(x=148, top=100, bottom=112)
         lower = dict(x=148, top=180, bottom=192)

@@ -3050,13 +3050,15 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
                     staff['short_styles'][x] = 'dashed'
             # Some chant scores use a tick across the top line or a stroke down to the middle line.
             tick = abs(start + 0.5) <= 0.12 and abs(end - 0.5) <= 0.23
-            if not tick and not (abs(start) <= 0.12 and abs(end - 2) <= 0.12):
+            # A pair of aligned strokes can miss the staff lines by a fraction of a space.
+            error = max(abs(start), abs(end - 2))
+            if not tick and error > 0.15:
                 continue
             if any(h['x0'] - 0.2 * gap <= x <= h['x1'] + 0.2 * gap for h in local):
                 continue
             if not tick or abs(end - 0.5) <= 0.12:
                 groups.setdefault((staff['system'], tick), []).append((number, index, x, gap))
-            if (solo and any(h['cx'] < x for h in local)
+            if (solo and (tick or error <= 0.12) and any(h['cx'] < x for h in local)
                     and not any(h['x0'] - gap <= x <= h['x1'] + gap for h in local)):
                 single.setdefault(tick, []).append((number, index, x, gap))
     for (_, tick), group in groups.items():
