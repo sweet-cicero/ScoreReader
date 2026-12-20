@@ -2,6 +2,7 @@
 
 Run with python -m bench.audit_markings out/oca-music out/antiochian-music --out out/marks.jsonl
 The standard export checks compare each output with the reader.
+Use --mark-reference to check dynamics, directions, and note symbols against independent page labels.
 Use --pitch-reference to check printed pitches and local accidentals against independent PDF labels.
 """
 from __future__ import annotations
@@ -26,12 +27,14 @@ import cv2
 import numpy as np
 
 from bench.check_accidental_exports import compare as compare_pitches
+from bench.check_mark_exports import compare as compare_marks
 from bench.test_abc_roundtrip import (
     _parts_strict_flags, _xml_marks, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
 )
 from scorereader import cli
 from scorereader.abc_export import to_abc
 from scorereader.hymn import join_pages
+from scorereader.markings import ACCIDENTAL_ALTERS
 from scorereader.music import explode_voices, musicxml
 from scorereader.page import MARGIN_X
 from scorereader.reader import read_page
@@ -239,6 +242,7 @@ def page_marks(result: dict) -> list[dict]:
 def _audit(job: tuple, *, split_voices: bool = False) -> dict:
     path, pages, mode, *reference = job
     pitch_pages = reference[0] if reference else {}
+    mark_pages = reference[1] if len(reference) > 1 else {}
     report = {'pdf': str(path), 'pages': [], 'errors': {}}
     if split_voices:
         report['split_voices'] = True
@@ -288,7 +292,8 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                 marks = [source_position(mark) for mark in marks]
             row['marks'] = marks
             labels = pitch_pages.get(number) if row['mode'] in ('vector', 'scan') else None
-            parsed_abc = {} if labels else None
+            mark_labels = mark_pages.get(number)
+            parsed_abc = {} if labels or mark_labels else None
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'],
                                           parsed_abc=parsed_abc)
             if labels:
@@ -300,6 +305,14 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                         row['errors']['pitch_reference'] = failures
                 except Exception as exc:
                     row['errors']['pitch_reference'] = repr(exc)
+            if mark_labels:
+                row['mark_check'] = dict(labels=len(mark_labels))
+                try:
+                    row['mark_check'], failures = compare_marks(mark_labels, result, parsed_abc)
+                    if failures:
+                        row['errors']['mark_reference'] = failures
+                except Exception as exc:
+                    row['errors']['mark_reference'] = repr(exc)
             if split_voices:
                 row['errors'].update(check_split(result['parts'], result.get('names', {})))
             if not any(result['parts']):
@@ -315,6 +328,10 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                 count = len(pitch_pages[number])
                 row['pitch_check'] = dict(labels=count, skipped=count)
                 row['errors']['pitch_reference'] = f"Cannot check the printed pitches in mode {row['mode']}."
+            if mark_pages.get(number) and 'mark_check' not in row:
+                count = len(mark_pages[number])
+                row['mark_check'] = dict(labels=count, skipped=count)
+                row['errors']['mark_reference'] = f"Cannot check the printed marks in mode {row['mode']}."
     for group, results in groups.items():
         if len(results) < 2:
             continue
@@ -353,7 +370,7 @@ def _jobs(inputs: list[Path], mode: str, *, images: bool = False) -> list:
     return sorted(((p, sorted(nums or ()), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
 
 
-def _pitch_jobs(jobs: list, path: Path) -> list:
+def _reference_jobs(jobs: list, path: Path, kind: str) -> list:
     """Send only the labels for the current score to each worker."""
     scores = {job[0].resolve(): {} for job in jobs}
     with path.open(encoding='utf-8') as src:
@@ -363,8 +380,11 @@ def _pitch_jobs(jobs: list, path: Path) -> list:
             if pages is None:
                 continue
             if row['page'] in pages:
-                raise ValueError(f"Duplicate pitch reference for {row['pdf']} page {row['page']}.")
-            pages[row['page']] = row['labels']
+                raise ValueError(f"Duplicate {kind} reference for {row['pdf']} page {row['page']}.")
+            if kind == 'pitch':
+                pages[row['page']] = row['labels']
+            else:
+                pages[row['page']] = [m for m in row['marks'] if m['mark'] not in ACCIDENTAL_ALTERS]
     return [(*job, scores[job[0].resolve()]) for job in jobs]
 
 
@@ -376,6 +396,8 @@ def main() -> int:
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--images', action='store_true', help='Include score images in input directories.')
     parser.add_argument('--split-voices', action='store_true', help='Also check the exports of the split voices.')
+    parser.add_argument('--mark-reference', type=Path,
+                        help='Check dynamics, directions, and note symbols against page labels. Exclude accidentals.')
     parser.add_argument('--pitch-reference', type=Path,
                         help='Check vector and scan exports against PDF labels from bench.accidental_reference.')
     args = parser.parse_args()
@@ -385,7 +407,11 @@ def main() -> int:
     if not jobs:
         parser.error('No input scores found.')
     if args.pitch_reference:
-        jobs = _pitch_jobs(jobs, args.pitch_reference)
+        jobs = _reference_jobs(jobs, args.pitch_reference, 'pitch')
+    if args.mark_reference:
+        if not args.pitch_reference:
+            jobs = [(*job, {}) for job in jobs]
+        jobs = _reference_jobs(jobs, args.mark_reference, 'mark')
     args.out.parent.mkdir(parents=True, exist_ok=True)
     logging.getLogger('pdfminer').setLevel(logging.ERROR)
     cv2.setNumThreads(1)
@@ -399,12 +425,14 @@ def main() -> int:
                 counts[page['mode']] += 1
                 counts['page_errors'] += bool(page['errors'])
                 counts['marks'] += len(page['marks'])
-                for key, value in page.get('pitch_check', {}).items():
-                    counts[f'pitch_{key}'] += value
+                for kind in ('pitch', 'mark'):
+                    for key, value in page.get(kind + '_check', {}).items():
+                        counts[f'{kind}_{key}'] += value
             if not i % 100 or i == len(jobs):
                 print(f'{i}/{len(jobs)} scores. {dict(counts)}', flush=True)
     return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback']
                     or counts['no-staff'] or counts['no-events']
+                    or (args.mark_reference and not counts['mark_timed'])
                     or (args.pitch_reference and not counts['pitch_labels'])))
 
 

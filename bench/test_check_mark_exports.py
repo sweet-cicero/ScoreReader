@@ -1,0 +1,146 @@
+"""Check page references against output events without using the recognized markings."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from bench.audit_markings import _audit, _reference_jobs
+from bench.check_mark_exports import compare
+from bench.test_abc_roundtrip import _note, parse_abc
+from scorereader.abc_export import to_abc
+from scorereader.music import musicxml
+
+
+def _label(mark, onset=0, **fields):
+    return dict(mark=mark, staff=3, bar=0, onset=onset, placement='below', voice=2, **fields)
+
+
+def _page(dynamics, markings=()):
+    earlier = dict(key=0, clef='G', notes=[_note(0, 2, 2, 'D', 4)])
+    notes = [_note(0, 1, 2, 'F', 4), _note(1, 1, 2, 'G', 4)]
+    notes[0].update(articulations=['accent'], mark_placement={'accent': 'above'})
+    notes[1].update(fermata=True, fermata_inverted=True)
+    bar = dict(key=0, clef='G', notes=notes, dynamics=dynamics, markings=markings)
+    parts = [[earlier, bar]]
+    page = dict(parts=parts, notes=[dict(staff=3, bar=0) for _ in notes], part_notes=notes,
+                musicxml=musicxml(parts))
+    abc = parse_abc(to_abc(parts), strict_meter=False)
+    # The checker must use the exported directions even if the original list changes.
+    bar.pop('dynamics')
+    bar.pop('markings')
+    return page, abc
+
+
+class MarkExports(unittest.TestCase):
+    def test_staff_offset_and_single_second_voice(self):
+        label = _label('mf')
+        page, abc = _page([label])
+        counts, errors = compare([label, dict(label, mark='p', onset=None)], page, abc)
+        self.assertEqual(errors, [])
+        self.assertEqual((counts['labels'], counts['timed'], counts['incomplete'], counts['both']), (2, 1, 1, 1))
+        self.assertEqual(counts['dynamic_both'], 1)
+        for field, value in dict(voice=1, onset=1, staff=4, bar=1, mark='ff').items():
+            with self.subTest(field=field):
+                counts, errors = compare([dict(label, **{field: value})], page, abc)
+                self.assertEqual((counts['both'], len(errors)), (0, 1))
+        counts, errors = compare([dict(label, placement='above')], page, abc)
+        self.assertEqual(errors[0]['missing'], ['xml'])
+        self.assertEqual(counts['abc'], 1)
+
+    def test_missing_abc_and_duplicate_reference(self):
+        label = _label('sfz')
+        page, abc = _page([label])
+        counts, errors = compare([label, label], page, abc)
+        self.assertEqual((counts['both'], len(errors)), (1, 1))
+        abc['voices']['P1']['bars'][1]['dynamics'].clear()
+        counts, errors = compare([label], page, abc)
+        self.assertEqual((counts['abc'], counts['xml']), (0, 1))
+        self.assertEqual(errors[0]['missing'], ['abc'])
+
+    def test_hairpin_needs_both_ends_and_the_printed_modifier(self):
+        label = _label('crescendo', end_bar=0, end_onset=1, x2=100, modifier='poco')
+        page, abc = _page([_label('crescendo', number=2), _label('crescendo-stop', 1, number=2)],
+                          [_label('poco', text='poco')])
+        counts, errors = compare([dict(label, end_onset=2), label, label], page, abc)
+        self.assertEqual((counts['both'], len(errors)), (1, 2))
+        abc['voices']['P1']['bars'][1]['markings'].clear()
+        self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['abc'])
+
+    def test_match_the_stop_to_the_same_musicxml_wedge(self):
+        label = _label('crescendo', end_bar=0, end_onset=2, x2=100)
+        notes = [_note(i, 1, 2, 'D', 4) for i in range(3)]
+        dynamics = [_label('crescendo', number=1), _label('crescendo', 1, number=2),
+                    _label('crescendo-stop', 2, number=2), _label('crescendo-stop', 3, number=1)]
+        parts = [[dict(key=0, clef='G', notes=notes, dynamics=dynamics)]]
+        page = dict(parts=parts, notes=[dict(staff=3, bar=0)], part_notes=notes[:1], musicxml=musicxml(parts))
+        abc = parse_abc(to_abc(parts), strict_meter=False)
+        counts, errors = compare([label], page, abc)
+        self.assertEqual(errors[0]['missing'], ['xml'])
+        self.assertEqual((counts['both'], counts['abc']), (0, 1))
+
+    def test_directions_and_note_symbols(self):
+        change = _label('cresc.', text='poco a poco cresc.', suffix='al fine')
+        word = dict(_label('ritardando', 1, text='rit.'), placement='above')
+        accent = dict(_label('accent'), placement='above')
+        hold = _label('fermata', 1, fermata_inverted=True)
+        page, abc = _page([dict(change, text='poco a poco cresc. al fine')], [word])
+        counts, errors = compare([change, word, accent, hold], page, abc)
+        self.assertEqual((counts['both'], counts['dynamic_both'], errors), (4, 1, []))
+        wrong = [dict(change, suffix='al Fine'), dict(word, placement='below'), dict(hold, fermata_inverted=False)]
+        self.assertEqual(len(compare(wrong, page, abc)[1]), 3)
+
+    def test_count_stop_at_previous_release_separately(self):
+        label = dict(_label('crescendo', end_bar=1, end_onset=0, x2=140), staff=0, voice=1)
+        first = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'C', 4)],
+                     dynamics=[label, dict(label, mark='crescendo-stop', onset=2)])
+        last = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'D', 4)])
+        parts = [[first, last]]
+        for repeat in (False, True):
+            first['repeat_backward'] = repeat
+            abc = parse_abc(to_abc(parts), strict_meter=False)
+            page = dict(parts=parts, musicxml=musicxml(parts), notes=[dict(staff=0, bar=0)], part_notes=first['notes'])
+            for length in (2, 3):
+                with self.subTest(repeat=repeat, length=length):
+                    marked = dict(label, end_boundary=dict(bar=0, quarters=length))
+                    counts, errors = compare([marked], page, abc)
+                    self.assertEqual((len(errors), counts['both']), (1, 0))
+                    self.assertEqual(counts['repeat_release'], int(repeat and length == 2))
+                    self.assertEqual(counts['boundary'], int(not repeat and length == 2))
+            self.assertNotIn('alternatives', compare([label], page, abc)[1][0])
+
+    def test_silent_staff_and_numbered_pass(self):
+        label = dict(_label('repeat', text='4:', pass_number=4), staff=0, placement='above', voice=1)
+        bar = dict(key=0, clef='G', notes=[], rests=[dict(onset=0, length=2, voice=1)], markings=[label], system=0)
+        parts = [[bar]]
+        page = dict(parts=parts, musicxml=musicxml(parts), vec_staves=[dict(system=0, number=0)])
+        abc = parse_abc(to_abc(parts), strict_meter=False)
+        self.assertEqual(compare([label], page, abc)[1], [])
+        self.assertEqual(compare([dict(label, pass_number=3)], page, abc)[1][0]['missing'], ['xml', 'abc'])
+
+    def test_byzantine_melody_bars_start_at_the_top_of_the_page(self):
+        label = dict(_label('repeat', text='(Twice)'), bar=1)
+        page, abc = _page([], [label])
+        page.update(byzantine=True, staves=4)
+        self.assertEqual(compare([label], page, abc)[1], [])
+        self.assertEqual(compare([dict(label, bar=0)], page, abc)[0]['both'], 0)
+
+    def test_reference_file_keeps_pitch_checks_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            score, path = Path(d) / 'music.pdf', Path(d) / 'labels.jsonl'
+            job = (score, [2], 'auto', {2: [{'mark': 'flat'}]})
+            row = json.dumps(dict(pdf=str(score), page=2, marks=[_label('mf'), _label('natural')]))
+            path.write_text(row)
+            self.assertEqual(_reference_jobs([job], path, 'mark'), [(*job, {2: [_label('mf')]})])
+            path.write_text(row + '\n' + row)
+            with self.assertRaisesRegex(ValueError, 'Duplicate mark reference'):
+                _reference_jobs([job], path, 'mark')
+
+    def test_skipped_page(self):
+        with patch('bench.audit_markings.cli.drawn', return_value=None), \
+                patch('bench.audit_markings.cli.drawn_byzantine', return_value=None), \
+                patch('bench.audit_markings.cli._is_digital_prose_page', return_value=True):
+            row, blank = _audit((Path('score.png'), [1, 2], 'auto', {}, {1: [_label('f')]}))['pages']
+        self.assertEqual(row['mark_check'], dict(labels=1, skipped=1))
+        self.assertIn('mark_reference', row['errors'])
+        self.assertFalse(blank['errors'])
