@@ -121,6 +121,27 @@ class DirectionReferenceTest(unittest.TestCase):
                     mark, = assignments([self.level], spans, self.paths + lower + unpaired)
                     self.assertEqual((mark['bar'], mark['onset']), (0, 3))
 
+    def test_repeated_ticks_between_notes_on_three_solo_staves(self):
+        paths, spans = [], []
+        for top in (70, 150, 230):
+            paths.extend(_line(20, y, 410, y) for y in range(top, top + 21, 5))
+            paths.append(_line(97, top - 3, 97, top + 3))
+            spans.append(_symbol('&', 28, top + 15))
+            for x in (80, 110, 140):
+                spans.append(_symbol('œ', x, top + 10))
+                paths.append(_line(x + 3, top - 8, x + 3, top + 10))
+        mark, = assignments([self.level], spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (1, 1))
+
+    def test_dashed_bar_and_stem_across_all_five_lines(self):
+        dash = [_line(97, y, 97, y + 3.75) for y in (70, 77.5, 85)]
+        spans = [self.spans[0], _symbol('œ', 80, 90), *self.spans[2:]]
+        paths = self.lines + [_line(83, 70.5, 83, 89.5)] + self.stems[1:]
+        mark, = assignments([self.level], spans, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (0, 3))
+        mark, = assignments([self.level], spans, paths + dash)
+        self.assertEqual((mark['bar'], mark['onset']), (1, 2))
+
     def test_matching_short_strokes_at_noteheads(self):
         lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
         strokes = [_line(107, y, 107, y + 10) for y in (70, 140)]
@@ -311,6 +332,17 @@ class DirectionReferenceTest(unittest.TestCase):
             self.assertEqual(mark['onset'], 1)
         self.assertEqual(assignments([self.level], heads, self.paths + [slope, block]), [])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [block]), [])
+
+    def test_triplet_on_a_long_beam(self):
+        spans = [self.spans[0]] + [_symbol('œ', x) for x in (80, 135, 190, 240)]
+        paths = self.lines + [_line(x + 3, 62, x + 3, 80) for x in (80, 135, 190, 240)]
+        paths.extend(_line(83, 61 + i / 10, 193, 61 + i / 10) for i in range(26))
+        for x, time in [(138, 2 / 3), (170, 1)]:
+            three = dict(_symbol('3', x, 59), size=8, font='Times')
+            mark, = assignments([dict(self.level, x=190)], spans + [three], paths)
+            self.assertEqual(mark['onset'], time)
+        mark, = assignments([dict(self.level, x=240)], spans + [dict(_symbol('3', 138, 59), size=8, font='Times')], paths)
+        self.assertEqual(mark['onset'], 1)
 
     def test_short_secondary_beam_on_either_side_of_the_staff(self):
         heads = [*self.spans[:2], _symbol('.', 87, 78), _symbol('œ', 110), self.spans[-1]]

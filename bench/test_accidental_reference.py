@@ -1,11 +1,65 @@
 """Check the PDF reference pitch independently of reader pitch calculations."""
 import unittest
 
-from bench.accidental_reference import _anchors, _pitch, _staff_lines, pitch_labels
+from bench.accidental_reference import _anchors, _pitch, _staff_lines, add_timing, pitch_labels
 
 
 def symbol(char, x, y, size=24):
     return dict(font='Maestro', size=size, chars=[(ord(char), 0, (x - 3, y), (x - 3, y - 8, x + 3, y))])
+
+
+class AccidentalTimingTest(unittest.TestCase):
+    def setUp(self):
+        from bench.test_direction_reference import _line
+
+        self.lines = [_line(20, y, 410, y) for y in range(70, 91, 5)]
+        self.paths = self.lines + [_line(83, 62, 83, 80), _line(143, 62, 143, 80)]
+        self.spans = [symbol('&', 28, 85, 20), symbol('œ', 80, 80, 20),
+                      symbol('b', 132, 80, 20), symbol('œ', 140, 80, 20)]
+        self.flat = dict(mark='flat', x=132, y=80, target_x=140, target_y=80)
+
+    def test_one_pitch_and_two_measures(self):
+        from bench.test_direction_reference import _line
+
+        labels, _ = pitch_labels([dict(self.flat, voice=2, onset=7)], self.spans)
+        for edges, bar, onset in [([], 0, 1), ([_line(115, 70, 115, 90)], 1, 0)]:
+            self.assertEqual(add_timing(labels, self.spans, self.paths + edges), {'timed': 1})
+            self.assertEqual([labels[0][k] for k in ('staff', 'bar', 'onset', 'voice')], [0, bar, onset, 1])
+
+    def test_unison_with_two_signs(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('n', 127, 80, 20), symbol('œ', 140, 80, 20)]
+        labels, _ = pitch_labels([dict(self.flat, mark='natural', x=127), self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, self.paths + [_line(137, 80, 137, 98)]), {'timed': 2})
+        self.assertEqual([(m['mark'], m['voice']) for m in labels], [('natural', 2), ('flat', 1)])
+
+    def test_lower_whole_on_a_chant_staff_and_a_joined_staff(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans[:2] + [symbol('œ', 140, 80, 20), symbol('b', 132, 90, 20), symbol('w', 140, 90, 20)]
+        for join, voice in [([], 1), ([_line(20, 70, 20, 155)], 2)]:
+            labels, _ = pitch_labels([dict(self.flat, y=90, target_y=90)], spans)
+            self.assertEqual(add_timing(labels, spans, self.paths + join), {'timed': 1})
+            self.assertEqual(labels[0]['voice'], voice)
+
+    def test_uncertain_rhythm_preserves_the_pitch(self):
+        labels, _ = pitch_labels([self.flat], self.spans)
+        self.assertEqual(add_timing(labels, self.spans, self.lines), {'rhythm': 1})
+        self.assertNotIn('onset', labels[0])
+        self.assertEqual(labels[0]['alter'], -1)
+
+    def test_count_a_staff_in_an_image_above_the_digital_music(self):
+        import pymupdf
+
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=420, height=300)
+            rows = [bytes([0 if y in range(30, 111, 20) else 255]) * 1200 for y in range(160)]
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, 1200, 160, b''.join(rows), False)
+            page.insert_image(pymupdf.Rect(20, 10, 320, 50), pixmap=pix)
+            labels, _ = pitch_labels([self.flat], self.spans)
+            add_timing(labels, self.spans, self.paths, page)
+            self.assertEqual(labels[0]['staff'], 1)
 
 
 class AccidentalReferenceTest(unittest.TestCase):

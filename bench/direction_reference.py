@@ -13,6 +13,7 @@ import argparse
 import json
 import re
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 
 from bench.dynamics_reference import _glyph as _level
@@ -96,7 +97,8 @@ def _staves(paths: list[dict]):
                 lines.append((y, x, end))
             elif abs(x - end) < 0.2 and abs(bottom - y) > 2.5:
                 vertical.append((x, min(y, bottom), max(y, bottom)))
-            elif path['type'] == 's' and 2 < end - x < 100 and abs(bottom - y) < 0.5 * (end - x):
+            # A long horizontal beam can have the same span as a short staff line.
+            if path['type'] == 's' and 2 < end - x and abs(bottom - y) < 0.5 * (end - x):
                 strokes.setdefault((x, end), []).append((y, bottom))
     beams.extend(_stroke_beams(strokes))
     # A single long line can be a lyric extender between staves.
@@ -112,37 +114,44 @@ def _staves(paths: list[dict]):
         for j, (y, x0, x1) in enumerate(rows[i:i + 5]):
             if abs(y - top - j * space) > 0.4 or abs(x0 - left) > 1 or abs(x1 - right) > 1:
                 return
-        if len(rows) > i + 5 and rows[i + 5][0] < top + 8.5 * space:
+        if len(rows) > i + 5 and rows[i + 5][0] < top + 8 * space:
             return
         yield top, left, right, space, vertical, beams
 
 
 def _short_barlines(staves, spans):
-    """Verify a short barline against the same mark on a joined staff."""
+    """Check paired strokes, three-part dashes, and repeated chant divisions."""
     matches = [set() for _ in staves]
     candidates = []
     for top, left, right, space, vertical, _ in staves:
         row = {}
-        for x, y, end in vertical:
-            if not left < x < right:
+        for n, (x, y, end) in enumerate(vertical):
+            if not left < x <= right + 0.1 * space:
                 continue
             # A tick straddles the top line. A longer stroke joins the top and middle lines.
             height = (end - y) / space
             center = ((y + end) / 2 - top) / space
-            if abs(height - 1) < 0.1 and abs(center) < 0.1:
+            if 0.82 < height < 1.25 and abs(center) < 0.12:
                 row[x] = 'tick'
-            elif abs(height - 2) < 0.1 and abs(center - 1) < 0.1:
+            elif abs(height - 2) < 0.15 and abs(center - 1) < 0.1:
                 row[x] = 'short'
+            elif (abs(y - top) < 0.1 * space and 0.65 < height < 0.85 and n + 2 < len(vertical)
+                  and all(abs(xx - x) < 0.08 * space and abs((yy - y) / space - step) < 0.12
+                          and abs((zz - end) / space - step) < 0.12
+                          for (xx, yy, zz), step in zip(vertical[n + 1:n + 3], (1.5, 3)))):
+                matches[len(candidates)].add(x)
         candidates.append(row)
     if not any(candidates):
         return matches
     symbols = list(_note_positions(spans))
+    joined = set()
     for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
         top, left, _, space, vertical, _ = upper
         bottom = lower[0] + 4 * lower[3]
         if abs(left - lower[1]) > space or not any(
                 abs(x - left) < space and y <= top + 0.5 and end >= bottom - 0.5 for x, y, end in vertical):
             continue
+        joined.update((i, i + 1))
         for x, kind in candidates[i].items():
             if candidates[i + 1].get(x) != kind:
                 continue
@@ -151,6 +160,20 @@ def _short_barlines(staves, spans):
                 continue
             matches[i].add(x)
             matches[i + 1].add(x)
+    # Repeated, isolated strokes on at least three single staves confirm a chant division.
+    divisions = {}
+    for i, row in enumerate(candidates):
+        if i in joined:
+            continue
+        top, left, right, space, *_ = staves[i]
+        positions = [a for a, b, _ in symbols if top - 3 * space < b < top + 7 * space]
+        for x, kind in row.items():
+            if any(a < x for a in positions) and all(abs(a - x) > 1.5 * space for a in positions):
+                divisions.setdefault(kind, {}).setdefault(i, []).append(x)
+    for rows in divisions.values():
+        if len(rows) >= 3:
+            for i, xs in rows.items():
+                matches[i].update(xs)
     return matches
 
 
@@ -250,7 +273,25 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
     return lengths
 
 
-def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
+def _triplet_columns(columns, strokes, beams, threes, space):
+    """Require a printed three, one beam, and three stems at separate attacks."""
+    result = set()
+    for a, b, c, d, height in beams:
+        if not 0.35 < height / space < 0.65 or not any(
+                abs(x - (a + c) / 2) < space and b - 1.5 * space < y < d + 2.6 * space
+                for x, y in threes):
+            continue
+        stems = [x for x, low, high in strokes if a - 1 < x < c + 1 and 2 < (high - low) / space < 5
+                 and any(b - 1 < tip < d + 1 for tip in (low, high))]
+        if len(stems) != 3 or abs(min(stems) - a) > 1 or abs(max(stems) - c) > 1:
+            continue
+        group = [x for x in columns if any(0.3 < abs(s - x) / space < 0.9 for s in stems)]
+        if len(group) == 3:
+            result.update(group)
+    return result
+
+
+def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=()):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -262,6 +303,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
     if not onsets:
         return
     columns = list(onsets)
+    triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
         return
     # A PDF can draw the same shared rest for both voices.
@@ -275,6 +317,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
             limit = min(limit, x - 1.4 * space)
             break
         onset += duration
+    if triplets:
+        onset = Fraction(onset)
     next_onsets = [onset, onset]
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or len(group) > 2 or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
@@ -304,13 +348,19 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols):
         elif split and stems[0][0] < x:
             return
         if together:
-            yield x, group[0][0], next_onsets[0], len(group)
+            yield x, group[0][0], float(next_onsets[0]), len(group)
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
         lengths = _lengths(group, stems, beams, strokes, signs, x, space)
         if not lengths:
             return
+        if x in triplets:
+            if any(length != 0.5 for length in lengths):
+                return
+            lengths = [Fraction(1, 3)] * len(lengths)
+        elif triplets:
+            lengths = [Fraction(length) for length in lengths]
         if together:
             next_onsets[0] += lengths[0]
             next_onsets[1] += lengths[-1]
@@ -323,7 +373,7 @@ def _events(spans: list[dict], geometry, staff, short=()):
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
     clefs, heads, blockers, dots = [], [], [], []
-    rests, symbols, digits = [], [], []
+    rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous = set()
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
@@ -333,6 +383,11 @@ def _events(spans: list[dict], geometry, staff, short=()):
                           for code, _, (_, y), _ in s['chars'])), default=4)
     for span in spans:
         font, size = span['font'], span['size']
+        if font not in _FONTS:
+            if 1.1 < size / space < 2.1:
+                threes.extend(((x + box[2]) / 2, y) for code, _, (x, y), box in span['chars']
+                              if code == ord('3') and top - 6 * space < y < bottom + 6 * space)
+            continue
         for code, gid, (x, y), box in span['chars']:
             # SMuFL flags start at the stem tip. Legacy fonts offset the flag by one staff space.
             if code in (0xe240, 0xe241) and font in _READABLE:
@@ -393,7 +448,12 @@ def _events(spans: list[dict], geometry, staff, short=()):
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
                and b < bottom + 3 * space and c > top - 3 * space]
-    edges, repeats = _barlines(strokes, top, bottom, space, left, right, dots, digits, short)
+    # A stem can span exactly four spaces. Check the contact at the side of its notehead.
+    boundaries = [(x, y, end) for x, y, end in strokes if not (
+        abs(y - top) < 0.2 * space and abs(end - bottom) < 0.2 * space
+        and any(0.35 < abs(a - x) / space < 0.8 and abs(b - (y if x < a else end)) < 0.32 * space
+                for a, b, _ in heads))]
+    edges, repeats = _barlines(boundaries, top, bottom, space, left, right, dots, digits, short)
     symbols = [s for s in symbols if s[:2] not in repeats]
     split = cue or any(x2 - x1 < 0.5 * space for (x1, *_), (x2, *_) in zip(heads, heads[1:]))
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
@@ -401,7 +461,7 @@ def _events(spans: list[dict], geometry, staff, short=()):
         limits = [x for x in blockers if start <= x < end]
         pauses = [r for r in rests if start < r[0] < end]
         signs = [s for s in symbols if start < s[0] < end]
-        for x, y, onset, count in _attacks(notes, strokes, beams, limits, space, split, pauses, signs):
+        for x, y, onset, count in _attacks(notes, strokes, beams, limits, space, split, pauses, signs, threes):
             yield x, y, bar, onset, start, count
 
 
@@ -493,12 +553,22 @@ def _phrase_start(name, x, y, visible):
     return x
 
 
+def _music_spans(visible):
+    """Keep the written notes and the printed number above or below a triplet."""
+    aliases = _subset_fonts(visible)
+    music = []
+    for s in visible:
+        name = s['font']
+        font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
+        if font in _FONTS or any(c[0] == ord('3') for c in s['chars']):
+            music.append(dict(s, font=font))
+    return music
+
+
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
-    aliases = _subset_fonts(visible)
-    spans = [dict(s, font=aliases.get(s['font'], s['font'])) for s in visible
-             if s['font'] in _FONTS or s['font'] in aliases]
+    spans = _music_spans(visible)
     staves = list(_staves(paths))
     short = _short_barlines(staves, spans)
     if notes:

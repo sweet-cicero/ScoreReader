@@ -1,6 +1,7 @@
 """Find printed pitches for local, editorial, and ison accidentals without the score reader.
 
 Provide an independent JSON Lines reference from bench.markings_reference.
+Use --timing to add event fields at clear attacks. Keep the other labels for pitch checks.
 Use the visible accidental and the target head as separate PDF anchors.
 Do not infer pitch from a reader result or an export.
 """
@@ -312,12 +313,123 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None, *, key_acciden
     return labels, skipped
 
 
+def _image_staves(page, geometry):
+    """Count complete staff images above digital music on a mixed page."""
+    if page is None or not geometry:
+        return []
+    import numpy as np
+    import pymupdf
+
+    tops = []
+    for image in page.get_image_info():
+        box = pymupdf.Rect(image['bbox']) & page.rect
+        if box.width < 100 or box.height < 12 or box.y0 > geometry[-1][0]:
+            continue
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(4, 4), clip=box, colorspace=pymupdf.csGRAY, alpha=False)
+        gray = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+        rows = np.flatnonzero((gray < 185).mean(axis=1) > 0.55)
+        if rows.size < 5:
+            continue
+        lines = [(pix.y + group.mean()) / 4 for group in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)]
+        for i, top in enumerate(lines[:-4]):
+            space = (lines[i + 4] - top) / 4
+            if not 3 <= space <= 10 or any(abs(lines[i + j] - top - j * space) > 0.5 for j in (1, 2, 3)):
+                continue
+            if not any(abs(top - y) < space for y in tops) and not any(abs(top - g[0]) < space for g in geometry):
+                tops.append(float(top))
+    return tops
+
+
+def _voice(mark, heads, geometry, signs):
+    """Check a sign against the two pitches or the two printed copies of a unison."""
+    x, y = mark['target_x'], mark['target_y']
+    top, left, _, space, strokes, _ = geometry
+    chord = sorted((b, value) for a, b, value in heads if abs(x - a) < 0.26 * space)
+    if not chord or len(chord) > 2 or all(abs(b - y) > 0.04 * space for b, _ in chord):
+        return None
+    if len(chord) == 1:
+        return 1
+    if abs(chord[0][0] - chord[1][0]) < 0.04 * space:
+        # Finale prints the upper note and its accidental before the lower pair.
+        position = mark['mark'], mark['x'], mark['y']
+        pair = [p for p in signs if 0 < x - p[1] < 3 * space and abs(p[2] - y) < 0.1 * space]
+        if position in pair and len(pair) <= 2:
+            # A single sign applies to the shared pitch. Check it once at the upper attack.
+            return pair.index(position) + 1
+        return None
+    if abs(chord[0][0] - y) < 0.04 * space:
+        return 1
+    if (chord[1][1] == 4 and chord[0][1] != 4 and mark['clef_pitch'] == 'G4'
+            and not any(abs(a - left) < space and b < top + space and c > top + 3 * space
+                        and c - b > 6 * space for a, b, c in strokes)):
+        # A stemless pitch below a single chant melody starts a separate ison part.
+        moving = sorted(a for a, _, value in heads if value != 4)
+        if all(b - a > 0.3 * space for a, b in zip(moving, moving[1:])):
+            return 1
+    return 2
+
+
+def add_timing(labels, spans, paths, page=None):
+    """Add staff, bar, onset and voice where the printed rhythm identifies a single event."""
+    from bench import direction_reference as rhythm
+
+    visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
+    music = rhythm._music_spans(visible)
+    geometry = list(rhythm._staves(paths))
+    images = _image_staves(page, geometry)
+    short = rhythm._short_barlines(geometry, music)
+    events, heads, signs = {}, {}, []
+    notes = []
+    for span in music:
+        font = span['font']
+        for code, _, (x, y), box in span['chars']:
+            center = (x + box[2]) / 2
+            name = _glyph(font, code, (box[2] - x) / span['size'])
+            if name in _ALTERS:
+                signs.append((name, round(center, 2), round(y, 2)))
+            if font in rhythm._READABLE and chr(code) in rhythm._NOTES:
+                notes.append((center, y, rhythm._NOTES[chr(code)]))
+            elif font == 'Petrucci' and name == 'head':
+                # The advance identifies the attack even when the font hides its duration.
+                notes.append((center, y, 0))
+    counts = Counter()
+    for mark in labels:
+        if mark.get('ison'):
+            counts['ison'] += 1
+            continue
+        x = mark['target_x']
+        line = 1 if mark['clef_pitch'] == 'F3' else 3
+        rows = [k for k, (top, left, right, space, *_) in enumerate(geometry)
+                if left < x < right and abs(top + line * space - mark['clef_y']) < 0.31 * space]
+        if len(rows) != 1:
+            counts['staff'] += 1
+            continue
+        k = rows[0]
+        top, left, right, space, *_ = geometry[k]
+        if k not in events:
+            events[k] = list(rhythm._events(music, geometry[k], k, short[k]))
+            heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
+        choices = [event for event in events[k] if abs(event[0] - x) < 0.26 * space]
+        if len(choices) != 1:
+            counts['rhythm'] += 1
+            continue
+        _, _, bar, onset, _, _ = choices[0]
+        voice = _voice(mark, heads[k], geometry[k], signs)
+        if voice is None:
+            counts['voice'] += 1
+            continue
+        mark.update(staff=k + sum(a < top for a in images), bar=bar, onset=onset, voice=voice)
+        counts['timed'] += 1
+    return counts
+
+
 def main():
     import pymupdf
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reference', type=Path)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--timing', action='store_true', help='Add timing when the PDF gives a clear rhythm.')
     args = parser.parse_args()
     counts = Counter()
     current = doc = None
@@ -334,8 +446,11 @@ def main():
                 doc = pymupdf.open(path)
                 current = path
             page = doc[row['page'] - 1]
-            labels, skipped = pitch_labels(marks, _visible_spans(page), page,
-                                           key_accidentals=row.get('key_accidentals'))
+            spans = _visible_spans(page)
+            labels, skipped = pitch_labels(marks, spans, page, key_accidentals=row.get('key_accidentals'))
+            if args.timing and labels:
+                timing = add_timing(labels, spans, page.get_cdrawings(), page)
+                counts.update({'timing_' + key: value for key, value in timing.items()})
             counts.update(skipped)
             counts.update(pages=1, candidates=len(marks), confirmed=len(labels))
             print(json.dumps(dict(pdf=path, page=row['page'], labels=labels, skipped=skipped)), file=dst)
