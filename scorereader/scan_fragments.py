@@ -121,3 +121,129 @@ def missing_notes(layers, staff, row, edges):
             note = _faint_half(layers['bare'], staff, left, right)
         if note is not None:
             yield note
+
+
+def _quarter_pair(layers, staff, left, right):
+    """Find two faded quarters between the first and last quarters of a measure."""
+    space = staff['space']
+    if (right.get('sign') is None or not 10 * space < right['cx'] - left['cx'] < 18 * space
+            or any(n.get('hollow') or n.get('dot') or n.get('tails') != {'up': 0}
+                   or len(n.get('stems', ())) != 1 for n in (left, right))):
+        return []
+    step = (right['cx'] - left['cx']) / 3
+    mid = staff['rows'][2]
+    pair = []
+    for stroke in layers.get('strokes', ()):
+        x, top, end = stroke['x'], stroke['y0'], stroke['y1']
+        if (not left['cx'] + step < x < right['cx'] - 0.6 * step
+                or not 2.65 * space < end - top < 3.6 * space or abs(end - mid) > 2 * space):
+            continue
+        place = round(2 * (mid - end) / space)
+        y = mid - place * space / 2
+        if abs(y - end) > 0.19 * space:
+            continue
+        # The head can split in several places where it crosses a staff line.
+        patch = layers['bare'][round(y - 0.58 * space):round(y + 0.56 * space),
+                               round(x - 1.78 * space):round(x - 0.15 * space)]
+        if not patch.size or patch.sum() < 0.35 * space ** 2 or patch.any(axis=0).sum() < 1.05 * space:
+            continue
+        if min(band.sum() for band in np.array_split(patch, 2, axis=1)) < 0.1 * space ** 2:
+            continue
+        cx = x - 0.83 * space
+        pair.append(_note(staff, left['staff'], cx, y, place, x, top, 0))
+    pair.sort(key=lambda n: n['cx'])
+    if len(pair) != 2 or any(abs(n['cx'] - left['cx'] - j * step) > 0.23 * step
+                             for j, n in enumerate(pair, 1)):
+        return []
+    return pair
+
+
+def _dot_after(bare, first, space):
+    """Check the gap after a quarter for an isolated dot that touches a staff line."""
+    x, y = first['cx'], first['cy']
+    a, b = round(x + 1.35 * space), round(x + 3.35 * space)
+    t = max(0, round(y - space))
+    crop = bare[t:round(y + space), a:b]
+    if not crop.size:
+        return False
+    for u, v, w, h, area in cv2.connectedComponentsWithStats(crop)[2][1:].tolist():
+        if (u and v and u + w < crop.shape[1] and v + h < crop.shape[0]
+                and 0.28 * space < w < 0.74 * space and 0.4 * space < h < 1.32 * space
+                and abs(t + v + h / 2 - y) < 0.3 * space and area > 0.46 * w * h):
+            return True
+    return False
+
+
+def _flag_on_line(bare, staff, eighth, tip):
+    """Check whether an opposing head on a line is the short flag on the same stem."""
+    space = staff['space']
+    if (tip.get('tails') != {'down': 1} or tip.get('sign') is not None
+            or len(tip.get('stems', ())) != 1 or eighth.get('tails') != {'up': 0}
+            or not 0.3 * space < tip['cx'] - eighth['cx'] < 1.85 * space
+            or not 1.5 * space < eighth['cy'] - tip['cy'] < 2.65 * space
+            or min(abs(y - tip['cy']) for y in staff['rows']) > 0.22 * space):
+        return False
+    stem = eighth['stems'][0]
+    if (not 0 < tip['cx'] - stem['x'] < 0.7 * space
+            or abs(tip['stems'][0].get('end', 0) - eighth['cy']) > 0.33 * space):
+        return False
+    # Require the same shaft below the flag and a clear gap beyond its right tip.
+    row = round(tip['cy'])
+    x = round(stem['x'])
+    stem_band = bare[row:round(eighth['cy'] - 0.35 * space), x - round(0.28 * space):x + round(0.28 * space)]
+    line = bare[row - round(0.5 * space):row + round(0.5 * space), x:round(x + 1.7 * space)]
+    return (stem_band.size and line.size and stem_band.any(axis=1).mean() > 0.82
+            and line[:, :round(0.85 * space)].mean() > 0.36 and line[:, round(1.25 * space):].mean() < 0.12)
+
+
+def _dotted_entry(bare, staff, row):
+    """Read a dotted quarter and an eighth before a signed run of eighths."""
+    space = staff['space']
+    for j, (first, eighth) in enumerate(zip(row, row[1:])):
+        if (first.get('tails') != {'up': 0} or first.get('hollow') or eighth.get('hollow')
+                or len(eighth.get('stems', ())) != 1 or eighth.get('dot')
+                or not 4.8 * space < eighth['cx'] - first['cx'] < 8 * space):
+            continue
+        tail = row[j + 2:j + 5]
+        if len(tail) < 2:
+            continue
+        tip = None
+        if eighth.get('tails') == {'up': 0} and _flag_on_line(bare, staff, eighth, tail[0]):
+            tip, *tail = tail
+        if len(tail) < 2 or (tip is None and eighth.get('tails') != {'up': 1}):
+            continue
+        if (tail[0].get('sign') is None or not 4 * space < tail[0]['cx'] - eighth['cx'] < 10 * space
+                or not all(1 in h.get('tails', {}).values() for h in tail[:2])
+                or not _dot_after(bare, first, space)):
+            continue
+        first.update(dot=True, dot_sure=True)
+        if tip is not None:
+            eighth['tails']['up'] = 1
+            yield tip
+
+
+def measured(layers, heads, bars, rests):
+    """Check handwritten notes where the meter and the ink both support a repair."""
+    if 'bare' not in layers:
+        return
+    staves = layers['staves']
+    remove = set()
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if (not np.isfinite(space) or space < 10 or staff.get('number', 0)
+                or any(s is not staff and s.get('system') == staff.get('system') for s in staves)):
+            continue
+        row = sorted((h for h in heads if h['staff'] == i), key=lambda n: n['cx'])
+        if not any(n.get('sign') is not None for n in row):
+            continue
+        edges = sorted(bars.get(i, ()))
+        for a, b in zip(edges, edges[1:]):
+            group = [n for n in row if a < n['cx'] < b]
+            if len(group) == 2 and not any(r['staff'] == i and a < r['x'] < b for r in rests):
+                heads.extend(_quarter_pair(layers, staff, *group))
+        boundaries = [-np.inf, *sorted(edges + [r['x'] for r in rests if r['staff'] == i]), np.inf]
+        for a, b in zip(boundaries, boundaries[1:]):
+            group = [n for n in row if a < n['cx'] < b]
+            remove.update(id(tip) for tip in _dotted_entry(layers['bare'], staff, group))
+    if remove:
+        heads[:] = [h for h in heads if id(h) not in remove]

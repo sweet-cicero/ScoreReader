@@ -400,7 +400,13 @@ def _unbarred(layers, heads, bars, rests):
 def restore(layers: dict, heads: list[dict], bars: dict, rests: list[dict], beats) -> None:
     """Correct both voices only when the printed rhythm fills the measure."""
     _unbarred(layers, heads, bars, rests)
-    if beats != 4 or layers.get('_handwritten_page') or not rests:
+    if beats != 4:
+        return
+    if layers.get('_handwritten_page'):
+        from .scan_fragments import measured
+        measured(layers, heads, bars, rests)
+        return
+    if not rests:
         return
     for i, staff in enumerate(layers['staves']):
         if (

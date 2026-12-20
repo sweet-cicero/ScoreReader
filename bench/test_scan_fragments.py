@@ -90,3 +90,44 @@ def test_stem_between_dotted_halves_requires_ink():
     assert not lower['stems']
     column = music.staff_columns(staff, row[:2], [], 20)[0][0]
     assert {(n['place'], n['voice'], n['length']) for n in column} == {(-3, 1, 3), (-6, 2, 3)}
+
+
+def test_faded_quarters_require_two_heads_and_two_stems_without_rests():
+    staff, layers, heads = _measure()
+    layers.update(staves=[staff], strokes=[])
+    left, right = heads
+    left.update(tails={'up': 0})
+    right.update(cx=330, sign=-1)
+    bars = {0: [25, 360]}
+    for sx, end in [(167, 150), (257, 140)]:
+        layers['strokes'].append(dict(x=sx, y0=end - 62, y1=end))
+        cv2.line(layers['bare'], (sx, end - 62), (sx, end), 1, 4)
+    scan_fragments.measured(layers, heads, bars, [])
+    assert len(heads) == 2
+    for sx, end in [(167, 150), (257, 140)]:
+        cv2.ellipse(layers['bare'], (sx - 16, end), (16, 9), -20, 0, 360, 1, -1)
+    scan_fragments.measured(layers, heads, bars, [dict(staff=0, x=152)])
+    assert len(heads) == 2
+    for _ in range(2):
+        scan_fragments.measured(layers, heads, bars, [])
+    assert [(n['place'], n['tails']) for n in heads[2:]] == [(-3, {'up': 0}), (-2, {'up': 0})]
+
+
+def test_dot_and_flag_require_separate_ink():
+    staff, layers, row = _measure()
+    first, short = row
+    first.update(tails={'up': 0}, cy=110)
+    short.update(cy=120, stems=[dict(x=186, end=51, direction='up')])
+    tip = dict(staff=0, cx=194, cy=80, tails={'down': 1}, stems=[dict(direction='down', x=177, end=121)])
+    row.extend([tip, dict(staff=0, cx=290, sign=-1, tails={'up': 1}), dict(staff=0, cx=355, tails={'up': 1})])
+    layers.update(staves=[staff])
+    bare = layers['bare']
+    bare[51:121, 183:189] = 1
+    bare[75:86, 186:205] = 1
+    scan_fragments.measured(layers, row, {}, [])
+    assert tip in row
+    bare[104:118, 100:109] = 1
+    scan_fragments.measured(layers, row, {0: [250]}, [])
+    assert tip in row
+    scan_fragments.measured(layers, row, {}, [])
+    assert first['dot'] and tip not in row and short['tails'] == {'up': 1}
