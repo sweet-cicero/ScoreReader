@@ -1604,6 +1604,21 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     return music, plain, music_fonts
 
 
+def _beam_corners(points):
+    """Recognize a sloped beam with short horizontal caps at its ends."""
+    if len(points) not in (5, 6):
+        return
+    left, right = min(x for x, _ in points), max(x for x, _ in points)
+    if right - left < 3 or any(min(x - left, right - x) > 0.35 for x, _ in points):
+        return
+    a = [y for x, y in points if x - left <= 0.35]
+    b = [y for x, y in points if right - x <= 0.35]
+    if (min(len(a), len(b)) < 2 or min(max(a) - min(a), max(b) - min(b)) < 1
+            or abs((max(a) - min(a)) - (max(b) - min(b))) > 0.25):
+        return
+    return [(left, min(a)), (right, min(b)), (right, max(b)), (left, max(a))]
+
+
 def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
     """The drawn lines of a page as (level strokes, upright strokes, slanted thick strokes and filled shapes).
     A level stroke: 'y', 'x0', 'x1', 'thick'. An upright stroke: 'x', 'top', 'bottom'. A shape: its corner points."""
@@ -1675,7 +1690,11 @@ def _strokes(page) -> tuple[list[dict], list[dict], list[dict]]:
         elif len(points) == 4 and curve.get('fill'):
             shapes.append({'points': points, 'thick': 0})
         elif len(points) > 4:
-            shapes.append({'points': points, 'thick': 0, 'bow': True, 'fill': bool(curve.get('fill'))})
+            corners = _beam_corners(points) if curve.get('fill') else None
+            if corners:
+                shapes.append({'points': corners, 'thick': 0})
+            else:
+                shapes.append({'points': points, 'thick': 0, 'bow': True, 'fill': bool(curve.get('fill'))})
     # Some PDF generators (e.g. Encore/Quartz) draw curved slurs/ties via a Bezier clipping path (W* n)
     # followed by a filled bounding-box rectangle (re f), which pdfplumber exposes as an unclipped rect_fill
     # sitting inside the same bounding box as the bow curves. Drop those phantom rects so they are never read as beams.

@@ -31,3 +31,20 @@ class BeamStrokeTest(unittest.TestCase):
         self.assertEqual((level, upright), ([], []))
         beam, = shapes
         self.assertAlmostEqual(beam['thick'], 26 * width)
+
+
+    def test_sloping_beam_with_short_flat_ends(self):
+        from scorereader.vector import _at
+
+        outline = [(140, 41), (140.2, 41), (140.2, 44), (100.2, 50), (100, 50), (100, 47)]
+        page = SimpleNamespace(lines=[], rects=[], curves=[dict(fill=True, pts=outline)])
+        _, _, shapes = _strokes(page)
+        beam, = shapes
+        self.assertFalse(beam.get('bow'))
+        self.assertEqual(_at(beam['points'], 100), (47, 50))
+        self.assertEqual(_at(beam['points'], 140.2), (41, 44))
+        # Keep a slur with a long curve and a bracket with unequal ends separate from beams.
+        for replacement in [(120, 34), (140.2, 48)]:
+            outline[2] = replacement
+            _, _, shapes = _strokes(page)
+            self.assertTrue(shapes[0]['bow'])

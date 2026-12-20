@@ -58,12 +58,33 @@ def _beam_paths(path):
         height = 0
         if len(items) == 1 and items[0][0] == 're':
             height = y1 - y0
-        elif len(items) in (3, 4) and all(i[0] == 'l' for i in items):
-            points = sorted(set(tuple(p) for i in items for p in i[1:3]))
-            if len(points) == 4:
-                (a, b), (c, d), (e, f), (g, h) = points
-                if abs(a - c) < 0.1 and abs(e - g) < 0.1 and abs((d - b) - (h - f)) < 0.1:
-                    height = d - b
+        elif len(items) == 2 and all(i[0] == 're' for i in items):
+            # Two rectangles in one path can form two beams.
+            first, second = sorted((i[1] for i in items), key=lambda box: box[1])
+            if (first[3] < second[1] and abs(first[0] - second[0]) < 0.1
+                    and abs(first[2] - second[2]) < 0.1):
+                for box in (first, second):
+                    yield *box, box[3] - box[1]
+                return
+        elif len(items) in (3, 4, 5) and all(i[0] == 'l' for i in items):
+            points = set(tuple(p) for i in items for p in i[1:3])
+            # Rounded endpoints can add a short edge at each end of a sloped beam.
+            if all(min(abs(x - x0), abs(x - x1)) < 0.35 for x, _ in points):
+                sides = [[y for x, y in points if abs(x - edge) < 0.35] for edge in (x0, x1)]
+                if all(sides):
+                    left, right = (max(side) - min(side) for side in sides)
+                    if abs(left - right) < 0.25:
+                        height = (left + right) / 2
+        elif len(items) >= 18 and all(i[0] == 'l' for i in items):
+            # Some print drivers trace a slur with short straight segments.
+            # Its tips meet at each end. The curve bows away from the line between the tips.
+            points = [i[1] for i in items] + [items[-1][2]]
+            tips = [[y for x, y in points if abs(x - edge) < 0.05] for edge in (x0, x1)]
+            if all(ys and max(ys) - min(ys) < 0.8 for ys in tips):
+                left, right = (sum(ys) / len(ys) for ys in tips)
+                if any(abs(y - left - (x - x0) * (right - left) / (x1 - x0)) > 1.2
+                       for x, y in points):
+                    return
         # Some PDFs fill the page behind the notation with one large rectangle.
         if x1 - x0 > 200 and height > 200:
             return
@@ -237,7 +258,9 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
     """Check for a main beam and an optional short beam for a sixteenth note."""
     x, low, high = stem
     hits = [(a, b, c, d, h) for a, b, c, d, h in beams
-            if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1]
+            if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1
+            # A short thin ledger line can cross the stem of a note outside the staff.
+            and not (0 < h < 0.22 * space and 1.4 * space < c - a < 2.2 * space)]
     if not hits:
         return 0
     if len(hits) > 2 or any(not 0.35 <= h / space <= 0.65 for _, _, _, _, h in hits):
@@ -878,6 +901,27 @@ def _numbered_level(x, y, visible):
 
 def _phrase_start(name, x, y, visible, events, space):
     """Keep the position of the abbreviation and time the direction from the first word."""
+    if name in _LEVELS:
+        # A level can start above the first letter of a long word after a slur.
+        for before, middle, after in zip(events, events[1:], events[2:]):
+            if (not before[2] == middle[2] == after[2] or not 0.9 * space < x - middle[0] < 1.4 * space
+                    or not 1.4 * space < after[0] - x < 3 * space):
+                continue
+            for span in visible:
+                if span['font'] in _FONTS or not 1.4 * space < span['size'] < 3 * space:
+                    continue
+                words = []
+                for code, _, (u, v), box in span['chars']:
+                    if not chr(code).isalpha() or not 1.5 * space < v - y < 4 * space:
+                        continue
+                    if not words or u - words[-1][1] > 0.8 * space:
+                        words.append([u, box[2]])
+                    else:
+                        words[-1][1] = box[2]
+                for (a, b), (c, d) in zip(words, words[1:]):
+                    if (abs((a + b) / 2 - before[0]) < 0.3 * space and b < middle[0] - space
+                            and abs(c - x) < 0.3 * space and abs((c + d) / 2 - after[0]) < 0.3 * space):
+                        return after[0]
     if name == 'a-tempo':
         for span in visible:
             chars = span['chars']

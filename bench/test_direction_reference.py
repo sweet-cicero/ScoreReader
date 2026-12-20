@@ -21,6 +21,33 @@ class DirectionReferenceTest(unittest.TestCase):
         self.tempo = dict(mark='metronome', text='♩ = 60', x=35, y=48, size=16)
         self.level = dict(mark='mf', x=140, y=98, size=20)
 
+
+    def test_beam_with_flat_caps(self):
+        points = [(83, 62), (83.25, 62), (113, 59.5), (113, 57), (112.75, 57), (83, 59.5)]
+        beam = dict(type='f', rect=(83, 57, 113, 62),
+                    items=[('l', a, b) for a, b in zip(points, points[1:])])
+        spans = [self.spans[0]] + [_symbol('œ', x) for x in (80, 110, 140)]
+        stems = [_line(83, 61, 83, 80), _line(113, 58, 113, 80), self.stems[-1]]
+        result, = assignments([self.level], spans, self.lines + stems + [beam])
+        self.assertEqual(result['onset'], 1)
+
+    def test_two_beams_in_one_filled_path(self):
+        from bench.direction_reference import _beam_paths
+
+        boxes = [(83, 60, 113, 62.5), (83, 64, 113, 66.5)]
+        path = dict(type='f', rect=(83, 60, 113, 66.5), items=[('re', b, -1) for b in boxes])
+        self.assertEqual(list(_beam_paths(path)), [(*b, 2.5) for b in boxes])
+
+    def test_level_above_the_first_letter_after_a_slur(self):
+        from bench.direction_reference import _phrase_start
+
+        events = [(x, 80, 0, beat, 0, 1) for beat, x in enumerate((80, 110, 129))]
+        chars = [(ord(ch), 0, (x, 116), (x, 106, x + 5, 116))
+                 for ch, x in zip('singverse', [70, 75, 80, 85, 116, 121, 126, 131, 136])]
+        lyric = dict(font='Times', size=12, chars=chars)
+        self.assertEqual(_phrase_start('mf', 116, 101, [lyric], events, 5), 129)
+        self.assertEqual(_phrase_start('mf', 116, 101, [], events, 5), 116)
+
     def test_pause_after_a_note_and_fermata_above_a_note(self):
         breath = dict(mark='breath-mark', x=126, y=62, staff=3, bar=2, onset=18, voice=2)
         hold = dict(mark='fermata', x=140, y=60)
