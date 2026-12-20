@@ -191,7 +191,10 @@ def align_headings(staves: list[dict], staff_bars: dict[int, list[dict]], direct
 def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space: float) -> dict:
     """Check for a heading above an opening rest or a sustained syllable."""
     notes = bar['notes']
-    if first and mark == 'metronome' and x <= event['x'] and all(n['onset'] >= event['onset'] for n in notes):
+    shared = any(n.get('voice', 1) != event.get('voice', 1) and n['onset'] == event['onset']
+                 and n.get('x') == event['x'] for n in notes)
+    if (first and (mark == 'metronome' or shared) and x <= event['x']
+            and all(n['onset'] >= event['onset'] for n in notes)):
         # The tempo also sets the duration of the rest before the first sung note.
         for rest in bar.get('rests', ()):
             if 'x' in rest and not rest['onset'] and rest['length'] == event['onset']:

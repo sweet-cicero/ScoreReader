@@ -22,6 +22,16 @@ def test_tempo_at_opening_rest():
     assert later['onset'] == 2
 
 
+def test_tempo_before_a_unison_after_the_first_rest():
+    notes = [_note(105, 2, voice=v) for v in (1, 2)]
+    bar = dict(notes=notes + [_note(140, 3)], rests=[_note(64, 0, 2)])
+    word = dict(mark='slow', x=109, y=75, target_x=103)
+    first, = markings.attach([_staff()], {0: [bar]}, [word])
+    assert first['onset'] == 0
+    later, = markings.attach([_staff()], {0: [bar]}, [dict(word, target_x=138)])
+    assert later['onset'] == 3
+
+
 def test_opening_tempo_above_a_silent_upper_voice():
     staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
     bars = [dict(notes=[_note(100, 0, voice=2), _note(130, 1, voice=2)]), dict(notes=[_note(200, 0)])]

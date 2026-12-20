@@ -351,7 +351,8 @@ def _offset_heads(onsets, strokes, space, split, targets):
                 and abs(b - low) < 0.32 * space and 2 < (c - b) / space < 5]
         if len(up) != 1:
             continue
-        if len(down) == 1 and other in (1, 2) and low - y > 0.4 * space:
+        if len(down) == 1 and other in (1, 2) and (low - y > 0.4 * space or other != duration):
+            # Different durations can move a lower unison to the right of a shared stem column.
             pairs[first] = [up[0], down[0]]
             onsets[first].extend(onsets.pop(second))
             if targets is not None:
@@ -382,14 +383,20 @@ def _chant_halves(notes, strokes, space, targets):
         yield x, y, duration
 
 
-def _before_chant(heads, rests, space):
-    """Check a stemless ison just before the matching pitch or the higher melody."""
+def _before_chant(heads, rests, space, targets):
+    """Check a single whole ison before the melody or beside its opening rest."""
     for i, (x, y, duration) in enumerate(heads):
-        if duration == 4 and i + 1 < len(heads):
+        if duration == 4 and i + 1 < len(heads) and (not i or x - heads[i - 1][0] > 2.5 * space):
             a, b, value = heads[i + 1]
-            if (value in (1, 2) and 1.35 * space < a - x < 2.45 * space and y >= b - 0.1 * space
-                    and not any(abs(u - x) < 0.8 * space for u, _ in rests)
-                    and (not i or x - heads[i - 1][0] > 2.5 * space)):
+            # The ison can sit on either side of a quarter rest in the melody.
+            near_rest = any(abs(u - x) < 3 * space and u < a - 1.5 * space for u, _ in rests)
+            # When the two pitches differ, the noteheads can sit closer together.
+            separation = 0.9 if y - b > 0.8 * space else 1.1
+            together = (separation * space < a - x < 2.45 * space and y >= b - 1.1 * space
+                        and not any(abs(u - x) < 0.8 * space for u, _ in rests))
+            if value in (1, 2) and (together or near_rest and a - x < 5.5 * space):
+                if targets is not None and not near_rest:
+                    targets[round(x, 2), round(y, 2)] = a
                 continue
         yield x, y, duration
 
@@ -415,9 +422,12 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     previous = None
     delays = Counter()
     for x, duration in sorted(set(rests)):
-        if previous is not None and x - previous < 1.4 * space:
-            return
-        previous = x
+        if previous is not None:
+            if x - previous[0] < 0.2 * space and duration == previous[1]:
+                continue
+            if x - previous[0] < 1.4 * space:
+                return
+        previous = x, duration
         if x >= columns[0] - 1.4 * space:
             if not split and not any(abs(a - x) <= 2 * space for a in columns):
                 following = next((a for a in columns if a > x), None)
@@ -683,11 +693,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     edges, repeats = _barlines(boundaries, top, bottom, space, left, right, dots, digits, short)
     symbols = [s for s in symbols if s[:2] not in repeats]
     # One chant line can have a small cue or a whole ison below the melody.
-    # A brace or repeated unisons with opposite stems can indicate two voices.
+    # A double stem on a unison alone does not split a single chant melody.
     joined = any(abs(x - left) < space and y < bottom and end > top and end - y > 6 * space
                  for x, y, end in vertical)
     pairs = [(x, y, d, b, e) for (x, y, d), (a, b, e) in zip(heads, heads[1:]) if a - x < 0.5 * space]
-    shared = any(d != 4 and e != 4
+    shared = any(d != 4 and e != 4 and (abs(y - b) > 0.2 * space or d != e)
                  and any(0.3 * space < x - a < space and abs(u - max(y, b)) < 0.32 * space
                          for a, u, _ in strokes)
                  and any(0.3 * space < a - x < space and abs(v - min(y, b)) < 0.32 * space
@@ -726,8 +736,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
         signs = [s for s in symbols if start < s[0] < end]
         if not joined and any(d == 2 for _, _, d in notes):
             notes = list(_chant_halves(notes, strokes, space, ison_targets))
-        if not split and not joined and not pairs and any(d == 4 for _, _, d in notes):
-            notes = list(_before_chant(notes, pauses, space))
+        if not split and not joined and any(d == 4 for _, _, d in notes):
+            notes = list(_before_chant(notes, pauses, space, ison_targets))
         for x, y, onset, count in _attacks(
                 notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets):
             yield x, y, bar, onset, start, count

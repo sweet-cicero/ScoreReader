@@ -110,6 +110,45 @@ class AccidentalTimingTest(unittest.TestCase):
         for extra in [symbol('w', 60, 80, 20), symbol('Œ', 88, 80, 20)]:
             self.assertEqual(add_timing(labels, self.spans + [extra], self.paths), {'rhythm': 1})
 
+    def test_two_copies_of_the_same_rest_before_an_ison(self):
+        spans = self.spans + [symbol('Œ', x, 80, 20) for x in (55, 55.6)]
+        spans.append(symbol('w', 74.8, 85, 20))
+        labels, _ = pitch_labels([self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
+        self.assertEqual(labels[0]['onset'], 2)
+
+    def test_chant_whole_at_a_rest_or_next_to_a_unison(self):
+        from bench.test_direction_reference import _line
+
+        pair = [symbol('œ', 205, 75, 20)] * 2
+        spans = self.spans + pair
+        paths = self.paths + [_line(202, 75, 202, 92), _line(208, 57, 208, 75)]
+        for cue, onset in [([symbol('w', 72, 85, 20)], 1), ([symbol('w', 86, 80, 20)], 1),
+                           ([symbol('Œ', 60, 80, 20), symbol('w', 69, 80, 20)], 2)]:
+            signs, _ = pitch_labels([self.flat], spans)
+            self.assertEqual(add_timing(signs, spans + cue, paths), {'timed': 1})
+            self.assertEqual(signs[0]['onset'], onset)
+
+    def test_single_chant_note_before_a_double_stemmed_unison(self):
+        from bench.test_direction_reference import _line
+
+        paths = self.lines + [_line(77, 80, 77, 98), _line(143, 62, 143, 80),
+                              _line(202, 75, 202, 92), _line(208, 57, 208, 75)]
+        spans = self.spans + [symbol('œ', 205, 75, 20)] * 2
+        labels, _ = pitch_labels([self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 1})
+        self.assertEqual((labels[0]['voice'], labels[0]['onset']), (1, 1))
+
+    def test_two_durations_in_a_displaced_unison(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('˙', 86, 80, 20)]
+        paths = self.paths + [_line(83, 80, 83, 98)]
+        lower = dict(self.flat, target_x=86, target_y=80, clef_pitch='G4', clef_y=85)
+        labels = [lower, dict(self.flat, clef_pitch='G4', clef_y=85)]
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 2})
+        self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
+
     def test_stemless_half_note_with_the_chant_melody(self):
         from bench.test_direction_reference import _line
 

@@ -2650,15 +2650,26 @@ def _add_voice_rests(plan: list, barlines: list[float], index: int, space: float
             _closing_rests(bar, offsets[index], barlines, space)
 
 
+def _head_id(note):
+    # Two accidentals can give the same printed head a separate copy for each voice.
+    head = note.get('head')
+    return id(head.get('voice_signs') or head) if head else None
+
+
 def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, centered: dict, space: float) -> list[dict]:
     """Restore rests in one melody before the reader calculates the ison durations."""
     rests = held_rests
-    if centered and notes and len({n['voice'] for n in notes}) == 1:
+    if not centered or not notes:
+        return _held_rests(notes, edges, rests, space)
+    # A double stem can put a second copy of a melody note in voice 2.
+    upper = {(_head_id(n), n['onset'], n['length']) for n in notes if n['voice'] == 1 and n.get('head')}
+    unison = upper and all(n['voice'] == 1 or (_head_id(n), n['onset'], n['length']) in upper for n in notes)
+    if unison or len({n['voice'] for n in notes}) == 1:
         # In one melody a short centered rest can separate phrases or complete a bar.
         first = min(n['x'] for n in notes)
         rests = {**rests, **{x: d for x, d in centered.items()
                             if x + space < first or (d <= 1 and x > first + space)}}
-    elif centered and notes:
+    else:
         # The two voices can share the opening head or sing together after a solo entry.
         entry = [n for n in notes if not n['onset']]
         shared = False
@@ -2684,6 +2695,9 @@ def _held_rests(notes: list[dict], barlines: list[float], rests: dict, space: fl
     start = min(n['x'] for n in notes)
     for x, length in sorted(rests.items()):
         if any(min(start, x) < edge < max(start, x) for edge in barlines):
+            continue
+        # Two voices can print the same rest with a small horizontal shift.
+        if events and x - events[-1]['x'] < 0.25 * space and events[-1]['length'] == length:
             continue
         # The note plan omits rests. A rest shared by all voices moves all later notes in this bar.
         aligned = [n for n in notes if abs(n['x'] - x) < 0.75 * space]
@@ -4414,29 +4428,45 @@ def _verse_ison(cue: dict, following: list[dict], gap: float) -> bool:
     return True
 
 
-def _chant_with_halves(columns):
-    """Check for a chant with several open ison heads and double stems on unisons."""
+def _chant_with_open_heads(columns):
+    """Check for open ison heads on a chant staff with double stems on unisons."""
     paired = False
     for column in columns:
         if len(column) < 2:
             continue
-        if len(column) > 2:
-            return False
         sung = [n for n in column if n['stem_x'] is not None]
-        if len(sung) == 2:
-            if sung[0]['head'] is not sung[1]['head']:
+        if not sung:
+            if len(column) != 2 or column[0]['place'] != column[1]['place']:
                 return False
-        elif len(sung) == 1:
-            cue = next(n for n in column if n is not sung[0])
+            continue
+        if any(_head_id(n) != _head_id(sung[0]) for n in sung[1:]) or len(column) - len(sung) > 1:
+            return False
+        for cue in column:
+            if cue['stem_x'] is not None:
+                continue
             head = cue['head']
             if (not head.get('hollow') or cue['place'] > sung[0]['place']
                     or head.get('lyric') or head.get('lyrics_all')):
                 return False
-            if not head.get('whole') and not head.get('breve'):
+            if not head.get('breve'):
                 paired = True
-        elif column[0]['place'] != column[1]['place']:
-            return False
     return paired
+
+
+def _unison_above_ison(bar, marks, gap):
+    """Join a quarter and a half on the same pitch above a breve ison."""
+    if len(bar) < 3 or any(len(c) != 1 for c in bar[:3]):
+        return
+    upper, lower, next_note = (c[0] for c in bar[:3])
+    if not any(n.get('head', {}).get('breve') and abs(n['x'] - upper['x']) < gap for n in marks):
+        return
+    if (upper['voice'] == next_note['voice'] == 1 and lower['voice'] == 2
+            and upper['place'] == lower['place'] and upper.get('length') == next_note.get('length') == 1
+            and lower.get('length') == 2 and lower['head'].get('hollow')
+            and upper['stem_x'] is not None and lower['stem_x'] is not None
+            and upper['x'] < upper['stem_x'] <= lower['stem_x'] < lower['x']
+            and lower['stem_x'] - upper['stem_x'] < 0.25 * gap):
+        bar[0].extend(bar.pop(1))
 
 
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
@@ -4447,7 +4477,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     rest of the melody."""
     columns = [column for bar in plan for column in bar]
     single = sum(1 for column in columns if len(column) == 1)
-    melody = single >= 0.7 * len(columns) or _chant_with_halves(columns)
+    melody = single >= 0.7 * len(columns) or _chant_with_open_heads(columns)
     closing = _closing_voices(plan, gap)
     out = []
     for i, bar in enumerate(plan):
@@ -4496,6 +4526,11 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
+            if (not alone and len(column) == 1 and low['head'].get('whole')
+                    and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
+                    and after is not None and after - low['x'] < 5.5 * gap and following[0]['stem_x'] is not None):
+                # A rest can push the first sung note farther from a whole ison.
+                alone = any(abs(low['x'] - x) < 3 * gap and x < after - gap for x in rests)
             if (len(column) == 2 and len(bare) == 1 and low['head'].get('breve')
                     and not low['head'].get('lyrics_all') and not low['head'].get('lyric')
                     and any(n['stem_x'] is not None for n in column)
@@ -4536,6 +4571,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
         bar[:] = [column for column in bar if column]
         if not melody:
             continue
+        _unison_above_ison(bar, found, gap)
         # The melody is one voice, whichever way its stems go.
         for column in bar:
             if len(column) == 1:

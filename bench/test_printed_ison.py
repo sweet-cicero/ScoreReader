@@ -40,6 +40,40 @@ class PrintedIson(unittest.TestCase):
         self.assertEqual(_drones([bar], [], 5), [[first, second]])
         self.assertEqual(bar, [[sung[0]], [sung[1]], [sung[2]], unison])
 
+    def test_whole_ison_beside_a_chant_rest(self):
+        for rest in (56, 78):
+            cue = _event(70, whole=True)
+            melody = _event(91, lyric='Come')
+            plan = [[[cue], [melody]]]
+            self.assertEqual(_drones(plan, [rest], 5), [[cue]])
+            self.assertEqual(plan, [[[melody]]])
+            cue['head']['lyric'] = 'Sing'
+            self.assertEqual(_drones([[[cue], [melody]]], [rest], 5), [[]])
+
+    def test_whole_ison_at_a_unison_with_two_stems(self):
+        cue = _event(128, whole=True)
+        shared = _event(120)
+        unison = [shared, dict(shared, voice=2, stem_x=117)]
+        word = _event(155, voice=2, lyric='and')
+        signs = [dict(kind='natural'), dict(kind='flat')]
+        split = [dict(n, head=dict(n['head'], voice_signs=signs)) for n in unison]
+        plan = [[[word], [*unison, cue], split]]
+        self.assertEqual(_drones(plan, [], 5), [[cue]])
+        self.assertEqual(plan, [[[word], unison, split]])
+        self.assertEqual(word['voice'], 1)
+
+    def test_displaced_unison_above_a_breve(self):
+        cue = _event(61, place=-4, whole=True)
+        cue['head']['breve'] = True
+        first = dict(_event(60, lyric='O'), length=1)
+        second = dict(_event(66, voice=2), stem_x=63.4, length=2)
+        second['head']['hollow'] = True
+        last = dict(_event(88), length=1)
+        bar = [[first, cue], [second], [last], [_event(120)]]
+        self.assertEqual(_drones([bar], [], 5), [[cue]])
+        self.assertEqual(bar[:2], [[first, second], [last]])
+        self.assertEqual(second['voice'], 2)
+
     def test_ison_label_is_not_a_sung_syllable(self):
         cue = _event(50, whole=True, lyric='Ison')
         melody = _event(60)
