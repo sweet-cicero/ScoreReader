@@ -1,8 +1,48 @@
-"""Distinguish a half-note stem from a barline on a single-staff chant page."""
+"""Distinguish a half-note stem from a barline on a scanned staff."""
 from __future__ import annotations
 
 import cv2
 import numpy as np
+
+
+def _line_stem(bare, staff, edge, sign):
+    # Sample a note at the edge of the staff at 20 pixels per space. Turn a down stem upright.
+    scale = sign * staff['space'] / 20
+    line = staff['rows'][4 if sign > 0 else 0]
+    transform = np.float64([[scale, 0, edge - 38 * scale], [0, scale, line - 96 * scale]])
+    patch = cv2.warpAffine(bare, transform, (56, 116), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+    # A stem three and a half spaces long reaches the opposite line from the first space.
+    # From the outer line, it ends half a space earlier.
+    stem = patch[:, 35:42].any(axis=1)
+    if stem[31:84].sum() < 50:
+        return False
+    y = 86 if stem[19:24].any() else 96
+    # A second head can touch the rim. A continuous stroke goes through both heads.
+    if stem[:y - 73].any() or stem[y + 6:y + 12].all():
+        return False
+    # The two sides of the slanted rim must enclose a clear center.
+    return (not patch[y - 1:y + 2, 25:30].any()
+            and patch[y - 10:y - 3, 21:33].sum() >= 15 and patch[y + 4:y + 11, 20:32].sum() >= 15
+            and patch[y - 3:y + 4, 15:22].sum() >= 10 and patch[y - 3:y + 4, 33:40].sum() >= 10)
+
+
+def remove_line_stems(layers: dict, bars: dict[int, list[float]]) -> None:
+    """Check the outer line and the adjacent space for a half note on one staff."""
+    bare = layers.get('bare')
+    if bare is None:
+        return
+    staves = layers['staves']
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        others = [j for j, other in enumerate(staves) if i != j and staff['system'] == other['system']]
+        if not others or space < 10:
+            continue
+        for x in list(bars[i]):
+            if (not staff['x0'] + 4 * space < x < staff['x1'] - 2 * space
+                    or any(abs(x - y) < space for j in others for y in bars[j])):
+                continue
+            if any(_line_stem(bare, staff, x, sign) for sign in (1, -1)):
+                bars[i].remove(x)
 
 
 def _hole(ink, edge, rows, gap, sign):

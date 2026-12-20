@@ -11564,6 +11564,7 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
     """The bar lines of each staff (staff index: the x of each): bare upright lines from the top line to the bottom
     line. A stem can cross the whole staff too, but a head hangs on it."""
     from .scan_barlines import add_paired_bars, add_ticks
+    from .scan_half_stems import remove_line_stems
     from .starts import bare_lines
     space = layers['space']
     out = {}
@@ -11576,6 +11577,7 @@ def bar_lines(layers: dict, heads: list[dict]) -> dict[int, list[float]]:
                 merged.append(x)
         out[index] = merged
     staves = layers['staves']
+    remove_line_stems(layers, out)
     _add_sloping_bars(layers['ink'], staves, out)
     add_paired_bars(layers, out)
     add_ticks(layers, heads, out)

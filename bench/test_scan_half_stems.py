@@ -23,6 +23,32 @@ def _chant(down=False, barline=False, filled=False):
 
 
 class ScanHalfStemTest(unittest.TestCase):
+    def test_outer_line_and_first_space_on_paired_staves(self):
+        for down in (False, True):
+            for y in (110, 120):
+                with self.subTest(down=down, y=y):
+                    bare = np.zeros((161, 321), np.uint8)
+                    cv2.line(bare, (171, y - 70), (171, y), 1, 2)
+                    cv2.ellipse(bare, (160, y), (12, 8), -36, 0, 360, 1, 3)
+                    cv2.line(bare, (245, 40), (245, 120), 1, 2)
+                    if down:
+                        bare = cv2.rotate(bare, cv2.ROTATE_180)
+                    staff = dict(system=0, x0=0, x1=320, rows=[40, 60, 80, 100, 120], space=20)
+                    layers = dict(bare=bare, staves=[staff, dict(staff)])
+                    edge, other = (149, 75) if down else (171, 245)
+                    bars = {0: [edge, other], 1: [edge]}
+                    scan_half_stems.remove_line_stems(layers, bars)
+                    self.assertEqual(bars[0], [edge, other])
+                    bars[1].clear()
+                    scan_half_stems.remove_line_stems(layers, bars)
+                    self.assertEqual(bars[0], [other])
+                    # A filled note beside a real barline has no open center.
+                    cv2.line(bare, (edge, 40), (edge, 120), 1, 2)
+                    cv2.circle(bare, (160, 160 - y if down else y), 5, 1, -1)
+                    bars[0].append(edge)
+                    scan_half_stems.remove_line_stems(layers, bars)
+                    self.assertIn(edge, bars[0])
+
     def test_half_note_between_evenly_spaced_half_notes(self):
         for down in (True, False):
             layers, heads, bars = _chant(down=down)
