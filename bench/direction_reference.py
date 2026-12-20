@@ -170,9 +170,11 @@ def _short_barlines(staves, spans):
         if i in joined:
             continue
         top, left, right, space, *_ = staves[i]
-        positions = [a for a, b, _ in symbols if top - 3 * space < b < top + 7 * space]
+        positions = [(a, mark) for a, b, mark in symbols if top - 3 * space < b < top + 7 * space]
         for x, kind in row.items():
-            if any(a < x for a in positions) and all(abs(a - x) > 1.5 * space for a in positions):
+            # A rest has no stem. A chant division can stand closer to a rest than to a notehead.
+            if any(a < x for a, _ in positions) and all(
+                    abs(a - x) > (1 if mark == 'rest' else 1.5) * space for a, mark in positions):
                 divisions.setdefault(kind, {}).setdefault(i, []).append(x)
     for rows in divisions.values():
         if len(rows) >= 3:
@@ -230,7 +232,18 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
     if len(hits) == 1:
         return 1
     left, top, right, bottom, _ = hits[1]
-    if not 0.5 < (right - left) / space < 1.5 or min(abs(x - left), abs(x - right)) > 0.2 * space:
+    if (right - left) / space >= 1.5:
+        # A full second beam connects at least two stems inside the main beam.
+        if left < a - 0.2 * space or right > c + 0.2 * space:
+            return
+        for edge in (left, right):
+            if not any(abs(s - edge) < 0.2 * space and u < bottom and v > top
+                       and any(b - 1 <= y <= d + 1 for y in (u, v)) for s, u, v in strokes):
+                return
+        if 0.55 < abs(top + bottom - b - d) / (2 * space) < 1.05 and low < (top + bottom) / 2 < high:
+            return 2
+        return
+    if not 0.5 < (right - left) / space or min(abs(x - left), abs(x - right)) > 0.2 * space:
         return
     middle = (top + bottom) / 2
     tip = min((low, high), key=lambda y: abs(y - (b + d) / 2))
@@ -530,12 +543,14 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 digits.append((center, y))
             elif ch in '0123456789' or 0xe080 <= code <= 0xe089 or 0xf030 <= code <= 0xf039:
                 digits.append((center, y))
-            elif (kind in ('sharp', 'flat', 'natural') or ch in 'cC ' or code in (0xe08a, 0xe08b, 0xf043)):
+            elif (kind in ('sharp', 'flat', 'natural', 'flat-up', 'sharp-down') or ch in 'cC '
+                  or code in (0xe08a, 0xe08b, 0xf043)):
                 continue
             elif _level(font, code, gid, width):
                 continue
             elif ch in ('.', '\uf02e', '\ue1e7') or (
-                    font == 'Petrucci' and ch in '$%' and abs(width - 0.124) < 0.002):
+                    font == 'Petrucci' and ch in '$%' and abs(width - 0.124) < 0.002) or (
+                    font == 'Maestro' and ch == '−' and abs(width - 0.155) < 0.002):
                 dots.append((center, y))
                 symbols.append((center, y, 0))
             elif ch in _FLAGS and font in _READABLE:
@@ -555,6 +570,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 rests.append((center, _RESTS[ch]))
             # A dot can change a duration. Other known marks leave the rhythm unchanged.
             elif kind in _NOTE_MARKS and kind != 'staccato':
+                continue
+            elif ch == 'O' and ((font == 'Maestro' and abs(width - 0.300) < 0.002)
+                               or (font == 'Petrucci' and abs(width - 0.270) < 0.002)):
+                # A stemless ison diamond belongs to a second part. It adds no beats to the melody.
                 continue
             elif kind == 'head':
                 cue = True

@@ -3066,7 +3066,7 @@ def _short_barlines(staves: list[dict], upright: list[dict], heads: list[dict]) 
             if any(h['x0'] - 0.2 * gap <= x <= h['x1'] + 0.2 * gap for h in local):
                 continue
             groups.setdefault((staff['system'], tick), []).append((number, index, x, gap))
-            if (solo and (tick or error <= 0.12) and any(h['cx'] < x for h in local)
+            if (solo and any(h['cx'] < x for h in local)
                     and not any(h['x0'] - gap <= x <= h['x1'] + gap for h in local)):
                 single.setdefault(tick, []).append((number, index, x, gap))
     for (_, tick), group in groups.items():
@@ -3832,7 +3832,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         'system': sys_id,
                     })
             pauses_by_bar = [_melody_rests(bar, bars[index], held_rests.get(index, {}),
-                                           centered.get(index, {}) if width == 1 else {}, gap) for bar in melody]
+                                           centered.get(index, {}) if len(sys_st) == 1 else {}, gap) for bar in melody]
             ison = held(melody, marks, lambda event: build_staff(
                 staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]],
             )[0][0], gap, holding) if width == 1 else []
@@ -4371,6 +4371,22 @@ def _closing_voices(plan, gap):
     return min(n['x'] for n in pairs[-1])
 
 
+def _separate_last_sixteenth(bar, gap):
+    """Keep the end of a rising beam separate from the next quarter note in a chant melody."""
+    for i in range(len(bar) - 1, 0, -1):
+        if len(bar[i]) != 2 or len(bar[i - 1]) != 1:
+            continue
+        previous = bar[i - 1][0]
+        first, second = bar[i]
+        if (previous.get('length') == first.get('length') == Fraction(1, 4)
+                and second.get('length') == 1 and second['place'] > first['place']
+                and 1.5 * gap < second['x'] - first['x'] < 2 * gap
+                and previous['voice'] == first['voice'] == 1 and second['voice'] == 2
+                and first.get('stem_x') is not None and second.get('stem_x') is not None
+                and first['stem_x'] < second['stem_x']):
+            bar[i:i + 1] = [[first], [second]]
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -4387,7 +4403,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             out.append([])
             continue
         found = []
-        if not melody:
+        if melody:
+            _separate_last_sixteenth(bar, gap)
+        else:
             _offset_half(bar, gap)
         if melody and len(bar) == 2 and all(len(c) == 1 for c in bar):
             # A final unison can have separate whole notes for the melody and the ison.

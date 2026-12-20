@@ -36,6 +36,20 @@ class ChoirEntryRestTest(unittest.TestCase):
             self.assertFalse(vector._dotted_entry(bar, 4, 3, {80: 0}, [rest], edges, 6, starts))
         self.assertEqual(bar['notes'][0]['onset'], 0)
 
+    def test_single_staff_after_a_choir_system(self):
+        staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
+                  for top in (80, 170, 260)]
+        lines = [dict(x=30, top=80, bottom=194)]
+        signs = [dict(kind='rest 1/2', x=80, y=272, wide=6, size=24)]
+        for y in (92, 182, 272):
+            signs.append(dict(kind='head black', x=110, y=y, wide=6, size=24))
+            lines.append(dict(x=116, top=y - 21, bottom=y))
+        result = vector._read(staves, signs, [], lines, [], [], '')
+        solo = result['parts'][0][-1]
+        self.assertEqual(solo['rests'][0]['length'], Fraction(1, 2))
+        self.assertEqual(solo['notes'][0]['onset'], Fraction(1, 2))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_opening_eighth_rest_opposite_a_silent_measure(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

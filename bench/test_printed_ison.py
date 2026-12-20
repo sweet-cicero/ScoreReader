@@ -10,6 +10,18 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_upward_run_before_a_quarter_with_a_down_stem(self):
+        for place in (2, 4):
+            up = dict(_event(90), length=0.25)
+            following = dict(_event(99, voice=2, place=place), stem_x=96, length=1)
+            bar = [[dict(_event(80), length=0.25)], [up, following], [_event(119)], [_event(139)]]
+            _drones([bar], [], 5)
+            if place == 4:
+                self.assertEqual(bar[1:3], [[up], [following]])
+                self.assertEqual(following['voice'], 1)
+            else:
+                self.assertEqual(bar[1], [up, following])
+
     def test_ison_label_is_not_a_sung_syllable(self):
         cue = _event(50, whole=True, lyric='Ison')
         melody = _event(60)

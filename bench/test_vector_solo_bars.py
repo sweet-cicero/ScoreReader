@@ -5,7 +5,7 @@ from scorereader import vector
 
 
 class SoloBarlineTest(unittest.TestCase):
-    def read(self, tick, lower=None, near=False):
+    def read(self, tick, lower=None, near=False, top_offset=0):
         staves, strokes, heads = [], [], []
         for system, y in enumerate((100, 240, 380)):
             i = len(staves)
@@ -18,11 +18,15 @@ class SoloBarlineTest(unittest.TestCase):
                 x = 150 if system == 2 else 320
                 strokes.append(dict(x=x, top=y - 3, bottom=y + 4.2))
             else:
-                strokes.append(dict(x=175 if near else 150, top=y, bottom=y + 12))
+                strokes.append(dict(x=175 if near else 150, top=y + top_offset, bottom=y + 12))
         bars = vector._short_barlines(staves, strokes, heads)
         if tick:
             self.assertEqual([staff['short_styles'] for staff in staves], [{320: 'tick'}, {320: 'tick'}, {150: 'tick'}])
         return bars
+
+    def test_short_divisions_can_start_inside_the_top_line(self):
+        self.assertEqual(self.read(False, top_offset=0.8), {0: 0, 1: 1, 2: 2})
+        self.assertFalse(self.read(False, top_offset=1.1))
 
     def test_ticks_at_the_right_edge(self):
         self.assertEqual(self.read(True), {2: 2})

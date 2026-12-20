@@ -148,6 +148,10 @@ class DirectionReferenceTest(unittest.TestCase):
         mark, = assignments([self.level], spans, paths)
         self.assertEqual((mark['bar'], mark['onset']), (1, 1))
 
+        rests = [_symbol('Œ', 102.75, top + 10) for top in (70, 150, 230)]
+        mark, = assignments([self.level], spans + rests, paths)
+        self.assertEqual((mark['bar'], mark['onset']), (1, 2))
+
     def test_dashed_bar_and_stem_across_all_five_lines(self):
         dash = [_line(97, y, 97, y + 3.75) for y in (70, 77.5, 85)]
         spans = [self.spans[0], _symbol('œ', 80, 90), *self.spans[2:]]
@@ -380,6 +384,31 @@ class DirectionReferenceTest(unittest.TestCase):
             self.assertEqual(mark['onset'], time)
         mark, = assignments([dict(self.level, x=240)], spans + [dict(_symbol('3', 138, 59), size=8, font='Times')], paths)
         self.assertEqual(mark['onset'], 1)
+
+    def test_second_beam_must_reach_both_stems(self):
+        from bench.direction_reference import _beam_count
+
+        stems = [(83, 62, 80), (113, 62, 80)]
+        main = (83, 61, 113, 63.5, 2.5)
+        inner = (83, 65, 113, 67.5, 2.5)
+        for stem in stems:
+            self.assertEqual(_beam_count(stem, stems, [main, inner], 5), 2)
+            self.assertIsNone(_beam_count(stem, stems, [main, main], 5))
+        self.assertIsNone(_beam_count(stems[0], stems, [main, (83, 65, 102, 67.5, 2.5)], 5))
+
+    def test_ison_and_arrow_leave_the_melody_time_unchanged(self):
+        for symbol, font, width in [('j', 'EngraverFontExtras', 4.76), ('L', 'EngraverFontExtras', 4.76),
+                                    ('O', 'Maestro', 6), ('O', 'Petrucci', 5.4)]:
+            span = dict(font=font, size=20, chars=[(ord(symbol), 0, (95, 80), (95, 70, 95 + width, 80))])
+            level, = assignments([self.level], self.spans + [span], self.paths)
+            self.assertEqual(level['onset'], 3)
+
+    def test_opening_repeat_dots_with_the_minus_code(self):
+        paths = self.paths + [_line(59, 70, 59, 90), _line(63, 70, 63, 90)]
+        dots = [dict(font='Maestro', size=20, chars=[(ord('−'), 0, (65, y), (65, y - 10, 68.1, y))])
+                for y in (77.5, 82.5)]
+        level, = assignments([self.level], self.spans + dots, paths)
+        self.assertEqual((level['bar'], level['onset']), (0, 3))
 
     def test_short_secondary_beam_on_either_side_of_the_staff(self):
         heads = [*self.spans[:2], _symbol('.', 87, 78), _symbol('œ', 110), self.spans[-1]]
