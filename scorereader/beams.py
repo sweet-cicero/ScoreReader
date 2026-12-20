@@ -1,4 +1,4 @@
-"""Read secondary beams and paired flags in engraved vocal parts."""
+"""Read secondary beams and paired flags in scanned vocal parts."""
 
 import itertools
 
@@ -249,6 +249,134 @@ def _interrupted_beam(ink, row, staff):
             left['tails']['up'] = 1
 
 
+def _pale_beam(grey, staff, left, right):
+    """Track a faint diagonal across a staff line in the original image."""
+    first, last = left['stems'][0], right['stems'][0]
+    space = staff['space']
+    dx = last['x'] - first['x']
+    dy = left['cy'] - right['cy']
+    if (grey is None or not 2 * space < dx < 3.6 * space or not 0.35 * space < dy < 0.7 * space
+            or not 0.25 * space < first['end'] - last['end'] - dy < 0.8 * space):
+        return False
+    xs = np.arange(round(first['x'] + 0.2 * space), round(last['x'] - 0.2 * space))
+    line = last['end'] + 0.04 * space + dy * (last['x'] - xs) / dx
+    radius = round(0.12 * space)
+    ys = np.rint(line).astype(int) + np.arange(-radius, radius + 1)[:, None]
+    if ys.min() < 0 or ys.max() >= grey.shape[0] or xs[0] < 0 or xs[-1] >= grey.shape[1]:
+        return False
+    dark = grey[ys, xs].min(axis=0) < 195
+    if dark.mean() < 0.65:
+        return False
+    # Require ink above and below the line. The line alone cannot complete a beam.
+    for row in staff['rows']:
+        above, below = line < row - 0.13 * space, line > row + 0.13 * space
+        if (min(above.sum(), below.sum()) >= 0.12 * space
+                and dark[above].mean() >= 0.68 and dark[below].mean() >= 0.68):
+            return True
+    return False
+
+
+def _short_flag(bare, head, space):
+    x, y = head['stems'][0]['x'], head['cy']
+    strip = bare[max(0, round(y - 1.65 * space)):round(y - 0.5 * space),
+                 round(x + 0.36 * space):round(x + 0.97 * space)]
+    return (strip.size and strip.sum(axis=0).max() >= 0.55 * space
+            and 0.6 * space < strip.any(axis=1).sum() < 1.05 * space)
+
+
+def _two_beams(bare, first, last, space):
+    """Look for two separate ink lines on the slope of the outer stems."""
+    dx = last['x'] - first['x']
+    dy = last['end'] - first['end']
+    if not 5 * space < dx < 14 * space or abs(dy) > 0.32 * dx:
+        return False
+    xs = np.arange(round(first['x'] + 0.2 * space), round(last['x'] - 0.2 * space))
+    ys = first['end'] + (xs - first['x']) * (dy / dx)
+    start = round(-0.25 * space)
+    offsets = np.arange(start, round(1.05 * space))
+    rows = np.rint(ys + offsets[:, None]).astype(int)
+    if rows.min() < 0 or rows.max() >= bare.shape[0] or xs[0] < 0 or xs[-1] >= bare.shape[1]:
+        return False
+    ink = bare[rows, xs]
+    # Allow a one-pixel error in the slope. Check both halves of each beam.
+    trace = ink[:-2] | ink[1:-1] | ink[2:]
+    for piece in np.array_split(trace, 2, axis=1):
+        support = piece.mean(axis=1)
+        split = round(0.4 * space) - start
+        high = int(support[:split].argmax())
+        low = split + int(support[split:].argmax())
+        if (not 0.35 * space <= low - high <= 0.85 * space
+                or min(support[high], support[low]) < 0.48
+                or support[high:low].min() > 0.33):
+            return False
+    return True
+
+
+def _linked_stems(layers, staff, first, last, forward):
+    space = staff['space']
+    source = first if forward else last
+    marks = source.get('marks') or ()
+    if any(m.get('witness') and m.get('right') != forward for m in marks):
+        return False
+    if not any(m.get('right') == forward and m.get('far', 0) > 1.3
+               and m.get('thick', 1) < 0.32 for m in marks):
+        return False
+    y0, y1 = first['end'], last['end']
+    if not -0.2 * space < y1 - y0 < 1.6 * space:
+        return False
+    band = layers['bare'][max(0, round(y0 - 0.2 * space)):round(y1 + 0.45 * space),
+                          round(first['x'] + 0.22 * space):round(last['x'] - 0.22 * space)]
+    if not band.size:
+        return False
+    columns = band.any(axis=0)
+    near = np.array_split(columns, 2)[0 if forward else 1]
+    # A staff line can hide part of a diagonal beam.
+    crosses = min(abs(y0 - y) for y in staff['rows']) < 0.48 * space
+    return near.mean() >= 0.78 and columns.mean() >= (0.44 if crosses else 0.68)
+
+
+def _handwritten_flags(layers, staff, row):
+    """Check short flags and beams that touch a staff line in a single voice."""
+    space = staff['space']
+    bare = layers['bare']
+    group = []
+    for h in row:
+        stems = h.get('stems', ())
+        if (h.get('hollow') or h.get('dot') or len(stems) != 1
+                or stems[0].get('direction') != 'up' or 'end' not in stems[0]):
+            group.clear()
+            continue
+        if group and not 1.7 * space < h['cx'] - group[-1]['cx'] < 5.8 * space:
+            group.clear()
+        group.append(h)
+        if len(group) < 2:
+            continue
+        left = group[-2]
+        first, last = left['stems'][0], stems[0]
+        step = round(left['place']) - round(h['place'])
+        flags = [n.get('tails', {}).get('up', 0) for n in (left, h)]
+        if (step == 0 and flags == [1, 0] and left.get('sign') is not None
+                and h.get('sign') == left['sign'] and last['x'] - first['x'] > 3.4 * space
+                and all(_short_flag(bare, n, space) for n in (left, h))):
+            h.setdefault('tails', {})['up'] = 1
+        if (step == 1 and sorted(flags) == [0, 1] and 2 * space < last['x'] - first['x'] < 4 * space
+                and _linked_stems(layers, staff, first, last, flags[0] == 1)):
+            for n in (left, h):
+                n.setdefault('tails', {})['up'] = 1
+        if (step == -1 and flags == [0, 1] and h.get('sign') is not None
+                and _pale_beam(layers.get('grey'), staff, left, h)):
+            left.setdefault('tails', {})['up'] = 1
+        four = group[-4:]
+        if (len(four) == 4 and (left.get('tails') == {'up': 1} or h.get('tails') == {'up': 1})
+                and all(n.get('tails') == {'up': 2} for n in four[:2])
+                and all(n.get('tails', {}).get('up') in (1, 2) for n in four[2:])
+                and all(round(a['place']) - round(b['place']) == 1 for a, b in itertools.pairwise(four))
+                and _two_beams(bare, four[0]['stems'][0], last, space)):
+            for n in four:
+                n['tails']['up'] = 2
+                n['stems'][0]['parallel_beams'] = True
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -256,10 +384,15 @@ def _unbarred(layers, heads, bars, rests):
         return
     ensemble = {s.get('system') for s in layers['staves'] if s.get('number', 0)}
     for i, staff in enumerate(layers['staves']):
-        if (staff.get('system') in ensemble or bars.get(i)
+        if (staff.get('system') in ensemble
                 or not np.isfinite(staff['space']) or staff['space'] < 10):
             continue
         row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        if layers.get('_handwritten_page'):
+            for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                _handwritten_flags(layers, staff, [h for h in row if low < h['cx'] < x])
+        if bars.get(i):
+            continue
         before_accidentals(layers, staff, i, row, rests)
         _interrupted_beam(layers['bare'], row, staff)
 

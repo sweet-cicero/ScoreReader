@@ -160,8 +160,8 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
                     # while keeping full weight when StemNet confirms the eighth note.
                     weight = 0.0
                 elif cur_tails == 2 and t_idx in (1, 2) and float(stem_probs[1]) > float(stem_probs[2]) \
-                        and not any(m.get('beam') for m in marks):
-                    # Preserve printed double-flagged 16th notes against low-tail_2 StemNet models.
+                        and (not any(m.get('beam') for m in marks) or stem_ref.get('parallel_beams')):
+                    # Keep a double flag or two ink lines that continue across the group.
                     weight = 0.0
                 else:
                     weight = 1.0

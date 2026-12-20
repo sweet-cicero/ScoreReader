@@ -86,3 +86,74 @@ def test_handwritten_quarter_rest_between_two_unsigned_notes():
     pauses.clear()
     beams._unbarred(layers, heads, {}, pauses)
     assert not pauses
+
+
+def _up(x, y, place, flags):
+    stem = dict(direction='up', x=x, end=y, length=32)
+    return dict(staff=0, cx=x - 5, cy=y + 32, stems=[stem], place=place, tails={'up': flags})
+
+
+def test_short_flags_on_repeated_notes():
+    staff, bare = _staff()
+    layers = dict(staves=[staff], bare=bare, _handwritten_page=True)
+    left, right = _up(90, 88, -3, 1), _up(165, 88, -3, 0)
+    left['sign'] = right['sign'] = 1
+    bare[95:106, 99:101] = 1
+    beams._unbarred(layers, [left, right], {}, [])
+    assert right['tails']['up'] == 0
+    bare[95:106, 174:176] = 1
+    beams._unbarred(layers, [left, right], {0: [120]}, [])
+    assert right['tails']['up'] == 0
+    beams._unbarred(layers, [left, right], {}, [])
+    assert right['tails']['up'] == 1
+
+
+@pytest.mark.parametrize('forward', [True, False])
+def test_partial_beam_between_downward_steps(forward):
+    staff, bare = _staff()
+    left, right = _up(90, 80, -2, int(forward)), _up(141, 88, -3, int(not forward))
+    source = (left if forward else right)['stems'][0]
+    source['marks'] = [dict(right=forward, far=1.45, thick=0.2)]
+    beams._handwritten_flags(dict(bare=bare), staff, [left, right])
+    assert left['tails'] != right['tails']
+    cv2.line(bare, (90, 80), (141, 88), 1, 2)
+    if forward:
+        bare[:, 128:140] = 0
+    else:
+        bare[:, 91:107] = 0
+    beams._handwritten_flags(dict(bare=bare), staff, [left, right])
+    assert left['tails'] == right['tails'] == {'up': 1}
+    source['marks'].append(dict(right=not forward, witness=True))
+    (right if forward else left)['tails']['up'] = 0
+    beams._handwritten_flags(dict(bare=bare), staff, [left, right])
+    assert left['tails'] != right['tails']
+
+
+def test_sloping_double_beam_requires_two_separate_lines():
+    staff, bare = _staff()
+    row = [_up(60 + 40 * i, 60 + 8 * i, -i, 2 if i < 2 else 1) for i in range(4)]
+    cv2.line(bare, (60, 60), (180, 84), 1, 2)
+    cv2.line(bare, (60, 70), (100, 78), 1, 2)
+    beams._handwritten_flags(dict(bare=bare), staff, row)
+    assert [h['tails']['up'] for h in row] == [2, 2, 1, 1]
+    cv2.line(bare, (100, 78), (180, 94), 1, 2)
+    beams._handwritten_flags(dict(bare=bare), staff, row)
+    assert all(h['tails']['up'] == 2 for h in row)
+    # A local stem prediction can miss the second beam between stems.
+    from scorereader import grammar
+    note = dict(length=Fraction(1, 4), head=row[2], voice=1, stem_x=140, stemnet=[0.01, 0.98, 0.01])
+    assert grammar.event_log_likelihood(note, Fraction(1, 4)) > grammar.event_log_likelihood(note, Fraction(1, 2))
+
+
+def test_pale_beam_needs_ink_on_both_sides_of_the_staff_line():
+    staff, bare = _staff()
+    grey = np.full_like(bare, 255)
+    grey[64, :] = 0
+    left, right = _up(90, 76, -1, 0), _up(136, 59, 0, 1)
+    left['cy'], right['cy'], right['sign'] = 105, 96, -1
+    layers = dict(bare=bare, grey=grey)
+    beams._handwritten_flags(layers, staff, [left, right])
+    assert left['tails']['up'] == 0
+    cv2.line(grey, (90, 69), (136, 60), 160, 1)
+    beams._handwritten_flags(layers, staff, [left, right])
+    assert left['tails']['up'] == 1
