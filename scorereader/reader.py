@@ -9485,6 +9485,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     from . import scan_signs
     scan_signs.recover(layers, heads, bars, graces)
     scan_barlines.restore_signed_bars(layers, heads, bars)
+    _symbols_mod.restore_solo_bars(layers, heads, bars)
     # A natural can identify a quarter note that touches a stemless ison cue.
     if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
         heads, cues = stemless_isons(staves, heads, bars, all_rests)
@@ -10131,6 +10132,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             printed_photocopy=_printed_photocopy_page,
             sibling_bar_beats=_sys_slot_durs.get(int(staff['system'])),
         )
+        if width == 1:
+            plan_with_rests = scan_barlines.retain_recitation(layers['ink'], staff, bars[index], plan_with_rests)
         if int(staff['system']) in _sys_slot_order:
             _ed_here = [x for x in sorted(bars[index]) if staff['x0'] + 2 * space < x < staff['x1'] - 1.5 * space]
             _slot_map = {

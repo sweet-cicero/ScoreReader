@@ -11536,7 +11536,59 @@ def _joining_dashes(ink: np.ndarray, upper: dict, lower: dict) -> list[tuple[flo
     return found
 
 
-def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
+def restore_solo_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
+    """Check tilted barlines in a single staff against the surrounding notes and ink."""
+    ink, staves = layers['ink'], layers['staves']
+    for i, staff in enumerate(staves):
+        space, rows = staff['space'], np.asarray(staff['rows'])
+        if space < 10 or sum(s['system'] == staff['system'] for s in staves) != 1:
+            continue
+        notes = [n for n in heads if n['staff'] == i]
+        if len(notes) < 2:
+            continue
+        first, last = min(n['cx'] for n in notes), max(n['cx'] for n in notes)
+        top, bottom = round(rows[0]), round(rows[-1])
+        end = min(round(0.75 * space), top, len(ink) - bottom - 1)
+        if end < 1:
+            continue
+        ys = np.arange(top, bottom + 1)
+        # Thick or broken staff lines can leave ink on both sides of the stroke.
+        ys = ys[np.min(abs(ys[:, None] - rows), axis=1) > 0.25 * space]
+        side, pad = round(0.48 * space), round(0.23 * space)
+        if not len(ys):
+            continue
+        for x, slope in _sloping_bars(ink, staff, solo=True):
+            # A meter digit or a second bar stroke can follow a true barline.
+            if not first < x < last or any(abs(x - edge) < 2.6 * space for edge in bars[i]):
+                continue
+            near = [n for n in notes if abs(x - n['cx']) < space]
+            attached = [n for n in notes if any(abs(x - stem['x']) < 0.52 * space for stem in n['stems'])]
+            xs = np.rint(x + (ys - rows[2]) * slope).astype(int)
+            band = ink[ys[:, None], xs[:, None] + np.arange(-side, side + 1)]
+            limit = 0.3 if staff.get('thick', 0) > 0.28 * space else 0.20
+            left, right = band[:, :side - pad + 1], band[:, side + pad:]
+            if near or attached:
+                # A merged head can acquire the barline as its stem. Require a separate stem on the left.
+                if any(n['cx'] >= x - 0.32 * space for n in near + attached):
+                    continue
+                other = ink[top:bottom + 1, round(x - 1.25 * space):round(x - 0.42 * space)]
+                if max(left.mean(), right.mean()) > 0.13 or other.mean(axis=0).max() < 0.63:
+                    continue
+            elif max(left.mean(), right.mean()) > limit:
+                # The lower loop of an ison cue can touch the right side.
+                if left.mean() > 0.12 or right[:len(ys) // 2].mean() > 0.13 or right.mean() > 0.40:
+                    continue
+            # A note stem can extend above or below the staff.
+            upper = round(x - 2.3 * space * slope)
+            lower = round(x + 2.3 * space * slope)
+            if (ink[top - end:top, upper - pad:upper + pad + 1].any(axis=1).mean() >= 0.60
+                    or ink[bottom + 1:bottom + 1 + end, lower - pad:lower + pad + 1].any(axis=1).mean() >= 0.60):
+                continue
+            bars[i].append(x)
+        bars[i].sort()
+
+
+def _sloping_bars(ink: np.ndarray, staff: dict, *, solo: bool = False) -> list[tuple[float, float]]:
     """Find thin, tilted strokes that cross all four staff spaces."""
     space, rows = staff['space'], staff['rows']
     first = max(int(space), int(staff['x0'] + 4 * space))
@@ -11547,7 +11599,7 @@ def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     centers = []
     for i, y in enumerate(rows[:4]):
         # A sharp can touch the middle of the barline. Both ends must remain thin.
-        limit = 0.65 if i in (1, 2) else 0.45
+        limit = 0.65 if i in (1, 2) else (0.60 if solo else 0.45)
         band = ink[round(y + 0.33 * space):round(y + 0.67 * space), first:last]
         if not band.size:
             return []
@@ -11567,7 +11619,7 @@ def _sloping_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
         points = np.array([x] + [cs[np.argmin(abs(cs - x))] for cs in centers[1:]])
         slope = (points[-1] - points[0]) / (3 * space)
         mid = float(points.mean())
-        if abs(slope) > 0.1:
+        if abs(slope) > (0.13 if solo else 0.1):
             continue
         if np.max(abs(points - mid - (np.arange(4) - 1.5) * space * slope)) > 0.085 * space:
             continue

@@ -665,3 +665,25 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
                     continue
                 edges.append(x)
         edges.sort()
+
+
+def retain_recitation(ink: np.ndarray, staff: dict, bars: list[float], plan: list) -> list:
+    """Keep a blank measure with lyrics between two measures of music."""
+    if len(plan) < 2 or len(bars) < 2 or not all(bar and bar[0] for bar in plan):
+        return plan
+    space, rows = staff['space'], np.asarray(staff['rows'])
+    ys = np.arange(round(rows[0]), round(rows[-1]) + 1)
+    ys = ys[np.min(abs(ys[:, None] - rows), axis=1) > 0.25 * space]
+    if not len(ys) or ys[0] < 0 or ys[-1] >= len(ink):
+        return plan
+    result = [plan[0]]
+    for previous, current in zip(plan, plan[1:]):
+        first, last = previous[-1][0]['x'], current[0][0]['x']
+        edges = [x for x in bars if first < x < last]
+        if len(edges) == 2 and edges[1] - edges[0] >= 7 * space:
+            left, right = round(edges[0] + 0.6 * space), round(edges[1] - 0.6 * space)
+            words = ink[round(rows[4] + 0.65 * space):round(rows[4] + 4.5 * space), left:right]
+            if words.size and words.mean() > 0.04 and ink[ys, left:right].mean() < 0.01:
+                result.append([])
+        result.append(current)
+    return result
