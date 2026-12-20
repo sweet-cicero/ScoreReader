@@ -422,15 +422,26 @@ def _chant_halves(notes, strokes, space, targets):
 def _before_chant(heads, rests, space, targets):
     """Check a single whole ison before the melody or beside its opening rest."""
     for i, (x, y, duration) in enumerate(heads):
+        if duration == 4 and i:
+            # A whole ison can stand on the right of the first head at a unison.
+            prev, pitch, value = heads[i - 1]
+            if (i + 1 < len(heads) and heads[i + 1][0] - x > 6 * space and value in (1, 2)
+                    and abs(pitch - y) < 0.2 * space and space < x - prev < 1.9 * space):
+                if targets is not None:
+                    targets[round(x, 2), round(y, 2)] = prev
+                continue
         if duration == 4 and i + 1 < len(heads) and (not i or x - heads[i - 1][0] > 2.5 * space):
             a, b, value = heads[i + 1]
             # The ison can sit on either side of a quarter rest in the melody.
-            near_rest = any(abs(u - x) < 3 * space and u < a - 1.5 * space for u, _ in rests)
+            near_rest = any(abs(u - x) < 3.75 * space and u < a - 1.5 * space for u, _ in rests)
             # When the two pitches differ, the noteheads can sit closer together.
-            separation = 0.9 if y - b > 0.8 * space else 1.1
+            separation = 0.25 if y - b > 1.3 * space else (0.9 if y - b > 0.8 * space else 1.1)
             together = (separation * space < a - x < 2.45 * space and y >= b - 1.1 * space
                         and not any(abs(u - x) < 0.8 * space for u, _ in rests))
-            if value in (1, 2) and (together or near_rest and a - x < 5.5 * space):
+            # At a new entry the ison can precede an entire group of sung notes.
+            entry = (not i and value == 1 and (rests or len(heads) >= 4 or abs(y - b) > 0.8 * space)
+                     and 2.45 * space <= a - x < 5 * space and abs(y - b) <= 2 * space)
+            if value in (1, 2) and (together or entry or near_rest and a - x < 8 * space):
                 if targets is not None and not near_rest:
                     targets[round(x, 2), round(y, 2)] = a
                 continue
@@ -553,8 +564,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if any((d == 4) != (stem is None) for (_, d), stem in zip(group, stems)):
                 return
         elif group[0][1] == 4:
-            if len(onsets) > 1 or stems or split:
+            if stems or not together or split:
                 return
+            if len(onsets) > 1 and (i + 1 == len(columns) or columns[i + 1] - x < 7 * space):
+                return
+            stems = [None]
         elif (len(stems) == 2 and together and not split
               and min(a for a, _, _ in stems) < x < max(a for a, _, _ in stems)):
             # Require a second shared head. A bracket can look like a second stem.

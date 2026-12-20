@@ -4374,14 +4374,16 @@ def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
                 and all(e['stem_x'] is None and e['head'].get('whole') and not e['head'].get('lyric')
                         and e['head'].get('small', 0) and e['head']['small'] <= 0.8 * note['head']['small']
                         and 0 < note['x'] - e['x'] <= 3.6 * gap for e in column))
-    if len(column) != 1 or note['place'] != column[0]['place']:
+    if len(column) != 1:
         return False
     cue = column[0]
     head = cue['head']
     lyric = head.get('lyric') or ''
     # A printed label also identifies a stemless half note or a cue before a wide space.
     if lyric.casefold() == 'ison':
-        return True
+        return note['place'] == cue['place'] or (head.get('whole') and note['x'] - cue['x'] < 5.5 * gap)
+    if note['place'] != cue['place']:
+        return False
     # A local accidental needs space between the cue and the melody.
     distance = 4.1 if note['head'].get('local_signs') else 3.1
     return (not lyric and head.get('whole') and note['x'] - cue['x'] <= distance * gap
@@ -4565,9 +4567,22 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
             if (not alone and len(column) == 1 and low['head'].get('whole')
                     and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
-                    and after is not None and after - low['x'] < 5.5 * gap and following[0]['stem_x'] is not None):
-                # A rest can push the first sung note farther from a whole ison.
-                alone = any(abs(low['x'] - x) < 3 * gap and x < after - gap for x in rests)
+                    and after is not None and after - low['x'] < 8 * gap and following[0]['stem_x'] is not None):
+                # A rest or an accidental can push the first syllable farther from the ison.
+                next_note = following[0]
+                after_rest = any(abs(low['x'] - x) < 3.8 * gap and x < after - gap for x in rests)
+                entry = (not place and next_note['head'].get('lyric')
+                         and not low['head'].get('tie_stop') and not low['head'].get('tie_start'))
+                alone = after_rest or (entry and (
+                    (next_note['place'] == low['place'] and after - low['x'] < 3.65 * gap)
+                    or (next_note['head'].get('local_signs') and 0 <= next_note['place'] - low['place'] <= 2
+                        and after - low['x'] < 4.65 * gap)))
+                if (after_rest and entry and not melody and next_note['place'] == low['place']
+                        and all(len(c) == 1 and c[0]['stem_x'] is not None for c in bar[1:])):
+                    # A solo chant can follow a bar with double stems.
+                    found.append(low)
+                    column.clear()
+                    continue
             if (len(column) == 2 and len(bare) == 1 and low['head'].get('breve')
                     and not low['head'].get('lyrics_all') and not low['head'].get('lyric')
                     and any(n['stem_x'] is not None for n in column)

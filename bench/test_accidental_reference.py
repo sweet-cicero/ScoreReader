@@ -151,6 +151,18 @@ class AccidentalTimingTest(unittest.TestCase):
         for extra in [symbol('w', 60, 80, 20), symbol('Œ', 88, 80, 20)]:
             self.assertEqual(add_timing(labels, self.spans + [extra], self.paths), {'rhythm': 1})
 
+    def test_ison_after_a_rest_and_beside_a_unison(self):
+        labels, _ = pitch_labels([self.flat], self.spans)
+        examples = [
+            ([symbol('Œ', 29, 80, 20), symbol('w', 43, 80, 20)], 2),
+            ([symbol('w', 88, 80, 20)], 1),
+            ([symbol('w', 60, 85, 20)], 1),
+        ]
+        for cues, onset in examples:
+            mark = dict(labels[0])
+            self.assertEqual(add_timing([mark], self.spans + cues, self.paths), {'timed': 1})
+            self.assertEqual(mark['onset'], onset)
+
     def test_two_copies_of_the_same_rest_before_an_ison(self):
         spans = self.spans + [symbol('Œ', x, 80, 20) for x in (55, 55.6)]
         spans.append(symbol('w', 74.8, 85, 20))

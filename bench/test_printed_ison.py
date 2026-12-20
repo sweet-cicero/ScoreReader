@@ -81,6 +81,39 @@ class PrintedIson(unittest.TestCase):
         self.assertEqual(_drones(plan, [], 5), [[cue]])
         self.assertEqual(plan, [[[melody]]])
 
+    def test_label_on_a_different_pitch_before_a_flat(self):
+        cue = _event(50, whole=True, lyric='Ison', place=2)
+        melody = _event(74, lyric='God')
+        plan = [[[cue], [melody]]]
+        self.assertEqual(_drones(plan, [], 5), [[cue]])
+        self.assertEqual(plan, [[[melody]]])
+
+    def test_wide_rest_before_a_new_syllable(self):
+        cue = _event(70, whole=True)
+        melody = _event(108, lyric='Both')
+        self.assertEqual(_drones([[[cue], [melody]]], [], 5), [[]])
+        self.assertEqual(_drones([[[cue], [melody]]], [55], 5), [[cue]])
+        cue['head']['lyrics_all'] = [(2, 'Sing', 'single')]
+        self.assertEqual(_drones([[[cue], [melody]]], [55], 5), [[]])
+
+    def test_whole_before_a_sung_unison_or_signed_entry(self):
+        for pitch, x in [(3, 67), (1, 71)]:
+            cue = _event(50, whole=True, place=pitch)
+            melody = _event(x, lyric='Where')
+            if pitch != melody['place']:
+                melody['head']['local_signs'] = [dict(sign=0)]
+            self.assertEqual(_drones([[[cue], [melody]]], [], 5), [[cue]])
+            cue['head']['tie_stop'] = True
+            self.assertEqual(_drones([[[cue], [melody]]], [], 5), [[]])
+
+    def test_solo_verse_after_two_voices(self):
+        cue = _event(70, whole=True)
+        melody = _event(105, lyric='We')
+        chords = [[_event(x), _event(x, voice=2, place=-2)] for x in (10, 30)]
+        plan = [chords, [[cue], [melody], [_event(130)]]]
+        self.assertEqual(_drones(plan, [56], 5), [[], [cue]])
+        self.assertEqual(plan[1][0], [melody])
+
     def test_labeled_open_head_before_a_distant_unison(self):
         for whole in (True, False):
             with self.subTest(whole=whole):
