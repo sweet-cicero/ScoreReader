@@ -145,6 +145,21 @@ class AccidentalReferenceTest(unittest.TestCase):
             self.assertFalse(pitch_labels([dict(mark, mark='flat')], spans)[0])
             self.assertFalse(pitch_labels([mark], [*spans, symbol('œ', 90, 87)])[0])
 
+    def test_ison_letter_and_sign_can_use_different_fonts(self):
+        clef = symbol('&', 30, 90)
+        letter = dict(symbol('B', 87, 63.3, 10), font='Times')
+        sign = symbol('b', 93, 61, 12)
+        mark = dict(mark='flat', ison=True, x=90, y=60, size=10, step='C', octave=2)
+        labels, skipped = pitch_labels([mark], [clef, letter, sign])
+        self.assertFalse(skipped)
+        cue, = labels
+        self.assertEqual((cue['step'], cue['octave'], cue['alter']), ('B', 4, -1))
+        text_sign = dict(symbol('♭', 93, 63.3, 8), font='Times')
+        self.assertEqual(pitch_labels([mark], [clef, letter, text_sign])[0], labels)
+        for spans in ([clef, letter], [letter, sign], [clef, letter, dict(sign, opacity=0)],
+                      [clef, letter, sign, symbol('?', 30, 105)], [clef, letter, symbol('#', 93, 61)]):
+            self.assertEqual(pitch_labels([mark], spans), ([], {'uncertain_ison': 1}))
+
     def test_editorial_signs_do_not_change_pitch(self):
         signs = [dict(mark='sharp', editorial=True), dict(mark='flat', ison=True)]
         labels, skipped = pitch_labels(signs, [])

@@ -110,7 +110,10 @@ def _routes(page, source_position=None, *, include_event=False):
                     if lines is None:
                         continue
                     y = lines[2] - note['place'] * (lines[-1] - lines[0]) / 8
-                    if source_position is not None:
+                    cue = 'ison_x' in note and 'ison_y' in note
+                    if cue:
+                        location = note['ison_x'], note['ison_y'], route, None, None
+                    elif source_position is not None:
                         point = source_position(dict(x=note['x'], y=y))
                         location = point['x'], point['y'], route, None, None
                     else:
@@ -118,7 +121,7 @@ def _routes(page, source_position=None, *, include_event=False):
                     if include_event:
                         # The printed staff and bar refer to the page before part alignment.
                         event = dict(staff=source.get('staff'), bar=source.get('bar'),
-                                     voice=route[2], onset=float(route[3]))
+                                     voice=route[2], onset=float(route[3]), ison=cue)
                         yield location, event
                     else:
                         yield location
@@ -136,7 +139,10 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
         near = []
         for k, ((left, top, key, sign_x, sign_y), event) in enumerate(locations):
             dx, dy = abs(left - x), abs(top - y)
-            if dx > 0.2 * size or dy >= 0.0625 * size:
+            # Ison references use the text baseline. The reader uses the center of the text box.
+            if bool(label.get('ison')) != event['ison']:
+                continue
+            if dx > 0.2 * size or dy >= (0.20 if event['ison'] else 0.0625) * size:
                 continue
             if any(label[field] != value for field, value in event.items() if field in label):
                 continue

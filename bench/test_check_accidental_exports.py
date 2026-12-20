@@ -94,6 +94,16 @@ class ExportPitchTest(unittest.TestCase):
         self.page['parts'].insert(0, [])
         self.assertEqual(list(_routes(self.page)), [(100, 109, (1, 0, 1, 0), None, None)])
 
+    def test_ison_pitch_uses_the_printed_letter_position(self):
+        self.head.update(ison_x=98, ison_y=66)
+        label = dict(self.label, ison=True, target_x=98, target_y=65, size=10)
+        counts, errors = compare([label], self.page, _abc('^F'))
+        self.assertEqual((counts['both'], errors), (1, []))
+        for wrong in [self.label, dict(label, ison=False), dict(label, target_y=62)]:
+            self.assertEqual(compare([wrong], self.page, _abc('^F'))[0]['unrouted'], 1)
+        counts, errors = compare([label], self.page, _abc('^G'))
+        self.assertEqual((counts['xml'], counts['abc']), (1, 0))
+
     def test_two_signs_on_one_head(self):
         self.bar['notes'].append(dict(self.head, voice=2))
         self.page.update(part_notes=self.bar['notes'], notes=[dict(accidental_x=x, accidental_y=109)

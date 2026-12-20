@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from bench.markings_reference import _ARROWS, _FONTS, _glyph, _subset_fonts, _visible_spans
+from bench.markings_reference import _ARROWS, _FONTS, _ISON_SIGNS, _glyph, _subset_fonts, _visible_spans
 
 _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
 # The arrow gives a tuning direction. The base sign sets the semitone in both formats.
@@ -160,6 +160,39 @@ def _pitch(head, clefs, staves=(), *, small=False):
     return choices.pop() if len(choices) == 1 else None
 
 
+def _ison_label(mark, spans, clefs):
+    """Read a pitch letter and its sign above the chant staff."""
+    x, y, size = mark['x'], mark['y'], mark['size']
+    letters, signs = [], []
+    for span in spans:
+        if span['size'] <= 0 or span.get('type') == 3 or span.get('opacity') == 0:
+            continue
+        font = span['font']
+        for code, _, (left, base), box in span['chars']:
+            if abs(left - x) > size or abs(base - y) > size:
+                continue
+            if font in _FONTS:
+                sign = _glyph(font, code, (box[2] - box[0]) / span['size'])
+            else:
+                sign = _ISON_SIGNS.get(chr(code))
+                if (chr(code) in _NAMES and abs(span['size'] - size) < 0.02 * size
+                        and abs(base - y - 0.33 * size) < 0.02 * size):
+                    letters.append((left, base, box[2], chr(code)))
+            if sign == mark['mark']:
+                signs.append((left, base, box[2]))
+    steps = {letter for left, base, right, letter in letters for a, b, end in signs
+             if abs(right - a) <= 0.15 * size and -0.05 * size <= base - b <= 0.45 * size
+             and abs(x - (left + end) / 2) < 0.02 * size}
+    # Require one staff below the cue. The clef gives the octave for an unshifted pitch name.
+    staff = {(pitch, round(cy, 2)) for cx, cy, em, pitch, _ in clefs
+             if cx < x and 0.7 * em <= cy - y <= 2 * em}
+    if len(steps) != 1 or len(staff) != 1:
+        return None
+    clef, line = staff.pop()
+    return dict(mark=mark['mark'], x=x, y=y, target_x=x, target_y=y, size=size, ison=True,
+                step=steps.pop(), octave=int(clef[1]), alter=_ALTERS[mark['mark']], clef_pitch=clef, clef_y=line)
+
+
 def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list, Counter]:
     """Confirm each local sign and notehead against the original PDF."""
     glyphs, clefs = _anchors(spans)
@@ -177,7 +210,16 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
     skipped = Counter()
     for m in marks:
         name = m['mark']
-        if name not in _ALTERS or m.get('ison') or m.get('editorial'):
+        if name not in _ALTERS or m.get('editorial'):
+            continue
+        if m.get('ison'):
+            if not all(field in m for field in ('x', 'y', 'size')):
+                continue
+            label = _ison_label(m, spans, clefs)
+            if label:
+                labels.append(label)
+            else:
+                skipped['uncertain_ison'] += 1
             continue
         head = glyphs.get(('head', m.get('target_x'), m.get('target_y')))
         sign = glyphs.get((name, m['x'], m['y']))
@@ -224,7 +266,7 @@ def main():
         for line in src:
             row = json.loads(line)
             path = row['pdf']
-            marks = [m for m in row['marks'] if m['mark'] in _ALTERS and not m.get('ison') and not m.get('editorial')]
+            marks = [m for m in row['marks'] if m['mark'] in _ALTERS and not m.get('editorial')]
             if not marks:
                 continue
             if path != current:
