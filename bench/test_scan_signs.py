@@ -584,3 +584,38 @@ def test_parenthesized_flat_beside_a_chord():
     cautionary.recover(layers, [first, other])
     assert first['parentheses'] and first['sign'] == -1
     assert other.get('sign') is None
+
+
+def test_accidental_on_two_fragments_of_the_same_head():
+    for duplicate in (None, -1):
+        layers = _scene()
+        note = _note(layers, 200, 144, 'up')
+        note['sign'] = -1
+        extra = dict(note, cx=219, sign=duplicate)
+        heads = [extra, note]
+        recover(layers, heads)
+        assert len(heads) == 1
+        assert heads[0]['sign'] == -1
+
+
+def test_natural_on_a_half_note_above_a_lyric():
+    layers = _scene()
+    note = _note(layers, 200, 240, 'up', hollow=True)
+    extra = _note(layers, 190, 247, 'down', hollow=True)
+    extra['stems'][0]['end'] = 268
+    note['sign'] = extra['sign'] = 0
+    heads = [note, extra]
+    recover(layers, heads)
+    assert heads == [note]
+
+
+def test_preserve_separate_stems_and_intervals():
+    layers = _scene()
+    a = _note(layers, 200, 144, 'up')
+    a.update(sign=-1, y0=128, y1=160)
+    b = _note(layers, 204, 144, 'down')
+    c = _note(layers, 220, 144, 'up')
+    d = dict(a, cy=176, place=-3, sign=None)
+    heads = [a, b, c, d]
+    recover(layers, heads)
+    assert heads == [a, b, c, d]

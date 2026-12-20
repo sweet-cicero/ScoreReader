@@ -639,6 +639,45 @@ def _printed_sharp_quarters(layers, heads):
                 break
 
 
+def _signed_heads(staves, heads):
+    """Count one note when the two sides of a signed head share a stem."""
+    groups = {}
+    for h in heads:
+        if len(h.get('stems', ())) == 1:
+            groups.setdefault((h['staff'], round(h['place'])), []).append(h)
+    drop = set()
+    for (index, place), group in groups.items():
+        space = staves[index]['space']
+        for head in group:
+            sign = head.get('sign')
+            if sign is None or id(head) in drop:
+                continue
+            stem = head['stems'][0]
+            if stem.get('x') is None or stem.get('end') is None:
+                continue
+            for other in group:
+                if (head is other or id(other) in drop or other.get('sign') not in (None, sign)
+                        or abs(head['cx'] - other['cx']) > space):
+                    continue
+                second = other['stems'][0]
+                if second.get('x') is None or second.get('end') is None:
+                    continue
+                if stem['direction'] != second['direction']:
+                    # A lyric under a ledger line can supply a false down stem.
+                    if (place < -5 and stem['direction'] == 'up' and other.get('sign') == sign
+                            and head['hollow'] and other['hollow']
+                            and abs(head['cx'] - other['cx']) < 0.45 * space
+                            and head['cy'] - stem['end'] > 2 * space
+                            and 0 < second['end'] - other['cy'] < space):
+                        drop.add(id(other))
+                    continue
+                if (abs(stem['x'] - second['x']) <= 0.25 * space
+                        and abs(stem['end'] - second['end']) <= 0.25 * space):
+                    drop.add(id(other))
+    if drop:
+        heads[:] = [h for h in heads if id(h) not in drop]
+
+
 def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             graces: list[dict] | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
@@ -722,6 +761,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     cautionary.recover(layers, heads)
     if layers.get('_handwritten_page'):
         _cancel_sharps(bare, staves, heads, bars or {})
+    _signed_heads(staves, heads)
 
 
 def _plain_breve(bare, x, y, space):
