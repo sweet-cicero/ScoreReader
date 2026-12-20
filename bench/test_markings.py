@@ -130,6 +130,16 @@ class MarkingsTest(unittest.TestCase):
         self.assertEqual(result[0]['onset'], 0)
         self.assertEqual(bar['notes'][0]['articulations'], ['breath-mark'])
 
+    def test_tempo_over_an_upper_rest_and_a_lower_note(self):
+        bar = dict(notes=self.notes[1:], rests=[dict(onset=0, length=1, voice=1)])
+        direction = dict(mark='slower', x=100, target_x=20, y=81, text='SLOWER BY 1/3')
+        mark, = attach(self.staves, {0: [bar]}, [direction])
+        self.assertEqual((mark['voice'], mark['onset']), (1, 0))
+        self.assertEqual(self.notes[1]['voice'], 2)
+        bar['rests'].clear()
+        mark, = attach(self.staves, {0: [bar]}, [direction])
+        self.assertEqual((mark['voice'], mark['onset']), (2, 0))
+
     def test_opening_tempo_above_a_large_gap(self):
         mark = dict(x=56, y=-120, text='Andante', mark='andante', staff=0)
         self.assertEqual(attach(self.staves, {0: [self.bar]}, [mark]), [])

@@ -27,6 +27,32 @@ class PairedNotesTests(unittest.TestCase):
             cv2.circle(self.ink, (x, 120), 9, 1, 3)
         self.ink[119:122, :] = 1
 
+    def test_two_lower_voices_start_before_the_upper_voices(self):
+        for staff in self.layers['staves']:
+            staff['thick'] = 4
+        heads = []
+        for x in (152, 232, 312):
+            heads.extend([_head(x, -1, 'up', False), _head(x, -5, 'down', False),
+                          _head(x, 4, 'up', False, 1)])
+            if x > 152:
+                heads.append(_head(x, 0, 'down', False, 1))
+        ink = np.zeros_like(self.ink)
+        for y in (150, 250):
+            cv2.ellipse(ink, (72, y), (13, 10), 0, 0, 360, 1, -1)
+            cv2.line(ink, (60, y), (60, y + 44), 1, 3)
+            rest = np.int32([(65, y - 72), (79, y - 54), (68, y - 35), (78, y - 18)])
+            cv2.polylines(ink, [rest], False, 1, 5)
+        layers = dict(self.layers, ink=ink, bare=ink, grey=255 - ink * 255)
+        rests = []
+        self.assertEqual(paired_notes.recover(layers, heads, self.bars, rests), [])
+        self.assertEqual(rests, [])
+        cv2.ellipse(ink, (72, 250), (6, 3), -20, 0, 360, 0, -1)
+        layers['grey'] = 255 - ink * 255
+        notes = paired_notes.recover(layers, heads, self.bars, rests)
+        self.assertEqual([(n['staff'], n['place'], n['hollow']) for n in notes], [(0, -5, False), (1, 0, True)])
+        self.assertEqual([(r['staff'], r['kind']) for r in rests], [(0, 'quarter'), (1, 'quarter')])
+        self.assertEqual(paired_notes.recover(layers, heads, self.bars, rests), [])
+
     def test_dotted_unison_at_a_closing_repeat(self):
         self.layers['_handwritten_page'] = False
         grey = self.layers['grey'] = np.full_like(self.ink, 255)

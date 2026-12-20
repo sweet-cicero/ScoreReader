@@ -447,7 +447,77 @@ def _repeat_unisons(grey, staves, heads, bars):
             peer[0]['dot'] = True
 
 
-def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
+def _opening_note(layers, index, x, model, hollow):
+    """Check a downstem and the quarter rest above it on a staff without a clef."""
+    staff = layers['staves'][index]
+    s, y = staff['space'], round(model['cy'])
+    left, right = round(max(staff['x0'] + s, x - 1.5 * s)), round(x)
+    top, bottom = round(y + 0.55 * s), round(y + 2 * s)
+    if left >= right or y < 4.2 * s or bottom > len(layers['grey']):
+        return None
+    stroke = (layers['grey'][top:bottom, left:right] < 168).astype(np.uint8)
+    columns = np.flatnonzero(cv2.dilate(stroke, np.ones((1, 3), np.uint8)).mean(axis=0) > 0.85)
+    if not len(columns) or np.ptp(columns) > 0.45 * s:
+        return None
+    stem = left + round(float(columns.mean()))
+    cx = stem + 0.6 * s
+    patch = layers['bare'][round(y - 0.55 * s):top, stem:round(stem + 1.35 * s)]
+    if not patch.size or patch.mean() < 0.56:
+        return None
+    # A staff line can divide the small hole in the bass note.
+    _, _, holes, _ = cv2.connectedComponentsWithStats((patch == 0).astype(np.uint8))
+    inside = [area for a, b, w, h, area in holes[1:].tolist()
+              if a and b and a + w < patch.shape[1] and b + h < len(patch)]
+    hole = sum(inside) / s ** 2
+    if (hole >= 0.012) != hollow:
+        return None
+    x0, y0 = round(stem + 0.12 * s), round(y - 4.2 * s)
+    above = layers['bare'][y0:round(y - 0.66 * s), x0:round(stem + 1.85 * s)]
+    _, _, parts, _ = cv2.connectedComponentsWithStats(above)
+    rests = [(a, b, w, h) for a, b, w, h, area in parts[1:].tolist()
+             if 0.52 * s < w < 1.5 * s and 2.2 * s < h < 3.6 * s and 0.22 < area / (w * h) < 0.77]
+    if len(rests) != 1:
+        return None
+    a, b, w, h = rests[0]
+    rest = dict(staff=index, x=x0 + a + w / 2, x0=x0 + a, x1=x0 + a + w, top=y0 + b, bottom=y0 + b + h,
+                middle=(y0 + b + h / 2 - staff['rows'][2]) / s, kind='quarter', length=1)
+    mark = dict(direction='down', x=stem, end=bottom, length=bottom - y, marks=[], beam_only=False)
+    note = _whole(staff, index, cx, y, round(model['place']), hole)
+    note.update(hollow=hollow, stems=[mark], tails={'down': 0}, from_fragment=True)
+    return note, rest
+
+
+def _delayed_entry(layers, i, upper, lower, rests):
+    """The two lower voices can sing while the upper voices rest on the first beat."""
+    s = layers['staves'][i]['space']
+    if (s < 10 or [len(c) for c in upper] != [2, 2, 2] or [len(c) for c in lower] != [1, 2, 2]
+            or any(h['hollow'] for col in upper + lower for h in col)
+            or any(abs(a[0]['cx'] - b[0]['cx']) > 1.3 * s for a, b in zip(upper, lower))):
+        return []
+    # The missing notes repeat the first pitches of the two lower voices.
+    found = []
+    # A half note in the bass lasts through the first upper entry.
+    for j, row in enumerate((upper, lower)):
+        first, second, third = (col[0]['cx'] for col in row)
+        x = first - (second - first)
+        staff = layers['staves'][i + j]
+        if (not 1.5 * s < x - staff['x0'] < 4 * s or not 3 * s < second - first < 6 * s
+                or abs(third - 2 * second + first) > s or staff.get('thick', 0) < 0.15 * s
+                or any(r['staff'] == i + j and r['x'] < first for r in rests)):
+            return []
+        bass = j == 1
+        model = max(row[1 if bass else 0], key=lambda h: h['cy'])
+        entry = _opening_note(layers, i + j, x, model, hollow=bass)
+        if not entry:
+            return []
+        found.append(entry)
+    if abs(found[0][0]['cx'] - found[1][0]['cx']) > s:
+        return []
+    rests.extend(rest for _, rest in found)
+    return [note for note, _ in found]
+
+
+def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | None = None) -> list[dict]:
     """Check handwritten chords and paired staves before the reader assigns voices."""
     if layers.get('grey') is not None and any(s.get('repeat_edges') for s in layers['staves']):
         _repeat_unisons(layers['grey'], layers['staves'], heads, bars)
@@ -491,6 +561,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> list[dict]:
             _shared_halves(upper, lower, space)
             if any(any((h.get('tails') or {}).values()) for h in row):
                 continue
+            if (a == top['x0'] and rests is not None and layers.get('bare') is not None
+                    and layers.get('grey') is not None):
+                added.extend(_delayed_entry(layers, i, upper, lower, rests))
             added.extend(_displaced_whole(layers['ink'], staff, row, peer))
             _lost_stem(layers['ink'], lower, space)
             _half_chords(upper, lower, space)

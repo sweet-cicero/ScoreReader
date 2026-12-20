@@ -313,6 +313,12 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 or mark in ('con-moto', 'tempo-primo', 'in-tempo', 'tempo')):
             # Tempo and navigation instructions apply to the whole staff. A small shift in a head must not select another voice.
             shared = [e for _, i, e in candidates if i == bi and e['onset'] == event['onset']]
+            # A printed upper rest can lack an x coordinate after the reader assigns the voices.
+            if (scanned and side == 'above' and not bi and not event['onset'] and x < event['x']
+                    and (mark in ENGLISH_DIRECTIONS or mark in _ITALIAN_TEMPOS or mark == 'metronome')
+                    and any(r.get('voice') == 1 and not r['onset'] and r['length'] > 0
+                            for r in bars[bi].get('rests', ()))):
+                return bi, dict(event, voice=1)
             upper_tempo = (not scanned and mark in _ITALIAN_TEMPOS
                            or scanned and side == 'above' and mark in _TEMPO_CHANGES
                            and any(n.get('voice', 1) == 1 for bar in bars for n in bar['notes']))
