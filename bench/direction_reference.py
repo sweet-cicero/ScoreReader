@@ -28,7 +28,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 _NOTES = {'w': 4, 'ϖ': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
 _READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro',
-             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen'}
+             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen', 'Vivo'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -121,7 +121,7 @@ def _staff_rows(lines):
     return [row for row in rows if row[2] - row[1] > 100]
 
 
-def _staves(paths: list[dict]):
+def _staves(paths: list[dict], *, filled_lines=False):
     """Keep only complete sets of five equally spaced staff lines."""
     lines, vertical, beams, rectangles = [], [], [], []
     strokes = {}
@@ -130,7 +130,12 @@ def _staves(paths: list[dict]):
         for item in path['items']:
             if item[0] == 're' and path['type'] == 'f':
                 x, y, end, bottom = item[1]
-                if 0.01 < end - x < 3 and bottom - y >= 11:
+                # Mosaic prints staff lines and stems as thin filled rectangles.
+                if filled_lines and end - x > 100 and 0 < bottom - y < 0.6:
+                    lines.append(((y + bottom) / 2, x, end))
+                elif filled_lines and 0.1 < end - x < 1 and bottom - y > 8:
+                    vertical.append(((x + end) / 2, y, bottom))
+                elif 0.01 < end - x < 3 and bottom - y >= 11:
                     rectangles.append(((x + end) / 2, y, bottom, end - x))
             if item[0] != 'l':
                 continue
@@ -649,10 +654,13 @@ def _grace_symbols(spans, top, space, vertical):
                 heads.append(((x + box[2]) / 2, y, size, code))
             elif chr(code) in _FLAGS or 0xe240 <= code <= 0xe245:
                 up = _FLAGS[chr(code)] > 0 if chr(code) in _FLAGS else code % 2 == 0
-                flags.append(((x + box[2]) / 2, y, size, code, up))
+                on_head = s['font'] == 'Vivo' and abs(x - box[2]) < 0.01
+                flags.append(((x + box[2]) / 2, y, size, code, up, on_head))
     for x, y, size, code in heads:
-        for a, b, height, flag, up in flags:
-            if abs(height - size) > 0.1 or abs(a - x - (0.3 * size if up else 0)) > 0.08 * size:
+        for a, b, height, flag, up, on_head in flags:
+            # Vivo prints a flag at the left edge of the small notehead.
+            shift = -0.15 if on_head else (0.3 if up else 0)
+            if abs(height - size) > 0.1 or abs(a - x - shift * size) > 0.08 * size:
                 continue
             for edge, start, end in vertical:
                 if (abs(edge - x - (0.15 if up else -0.15) * size) > 0.05 * size
@@ -660,7 +668,9 @@ def _grace_symbols(spans, top, space, vertical):
                         or not 0.60 * size < end - start < 1.1 * size):
                     continue
                 tip = start if up else end
-                if chr(flag) in _FLAGS:
+                if on_head:
+                    tip = y
+                elif chr(flag) in _FLAGS:
                     tip += (0.25 if up else -0.25) * size
                 if abs(tip - b) < 0.1 * size:
                     found.update(((x, y, code), (a, b, flag)))
@@ -713,11 +723,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= top - 4 * space:
                 continue
             ch = chr(code)
-            line = 4 if font == 'Sonata' else (3 if kind == 'treble' else 1)
+            line = 4 if font in ('Sonata', 'Vivo') else (3 if kind == 'treble' else 1)
             if kind in ('treble', 'bass') and abs(y - top - line * space) < 0.25 * space:
                 clefs.append(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
+                continue
+            elif font == 'Vivo' and ((ch == '_' and abs(width - 0.5) < 0.002)
+                                    or (ch == 'l' and x <= left + 0.1 * space)):
+                # A ledger line or a connector on the left edge has no duration.
                 continue
             elif font == 'Maestro' and ((ch in ('´', '\uf0ab') and abs(width - 0.127) < 0.002)
                                         or (ch == '*' and abs(width - 0.432) < 0.002)):
@@ -749,7 +763,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 symbols.append((center, y, 0))
             elif ch in _FLAGS and font in _READABLE:
                 sign = _FLAGS[ch]
-                if font in ('Anastasia', 'Sonata', 'Aloisen'):
+                if font in ('Anastasia', 'Sonata', 'Aloisen', 'Vivo'):
                     # These fonts put the flag at the origin of the notehead. Check the side of its stem.
                     tolerance = (0.1 if font == 'Anastasia' else 0.25) * space
                     stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < tolerance
@@ -1116,7 +1130,8 @@ def _music_geometry(visible, paths, page=None):
     """Read five-line staff glyphs and stem segments in Encore scores."""
     music = _music_spans(visible, page)
     if not any(s['font'] == 'Anastasia' for s in music):
-        return music, list(_staves(paths))
+        filled = any(s['font'] == 'Vivo' for s in music)
+        return music, list(_staves(paths, filled_lines=filled))
     normalized, staves, stems, upright, notes = _encore_symbols(music)
     if not staves:
         return music, list(_staves(paths))

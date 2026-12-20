@@ -148,6 +148,27 @@ class DirectionReferenceTest(unittest.TestCase):
         broken = segments[:2] + [_line(162, 70, 410, 70)]
         self.assertFalse(list(_staves(broken + self.lines[1:])))
 
+    def test_vivo_staff_and_stems_use_filled_rectangles(self):
+        def rectangle(box):
+            return dict(type='f', rect=box, items=[('re', box, 1)])
+
+        paths = [rectangle((20, y - 0.12, 410, y + 0.12)) for y in range(70, 91, 5)]
+        paths.extend(rectangle((x + 2.8, 62, x + 3.2, 80)) for x in (80, 110, 140))
+        spans = [dict(s, font='Vivo') for s in [_symbol('&', 28, 90)] + self.spans[1:]]
+        level, = assignments([self.level], spans, paths)
+        self.assertEqual((level['staff'], level['bar'], level['onset']), (0, 0, 3))
+        self.assertFalse(assignments([self.level], spans, paths[1:]))
+
+    def test_vivo_grace_flag_and_head_share_an_origin(self):
+        from bench.direction_reference import _grace_symbols
+
+        notes = [(ord('œ'), 0, (100, 80), (100, 76, 103, 80)),
+                 (ord('j'), 0, (100, 80), (100, 71, 100, 80))]
+        spans = [dict(font='Vivo', size=10, chars=notes)]
+        self.assertFalse(_grace_symbols(spans, 70, 5, []))
+        self.assertEqual(_grace_symbols(spans, 70, 5, [(103, 71.5, 79.6)]),
+                         {(101.5, 80, ord('œ')), (100, 80, ord('j'))})
+
     def test_short_barlines_on_joined_staves(self):
         lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
         lower.extend(_line(x + 3, 132, x + 3, 150) for x in (80, 110, 140))
