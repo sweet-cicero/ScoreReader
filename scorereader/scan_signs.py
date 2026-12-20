@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from . import cautionary, scan_graces, sign_consensus, sign_pairs
+from . import cautionary, scan_fragments, scan_graces, sign_consensus, sign_pairs
 from .scan_chords import _openings
 
 
@@ -852,6 +852,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
+                row = [n for n in row if id(n) not in fragments]
+            heads.extend(scan_fragments.missing_notes(layers, staff, row, (bars or {}).get(i, ())))
 
 
 def _sign_fragments(notes, space, edges):
