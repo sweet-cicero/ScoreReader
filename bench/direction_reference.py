@@ -411,6 +411,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     if triplets:
         onset = Fraction(onset)
     next_onsets = [onset, onset]
+    unisons = None
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
@@ -420,8 +421,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             next_onsets = [time + delays[x] for time in next_onsets]
         group.sort(key=lambda head: head[0])
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
-                 and 2 < (c - b) / space < 5
-                 and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space]
+                 and 1.25 < (c - b) / space < 5
+                 and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space
+                 and (c - b > 2 * space or _beam_count((a, b, c), strokes, beams, space))]
         octave = _lower_octave(x, group, strokes, space)
         if len(group) > 2:
             if not octave:
@@ -444,6 +446,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         elif group[0][1] == 4:
             if len(onsets) > 1 or stems or split:
                 return
+        elif (len(stems) == 2 and together and not split
+              and min(a for a, _, _ in stems) < x < max(a for a, _, _ in stems)):
+            # Require a second shared head. A bracket can look like a second stem.
+            if unisons is None:
+                unisons = sum(len(chord) == 1 and all(
+                    any(0.3 < side * (a - u) / space < 0.9 and 2 < (c - b) / space < 5
+                        and abs((c if side > 0 else b) - chord[0][0]) < 0.32 * space for a, b, c in strokes)
+                    for side in (1, -1)) for u, chord in onsets.items())
+            if unisons < 2:
+                return
+            group = group * 2
+            stems.sort(reverse=True)
         elif len(stems) != 1:
             return
         elif not together:

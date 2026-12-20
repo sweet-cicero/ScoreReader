@@ -130,6 +130,29 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
         self.assertNotIn('grace', lower)
 
+    def test_multiple_unisons_with_one_head(self):
+        from bench.test_direction_reference import _line
+
+        labels, _ = pitch_labels([self.flat], self.spans)
+        paths = self.paths + [_line(77, 80, 77, 98)]
+        self.assertEqual(add_timing(labels, self.spans, paths), {'rhythm': 1})
+        paths.append(_line(137, 80, 137, 98))
+        self.assertEqual(add_timing(labels, self.spans, paths), {'timed': 1})
+        self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
+
+    def test_short_beamed_stems_under_two_chords(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('œ', x, 85, 20) for x in (80, 110)]
+        spans.append(symbol('œ', 110, 80, 20))
+        paths = self.paths + [_line(113, 62, 113, 80)] + [_line(x, 85, x, 94) for x in (77, 107)]
+        labels, _ = pitch_labels([self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, paths), {'rhythm': 1})
+        for box in [(83, 61, 113, 63.5), (77, 93, 107, 95.5)]:
+            paths.append(dict(type='f', rect=box, items=[('re', box, 1)]))
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 1})
+        self.assertEqual(labels[0]['onset'], 1)
+
     def test_unison_with_two_signs(self):
         from bench.test_direction_reference import _line
 

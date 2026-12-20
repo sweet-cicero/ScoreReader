@@ -4430,6 +4430,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             out.append([])
             continue
         found = []
+        # Opposite stems on a shared head mark a written unison between held pitches.
+        unisons = {j for j, c in enumerate(bar) if len(c) == 2 and c[0]['head'] is c[1]['head']
+                   and all(e['stem_x'] is not None for e in c)}
         if melody:
             _separate_last_sixteenth(bar, gap)
         else:
@@ -4445,6 +4448,8 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
         for place, column in enumerate(bar):
             bare = [event for event in column if event['stem_x'] is None and event['head'].get('hollow')]
             if not bare:
+                if place in unisons and found and found[-1].get('head', {}).get('breve'):
+                    found.append(dict(x=column[0]['x'], stop_ison=True))
                 continue
             low = min(bare, key=lambda event: event['place'])
             if (place and len(column) == len(bare) == 2 and len(bar[place - 1]) == 1
@@ -4468,8 +4473,8 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
             if (len(column) == 2 and len(bare) == 1 and low['head'].get('breve')
                     and not low['head'].get('lyrics_all') and not low['head'].get('lyric')
-                    and any(n['stem_x'] is not None for n in column) and found
-                    and any(n.get('head', {}).get('breve') for n in found)):
+                    and any(n['stem_x'] is not None for n in column)
+                    and (len(unisons) >= 2 or any(n.get('head', {}).get('breve') for n in found))):
                 # A later ison can align with a note in a passage with double stems.
                 anchor = next(n for n in column if n is not low)
                 found.append(dict(low, x=anchor['x']))

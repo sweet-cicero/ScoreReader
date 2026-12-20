@@ -82,6 +82,20 @@ def test_ison_in_the_second_verse_with_unison_stems():
     assert plan[0][2:4] == unisons
 
 
+def test_held_breve_ends_when_the_two_voices_share_a_notehead():
+    first = _event(80, -4, 83, lyric='We')
+    lower = _event(80, -9, None, breve=True)
+    following = _event(142, -2, 145)
+    cue = _event(150, -2, None, breve=True)
+    pairs = []
+    for x in (100, 120):
+        note = _event(x, -3, x + 3)
+        pairs.append([note, dict(note, voice=2, stem_x=x - 3)])
+    plan = [[[first, lower], *pairs, [following, cue]]]
+    assert vector._drones(plan, [], 5) == [[lower, dict(x=100, stop_ison=True), dict(cue, x=142)]]
+    assert plan == [[[first], *pairs, [following]]]
+
+
 def test_pair_of_holds_on_release_notes():
     def note(x, size, hollow=False):
         return dict(staff=0, cx=x, cy=100, small=size, hollow=hollow, stems=[{}], gap=6)
