@@ -32,6 +32,41 @@ def test_opening_tempo_above_a_silent_upper_voice():
     assert lower['voice'] == 2
 
 
+def test_heading_after_a_chant_pitch_letter():
+    staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
+    bar = dict(notes=[_note(80, 0), _note(135, 1), _note(190, 2)])
+    word = dict(mark='quickly', x=132, y=75, box=[102, 68, 162, 82], target_x=112)
+    first, = markings.attach([staff], {0: [bar]}, [word])
+    assert first['onset'] == 0
+    later, = markings.attach([staff], {0: [bar]}, [dict(word, box=[130, 68, 190, 82], target_x=140)])
+    assert later['onset'] == 1
+
+
+def test_tempo_over_the_first_solo_measure():
+    staves = [dict(x0=10, x1=400, rows=[y + j * 10 for j in range(5)], system=0, barlines=[185])
+              for y in (100, 200)]
+    opening = dict(notes=[_note(80, 0, 2), _note(120, 2), _note(165, 3)], time=(4, 4, None))
+    bars = {0: [opening], 1: [dict(notes=[_note(85, 0, 4, rest=True)])]}
+    tempo = dict(mark='moderato', x=201, y=75, box=[166, 68, 236, 82], target_x=176)
+    first, = markings.attach(staves, bars, [tempo])
+    assert first['onset'] == 0
+    bars[1][0]['notes'][0]['rest'] = False
+    later, = markings.attach(staves, bars, [tempo])
+    assert later['onset'] == 3
+
+
+def test_wide_count_above_the_first_chord():
+    staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
+    bar = dict(notes=[_note(100, 0, 3), _note(99, 0, 1, 2), _note(131, 1, 1, 2)])
+    count = dict(mark='repeat', text='3 times:', x=115, y=75, box=[87, 68, 143, 82],
+                 target_x=115, after_note=True)
+    first, = markings.attach([staff], {0: [bar]}, [count])
+    assert (first['onset'], first['voice']) == (0, 1)
+    staff['repeat_edges'] = [(115, 'repeat_backward')]
+    ending, = markings.attach([staff], {0: [bar]}, [count])
+    assert ending['onset'] == 3
+
+
 def test_tempo_change_over_a_shared_down_stem():
     staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140])
     bar = dict(notes=[_note(100, 0, voice=2), _note(101, 0, voice=2)])

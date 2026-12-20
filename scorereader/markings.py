@@ -472,6 +472,33 @@ def _tempo_match(staves: list[dict], staff_bars: dict[int, list[dict]], symbols:
     return bi, event
 
 
+def _scan_heading(staves, staff_bars, symbol, space):
+    """Find the first attack under an opening tempo that extends over later notes."""
+    staff = staves[0]
+    bar = staff_bars[0][0]
+    notes = [n for n in bar['notes'] if 'x' in n and not n.get('rest')]
+    if not notes or bar.get('rests') or any(n.get('rest') for n in bar['notes']):
+        return None
+    first = min(notes, key=lambda n: n['x'])
+    left, _, right, _ = symbol['box']
+    if first['onset'] or left <= first['x']:
+        return None
+    if symbol['mark'] in ('quickly', 'slowly', 'moderately', 'fast', 'slow') and not bar.get('time'):
+        # An ison letter can move a chant heading into the gap before the second note.
+        if (left <= staff['x0'] + 10 * space and left - first['x'] <= 2.5 * space
+                and all(n['x'] > left + space for n in notes if n['onset'])):
+            return first['x']
+    if symbol['mark'] in _ITALIAN_TEMPOS and bar.get('time') and 'system' in staff:
+        # A heading can span the end of the solo measure before the other voices enter.
+        edge = min((x for x in staff.get('barlines', ()) if x > first['x']), default=None)
+        if edge is not None and left < edge < right:
+            parts = [staff_bars[i][0] for i, other in enumerate(staves) if i and staff_bars.get(i)
+                     and other.get('system') == staff['system']]
+            if parts and all(p['notes'] and all(n.get('rest') for n in p['notes']) for p in parts):
+                return first['x']
+    return None
+
+
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> list[dict]:
     """Keep the printed location for review and the musical time for export."""
     records = []
@@ -523,6 +550,14 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                              and abs(symbol['y'] - m['y']) < space), None)
                 if beat and not any(beat['x'] < edge < left for edge in staves[i].get('barlines', ())):
                     symbol = dict(symbol, target_x=beat.get('target_x', beat['x']))
+            if (not i and side == 'above' and 'rows' in staves[i] and bars and 'box' in symbol
+                    and (mark in _ITALIAN_TEMPOS or mark in ENGLISH_DIRECTIONS)
+                    and not any(m.get('staff') == i and m['x'] < symbol['box'][0]
+                                and (m['mark'] in _ITALIAN_TEMPOS or m['mark'] in ENGLISH_DIRECTIONS
+                                     or m['mark'] == 'metronome') for m in symbols)):
+                start = _scan_heading(staves, staff_bars, symbol, space)
+                if start is not None:
+                    symbol = dict(symbol, target_x=start)
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
                 left, _, right, _ = symbol['box']
                 first = min((n['x'] for bar in bars for n in bar['notes'] if 'x' in n), default=None)
@@ -533,8 +568,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                                     and abs(m['y'] - symbol['y']) < space), None)
                     if caption:
                         symbol = dict(symbol, target_x=caption.get('target_x', caption['x']))
+                # A wide count can cover the first chord and a moving lower voice.
+                opening_count = ('rows' in staves[i] and symbol.get('text', '').endswith(':')
+                                 and not any(left <= x <= right and kind == 'repeat_backward'
+                                             for x, kind in staves[i].get('repeat_edges', ())))
                 if (first is not None and symbol.get('after_note') and left <= first <= right
-                        and abs(symbol['target_x'] - first) <= space):
+                        and (abs(symbol['target_x'] - first) <= space or opening_count)):
                     # A count above the first sung note can follow a silent measure.
                     symbol = dict(symbol, target_x=first, after_note=False)
                 elif (first is not None and first < left - space
