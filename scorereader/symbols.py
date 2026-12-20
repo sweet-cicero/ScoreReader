@@ -2545,10 +2545,67 @@ def _paired_beams(layers: dict, notes: list[dict], edges: list[float], space: fl
             h['tails']['up'] = 1
 
 
-def _add_upper_stem(head, stroke):
+def _add_upper_stem(head, stroke, tails=0):
     head['stems'].append(dict(direction='up', x=round(stroke['x']), end=stroke['y0'],
                               length=head['cy'] - stroke['y0'], lost=True))
-    head['tails']['up'] = 0
+    head['tails']['up'] = tails
+
+
+def _opening_half(notes, strokes, edges, space):
+    """Check the upper stem of a wide half note before two shared notes."""
+    if len(notes) < 3:
+        return
+    head = notes[0]
+    x, y = head['cx'], head['cy']
+    if (not head['hollow'] or head.get('dot') or len(head['stems']) != 1
+            or head['stems'][0]['direction'] != 'down' or head['stems'][0]['length'] < 1.5 * space
+            or notes[1]['cx'] - x < 2 * space or notes[2]['cx'] - notes[1]['cx'] < 2 * space
+            or any(x <= edge <= notes[2]['cx'] for edge in edges)
+            or any({s['direction'] for s in h['stems']} != {'up', 'down'} for h in notes[1:3])):
+        return
+    # A ledger line can shift the center of the hollow head away from its right stem.
+    candidates = [s for s in strokes if s['slim'] and 0.5 * space <= s['x'] - x <= 1.3 * space
+                  and abs(s['x'] - head['x1']) <= 0.45 * space and abs(s['y1'] - y) < 0.25 * space
+                  and 2 * space <= y - s['y0'] <= 3.5 * space]
+    if len(candidates) == 1:
+        _add_upper_stem(head, candidates[0])
+
+
+def _opening_beams(notes, layers, edges, space):
+    """Check for two beams when the first chord has only downward stems."""
+    if len(notes) < 4 or 'ink' not in layers or space < 8:
+        return
+    first, lower = sorted(notes[:2], key=lambda h: h['cy'])
+    other, last = sorted(notes[2:4], key=lambda h: h['cy'])
+    if (any(abs(a['cx'] - b['cx']) > 0.6 * space or b['cy'] - a['cy'] < 0.8 * space
+            for a, b in ((first, lower), (other, last)))
+            or not 2 * space <= other['cx'] - first['cx'] <= 6 * space
+            or any(first['cx'] <= edge <= other['cx'] for edge in edges)
+            or any(h['hollow'] or h.get('dot') or len(h['stems']) != 1 or h['tails'] != {way: 1}
+                   for h, way in ((first, 'down'), (lower, 'down'), (other, 'up'), (last, 'down')))):
+        return
+    # The short false stem ends at the lower head. The upper beam continues to the next chord.
+    end = other['stems'][0]
+    if (abs(first['stems'][0]['end'] - lower['cy']) > 0.7 * space
+            or not any(m.get('beam') for m in end.get('marks', ()))):
+        return
+    x, y = first['cx'], first['cy']
+    upper = [s for s in layers['strokes'] if s['slim'] and 0.3 * space <= s['x'] - x <= space
+             and abs(s['y1'] - y) <= 0.35 * space and 2 * space <= y - s['y0'] <= 4 * space]
+    if len(upper) != 1:
+        return
+    stroke, = upper
+    ink = layers['ink']
+    xs = np.arange(round(stroke['x']), round(end['x']))
+    if len(xs) < space or xs[0] < 0 or xs[-1] >= ink.shape[1]:
+        return
+    ys = np.rint(np.linspace(stroke['y0'], end['end'], len(xs))).astype(int)
+    band = ys + np.arange(round(0.4 * space))[:, None]
+    if band.min() < 0 or band.max() >= ink.shape[0] or (ink[band, xs] != 0).mean() < 0.65:
+        return
+    first['stems'] = []
+    first['tails'] = {}
+    _add_upper_stem(first, stroke, tails=1)
 
 
 def _pickup_stem(notes, strokes, edges, space):
@@ -2602,6 +2659,8 @@ def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[f
         space = staff['space']
         notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
         _paired_beams(layers, notes, bars[index], space)
+        _opening_half(notes, layers['strokes'], bars[index], space)
+        _opening_beams(notes, layers, bars[index], space)
         _pickup_stem(notes, layers['strokes'], bars[index], space)
         _held_stem(notes, layers['strokes'], bars[index], space)
         for i, head in enumerate(notes):

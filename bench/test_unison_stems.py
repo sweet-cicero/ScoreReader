@@ -21,6 +21,46 @@ class UnisonStemTest(unittest.TestCase):
         self.heads = [quarter(100), quarter(190, unison=True)]
         self.bars = {0: []}
 
+    def test_wide_shared_half_before_two_unisons(self):
+        head = dict(quarter(100), hollow=True, x0=85, x1=117)
+        notes = [head, quarter(190, True), quarter(260, True)]
+        self.stroke.update(x=123, y0=98, y1=151)
+        restore_unison_stems(self.layers, notes, {0: [180]})
+        self.assertEqual(head['tails'], {'down': 0})
+        self.stroke['y1'] = 143
+        restore_unison_stems(self.layers, notes, self.bars)
+        self.assertEqual(head['tails'], {'down': 0})
+        self.stroke['y1'] = 151
+        restore_unison_stems(self.layers, notes, self.bars)
+        bar, = staff_columns(self.layers['staves'][0], notes, [], 20)
+        self.assertEqual(sorted((n['voice'], n['length']) for n in bar[0]), [(1, 2), (2, 2)])
+
+    def test_separate_upper_beam_at_first_chord(self):
+        import numpy as np
+
+        def eighth(x, y, direction):
+            stem = dict(direction=direction, x=x + (10 if direction == 'up' else -10),
+                        end=y + (-50 if direction == 'up' else 50), length=50,
+                        marks=[dict(beam=True)])
+            return dict(quarter(x), place=(150-y)/10, cy=y, stems=[stem], tails={direction: 1})
+
+        notes = [eighth(100, 140, 'down'), eighth(102, 160, 'down'),
+                 eighth(164, 130, 'up'), eighth(165, 150, 'down')]
+        notes[0]['stems'][0].update(x=99, end=169, length=29, marks=[])
+        self.stroke.update(x=111, y0=90, y1=140)
+        ink = self.layers['ink'] = np.zeros((240, 330), np.uint8)
+        restore_unison_stems(self.layers, notes, self.bars)
+        self.assertEqual(notes[0]['tails'], {'down': 1})
+        for x in range(111, 175):
+            y = round(90 - 10 * (x - 111) / 63)
+            ink[y:y+6, x] = 255
+        restore_unison_stems(self.layers, notes, {0: [145]})
+        self.assertEqual(notes[0]['tails'], {'down': 1})
+        restore_unison_stems(self.layers, notes, self.bars)
+        self.assertEqual(notes[0]['tails'], {'up': 1})
+        bar, = staff_columns(self.layers['staves'][0], notes, [], 20)
+        self.assertEqual([sorted(n['voice'] for n in chord) for chord in bar], [[1, 2], [1, 2]])
+
     def test_two_voices_share_the_pickup(self):
         self.stroke.update(y1=151, y0=86)
         upper = dict(quarter(202), place=2, cy=130, stems=[dict(direction='up', x=214, end=73, length=57)])
