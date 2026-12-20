@@ -3157,6 +3157,24 @@ def _flag_head(sign: dict, anchor: dict, heads: list[dict], pieces: list[dict], 
     return candidates[0] if len(candidates) == 1 else anchor
 
 
+def _paired_barline(stroke, staff, staves, upright, heads):
+    """Check a full barline near a head against a clear barline on a joined staff."""
+    x = stroke['x']
+    if (abs(stroke['top'] - staff['top']) > 0.12 * staff['gap']
+            or abs(stroke['bottom'] - staff['bottom']) > 0.12 * staff['gap']):
+        return False
+    for peer in staves:
+        if peer is staff or peer['system'] != staff['system']:
+            continue
+        gap = peer['gap']
+        if any(h['staff'] == peer['index'] and abs(h['cx'] - x) < gap for h in heads):
+            continue
+        if any(abs(s['x'] - x) < 0.08 * gap and abs(s['top'] - peer['top']) < 0.12 * gap
+               and abs(s['bottom'] - peer['bottom']) < 0.12 * gap for s in upright):
+            return True
+    return False
+
+
 def _unique_heads(heads):
     """Keep one head for two copies of a unison. Keep both stem origins in range."""
     unique = []
@@ -3294,7 +3312,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                      and head['x0'] - STEM_SIDE * g <= stroke['x'] <= head['x1'] - 0.4 * g)
                 )
                 for head in heads
-            ):
+            ) and not _paired_barline(stroke, st, staves, upright, heads):
                 exact = []
         if exact:
             for staff in exact:
