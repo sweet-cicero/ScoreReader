@@ -104,6 +104,25 @@ class ExportPitchTest(unittest.TestCase):
         counts, errors = compare([label], self.page, _abc('^G'))
         self.assertEqual((counts['xml'], counts['abc']), (1, 0))
 
+    def test_separate_editorial_and_local_signs_at_one_pitch(self):
+        item = dict(mark='natural', placement='below', parentheses=True)
+        label = dict(self.label, **item, editorial=True)
+        self.head['accidental_marks'] = [item]
+        symbol = '<accidental-mark placement="below" parentheses="yes">natural</accidental-mark>'
+        xml = self.page['musicxml'].replace('</note>', f'<notations>{symbol}</notations></note>')
+        self.page['musicxml'] = xml
+        for labels in ([label, self.label], [self.label, label]):
+            counts, errors = compare(labels, self.page, _abc('"_(♮)"^F'))
+            self.assertEqual((counts['both'], errors), (2, []))
+        for abc in ['"^(♮)"^F', '"_♮"^F', '"_(♮)"F', '^F']:
+            counts, errors = compare([label], self.page, _abc(abc))
+            self.assertEqual((counts['xml'], counts['abc']), (1, 0))
+        self.page['musicxml'] = xml.replace('parentheses="yes"', 'parentheses="no"')
+        counts, errors = compare([label], self.page, _abc('"_(♮)"^F'))
+        self.assertEqual((counts['xml'], counts['abc']), (0, 1))
+        self.head.pop('accidental_marks')
+        self.assertEqual(compare([label], self.page, _abc('"_(♮)"^F'))[0]['unrouted'], 1)
+
     def test_two_signs_on_one_head(self):
         self.bar['notes'].append(dict(self.head, voice=2))
         self.page.update(part_notes=self.bar['notes'], notes=[dict(accidental_x=x, accidental_y=109)

@@ -1,4 +1,4 @@
-"""Find printed pitches for local accidentals without using the score reader.
+"""Find printed pitches for local, editorial, and ison accidentals without the score reader.
 
 Provide an independent JSON Lines reference from bench.markings_reference.
 Use the visible accidental and the target head as separate PDF anchors.
@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from bench.markings_reference import _ARROWS, _FONTS, _ISON_SIGNS, _glyph, _subset_fonts, _visible_spans
+from bench.markings_reference import _ARROWS, _FONTS, _ISON_SIGNS, _bar_lines, _glyph, _subset_fonts, _visible_spans
 
 _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
 # The arrow gives a tuning direction. The base sign sets the semitone in both formats.
@@ -20,7 +20,7 @@ _NAMES = 'CDEFGAB'
 _BOTTOM_LINE_CLEFS = {'NWC2STDA', 'Vivo', 'Sonata'}
 
 
-def _anchors(spans: list[dict], *, tenor_patterns=None):
+def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
     """Collect visible signs, heads and the reference line of each clef."""
     aliases = _subset_fonts(spans)
     glyphs, clefs = {}, []
@@ -53,7 +53,11 @@ def _anchors(spans: list[dict], *, tenor_patterns=None):
                     y -= size * (0.75 if pitch == 'F3' else 0.25)
                 clefs.append((x, y, size, pitch, font))
             elif kind == 'head' or kind in _ALTERS:
-                glyphs[kind, round(x, 2), round(y, 2)] = (x, y, size, font)
+                key = kind, round(x, 2), round(y, 2)
+                glyphs[key] = (x, y, size, font)
+                symbol = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
+                if enclosed is not None and font in ('Maestro', 'Petrucci') and symbol in 'AN[':
+                    enclosed.add(key)
     # A tenor sings the written treble pitch one octave lower. Require a printed cue.
     labeled = set()
     for i, (x, y, size, pitch, font) in enumerate(clefs):
@@ -193,9 +197,48 @@ def _ison_label(mark, spans, clefs):
                 step=steps.pop(), octave=int(clef[1]), alter=_ALTERS[mark['mark']], clef_pitch=clef, clef_y=line)
 
 
-def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list, Counter]:
-    """Confirm each local sign and notehead against the original PDF."""
-    glyphs, clefs = _anchors(spans)
+def _base_alter(head, pitch, glyphs, clefs, staves, bars, keys, marks):
+    """Check the sounding pitch under an editorial sign. Only the key and local signs set the alteration."""
+    x, y, size, _ = head
+    step, _, clef, line = pitch
+    start = max((cx for cx, cy, em, code, _ in clefs
+                 if cx < x and code == clef and abs(cy - line) < 0.1 * em), default=None)
+    if start is None or keys is None:
+        return None
+    alter = 0
+    for item in sorted(keys, key=lambda k: k['x']):
+        if not start < item['x'] < x or abs(item['y'] - line) > size:
+            continue
+        sign = glyphs.get((item['mark'], item['x'], item['y']))
+        key_pitch = _pitch(sign, clefs, staves) if sign else None
+        if not key_pitch or key_pitch[2:] != pitch[2:]:
+            return None
+        if key_pitch[0] == step:
+            alter = _ALTERS[item['mark']]
+    # A local sign affects its own octave through the end of the bar.
+    center = line + size * (0.25 if clef == 'F3' else -0.25)
+    for bx, top, bottom in bars:
+        if start < bx < x and top < center - 0.42 * size and bottom > center + 0.42 * size:
+            start = bx
+    local = [m for m in marks if m['mark'] in _ALTERS and not m.get('editorial') and not m.get('ison')
+             and start < m['target_x'] <= round(x, 2) and abs(m['target_y'] - y) < 0.05 * size]
+    if local:
+        last = max(local, key=lambda m: m['target_x'])
+        sign = glyphs.get((last['mark'], last['x'], last['y']))
+        if (('head', last['target_x'], last['target_y']) not in glyphs or not sign
+                or abs(sign[1] - y) >= 0.1 * size or not 0 < last['target_x'] - sign[0] < 1.5 * size):
+            return None
+        if any(m['target_x'] == last['target_x'] and m['mark'] != last['mark'] for m in local):
+            return None
+        alter = _ALTERS[last['mark']]
+    return alter
+
+
+def pitch_labels(marks: list[dict], spans: list[dict], page=None, *, key_accidentals=None) -> tuple[list, Counter]:
+    """Confirm each sign and its target on the original PDF page."""
+    enclosed = set()
+    glyphs, clefs = _anchors(spans, enclosed=enclosed)
+    bars = list(_bar_lines(page, spans)) if any(m.get('editorial') for m in marks) else ()
     order = [c[3] for c in sorted(clefs, key=lambda c: c[1])]
     if page is not None and page.number and any(order[i:i + 3] == ['G4', 'G4', 'F3'] for i in range(len(order))):
         # Some scores print the tenor name only at the start of the first page.
@@ -210,10 +253,10 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
     skipped = Counter()
     for m in marks:
         name = m['mark']
-        if name not in _ALTERS or m.get('editorial'):
+        if name not in _ALTERS or 'x' not in m or 'y' not in m:
             continue
         if m.get('ison'):
-            if not all(field in m for field in ('x', 'y', 'size')):
+            if 'size' not in m:
                 continue
             label = _ison_label(m, spans, clefs)
             if label:
@@ -222,11 +265,27 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
                 skipped['uncertain_ison'] += 1
             continue
         head = glyphs.get(('head', m.get('target_x'), m.get('target_y')))
-        sign = glyphs.get((name, m['x'], m['y']))
+        key = name, m['x'], m['y']
+        sign = glyphs.get(key)
         if not head or not sign:
             skipped['missing_anchor'] += 1
             continue
         distance = abs(head[1] - sign[1])
+        if m.get('editorial'):
+            pitch = _pitch(head, clefs, staves)
+            if (not pitch or abs(head[0] - sign[0]) >= 0.3 * sign[2]
+                    or not 0.4 * sign[2] < distance < 2 * sign[2]):
+                skipped['uncertain_editorial'] += 1
+                continue
+            alter = _base_alter(head, pitch, glyphs, clefs, staves, bars, key_accidentals, marks)
+            if alter is None:
+                skipped['uncertain_base_pitch'] += 1
+                continue
+            labels.append(dict(mark=name, x=m['x'], y=m['y'], target_x=m['target_x'], target_y=m['target_y'],
+                               step=pitch[0], octave=pitch[1], alter=alter, clef_pitch=pitch[2], clef_y=pitch[3],
+                               size=round(head[2], 2), editorial=True, parentheses=key in enclosed,
+                               placement='above' if sign[1] < head[1] else 'below'))
+            continue
         # A displaced natural can sit between two pitch levels. Reject competing noteheads.
         conflict = distance >= 0.055 * head[2] and any(
             kind == 'head' and other != head and sign[0] < other[0] < head[0] + 0.3 * head[2]
@@ -266,7 +325,7 @@ def main():
         for line in src:
             row = json.loads(line)
             path = row['pdf']
-            marks = [m for m in row['marks'] if m['mark'] in _ALTERS and not m.get('editorial')]
+            marks = [m for m in row['marks'] if m['mark'] in _ALTERS]
             if not marks:
                 continue
             if path != current:
@@ -275,7 +334,8 @@ def main():
                 doc = pymupdf.open(path)
                 current = path
             page = doc[row['page'] - 1]
-            labels, skipped = pitch_labels(marks, _visible_spans(page), page)
+            labels, skipped = pitch_labels(marks, _visible_spans(page), page,
+                                           key_accidentals=row.get('key_accidentals'))
             counts.update(skipped)
             counts.update(pages=1, candidates=len(marks), confirmed=len(labels))
             print(json.dumps(dict(pdf=path, page=row['page'], labels=labels, skipped=skipped)), file=dst)

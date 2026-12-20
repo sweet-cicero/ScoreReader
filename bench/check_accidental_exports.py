@@ -18,6 +18,10 @@ def _grace_route(route, order):
     return (*route, order[route])
 
 
+def _editorial(item):
+    return 'editorial', item['mark'], item['placement'], bool(item.get('parentheses'))
+
+
 def _xml_signs(text):
     """Read explicit accidentals and pitch alterations on the same XML note."""
     signs = defaultdict(Counter)
@@ -40,9 +44,12 @@ def _xml_signs(text):
                             onset = cursor
                             cursor += Fraction(int(el.findtext('duration')), divisions)
                         route = (i, j, voice, onset)
-                    mark = el.findtext('accidental')
-                    if mark:
-                        pitch = (mark, el.findtext('pitch/step'), int(el.findtext('pitch/octave')),
+                    kinds = [el.findtext('accidental')] if el.find('accidental') is not None else []
+                    for item in el.findall('notations/accidental-mark'):
+                        kinds.append(_editorial(dict(mark=item.text, placement=item.get('placement'),
+                                                     parentheses=item.get('parentheses') == 'yes')))
+                    for kind in kinds:
+                        pitch = (kind, el.findtext('pitch/step'), int(el.findtext('pitch/octave')),
                                  Fraction(el.findtext('pitch/alter') or '0'))
                         signs[route][pitch] += 1
     return signs
@@ -73,8 +80,10 @@ def _abc_signs(parsed):
                     route = (part, j, number, onset)
                     if grace:
                         route = _grace_route(route, order)
-                    if 'accidental' in note:
-                        pitch = note['accidental'], note['step'], note['octave'], note['alter']
+                    kinds = [note['accidental']] if 'accidental' in note else []
+                    kinds.extend(_editorial(item) for item in note.get('accidental_marks', ()))
+                    for kind in kinds:
+                        pitch = kind, note['step'], note['octave'], note['alter']
                         signs[route][pitch] += 1
     return signs
 
@@ -98,7 +107,8 @@ def _routes(page, source_position=None, *, include_event=False):
                     route = (i, j, note.get('voice', 1), note['onset'])
                     if grace:
                         route = _grace_route(route, order)
-                    if not note.get('accidental') or 'place' not in note or 'x' not in note:
+                    items = note.get('accidental_marks', ())
+                    if not (note.get('accidental') or items) or 'place' not in note or 'x' not in note:
                         continue
                     source = note if grace else original.get(id(note), {})
                     lines = vector_rows
@@ -118,13 +128,17 @@ def _routes(page, source_position=None, *, include_event=False):
                         location = point['x'], point['y'], route, None, None
                     else:
                         location = note['x'], y, route, source.get('accidental_x'), source.get('accidental_y')
-                    if include_event:
-                        # The printed staff and bar refer to the page before part alignment.
-                        event = dict(staff=source.get('staff'), bar=source.get('bar'),
-                                     voice=route[2], onset=float(route[3]), ison=cue)
-                        yield location, event
-                    else:
-                        yield location
+                    # Each printed sign needs its own location even when two signs share a note.
+                    signs = [(location, False)] if note.get('accidental') else []
+                    for item in items:
+                        signs.append(((*location[:3], item.get('x'), item.get('y')), True))
+                    for point, editorial in signs:
+                        if include_event:
+                            event = dict(staff=source.get('staff'), bar=source.get('bar'), voice=route[2],
+                                         onset=float(route[3]), ison=cue, editorial=editorial)
+                            yield point, event
+                        else:
+                            yield point
 
 
 def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None) -> tuple[Counter, list]:
@@ -140,7 +154,7 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
         for k, ((left, top, key, sign_x, sign_y), event) in enumerate(locations):
             dx, dy = abs(left - x), abs(top - y)
             # Ison references use the text baseline. The reader uses the center of the text box.
-            if bool(label.get('ison')) != event['ison']:
+            if any(bool(label.get(field)) != event[field] for field in ('ison', 'editorial')):
                 continue
             if dx > 0.2 * size or dy >= (0.20 if event['ison'] else 0.0625) * size:
                 continue
@@ -157,7 +171,8 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
             continue
         _, _, index, route = min(near)
         locations.pop(index)
-        expected = label['mark'], label['step'], label['octave'], label['alter']
+        kind = _editorial(label) if label.get('editorial') else label['mark']
+        expected = kind, label['step'], label['octave'], label['alter']
         part, bar, voice, onset, *grace_order = route
         abc_route = (part, bar, None, onset, *grace_order)
         if grace_order:

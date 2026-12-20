@@ -160,6 +160,46 @@ class AccidentalReferenceTest(unittest.TestCase):
                       [clef, letter, sign, symbol('?', 30, 105)], [clef, letter, symbol('#', 93, 61)]):
             self.assertEqual(pitch_labels([mark], spans), ([], {'uncertain_ison': 1}))
 
+    def test_editorial_sign_does_not_set_the_alteration(self):
+        spans = [symbol('&', 30, 90), symbol('b', 48, 84), symbol('N', 90, 62), symbol('œ', 90, 84)]
+        key = [dict(mark='flat', x=48, y=84)]
+        sign = dict(mark='natural', x=90, y=62, target_x=90, target_y=84, editorial=True)
+        labels, skipped = pitch_labels([sign], spans, key_accidentals=key)
+        self.assertFalse(skipped)
+        note, = labels
+        self.assertEqual((note['step'], note['octave'], note['alter']), ('B', 4, -1))
+        self.assertEqual((note['placement'], note['parentheses']), ('above', True))
+        self.assertEqual(pitch_labels([sign], spans)[1], {'uncertain_base_pitch': 1})
+        self.assertEqual(pitch_labels([sign], spans[0:1] + spans[2:], key_accidentals=key)[0], [])
+
+    def test_local_natural_and_editorial_sharp_share_a_head(self):
+        spans = [symbol('&', 30, 90), symbol('#', 48, 72), symbol('n', 82, 93),
+                 symbol('œ', 90, 93), symbol('[', 90, 115)]
+        key = [dict(mark='sharp', x=48, y=72)]
+        local = dict(mark='natural', x=82, y=93, target_x=90, target_y=93)
+        sign = dict(mark='sharp', x=90, y=115, target_x=90, target_y=93, editorial=True)
+        labels, skipped = pitch_labels([sign, local], spans, key_accidentals=key)
+        self.assertFalse(skipped)
+        self.assertEqual([n['alter'] for n in labels], [0, 0])
+        self.assertEqual((labels[0]['placement'], labels[0]['parentheses']), ('below', True))
+        self.assertEqual(pitch_labels([sign], spans[:2] + spans[3:], key_accidentals=key)[0][0]['alter'], 1)
+
+    def test_bar_line_resets_a_local_sign_before_an_editorial_sign(self):
+        class Page:
+            number = 0
+
+            def get_cdrawings(self):
+                return [dict(items=[('l', (70, 72), (70, 96))])]
+
+        spans = [symbol('&', 30, 90), symbol('b', 48, 84), symbol('œ', 56, 84),
+                 symbol('œ', 90, 84), symbol('[', 90, 60)]
+        marks = [dict(mark='flat', x=48, y=84, target_x=56, target_y=84),
+                 dict(mark='sharp', x=90, y=60, target_x=90, target_y=84, editorial=True)]
+        labels, skipped = pitch_labels(marks, spans, key_accidentals=[])
+        self.assertEqual([m['alter'] for m in labels], [-1, -1])
+        labels, skipped = pitch_labels(marks, spans, Page(), key_accidentals=[])
+        self.assertEqual([m['alter'] for m in labels], [-1, 0])
+
     def test_editorial_signs_do_not_change_pitch(self):
         signs = [dict(mark='sharp', editorial=True), dict(mark='flat', ison=True)]
         labels, skipped = pitch_labels(signs, [])
