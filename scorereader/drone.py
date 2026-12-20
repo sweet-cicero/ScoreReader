@@ -983,6 +983,40 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     return [replacements.get(id(h), h) for h in heads if id(h) not in cues], marks
 
 
+def _diamond_neighbor(head, cue, space):
+    """Keep a melody note beside the right point of a diamond when it has its own stem."""
+    if len(head['stems']) != 1:
+        return False
+    stem = head['stems'][0]
+    return (stem['direction'] == 'up' and head['cy'] - stem['end'] >= 2 * space
+            and stem['x'] - cue['x'] > 1.9 * space
+            and 0.3 * space < stem['x'] - head['cx'] < 1.1 * space)
+
+
+def separate_diamonds(staves, heads, cues):
+    """Remove a second reading of a diamond that touches the flat of the next note."""
+    for i, marks in cues.items():
+        space = staves[i]['space']
+        row = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
+        for part, note in zip(row, row[1:]):
+            if (not part['hollow'] or part.get('sign') is not None or part.get('dot')
+                    or note.get('sign') != -1 or note['hollow'] or len(part['stems']) != 1
+                    or not 1.3 * space < note['cx'] - part['cx'] < 3 * space
+                    or abs(note['place'] - part['place']) > 1):
+                continue
+            stem = part['stems'][0]
+            for cue in marks:
+                if (not 0 < part['cx'] - cue['x'] < 1.25 * space
+                        or abs(cue['place'] - part['place']) > 1.1):
+                    continue
+                # The stem belongs to the flat or the lower point of the diamond.
+                flat = stem['direction'] == 'up' and abs(stem['x'] - part['cx']) < 0.65 * space
+                tip = stem['direction'] == 'down' and stem['end'] - part['cy'] < 1.5 * space
+                if flat or tip:
+                    heads[:] = [n for n in heads if n is not part]
+                    break
+
+
 def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],
                    ends: list[float] | None = None,
                    bars: dict[int, list[float]] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
@@ -1087,7 +1121,7 @@ def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict
         sp = float(layers['staves'][h['staff']].get('space') or space)
         if any(
             abs(float(h['cx']) - c['x']) <= 1.7 * sp and abs(float(h['place']) - c['place']) <= 0.6
-            for c in cues_by_staff.get(h['staff'], ())
+            and not _diamond_neighbor(h, c, sp) for c in cues_by_staff.get(h['staff'], ())
         ):
             drop_ids.add(id(h))
     # On same-pitch <o> pages (e.g. Lamentations Canon Odes with G4 <o> cues), also scan after

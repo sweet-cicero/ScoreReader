@@ -9484,6 +9484,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs
     scan_signs.recover(layers, heads, bars, graces)
+    if diamond_cues:
+        from .drone import separate_diamonds
+        separate_diamonds(staves, heads, diamond_cues)
     scan_barlines.restore_signed_bars(layers, heads, bars)
     _symbols_mod.restore_solo_bars(layers, heads, bars)
     # A natural can identify a quarter note that touches a stemless ison cue.

@@ -48,3 +48,27 @@ def test_keep_real_stems_and_separate_rests():
             rest['x'] = 36
         assert not rests.rest_above_ison(cols, rest, 20, 3 if reason == 'wrong meter' else 4)
         assert cols[0][0]['length'] == 2
+
+
+def test_melody_note_at_the_right_of_a_diamond_has_its_own_stem():
+    from scorereader.drone import _diamond_neighbor
+
+    cue = dict(x=100)
+    note = dict(cx=126, cy=80, stems=[dict(direction='up', x=144, end=31)])
+    assert _diamond_neighbor(note, cue, 20)
+    note['stems'][0].update(x=124, end=64)
+    assert not _diamond_neighbor(note, cue, 20)
+
+
+def test_diamond_and_flat_do_not_add_a_half_note():
+    from scorereader.drone import separate_diamonds
+
+    cue = dict(x=100, place=-2)
+    note = dict(staff=0, cx=167, place=-1, hollow=False, sign=-1)
+    for stem in [dict(direction='up', x=123, end=34), dict(direction='down', x=107, end=102)]:
+        part = dict(staff=0, cx=122, cy=80, place=-1, hollow=True, stems=[stem])
+        heads = [part, note]
+        separate_diamonds([dict(space=20)], heads, {0: [dict(cue, x=40)]})
+        assert heads == [part, note]
+        separate_diamonds([dict(space=20)], heads, {0: [cue]})
+        assert heads == [note]
