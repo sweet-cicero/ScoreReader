@@ -58,6 +58,17 @@ class ExportPitchTest(unittest.TestCase):
                 self.assertEqual(counts['both'], 0)
                 self.assertEqual(errors[0]['label'], wrong)
 
+    def test_arrow_needs_a_matching_annotation_and_base_pitch(self):
+        label = dict(self.label, mark='sharp-down')
+        self.page['musicxml'] = _xml(_note('F', 4, 1, 'sharp-down'))
+        counts, errors = compare([label], self.page, _abc('"^F♯↓4"^F'))
+        self.assertEqual((counts['both'], errors), (1, []))
+        counts, errors = compare([label], self.page, _abc('^F'))
+        self.assertEqual((counts['xml'], counts['abc']), (1, 0))
+        self.page['musicxml'] = _xml(_note('F', 4, 1, 'sharp'))
+        counts, errors = compare([label], self.page, _abc('"^F♯↓4"^F'))
+        self.assertEqual((counts['xml'], counts['abc']), (0, 1))
+
     def test_same_mark_wrong_pitch(self):
         self.page['musicxml'] = _xml(_note('F', 4, 0, 'sharp'))
         counts, errors = compare([self.label], self.page, _abc('^f'))

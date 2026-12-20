@@ -133,6 +133,18 @@ class AccidentalReferenceTest(unittest.TestCase):
         labels, skipped = pitch_labels([dict(mark, target_y=93)], [clef, sign, symbol('œ', 90, 93)])
         self.assertEqual(skipped, {'uncertain_alignment': 1})
 
+    def test_arrow_needs_the_printed_direction_and_a_unique_pitch(self):
+        for char, name, alter in [('j', 'flat-up', -1), ('L', 'sharp-down', 1)]:
+            sign = dict(symbol(char, 81, 88), font='EngraverFontExtras')
+            spans = [symbol('&', 30, 90), sign, symbol('œ', 90, 90)]
+            mark = dict(mark=name, x=81, y=88, target_x=90, target_y=90)
+            labels, skipped = pitch_labels([mark], spans)
+            self.assertFalse(skipped)
+            note, = labels
+            self.assertEqual((note['step'], note['octave'], note['mark'], note['alter']), ('G', 4, name, alter))
+            self.assertFalse(pitch_labels([dict(mark, mark='flat')], spans)[0])
+            self.assertFalse(pitch_labels([mark], [*spans, symbol('œ', 90, 87)])[0])
+
     def test_editorial_signs_do_not_change_pitch(self):
         signs = [dict(mark='sharp', editorial=True), dict(mark='flat', ison=True)]
         labels, skipped = pitch_labels(signs, [])

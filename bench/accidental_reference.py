@@ -11,9 +11,11 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from bench.markings_reference import _FONTS, _glyph, _subset_fonts, _visible_spans
+from bench.markings_reference import _ARROWS, _FONTS, _glyph, _subset_fonts, _visible_spans
 
 _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
+# The arrow gives a tuning direction. The base sign sets the semitone in both formats.
+_ALTERS.update({name: _ALTERS[base] for name, base in _ARROWS.items()})
 _NAMES = 'CDEFGAB'
 _BOTTOM_LINE_CLEFS = {'NWC2STDA', 'Vivo', 'Sonata'}
 
@@ -187,7 +189,9 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None) -> tuple[list,
         conflict = distance >= 0.055 * head[2] and any(
             kind == 'head' and other != head and sign[0] < other[0] < head[0] + 0.3 * head[2]
             and abs(other[1] - sign[1]) <= distance for (kind, _, _), other in glyphs.items())
-        if not (0 < head[0] - sign[0] < 1.5 * head[2] and distance < 0.075 * head[2]) or conflict:
+        # The arrow shifts the baseline of some EngraverFontExtras signs.
+        limit = 0.10 if name in _ARROWS else 0.075
+        if not (0 < head[0] - sign[0] < 1.5 * head[2] and distance < limit * head[2]) or conflict:
             skipped['uncertain_alignment'] += 1
             continue
         pitch = _pitch(head, clefs, staves)
