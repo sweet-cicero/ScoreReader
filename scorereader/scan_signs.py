@@ -675,6 +675,77 @@ def _outer_stem(bare, head, space, direction):
     return dict(direction=direction, x=left + j, end=end, length=abs(y - end), marks=[], beam_only=False)
 
 
+def _separate_ledger_half(bare, staff, row, upper, lower):
+    """Ignore a false stem on a low half note when the next chord has two voices."""
+    space = staff['space']
+    if (not (upper.get('y0') and upper.get('y1') and lower.get('y0'))
+            or lower.get('sign') is None or lower['place'] > -5.5 or not upper.get('dot') or not lower.get('dot')
+            or not all(n['hollow'] and n.get('tails') == {'up': 0}
+                       and len(n.get('stems', ())) == 1 for n in (upper, lower))):
+        return
+    stem = lower['stems'][0]
+    x, end = stem.get('x'), stem.get('end')
+    if (x is None or end is None or abs(x - lower['cx']) > 0.28 * space
+            or not upper['y0'] - 0.18 * space <= end <= upper['cy']):
+        return
+    start, stop = round(upper['y1']), round(lower['y0'])
+    gap = bare[start:stop, round(x - 0.25 * space):round(x + 0.25 * space)]
+    if stop - start < 0.25 * space or not gap.size or gap.any(axis=1).mean() > 0.2:
+        return
+    # The same two voices continue with opposing stems.
+    following = sorted((n for n in row if n['cx'] > lower['cx'] + space), key=lambda n: n['cx'])[:2]
+    if (len(following) == 2 and following[1]['cx'] - following[0]['cx'] < 0.45 * space
+            and following[0]['cx'] - lower['cx'] < 12 * space
+            and all(len(n.get('stems', ())) == 1 for n in following)
+            and {n['stems'][0]['direction'] for n in following} == {'up', 'down'}):
+        lower.update(stems=[], tails={}, half_stemless=True)
+
+
+def _touching_melody(bare, staff, row):
+    """Separate a quarter note with a natural from the open head below it."""
+    space = staff['space']
+    if space < 10 or not np.isfinite(space) or not row:
+        return
+    head = min(row, key=lambda n: n['cx'])
+    if (head.get('sign') != 0 or not head['hollow'] or head.get('dot')
+            or head.get('tails') != {'up': 0} or len(head.get('stems', ())) != 1
+            or head.get('y1', 0) - head.get('y0', 0) < 1.48 * space
+            or any(n is not head and n['cx'] - head['cx'] < 1.1 * space for n in row)):
+        return
+    stem, = head['stems']
+    if stem.get('end') is None or abs(stem['x'] - head['cx']) > 0.3 * space:
+        return
+    # The center of the natural gives the pitch of the upper note.
+    x, y = head['cx'], head['cy']
+    left, top = max(0, round(x - 3.4 * space)), max(0, round(y - 2.5 * space))
+    tile = bare[top:round(y + 1.3 * space), left:round(x - 0.95 * space)]
+    if not tile.size:
+        return
+    for a, b, w, h, _ in cv2.connectedComponentsWithStats(tile)[2][1:].tolist():
+        if not (0.65 * space < w < 1.45 * space and 2 * space < h < 3.2 * space
+                and a and b and a + w < tile.shape[1] and b + h < tile.shape[0]):
+            continue
+        mid = staff['rows'][2]
+        place = round(2 * (mid - (top + b + h / 2)) / space)
+        cy = mid - place * space / 2
+        if not 0.55 * space < y - cy < space or not 1.5 * space < cy - stem['end'] < 3.8 * space:
+            continue
+        # Require solid ink left of the stem and a wide opening one line below it.
+        patch = bare[round(cy - 0.34 * space):round(cy + 0.34 * space),
+                     round(stem['x'] - 0.6 * space):round(stem['x'] - 0.1 * space)]
+        if not patch.size or patch.mean() < 0.63:
+            continue
+        if not any(0.8 < w < 1.5 and 0.27 < h < 0.76 and fill > 0.48 and abs(cx - x) < 0.32 * space
+                   and 0.68 * space < yy - cy < 1.28 * space
+                   for cx, yy, w, h, fill in _openings(bare, head, space)):
+            continue
+        head.update(sign=None, cy=cy + space, place=place - 2, stems=[], tails={}, y0=round(cy + 0.42 * space))
+        return dict(staff=head['staff'], staff_ref=staff, place=place, sign=0, hollow=False, hole=0, dot=False,
+                    cx=stem['x'] - 0.33 * space, cy=cy, x0=round(stem['x'] - 0.72 * space), x1=round(stem['x']),
+                    y0=round(cy - 0.38 * space), y1=round(cy + 0.38 * space),
+                    stems=[dict(stem, length=cy - stem['end'])], tails={'up': 0}, ledgers=[], flag_ink=[])
+
+
 def _signed_thirds(bare, staff, row):
     """Assign the two outer stems to the two notes of a third."""
     space = staff['space']
@@ -687,6 +758,8 @@ def _signed_thirds(bare, staff, row):
         if len(pair) != 2:
             continue
         upper, lower = sorted(pair, key=lambda n: -n['place'])
+        if round(upper['place']) - round(lower['place']) in (3, 4):
+            _separate_ledger_half(bare, staff, row, upper, lower)
         if (round(upper['place']) - round(lower['place']) != 2
                 or upper['hollow'] != lower['hollow'] or bool(upper.get('dot')) != bool(lower.get('dot'))
                 or any(any(h.get('tails', {}).values()) for h in pair)):
@@ -853,7 +926,12 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
                 row = [n for n in row if id(n) not in fragments]
-            heads.extend(scan_fragments.missing_notes(layers, staff, row, (bars or {}).get(i, ())))
+            edges = (bars or {}).get(i, ())
+            if not edges and not staff.get('number', 0):
+                melody = _touching_melody(bare, staff, row)
+                if melody is not None:
+                    heads.append(melody)
+            heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
 
 
 def _sign_fragments(notes, space, edges):

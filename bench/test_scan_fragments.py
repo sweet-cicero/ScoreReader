@@ -50,3 +50,43 @@ def test_hollow_head_needs_two_aligned_stem_fragments():
     assert head['place'] == -1 and abs(head['cx'] - 178) < 2
     bare[130, 177:180] = 1
     assert not list(scan_fragments.missing_notes(layers, staff, notes, []))
+
+
+def test_natural_on_a_quarter_note_above_an_open_head():
+    from scorereader import scan_signs
+
+    staff, layers, _ = _measure()
+    bare = layers['bare']
+    note = dict(staff=0, cx=141, cy=134, place=-1.4, y0=113, y1=150,
+                hollow=True, sign=0, dot=False, tails={'up': 0},
+                stems=[dict(direction='up', x=140, end=78)])
+    cv2.ellipse(bare, (141, 139), (14, 8), 0, 0, 360, 1, 2)
+    cv2.rectangle(bare, (128, 113), (140, 127), 1, -1)
+    cv2.line(bare, (140, 78), (140, 120), 1, 2)
+    assert scan_signs._touching_melody(bare, staff, [note]) is None
+    cv2.polylines(bare, [np.int32([(91, 96), (91, 129), (104, 123), (104, 144)])], False, 1, 2)
+    cv2.line(bare, (91, 115), (104, 109), 1, 2)
+    melody = scan_signs._touching_melody(bare, staff, [note])
+    assert melody['sign'] == 0 and melody['place'] == 0 and not melody['hollow']
+    assert note['sign'] is None and note['place'] == -2 and not note['stems']
+
+
+def test_stem_between_dotted_halves_requires_ink():
+    from scorereader import music, scan_signs
+
+    staff, layers, _ = _measure()
+    staff.update(x0=0, x1=380)
+    bare = layers['bare']
+    upper = dict(cx=140, cy=150, place=-3, y0=138, y1=162, hollow=True, dot=True,
+                 stems=[dict(direction='up', x=155, end=85)], tails={'up': 0})
+    lower = dict(cx=141, cy=188, place=-6, y0=174, y1=201, hollow=True, sign=1, dot=True,
+                 stems=[dict(direction='up', x=142, end=138)], tails={'up': 0})
+    row = [upper, lower, dict(cx=300, stems=[dict(direction='up')]), dict(cx=302, stems=[dict(direction='down')])]
+    bare[138:190, 142] = 1
+    scan_signs._signed_thirds(bare, staff, row)
+    assert lower['stems']
+    bare[164:175, 142] = 0
+    scan_signs._signed_thirds(bare, staff, row)
+    assert not lower['stems']
+    column = music.staff_columns(staff, row[:2], [], 20)[0][0]
+    assert {(n['place'], n['voice'], n['length']) for n in column} == {(-3, 1, 3), (-6, 2, 3)}
