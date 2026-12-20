@@ -401,7 +401,31 @@ def _before_chant(heads, rests, space, targets):
         yield x, y, duration
 
 
-def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None):
+def _one_stem(x, group, strokes, space, split):
+    """Check the stem of a two-note chord. A third can have two touching heads."""
+    if len(group) != 2 or group[0][1] != group[1][1] or group[0][1] not in (1, 2):
+        return
+    upper, lower = sorted(y for y, _ in group)
+    gap = (lower - upper) / space
+    if gap < 0.75:
+        return
+    stems = []
+    for a, b, c in strokes:
+        if not 0.3 * space < abs(a - x) < 0.9 * space:
+            continue
+        tip, contact = (lower, upper) if a < x else (upper, lower)
+        reach = (c - tip if a < x else tip - b) / space
+        edge = b if a < x else c
+        if 2 < reach < 5 and abs(edge - contact) < 0.32 * space:
+            stems.append((a, b, c))
+        elif not split and gap < 1.1 and abs(edge - tip) < 0.32 * space and 2 < (c - b) / space < 5:
+            stems.append((a, b, c))
+    if len(stems) == 1:
+        return stems[0]
+
+
+def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
+             chords=None):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -441,6 +465,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         onset = Fraction(onset)
     next_onsets = [onset, onset]
     unisons = None
+    shared_stems = None
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
@@ -452,7 +477,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 1.25 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space
-                 and (c - b > 2 * space or _beam_count((a, b, c), strokes, beams, space))]
+                 and (c - b > 2 * space or _beam_count((a, b, c), strokes, beams, space)
+                      # Two opposing stems can leave a short stem at the edge of the staff.
+                      or (len(group) == 2 and top is not None and c - b >= 1.5 * space
+                          and (b < top - 2 * space if a > x else c > top + 6 * space)))]
         octave = _lower_octave(x, group, strokes, space)
         if len(group) > 2:
             if not octave:
@@ -461,10 +489,26 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             lower_y = group[-1][0]
             group = group[:2]
         together = next_onsets[0] == next_onsets[1]
+        common = False
         if x in offset:
             if not together:
                 return
             stems = offset[x]
+        elif (together and len(group) == 2 and group[0][1] == group[1][1] != 4 and len(stems) < 2
+              and group[1][0] - group[0][0] > 0.75 * space):
+            if shared_stems is None:
+                shared_stems = {u: stem for u, chord in onsets.items()
+                                if (stem := _one_stem(u, chord, strokes, space, split))}
+            if x not in shared_stems or not split and len(shared_stems) < 2:
+                return
+            # A displaced half note can overlap a chord in the lower voice.
+            if i and x - columns[i - 1] < 2 * space and len(onsets[columns[i - 1]]) == 1:
+                return
+            common = True
+            stems = [shared_stems[x]] * 2
+            if chords is not None:
+                for y, _ in group:
+                    chords[round(x, 2), round(y, 2)] = 1
         elif len(group) == 2:
             if not together or len(stems) != sum(d != 4 for _, d in group):
                 return
@@ -517,6 +561,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         lengths = _lengths(group, stems, beams, strokes, signs, x, space)
         if not lengths:
             return
+        if common:
+            if len(signs) == 1 and signs[0][2]:
+                lengths = [min(lengths)] * 2
+            if lengths[0] != lengths[1]:
+                return
         if x in triplets:
             if any(length != 0.5 for length in lengths):
                 return
@@ -566,7 +615,8 @@ def _grace_symbols(spans, top, space, vertical):
     return found
 
 
-def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None):
+def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
+            chord_targets=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -739,7 +789,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
         if not split and not joined and any(d == 4 for _, _, d in notes):
             notes = list(_before_chant(notes, pauses, space, ison_targets))
         for x, y, onset, count in _attacks(
-                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets):
+                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets, top=top, chords=chord_targets):
             yield x, y, bar, onset, start, count
 
 

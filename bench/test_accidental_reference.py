@@ -197,6 +197,29 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(add_timing(labels, self.spans, paths), {'timed': 1})
         self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
 
+    def test_short_stem_outside_the_staff(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('œ', 80, 95, 20)]
+        labels, _ = pitch_labels([self.flat], spans)
+        paths = self.paths + [_line(77, 95, 77, 104)]
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 1})
+        self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
+        self.assertEqual(add_timing(labels, spans, self.paths), {'rhythm': 1})
+
+    def test_two_notes_on_one_stem(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('œ', x, 75, 20) for x in (80, 140)]
+        labels = [dict(self.flat, clef_pitch='G4', clef_y=85)]
+        self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
+        self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
+        # Separate stems put the same flat in the lower voice.
+        separate = self.lines + [_line(x + 3, 58, x + 3, 75) for x in (80, 140)]
+        separate += [_line(x - 3, 80, x - 3, 97) for x in (80, 140)]
+        self.assertEqual(add_timing(labels, spans, separate), {'timed': 1})
+        self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 2))
+
     def test_short_beamed_stems_under_two_chords(self):
         from bench.test_direction_reference import _line
 

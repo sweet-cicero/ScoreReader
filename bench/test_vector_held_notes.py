@@ -146,3 +146,16 @@ def test_one_stem_per_chord():
     chord[0]['head']['tie_stop'] = False
     chord[1]['stem_x'] = 83
     assert not vector._single_rhythm(bar, [], 6)
+
+
+def test_whole_chord_in_one_line():
+    a = [_event(80, pitch, 77) for pitch in (1, 4)]
+    b = [_event(112, pitch, None, whole=True) for pitch in (0, 3)]
+    c = [_event(144, pitch, 141) for pitch in (1, 3)]
+    plan = [[a], [b], [c]]
+    single = [vector._single_rhythm(bar, [], 6) for bar in plan]
+    assert vector._whole_chord_in_line(plan, single)
+    assert not vector._whole_chord_in_line([[a], [b], [c]], [False, False, True])
+    assert not vector._whole_chord_in_line([[b], [a], [c]], [False, True, True])
+    b[0]['head']['tie_stop'] = True
+    assert not vector._whole_chord_in_line(plan, single)

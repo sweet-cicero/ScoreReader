@@ -3121,6 +3121,22 @@ def _single_rhythm(bar, rests, gap, edges=()):
     return True
 
 
+def _whole_chord_in_line(plan, single):
+    """Keep a whole chord in a line of chords with one stem per attack."""
+    if len(plan) < 3 or sum(not same for same in single) != 1:
+        return False
+    index = single.index(False)
+    if index == 0 or index == len(plan) - 1 or len(plan[index]) != 1:
+        return False
+    chord = plan[index][0]
+    if len(chord) < 2 or any(note.get('rest') or note['stem_x'] is not None or note['length'] != 4
+                             or not note['head'].get('whole') or note['head'].get('tie_start')
+                             or note['head'].get('tie_stop') for note in chord):
+        return False
+    return all(len(column) == len(chord) and column[0]['stem_x'] is not None
+               for bar in (plan[index - 1], plan[index + 1]) for column in bar)
+
+
 def _release_graces(heads, bars, sizes, marks):
     """Identify a pair of small release notes with separate fermatas after a held half note."""
     holds = [m for m in marks if m['mark'] == 'fermata']
@@ -3806,6 +3822,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if width > 1 and any(len(col) > 1 for bar in plan for col in bar):
                 # A single voice can continue with chords and change the stem direction.
                 single = [_single_rhythm(bar, rests.get(index, ()), gap, bars[index]) for bar in plan]
+                if not rests.get(index) and _whole_chord_in_line(plan, single):
+                    single = [True] * len(plan)
                 for bar, shared in zip(plan, single):
                     if shared and (width >= 3 or all(single)):
                         for col in bar:
