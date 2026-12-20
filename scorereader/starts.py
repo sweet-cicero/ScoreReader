@@ -1793,6 +1793,16 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             key, keys = 1, [1] * len(staves)
             for index, end in sharp_ends.items():
                 ends[index] = max(ends[index], end)
+    if key in (-1, -2) and all(-2 <= k <= 0 for k in keys) and key_hymn in (None, 0, -1, -2, -3):
+        from .scan_keys import paired_flats
+
+        flat_ends = paired_flats(layers, starts)
+        if flat_ends:
+            # The heights of the three flats also identify a clipped clef.
+            key, keys = -3, [-3] * len(staves)
+            for index, end in flat_ends.items():
+                clefs[index] = 'F' if staves[index]['number'] else 'G'
+                ends[index] = max(end, (starts[index].get('time') or {}).get('x1', 0))
     if key == 0 and key_hymn in (None, 0, -1) and not any(keys):
         from .scan_keys import faded_flats
 
