@@ -302,7 +302,10 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
     if len(dots) > len(group):
         return
     dotted = dict(enumerate(dots))
-    if len(dots) == 1 and len(group) == 2:
+    if len(dots) == 1 and len(group) == 2 and group[0] == group[1]:
+        # Opposing stems can share one printed head and its dot.
+        dotted[1] = dots[0]
+    elif len(dots) == 1 and len(group) == 2:
         matches = [i for i, (y, _) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space]
         if len(matches) != 1:
             return
@@ -326,7 +329,9 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
             value /= 2 ** (beam or 1)
         if voice in dotted:
             a, b = dotted[voice]
-            if not 1 < (a - x) / space < (2.5 if flags else 1.5) or abs(b - y) > 0.7 * space:
+            # A whole note has a wider head and needs more room for its dot.
+            reach = 2.5 if flags else (1.95 if value == 4 else 1.5)
+            if not 1 < (a - x) / space < reach or abs(b - y) > 0.7 * space:
                 return
             value *= 1.5
         lengths.append(value)
@@ -1021,16 +1026,62 @@ def _sonata_symbols(page):
         return {}
 
 
+def _petrucci_heads(page, wanted):
+    """Distinguish remapped noteheads of equal width from the embedded outlines."""
+    if not wanted or page is None:
+        return {}
+    import numpy as np
+    import pymupdf
+
+    matches = {}
+    try:
+        api = pymupdf.mupdf
+        transform = api.FzMatrix(128, 0, 0, 128, 0, 0)
+        bounds = api.FzIrect(-128, -128, 128, 128)
+        for xref, _, _, name, *_ in page.get_fonts():
+            if name.split('+')[-1] != 'Petrucci':
+                continue
+            data = page.parent.extract_font(xref)[3]
+            if not data:
+                continue
+            font = pymupdf.Font(fontbuffer=data)
+            for gid in wanted:
+                if (not 0 < gid < font.glyph_count
+                        or not 0.28 < font.this.fz_advance_glyph(gid, 0) < 0.30):
+                    continue
+                image = font.this.fz_render_glyph_pixmap(gid, transform, bounds, 8)
+                h, w = image.fz_pixmap_height(), image.fz_pixmap_width()
+                if not 30 <= w <= 44 or not 25 <= h <= 38:
+                    continue
+                ink = np.frombuffer(image.fz_pixmap_samples_memoryview(), dtype=np.uint8).reshape(h, w)
+                center = ink[2 * h // 5:3 * h // 5, 2 * w // 5:3 * w // 5]
+                if center.min() > 220 and ink.mean() > 150:
+                    matches.setdefault(gid, set()).add('œ')
+                elif center.max() < 32 and 70 < ink.mean() < 125:
+                    matches.setdefault(gid, set()).add('˙')
+        # Several subsets can use the same glyph index for different notes.
+        return {i: next(iter(values)) for i, values in matches.items() if len(values) == 1}
+    except (AttributeError, RuntimeError, ValueError):
+        return {}
+
+
 def _music_spans(visible, page=None):
     """Keep the written notes and the printed number above or below a triplet."""
     aliases = _subset_fonts(visible)
     music = []
     sonata = None
+    petrucci = _petrucci_heads(page, {gid for s in visible if s['font'] == 'Petrucci' and s['size'] > 0
+                                      for c, gid, (x, _), box in s['chars'] if chr(c) not in _NOTES
+                                      and 0.28 < (box[2] - x) / s['size'] < 0.30})
     for s in visible:
         name = s['font']
         font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
         if font == 'MaestroSubset':
             s = dict(s, chars=list(_maestro_codes(s)))
+        elif font == 'Petrucci' and petrucci:
+            s = dict(s, chars=[(ord(petrucci[g]) if g in petrucci and chr(c) not in _NOTES
+                                and 0.28 < (box[2] - pt[0]) / s['size'] < 0.30 else c, g, pt, box)
+                               for c, g, pt, box in s['chars']])
         elif font == 'Sonata':
             if sonata is None:
                 sonata = _sonata_symbols(page)

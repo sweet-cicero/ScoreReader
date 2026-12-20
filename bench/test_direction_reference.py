@@ -359,6 +359,52 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(mark['onset'], 1)
         self.assertEqual(assignments([self.tempo], [dict(span, chars=chars[1:])], self.paths), [])
 
+    def test_remapped_petrucci_outlines(self):
+        from unittest.mock import Mock, patch
+
+        import numpy as np
+
+        from bench.direction_reference import _music_spans
+
+        page = Mock()
+        page.get_fonts.return_value = [(1, 'ttf', '', 'AAAA+Petrucci')]
+        page.parent.extract_font.return_value = ('', '', '', b'subset')
+        dark = np.full((32, 38), 255, dtype=np.uint8)
+        ring = dark.copy()
+        ring[5:27, 3:35] = 0
+
+        def image(samples):
+            pic = Mock()
+            pic.fz_pixmap_width.return_value = 38
+            pic.fz_pixmap_height.return_value = 32
+            pic.fz_pixmap_samples_memoryview.return_value = memoryview(samples)
+            return pic
+
+        span = dict(font='Petrucci', size=20, chars=[
+            (ord(c), gid, (x, 80), (x, 72, x + width, 80))
+            for c, gid, x, width in [('!', 1, 80, 5.84), ('%', 2, 110, 5.84), ('%', 2, 115, 2.48)]])
+        with patch('pymupdf.Font') as make:
+            font = make.return_value
+            font.glyph_count = 3
+            font.this.fz_advance_glyph.return_value = 0.292
+            font.this.fz_render_glyph_pixmap.side_effect = lambda i, *_: image(dark if i == 1 else ring)
+            music, = _music_spans([span], page)
+            self.assertEqual([chr(c[0]) for c in music['chars']], ['œ', '˙', '%'])
+            # The same index cannot specify a duration if the two subsets disagree.
+            page.get_fonts.return_value.append((2, 'ttf', '', 'BBBB+Petrucci'))
+            font.this.fz_render_glyph_pixmap.side_effect = [image(dark), image(dark), image(ring), image(ring)]
+            music, = _music_spans([span], page)
+            self.assertEqual(music['chars'], span['chars'])
+
+    def test_shared_dot_and_whole_note_spacing(self):
+        from bench.direction_reference import _lengths
+
+        stems = [(85, 50, 80), (75, 80, 115)]
+        self.assertEqual(_lengths([(80, 1), (80, 1)], stems, [], [], [(92, 76, 0)], 80, 10), [1.5, 1.5])
+        self.assertIsNone(_lengths([(80, 1), (85, 1)], stems, [], [], [(92, 83, 0)], 80, 10))
+        self.assertEqual(_lengths([(80, 4)], [None], [], [], [(97, 83, 0)], 80, 10), [6])
+        self.assertIsNone(_lengths([(80, 1)], stems[:1], [], [], [(97, 83, 0)], 80, 10))
+
     def test_petrucci_subset_with_equal_head_widths(self):
         chars = []
         for ch, x, y, width in (('!', 28, 85, 13.52), ('*', 43, 75, 6.60), (')', 43, 85, 6.96),
