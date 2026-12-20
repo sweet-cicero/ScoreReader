@@ -728,3 +728,28 @@ def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
         sample = bare.copy()
         sample[top:bottom, left:right] = 0
         assert not list(_flat_halves(sample, staff, row, []))
+
+
+def test_short_stroke_of_a_flat_does_not_add_a_beat():
+    from scorereader.scan_signs import _sign_fragments
+
+    layers = _scene()
+    note = dict(_note(layers, 264, 144, 'up'), sign=-1)
+    part = _note(layers, 239, 145, 'up')
+    part['stems'][0].update(x=215, end=93)
+    assert list(_sign_fragments([note, part], 32, [])) == [part]
+    assert not list(_sign_fragments([note, part], 32, [248]))
+    part['stems'][0].update(x=259)
+    assert not list(_sign_fragments([note, part], 32, []))
+
+
+def test_keep_a_note_with_its_own_stem_before_a_sharp():
+    from scorereader.scan_signs import _sign_fragments
+
+    layers = _scene()
+    note = dict(_note(layers, 264, 176, 'up'), sign=1)
+    part = _note(layers, 222, 174, 'up')
+    part['stems'][0].update(x=226, end=139)
+    assert list(_sign_fragments([part, note], 32, [])) == [part]
+    part['stems'][0].update(end=90)
+    assert not list(_sign_fragments([part, note], 32, []))

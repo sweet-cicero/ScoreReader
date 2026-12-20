@@ -846,7 +846,36 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         _cancel_sharps(bare, staves, heads, bars or {})
     _signed_heads(staves, heads)
     for i, staff in enumerate(staves):
-        _signed_thirds(bare, staff, [n for n in heads if n['staff'] == i])
+        row = [n for n in heads if n['staff'] == i]
+        _signed_thirds(bare, staff, row)
+        if layers.get('_handwritten_page'):
+            fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
+            if fragments:
+                heads[:] = [h for h in heads if id(h) not in fragments]
+
+
+def _sign_fragments(notes, space, edges):
+    """Find short strokes of a sharp or flat that the reader also counted as a quarter note."""
+    row = sorted(notes, key=lambda h: h['cx'])
+    for part, note in zip(row, row[1:]):
+        if (note.get('sign') not in (-1, 1) or part.get('sign') is not None
+                or part['hollow'] or note['hollow'] or part.get('dot') or part.get('flag_ink')
+                or len(part['stems']) != 1 or len(note['stems']) != 1
+                or any(part.get('tails', {}).values()) or abs(part['place'] - note['place']) >= 0.6
+                or not 0.45 * space < note['cx'] - part['cx'] < 1.55 * space
+                or any(part['cx'] < x < note['cx'] for x in edges)):
+            continue
+        left, right = part['stems'][0], note['stems'][0]
+        if (left['direction'] != 'up' or right['direction'] != 'up'
+                or right['x'] - note['cx'] < 0.27 * space or note['cy'] - right['end'] < 1.8 * space):
+            continue
+        # A flat has a stroke on the left. A crossbar can put the stem of a sharp near the center.
+        offset = (left['x'] - part['cx']) / space
+        height = (part['cy'] - left['end']) / space
+        if note['sign'] == -1 and offset < -0.35 and height < 2:
+            yield part
+        if note['sign'] == 1 and abs(offset) < 0.25 and height < 1.4:
+            yield part
 
 
 def _plain_breve(bare, x, y, space):
