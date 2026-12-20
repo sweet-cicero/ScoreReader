@@ -34,6 +34,34 @@ def test_remove_only_the_digit_stroke_after_a_separate_barline():
     assert bars == {0: [100, 200], 1: [145, 200], 2: [100, 145, 200], 3: [100, 125, 160]}
 
 
+def test_aligned_flagged_notes_beside_a_barline():
+    # The left stem and the flag of an eighth note can fill the height of the staff.
+    staff = dict(rows=[40, 60, 80, 100, 120], space=20, x0=5, x1=250, system=0)
+    other = dict(staff, rows=[180, 200, 220, 240, 260])
+    sign = dict(x0=100, x1=122)
+    ink = np.zeros((300, 260), np.uint8)
+    for y in (40, 180):
+        cv2.ellipse(ink, (111, y + 10), (11, 8), -25, 0, 360, 1, -1)
+        cv2.line(ink, (102, y + 10), (102, y + 79), 1, 3)
+        cv2.ellipse(ink, (102, y + 53), (16, 24), 0, -80, 80, 1, 2)
+    layers = dict(ink=ink, staves=[staff, other])
+    with (patch.object(meter, 'time_signs', return_value=[sign]),
+          patch.object(meter, '_oversized_time_signs', return_value=[]),
+          patch.object(meter, 'bold_commons', return_value=[]),
+          patch.object(meter, '_add_paired_post_bar_time_signs'),
+          patch.object(meter, '_add_shared_time_signs')):
+        result = meter.mid_signs(layers, [40, 40], {0: [74], 1: [74]})
+        assert result == {0: [], 1: []}
+        # Put the stem on the right side of two stacked fours.
+        ink.fill(0)
+        for y in (40, 80, 180, 220):
+            cv2.line(ink, (118, y), (118, y + 39), 1, 4)
+            cv2.line(ink, (117, y), (100, y + 26), 1, 3)
+            cv2.line(ink, (100, y + 26), (122, y + 26), 1, 3)
+        result = meter.mid_signs(layers, [40, 40], {0: [74], 1: [74]})
+        assert result == {0: [sign], 1: [sign]}
+
+
 def test_aligned_stems_after_a_meter_change():
     current = dict(x0=110, x1=215, parsed_meter=(4, 4, None), parsed_conf=0.99)
     stems = dict(x0=311, x1=330, meter_x=321, paired_mid=True, parsed_meter=(4, 4, None), parsed_conf=0.77)

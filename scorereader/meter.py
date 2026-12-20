@@ -734,13 +734,35 @@ def _ison_cue(layers, staff, sign):
                for u, v, w, h, _ in _openings(layers['bare'], dict(cx=x, cy=y + space), space))
 
 
+def _flagged_note(ink: np.ndarray, staff: dict, sign: dict) -> bool:
+    """Distinguish a down stem and its flag from two narrow digits."""
+    space = staff['space']
+    left, right = round(sign['x0']), round(sign['x1'])
+    if space < 8 or right - left > 1.5 * space:
+        return False
+    top, bottom = round(staff['rows'][0]), round(staff['rows'][4])
+    image = ink[max(0, top):bottom + 1, max(0, left):right + 1] != 0
+    height, width = image.shape
+    if width < 4 or height < 3.5 * space:
+        return False
+    # A stem crosses the staff on the left. The solid head has more ink than the flag.
+    columns = image[round(0.15 * height):round(0.85 * height)].mean(axis=0)
+    third = round(width / 3)
+    if columns[:third].max() < 0.94 or columns[-third:].max() > 0.7:
+        return False
+    head = image[round(0.06 * height):round(0.22 * height)].mean()
+    flag = image[round(0.78 * height):round(0.94 * height)].mean()
+    return head > 0.65 and head - flag > 0.14
+
+
 def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
     """The time signatures after the start of each staff: {staff index: [{'x0', 'x1'}]}. `ends` says where the notes
     of each staff begin, and `bars` holds the bar lines of each staff. In a system of two or more staves, the
     numbers stand at one place in two staves or more. In a system of one staff, a bar line stands before them."""
     staves = layers['staves']
     found = {index: [{name: value for name, value in sign.items() if name != 'loose'}
-                     for sign in time_signs(layers, staff, ends[index], weak=bool(TIME_MATE), black=True) if sign['x0'] >= ends[index]]
+                     for sign in time_signs(layers, staff, ends[index], weak=bool(TIME_MATE), black=True)
+                     if sign['x0'] >= ends[index] and not _flagged_note(layers['ink'], staff, sign)]
              for index, staff in enumerate(staves)}
     for index, staff in enumerate(staves):
         extra_ov = _oversized_time_signs(layers, staff, ends[index], staff['x1'])
