@@ -1793,6 +1793,14 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
             key, keys = 1, [1] * len(staves)
             for index, end in sharp_ends.items():
                 ends[index] = max(ends[index], end)
+    if key == 0 and key_hymn in (None, 0, -1) and not any(keys):
+        from .scan_keys import faded_flats
+
+        flat_ends = faded_flats(layers, clefs)
+        if flat_ends:
+            key, keys = -1, [-1] * len(staves)
+            for index, end in flat_ends.items():
+                ends[index] = max(ends[index], end)
     if TIME:
         paired_whole_time(layers, starts, ends)
     if _distinct_sections(starts, staves):
