@@ -385,6 +385,8 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
         bar_beats = beats_at.get(m_idx, bar_beats)
         m_rests = by_bar[m_idx]
         cols = bar_map.get(m_idx)
+        if cols and len(m_rests) == 1 and _rests_mod.rest_above_ison(cols, m_rests[0], space, bar_beats):
+            continue
         bar_events = [ev for col in (cols or []) for ev in col if not ev.get('rest')]
         if not bar_events and sibling_bar_beats and m_idx in sibling_bar_beats:
             sib_b = sibling_bar_beats[m_idx]
@@ -9482,6 +9484,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs
     scan_signs.recover(layers, heads, bars, graces)
+    scan_barlines.restore_signed_bars(layers, heads, bars)
     # A natural can identify a quarter note that touches a stemless ison cue.
     if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
         heads, cues = stemless_isons(staves, heads, bars, all_rests)

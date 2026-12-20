@@ -1902,3 +1902,32 @@ def system_mate_quarter_rests(layers: dict, ends: list[float], heads: list[dict]
                     'kind': 'quarter', 'length': Fraction(1), 'neural': True, 'prob': p_q,
                 })
     return found
+
+
+def rest_above_ison(cols: list[list[dict]], rest: dict, space: float, beats: Fraction | None) -> bool:
+    """Start the upper rest and the low ison together in a chant measure."""
+    if (rest.get('kind') != 'quarter' or rest.get('length', 1) != 1 or len(cols) < 2
+            or any(len(col) != 1 or col[0].get('rest') or col[0]['voice'] != 1 for col in cols)):
+        return False
+    low = cols[0][0]
+    head = low.get('head') or {}
+    if (not head.get('hollow') or head.get('dot') or low['place'] > -4.5
+            or abs(rest['x'] - low['x']) > 0.48 * space or 'bottom' not in rest or 'cy' not in head
+            or not 0.55 * space < head['cy'] - rest['bottom'] < 1.6 * space):
+        return False
+    # The rest can look like an up stem in the center of the hollow head.
+    stems = head.get('stems', ())
+    if stems and (len(stems) != 1 or stems[0]['direction'] != 'up' or 'top' not in rest
+                  or abs(stems[0]['x'] - low['x']) > 0.37 * space
+                  or abs(stems[0]['end'] - rest['top']) > 0.48 * space):
+        return False
+    melody = [col[0] for col in cols[1:]]
+    if any(ev['place'] < low['place'] or not (ev.get('head') or {}).get('stems') for ev in melody):
+        return False
+    duration = 1 + sum(ev['length'] for ev in melody)
+    if not 2 <= duration <= 4 or (beats is not None and duration != beats):
+        return False
+    low.update(voice=2, length=duration, stem_x=None)
+    head.update(stems=[], tails={})
+    cols[0].append(dict(x=rest['x'], place=0, voice=1, head={}, length=Fraction(1), stem_x=None, rest=True))
+    return True

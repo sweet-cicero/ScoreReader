@@ -589,3 +589,79 @@ def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[d
                 if all(abs(cx - p) >= 0.9 * space for p in bars[j]):
                     bars[j].append(cx)
                     bars[j].sort()
+
+
+def _pen_curve(ink, staff, x):
+    """Check if a line bends to the same side above and below the staff."""
+    space = staff['space']
+    reach = round(0.75 * space)
+    cols = np.arange(round(x) - reach, round(x) + reach + 1)
+    if cols[0] < 0 or cols[-1] >= ink.shape[1]:
+        return False
+    bends = []
+    for row, direction in zip(staff['rows'][::4], (-1, 1)):
+        rows = round(row) + direction * np.arange(1, reach + 1)
+        if rows.min() < 0 or rows.max() >= len(ink):
+            return False
+        mask = ink[np.ix_(rows, cols)] > 0
+        # Follow a single narrow stroke from the line into the margin.
+        if not mask.any(axis=1).all() or np.median(mask.sum(axis=1)) > 0.32 * space:
+            return False
+        shift = np.abs(cols - x)
+        if (mask & (shift < 0.12 * space)).any(axis=1).mean() < 0.55:
+            return False
+        bends.append(np.mean(np.nonzero(mask[-reach // 3:])[1] + cols[0] - x))
+    return min(bends) > 0.09 * space or max(bends) < -0.09 * space
+
+
+def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
+    """Find barlines next to accidentals after the reader separates the signs from the notes."""
+    ink, staves = layers['ink'], layers['staves']
+    for i, staff in enumerate(staves):
+        notes = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
+        if not any(n.get('sign') is not None for n in notes):
+            continue
+        space = staff['space']
+        top, bottom = map(round, staff['rows'][::4])
+        side, gap, reach = round(0.48 * space), round(0.13 * space), round(0.58 * space)
+        if space < 8 or top < reach or bottom + reach >= len(ink):
+            continue
+        edges = bars[i]
+        solo = sum(s['system'] == staff['system'] for s in staves) == 1
+        stems = [s['x'] for n in notes for s in n.get('stems', ())]
+        for left, right in zip(notes, notes[1:]):
+            before = left.get('sign') is not None
+            after = right.get('sign') is not None
+            if not (before or after):
+                continue
+            a, z = round(left['cx'] + 0.9 * space), round(right['cx'] - 0.9 * space)
+            if a >= z or a < side or z + side >= ink.shape[1]:
+                continue
+            # A pen circle around a changed pitch can look like a barline.
+            if solo and before:
+                edges[:] = [x for x in edges if not (a <= x <= z and _pen_curve(ink, staff, x))]
+            full = np.flatnonzero(ink[top:bottom + 1, a:z].mean(axis=0) > 0.90)
+            if not full.size:
+                continue
+            for band in np.split(full, np.flatnonzero(np.diff(full) > 1) + 1):
+                p, q = a + int(band[0]), a + int(band[-1]) + 1
+                x = (p + q - 1) / 2
+                if not ((before and x - left['cx'] < 4 * space) or (after and right['cx'] - x < 4 * space)):
+                    continue
+                if q - p > 0.38 * space or any(abs(x - t) < 0.45 * space for t in stems):
+                    continue
+                if any(abs(x - t) < 0.85 * space for t in edges):
+                    continue
+                # Exclude stems, meter digits and the two strokes of a sharp.
+                if (ink[top:bottom + 1, p - side:p - gap].mean() > 0.38
+                        or ink[top:bottom + 1, q + gap:q + side].mean() > 0.50):
+                    continue
+                pad = round(0.095 * space)
+                upper = ink[top - reach:top, p - pad:q + pad]
+                lower = ink[bottom + 1:bottom + 1 + reach, p - pad:q + pad]
+                if max(upper.mean(), lower.mean()) > 0.45:
+                    continue
+                if min(upper.any(axis=1).mean(), lower.any(axis=1).mean()) > 0.42:
+                    continue
+                edges.append(x)
+        edges.sort()
