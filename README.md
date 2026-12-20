@@ -127,6 +127,7 @@ ScoreReader checks for these instructions even when lyric recognition is off.
 | Dynamics | p, mf, ff, sfz, written changes, crescendo and diminuendo hairpins |
 | Metronome marks | Note value, dots, numeric tempo, approximate tempo, tempo range |
 | Tempo and expression | Allegro, Andante, Moderato, ritardando, accelerando, a tempo, dolce, espressivo, cantabile |
+| Singing instructions | Recitative, solo, unison, numbered choir entries, clergy responses, and trio entries |
 | Articulations and ornaments | Staccato, accent, tenuto, trill, mordent, turn |
 | Holds and pauses | Fermata, breath mark, caesura |
 | Navigation | Segno, coda, D.C., D.S., Fine, repeat instructions |
@@ -148,6 +149,10 @@ For a damaged final bass note, the reader checks the visible fragment against re
 MusicXML and ABC use the printed beat for a metronome mark.
 If the score gives a range or an approximate tempo, the reader preserves the text and omits a fixed playback speed.
 MusicXML preserves dashed barlines. ABC uses ordinary barlines at the same positions.
+
+An editorial accidental can appear above or below a note that also has a regular accidental.
+The key signature and regular accidentals set the pitch. The editorial sign gives a separate instruction.
+MusicXML uses `accidental-mark` for the editorial sign. ABC uses an annotation with the printed sign and any parentheses.
 
 MusicXML preserves the placement of directions and the arrow signs on notes and in key signatures.
 ABC uses text for some marks, including arrow accidentals. Both formats use the base pitch for an arrow accidental.

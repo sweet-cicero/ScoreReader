@@ -6,7 +6,8 @@ The commands require the local PDF collection and the scan models.
 ## PDF signs
 
 The first command locates the visible markings in each PDF.
-The second command checks local flats, sharps, and naturals against the printed clefs and noteheads.
+The second command checks local accidentals, arrow signs, editorial signs, and ison cues.
+It uses the printed clefs, noteheads, and pitch letters.
 The last command reads each page that has a pitch reference.
 
 ```sh
@@ -30,7 +31,18 @@ If a label supplies a staff, bar, voice, or onset, the audit also checks each su
 The generated PDF labels alone do not establish event timing or voice.
 For manual labels, measure the full five-line staff height in the same units as the coordinates.
 Use this height for `size`. Measure the target position at the notehead center.
-The reference excludes key signatures, ison cues, editorial signs, and signs that occur only in images.
+The reference excludes signs that occur only in images. It does not count key signatures as local accidentals.
+
+| Sign | Independent pitch check |
+|---|---|
+| Flat with an up arrow or sharp with a down arrow | Check the arrow direction and the base pitch. The reference gives no tuning adjustment. |
+| Ison cue | Check the printed pitch letter and adjacent sign. Use the clef below the letter for the octave. |
+| Editorial sign | Check the placement, parentheses, and underlying note. Use the key and local accidentals to find its alteration. |
+
+Keep `key_accidentals` and the local signs in the PDF input for the editorial check.
+A note can have both an editorial sign and a local accidental. The audit checks each sign separately.
+The ison check uses the printed cue position. The sounding note can appear in a separate part.
+The pitch audit checks the original parts. The split test checks that the split preserves the marked pitches and onsets.
 
 ## Signs in embedded images
 

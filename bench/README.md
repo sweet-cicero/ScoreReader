@@ -72,7 +72,10 @@ For comparison, add `coverage` and a `marks` list to each line.
 Use `complete` only after checking the entire page for the selected scope. Otherwise, use `partial` or `unsupported`.
 Give each mark a `mark`, `x`, and `y`. Use PDF points or original image pixels from the upper left.
 For hairpins, include `x2`. For accidentals, include the notehead position in `target_x` and `target_y`.
-Include `staff`, `bar`, `voice`, and `onset` for every marking. Include `placement` for marks other than accidentals.
+For an ison cue, use the position of the printed pitch name and set `ison` to `true`.
+For an editorial sign, set `editorial` to `true`. Include `placement` and `parentheses`.
+Include `staff`, `bar`, `voice`, and `onset` for every marking.
+Include `placement` for each direction, articulation, ornament, hold, or pause.
 Use zero-based staff and bar numbers. Count the bars within each staff. Voice numbers start at one.
 Measure time in quarter notes from the start of the bar. For hairpins, include `end_bar` and `end_onset`.
 Use `text` to verify the exact spelling of printed instructions.
