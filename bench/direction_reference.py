@@ -63,6 +63,9 @@ def _beam_paths(path):
                 (a, b), (c, d), (e, f), (g, h) = points
                 if abs(a - c) < 0.1 and abs(e - g) < 0.1 and abs((d - b) - (h - f)) < 0.1:
                     height = d - b
+        # Some PDFs fill the page behind the notation with one large rectangle.
+        if x1 - x0 > 200 and height > 200:
+            return
         yield x0, y0, x1, y1, height
 
 
@@ -540,6 +543,15 @@ def _numbered_level(x, y, visible):
 
 def _phrase_start(name, x, y, visible):
     """Keep the position of the abbreviation and time the direction from the first word."""
+    if name == 'a-tempo':
+        for span in visible:
+            chars = span['chars']
+            if not chars or not re.fullmatch(r'\s*\(?a\s+tempo\)?\s*', ''.join(chr(c[0]) for c in chars), re.I):
+                continue
+            left, baseline = chars[0][2]
+            size = span['size']
+            if abs((left + chars[-1][3][2]) / 2 - x) < 0.1 * size and abs(y - baseline) < 0.5 * size:
+                return left
     if name in ('cresc.', 'dim.'):
         for span in visible:
             chars, size = span['chars'], span['size']
@@ -634,7 +646,17 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
-            if number:
+            if name == 'a-tempo' and x < mark['x']:
+                # A return to tempo starts at the first syllable after the held note.
+                starts = [(a, b, j, t) for previous, (a, b, j, t, _, _) in zip(events, events[1:])
+                          if j == previous[2] and t - previous[3] >= 2 and abs(x - a) < 2 * space]
+                if len(starts) == 1:
+                    aligned = starts
+            heading = (tempo and name not in ('metronome', 'a-tempo') and events
+                       and abs(events[0][0] - x) < 4 * space
+                       and any(other['mark'] == 'metronome' and abs(other['y'] - y) < space
+                               and left < other['x'] < min(x, events[0][0]) for other in marks))
+            if number or heading:
                 aligned = [(nx, ny, bar, t) for nx, ny, bar, t, _, _ in events if bar == t == 0]
             if len(aligned) != 1:
                 continue

@@ -266,11 +266,25 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual((mark['bar'], mark['onset']), (1, 0))
         self.assertEqual(assignments([dict(level, mark='cresc.')], self.spans, paths), [])
 
+    def test_return_to_tempo_above_two_notes(self):
+        chars = [(ord(c), 0, (110 + i * 5, 53), (110 + i * 5, 46, 115 + i * 5, 53))
+                 for i, c in enumerate('a tempo')]
+        spans = self.spans + [dict(font='Times', size=9, chars=chars)]
+        labels = assignments([self.tempo, dict(mark='a-tempo', x=127.5, y=50)], spans, self.paths)
+        self.assertEqual([(m['mark'], m['onset']) for m in labels], [('metronome', 0), ('a-tempo', 1)])
+
     def test_tempo_heading_with_metronome(self):
         words = dict(mark='allegro', x=45, y=48)
         equation = dict(self.tempo, x=110)
         labels = assignments([words, equation], self.spans, self.paths)
         self.assertEqual([m['mark'] for m in labels], ['allegro'])
+
+    def test_word_after_an_opening_metronome(self):
+        words = dict(mark='dynamic', x=99, y=48)
+        spans = [*self.spans[:2], _symbol('˙', 99), self.spans[-1]]
+        paths = self.lines + [self.stems[0], _line(102, 62, 102, 80), self.stems[-1]]
+        labels = assignments([self.tempo, words], spans, paths)
+        self.assertEqual([(m['mark'], m['onset']) for m in labels], [('metronome', 0), ('dynamic', 0)])
 
     def test_close_staves_and_a_shared_gap(self):
         lower = [_line(20, y, 410, y) for y in range(115, 136, 5)]
@@ -332,6 +346,14 @@ class DirectionReferenceTest(unittest.TestCase):
             self.assertEqual(mark['onset'], 1)
         self.assertEqual(assignments([self.level], heads, self.paths + [slope, block]), [])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [block]), [])
+
+    def test_page_background_preserves_note_durations(self):
+        box = (0, 0, 612, 792)
+        lines = [_line(0, 0, 612, 0), _line(612, 0, 612, 792), _line(612, 792, 0, 792), _line(0, 792, 0, 0)]
+        for items in [[('re', box)], [line['items'][0] for line in lines]]:
+            background = dict(type='f', rect=box, items=items)
+            mark, = assignments([self.level], self.spans, self.paths + [background])
+            self.assertEqual(mark['onset'], 3)
 
     def test_triplet_on_a_long_beam(self):
         spans = [self.spans[0]] + [_symbol('œ', x) for x in (80, 135, 190, 240)]
