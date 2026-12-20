@@ -689,3 +689,42 @@ def test_shared_stem_needs_ink_on_the_opposite_side():
         cv2.line(bare, (x, start), (x, end), 1, 3)
         _signed_thirds(bare, staff, row)
         assert [n['stems'][0]['direction'] for n in row] == ['up', 'down']
+
+
+def _ledger_pair():
+    layers = _scene()
+    bare, staff = layers['bare'], layers['staves'][0]
+    staff.update(rows=[152, 184, 216, 248, 280], x0=0, x1=480)
+    whole = dict(cx=240, cy=184, staff=0, place=2, stems=[], hollow=True, dot=False, tails={})
+    quarter = dict(_note(layers, 334, 120, 'up'), place=6)
+    cv2.line(bare, (190, 120), (271, 120), 1, 4)
+    cv2.ellipse(bare, (231, 108), (19, 12), 0, 0, 360, 1, 5)
+    cv2.line(bare, (245, 57), (253, 86), 1, 6)
+    cv2.line(bare, (154, 80), (163, 123), 1, 6)
+    cv2.ellipse(bare, (170, 111), (9, 10), 0, 0, 360, 1, 5)
+    return bare, staff, [whole, quarter]
+
+
+def test_a_flat_and_a_ledger_line_above_a_whole_note():
+    from scorereader.music import staff_columns
+    from scorereader.scan_signs import _flat_halves
+
+    bare, staff, row = _ledger_pair()
+    added, = _flat_halves(bare, staff, row, [])
+    assert added['sign'] == -1 and added['place'] == 7
+    row.append(added)
+    assert not list(_flat_halves(bare, staff, row, []))
+    [bar] = staff_columns(staff, row, [], 32)
+    assert sorted((n['voice'], n['length']) for n in bar[0]) == [(1, 2), (2, 4)]
+
+
+def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
+    from scorereader.scan_signs import _flat_halves
+
+    bare, staff, row = _ledger_pair()
+    assert not list(_flat_halves(bare, staff, row, [295]))
+    assert not list(_flat_halves(bare, staff, row[:1], []))
+    for left, top, right, bottom in ((140, 60, 189, 132), (228, 45, 266, 92), (180, 117, 282, 124)):
+        sample = bare.copy()
+        sample[top:bottom, left:right] = 0
+        assert not list(_flat_halves(sample, staff, row, []))

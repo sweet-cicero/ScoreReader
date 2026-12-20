@@ -779,6 +779,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         for note in list(_unprinted_sharps(bare, own, staff['space'], (bars or {}).get(st, ()))):
             note['sign'] = None
         _flat_chords(layers, own, staff)
+        heads.extend(_flat_halves(bare, staff, own, (bars or {}).get(st, ())))
         _chord_sharps(bare, staff, own, heads)
         for extra in _repeat_natural(layers, own, staff):
             heads.append(extra)
@@ -1212,24 +1213,82 @@ def _opposite_stem(layers, upper, lower, staff):
                              marks=[], beam_only=False)], tails={'up': 0})
 
 
-def _small_flat(bare, note, space):
+def _high_flat(bare, note, staff):
+    """Check the ledger line, the hollow head and the detached stem above a whole note."""
+    x, space = note['cx'], staff['space']
+    y = staff['rows'][0] - 1.5 * space
+    if y < 3 * space or x < 4 * space:
+        return None
+    left, top = round(x - 2 * space), round(y - 1.1 * space)
+    tile = bare[top:round(y + space), left:round(x + 2 * space)]
+    if not tile.size:
+        return None
+    # Close the small gaps between the rim and the ledger line.
+    width = 2 * round(0.085 * space) + 1
+    closed = cv2.morphologyEx(tile, cv2.MORPH_CLOSE, np.ones((width, width), np.uint8))
+    holes = cv2.connectedComponentsWithStats(1 - closed)[2]
+    for a, b, w, h, area in holes[1:].tolist():
+        cx, cy = left + a + w / 2, top + b + h / 2
+        if (not 0.6 * space < w < 1.35 * space or not 0.3 * space < h < 0.83 * space
+                or not 0.5 < area / (w * h) < 0.95 or abs(cx - x) > 0.65 * space
+                or abs(cy - y) > 0.28 * space or not _small_flat(bare, dict(cx=cx, cy=cy), space, ledger=True)):
+            continue
+        line = bare[round(y + 0.3 * space):round(y + 0.75 * space), round(cx - 1.25 * space):round(cx + 1.25 * space)]
+        if not line.size or np.count_nonzero(line, axis=1).max() < 1.8 * space:
+            continue
+        sx, sy = round(cx + 0.2 * space), round(cy - 2.5 * space)
+        strip = bare[sy:round(cy - 0.5 * space), sx:round(cx + 1.3 * space)]
+        if not strip.size:
+            continue
+        for u, v, dw, dh, mass in cv2.connectedComponentsWithStats(strip)[2][1:].tolist():
+            if (not 0.2 * space < dw < 0.65 * space or not 0.7 * space < dh < 2 * space
+                    or not 0.25 < mass / (dw * dh) < 0.85 or sy + v + dh < cy - space):
+                continue
+            stem = dict(direction='up', x=sx + u + dw / 2, end=sy + v, length=cy - sy - v,
+                        marks=[], beam_only=False)
+            return dict(staff=note['staff'], staff_ref=staff, cx=cx, cy=cy, place=7, sign=-1, hollow=True,
+                        x0=round(cx - 0.7 * space), x1=round(cx + 0.7 * space), y0=round(cy - 0.5 * space),
+                        y1=round(cy + 0.5 * space), hole=area / space ** 2, ledgers=[round(y + space / 2)],
+                        stems=[stem], tails={'up': 0}, dot=False, from_fragment=True, flag_ink=[])
+    return None
+
+
+def _flat_halves(bare, staff, row, edges):
+    """Look for a missing upper entry before a descending line of ledger notes."""
+    space = staff['space']
+    next_notes = [h['cx'] for h in row if h.get('stems') and round(h['place']) == 6
+                  and h['stems'][0]['direction'] == 'up']
+    if space < 12 or not next_notes:
+        return
+    for note in row:
+        if (not note['hollow'] or note.get('stems') or note.get('dot') or note['place'] > 3
+                or any(other is not note and abs(other['cx'] - note['cx']) < space for other in row)):
+            continue
+        if not any(space < x - note['cx'] < 8 * space and not any(note['cx'] < edge < x for edge in edges)
+                   for x in next_notes):
+            continue
+        if found := _high_flat(bare, note, staff):
+            yield found
+
+
+def _small_flat(bare, note, space, *, ledger=False):
     """Check for a short handwritten flat beside a hollow notehead."""
     x, y = note['cx'], note['cy']
     top, left = max(0, round(y - 2.25 * space)), max(0, round(x - 3 * space))
-    right = round(x - 0.65 * space)
+    right = round(x - (1.3 if ledger else 0.65) * space)
     patch = bare[top:round(y + space), left:right]
     if right <= left or not patch.size:
         return False
     _, labels, stats, _ = cv2.connectedComponentsWithStats(patch)
     for j, (a, b, w, h, area) in enumerate(stats[1:], 1):
         if not (a and b and a + w < patch.shape[1] and b + h < patch.shape[0]
-                and 0.4 * space < w < 0.8 * space and 1.08 * space < h < 1.8 * space
+                and 0.4 * space < w < (1.15 if ledger else 0.8) * space and 1.08 * space < h < 1.8 * space
                 and 0.26 < area / (w * h) < 0.62
                 and 1.0 * space < x - left - a - w / 2 < 2.25 * space
-                and 0.12 * space < top + b + h - y < 0.55 * space):
+                and 0.12 * space < top + b + h - y < (0.76 if ledger else 0.55) * space):
             continue
         tile = labels[b:b + h, a:a + w] == j
-        shaft = np.flatnonzero(tile[:round(h * 0.4)].any(axis=0))
+        shaft = np.flatnonzero(tile[:round(h * (0.3 if ledger else 0.4))].any(axis=0))
         if not len(shaft) or shaft[-1] >= 0.5 * w:
             continue
         _, _, stats2, centers = cv2.connectedComponentsWithStats((~tile).astype(np.uint8))
