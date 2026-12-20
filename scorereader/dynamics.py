@@ -99,7 +99,10 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
         space = (lines[4] - lines[0]) / 4
         # A scan can lose the ends of the staff lines before the last printed level.
         overhang = 2.75 if 'rows' in staff and symbol['mark'] in LEVELS else 2
-        if space <= 0 or not staff['x0'] - 2 * space <= x <= staff['x1'] + overhang * space:
+        # An indented system can have its first level in the margin beside the clef.
+        margin = 6 if ('lines' in staff and staff.get('number') == 0 and symbol['mark'] in LEVELS
+                       and lines[0] <= y <= lines[4]) else 2
+        if space <= 0 or not staff['x0'] - margin * space <= x <= staff['x1'] + overhang * space:
             continue
         side = 'above' if y < lines[2] else 'below'
         if symbol.get('placement', side) != side:
@@ -179,6 +182,17 @@ def _between_staves(staves: list[dict], symbol: dict, marks: list[dict], anchors
                     and any(not a.onset and a.voice == 2 and abs(a.x - x) < space for a in moving)):
                 return _staff(staves, dict(symbol, staff=other)) or owner
         if side == 'below' and staff['system'] != near.get('system') and symbol['mark'] in HAIRPINS:
+            # Keep a short wedge under the first of two equal beats in the bass.
+            # The next system has only a sustained chord at the same position.
+            if delta > 0.5 * space and x < symbol['x2'] < x + 8 * space:
+                chords = [p for p in anchors[other] if not p.rest and x <= p.x <= symbol['x2']]
+                if len(chords) > 1 and all(not p.onset for p in chords):
+                    duration = min(p.length for p in chords)
+                    bass = [p for p in anchors.get(i, ()) if not p.rest]
+                    if any(not a.onset and x <= a.x <= symbol['x2'] and 2 * a.length == duration
+                           and any(q.bar == a.bar and q.voice == a.voice and q.onset == q.length == a.length
+                                   and q.x > symbol['x2'] for q in bass) for a in bass):
+                        return owner
             # Keep opposing wedges in separate systems when each has its own following level.
             right = symbol['x2']
             if (any(m['mark'] in HAIRPINS and m['mark'] != symbol['mark']

@@ -7,6 +7,27 @@ from scorereader.dynamics import _staff, attach, link_repeats
 
 
 class DynamicsTest(unittest.TestCase):
+    def test_level_beside_an_indented_system(self):
+        staves = [dict(x0=x, x1=400, lines=[y + 5 * j for j in range(5)], system=i, number=n)
+                  for x, y, i, n in [(50, 100, 0, 1), (80, 160, 1, 0)]]
+        level = dict(x=54, y=168, mark='f')
+        self.assertEqual(_staff(staves, level), (1, 'above', 5))
+        self.assertEqual(_staff(staves, dict(level, y=152)), (0, 'below', 5))
+        staves[1]['number'] = 1
+        self.assertEqual(_staff(staves, level), (0, 'below', 5))
+
+    def test_short_wedge_below_a_bass_and_above_a_held_chord(self):
+        staves = [dict(x0=40, x1=400, lines=[y + 5 * j for j in range(5)], system=i, number=n)
+                  for y, i, n in [(50, 0, 0), (105, 0, 1), (160, 1, 0)]]
+        chord = [dict(x=110, voice=v, length=2, onset=0) for v in (1, 2)]
+        marks = [dict(x=90, x2=120, y=140, mark='crescendo'), dict(x=98, y=78, mark='mf')]
+        for duration, target in [(1, (1, 'below', 1)), (1.5, (2, 'above', 2))]:
+            bass = [dict(x=104, voice=1, length=duration, onset=0),
+                    dict(x=146, voice=1, length=2 - duration, onset=duration)]
+            bars = {i: [dict(notes=notes)] for i, notes in enumerate([chord, bass, chord])}
+            result = next(t for t in attach(staves, bars, marks) if t['mark'] == 'crescendo')
+            self.assertEqual((result['staff'], result['placement'], result['end_onset']), target)
+
     def test_vector_downward_stems_and_silent_upper_voice(self):
         for rest, voice in (((), 1), ((80.1,), 2), ((120,), 2)):
             staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140], gap=10, rest_x=rest)
