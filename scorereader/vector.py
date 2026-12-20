@@ -378,9 +378,9 @@ def _ttf_glyf_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
                     maestro_hits += 1
     if not cmap:
         return {}
-    # When a subset is confirmed Maestro.ttf (loca_len==828 / >=2 GID-aligned hash hits), decode any remaining
-    # rare Maestro glyphs (flat, natural, flags, rests) directly via MAESTRO_GID.
-    if maestro_hits >= 2 and loca_len == 828:
+    # Maestro has 206 glyph slots. A subset can keep the original IDs with short or long offsets.
+    # Confirm the font from two contours before using IDs for other symbols, such as flags and rests.
+    if maestro_hits >= 2 and nglyphs == 206 and loca_len == 207 * (2 if idx_fmt == 0 else 4):
         for code, gid in c2g.items():
             if code not in cmap and gid in MAESTRO_GID:
                 cmap[code] = MAESTRO_GID[gid]

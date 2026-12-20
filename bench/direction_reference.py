@@ -27,7 +27,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 }
 _NOTES = {'w': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
-_READABLE = {'Anastasia', 'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
+_READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -760,6 +760,21 @@ def _image_staves(page, geometry):
     return tops
 
 
+def _maestro_codes(span):
+    # This font subset uses the replacement character for all glyphs.
+    # Identify durations and meter symbols by their advances in thousandths of an em.
+    # A whole note and the common time symbol have the same width. The two flags also share one width.
+    symbols = {(161, 319): 'œ', (204, 328): '˙', (88, 421): 'w', (17, 155): '.', (160, 287): 'Œ',
+               (192, 317): 'Ó', (69, 421): 'c', (23, 414): '4', (25, 375): '6', (22, 375): '3',
+               (24, 342): '5', (75, 330): 'j', (44, 330): 'J'}
+    for code, gid, (x, y), box in span['chars']:
+        if code == 0xfffd:
+            width = round((box[2] - x) * 1000 / span['size'])
+            if (gid, width) in symbols:
+                code = ord(symbols[gid, width])
+        yield code, gid, (x, y), box
+
+
 def _music_spans(visible):
     """Keep the written notes and the printed number above or below a triplet."""
     aliases = _subset_fonts(visible)
@@ -767,6 +782,8 @@ def _music_spans(visible):
     for s in visible:
         name = s['font']
         font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
+        if font == 'MaestroSubset':
+            s = dict(s, chars=list(_maestro_codes(s)))
         if font in _FONTS or any(c[0] == ord('3') for c in s['chars']):
             music.append(dict(s, font=font))
     return music

@@ -51,6 +51,24 @@ class AccidentalTimingTest(unittest.TestCase):
         incomplete = [s for s in spans if s['chars'][0][2] != (92, 75)]
         self.assertEqual(add_timing([dict(self.flat, clef_pitch='G4', clef_y=85)], incomplete, []), {'rhythm': 1})
 
+    def test_subset_glyphs_and_rests_before_a_printed_flat(self):
+        from bench.direction_reference import _maestro_codes
+
+        def subset(gid, width, x, y=80):
+            half = width / 100
+            return dict(font='MaestroSubset', size=20,
+                        chars=[(0xfffd, gid, (x - half, y), (x - half, y - 8, x + half, y))])
+
+        for gid, width, char in [(88, 421, 'w'), (69, 421, 'c'), (44, 330, 'J'), (75, 330, 'j'), (75, 421, '�')]:
+            with self.subTest(gid=gid, width=width):
+                code, _, _, _ = next(_maestro_codes(subset(gid, width, 80)))
+                self.assertEqual(chr(code), char)
+        spans = [subset(9, 708, 28, 85), subset(160, 287, 50), subset(161, 319, 80),
+                 subset(68, 209, 132), subset(161, 319, 140)]
+        labels, _ = pitch_labels([self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
+        self.assertEqual(labels[0]['onset'], 2)
+
     def test_bass_octave_on_one_stem(self):
         from bench.test_direction_reference import _line
 

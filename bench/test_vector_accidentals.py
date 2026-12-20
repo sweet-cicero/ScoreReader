@@ -131,6 +131,37 @@ class VectorAccidentalsTest(unittest.TestCase):
         note, = [n for n in result['notes'] if n.get('accidental')]
         self.assertEqual((note['x'], note['step'], note['accidental']), (105, 'B', 'flat'))
 
+    def test_maestro_rest_and_flag_with_short_and_long_offsets(self):
+        import struct
+
+        # Use four synthetic glyphs. Only the two noteheads have known contours.
+        for fmt in (0, 1):
+            with self.subTest(fmt=fmt):
+                ids = [75, 160, 161, 204]
+                offsets = [sum(i < j for i in ids) * (4 if fmt else 2) for j in range(207)]
+                tables = {
+                    b'head': bytes(50) + struct.pack('>H', fmt),
+                    b'maxp': bytes(4) + struct.pack('>H', 206),
+                    b'loca': struct.pack('>207I' if fmt else '>207H', *offsets),
+                    b'glyf': b'flagrestfullhalf',
+                }
+                size = 12 + 16 * len(tables)
+                data = bytearray(struct.pack('>IH6x', 0, len(tables)))
+                for tag, table in tables.items():
+                    data.extend(struct.pack('>4s4xII', tag, size, len(table)))
+                    size += len(table)
+                data.extend(b''.join(tables.values()))
+                stream = SimpleNamespace(get_data=lambda: bytes(data))
+                font = dict(DescendantFonts=[dict(FontDescriptor=dict(FontFile2=stream))])
+                for hits in (1, 2):
+                    with patch.object(vector, 'GLYF_HASH_MAP') as symbols:
+                        symbols.get.side_effect = [None, None, 'head black', 'head half' if hits == 2 else None]
+                        glyphs = vector._ttf_glyf_map(font, is_type0=True)
+                    if hits == 2:
+                        self.assertEqual((glyphs[75], glyphs[160]), ('flag up 1', 'rest 1'))
+                    else:
+                        self.assertEqual(glyphs, {161: 'head black'})
+
     def test_incomplete_maestro_glyph_map(self):
         font = 'ABCDEF+Maestro'
         char = dict(text='A', fontname=font, x0=70, x1=78.72, size=20, y0=0, bottom=110,
