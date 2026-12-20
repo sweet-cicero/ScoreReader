@@ -34,6 +34,21 @@ class VectorRestTest(unittest.TestCase):
         self.assertEqual(rests, [dict(x=60, voice=1, length=1, onset=0)])
         self.assertEqual([n['onset'] for n in notes], [1, 1, 2, 2])
 
+    def test_shared_rest_before_an_opening_solo(self):
+        for pitch in ('C', 'G'):
+            with self.subTest(pitch=pitch):
+                notes = [_note(0, 1, 1, 'G', 4, x=80), _note(1, 1, 1, 'G', 4, x=120),
+                         _note(1, 1, 2, pitch, 4, x=120)]
+                rests = _melody_rests(notes, [20, 320], {}, {50: 1}, 10)
+                self.assertEqual(rests, [dict(x=50, voice=1, length=1, onset=0)])
+                self.assertEqual([n['onset'] for n in notes], [1, 2, 2])
+                self.assertEqual(check_exports([[dict(notes=notes, rests=rests, key=0, clef='G')]], {}), {})
+
+    def test_separate_entries_do_not_confirm_a_shared_rest(self):
+        notes = [_note(0, 2, 1, 'G', 4, x=80), _note(1, 1, 2, 'E', 4, x=120)]
+        self.assertEqual(_melody_rests(notes, [20, 320], {}, {50: 1}, 10), [])
+        self.assertEqual([n['onset'] for n in notes], [0, 1])
+
     def test_separate_heads_at_a_unison_entry(self):
         notes = [_note(0, 1, v, 'G', 4, x=100, head=dict(stems=[dict(direction=d)]))
                  for v, d in [(1, 'up'), (2, 'down')]]

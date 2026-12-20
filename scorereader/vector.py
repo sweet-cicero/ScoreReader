@@ -2395,9 +2395,9 @@ def _whole_entry(x: float, heads: list[float], rests: list[float], edges: list[f
     return first is not None and x + 0.75 * gap < first
 
 
-def _measure_rests(positions: list[float], heads: list[dict], edges: list[float], dotted=()) -> list[dict]:
-    """Keep whole rests and dotted half rests in silent measures."""
-    if not positions and not dotted:
+def _measure_rests(positions: list[float], heads: list[dict], edges: list[float], halves=()) -> list[dict]:
+    """Keep whole and half rests in silent measures."""
+    if not positions and not halves:
         return []
 
     def measure(x):
@@ -2405,11 +2405,11 @@ def _measure_rests(positions: list[float], heads: list[dict], edges: list[float]
 
     occupied = {measure(head['cx']) for head in heads}
     rests = []
-    for x in sorted([*positions, *dotted]):
+    for x in sorted([*positions, *halves]):
         bar = measure(x)
         if bar not in occupied:
             # Count the dot only after another part confirms a three-beat measure.
-            rests.append(dict(x=x, voice=1, length=Fraction(2 if x in dotted else 4)))
+            rests.append(dict(x=x, voice=1, length=Fraction(2 if x in halves else 4)))
             occupied.add(bar)
     return rests
 
@@ -2656,14 +2656,20 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
         rests = {**rests, **{x: d for x, d in centered.items()
                             if x + space < first or (d <= 1 and x > first + space)}}
     elif centered and notes:
-        # Opposite stems on one opening head confirm that both voices enter together.
+        # The two voices can share the opening head or sing together after a solo entry.
         entry = [n for n in notes if not n['onset']]
+        shared = False
         if len(entry) == 2 and {n['voice'] for n in entry} == {1, 2}:
             head = entry[0].get('head')
-            if (head and head is entry[1].get('head')
-                    and {s['direction'] for s in head.get('stems', ())} == {'up', 'down'}):
-                first = entry[0]['x']
-                rests = {**rests, **{x: d for x, d in centered.items() if x + space < first and d <= 1}}
+            shared = (head and head is entry[1].get('head')
+                      and {s['direction'] for s in head.get('stems', ())} == {'up', 'down'})
+        elif len(entry) == 1 and entry[0]['voice'] == 1:
+            lower = min((n for n in notes if n['voice'] == 2), key=lambda n: n['onset'], default=None)
+            shared = lower and any(n['voice'] == 1 and n['onset'] == lower['onset']
+                                   and abs(n['x'] - lower['x']) < 0.75 * space for n in notes)
+        if shared:
+            first = entry[0]['x']
+            rests = {**rests, **{x: d for x, d in centered.items() if x + space < first and d <= 1}}
     return _held_rests(notes, edges, rests, space)
 
 
@@ -3694,10 +3700,17 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 continue
             own = [head for head in heads if head['staff'] == index]
             clef = sys_clefs[src_idx]
-            dotted = [x for x in dotted_halves.get(index, ()) if x in centered.get(index, {})] if width >= 2 else []
+            halves = []
+            if width >= 2:
+                # A half rest can fill a short measure when the other staff starts on the same beat.
+                peers = {s['index'] for s in sys_st if s is not staff and bars[s['index']] == bars[index]}
+                for x, length in centered.get(index, {}).items():
+                    if length == 2 and (x in dotted_halves.get(index, {}) or any(
+                            h['staff'] in peers and abs(h['cx'] - x) < 0.75 * gap for h in heads)):
+                        halves.append(x)
             # A single tacet staff can have one whole rest per measure without any barlines.
             tacet = width == 1 and not own and not printed_rests.get(index)
-            silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], dotted)
+            silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], halves)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             _shared_dot(plan)
             _displaced_wholes(plan, gap)
