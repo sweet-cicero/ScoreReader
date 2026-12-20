@@ -22,7 +22,7 @@ ENGLISH_DIRECTIONS = {
     'with-awe-and-wonder': 'With awe and wonder', 'with-gentle-joy': 'With gentle joy',
     'serenely': 'Serenely', 'simply': 'Simply', 'stately': 'Stately', 'tenderly': 'Tenderly',
     'with-a-bright-serenity': 'With a bright serenity', 'with-spirit': 'With spirit',
-    'intonation': 'Intonation', 'spoken-rhythm': 'Spoken rhythm',
+    'intonation': 'Intonation', 'spoken-rhythm': 'Spoken rhythm', 'recitative': 'Recitative',
     'slowly-peacefully': 'Slowly-peacefully', 'not-too-slow-with-motion': 'Not too slow, with motion',
     'gently': 'Gently', 'gently-slower': 'Gently/Slower', 'gently-flowing': 'Gently flowing',
     'calmly': 'Calmly', 'calmly-but-not-too-slowly': 'Calmly, but not too slowly',

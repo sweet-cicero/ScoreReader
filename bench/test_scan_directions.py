@@ -26,6 +26,11 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_recitative_at_two_entries(self):
+        words = [_word('Recitative', width=86), _word('Recitative', y=170, width=86)]
+        marks = self.read(words, words)
+        self.assertEqual([(m['mark'], m['staff']) for m in marks], [('recitative', 0), ('recitative', 1)])
+
     def test_pass_heading_starts_after_the_opening_response(self):
         words = [_word(t, x=150 + j * 50) for j, t in enumerate(('First', 'and', 'second', 'times'))]
         staff = _staff(100)

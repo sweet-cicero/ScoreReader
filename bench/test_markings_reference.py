@@ -46,7 +46,7 @@ class ReferenceTest(unittest.TestCase):
     def test_english_direction_at_the_first_note(self):
         staff = _run('Maestro', '%', y=110)
         for text, name in [('Evenly', 'evenly'), ('With joyful dignity', 'with-joyful-dignity'),
-                           ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit')]:
+                           ('Recitative', 'recitative'), ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit')]:
             cue = _run('Times-Italic', text, x=70, size=12)
             item, = _page([staff, cue])['marks']
             self.assertEqual(item['mark'], name)

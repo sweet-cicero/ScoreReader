@@ -108,7 +108,7 @@ class TempoWordsTest(unittest.TestCase):
 
     def test_english_opening_and_spoken_rhythm(self):
         for text, mark in [('Evenly', 'evenly'), ('Evenly with forward motion', 'evenly-with-forward-motion'),
-                           ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit'),
+                           ('Recitative', 'recitative'), ('(Spoken rhythm)', 'spoken-rhythm'), ('With spirit!', 'with-spirit'),
                            ('Sing softly as though spoken', 'sing-softly-as-though-spoken'),
                            ('Not too slow, with motion', 'not-too-slow-with-motion')]:
             with self.subTest(text=text):

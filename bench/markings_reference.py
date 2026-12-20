@@ -121,7 +121,7 @@ _ENGLISH_TEMPO = {
     'evenly', 'evenly with forward motion', 'festively', 'with energy', 'not hurriedly', 'tranquil',
     'with joyful dignity', 'sing softly as though spoken', 'with awe and wonder', 'with gentle joy',
     'serenely', 'simply', 'stately', 'tenderly', 'with a bright serenity', 'with spirit',
-    'intonation', 'spoken rhythm', 'slowly peacefully', 'not too slow with motion',
+    'intonation', 'spoken rhythm', 'recitative', 'slowly peacefully', 'not too slow with motion',
     'not fast', 'not too slowly', 'slowly', 'with motion', 'with stately motion',
     'with expression', 'freely and boldly',
     'calmly', 'calmly but not too slowly', 'lively', 'joyfully', 'joyously',
