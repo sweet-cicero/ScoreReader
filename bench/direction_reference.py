@@ -27,7 +27,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 }
 _NOTES = {'w': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
-_READABLE = {'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
+_READABLE = {'Anastasia', 'Maestro', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -378,7 +378,7 @@ def _events(spans: list[dict], geometry, staff, short=()):
     clefs, heads, blockers, dots = [], [], [], []
     rests, symbols, digits, threes = [], [], [], []
     cue = False
-    previous = set()
+    previous, printed, cues = set(), set(), []
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
                   and 3.2 <= s['size'] / space <= 4.15
@@ -392,6 +392,10 @@ def _events(spans: list[dict], geometry, staff, short=()):
                               if code == ord('3') and top - 6 * space < y < bottom + 6 * space)
             continue
         for code, gid, (x, y), box in span['chars']:
+            if font == 'Anastasia' and code == ord('='):
+                if y < top:
+                    printed.add(round(y, 1))
+                continue
             # SMuFL flags start at the stem tip. Legacy fonts offset the flag by one staff space.
             if code in (0xe240, 0xe241) and font in _READABLE:
                 sign = 1 if code == 0xe240 else -1
@@ -432,7 +436,18 @@ def _events(spans: list[dict], geometry, staff, short=()):
                 dots.append((center, y))
                 symbols.append((center, y, 0))
             elif ch in _FLAGS and font in _READABLE:
-                symbols.append((center, y, _FLAGS[ch]))
+                sign = _FLAGS[ch]
+                if font == 'Anastasia':
+                    # Encore puts the flag at the origin of the notehead. Check the side of its stem.
+                    stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < 0.1 * space
+                             and abs(a - x - (1.2 * space if sign > 0 else 0)) < 0.1 * space]
+                    if len(stems) != 1:
+                        blockers.append(x)
+                        continue
+                    edge, start, end = stems[0]
+                    center = edge + 0.6 * space
+                    y = (start if sign > 0 else end) + sign * space
+                symbols.append((center, y, sign))
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
             # A dot can change a duration. Other known marks leave the rhythm unchanged.
@@ -440,11 +455,17 @@ def _events(spans: list[dict], geometry, staff, short=()):
                 continue
             elif kind == 'head':
                 cue = True
-                blockers.append(center - 1.4 * space)
+                if font == 'Anastasia' and ch in ('w', '˙') and size < 3.2 * space:
+                    cues.append((center, y, ch))
+                else:
+                    blockers.append(center - 1.4 * space)
             elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
                 blockers.append(center)
     # A missing set of staff lines must not change the staff numbers below it.
-    if len(previous) != staff or len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
+    # Encore can use a short staff without a clef for the end of a phrase.
+    if len(previous) != staff and not (len(previous) < staff == len(printed)):
+        return
+    if len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
         return
     heads.sort(key=lambda head: head[:2])
     if heads[0][0] <= clefs[0]:
@@ -463,6 +484,20 @@ def _events(spans: list[dict], geometry, staff, short=()):
         notes = [h for h in heads if start < h[0] < end]
         limits = [x for x in blockers if start <= x < end]
         pauses = [r for r in rests if start < r[0] < end]
+        for x, y, ch in cues:
+            if not start < x < end or any(abs(a - x) < 0.5 * space for a, _, _ in notes):
+                continue
+            # An ison can start at a rest or before the first syllable in this measure.
+            if ch == 'w' and (any(abs(a - x) < 0.5 * space for a, _ in pauses)
+                              or any(a > x and d != 4 for a, _, d in notes)):
+                continue
+            # A lower half note can start beside the first of two upper quarter notes.
+            if (ch == '˙' and len(notes) >= 2 and 0 < notes[0][0] - x < 1.5 * space
+                    and all(d == 1 and b < y for _, b, d in notes[:2])
+                    and any(0.3 * space < x - a < 0.5 * space and abs(b - y) < 0.1 * space
+                            and c - b > 2 * space for a, b, c in strokes)):
+                continue
+            limits.append(x - 1.4 * space)
         signs = [s for s in symbols if start < s[0] < end]
         for x, y, onset, count in _attacks(notes, strokes, beams, limits, space, split, pauses, signs, threes):
             yield x, y, bar, onset, start, count
@@ -608,12 +643,112 @@ def _music_spans(visible):
     return music
 
 
+def _music_geometry(visible, paths):
+    """Read five-line staff glyphs and stem segments in Encore scores."""
+    music = _music_spans(visible)
+    if not any(s['font'] == 'Anastasia' for s in music):
+        return music, list(_staves(paths))
+    normalized, staves, stems, upright, notes = _encore_symbols(music)
+    if not staves:
+        return music, list(_staves(paths))
+    return normalized, _encore_staves(staves, stems, upright, notes, paths)
+
+
+def _encore_symbols(music):
+    """Separate the staff and stem glyphs from the clefs and notes."""
+    staves, stems, upright = {}, {}, set()
+    notes = []
+    normalized = []
+    for span in music:
+        if span['font'] != 'Anastasia':
+            normalized.append(span)
+            continue
+        size, chars = span['size'], []
+        space = size / 4
+        for code, gid, (x, y), box in span['chars']:
+            char = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
+            if char == '=':
+                staff = staves.setdefault((round(y, 1), round(size, 1)), [])
+                if not staff:
+                    chars.append((ord(char), gid, (x, y), box))
+                staff.append((x, box[2]))
+                continue
+            if char in ('«', '»', 'Ç', 'È'):
+                up = char in ('«', 'Ç')
+                edge = box[2] if up else x
+                stems.setdefault((round(edge, 1), up, space), []).append(y)
+                continue
+            if char == 'l' or (char in ('Ó', '”') and abs((box[2] - x) / size - 0.455) < 0.002):
+                upright.add((x, y - size, y))
+                continue
+            if char == '{' and abs((box[2] - x) / size - 0.126) < 0.002:
+                continue
+            if char in '_“¬L':
+                continue
+            if char in '&?':
+                # The glyph starts on the bottom staff line. Use the pitch line of the clef.
+                y -= space if char == '&' else 3 * space
+            if char in ('ˆ', 'ö', 'Ï'):
+                char = 'œ'
+            elif char == 'ú':
+                char = '˙'
+            if char in _NOTES:
+                notes.append((x, y))
+            chars.append((ord(char), gid, (x, y), box))
+        if chars:
+            normalized.append(dict(span, chars=chars))
+    return normalized, staves, stems, upright, notes
+
+
+def _encore_staves(staves, stems, upright, notes, paths):
+    """Join adjacent stem segments and locate each staff in page coordinates."""
+    for (x, up, space), segments in stems.items():
+        groups = []
+        for y in sorted(set(segments)):
+            if not groups or y - groups[-1][-1] > 1.1 * space:
+                groups.append([])
+            groups[-1].append(y)
+        for group in groups:
+            first, last = group[0], group[-1]
+            if last - first >= 1.05 * space:
+                upright.add((x, first - space if up else first, last if up else last + space))
+    # An Encore slur can have a filled rectangle within the extent of the curve.
+    curves = [p['rect'] for p in paths if p['type'] == 's' and any(item[0] == 'c' for item in p['items'])]
+    beams = [beam for path in paths for beam in _beam_paths(path)
+             if not (path['items'][0][0] == 're' and any(
+                 max(abs(a - b) for a, b in zip(beam, curve)) < 1.2 for curve in curves))]
+    # A brace can join staves with barlines that the PDF draws as paths.
+    for path in paths:
+        if path['type'] != 's':
+            continue
+        for item in path['items']:
+            if item[0] == 'l':
+                _, (x, y), (end, low) = item
+                if abs(x - end) < 0.15 and abs(low - y) > 6:
+                    upright.add((x, min(y, low), max(y, low)))
+    geometry = []
+    vertical = sorted(upright)
+    for (bottom, size), pieces in sorted(staves.items()):
+        left, right = min(x for x, _ in pieces), max(x for _, x in pieces)
+        if right - left < 2 * size:
+            continue
+        # The clef and the key can stand on a separate length of staff before the opening barline.
+        top = bottom - size
+        lines = vertical
+        pieces.sort()
+        for (_, end), (start, _) in zip(pieces, pieces[1:]):
+            if start - end > size and not any(x < start and top - size < y < bottom + size for x, y in notes):
+                lines = [(x, a, b) for x, a, b in lines
+                         if not (start <= x < start + size and abs(top - a) < 0.3 and abs(bottom - b) < 0.3)]
+        geometry.append((top, left, right, size / 4, lines, beams))
+    return geometry
+
+
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False,
                 page=None) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
-    spans = _music_spans(visible)
-    staves = list(_staves(paths))
+    spans, staves = _music_geometry(visible, paths)
     short = _short_barlines(staves, spans)
     images = _image_staves(page, staves)
     if notes:

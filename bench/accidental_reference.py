@@ -347,8 +347,7 @@ def add_timing(labels, spans, paths, page=None):
     from bench import direction_reference as rhythm
 
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
-    music = rhythm._music_spans(visible)
-    geometry = list(rhythm._staves(paths))
+    music, geometry = rhythm._music_geometry(visible, paths)
     images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
     events, heads, signs = {}, {}, []

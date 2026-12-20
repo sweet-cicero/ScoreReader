@@ -12,7 +12,7 @@ The last command reads each page that has a pitch reference.
 
 ```sh
 python -m bench.markings_reference out/antiochian-music --workers 2 --output out/pitch/marks.jsonl
-python -m bench.accidental_reference out/pitch/marks.jsonl --out out/pitch/labels.jsonl
+python -m bench.accidental_reference out/pitch/marks.jsonl --timing --out out/pitch/labels.jsonl
 python -m bench.audit_markings out/pitch/labels.jsonl --pitch-reference out/pitch/labels.jsonl \
     --mode auto --split-voices --jobs 2 --out out/pitch/exports.jsonl
 ```
@@ -26,9 +26,13 @@ If the reader skips a selected page with pitch labels, the audit reports a page 
 The `skipped` count includes these labels in the pitch total.
 
 The PDF determines the sign, the pitch, the alteration, and the target notehead.
-The reader supplies the position of the exported event in the score.
-If a label supplies a staff, bar, voice, or onset, the audit also checks each supplied field.
-The generated PDF labels alone do not establish event timing or voice.
+With `--timing`, the reference also reads the staff lines, clefs, barlines, rests, stems, beams, and flags.
+In Encore scores, the reference uses the Anastasia font to locate the printed staff and to join stem segments.
+It counts a clear attack from the preceding barline in quarter notes.
+It adds the staff, bar, voice, and onset only when the notation identifies the event.
+The audit checks each supplied field against the event that the reader exports.
+If the rhythm is unclear, the label still checks the pitch.
+Use the `timed` count to measure timing coverage. A pitch check alone cannot confirm the timing.
 For manual labels, measure the full five-line staff height in the same units as the coordinates.
 Use this height for `size`. Measure the target position at the notehead center.
 The reference excludes signs that occur only in images. It does not count key signatures as local accidentals.

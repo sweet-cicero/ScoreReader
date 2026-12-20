@@ -26,6 +26,31 @@ class AccidentalTimingTest(unittest.TestCase):
             self.assertEqual(add_timing(labels, self.spans, self.paths + edges), {'timed': 1})
             self.assertEqual([labels[0][k] for k in ('staff', 'bar', 'onset', 'voice')], [0, bar, onset, 1])
 
+    def test_encore_stem_segments_and_an_ison_after_a_short_staff(self):
+        def glyph(ch, x, y=80, size=20):
+            return dict(symbol(ch, x, y, size), font='Anastasia')
+
+        def staff(start, end, bottom):
+            return [dict(font='Anastasia', size=20,
+                         chars=[(ord('='), 0, (x, bottom), (x, bottom - 20, x + 20, bottom))])
+                    for x in range(start, end, 20)]
+
+        # The short staff above the clef has no clef of its own.
+        spans = staff(120, 180, 40) + staff(20, 40, 90) + staff(70, 180, 90)
+        spans.extend([glyph('&', 28, 90), glyph('l', 79, 90), glyph('w', 82, 90, 14),
+                      glyph('ˆ', 95), glyph('j', 95), glyph('b', 132), glyph('\uf0f6', 140)])
+        for x in (95, 140):
+            spans.extend(glyph('«', x, y) for y in (80, 75, 70, 68))
+        from bench.test_direction_reference import _line
+
+        for paths, bar, onset in [([], 0, 0.5), ([_line(115, 70, 115, 90)], 1, 0)]:
+            labels = [dict(self.flat, clef_pitch='G4', clef_y=85)]
+            self.assertEqual(add_timing(labels, spans, paths), {'timed': 1})
+            self.assertEqual([labels[0][k] for k in ('staff', 'bar', 'onset', 'voice')], [1, bar, onset, 1])
+        # A gap in the stem prevents a duration check.
+        incomplete = [s for s in spans if s['chars'][0][2] != (92, 75)]
+        self.assertEqual(add_timing([dict(self.flat, clef_pitch='G4', clef_y=85)], incomplete, []), {'rhythm': 1})
+
     def test_unison_with_two_signs(self):
         from bench.test_direction_reference import _line
 
