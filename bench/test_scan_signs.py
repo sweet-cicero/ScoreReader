@@ -630,6 +630,50 @@ def _third(layers, sign):
     return [upper, lower]
 
 
+def test_only_the_note_on_the_ledger_line_takes_the_natural():
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    top = _note(layers, 210, 32, 'up')
+    top.update(sign=0, x0=194, x1=226, y0=18, y1=46)
+    middle = _note(layers, 240, 32, 'down')
+    bottom = _note(layers, 240, 64, 'down')
+    middle['stems'] = bottom['stems']
+    row = [top, middle, bottom]
+    cv2.line(bare, (181, 32), (263, 32), 1, 3)
+    cv2.ellipse(bare, (240, 32), (18, 14), -20, 0, 360, 1, -1)
+    _signed_thirds(bare, staff, row)
+    assert top['sign'] == 0 and top['place'] == 6
+    cv2.ellipse(bare, (210, 16), (18, 14), -20, 0, 360, 1, -1)
+    _signed_thirds(bare, staff, row)
+    assert [h['place'] for h in row] == [7, 6, 4]
+    assert [h.get('sign') for h in row] == [None, 0, None]
+    assert top['cy'] == 16 and top['stems'][0]['length'] == 64
+    assert middle['stems'] == bottom['stems']
+
+
+def test_two_stems_above_a_sharp_require_ink_on_the_ledger_line():
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    upper = _note(layers, 240, 192, 'up')
+    lower = _note(layers, 224, 230, 'up')
+    lower.update(sign=1, x0=207, x1=241, y0=215, y1=245)
+    upper['stems'].extend(_note(layers, 240, 224, 'down')['stems'])
+    row = [upper, lower]
+    cv2.line(bare, (205, 224), (270, 224), 1, 3)
+    _signed_thirds(bare, staff, row)
+    assert len(upper['stems']) == 2
+    cv2.ellipse(bare, (240, 224), (18, 14), -20, 0, 360, 1, -1)
+    _signed_thirds(bare, staff, row)
+    assert [(h['place'], h['stems'][0]['direction']) for h in row] == [(-4, 'up'), (-6, 'down')]
+    assert lower['sign'] == 1 and lower['cx'] == upper['cx']
+    assert lower['stems'][0]['length'] == 80
+    assert len(upper['stems']) == 1
+
+
 def test_the_lower_accidental_stays_on_the_down_stem():
     from scorereader.music import staff_columns
     from scorereader.scan_signs import _signed_thirds

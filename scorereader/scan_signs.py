@@ -746,6 +746,61 @@ def _touching_melody(bare, staff, row):
                     stems=[dict(stem, length=cy - stem['end'])], tails={'up': 0}, ledgers=[], flag_ink=[])
 
 
+def _ledger_voices(bare, staff, row, head):
+    """Check the ink when a ledger line connects two voices."""
+    stems = head.get('stems') or ()
+    if len(stems) != 1 or stems[0]['direction'] != 'up' or head['hollow'] or head.get('dot'):
+        return
+    place = round(head['place'])
+    if abs(place) < 6 or place % 2 or any(head.get('tails', {}).values()):
+        return
+    space = staff['space']
+    x, y = head['cx'], staff['rows'][2] - place * space / 2
+
+    if (x < space or x + 2 * space > bare.shape[1] or y < space or y + space > bare.shape[0]
+            or stems[0].get('end') is None or stems[0]['end'] > y - 1.5 * space
+            or not {'x0', 'y0', 'x1', 'y1'} <= head.keys()):
+        return
+
+    def ink(cx, top, bottom):
+        x0, x1 = round(cx - 0.26 * space), round(cx + 0.26 * space)
+        y0, y1 = round(y + top * space), round(y + bottom * space)
+        return bare[y0:y1, x0:x1].mean()
+
+    for other in row:
+        dx = (other['cx'] - x) / space
+        if (not 0.2 < dx < 1.35 or other['hollow'] or other.get('sign') is not None
+                or other.get('dot') or any(other.get('tails', {}).values())):
+            continue
+        sides = {s['direction']: s for s in (other.get('stems') or ())}
+        down = sides.get('down')
+        if not down or down.get('end') is None or down['end'] < y + 1.6 * space:
+            continue
+        if (place > 0 and head['sign'] == 0 and round(other['place']) == place
+                and dx > 0.62 and 'up' not in sides):
+            # A second has one head on each side of the stems. Only the right head is on the line.
+            if ink(x, -0.76, -0.39) < 0.75 or ink(other['cx'], -0.27, 0.26) < 0.75:
+                continue
+            if ink(x, 0.17, 0.43) > 0.18:
+                continue
+            _raise_note(head, staff, place + 1)
+            head.update(sign=None, stems=[dict(stems[0], length=head['cy'] - stems[0]['end'])])
+            other['sign'] = 0
+            return
+        if (place < 0 and head['sign'] == 1 and round(other['place']) == place + 2 and dx < 0.76 and 'up' in sides
+                and down.get('x') is not None and 0.3 * space < other['cx'] - down['x'] < 0.85 * space
+                and abs(head['cy'] - y) < 0.35 * space):
+            # The reader can follow the ledger line to the sharp and take the upper stem twice.
+            if ink(other['cx'], -0.21, 0.28) < 0.8:
+                continue
+            _raise_note(head, staff, place)
+            shift = round(other['cx'] - x)
+            head.update(cx=other['cx'], x0=head['x0'] + shift, x1=head['x1'] + shift,
+                        stems=[dict(down, length=down['end'] - y)], tails={'down': 0})
+            other.update(stems=[sides['up']], tails={'up': 0})
+            return
+
+
 def _signed_thirds(bare, staff, row):
     """Assign the two outer stems to the two notes of a third."""
     space = staff['space']
@@ -754,6 +809,7 @@ def _signed_thirds(bare, staff, row):
     for head in row:
         if head.get('sign') is None:
             continue
+        _ledger_voices(bare, staff, row, head)
         pair = [n for n in row if abs(n['cx'] - head['cx']) < 0.45 * space]
         if len(pair) != 2:
             continue
