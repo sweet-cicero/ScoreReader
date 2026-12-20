@@ -445,12 +445,59 @@ def _broken_quarter(bare, staff, left, right):
                     middle=(v - 2) / 16, kind='quarter', length=Fraction(1), hand_zig=True)
 
 
+def _zigzag_quarter(bare, staff, left, right):
+    """Find a handwritten quarter rest when the staff lines split its strokes."""
+    space, y = staff['space'], staff['rows'][2]
+    if not 5 * space < right - left < 12 * space or y < 2 * space:
+        return
+    a, b = round(left + 1.25 * space), round(right - 1.25 * space)
+    top = round(y - 1.7 * space)
+    strip = bare[top:round(y + 2.25 * space), a:b]
+    if not strip.size:
+        return
+    cols = np.flatnonzero(strip.any(axis=0))
+    if not cols.size:
+        return
+    for band in np.split(cols, np.flatnonzero(np.diff(cols) > 0.2 * space) + 1):
+        start, stop = int(band[0]), int(band[-1]) + 1
+        if not 0.8 * space < stop - start < 1.7 * space or not start or stop == b - a:
+            continue
+        piece = strip[:, start:stop]
+        v, u = np.nonzero(piece)
+        upper, lower = v.min(), v.max() + 1
+        height = lower - upper
+        if (not 2.15 * space < height < 3.4 * space or not 0.45 * space < y - top - upper < 1.5 * space
+                or not 0.35 * space ** 2 < len(u) < 1.35 * space ** 2
+                or np.count_nonzero(piece, axis=0).max() > 1.6 * space
+                or np.count_nonzero(piece.any(axis=1)) < 0.85 * height):
+            continue
+        # Check both turns to the right and the long descending tail to the left.
+        segments = (v - upper) * 14 // height
+        count = np.bincount(segments, minlength=14)
+        if np.any(count == 0):
+            continue
+        center = np.bincount(segments, weights=u) / count / space
+        peak, trough, turn = max(center[1:4]), min(center[4:7]), max(center[7:10])
+        if (peak - center[0] < 0.28 or peak - trough < 0.19 or turn - trough < 0.15
+                or turn - center[-1] < 0.5 or center[-1] > trough - 0.22
+                or np.any(np.diff(center[9:]) > 0.08)):
+            continue
+        x = a + (start + stop) / 2
+        return dict(x=x, x0=a + start, x1=a + stop, top=top + int(upper), bottom=top + int(lower),
+                    middle=float((top + (upper + lower) / 2 - y) / space), kind='quarter',
+                    length=Fraction(1), hand_zig=True)
+
+
 def before_accidentals(layers, staff, index, row, rests):
     """Find a rest that separates a note and a printed accidental on an unbarred staff."""
     for a, b in zip(row, row[1:]):
-        if b.get('sign') is None or any(r['staff'] == index and a['cx'] < r['x'] < b['cx'] for r in rests):
+        if any(r['staff'] == index and a['cx'] < r['x'] < b['cx'] for r in rests):
             continue
-        rest = _broken_quarter(layers['bare'], staff, a['cx'], b['cx'])
+        rest = None
+        if b.get('sign') is not None:
+            rest = _broken_quarter(layers['bare'], staff, a['cx'], b['cx'])
+        if not rest and layers.get('_handwritten_page') and not b.get('hollow'):
+            rest = _zigzag_quarter(layers['bare'], staff, a['cx'], b['cx'])
         if rest:
             rests.append(dict(rest, staff=index))
 

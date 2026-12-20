@@ -65,3 +65,24 @@ def test_beam_below_a_staff_line_before_a_sharp():
     cv2.line(bare, (201, 81), (225, 88), 1, 2)
     beams._interrupted_beam(bare, notes, staff)
     assert notes[-2]['tails']['up'] == 1
+
+
+def test_handwritten_quarter_rest_between_two_unsigned_notes():
+    staff, bare = _staff()
+    layers = dict(staves=[staff], bare=bare, _handwritten_page=True)
+    heads = [dict(staff=0, cx=x) for x in (78, 200)]
+    pauses = []
+    cv2.polylines(bare, [np.int32([(136, 80), (147, 89), (132, 100), (147, 100), (130, 126)])], False, 1, 2)
+    bare[96:98] = 0
+    bare[112] = 0
+    beams._unbarred(layers, heads, {}, pauses)
+    beams._unbarred(layers, heads, {}, pauses)
+    rest, = pauses
+    assert abs(rest['x'] - 139) < 3 and rest['length'] == 1
+    # A flat has a vertical stroke instead of a zigzag.
+    bare.fill(0)
+    cv2.line(bare, (134, 80), (134, 124), 1, 2)
+    cv2.ellipse(bare, (140, 112), (7, 10), 20, 0, 360, 1, 2)
+    pauses.clear()
+    beams._unbarred(layers, heads, {}, pauses)
+    assert not pauses
