@@ -1327,6 +1327,32 @@ def _distinct_sections(starts: list[dict], staves: list[dict]) -> bool:
     return True
 
 
+def _clef_changes(staves: list[dict], starts: list[dict], key: int) -> dict[int, str]:
+    """Check changes between a choir, a trio, and a single staff in the same key."""
+    if not key or not KEY_SYSTEM:
+        return {}
+    widths = Counter(staff['system'] for staff in staves)
+    changes = {}
+    for slot in (0, 1):
+        own = [i for i, staff in enumerate(staves) if staff['number'] == slot]
+        # A damaged clef can resemble a different sign. Check the heights of the key signs too.
+        clear = {i: starts[i]['clef'] for i in own
+                 if starts[i]['key'] == key and starts[i]['clef']
+                 and starts[i]['clef'] == starts[i]['key_clef']
+                 and starts[i].get('miss', 1) <= KEY_SYSTEM}
+        if set(clear.values()) != {'F', 'G'}:
+            continue
+        changes.update(clear)
+        # A single bass line can precede pairs of staves. Keep each layout separate.
+        if slot == 0 and set(widths.values()) == {1, 2}:
+            for i in own:
+                width = widths[staves[i]['system']]
+                confirmed = {c for j, c in clear.items() if widths[staves[j]['system']] == width}
+                if confirmed == {starts[i]['clef']}:
+                    changes[i] = starts[i]['clef']
+    return changes
+
+
 def divided_choir(staves: list[dict], starts: list[dict]) -> list[int] | None:
     """Keep the bass in the same part when the treble voices use separate staves."""
     groups = {}
@@ -1599,6 +1625,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
                 slot_clefs[n] = 'G'
     _section_clefs(starts, staves, slot_clefs)
     divided = divided_choir(staves, starts) if width == 3 else None
+    changes = _clef_changes(staves, starts, key) if width == 2 else {}
     clefs, ends = [], []
     # A clef that the copy lost still takes its room: as much as the clefs that the page shows, from the staff's left end.
     rooms = [(start['x1'] - start['left']) / staff['space'] for start, staff in zip(starts, staves) if start['clef']]
@@ -1606,7 +1633,7 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     kind = 'sharp' if key > 0 else 'flat'
     seen = []          # for each staff: (where its notes begin, what shows it: 'key', 'clef' or None)
     for index, (start, staff) in enumerate(zip(starts, staves)):
-        clefs.append('GGF'[divided[index]] if divided else slot_clefs[staff['number']])
+        clefs.append('GGF'[divided[index]] if divided else changes.get(index, slot_clefs[staff['number']]))
         # Where the notes of this staff begin: after its own key signature when it shows the page's key; if not,
         # after the room that the page's key signature takes.
         own = [found for (clef, sort), (found, _) in start['chains'].items() if sort == kind and len(found) >= abs(key)] if key else []

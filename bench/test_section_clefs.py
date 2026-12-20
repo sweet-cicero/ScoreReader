@@ -58,6 +58,27 @@ class SectionClefTest(unittest.TestCase):
         shapes[-1]['over'] = 2.4
         self.assertEqual(self.read(shapes, 6), 'GGGFGF')
 
+    def test_trio_in_the_same_key_as_the_choir(self):
+        shapes = self.shapes('GFGGGGGF')
+        for s in shapes:
+            s.update(key=-2, key_clef=s['clef'], miss=0.2,
+                     chains={(s['clef'], 'flat'): ([dict(x0=55, x1=65), dict(x0=65, x1=75)], 0)})
+        with patch.object(starts, 'KEY_PLACES', False):
+            self.assertEqual(self.read(shapes, 2), 'GFGGGGGF')
+            for i in (3, 5):
+                shapes[i]['miss'] = 0.9
+            self.assertEqual(self.read(shapes, 2), 'GFGFGFGF')
+
+    def test_single_bass_staff_before_treble_and_bass(self):
+        shapes = self.shapes('FFGFGF')
+        for s in shapes:
+            s.update(key=-1, key_clef=s['clef'], miss=0.1)
+        shapes[4].update(key=-4, key_clef='F')
+        staves = [dict(system=j, number=i) for j, width in enumerate((1, 1, 2, 2)) for i in range(width)]
+        self.assertEqual(starts._clef_changes(staves, shapes, -1), {0: 'F', 1: 'F', 2: 'G', 4: 'G'})
+        shapes[2]['key_clef'] = 'F'
+        self.assertEqual(starts._clef_changes(staves, shapes, -1), {})
+
     def test_hymns_with_different_clefs_and_keys(self):
         shapes = self.shapes('GF' + 'GG' * 2)
         staves = []
