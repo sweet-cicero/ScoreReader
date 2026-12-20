@@ -14,6 +14,7 @@ The step needs pdfplumber (pure Python). read_pdf_page() gives the same kind of 
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from fractions import Fraction
 from typing import NamedTuple
@@ -3699,6 +3700,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         held_rests.setdefault(index, {}).update(shared)
     notes = []
     note_pairs: list[tuple[dict, dict]] = []
+    second_ison = {}
     holding = {}        # the ison mark that holds, from one line of a chant page to the next
     has_ison = width == 1 or any('scan' in st and len(st['scan']['parts']) == 2 for st in staves)
     sys_ids = sorted({staff['system'] for staff in staves})
@@ -3833,9 +3835,18 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     })
             pauses_by_bar = [_melody_rests(bar, bars[index], held_rests.get(index, {}),
                                            centered.get(index, {}) if len(sys_st) == 1 else {}, gap) for bar in melody]
-            ison = held(melody, marks, lambda event: build_staff(
-                staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]],
-            )[0][0], gap, holding) if width == 1 else []
+
+            def cue_pitch(event):
+                return build_staff(staff, [], [], clef, key_at(event['x']), gap, [[[dict(event, voice=1)]]])[0][0]
+
+            ison = held(melody, marks, cue_pitch, gap, holding) if width == 1 else []
+            if width == 1 and (second_ison or any('second_ison' in m for row in marks for m in row)):
+                # Two simultaneous isons can hold different pitches until the next cue.
+                cues = [[dict(m.get('second_ison', {'stop_ison': True}), x=m['x']) for m in row] for row in marks]
+                harmony = held(melody, cues, cue_pitch, gap, second_ison)
+                for bar, extra in zip(ison, harmony, strict=True):
+                    bar.extend(extra)
+                    bar.sort(key=lambda n: n['onset'])
             for number, bar in enumerate(melody):
                 pauses = pauses_by_bar[number]
                 if number < len(opening):
@@ -4387,6 +4398,22 @@ def _separate_last_sixteenth(bar, gap):
             bar[i:i + 1] = [[first], [second]]
 
 
+def _verse_ison(cue: dict, following: list[dict], gap: float) -> bool:
+    """Keep each verse number with its first syllable when the number sits below an ison."""
+    if len(following) != 1 or following[0]['stem_x'] is None or following[0]['x'] - cue['x'] >= 3 * gap:
+        return False
+    numbers = {i: t for i, t, _ in cue['head'].get('lyrics_all', ())}
+    head = following[0]['head']
+    words = head.get('lyrics_all', ())
+    if (not numbers or not all(re.fullmatch(r'\d+\.', t) for t in numbers.values())
+            or not numbers.keys() <= {i for i, _, _ in words}):
+        return False
+    head['lyrics_all'] = [(i, f'{numbers[i]} {t}' if i in numbers else t, kind) for i, t, kind in words]
+    if 1 in numbers:
+        head['lyric'] = head['lyrics_all'][0][1]
+    return True
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -4426,8 +4453,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 previous = bar[place - 1][0]
                 high = max(bare, key=lambda event: event['place'])
                 # The octave pair can start one step below the opening syllable.
-                opening = (place == 1 and previous['head'].get('lyric') and previous['place'] == high['place'] + 1
-                           and len(bar) > 2 and len(bar[2]) == 1 and bar[2][0]['stem_x'] is not None)
+                opening = (place == 1 and previous['place'] == high['place'] + 1
+                           and len(bar) > 2 and len(bar[2]) == 1 and bar[2][0]['stem_x'] is not None
+                           and (previous['head'].get('lyric') or previous['head'].get('lyrics_all')))
                 if (previous['stem_x'] is not None and high['place'] == low['place'] + 7
                         and (previous['place'] == high['place'] or opening) and high['x'] - previous['x'] < 2.2 * gap):
                     found.append(dict(low, x=previous['x']))
@@ -4438,6 +4466,32 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
+            if (len(column) == 2 and len(bare) == 1 and low['head'].get('breve')
+                    and not low['head'].get('lyrics_all') and not low['head'].get('lyric')
+                    and any(n['stem_x'] is not None for n in column) and found
+                    and any(n.get('head', {}).get('breve') for n in found)):
+                # A later ison can align with a note in a passage with double stems.
+                anchor = next(n for n in column if n is not low)
+                found.append(dict(low, x=anchor['x']))
+                column.remove(low)
+                continue
+            if len(column) == 1 and low['head'].get('breve'):
+                if not place and _verse_ison(low, following, gap):
+                    found.append(low)
+                    column.clear()
+                    continue
+                if (place and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
+                        and len(bar[place - 1]) == 1):
+                    previous = bar[place - 1][0]
+                    if (previous['stem_x'] is not None and previous['place'] == low['place']
+                            and 1.3 * gap < low['x'] - previous['x'] < 2.45 * gap):
+                        # A breve beside the same pitch starts with the syllable to its left.
+                        if found and abs(found[-1]['x'] - previous['x']) < 0.2 * gap:
+                            found[-1]['second_ison'] = low
+                        else:
+                            found.append(dict(low, x=previous['x']))
+                        column.clear()
+                        continue
             if _encore_ison(bare, column, following, gap):
                 for event in bare:
                     column.remove(event)

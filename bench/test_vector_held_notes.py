@@ -36,6 +36,52 @@ def test_octave_ison_below_the_opening_note():
     assert high in plan[0][1]
 
 
+def test_breve_after_the_same_pitch():
+    first = _event(80, -4, 83, lyric='Al')
+    lower = _event(80, -9, None, breve=True)
+    extra = _event(89, -4, None, breve=True)
+    following = [_event(x, -1, x + 3) for x in (109, 138, 168)]
+    melody = [[first], *[[n] for n in following]]
+    plan = [[[first], [extra], *melody[1:]]]
+    assert vector._drones(plan, [], 5) == [[dict(extra, x=80)]]
+    assert plan == [melody]
+    plan = [[[first, lower], [extra], *melody[1:]]]
+    assert vector._drones(plan, [], 5) == [[dict(lower, second_ison=extra)]]
+    assert plan == [melody]
+    for other in (dict(extra, x=94), dict(extra, place=-3),
+                  dict(extra, head=dict(extra['head'], lyrics_all=[(2, 'O', 'single')]))):
+        plan = [[[first], [other], [_event(128, -2, 131)]]]
+        assert vector._drones(plan, [], 5) == [[]]
+
+
+def test_verse_numbers_under_the_ison():
+    low = _event(65, -6, None, breve=True, lyric='1.')
+    low['head']['lyrics_all'] = [(1, '1.', 'single'), (2, '2.', 'single')]
+    note = _event(78, -4, 81, lyric='Re')
+    note['head']['lyrics_all'] = [(1, 'Re', 'begin'), (2, 'When', 'single')]
+    plan = [[[low], [note]]]
+    assert vector._drones(plan, [], 5) == [[low]]
+    assert plan == [[[note]]]
+    assert note['head']['lyric'] == '1. Re'
+    assert note['head']['lyrics_all'] == [(1, '1. Re', 'begin'), (2, '2. When', 'single')]
+    low['head']['lyrics_all'][1] = (2, 'The', 'single')
+    assert vector._drones([[[low], [note]]], [], 5) == [[]]
+
+
+def test_ison_in_the_second_verse_with_unison_stems():
+    first = _event(80, -1, 83)
+    first['head']['lyrics_all'] = [(2, 'O', 'single')]
+    high = _event(89, -2, None, breve=True)
+    low = _event(89, -9, None, breve=True)
+    later = _event(169, -2, None, breve=True)
+    unisons = [[_event(x, -4, x + 3), _event(x, -4, x - 3, voice=2)] for x in (120, 140)]
+    note = _event(160, -2, 163)
+    plan = [[[first], [high, low], [_event(108, 0, 111)], *unisons, [note, later]]]
+    assert vector._drones(plan, [], 5) == [[dict(low, x=80), dict(later, x=160)]]
+    assert plan[0][-1] == [note]
+    assert plan[0][2:4] == unisons
+
+
 def test_pair_of_holds_on_release_notes():
     def note(x, size, hollow=False):
         return dict(staff=0, cx=x, cy=100, small=size, hollow=hollow, stems=[{}], gap=6)

@@ -403,6 +403,22 @@ class DirectionReferenceTest(unittest.TestCase):
             level, = assignments([self.level], self.spans + [span], self.paths)
             self.assertEqual(level['onset'], 3)
 
+    def test_breve_beside_a_chant_note(self):
+        for x in (70, 80, 90):
+            level, = assignments([self.level], self.spans + [_symbol('W', x, 90)], self.paths)
+            self.assertEqual(level['onset'], 3)
+        for x in (52, 95):
+            self.assertEqual(assignments([self.level], self.spans + [_symbol('W', x, 90)], self.paths), [])
+        self.assertEqual(assignments([self.level], self.spans + [_symbol('W', 90, 90)],
+                                     self.paths + [_line(86, 70, 86, 90)]), [])
+
+    def test_accidental_parentheses_and_chant_cues(self):
+        for symbol, font, width in [('´', 'Maestro', 2.54), ('\uf0ab', 'Maestro', 2.54),
+                                    ('*', 'Maestro', 8.64), ('\ue26a', 'Bravura', 4), ('\ue26b', 'Leland', 4)]:
+            span = dict(font=font, size=20, chars=[(ord(symbol), 0, (95, 80), (95, 70, 95 + width, 80))])
+            level, = assignments([self.level], self.spans + [span], self.paths)
+            self.assertEqual(level['onset'], 3)
+
     def test_opening_repeat_dots_with_the_minus_code(self):
         paths = self.paths + [_line(59, 70, 59, 90), _line(63, 70, 63, 90)]
         dots = [dict(font='Maestro', size=20, chars=[(ord('−'), 0, (65, y), (65, y - 10, 68.1, y))])

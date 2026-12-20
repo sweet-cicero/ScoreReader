@@ -25,7 +25,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
     'metronome', 'adagio', 'allegro', 'allegretto', 'andante', 'andantino',
     'moderato', 'largo', 'lento', 'presto', 'maestoso', 'a-tempo',
 }
-_NOTES = {'w': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
+_NOTES = {'w': 4, 'ϖ': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
 _READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
@@ -530,7 +530,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     clefs, heads, blockers, dots = [], [], [], []
     rests, symbols, digits, threes = [], [], [], []
     cue = False
-    previous, printed, cues = set(), set(), []
+    previous, printed, cues, breves = set(), set(), [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
@@ -570,6 +570,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             ch = chr(code)
             if kind in ('treble', 'bass') and abs(y - top - (3 if kind == 'treble' else 1) * space) < 0.25 * space:
                 clefs.append(center)
+            elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
+                # Parentheses can enclose a courtesy accidental.
+                continue
+            elif font == 'Maestro' and ((ch in ('´', '\uf0ab') and abs(width - 0.127) < 0.002)
+                                        or (ch == '*' and abs(width - 0.432) < 0.002)):
+                # The small pointer under a chant letter and the printed asterisk have no duration.
+                continue
+            elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
+                breves.append(center)
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
             elif (font == 'Petrucci' and ch not in _NOTES and kind == 'head' and 0.28 < width < 0.30
@@ -661,6 +670,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        for x in breves:
+            # A chant score can place an ison beside a moving note in the same bar.
+            if start < x < end and (joined or split or not any(
+                    abs(a - x) < 2.7 * space and d in (1, 2) for a, _, d in notes)):
+                limits.append(max(start, x - 1.4 * space))
         pauses = [r for r in rests if start < r[0] < end]
         for x, y, ch in cues:
             if not start < x < end or any(abs(a - x) < 0.5 * space for a, _, _ in notes):
