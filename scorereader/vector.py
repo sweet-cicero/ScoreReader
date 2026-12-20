@@ -1566,6 +1566,8 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                         continue
                     sign['paired_head'] = previous['x']
                     sign['paired_order'] = len(music)
+            if kind in HEADS and name.split('+')[-1] == 'Anastasia':
+                sign['encore'] = True
             music.append(dict(sign, kind=kind))
     # SMuFL uses separate glyphs on the pitch line for the parentheses of a cautionary accidental.
     if parentheses:
@@ -3155,6 +3157,27 @@ def _flag_head(sign: dict, anchor: dict, heads: list[dict], pieces: list[dict], 
     return candidates[0] if len(candidates) == 1 else anchor
 
 
+def _unique_heads(heads):
+    """Keep one head for two copies of a unison. Keep both stem origins in range."""
+    unique = []
+    for head in sorted(heads, key=lambda h: (h['staff'], h['place'], h['cx'])):
+        if unique:
+            first = unique[-1]
+            distance = head['cx'] - first['cx']
+            if (first['staff'] == head['staff'] and first['place'] == head['place']
+                    and first['hollow'] == head['hollow']):
+                if distance <= TWICE * head['gap']:
+                    continue
+                # Two Encore voices can print the same head at slightly different origins.
+                if (head.get('encore') and first.get('encore') and first['whole'] == head['whole']
+                        and abs(first['small'] - head['small']) < 0.1 and distance <= 0.21 * head['gap']):
+                    for edge in ('x0', 'x1', 'cx'):
+                        first[edge] += distance / 2
+                    continue
+        unique.append(head)
+    return unique
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -3242,11 +3265,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                       'cx': sign['x'] + sign['wide'] / 2, 'cy': sign['y'], 'y0': sign['y'] - gap / 2, 'y1': sign['y'] + gap / 2,
                       'hollow': sign['kind'] != 'head black', 'whole': sign['kind'] in ('head whole', 'head breve'),
                       'breve': sign['kind'] == 'head breve', 'stems': [], 'tails': {}, 'small': sign['size'], 'gap': gap})
-    # Two voices on one note with one stem are drawn as one head twice: the head counts once.
-    heads.sort(key=lambda head: (head['staff'], head['place'], head['cx']))
-    heads = [head for number, head in enumerate(heads)
-             if not (number and heads[number - 1]['staff'] == head['staff'] and heads[number - 1]['place'] == head['place']
-                     and heads[number - 1]['hollow'] == head['hollow'] and head['cx'] - heads[number - 1]['cx'] <= TWICE * head['gap'])]
+        if sign.get('encore'):
+            heads[-1]['encore'] = True
+    heads = _unique_heads(heads)
     bars = {staff['index']: [] for staff in staves}
     stems = []
     short = _short_barlines(staves, upright, heads)
@@ -4249,6 +4270,18 @@ def _close_open_ties(staves: list[dict], heads: list[dict], shapes: list[dict]) 
                     head['tie_start'] = True
 
 
+def _encore_ison(bare, column, following, gap):
+    """A reduced whole note can precede the chant by a rest or share an attack with it."""
+    if not all(n['head'].get('encore') and n['head'].get('whole') and not n['head'].get('breve')
+               and (n['head'].get('lyric') or '').casefold() in ('', 'ison')
+               and n['head']['small'] < 3.2 * gap for n in bare):
+        return False
+    if len(bare) > 1 and (len(bare) != 2 or abs(bare[0]['place'] - bare[1]['place']) != 7):
+        return False
+    target = column if len(column) > len(bare) else following
+    return any(n['stem_x'] is not None and n['head'].get('small', 0) >= 3.6 * gap for n in target)
+
+
 def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
     """A label or a small whole note can identify an ison before a unison."""
     if not following or following[0]['stem_x'] is None:
@@ -4369,7 +4402,11 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
-            if _ison_cue(column, following, gap):
+            if _encore_ison(bare, column, following, gap):
+                for event in bare:
+                    column.remove(event)
+                found.append(low)
+            elif _ison_cue(column, following, gap):
                 column.clear()
                 found.append(low)
             elif melody and (len(column) > 1 or alone):

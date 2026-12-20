@@ -70,6 +70,36 @@ class PrintedIson(unittest.TestCase):
         self.assertFalse(any(m.get('stop_ison') for row in _drones(plan, [], 5) for m in row))
         self.assertEqual(len(final), 2)
 
+    def test_reduced_encore_whole_note_at_a_wide_interval(self):
+        for size, lyric, count in [(14, None, 1), (14, 'Ison', 1), (20, None, 0), (14, 'Lord', 0)]:
+            cue = _event(50, place=-2, whole=True, size=size, lyric=lyric)
+            cue['head']['encore'] = True
+            note = _event(97, place=1)
+            plan = [[[cue], [note]]]
+            self.assertEqual(_drones(plan, [68], 5), [[cue] if count else []])
+            self.assertEqual(plan[0][-1], [note])
+
+    def test_engraved_unison_uses_the_center_of_two_stem_origins(self):
+        from scorereader.vector import _unique_heads
+
+        def head(x, size=24):
+            return dict(staff=0, place=0, x0=x, x1=x + 7, cx=x + 3.5, gap=6, small=size,
+                        whole=False, hollow=False, encore=True)
+
+        merged, = _unique_heads([head(40), head(41.2)])
+        self.assertAlmostEqual(merged['x0'], 40.6)
+        self.assertAlmostEqual(merged['x1'], 47.6)
+        self.assertEqual(len(_unique_heads([head(40), head(41.2, 16)])), 2)
+        self.assertEqual(len(_unique_heads([head(40), head(43)])), 2)
+
+    def test_reduced_encore_cue_beside_a_shared_attack(self):
+        cue = _event(50, place=-2, whole=True, size=14)
+        cue['head']['encore'] = True
+        duet = [_event(50, v) for v in (1, 2)]
+        plan = [[[cue, *duet]]]
+        self.assertEqual(_drones(plan, [], 5), [[cue]])
+        self.assertEqual(plan, [[duet]])
+
     def test_accidental_between_a_small_cue_and_the_melody(self):
         for signed in (True, False):
             cue = _event(50, whole=True, size=14)
