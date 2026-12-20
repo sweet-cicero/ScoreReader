@@ -553,6 +553,37 @@ def _phrase_start(name, x, y, visible):
     return x
 
 
+def _image_staves(page, geometry):
+    """Count complete staff images above digital music on a mixed page."""
+    if page is None or not geometry:
+        return []
+    import numpy as np
+    import pymupdf
+
+    tops = []
+    for image in page.get_image_info():
+        box = pymupdf.Rect(image['bbox']) & page.rect
+        if box.width < 100 or box.height < 12 or box.y0 > geometry[-1][0]:
+            continue
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(4, 4), clip=box, colorspace=pymupdf.csGRAY, alpha=False)
+        gray = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+        # A final staff can occupy less than half the width of the image.
+        rows = np.flatnonzero((gray < 185).sum(axis=1) > max(400, 0.3 * pix.width))
+        if rows.size < 5:
+            continue
+        lines = [(pix.y + group.mean()) / 4 for group in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)]
+        for i, top in enumerate(lines[:-4]):
+            space = (lines[i + 4] - top) / 4
+            if not 3 <= space <= 10 or any(abs(lines[i + j] - top - j * space) > 0.5 for j in (1, 2, 3)):
+                continue
+            # An opaque image can replace a digital staff at a slightly different height.
+            if any(box.y0 <= g[0] <= box.y1 and abs(top - g[0]) < 4 * space for g in geometry):
+                continue
+            if not any(abs(top - y) < space for y in tops):
+                tops.append(float(top))
+    return tops
+
+
 def _music_spans(visible):
     """Keep the written notes and the printed number above or below a triplet."""
     aliases = _subset_fonts(visible)
@@ -565,26 +596,32 @@ def _music_spans(visible):
     return music
 
 
-def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False) -> list[dict]:
+def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False,
+                page=None) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
     spans = _music_spans(visible)
     staves = list(_staves(paths))
     short = _short_barlines(staves, spans)
+    images = _image_staves(page, staves)
     if notes:
-        return _note_assignments(marks, spans, staves, short)
+        found = _note_assignments(marks, spans, staves, short)
+        for mark in found:
+            mark['staff'] += sum(y < staves[mark['staff']][0] for y in images)
+        return found
     found = []
     for staff, geometry in enumerate(staves):
         top, left, right, space, _, _ = geometry
+        index = staff + sum(y < top for y in images)
         events = None
         for mark in marks:
             name, x, y = mark['mark'], mark['x'], mark['y']
             tempo = name in _TEMPO
-            if not left - space <= x <= right or not (name in _DYNAMICS or tempo and staff == 0):
+            if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0):
                 continue
             if any(i != staff and abs((y - row[0]) / row[3] - 2) < 6.5 for i, row in enumerate(staves)):
                 continue
-            if top - (8 if staff == 0 else 4.5) * space < y < top - space * 0.45:
+            if top - (8 if index == 0 else 4.5) * space < y < top - space * 0.45:
                 placement = 'above'
             elif not tempo and top + 4.5 * space < y < top + 8.5 * space:
                 placement = 'below'
@@ -623,7 +660,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                         and abs(level['y'] - y) < 1.5 * space for level in marks):
                     continue
                 anchor.update(x2=mark['x2'], end_bar=ends[0][0], end_onset=ends[0][1])
-            found.append(dict(anchor, staff=staff, bar=bar, onset=onset, voice=1, placement=placement,
+            found.append(dict(anchor, staff=index, bar=bar, onset=onset, voice=1, placement=placement,
                               target_x=round(nx, 2), target_y=round(ny, 2)))
     return found
 
@@ -650,7 +687,7 @@ def main() -> int:
                 paths = page.get_cdrawings()
                 if not paths:
                     continue
-                marks = assignments(labels, _visible_spans(page), paths, notes=args.notes)
+                marks = assignments(labels, _visible_spans(page), paths, notes=args.notes, page=page)
             if marks:
                 counts['assigned_pages'] += 1
                 counts['assigned'] += len(marks)

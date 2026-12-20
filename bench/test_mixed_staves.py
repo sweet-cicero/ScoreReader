@@ -60,6 +60,23 @@ class MixedStaffTest(unittest.TestCase):
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         self.assertEqual(check_split(result['parts'], result['names']), {})
 
+    def test_separate_chant_lines_with_two_matching_stems(self):
+        image = np.zeros((250, 890), dtype=np.uint8)
+        staves = []
+        for top, xs, stems in [(50, range(120, 805, 63), (186, 375, 754)),
+                               (170, range(150, 805, 63), (188, 345, 754))]:
+            lines = [[(20, top + 10 * i), (860, top + 10 * i)] for i in range(5)]
+            staves.append(dict(left=20, right=860, space=10, lines=lines))
+            image[top:top + 41:10, 20:861] = 1
+            for x in xs:
+                image[top + 22:top + 30, x:x + 12] = 1
+                image[top - 10:top + 26, x + 10:x + 12] = 1
+            for x in stems:
+                image[top:top + 41, x:x + 2] = 1
+        self.assertEqual(mixed_staves._image_systems(255 - image * 255, image, staves), [[0], [1]])
+        image[50:211, 20:22] = 1
+        self.assertEqual(mixed_staves._image_systems(255 - image * 255, image, staves), [[0, 1]])
+
     def test_staff_curve_at_mark(self):
         mark = _response(curved=True)[0]['scan']['markings'][0]
         # The mark is halfway between the first two lines at x = 220 in the original scan.

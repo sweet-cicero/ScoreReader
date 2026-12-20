@@ -78,6 +78,21 @@ def _staff_lines(ink, staff):
     return np.mean(hits.sum(axis=0) >= 4) >= 0.6
 
 
+def _image_systems(image, ink, found):
+    """Separate two chant lines when some stems look like aligned barlines."""
+    from .systems import find_systems, joined
+
+    systems = find_systems(image, found)
+    if len(found) == 2 and len(systems) == 1:
+        link = joined(ink.astype(bool), *found)
+        # Require separate note columns and no line through the gap.
+        if (link['opening'] < 0.2 and not link['bars']
+                and link['aligned'] is not None and link['aligned'] < 0.9
+                and link['step'] is not None and link['step'] < 0.05):
+            return [[0], [1]]
+    return systems
+
+
 def _read_image(grey, size, box):
     """Read each column separately. A full-page scan can join staves across columns."""
     import numpy as np
@@ -85,7 +100,6 @@ def _read_image(grey, size, box):
     from .page import clean_page
     from .reader import read_page
     from .staves import find_staves, ink_mask
-    from .systems import find_systems
 
     sx, sy = grey.shape[1] / size[0], grey.shape[0] / size[1]
     x, y = max(0, round(box['x0'] * sx)), max(0, round(box['top'] * sy))
@@ -102,7 +116,7 @@ def _read_image(grey, size, box):
     found = [s for s in found if _staff_lines(ink, s)]
     if not found:
         return []
-    systems = find_systems(image, found)
+    systems = _image_systems(image, ink, found)
     if len(systems) != len(found):
         return []
     clean, places = clean_page(image, found, systems)

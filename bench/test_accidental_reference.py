@@ -54,12 +54,21 @@ class AccidentalTimingTest(unittest.TestCase):
 
         with pymupdf.open() as doc:
             page = doc.new_page(width=420, height=300)
-            rows = [bytes([0 if y in range(30, 111, 20) else 255]) * 1200 for y in range(160)]
+            rows = [bytes([0 if y in range(30, 111, 20) else 255]) * 500 + bytes([255]) * 700
+                    for y in range(160)]
             pix = pymupdf.Pixmap(pymupdf.csGRAY, 1200, 160, b''.join(rows), False)
             page.insert_image(pymupdf.Rect(20, 10, 320, 50), pixmap=pix)
             labels, _ = pitch_labels([self.flat], self.spans)
             add_timing(labels, self.spans, self.paths, page)
             self.assertEqual(labels[0]['staff'], 1)
+
+            from bench.direction_reference import _image_staves, assignments
+
+            self.assertEqual(_image_staves(page, [(12, 20, 320, 5)]), [])
+            marks = [dict(mark='accent', x=140, y=60), dict(mark='p', x=140, y=99)]
+            for notes in (True, False):
+                direction, = assignments(marks, self.spans, self.paths, notes=notes, page=page)
+                self.assertEqual(direction['staff'], 1)
 
 
 class AccidentalReferenceTest(unittest.TestCase):

@@ -313,33 +313,6 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None, *, key_acciden
     return labels, skipped
 
 
-def _image_staves(page, geometry):
-    """Count complete staff images above digital music on a mixed page."""
-    if page is None or not geometry:
-        return []
-    import numpy as np
-    import pymupdf
-
-    tops = []
-    for image in page.get_image_info():
-        box = pymupdf.Rect(image['bbox']) & page.rect
-        if box.width < 100 or box.height < 12 or box.y0 > geometry[-1][0]:
-            continue
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(4, 4), clip=box, colorspace=pymupdf.csGRAY, alpha=False)
-        gray = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
-        rows = np.flatnonzero((gray < 185).mean(axis=1) > 0.55)
-        if rows.size < 5:
-            continue
-        lines = [(pix.y + group.mean()) / 4 for group in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)]
-        for i, top in enumerate(lines[:-4]):
-            space = (lines[i + 4] - top) / 4
-            if not 3 <= space <= 10 or any(abs(lines[i + j] - top - j * space) > 0.5 for j in (1, 2, 3)):
-                continue
-            if not any(abs(top - y) < space for y in tops) and not any(abs(top - g[0]) < space for g in geometry):
-                tops.append(float(top))
-    return tops
-
-
 def _voice(mark, heads, geometry, signs):
     """Check a sign against the two pitches or the two printed copies of a unison."""
     x, y = mark['target_x'], mark['target_y']
@@ -376,7 +349,7 @@ def add_timing(labels, spans, paths, page=None):
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
     music = rhythm._music_spans(visible)
     geometry = list(rhythm._staves(paths))
-    images = _image_staves(page, geometry)
+    images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
     events, heads, signs = {}, {}, []
     notes = []
