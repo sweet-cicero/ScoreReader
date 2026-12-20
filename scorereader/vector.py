@@ -4251,18 +4251,49 @@ def _close_open_ties(staves: list[dict], heads: list[dict], shapes: list[dict]) 
 
 def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
     """A label or a small whole note can identify an ison before a unison."""
-    if len(column) != 1 or not following:
+    if not following or following[0]['stem_x'] is None:
         return False
-    cue, note = column[0], following[0]
+    note = following[0]
+    if len(column) == 2:
+        # An octave pair of small whole notes shows the same ison in two registers.
+        low, high = sorted(column, key=lambda n: n['place'])
+        return (high['place'] == low['place'] + 7 and len(following) == 1
+                and all(e['stem_x'] is None and e['head'].get('whole') and not e['head'].get('lyric')
+                        and e['head'].get('small', 0) and e['head']['small'] <= 0.8 * note['head']['small']
+                        and 0 < note['x'] - e['x'] <= 3.6 * gap for e in column))
+    if len(column) != 1 or note['place'] != column[0]['place']:
+        return False
+    cue = column[0]
     head = cue['head']
-    if note['stem_x'] is None or note['place'] != cue['place']:
-        return False
     lyric = head.get('lyric') or ''
     # A printed label also identifies a stemless half note or a cue before a wide space.
     if lyric.casefold() == 'ison':
         return True
-    return (not lyric and head.get('whole') and note['x'] - cue['x'] <= 3.1 * gap
+    # A local accidental needs space between the cue and the melody.
+    distance = 4.1 if note['head'].get('local_signs') else 3.1
+    return (not lyric and head.get('whole') and note['x'] - cue['x'] <= distance * gap
             and head['small'] <= 0.8 * note['head']['small'])
+
+
+def _offset_half(bar, gap):
+    """Align a small lower half note with two quarter notes before a shared attack."""
+    for i in range(len(bar) - 4, -1, -1):
+        lower, first, second, shared = bar[i:i + 4]
+        if (len(lower) != 1 or len(first) != 1 or len(second) != 1
+                or {n['voice'] for n in shared} != {1, 2}):
+            continue
+        held, upper = lower[0], first[0]
+        if (held['voice'] != 2 or held.get('length') != 2 or held['stem_x'] is None
+                or not held['head'].get('hollow') or held['place'] >= upper['place']
+                or not 0 < upper['x'] - held['x'] <= 1.8 * gap
+                or not all(n['voice'] == 1 and n.get('length') == 1 and n['stem_x'] is not None
+                           and 0 < held['head'].get('small', 0) <= 0.8 * n['head']['small'] for n in first + second)):
+            continue
+        if not upper['head'].get('lyrics_all') and not upper['head'].get('lyric'):
+            for key in ('lyrics', 'lyric', 'lyrics_all'):
+                if key in held['head']:
+                    upper['head'][key] = held['head'].pop(key)
+        first.extend(bar.pop(i))
 
 
 def _closing_voices(plan, gap):
@@ -4305,6 +4336,8 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             out.append([])
             continue
         found = []
+        if not melody:
+            _offset_half(bar, gap)
         if melody and len(bar) == 2 and all(len(c) == 1 for c in bar):
             # A final unison can have separate whole notes for the melody and the ison.
             first, second = bar[0][0], bar[1][0]
@@ -4336,7 +4369,10 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
-            if _ison_cue(column, following, gap) or (melody and (len(column) > 1 or alone)):
+            if _ison_cue(column, following, gap):
+                column.clear()
+                found.append(low)
+            elif melody and (len(column) > 1 or alone):
                 column.remove(low)
                 found.append(low)
         out.append(found)

@@ -70,6 +70,42 @@ class PrintedIson(unittest.TestCase):
         self.assertFalse(any(m.get('stop_ison') for row in _drones(plan, [], 5) for m in row))
         self.assertEqual(len(final), 2)
 
+    def test_accidental_between_a_small_cue_and_the_melody(self):
+        for signed in (True, False):
+            cue = _event(50, whole=True, size=14)
+            note = _event(68)
+            note['head']['local_signs'] = [dict(kind='natural')] if signed else []
+            plan = [[[cue], [note]]]
+            self.assertEqual(_drones(plan, [], 5), [[cue] if signed else []])
+            self.assertEqual(plan[0][-1], [note])
+
+    def test_small_octave_pair_before_a_melodic_step(self):
+        for pitch, size, lyric, ison in [(3, 14, None, True), (2, 14, None, False),
+                                         (3, 20, None, False), (3, 14, 'word', False)]:
+            low = _event(50, 2, -4, whole=True, size=size)
+            high = _event(50, 1, pitch, whole=True, size=size, lyric=lyric)
+            melody = _event(64, 1, 4, lyric='Lord')
+            plan = [[[high, low], [melody]]]
+            self.assertEqual(_drones(plan, [], 5), [[low] if ison else []])
+            self.assertEqual(plan, [[[melody]]] if ison else [[[high, low], [melody]]])
+
+    def test_small_half_note_under_two_quarter_notes(self):
+        for size, length, aligned in [(14, 1, True), (20, 1, False), (14, 2, False)]:
+            low = dict(_event(50, 2, 0, size=size, lyric='Lord'), length=2)
+            low['head']['hollow'] = True
+            first = dict(_event(57, place=2), length=1)
+            second = dict(_event(81, place=1), length=length)
+            shared = [_event(107, v, 0) for v in (1, 2)]
+            bar = [[low], [first], [second], shared]
+            self.assertEqual(_drones([[shared, shared], bar], [], 5), [[], []])
+            if aligned:
+                self.assertEqual(bar, [[first, low], [second], shared])
+                self.assertEqual(first['head']['lyric'], 'Lord')
+                self.assertNotIn('lyric', low['head'])
+            else:
+                self.assertEqual(bar, [[low], [first], [second], shared])
+                self.assertEqual(low['head']['lyric'], 'Lord')
+
     def test_small_cue_before_a_unison(self):
         for size, pitch, lyric, count in [(14, 3, None, 1), (20, 3, None, 0),
                                           (14, 2, None, 0), (14, 3, 'word', 0)]:
