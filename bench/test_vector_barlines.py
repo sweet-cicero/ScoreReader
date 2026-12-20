@@ -35,6 +35,13 @@ class ShortBarlineTest(unittest.TestCase):
                 self.assertEqual(self.read(strokes), [(0, 1, 0), (1, 1, 0)])
                 self.assertEqual(self.read(strokes[:1]), [(0, 0, 4), (1, 0, 4)])
 
+    def test_long_ticks_on_both_sides_of_the_top_line(self):
+        for start, end, bar in [(-3.2, 4.1, 1), (-4, 3.25, 1), (-2.7, 3.73, 1),
+                                (-1.5, 4.5, 0), (-4.5, 4.5, 0)]:
+            with self.subTest(start=start, end=end):
+                strokes = [dict(x=148, top=y + start, bottom=y + end) for y in (100, 180)]
+                self.assertEqual([m[1] for m in self.read(strokes)], [bar, bar])
+
     def test_unmatched_strokes(self):
         upper = dict(x=148, top=100, bottom=112)
         lower = dict(x=148, top=180, bottom=192)
