@@ -112,8 +112,10 @@ def _staff_rows(lines):
     """Join staff line segments that meet at a printed barline."""
     rows = []
     for y, left, right in sorted(lines):
-        if rows and abs(y - rows[-1][0]) < 0.05 and abs(left - rows[-1][2]) < 0.25:
-            rows[-1] = (y, rows[-1][1], right)
+        # A beam on the line can occur between two consecutive staff segments.
+        if (rows and abs(y - rows[-1][0]) < 0.05
+                and rows[-1][1] - 0.25 <= left < rows[-1][2] + 0.25):
+            rows[-1] = (y, min(left, rows[-1][1]), max(right, rows[-1][2]))
         else:
             rows.append((y, left, right))
     return [row for row in rows if row[2] - row[1] > 100]

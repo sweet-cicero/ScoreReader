@@ -139,6 +139,15 @@ class DirectionReferenceTest(unittest.TestCase):
         beam = dict(type='f', rect=(83, 61, 113, 64), items=[])
         self.assertEqual(assignments([self.level], self.spans, self.paths + [beam]), [])
 
+    def test_beam_on_a_staff_line_does_not_split_the_staff(self):
+        from bench.direction_reference import _staves
+
+        segments = [_line(20, 70, 160, 70), _line(108, 70, 141, 70), _line(160, 70, 410, 70)]
+        staff, = _staves(segments + self.lines[1:])
+        self.assertEqual(staff[:4], (70, 20, 410, 5))
+        broken = segments[:2] + [_line(162, 70, 410, 70)]
+        self.assertFalse(list(_staves(broken + self.lines[1:])))
+
     def test_short_barlines_on_joined_staves(self):
         lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
         lower.extend(_line(x + 3, 132, x + 3, 150) for x in (80, 110, 140))
