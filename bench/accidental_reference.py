@@ -318,7 +318,13 @@ def _voice(mark, heads, geometry, signs):
     x, y = mark['target_x'], mark['target_y']
     top, left, _, space, strokes, _ = geometry
     chord = sorted((b, value) for a, b, value in heads if abs(x - a) < 0.26 * space)
-    if not chord or len(chord) > 2 or all(abs(b - y) > 0.04 * space for b, _ in chord):
+    if not chord or all(abs(b - y) > 0.04 * space for b, _ in chord):
+        return None
+    if len(chord) > 2:
+        from bench.direction_reference import _lower_octave
+
+        if _lower_octave(x, chord, strokes, space):
+            return 1 if abs(chord[0][0] - y) < 0.04 * space else 2
         return None
     if len(chord) == 1:
         return 1
@@ -350,7 +356,7 @@ def add_timing(labels, spans, paths, page=None):
     music, geometry = rhythm._music_geometry(visible, paths)
     images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
-    events, heads, signs, graces = {}, {}, [], {}
+    events, heads, signs, graces, lower = {}, {}, [], {}, {}
     notes = []
     for span in music:
         font = span['font']
@@ -380,19 +386,21 @@ def add_timing(labels, spans, paths, page=None):
         top, left, right, space, *_ = geometry[k]
         if k not in events:
             graces[k] = {}
-            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k]))
+            lower[k] = {}
+            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k]))
             heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
-        target = graces[k].get((x, mark['target_y']), x)
+        key = x, mark['target_y']
+        target = graces[k].get(key, lower[k].get(key, x))
         choices = [event for event in events[k] if abs(event[0] - target) < 0.26 * space]
         if len(choices) != 1:
             counts['rhythm'] += 1
             continue
         _, _, bar, onset, _, _ = choices[0]
-        voice = _voice(mark, heads[k], geometry[k], signs)
+        voice = 2 if key in lower[k] else _voice(mark, heads[k], geometry[k], signs)
         if voice is None:
             counts['voice'] += 1
             continue
-        if target != x:
+        if key in graces[k]:
             mark['grace'] = True
         mark.update(staff=k + sum(a < top for a in images), bar=bar, onset=onset, voice=voice)
         counts['timed'] += 1

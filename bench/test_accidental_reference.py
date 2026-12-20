@@ -51,6 +51,26 @@ class AccidentalTimingTest(unittest.TestCase):
         incomplete = [s for s in spans if s['chars'][0][2] != (92, 75)]
         self.assertEqual(add_timing([dict(self.flat, clef_pitch='G4', clef_y=85)], incomplete, []), {'rhythm': 1})
 
+    def test_bass_octave_on_one_stem(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('œ', 140, y, 20) for y in (85, 102.5)]
+        labels = [dict(self.flat, target_y=y, clef_pitch='G4', clef_y=85) for y in (80, 85, 102.5)]
+        self.assertEqual(add_timing(labels, spans, self.paths), {'rhythm': 3})
+        self.assertEqual(add_timing(labels, spans, self.paths + [_line(137, 85, 137, 117)]), {'timed': 3})
+        self.assertEqual([(m['onset'], m['voice']) for m in labels], [(1, 1), (1, 2), (1, 2)])
+
+    def test_displaced_second_with_opposite_stems(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('œ', 86, 82.5, 20)]
+        lower = dict(self.flat, target_x=86, target_y=82.5, clef_pitch='G4', clef_y=85)
+        labels = [lower, dict(self.flat, clef_pitch='G4', clef_y=85)]
+        self.assertEqual(add_timing(labels, spans, self.paths), {'rhythm': 2})
+        self.assertEqual(add_timing(labels, spans, self.paths + [_line(83, 82.5, 83, 100)]), {'timed': 2})
+        self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
+        self.assertNotIn('grace', lower)
+
     def test_unison_with_two_signs(self):
         from bench.test_direction_reference import _line
 

@@ -57,6 +57,21 @@ class DirectionReferenceTest(unittest.TestCase):
             result, = assignments([mark], self.spans + [phrase], self.paths)
             self.assertEqual((result['x'], result['bar'], result['onset']), (140, 0, onset))
 
+    def test_gradual_change_at_the_first_note_of_a_measure(self):
+        mark = dict(mark='cresc.', x=110, y=60)
+        chars = [(ord(c), 0, (80 + 10*i, 62), (80 + 10*i, 54, 90 + 10*i, 62))
+                 for i, c in enumerate('cresc.')]
+        phrase = dict(font='Times-Italic', size=10, chars=chars)
+        timed, = assignments([mark], self.spans + [phrase], self.paths)
+        self.assertEqual((timed['x'], timed['target_x'], timed['onset']), (110, 80, 0))
+
+    def test_paired_short_barlines_with_a_small_tilt(self):
+        staves = self.lines + [_line(20, y, 410, y) for y in range(150, 171, 5)]
+        paths = staves + self.stems + [_line(20, 70, 20, 170)]
+        paths.extend(_line(120, y, 120.22, y + 10) for y in (70, 150))
+        timed, = assignments([self.level], self.spans, paths)
+        self.assertEqual((timed['bar'], timed['onset']), (1, 0))
+
     def test_numbered_level_starts_with_the_repeated_music(self):
         text = '(Sing three times, 1    , 2    , 3    )'
         chars = [(ord(c), 0, (4*i, 62), (4*i, 54, 4*i + 4, 62)) for i, c in enumerate(text)]

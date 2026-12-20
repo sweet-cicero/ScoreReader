@@ -98,7 +98,8 @@ def _staves(paths: list[dict]):
             (x, y), (end, bottom) = sorted(item[1:3])
             if end - x > 100 and abs(y - bottom) < 0.2:
                 lines.append((y, x, end))
-            elif abs(x - end) < 0.2 and abs(bottom - y) > 2.5:
+            # Rounding in the print driver can tilt a short barline by a fraction of a point.
+            elif abs(bottom - y) > 2.5 and abs(x - end) < min(0.4, max(0.2, 0.03 * abs(bottom - y))):
                 vertical.append((x, min(y, bottom), max(y, bottom)))
             # A long horizontal beam can have the same span as a short staff line.
             if path['type'] == 's' and 2 < end - x and abs(bottom - y) < 0.5 * (end - x):
@@ -294,7 +295,50 @@ def _triplet_columns(columns, strokes, beams, threes, space):
     return result
 
 
-def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=()):
+def _lower_octave(x, group, strokes, space):
+    """Check for two lower heads an octave apart on one downward stem."""
+    if len(group) != 3:
+        return None
+    (high, _), (middle, d), (low, length) = group
+    if (d not in (1, 2) or d != length or middle - high < 0.4 * space
+            or abs(low - middle - 3.5 * space) > 0.15 * space):
+        return None
+    matching = [(a, b, c) for a, b, c in strokes if 0.3 < (x - a) / space < 0.9
+                and abs(b - middle) < 0.32 * space and 2 < (c - low) / space < 5]
+    return matching[0] if len(matching) == 1 else None
+
+
+def _offset_heads(onsets, strokes, space, split, targets):
+    """Distinguish offset seconds on two stems from a stemless ison beside the melody."""
+    pairs = {}
+    columns = list(onsets)
+    for first, second in zip(columns, columns[1:]):
+        if not (0.95 * space < second - first < 1.4 * space and len(onsets.get(first, ())) == 1
+                and len(onsets[second]) == 1):
+            continue
+        y, duration = onsets[first][0]
+        low, other = onsets[second][0]
+        if duration not in (1, 2) or not -0.1 < (low - y) / space < 0.6:
+            continue
+        up = [(a, b, c) for a, b, c in strokes if 0.3 < (a - first) / space < 0.9
+              and abs(c - y) < 0.32 * space and 2 < (c - b) / space < 5]
+        down = [(a, b, c) for a, b, c in strokes if 0.3 < (second - a) / space < 0.9
+                and abs(b - low) < 0.32 * space and 2 < (c - b) / space < 5]
+        if len(up) != 1:
+            continue
+        if len(down) == 1 and other in (1, 2) and low - y > 0.4 * space:
+            pairs[first] = [up[0], down[0]]
+            onsets[first].extend(onsets.pop(second))
+            if targets is not None:
+                targets[round(second, 2), round(low, 2)] = first
+        elif (not split and not down and other in (2, 4)
+              and not any(0.3 < (a - second) / space < 0.9 and abs(c - low) < 0.32 * space
+                          for a, _, c in strokes)):
+            del onsets[second]
+    return pairs
+
+
+def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -305,6 +349,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         onsets.setdefault(column, []).append((y, duration))
     if not onsets:
         return
+    offset = _offset_heads(onsets, strokes, space, split, targets)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
@@ -324,14 +369,25 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         onset = Fraction(onset)
     next_onsets = [onset, onset]
     for i, (x, group) in enumerate(onsets.items()):
-        if x >= limit or len(group) > 2 or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
+        if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
         group.sort(key=lambda head: head[0])
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 2 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space]
+        octave = _lower_octave(x, group, strokes, space)
+        if len(group) > 2:
+            if not octave:
+                return
+            stems.append(octave)
+            lower_y = group[-1][0]
+            group = group[:2]
         together = next_onsets[0] == next_onsets[1]
-        if len(group) == 2:
+        if x in offset:
+            if not together:
+                return
+            stems = offset[x]
+        elif len(group) == 2:
             if not together or len(stems) != sum(d != 4 for _, d in group):
                 return
             # The upper note has a stem on the right. The lower note has a stem on the left.
@@ -355,6 +411,14 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
+        if octave:
+            # A dot on each lower pitch changes the duration of that voice only once.
+            duplicate = [s for s in signs if not s[2] and abs(s[1] - lower_y) < 0.7 * space]
+            if duplicate:
+                if len(duplicate) != 1 or not any(not flag and abs(a - duplicate[0][0]) < 0.25 * space
+                                                  and abs(y - group[1][0]) < 0.7 * space for a, y, flag in signs):
+                    return
+                signs.remove(duplicate[0])
         lengths = _lengths(group, stems, beams, strokes, signs, x, space)
         if not lengths:
             return
@@ -407,7 +471,7 @@ def _grace_symbols(spans, top, space, vertical):
     return found
 
 
-def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None):
+def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -555,7 +619,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None):
                 continue
             limits.append(x - 1.4 * space)
         signs = [s for s in symbols if start < s[0] < end]
-        for x, y, onset, count in _attacks(notes, strokes, beams, limits, space, split, pauses, signs, threes):
+        for x, y, onset, count in _attacks(
+                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets):
             yield x, y, bar, onset, start, count
 
 
@@ -632,7 +697,7 @@ def _numbered_level(x, y, visible):
     return None
 
 
-def _phrase_start(name, x, y, visible):
+def _phrase_start(name, x, y, visible, events, space):
     """Keep the position of the abbreviation and time the direction from the first word."""
     if name == 'a-tempo':
         for span in visible:
@@ -653,6 +718,14 @@ def _phrase_start(name, x, y, visible):
                 if (match[1].lower() == name and abs((left + right) / 2 - x) <= 0.1 * size
                         and abs(baseline - 0.2 * size - y) <= 0.1 * size):
                     return chars[match.start()][2][0]
+            # A direction can start at the first attack and cover more than one note.
+            for match in re.finditer(r'\b(?:cresc|dim)\.', text, re.I):
+                left, baseline = chars[match.start()][2]
+                right = chars[match.end() - 1][3][2]
+                if (match[0].lower() == name and abs((left + right) / 2 - x) <= 0.1 * size
+                        and abs(baseline - 0.2 * size - y) <= 0.1 * size
+                        and any(t == 0 and abs(a - left) < 0.5 * space for a, _, _, t, _, _ in events)):
+                    return left
     return x
 
 
@@ -833,7 +906,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             if events is None:
                 events = list(_events(spans, geometry, staff, short[staff]))
             number = _numbered_level(x, y, visible) if name in _LEVELS else None
-            x = _phrase_start(name, x, y, visible)
+            x = _phrase_start(name, x, y, visible, events, space)
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
                        if abs(nx - x) <= (0.6 if tempo else 1.35) * space
                        or (t == 0 and x < nx and (bar == 0 or (name in _LEVELS and start < x)))]
