@@ -243,6 +243,10 @@ def held(melody: list[list[dict]], marks: list[list[dict]], pitch, gap: float, s
                 state['last'] = piece
             at = max(at, onset)
             if event is not None:
+                # A written second voice replaces the held ison from this attack.
+                if event.get('stop_ison'):
+                    state.clear()
+                    continue
                 new_unison = bool(event.get('unison'))
                 new_note = None if new_unison else pitch(event)
                 same_pitch = (

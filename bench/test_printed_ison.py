@@ -36,6 +36,40 @@ class PrintedIson(unittest.TestCase):
                 self.assertEqual(_drones(plan, [], 5), [[]])
                 self.assertEqual(plan, [[[cue], [melody]]])
 
+    def test_two_written_voices_replace_the_ison_before_a_final_unison(self):
+        from scorereader.music import held
+
+        def pair(x):
+            return [dict(_event(x, v), length=1, onset=(x - 80) // 20) for v in (1, 2)]
+
+        def whole(x, place, voice):
+            return dict(_event(x, voice, place, whole=True), length=4, onset=0)
+
+        single = [[dict(_event(20 + i * 6), length=1, onset=i)] for i in range(10)]
+        bar = [[dict(_event(80), length=1, onset=0)], pair(100), pair(120)]
+        chord = [whole(175, 2, 2), whole(175, 4, 1)]
+        plan = [single, bar, [chord], [[whole(214, 3, 1)], [whole(225, 3, 1)]]]
+        cues = _drones(plan, [], 5)
+        self.assertEqual(cues, [[], [dict(x=100, stop_ison=True)], [], []])
+        self.assertEqual(len(plan[-1]), 1)
+        self.assertEqual([n['voice'] for n in plan[-1][0]], [1, 2])
+        self.assertEqual([n['voice'] for n in chord], [2, 1])
+        notes = [[n for col in measure for n in col] for measure in plan]
+        state = dict(note=dict(midi=64, voice=1))
+        ison = held(notes, cues, lambda _: self.fail('Unexpected ison pitch'), 5, state)
+        self.assertEqual([len(row) for row in ison], [1, 1, 0, 0])
+        self.assertEqual(ison[1][0]['length'], 1)
+        self.assertFalse(ison[1][0]['tie_start'])
+        self.assertFalse(state)
+
+    def test_a_single_shared_stem_pair_does_not_end_an_ison(self):
+        pair = [_event(100, v) for v in (1, 2)]
+        chord = [dict(_event(170, v, place=v, whole=True), length=4) for v in (1, 2)]
+        final = [[dict(_event(x, whole=True), length=4)] for x in (210, 220)]
+        plan = [[[_event(80)], pair], [chord], final]
+        self.assertFalse(any(m.get('stop_ison') for row in _drones(plan, [], 5) for m in row))
+        self.assertEqual(len(final), 2)
+
     def test_small_cue_before_a_unison(self):
         for size, pitch, lyric, count in [(14, 3, None, 1), (20, 3, None, 0),
                                           (14, 2, None, 0), (14, 3, 'word', 0)]:

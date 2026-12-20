@@ -4265,6 +4265,30 @@ def _ison_cue(column: list[dict], following: list[dict], gap: float) -> bool:
             and head['small'] <= 0.8 * note['head']['small'])
 
 
+def _closing_voices(plan, gap):
+    """Find two written voices that move from a chord to a final unison."""
+    if len(plan) < 3 or len(plan[-2]) != 1 or len(plan[-3]) < 2:
+        return None
+    chord = plan[-2][0]
+    final = [n for col in plan[-1] for n in col]
+    if (len(chord) != 2 or len(final) != 2 or chord[0]['place'] == chord[1]['place']
+            or final[0]['place'] != final[1]['place'] or abs(final[0]['x'] - final[1]['x']) > 2.4 * gap
+            or any(n.get('length') != 4 or not n['head'].get('whole') for n in chord + final)):
+        return None
+    # Opposite stems in consecutive columns confirm the second voice before the whole notes.
+    pairs = []
+    for column in reversed(plan[-3]):
+        if (len(column) != 2 or {n['voice'] for n in column} != {1, 2}
+                or any(n['stem_x'] is None for n in column)):
+            break
+        pairs.append(column)
+    if len(pairs) < 2:
+        return None
+    final[0]['voice'], final[1]['voice'] = 1, 2
+    plan[-1][:] = [final]
+    return min(n['x'] for n in pairs[-1])
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -4274,8 +4298,12 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
     columns = [column for bar in plan for column in bar]
     single = sum(1 for column in columns if len(column) == 1)
     melody = single >= 0.7 * len(columns)
+    closing = _closing_voices(plan, gap)
     out = []
-    for bar in plan:
+    for i, bar in enumerate(plan):
+        if closing is not None and i >= len(plan) - 2:
+            out.append([])
+            continue
         found = []
         if melody and len(bar) == 2 and all(len(c) == 1 for c in bar):
             # A final unison can have separate whole notes for the melody and the ison.
@@ -4319,6 +4347,8 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
         for column in bar:
             if len(column) == 1:
                 column[0]['voice'] = 1
+    if closing is not None:
+        out[-3].append(dict(x=closing, stop_ison=True))
     return out
 
 
