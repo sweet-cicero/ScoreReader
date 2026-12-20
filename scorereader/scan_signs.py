@@ -639,6 +639,88 @@ def _printed_sharp_quarters(layers, heads):
                 break
 
 
+def _lower_stem(bare, lower, space):
+    """Locate the short down stem when the scan followed the accidental instead."""
+    x, y = lower['cx'], lower['cy']
+    left, top = max(0, round(x - space)), max(0, round(y + 0.34 * space))
+    area = bare[top:round(y + 1.8 * space), left:round(x - 0.08 * space)]
+    if not area.size:
+        return None
+    for a, b, w, h, count in cv2.connectedComponentsWithStats(area)[2][1:].tolist():
+        cx = left + a + w / 2
+        if (0.2 * space <= x - cx <= 0.8 * space and b <= 0.15 * space
+                and 0.5 * space < h and w < 0.36 * space and count >= 0.5 * w * h):
+            return round(cx), top + b + h
+    return None
+
+
+def _outer_stem(bare, head, space, direction):
+    """Find a straight stem on the outside of the chord."""
+    x, y = head['cx'], head['cy']
+    step = -1 if direction == 'up' else 1
+    start = round(y + step * space / 2)
+    stop = round(y + step * space * 4)
+    if min(start, stop) < 0 or x < space:
+        return None
+    left, right = sorted((round(x - step * space), round(x - step * 0.2 * space)))
+    strip = bare[start:stop:step, left:right]
+    if not strip.size:
+        return None
+    depth = round(space * 2.5)
+    counts = np.count_nonzero(strip[:depth], axis=0)
+    if counts.max() < 0.9 * depth:
+        return None
+    j = int(counts.argmax())
+    end = start + step * int(np.flatnonzero(strip[:, j])[-1])
+    return dict(direction=direction, x=left + j, end=end, length=abs(y - end), marks=[], beam_only=False)
+
+
+def _signed_thirds(bare, staff, row):
+    """Assign the two outer stems to the two notes of a third."""
+    space = staff['space']
+    if space < 10 or not np.isfinite(space):
+        return
+    for head in row:
+        if head.get('sign') is None:
+            continue
+        pair = [n for n in row if abs(n['cx'] - head['cx']) < 0.45 * space]
+        if len(pair) != 2:
+            continue
+        upper, lower = sorted(pair, key=lambda n: -n['place'])
+        if (round(upper['place']) - round(lower['place']) != 2
+                or upper['hollow'] != lower['hollow'] or bool(upper.get('dot')) != bool(lower.get('dot'))
+                or any(any(h.get('tails', {}).values()) for h in pair)):
+            continue
+        if len(lower.get('stems', ())) != 1:
+            continue
+        second = lower['stems'][0]
+        stems = {s['direction']: s for s in upper.get('stems', ())}
+        first = stems.get(second['direction'])
+        if not first or (second['direction'] == 'down' and 'up' in stems):
+            continue
+        if (any(s.get('x') is None or s.get('end') is None for s in (first, second))
+                or abs(first['x'] - second['x']) > 0.22 * space
+                or abs(first['end'] - second['end']) > 0.2 * space):
+            continue
+        # One head can take both stems. The other can take the wrong stem.
+        up = stems.get('up') or _outer_stem(bare, upper, space, 'up')
+        down = stems.get('down') or _outer_stem(bare, lower, space, 'down')
+        if not up or not down or any(s.get('x') is None or s.get('end') is None for s in (up, down)):
+            continue
+        if not 0.15 * space < up['x'] - upper['cx'] < space or upper['cy'] - up['end'] < 1.5 * space:
+            continue
+        x, end = down['x'], down['end']
+        if end < lower['cy'] + 0.8 * space:
+            segment = _lower_stem(bare, lower, space)
+            if segment is None:
+                continue
+            x, end = segment
+        if not 0.12 * space < lower['cx'] - x < space:
+            continue
+        upper.update(stems=[up], tails={'up': 0})
+        lower.update(stems=[dict(down, x=x, end=end, length=end - lower['cy'])], tails={'down': 0})
+
+
 def _signed_heads(staves, heads):
     """Count one note when the two sides of a signed head share a stem."""
     groups = {}
@@ -762,6 +844,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     if layers.get('_handwritten_page'):
         _cancel_sharps(bare, staves, heads, bars or {})
     _signed_heads(staves, heads)
+    for i, staff in enumerate(staves):
+        _signed_thirds(bare, staff, [n for n in heads if n['staff'] == i])
 
 
 def _plain_breve(bare, x, y, space):

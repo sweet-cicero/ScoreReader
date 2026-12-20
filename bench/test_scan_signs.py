@@ -619,3 +619,73 @@ def test_preserve_separate_stems_and_intervals():
     heads = [a, b, c, d]
     recover(layers, heads)
     assert heads == [a, b, c, d]
+
+
+def _third(layers, sign):
+    upper = _note(layers, 240, 128, 'up')
+    lower = _note(layers, 240, 160, 'up')
+    lower.update(sign=sign, stems=[dict(upper['stems'][0])])
+    upper['stems'].append(_note(layers, 240, 160, 'down')['stems'][0])
+    upper['tails']['down'] = 0
+    return [upper, lower]
+
+
+def test_the_lower_accidental_stays_on_the_down_stem():
+    from scorereader.music import staff_columns
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff = layers['staves'][0]
+    staff.update(x0=0, x1=480)
+    for sign in (0, 1, -1):
+        row = _third(layers, sign)
+        _signed_thirds(layers['bare'], staff, row)
+        [[column]] = staff_columns(staff, row, [], 32)
+        assert sorted((n['voice'], n['head'].get('sign')) for n in column) == [(1, None), (2, sign)]
+        assert row[1]['stems'][0]['length'] == 80
+
+
+def test_an_accidental_is_not_the_lower_stem():
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    row = _third(layers, None)
+    row[0]['sign'] = 1
+    row[0]['stems'][1].update(end=138)
+    _signed_thirds(bare, staff, row)
+    assert len(row[0]['stems']) == 2
+    cv2.line(bare, (226, 162), (225, 194), 1, 3)
+    _signed_thirds(bare, staff, row)
+    assert [n['stems'][0]['direction'] for n in row] == ['up', 'down']
+    assert row[1]['stems'][0]['end'] > 190
+
+
+def test_separate_stems_and_different_durations_keep_their_voices():
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    for change in (dict(hollow=True), dict(dot=True), dict(tails={'up': 1}),
+                   dict(stems=[dict(direction='up', x=259, end=80)])):
+        row = _third(layers, 1)
+        row[1].update(change)
+        _signed_thirds(layers['bare'], layers['staves'][0], row)
+        assert [len(n['stems']) for n in row] == [2, 1]
+
+
+def test_shared_stem_needs_ink_on_the_opposite_side():
+    from scorereader.scan_signs import _signed_thirds
+
+    for direction in ('up', 'down'):
+        layers = _scene()
+        staff, bare = layers['staves'][0], layers['bare']
+        row = _third(layers, 1)
+        shared = next(s for s in row[0]['stems'] if s['direction'] == direction)
+        for head in row:
+            head.update(stems=[shared], tails={direction: 0})
+        _signed_thirds(bare, staff, row)
+        assert [n['stems'][0] for n in row] == [shared, shared]
+        x, start, end = (220, 160, 260) if direction == 'up' else (260, 128, 28)
+        cv2.line(bare, (x, start), (x, end), 1, 3)
+        _signed_thirds(bare, staff, row)
+        assert [n['stems'][0]['direction'] for n in row] == ['up', 'down']
