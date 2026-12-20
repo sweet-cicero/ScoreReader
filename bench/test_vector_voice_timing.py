@@ -21,6 +21,18 @@ def _read(bar):
 
 
 class VectorVoiceTiming(unittest.TestCase):
+    def test_upper_quarter_moves_during_lower_half_note(self):
+        for duration in (1, 2):
+            with self.subTest(duration=duration):
+                chord = [_note(20, 3, 1), _note(20, -2, 2, duration)]
+                bar = [chord, [_note(50, 2, 1), _note(67, -1, 2)],
+                       [_note(67, 1, 1), _note(84, -2, 2)], [_note(84, 0, 1)]]
+                events = _read(bar)
+                if duration == 2:
+                    self.assertEqual([n['onset'] for n in events], [0, 0, 1, 2, 2, 3, 3])
+                else:
+                    self.assertEqual([len(col) for col in bar], [2, 2, 2, 1])
+
     def test_lower_whole_under_dotted_whole(self):
         for length in (2, 3):
             with self.subTest(length=length):

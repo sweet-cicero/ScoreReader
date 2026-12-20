@@ -69,6 +69,47 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
         self.assertEqual(labels[0]['onset'], 2)
 
+    def test_measure_segments_and_printed_barline(self):
+        from bench.test_direction_reference import _line
+
+        for joined in (True, False):
+            x = 110 if joined else 124
+            lines = [_line(start, y, end, y) for y in range(70, 91, 5) for start, end in ((20, 110), (x, 410))]
+            paths = lines + self.paths[5:] + [_line(110, 70, 110, 90)]
+            labels, _ = pitch_labels([self.flat], self.spans)
+            result = add_timing(labels, self.spans, paths)
+            if joined:
+                self.assertEqual(result, {'timed': 1})
+                self.assertEqual((labels[0]['bar'], labels[0]['onset']), (1, 0))
+            else:
+                # The isolated right segment has no clef.
+                self.assertEqual(result, {'rhythm': 1})
+
+    def test_moving_voice_under_or_above_a_held_pitch(self):
+        from bench.test_direction_reference import _line
+
+        for upper, lower, voice in [('œ', '˙', 1), ('˙', 'œ', 2)]:
+            spans = [self.spans[0], symbol(upper, 80, 80, 20), symbol(lower, 80, 85, 20), *self.spans[2:]]
+            stems = self.lines + [_line(83, 62, 83, 80), _line(77, 85, 77, 102)]
+            for stem, actual in [(_line(143, 62, 143, 80), 1), (_line(137, 80, 137, 97), 2)]:
+                labels, _ = pitch_labels([self.flat], spans)
+                result = add_timing(labels, spans, stems + [stem])
+                if actual == voice:
+                    self.assertEqual(result, {'timed': 1})
+                    self.assertEqual((labels[0]['voice'], labels[0]['onset']), (voice, 1))
+                else:
+                    self.assertEqual(result, {'rhythm': 1})
+
+    def test_ison_before_the_melody_and_a_centered_rest(self):
+        labels, _ = pitch_labels([self.flat], self.spans)
+        for sign, x, onset in [('w', 71, 1), ('Œ', 110, 2), ('‰', 110, 1.5)]:
+            note = dict(labels[0])
+            spans = self.spans + [symbol(sign, x, 80, 20)]
+            self.assertEqual(add_timing([note], spans, self.paths), {'timed': 1})
+            self.assertEqual(note['onset'], onset)
+        for extra in [symbol('w', 60, 80, 20), symbol('Œ', 88, 80, 20)]:
+            self.assertEqual(add_timing(labels, self.spans + [extra], self.paths), {'rhythm': 1})
+
     def test_bass_octave_on_one_stem(self):
         from bench.test_direction_reference import _line
 

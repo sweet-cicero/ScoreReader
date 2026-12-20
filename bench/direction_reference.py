@@ -86,6 +86,17 @@ def _stroke_beams(strokes):
                 yield x0, min(group[0]), x1, max(group[-1]), height
 
 
+def _staff_rows(lines):
+    """Join staff line segments that meet at a printed barline."""
+    rows = []
+    for y, left, right in sorted(lines):
+        if rows and abs(y - rows[-1][0]) < 0.05 and abs(left - rows[-1][2]) < 0.25:
+            rows[-1] = (y, rows[-1][1], right)
+        else:
+            rows.append((y, left, right))
+    return [row for row in rows if row[2] - row[1] > 100]
+
+
 def _staves(paths: list[dict]):
     """Keep only complete sets of five equally spaced staff lines."""
     lines, vertical, beams = [], [], []
@@ -96,7 +107,7 @@ def _staves(paths: list[dict]):
             if item[0] != 'l':
                 continue
             (x, y), (end, bottom) = sorted(item[1:3])
-            if end - x > 100 and abs(y - bottom) < 0.2:
+            if end - x > 15 and abs(y - bottom) < 0.2:
                 lines.append((y, x, end))
             # Rounding in the print driver can tilt a short barline by a fraction of a point.
             elif abs(bottom - y) > 2.5 and abs(x - end) < min(0.4, max(0.2, 0.03 * abs(bottom - y))):
@@ -106,6 +117,7 @@ def _staves(paths: list[dict]):
                 strokes.setdefault((x, end), []).append((y, bottom))
     beams.extend(_stroke_beams(strokes))
     # A single long line can be a lyric extender between staves.
+    lines = _staff_rows(lines)
     rows = sorted(row for row in _merge(lines) if any(
         2.5 < abs(y - row[0]) < 11 and abs(x - row[1]) <= 1 and abs(end - row[2]) <= 1
         for y, x, end in lines))
@@ -351,6 +363,18 @@ def _offset_heads(onsets, strokes, space, split, targets):
     return pairs
 
 
+def _before_chant(heads, rests, space):
+    """Check a stemless ison just before the matching pitch or the higher melody."""
+    for i, (x, y, duration) in enumerate(heads):
+        if duration == 4 and i + 1 < len(heads):
+            a, b, value = heads[i + 1]
+            if (value in (1, 2) and 1.35 * space < a - x < 2.45 * space and y >= b - 0.1 * space
+                    and not any(abs(u - x) < 0.8 * space for u, _ in rests)
+                    and (not i or x - heads[i - 1][0] > 2.5 * space)):
+                continue
+        yield x, y, duration
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
@@ -370,11 +394,17 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     # A PDF can draw the same shared rest for both voices.
     onset = 0
     previous = None
+    delays = Counter()
     for x, duration in sorted(set(rests)):
         if previous is not None and x - previous < 1.4 * space:
             return
         previous = x
         if x >= columns[0] - 1.4 * space:
+            if not split and not any(abs(a - x) <= 2 * space for a in columns):
+                following = next((a for a in columns if a > x), None)
+                if following is not None and not any(x < a < following for a, _, _ in symbols):
+                    delays[following] += duration
+                    continue
             limit = min(limit, x - 1.4 * space)
             break
         onset += duration
@@ -384,6 +414,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     for i, (x, group) in enumerate(onsets.items()):
         if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
             return
+        if x in delays:
+            if next_onsets[0] != next_onsets[1]:
+                return
+            next_onsets = [time + delays[x] for time in next_onsets]
         group.sort(key=lambda head: head[0])
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 2 < (c - b) / space < 5
@@ -421,6 +455,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             return
         if together:
             yield x, group[0][0], float(next_onsets[0]), len(group)
+        elif targets is not None:
+            # The other voice still holds a note. Its release fixes the direction of the moving stem.
+            if voice:
+                targets[round(x, 2), round(group[0][0], 2)] = x
+            yield x, group[0][0], float(next_onsets[voice]), len(group)
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
@@ -638,6 +677,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             limits.append(x - 1.4 * space)
         signs = [s for s in symbols if start < s[0] < end]
+        if not split and not joined and not pairs and any(d == 4 for _, _, d in notes):
+            notes = list(_before_chant(notes, pauses, space))
         for x, y, onset, count in _attacks(
                 notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets):
             yield x, y, bar, onset, start, count

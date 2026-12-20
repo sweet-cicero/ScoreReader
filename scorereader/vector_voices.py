@@ -61,6 +61,31 @@ def _attacks(bar: list, gap: float) -> None:
             second.append(first.pop())
 
 
+def _after_held_note(bar: list, gap: float) -> None:
+    """Align the lower voice with the first upper note after a held pitch ends."""
+    for i in range(1, len(bar) - 1):
+        if len(bar[i - 1]) != 2 or len(bar[i]) != 2:
+            continue
+        upper, lower = sorted(bar[i - 1], key=lambda e: e['voice'])
+        if (upper['voice'] != 1 or lower['voice'] != 2 or abs(upper['x'] - lower['x']) > 0.15 * gap
+                or lower['length'] != upper['length'] + bar[i][0]['length']):
+            continue
+        # A sequence of close stems can put several lower notes one column too early.
+        j = i
+        while j + 1 < len(bar) and len(bar[j]) == 2 and bar[j + 1]:
+            moving, low = bar[j]
+            next_high = bar[j + 1][0]
+            if (moving['voice'] != 1 or low['voice'] != 2 or next_high['voice'] != 1
+                    or low['x'] - moving['x'] < 1.4 * gap or abs(low['x'] - next_high['x']) > 0.15 * gap
+                    or low['length'] != next_high['length'] or low['place'] >= next_high['place']
+                    or any(e.get('rest') for e in (upper, lower, moving, low, next_high))):
+                break
+            j += 1
+        if len(bar[j]) == 1:
+            for k in range(j, i, -1):
+                bar[k].append(bar[k - 1].pop())
+
+
 def _close_chords(bar: list, gap: float) -> None:
     """Separate close eighths from adjacent heads in a chord."""
     for i in range(len(bar) - 3, -1, -1):
@@ -169,6 +194,7 @@ def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_stems(bar, gap)
         _attacks(bar, gap)
+        _after_held_note(bar, gap)
         _close_chords(bar, gap)
         _whole_duration(bar, gap)
         _single_line(bar)
