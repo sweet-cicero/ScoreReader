@@ -86,6 +86,11 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['x'], m['y']) for m in page_marks(page)],
                          [('natural', 140, 95), ('sharp', 120, 60)])
 
+        ordinary, small = page_marks(page)
+        self.assertNotIn('grace', ordinary)
+        self.assertTrue(small['grace'])
+        wrong = dict(small, grace=False)
+        self.assertEqual(compare([small], [wrong]), ([small], [wrong]))
         json.dumps(page_marks(page))
         for n, x in zip(page['notes'], [110, 120]):
             n.update(accidental_x=x, accidental_y=95)

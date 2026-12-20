@@ -30,6 +30,9 @@ With `--timing`, the reference also reads the staff lines, clefs, barlines, rest
 In Encore scores, the reference uses the Anastasia font to locate the printed staff and to join stem segments.
 It counts a clear attack from the preceding barline in quarter notes.
 It adds the staff, bar, voice, and onset only when the notation identifies the event.
+A small black notehead with a matching stem and flag identifies a grace note.
+The reference checks it at the next attack in the same measure.
+An ordinary note at the same time and pitch cannot satisfy a grace note label.
 The audit checks each supplied field against the event that the reader exports.
 If the rhythm is unclear, the label still checks the pitch.
 Use the `timed` count to measure timing coverage. A pitch check alone cannot confirm the timing.

@@ -59,6 +59,31 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(add_timing(labels, spans, self.paths + [_line(137, 80, 137, 98)]), {'timed': 2})
         self.assertEqual([(m['mark'], m['voice']) for m in labels], [('natural', 2), ('flat', 1)])
 
+    def test_grace_uses_the_next_beat_in_the_same_measure(self):
+        from bench.test_direction_reference import _line
+
+        small = [symbol('b', 120, 85, 12), symbol('œ', 125, 85, 12), symbol('j', 128.6, 77.5, 12)]
+        spans = self.spans + small
+        paths = self.paths + [_line(126.8, 74.5, 126.8, 84.6)]
+        grace = dict(mark='flat', target_x=125, target_y=85, x=120, y=85, clef_pitch='G4', clef_y=85)
+        main = dict(self.flat, clef_pitch='G4', clef_y=85)
+        labels = [dict(grace), main]
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 2})
+        self.assertTrue(labels[0]['grace'])
+        self.assertNotIn('grace', main)
+        self.assertEqual([m['onset'] for m in labels], [1, 1])
+        for uncertain in (self.paths, paths + [_line(130, 70, 130, 90)]):
+            self.assertEqual(add_timing([dict(grace)], spans, uncertain), {'rhythm': 1})
+
+    def test_ison_does_not_make_a_down_stem_a_second_voice(self):
+        from bench.test_direction_reference import _line
+
+        spans = self.spans + [symbol('w', 80, 90, 20)]
+        paths = self.paths[:-1] + [_line(137, 80, 137, 97)]
+        labels, _ = pitch_labels([self.flat], spans)
+        self.assertEqual(add_timing(labels, spans, paths), {'timed': 1})
+        self.assertEqual((labels[0]['voice'], labels[0]['onset']), (1, 1))
+
     def test_lower_whole_on_a_chant_staff_and_a_joined_staff(self):
         from bench.test_direction_reference import _line
 

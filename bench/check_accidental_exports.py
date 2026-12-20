@@ -135,7 +135,7 @@ def _routes(page, source_position=None, *, include_event=False):
                     for point, editorial in signs:
                         if include_event:
                             event = dict(staff=source.get('staff'), bar=source.get('bar'), voice=route[2],
-                                         onset=float(route[3]), ison=cue, editorial=editorial)
+                                         onset=float(route[3]), grace=grace, ison=cue, editorial=editorial)
                             yield point, event
                         else:
                             yield point

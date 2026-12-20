@@ -198,7 +198,8 @@ def page_marks(result: dict) -> list[dict]:
     seen = set()
     staves = result.get('vec_staves') or (result.get('layers') or {}).get('staves', ())
     graces = (g for part in result.get('parts', ()) for bar in part for g in bar.get('graces', ()))
-    for note in chain(result.get('notes', ()), graces):
+    notes = ((n, False) for n in result.get('notes', ()))
+    for note, grace in chain(notes, ((g, True) for g in graces)):
         if note.get('staff') is None or not staves:
             continue
         staff = staves[note['staff']]
@@ -224,6 +225,8 @@ def page_marks(result: dict) -> list[dict]:
         y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
         mark = dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
                     voice=note['voice'], onset=float(note['onset']))
+        if grace:
+            mark['grace'] = True
         if note.get('parentheses'):
             mark['parentheses'] = True
         if cue:

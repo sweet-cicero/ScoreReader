@@ -350,7 +350,7 @@ def add_timing(labels, spans, paths, page=None):
     music, geometry = rhythm._music_geometry(visible, paths)
     images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
-    events, heads, signs = {}, {}, []
+    events, heads, signs, graces = {}, {}, [], {}
     notes = []
     for span in music:
         font = span['font']
@@ -379,9 +379,11 @@ def add_timing(labels, spans, paths, page=None):
         k = rows[0]
         top, left, right, space, *_ = geometry[k]
         if k not in events:
-            events[k] = list(rhythm._events(music, geometry[k], k, short[k]))
+            graces[k] = {}
+            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k]))
             heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
-        choices = [event for event in events[k] if abs(event[0] - x) < 0.26 * space]
+        target = graces[k].get((x, mark['target_y']), x)
+        choices = [event for event in events[k] if abs(event[0] - target) < 0.26 * space]
         if len(choices) != 1:
             counts['rhythm'] += 1
             continue
@@ -390,6 +392,8 @@ def add_timing(labels, spans, paths, page=None):
         if voice is None:
             counts['voice'] += 1
             continue
+        if target != x:
+            mark['grace'] = True
         mark.update(staff=k + sum(a < top for a in images), bar=bar, onset=onset, voice=voice)
         counts['timed'] += 1
     return counts

@@ -23,6 +23,8 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
     x, y = ref['x'], ref['y']
     if ref['mark'] in ACCIDENTAL_ALTERS:
         # A note can have both a prefix and an editorial sign of the same pitch.
+        if 'grace' in ref and ref['grace'] != mark.get('grace', False):
+            return float('inf')
         if ref.get('editorial', False) != mark.get('editorial', False):
             return float('inf')
         x, y = ref.get('target_x', x), ref.get('target_y', y)

@@ -161,6 +161,11 @@ class ExportPitchTest(unittest.TestCase):
         counts, _ = compare([label], self.page, _abc('^F'), source_position=position)
         self.assertEqual(counts['unrouted'], 1)
 
+    def test_grace_sign_cannot_match_an_ordinary_note_at_the_same_beat(self):
+        counts, errors = compare([dict(self.label, grace=True)], self.page, _abc('^F'))
+        self.assertEqual(counts['unrouted'], 1)
+        self.assertTrue(errors[0]['label']['grace'])
+
     def test_scan_grace_has_its_own_staff(self):
         self.page.pop('vec_staves')
         self.page.update(part_notes=[], notes=[], layers=dict(staves=[dict(rows=[88, 94, 100, 106, 112])]))

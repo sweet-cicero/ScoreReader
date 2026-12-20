@@ -366,12 +366,48 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             lengths = [Fraction(length) for length in lengths]
         if together:
             next_onsets[0] += lengths[0]
-            next_onsets[1] += lengths[-1]
+            # On a chant staff the open pitch below the melody can sustain across barlines.
+            if not split and len(group) == 2 and group[1][1] == 4 and group[0][1] != 4:
+                next_onsets[1] = next_onsets[0]
+            else:
+                next_onsets[1] += lengths[-1]
         else:
             next_onsets[voice] += lengths[0]
 
 
-def _events(spans: list[dict], geometry, staff, short=()):
+def _grace_symbols(spans, top, space, vertical):
+    """Verify a small notehead, its stem, and the flag on that stem."""
+    heads, flags, found = [], [], set()
+    for s in spans:
+        size = s['size']
+        if s['font'] not in _READABLE or not 1.7 * space < size < 3.15 * space:
+            continue
+        for code, _, (x, y), box in s['chars']:
+            if not top - 5 * space < y < top + 9 * space:
+                continue
+            if _NOTES.get(chr(code)) == 1:
+                heads.append(((x + box[2]) / 2, y, size, code))
+            elif chr(code) in _FLAGS or 0xe240 <= code <= 0xe245:
+                up = _FLAGS[chr(code)] > 0 if chr(code) in _FLAGS else code % 2 == 0
+                flags.append(((x + box[2]) / 2, y, size, code, up))
+    for x, y, size, code in heads:
+        for a, b, height, flag, up in flags:
+            if abs(height - size) > 0.1 or abs(a - x - (0.3 * size if up else 0)) > 0.08 * size:
+                continue
+            for edge, start, end in vertical:
+                if (abs(edge - x - (0.15 if up else -0.15) * size) > 0.05 * size
+                        or abs((end if up else start) - y) > 0.09 * size
+                        or not 0.60 * size < end - start < 1.1 * size):
+                    continue
+                tip = start if up else end
+                if chr(flag) in _FLAGS:
+                    tip += (0.25 if up else -0.25) * size
+                if abs(tip - b) < 0.1 * size:
+                    found.update(((x, y, code), (a, b, flag)))
+    return found
+
+
+def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -379,6 +415,7 @@ def _events(spans: list[dict], geometry, staff, short=()):
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues = set(), set(), []
+    graces = _grace_symbols(spans, top, space, vertical)
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
                   and 3.2 <= s['size'] / space <= 4.15
@@ -392,6 +429,8 @@ def _events(spans: list[dict], geometry, staff, short=()):
                               if code == ord('3') and top - 6 * space < y < bottom + 6 * space)
             continue
         for code, gid, (x, y), box in span['chars']:
+            if graces and ((x + box[2]) / 2, y, code) in graces:
+                continue
             if font == 'Anastasia' and code == ord('='):
                 if y < top:
                     printed.add(round(y, 1))
@@ -479,9 +518,26 @@ def _events(spans: list[dict], geometry, staff, short=()):
                 for a, b, _ in heads))]
     edges, repeats = _barlines(boundaries, top, bottom, space, left, right, dots, digits, short)
     symbols = [s for s in symbols if s[:2] not in repeats]
-    split = cue or any(x2 - x1 < 0.5 * space for (x1, *_), (x2, *_) in zip(heads, heads[1:]))
+    # One chant line can have a small cue or a whole ison below the melody.
+    # A brace or repeated unisons with opposite stems can indicate two voices.
+    joined = any(abs(x - left) < space and y < bottom and end > top and end - y > 6 * space
+                 for x, y, end in vertical)
+    pairs = [(x, y, d, b, e) for (x, y, d), (a, b, e) in zip(heads, heads[1:]) if a - x < 0.5 * space]
+    shared = any(d != 4 and e != 4
+                 and any(0.3 * space < x - a < space and abs(u - max(y, b)) < 0.32 * space
+                         for a, u, _ in strokes)
+                 and any(0.3 * space < a - x < space and abs(v - min(y, b)) < 0.32 * space
+                         for a, _, v in strokes) for x, y, d, b, e in pairs)
+    split = (cue or bool(pairs)) and (joined or shared)
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
+        if grace_targets is not None:
+            for x, y, code in graces:
+                if _NOTES.get(chr(code)) != 1 or not start < x < end:
+                    continue
+                next_x = next((a for a, _, _ in notes if a > x), None)
+                if next_x is not None and space < next_x - x < 6 * space:
+                    grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
         pauses = [r for r in rests if start < r[0] < end]
         for x, y, ch in cues:
