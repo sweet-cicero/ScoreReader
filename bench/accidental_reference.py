@@ -353,7 +353,7 @@ def add_timing(labels, spans, paths, page=None):
     from bench import direction_reference as rhythm
 
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
-    music, geometry = rhythm._music_geometry(visible, paths)
+    music, geometry = rhythm._music_geometry(visible, paths, page)
     images = rhythm._image_staves(page, geometry)
     short = rhythm._short_barlines(geometry, music)
     events, heads, signs, graces, lower, isons, chords = {}, {}, [], {}, {}, {}, {}
@@ -372,9 +372,6 @@ def add_timing(labels, spans, paths, page=None):
                 notes.append((center, y, 0))
     counts = Counter()
     for mark in labels:
-        if mark.get('ison'):
-            counts['ison'] += 1
-            continue
         x = mark['target_x']
         line = 1 if mark['clef_pitch'] == 'F3' else 3
         rows = [k for k, (top, left, right, space, *_) in enumerate(geometry)
@@ -393,14 +390,16 @@ def add_timing(labels, spans, paths, page=None):
             heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
         key = x, mark['target_y']
         target = graces[k].get(key, lower[k].get(key, isons[k].get(key, x)))
-        choices = [event for event in events[k] if abs(event[0] - target) < 0.26 * space]
+        # The pitch letter and its sign form a single cue above a melody attack.
+        reach = 0.9 if mark.get('ison') else 0.26
+        choices = [event for event in events[k] if abs(event[0] - target) < reach * space]
         if len(choices) != 1:
             counts['rhythm'] += 1
             continue
         _, _, bar, onset, _, _ = choices[0]
         if key in chords[k]:
             voice = chords[k][key]
-        elif key in isons[k]:
+        elif mark.get('ison') or key in isons[k]:
             # The ison has a separate part with one voice.
             voice = 1
         else:

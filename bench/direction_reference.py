@@ -27,7 +27,8 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 }
 _NOTES = {'w': 4, 'ϖ': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
-_READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro', 'EngraverFontSet'}
+_READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro',
+             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -99,11 +100,15 @@ def _staff_rows(lines):
 
 def _staves(paths: list[dict]):
     """Keep only complete sets of five equally spaced staff lines."""
-    lines, vertical, beams = [], [], []
+    lines, vertical, beams, rectangles = [], [], [], []
     strokes = {}
     for path in paths:
         beams.extend(_beam_paths(path))
         for item in path['items']:
+            if item[0] == 're' and path['type'] == 'f':
+                x, y, end, bottom = item[1]
+                if 0.01 < end - x < 3 and bottom - y >= 11:
+                    rectangles.append(((x + end) / 2, y, bottom, end - x))
             if item[0] != 'l':
                 continue
             (x, y), (end, bottom) = sorted(item[1:3])
@@ -132,7 +137,10 @@ def _staves(paths: list[dict]):
                 return
         if len(rows) > i + 5 and rows[i + 5][0] < top + 8 * space:
             return
-        yield top, left, right, space, vertical, beams
+        # Some print drivers fill a narrow rectangle from the first staff line to the fifth.
+        bars = [(x, y, z) for x, y, z, w in rectangles if left < x < right and w < 0.3 * space
+                and abs(y - top) < 0.1 * space and abs(z - top - 4 * space) < 0.1 * space]
+        yield top, left, right, space, sorted(vertical + bars) if bars else vertical, beams
 
 
 def _short_barlines(staves, spans):
@@ -661,7 +669,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= top - 4 * space:
                 continue
             ch = chr(code)
-            if kind in ('treble', 'bass') and abs(y - top - (3 if kind == 'treble' else 1) * space) < 0.25 * space:
+            line = 4 if font == 'Sonata' else (3 if kind == 'treble' else 1)
+            if kind in ('treble', 'bass') and abs(y - top - line * space) < 0.25 * space:
                 clefs.append(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
@@ -696,10 +705,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 symbols.append((center, y, 0))
             elif ch in _FLAGS and font in _READABLE:
                 sign = _FLAGS[ch]
-                if font == 'Anastasia':
-                    # Encore puts the flag at the origin of the notehead. Check the side of its stem.
-                    stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < 0.1 * space
-                             and abs(a - x - (1.2 * space if sign > 0 else 0)) < 0.1 * space]
+                if font in ('Anastasia', 'Sonata', 'Aloisen'):
+                    # These fonts put the flag at the origin of the notehead. Check the side of its stem.
+                    tolerance = (0.1 if font == 'Anastasia' else 0.25) * space
+                    stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < tolerance
+                             and abs(a - x - (1.2 * space if sign > 0 else 0)) < tolerance]
                     if len(stems) != 1:
                         blockers.append(x)
                         continue
@@ -944,23 +954,56 @@ def _maestro_codes(span):
         yield code, gid, (x, y), box
 
 
-def _music_spans(visible):
+def _sonata_symbols(page):
+    """Read the note names in the embedded font. The two head shapes have the same advance."""
+    if page is None:
+        return {}
+    import pymupdf
+
+    fonts = {xref for xref, _, _, name, *_ in page.get_fonts() if name.split('+')[-1] == 'Sonata'}
+    if len(fonts) != 1:
+        return {}
+    try:
+        data = page.parent.extract_font(fonts.pop())[3]
+        if not data:
+            return {}
+        font = pymupdf.Font(fontbuffer=data)
+        name = font.this.fz_get_glyph_name2
+        symbols = {'quarternotehead': 'œ', 'halfnotehead': '˙', 'wholenote': 'w',
+                   'quarterrest': 'Œ', 'eighthflagup': 'j', 'eighthflagdown': 'J', 'dot': '.'}
+        return {i: symbols[key] for i in range(font.glyph_count) if (key := name(i)) in symbols}
+    except (AttributeError, RuntimeError, ValueError):
+        # Some PDF libraries do not expose the names of the glyphs.
+        return {}
+
+
+def _music_spans(visible, page=None):
     """Keep the written notes and the printed number above or below a triplet."""
     aliases = _subset_fonts(visible)
     music = []
+    sonata = None
     for s in visible:
         name = s['font']
         font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
         if font == 'MaestroSubset':
             s = dict(s, chars=list(_maestro_codes(s)))
+        elif font == 'Sonata':
+            if sonata is None:
+                sonata = _sonata_symbols(page)
+            s = dict(s, chars=[(ord(sonata[g]) if c == 0xfffd and g in sonata else c, g, origin, box)
+                               for c, g, origin, box in s['chars']])
+        elif font == 'Aloisen':
+            table = {'t': 'œ', '|': '˙', 'A': 'w', 'I': 'j', 'Y': 'J', 'Ç': '.', 'c': 'Œ', 'd': '‰'}
+            s = dict(s, chars=[(ord(table.get(chr(c), chr(c))), g, origin, box)
+                               for c, g, origin, box in s['chars']])
         if font in _FONTS or any(c[0] == ord('3') for c in s['chars']):
             music.append(dict(s, font=font))
     return music
 
 
-def _music_geometry(visible, paths):
+def _music_geometry(visible, paths, page=None):
     """Read five-line staff glyphs and stem segments in Encore scores."""
-    music = _music_spans(visible)
+    music = _music_spans(visible, page)
     if not any(s['font'] == 'Anastasia' for s in music):
         return music, list(_staves(paths))
     normalized, staves, stems, upright, notes = _encore_symbols(music)
@@ -1063,7 +1106,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 page=None) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
-    spans, staves = _music_geometry(visible, paths)
+    spans, staves = _music_geometry(visible, paths, page)
     short = _short_barlines(staves, spans)
     images = _image_staves(page, staves)
     if notes:

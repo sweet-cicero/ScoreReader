@@ -18,6 +18,47 @@ class AccidentalTimingTest(unittest.TestCase):
                       symbol('b', 132, 80, 20), symbol('œ', 140, 80, 20)]
         self.flat = dict(mark='flat', x=132, y=80, target_x=140, target_y=80)
 
+    def test_ison_letter_centers_over_one_attack(self):
+        cue = dict(ison=True, step='B', mark='flat', target_y=55, clef_pitch='G4', clef_y=85)
+        labels = [dict(cue, target_x=x) for x in (144, 110)]
+        counts = add_timing(labels, self.spans, self.paths)
+        self.assertEqual(counts, {'timed': 1, 'rhythm': 1})
+        self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
+        self.assertNotIn('onset', labels[1])
+
+    def test_filled_barline_crosses_all_five_staff_lines(self):
+        for top, bar, onset in [(70, 1, 0), (75, 0, 1)]:
+            path = dict(type='f', rect=(109, top, 110, 90), items=[('re', (109, top, 110, 90), -1)])
+            labels, _ = pitch_labels([self.flat], self.spans)
+            self.assertEqual(add_timing(labels, self.spans, self.paths + [path]), {'timed': 1})
+            self.assertEqual((labels[0]['bar'], labels[0]['onset']), (bar, onset))
+
+    def test_legacy_and_smufl_head_durations(self):
+        for font, clef, half, filled in [('MScore', '\ue050', '\ue0a3', '\ue0a4'),
+                                          ('OpusStd', '&', '˙', 'œ'), ('Opus', '&', '˙', 'œ'),
+                                          ('Aloisen', '\uf080', '|', 't')]:
+            with self.subTest(font=font):
+                spans = [dict(symbol(c, x, y, 20), font=font)
+                         for c, x, y in [(clef, 28, 85), (half, 80, 80), (filled, 140, 80)]]
+                labels = [dict(self.flat, clef_pitch='G4', clef_y=85)]
+                self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
+                self.assertEqual(labels[0]['onset'], 2)
+
+    def test_sonata_heads_have_identical_widths(self):
+        from unittest.mock import patch
+
+        def glyph(gid, x, y, width):
+            a = x - width / 2
+            return 0xfffd, gid, (a, y), (a, y - 8, a + width, y)
+
+        spans = [dict(font='Sonata', size=20, chars=[
+            glyph(1, 28, 90, 12.22), glyph(2, 80, 80, 6), glyph(3, 140, 80, 6)])]
+        labels = [dict(self.flat, clef_pitch='G4', clef_y=85)]
+        self.assertEqual(add_timing(labels, spans, self.paths), {'rhythm': 1})
+        with patch('bench.direction_reference._sonata_symbols', return_value={2: '˙', 3: 'œ'}):
+            self.assertEqual(add_timing(labels, spans, self.paths), {'timed': 1})
+        self.assertEqual(labels[0]['onset'], 2)
+
     def test_one_pitch_and_two_measures(self):
         from bench.test_direction_reference import _line
 
