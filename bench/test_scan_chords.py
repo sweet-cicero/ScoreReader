@@ -16,6 +16,22 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_two_dark_half_notes_between_open_chords(self):
+        grey = np.full((200, 320), 255, np.uint8)
+        row = [_head(x, p, stem) for x in (60, 155, 250) for p, stem in ((0, 'up'), (-2, 'down'))]
+        for note in row[2:4]:
+            note['hollow'] = False
+            cv2.ellipse(grey, (155, note['cy']), (12, 10), -25, 0, 360, 4, -1)
+        layers = dict(staves=[dict(space=20)], grey=grey)
+        grey[96:99, 157:161] = 86
+        scan_chords.recover(layers, row, {})
+        self.assertFalse(any(h['hollow'] for h in row[2:4]))
+        grey[122:125, 150:153] = 84
+        scan_chords.recover(layers, row, {0: [200]})
+        self.assertFalse(any(h['hollow'] for h in row[2:4]))
+        scan_chords.recover(layers, row, {})
+        self.assertTrue(all(h['hollow'] for h in row))
+
     def setUp(self):
         self.ink = np.zeros((200, 320), np.uint8)
         self.staff = dict(rows=[60, 80, 100, 120, 140], x0=10, x1=300, space=20)

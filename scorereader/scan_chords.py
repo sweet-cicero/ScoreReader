@@ -9,13 +9,14 @@ from . import ledger
 from .paired_notes import _columns, _whole
 
 
-def _openings(ink: np.ndarray, note: dict, space: float):
+def _openings(ink: np.ndarray, note: dict, space: float, *, threshold: int | None = None):
     """Measure enclosed areas in staff spaces."""
     x, y = note['cx'], note['cy']
     pad = 2.6 * space
     left, right = max(0, round(x - pad)), round(x + pad)
     top, bottom = max(0, round(y - pad)), round(y + pad)
-    paper = (ink[top:bottom, left:right] == 0).astype(np.uint8)
+    region = ink[top:bottom, left:right]
+    paper = (region == 0 if threshold is None else region > threshold).astype(np.uint8)
     if not paper.size:
         return
     _, _, stats, centers = cv2.connectedComponentsWithStats(paper)
@@ -375,8 +376,43 @@ def _lower_seconds(ink, staff, group):
             yield _split_second(staff, note, round(hi['place']), shaft, [])
 
 
+def _faint_halves(grey, row, space, edges):
+    """Check two faint openings in a sequence of half-note chords."""
+    def pair(notes, hollow):
+        if len(notes) != 2 or abs(notes[0]['cx'] - notes[1]['cx']) > 0.2 * space:
+            return False
+        return all(n['hollow'] == hollow and not n.get('dot') and not any(n.get('tails', {}).values())
+                   and len(n['stems']) == 1 and n['stems'][0]['direction'] == direction
+                   for n, direction in zip(sorted(notes, key=lambda h: h['cy']), ('up', 'down')))
+
+    def opening(n):
+        # Dark copies can leave a small gray patch on one side of the staff line.
+        for x, y, w, h, fill in _openings(grey, n, space, threshold=55):
+            u, v = (x - n['cx']) / space, (y - n['cy']) / space
+            if (u * v < 0 and 0.06 < abs(u) < 0.3 and 0.06 < abs(v) < 0.27
+                    and max(w, h) < 0.4 and min(w, h) > 0.05 and w * h * fill > 0.004):
+                return True
+        return False
+
+    columns = _columns(row, space)
+    for before, notes, after in zip(columns, columns[1:], columns[2:]):
+        if not pair(notes, False) or not pair(before, True) or not pair(after, True):
+            continue
+        left, x, right = before[0]['cx'], notes[0]['cx'], after[0]['cx']
+        if (min(x - left, right - x) < 3 * space or abs((x - left) - (right - x)) > space
+                or any(left < bar < right for bar in edges)):
+            continue
+        if all(round(n['place']) % 2 == 0 and opening(n) for n in notes):
+            for n in notes:
+                n['hollow'] = True
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
+    if layers.get('grey') is not None and not layers.get('_handwritten_page'):
+        for i, staff in enumerate(layers['staves']):
+            if staff['space'] >= 12:
+                _faint_halves(layers['grey'], [n for n in heads if n['staff'] == i], staff['space'], bars.get(i, ()))
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
         for i, staff in enumerate(layers['staves']):
             if sum(s.get('system') == staff.get('system') for s in layers['staves']) != 1:
