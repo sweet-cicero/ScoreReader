@@ -175,6 +175,25 @@ class MarkingsTest(unittest.TestCase):
         mark, = attach(self.staves, {0: [bar]}, [direction])
         self.assertEqual((mark['voice'], mark['onset']), (2, 0))
 
+    def test_slow_over_the_first_step_after_recitation(self):
+        notes = [dict(x=30 + j * 44, onset=j, length=1, voice=1, midi=m)
+                 for j, m in enumerate([67, 67, 67, 65, 67])]
+        slow = dict(mark='slow', x=149, target_x=139, y=85, staff=0, text='Slow', box=[129, 80, 169, 90])
+
+        def read():
+            mark, = attach(self.staves, {0: [dict(notes=notes)]}, [slow])
+            return mark['onset']
+
+        self.assertEqual(read(), 3)
+        notes[0]['midi'] = 69
+        self.assertEqual(read(), 2)
+        notes[0]['midi'] = 67
+        notes[3]['midi'] = 67
+        self.assertEqual(read(), 2)
+        notes[3]['midi'] = 65
+        notes[3]['x'] = 185
+        self.assertEqual(read(), 2)
+
     def test_opening_tempo_above_a_large_gap(self):
         mark = dict(x=56, y=-120, text='Andante', mark='andante', staff=0)
         self.assertEqual(attach(self.staves, {0: [self.bar]}, [mark]), [])

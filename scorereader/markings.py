@@ -269,6 +269,18 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
             if starts:
                 candidates = starts
         _, bi, event = min(candidates, key=lambda c: c[0])
+        if (scanned and mark == 'slow' and side == 'above' and 'box' in symbol and x < symbol['x']
+                and event['x'] < symbol['box'][0] and not event.get('rest')):
+            # A chant can change tempo on the first step away from a repeated pitch.
+            left, _, right, _ = symbol['box']
+            phrase = sorted((n for n in bars[bi]['notes'] if 'x' in n and n['x'] <= right
+                             and n.get('voice', 1) == event.get('voice', 1)), key=lambda n: n['x'])
+            if (len(phrase) >= 4 and phrase[-2] is event and left < phrase[-1]['x'] < right
+                    and all('midi' in n and not n.get('rest') for n in phrase[-4:])
+                    and all(n['midi'] == event['midi'] for n in phrase[-4:-2])
+                    and abs(phrase[-1]['midi'] - event['midi']) in (1, 2)
+                    and event['onset'] + event['length'] == phrase[-1]['onset']):
+                event = phrase[-1]
         if (not scanned and side == 'above' and event['onset']
                 and (mark in _ITALIAN_TEMPOS or mark in ('metronome', 'slow'))):
             event = _tempo_start(bars[bi], event, mark, bi == 0, x, space)
