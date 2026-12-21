@@ -12,6 +12,19 @@ class MarkingsTest(unittest.TestCase):
             (55, 0, 1, 64), (55, 0, 2, 60), (95, Fraction(2, 3), 1, 62), (155, 2, 1, 67))]
         self.bar = dict(notes=self.notes, rests=[dict(x=220, onset=3, length=1, voice=1)])
 
+    def test_expression_follows_the_printed_side_of_a_chord(self):
+        for mark, y, voice in (('legato', 80, 1), ('legato', 155, 2), ('sostenuto', 80, 1)):
+            with self.subTest(mark=mark, y=y):
+                self.notes[0]['x'] = 56
+                x = 55 if voice == 1 else 56
+                record, = attach(self.staves, {0: [self.bar]}, [dict(mark=mark, x=x, y=y)])
+                self.assertEqual((record['voice'], record['onset']), (voice, 0))
+
+    def test_legato_keeps_a_separate_lower_entry(self):
+        self.notes[1].update(onset=1, x=140)
+        record, = attach(self.staves, {0: [self.bar]}, [dict(mark='legato', x=140, y=80)])
+        self.assertEqual((record['voice'], record['onset']), (2, 1))
+
     def test_single_melody_after_a_unison_cue(self):
         cue = dict(mark='unison', x=107, y=85, staff=0)
         first = [dict(voice=v, onset=0, length=2, midi=64, x=105) for v in (1, 2)]

@@ -288,7 +288,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 if any(n.get('voice', 1) == start.get('voice', 1) and n['onset'] == start['onset'] + start['length']
                        and n.get('midi') is not None and n['midi'] < start['midi'] for n in notes):
                     return bi, start
-        if mark in ('no-breath', 'tenuto-text', 'strongly', 'unison', 'divisi'):
+        if mark in ('no-breath', 'tenuto-text', 'legato', 'sostenuto', 'strongly', 'unison', 'divisi'):
             # Two heads at one onset can sit on opposite sides of a shared stem.
             for note in bars[bi]['notes']:
                 if (note.get('voice', 1) == preferred and note['onset'] == event['onset']
