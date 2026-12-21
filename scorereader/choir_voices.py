@@ -110,6 +110,36 @@ def _piano_tie(note: dict, final: bool) -> bool:
     return _tied(note)
 
 
+def _beamed_entry(bar: list[dict]) -> None:
+    """Use a second half chord to time an upper line after an opening rest."""
+    if not bar or any(n.get('rest') or n.get('x') is None or _tied(n) or len(_stems(n)) != 1 for n in bar):
+        return
+    lower = [n for n in bar if n['voice'] == 2]
+    melody = [n for n in bar if n['voice'] == 1]
+    if (not 4 <= len(melody) < 8 or len(lower) + len(melody) != len(bar)
+            or any(not _beamed(n) or _stems(n)[0]['direction'] != 'up' for n in melody)
+            or any(n['length'] != 2 or _stems(n)[0]['direction'] != 'down' for n in lower)):
+        return
+    chords = [list(g) for _, g in groupby(lower, key=lambda n: n['onset'])]
+    if len(chords) != 2 or any(len(c) < 2 or not _one_stem(c) for c in chords):
+        return
+    first, second = chords[0][0], chords[1][0]
+    if (first['onset'] != 0 or melody[0]['onset'] != 2 or second['onset'] <= 2
+            or any(a['onset'] + a['length'] != b['onset'] for a, b in pairwise(melody))
+            or melody[-1]['onset'] + melody[-1]['length'] != second['onset'] + 2):
+        return
+    # The fourth note from the end must align with the second chord.
+    step = (second['x'] - first['x']) / 4
+    anchor = melody[-4]
+    if (step <= 0 or anchor['onset'] != second['onset'] or abs(anchor['x'] - second['x']) > 0.35 * step
+            or any(abs(n['x'] - first['x'] - i * step) > 0.45 * step
+                   for i, n in enumerate(melody[:-4], 8 - len(melody)))):
+        return
+    shift = second['onset'] - 2
+    for note in melody + chords[1]:
+        note['onset'] -= shift
+
+
 def _entry_during_half(bar: list[dict]) -> None:
     """Align a quarter note between the start and the release of a lower half note."""
     if len(bar) < 4 or any(n.get('rest') or n.get('x') is None or _tied(n)
@@ -255,6 +285,7 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
     for upper, lower in piano_pairs:
         if index in (upper, lower):
             for i, bar in enumerate(bars):
+                _beamed_entry(bar)
                 _entry_during_half(bar)
                 _piano_line(bar, i == len(bars) - 1)
             for prev, bar in pairwise(bars):

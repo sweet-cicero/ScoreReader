@@ -23,6 +23,21 @@ class ChoirVoiceTest(unittest.TestCase):
         self.entry = [rest(0, 2, eighth)] + [note(i * eighth, 2, eighth) for i in range(1, 4)]
         self.chord = [note(2, length=2), note(2, length=2)]
 
+    def test_beamed_piano_entry_after_an_eighth_rest(self):
+        bass = [note(t, length=2, x=x) for t, x in [(0, 20), (Fraction(7, 2), 182)] for _ in range(2)]
+        line = [note(2 + Fraction(i, 2), 1, Fraction(1, 2), 'up', x=60 + i * 40) for i in range(7)]
+        notes = sorted(bass + line, key=lambda n: n['onset'])
+        for index, change in [(2, dict(x=27)), (5, dict(x=210)), (3, dict(tie_stop=True)),
+                              (3, dict(rest=True)), (4, dict(length=1))]:
+            bar = deepcopy(notes)
+            bar[index].update(change)
+            before = deepcopy(bar)
+            normalize([bar], 8, 10, [(8, 9)])
+            self.assertEqual(bar, before)
+        normalize([notes], 8, 10, [(8, 9)])
+        self.assertEqual([n['onset'] for n in bass], [0, 0, 2, 2])
+        self.assertEqual([n['onset'] for n in line], [Fraction(i, 2) for i in range(1, 8)])
+
     def test_piano_entry_during_a_half_note(self):
         notes = [note(0, length=2, x=20), note(2, 1, 1, 'up', x=60)]
         for onset, x in [(3, 100), (4, 141)]:
