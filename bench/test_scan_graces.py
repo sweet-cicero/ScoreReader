@@ -22,6 +22,38 @@ def _score(sign=-1):
     return dict(bare=image, staves=[staff]), note
 
 
+def _flagged_pair(slash=True):
+    staff = dict(rows=[50, 70, 90, 110, 130], space=20, _printed_photocopy=True)
+    image = np.zeros((160, 240), np.uint8)
+    cv2.ellipse(image, (80, 90), (8, 6), -20, 0, 360, 1, -1)
+    cv2.line(image, (87, 45), (87, 90), 1, 2)
+    cv2.polylines(image, [np.array([(87, 45), (98, 64), (99, 80)])], False, 1, 2)
+    if slash:
+        cv2.line(image, (81, 71), (100, 55), 1, 2)
+    small = dict(staff=0, cx=80, cy=90, x0=72, x1=88, y0=84, y1=96, sign=-1, place=0,
+                 hollow=False, tails={'up': 1}, stems=[dict(direction='up', x=87, end=45)])
+    main = dict(staff=0, cx=125, cy=100, x0=113, x1=137, sign=None, place=-1, hollow=False)
+    return dict(bare=image, staves=[staff]), [small, main]
+
+
+def test_crossed_eighth_preserves_its_flat_on_the_grace_note():
+    layers, heads = _flagged_pair()
+    graces = []
+    scan_graces.recover(layers, heads, graces)
+    assert len(heads) == 1 and heads[0]['cx'] == 125
+    assert graces == [dict(staff=0, cx=80, cy=90, place=0, slash=True, sign=-1)]
+
+
+def test_keep_eighth_without_a_slash_or_a_larger_main_note():
+    for slash in (False, True):
+        layers, heads = _flagged_pair(slash)
+        if slash:
+            heads[1].update(x0=117, x1=133)
+        graces = []
+        scan_graces.recover(layers, heads, graces)
+        assert len(heads) == 2 and not graces
+
+
 def test_small_head_moves_from_timed_notes_to_grace_notes():
     layers, note = _score()
     small = dict(staff=0, cx=130, cy=74, x0=124, x1=136, sign=None, hollow=False)

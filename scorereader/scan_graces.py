@@ -60,6 +60,63 @@ def _slashed_grace(bare, staff, note):
             return cx, y - space / 2
 
 
+def _crossed_up_stem(bare, head, space):
+    """Check the slash across a small flagged stem, even where a staff line cuts the stem."""
+    width = head.get('x1', 0) - head.get('x0', 0)
+    height = head.get('y1', 0) - head.get('y0', 0)
+    if not (0.46 * space < width < 0.92 * space and 0.34 * space < height < 0.8 * space):
+        return False
+    x, y = head['cx'], head['cy']
+    if x < width or y < 3 * width or x + 1.5 * width >= bare.shape[1] or y > bare.shape[0]:
+        return False
+    rows, cols = np.mgrid[round(y - 2.8 * width):round(y - 0.4 * width),
+                          round(x - 0.3 * width):round(x + 1.5 * width)]
+    ink = bare[rows, cols] > 0
+    dx, dy = (cols - x) / width, (rows - y) / width
+
+    def density(left, right, top, bottom, slope=0):
+        level = dy + slope * dx
+        patch = ink[(left <= dx) & (dx <= right) & (top <= level) & (level <= bottom)]
+        return patch.mean() if patch.size else 0
+
+    # The slash rises to the right on both sides of the stem. Check the gap below its left end.
+    return (density(0.1, 0.30, -1.36, -0.92, 0.85) > 0.10
+            and density(0.68, 1.08, -1.38, -0.90, 0.85) > 0.28
+            and density(-0.05, 0.30, -1, -0.65) < 0.12
+            and density(0.33, 0.65, -2.68, -2.17) > 0.24
+            and density(1.03, 1.48, -1.55, -0.61) > 0.05)
+
+
+def _small_eighths(layers, heads, graces, remove):
+    """Keep a slashed note and its accidental outside the duration of the measure."""
+    for head in heads:
+        if (id(head) in remove or head['hollow'] or head.get('tails') != {'up': 1}
+                or head.get('dot') or len(head.get('stems', ())) != 1):
+            continue
+        index, x, y = head['staff'], head['cx'], head['cy']
+        staff = layers['staves'][index]
+        space = staff['space']
+        if not staff.get('_printed_photocopy') or space < 10 or not np.isfinite(space):
+            continue
+        if not _crossed_up_stem(layers['bare'], head, space):
+            continue
+        near = [h for h in heads if h is not head and h['staff'] == index and abs(h['cx'] - x) < 3.6 * space]
+        if any(abs(h['cx'] - x) <= 1.1 * space for h in near):
+            continue
+        after = min((h for h in near if h['cx'] > x), key=lambda h: h['cx'], default=None)
+        if after is None or after.get('x1', 0) - after.get('x0', 0) < 1.15 * (head['x1'] - head['x0']):
+            continue
+        grace = next((g for g in graces if g['staff'] == index and abs(g['cx'] - x) < 0.45 * space
+                      and abs(g['cy'] - y) < 0.4 * space), None)
+        if grace is None:
+            grace = dict(staff=index, cx=x, cy=y, place=round(head['place']))
+            graces.append(grace)
+        grace['slash'] = True
+        if head.get('sign') is not None:
+            grace['sign'] = head['sign']
+        remove.add(id(head))
+
+
 def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
     """Move the small head to the grace notes before the reader calculates the rhythm."""
     remove = set()
@@ -93,5 +150,6 @@ def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
             existing['slash'] = slashed
         note['sign'] = None
         remove.update(id(h) for h in small)
+    _small_eighths(layers, heads, graces, remove)
     if remove:
         heads[:] = [h for h in heads if id(h) not in remove]
