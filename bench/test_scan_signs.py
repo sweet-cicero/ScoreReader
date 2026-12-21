@@ -837,6 +837,31 @@ def test_parenthesized_flat_beside_a_chord():
     assert other.get('sign') is None
 
 
+def test_slur_and_staff_line_above_a_natural():
+    from scorereader.scan_signs import _slur_over_natural
+
+    layers = _scene()
+    ink = layers['bare']
+    note = dict(_note(layers, 224, 128, 'up'), sign=0)
+    slur = dict(_note(layers, 198, 90, 'down', True), x0=172, x1=226)
+    slur['stems'][0].update(x=192, end=165)
+    cv2.ellipse(ink, (198, 96), (21, 14), 0, 180, 360, 1, 4)
+    cv2.line(ink, (164, 96), (235, 96), 1, 3)
+    cv2.line(ink, (192, 96), (192, 165), 1, 3)
+
+    def parts():
+        return list(_slur_over_natural(ink, [slur, note], 32))
+
+    assert not parts()
+    cv2.rectangle(ink, (181, 123), (192, 134), 1, 3)
+    assert parts() == [slur]
+    slur['stems'][0]['x'] = 178
+    assert not parts()
+    slur['stems'][0]['x'] = 192
+    note['sign'] = -1
+    assert not parts()
+
+
 def test_large_opening_between_a_flat_and_the_stem():
     from scorereader.scan_signs import _flat_enclosures
 

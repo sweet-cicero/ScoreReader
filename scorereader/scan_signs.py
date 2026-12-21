@@ -950,6 +950,33 @@ def _flat_enclosures(bare, row, space):
                 break
 
 
+def _slur_over_natural(bare, row, space):
+    """Find a slur that meets a staff line above a natural."""
+    for note in row:
+        if (note.get('sign') != 0 or note['hollow'] or len(note.get('stems', ())) != 1
+                or note['stems'][0]['direction'] != 'up'):
+            continue
+        for part in row:
+            if (not part['hollow'] or part.get('sign') is not None or part.get('dot')
+                    or len(part.get('stems', ())) != 1 or any(part.get('tails', {}).values())
+                    or not 0.5 * space < note['cx'] - part['cx'] < 1.3 * space
+                    or not 0.9 * space < note['cy'] - part['cy'] < 1.6 * space
+                    or part.get('x1', 0) - part.get('x0', 0) < 1.6 * space):
+                continue
+            stem = part['stems'][0]
+            # The right stroke of the natural goes through the middle of the apparent notehead.
+            if (stem['direction'] != 'down' or stem.get('x') is None or stem.get('end') is None
+                    or abs(stem['x'] - part['cx']) > 0.3 * space
+                    or not 0.6 * space < stem['end'] - note['cy'] < 1.6 * space):
+                continue
+            holes = list(_openings(bare, part, space))
+            if (any(abs(x - part['cx']) < 0.2 * space and abs(y - part['cy']) < 0.2 * space
+                    and 0.65 < w < 1.25 and 0.12 < h < 0.4 for x, y, w, h, _ in holes)
+                    and any(0 < stem['x'] - x < 0.4 * space and abs(y - note['cy']) < 0.4 * space
+                            and 0.08 < w < 0.4 and 0.06 < h < 0.45 for x, y, w, h, _ in holes)):
+                yield part
+
+
 def _signed_heads(staves, heads):
     """Count one note when the two sides of a signed head share a stem."""
     groups = {}
@@ -1084,6 +1111,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         row = [n for n in heads if n['staff'] == i]
         if staff['space'] >= 10 and np.isfinite(staff['space']):
             enclosures = {id(n) for n in _flat_enclosures(bare, row, staff['space'])}
+            enclosures.update(id(n) for n in _slur_over_natural(bare, row, staff['space']))
             if enclosures:
                 heads[:] = [h for h in heads if id(h) not in enclosures]
                 row = [h for h in row if id(h) not in enclosures]
