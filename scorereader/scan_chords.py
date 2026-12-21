@@ -253,6 +253,60 @@ def _split_second(staff, note, upper, stem, peers):
     return lower
 
 
+def _upper_seconds(bare, staff, group):
+    """Separate an upper second from a third on a down stem."""
+    space = staff['space']
+    for top in group:
+        if (len(top['stems']) != 1 or top.get('sign') is not None or top.get('paired_attack') is not None
+                or not 1.7 * space < top.get('x1', 0) - top.get('x0', 0) < 2.4 * space
+                or not 1.1 * space < top.get('y1', 0) - top.get('y0', 0) < 1.7 * space):
+            continue
+        up = top['stems'][0]
+        x = up.get('x')
+        if (up['direction'] != 'up' or x is None or up.get('end') is None or abs(top['cx'] - x) > 0.2 * space
+                or x < space or x + space >= bare.shape[1] or top['cy'] - up['end'] < 1.6 * space):
+            continue
+        pair = [n for n in group if n is not top and abs(n['cx'] - x) < space]
+        if (len(pair) != 2 or any(len(n['stems']) != 1 or n['hollow'] != top['hollow']
+                                 or n.get('dot') or any(n.get('tails', {}).values()) for n in [top, *pair])):
+            continue
+        middle, low = sorted(pair, key=lambda n: n['cy'])
+        down = low['stems'][0]
+        left = down.get('x')
+        if (down['direction'] != 'down' or left is None or down.get('end') is None
+                or down['end'] < low['cy'] + space or not 0.75 * space < x - left < 1.35 * space
+                or any(abs(n['cx'] - (left + x) / 2) > 0.23 * space for n in pair)
+                or round(middle['place']) - round(low['place']) != 2):
+            continue
+        stem = middle['stems'][0]
+        shared = up if stem['direction'] == 'up' else down
+        if (stem.get('x') is None or stem.get('end') is None or abs(stem['x'] - shared['x']) > 0.24 * space
+                or abs(stem['end'] - shared['end']) > 0.25 * space):
+            continue
+        # The lower stem must connect both lower heads. The up stem must stop above them.
+        first, last = round(middle['cy']), round(low['cy'])
+        if first < 0 or last >= bare.shape[0] or first >= last:
+            continue
+        if bare[first:last, round(left) - 1:round(left) + 2].max(axis=1).mean() < 0.9:
+            continue
+        upper = round((staff['rows'][2] - (top['y0'] + top['y1']) / 2) * 2 / space + 0.5)
+        y = staff['rows'][2] - upper * space / 2
+        if upper - round(middle['place']) < 3 or y < space or top['y1'] >= first:
+            continue
+        if bare[top['y1']:first, round(x) - 1:round(x) + 2].max(axis=1).mean() > 0.65:
+            continue
+        # Check the height of each outer edge. A single wide head has no step between the edges.
+        for side, cy in ((-1, y + space / 2), (1, y)):
+            col = round(x + side * 0.78 * space)
+            rim = bare[top['y0']:top['y1'], col - 1:col + 2]
+            rows = np.flatnonzero(rim.any(axis=1))
+            if len(rows) < 0.4 * space or abs(rows.mean() + top['y0'] - cy) > 0.22 * space:
+                break
+        else:
+            middle.update(stems=[dict(down, length=down['end'] - middle['cy'])], tails={'down': 0})
+            yield _split_second(staff, top, upper, up, pair)
+
+
 def _lower_seconds(ink, staff, group):
     """Start a displaced lower chord with the upper voice at the same horizontal position."""
     space = staff['space']
@@ -320,6 +374,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         edges = sorted(x for x in bars.get(i, ()) if staff['x0'] < x < staff['x1'])
         for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
             group = [h for h in row if left < h['cx'] < right]
+            if layers.get('bare') is not None:
+                heads.extend(_upper_seconds(layers['bare'], staff, group))
             heads.extend(_lower_seconds(ink, staff, group))
             if partner:
                 peer = [h for h in partner if left < h['cx'] < right]

@@ -78,6 +78,47 @@ class ScanChordTest(unittest.TestCase):
         scan_chords.recover(self.layers, other, {})
         self.assertEqual(len(other), 2)
 
+    def upper_second(self, hollow):
+        bare = self.layers['bare'] = np.zeros_like(self.ink)
+        for point in [(140, 90), (160, 80), (140, 110), (140, 130)]:
+            cv2.ellipse(bare, point, (10, 7), -20, 0, 360, 1, 2 if hollow else -1)
+        bare[20:91, 149:152] = 1
+        bare[110:180, 129:132] = 1
+        top = dict(_head(150, 1.5, 'up'), x0=130, x1=170, y0=72, y1=98)
+        middle, low = _head(140, -1, 'up', -1), _head(140, -3, 'down')
+        top['stems'][0].update(x=150, end=20)
+        middle['stems'][0].update(x=150, end=20)
+        low['stems'][0].update(x=130, end=180)
+        for head in (top, middle, low):
+            head['hollow'] = hollow
+        return [top, middle, low]
+
+    def test_flat_below_a_second_belongs_to_the_lower_chord(self):
+        for hollow in (True, False):
+            group = self.upper_second(hollow)
+            scan_chords.recover(self.layers, group, {})
+            scan_chords.recover(self.layers, group, {})
+            self.assertEqual([n['place'] for n in group], [2, -1, -3, 1])
+            self.assertEqual([n['sign'] for n in group], [None, -1, None, None])
+            self.assertEqual([n['stems'][0]['x'] for n in group], [150, 130, 130, 150])
+            self.assertEqual([n['paired_attack'] for n in group], [150] * 4)
+
+    def test_upper_second_requires_separate_stems_and_both_rims(self):
+        for missing in ('gap', 'down', 'rim', 'shared'):
+            group = self.upper_second(True)
+            bare = self.layers['bare']
+            if missing == 'gap':
+                bare[90:111, 149:152] = 1
+            elif missing == 'down':
+                bare[113:126, 129:132] = 0
+            elif missing == 'rim':
+                bare[:100, 160:] = 0
+            else:
+                group[1]['stems'][0]['end'] = 45
+            scan_chords.recover(self.layers, group, {})
+            self.assertEqual(len(group), 3)
+            self.assertEqual(group[1]['stems'][0]['direction'], 'up')
+
     def test_lower_seconds_start_with_the_upper_voice(self):
         lo, hi = _head(90, -5, 'down', -1), _head(110, -4, 'down', -1)
         for n in (lo, hi):
