@@ -110,6 +110,36 @@ def _piano_tie(note: dict, final: bool) -> bool:
     return _tied(note)
 
 
+def _entry_during_half(bar: list[dict]) -> None:
+    """Align a quarter note between the start and the release of a lower half note."""
+    if len(bar) < 4 or any(n.get('rest') or n.get('x') is None or _tied(n)
+                          or len(_stems(n)) != 1 for n in bar):
+        return
+    groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]
+    if len(groups) < 3 or len(groups[0]) != 1 or len(groups[1]) != 1:
+        return
+    low, entry = groups[0][0], groups[1][0]
+    if (low['onset'] != 0 or low['length'] != 2 or low['voice'] != 2
+            or entry['onset'] != 2 or entry['length'] != 1 or entry['voice'] != 1):
+        return
+    # Both stems must confirm each subsequent beat. The first two steps have equal printed spacing.
+    step = entry['x'] - low['x']
+    if step <= 0:
+        return
+    for i, group in enumerate(groups):
+        if any(_stems(n)[0].get('direction') != ('down' if n['voice'] == 2 else 'up') for n in group):
+            return
+        if i < 2:
+            continue
+        if (len(group) != 2 or {n['voice'] for n in group} != {1, 2}
+                or any(n['length'] != 1 or n['onset'] != i + 1 for n in group)
+                or abs(group[0]['x'] - group[1]['x']) > 0.14 * step
+                or abs(group[0]['x'] - groups[i - 1][0]['x'] - step) > 0.25 * step):
+            return
+    for note in bar[1:]:
+        note['onset'] -= 1
+
+
 def _piano_line(bar: list[dict], final: bool) -> None:
     """Keep a single piano rhythm in voice 1 when the stem direction changes."""
     if (not bar or not any(n['voice'] == 2 for n in bar)
@@ -225,6 +255,7 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
     for upper, lower in piano_pairs:
         if index in (upper, lower):
             for i, bar in enumerate(bars):
+                _entry_during_half(bar)
                 _piano_line(bar, i == len(bars) - 1)
             for prev, bar in pairwise(bars):
                 _tied_wholes(prev, bar)

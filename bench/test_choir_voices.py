@@ -23,6 +23,20 @@ class ChoirVoiceTest(unittest.TestCase):
         self.entry = [rest(0, 2, eighth)] + [note(i * eighth, 2, eighth) for i in range(1, 4)]
         self.chord = [note(2, length=2), note(2, length=2)]
 
+    def test_piano_entry_during_a_half_note(self):
+        notes = [note(0, length=2, x=20), note(2, 1, 1, 'up', x=60)]
+        for onset, x in [(3, 100), (4, 141)]:
+            notes.extend([note(onset, x=x), note(onset, 1, 1, 'up', x=x + 1)])
+        for index, change in [(1, dict(x=85)), (2, dict(x=89)), (0, dict(rest=True)),
+                              (2, dict(length=2)), (4, dict(tie_stop=True)), (5, dict(voice=2))]:
+            bar = deepcopy(notes)
+            bar[index].update(change)
+            before = deepcopy(bar)
+            normalize([bar], 7, 8, [(6, 7)])
+            self.assertEqual(bar, before)
+        normalize([notes], 7, 8, [(6, 7)])
+        self.assertEqual([n['onset'] for n in notes], [0, 1, 2, 2, 3, 3])
+
     def test_shared_stem_after_a_tied_whole_chord(self):
         previous, continuation = [], []
         for pitch, voice in [(62, 2), (66, 1), (69, 1)]:
