@@ -51,6 +51,12 @@ PARENTHESIZED = {
     'EngraverFontSet': {'A': 'flat', 'N': 'natural'},
     'EngraverFontExtras': {'A': 'flat', 'a': 'sharp'},
 }
+# Subset fonts can reuse these codes. Check the full advance of the sign with its parentheses.
+_MAESTRO_COURTESIES = {
+    '{': ('flat', 0.364), '“': ('natural', 0.384), '\u039c': ('natural', 0.435), '\uf8e5': ('sharp', 0.480),
+}
+_FINALE_COURTESIES = {'\uf5d5': 'flat', '\uf5d6': 'natural', '\uf5d7': 'sharp'}
+
 # The signs of a SMuFL font (Leland, Bravura, FinaleMaestro), by their code point.
 SMUFL = {**vector_dynamics.SMUFL, 0xE050: 'clef G', 0xE052: 'clef G8', 0xE062: 'clef F', 0xE05C: 'clef C',
          0xE0A4: 'head black', 0xE0A3: 'head half', 0xE0A2: 'head whole', 0xE0A0: 'head breve',
@@ -1439,6 +1445,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 parentheses.append(sign)
                 continue
             kind = SMUFL.get(ord(text[0])) if len(text) == 1 else None
+            if name.split('+')[-1] == 'FinaleMaestro' and text in _FINALE_COURTESIES:
+                kind = _FINALE_COURTESIES[text]
+                sign['parentheses'] = True
         elif _is_aloisen(name):
             music_fonts.add(name)
             kind = ALOISEN.get(ord(text[0])) if len(text) == 1 else None
@@ -1535,9 +1544,10 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if abs(sign['wide'] - width * sign['size']) <= 0.002 * sign['size']:
                     family = 'Maestro'
             accidental = PARENTHESIZED.get(family, {}).get(ch)
-            # The compact courtesy flat in Maestro shares its code with the repeat dots in Anastasia.
-            if family == 'Maestro' and ch == '{' and abs(sign['wide'] - 0.364 * sign['size']) < 0.002 * sign['size']:
-                accidental = 'flat'
+            if family == 'Maestro' and ch in _MAESTRO_COURTESIES:
+                mark, width = _MAESTRO_COURTESIES[ch]
+                if abs(sign['wide'] - width * sign['size']) < 0.002 * sign['size']:
+                    accidental = mark
             if accidental:
                 kind = accidental
                 sign['parentheses'] = True

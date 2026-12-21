@@ -155,6 +155,9 @@ _ISON_SIGNS = {'#': 'sharp', '♯': 'sharp', '♮': 'natural', 'b': 'flat', '♭
 
 def _glyph(font: str, code: int, width: float) -> str | None:
     """Check the advance in em units for subset fonts that reuse a code."""
+    if font == 'FinaleMaestro' and 0xF5D5 <= code <= 0xF5D7:
+        # These private glyphs include both parentheses.
+        return ('flat', 'natural', 'sharp')[code - 0xF5D5]
     if font in _SMUFL_FONTS:
         return _SMUFL.get(code)
     if font in _SUBSET_WIDTHS and code == 0xFFFD:
@@ -188,6 +191,10 @@ def _glyph(font: str, code: int, width: float) -> str | None:
             return 'sharp'
         if ch == '{' and abs(width - 0.364) < 0.002:
             return 'flat'
+        if (code == 0x201C and abs(width - 0.384) < 0.002) or (code == 0x39C and abs(width - 0.435) < 0.002):
+            return 'natural'
+        if code == 0xF8E5 and abs(width - 0.480) < 0.002:
+            return 'sharp'
     if font == 'Petrucci':
         # Some subsets remap music glyphs to ASCII punctuation. A filled
         # head and a half head have the same advance in this engraving.
@@ -1089,7 +1096,7 @@ def _page(spans: list[dict], page=None) -> dict:
             if mark in _ACCIDENTALS:
                 symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
                 origins[entry['x'], entry['y'], mark] = font, symbol, width
-            if font == 'Maestro' and code in (ord('['), 0xF05B, ord('{'), 0xF07B):
+            if font == 'Maestro' and code in (ord('['), 0xF05B, ord('{'), 0xF07B, 0x201C, 0x39C, 0xF8E5):
                 entry['_parenthesized'] = True
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
                 continue

@@ -358,6 +358,25 @@ class VectorAccidentalsTest(unittest.TestCase):
                     self.assertIn('_A', abc)
                     self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
 
+    def test_courtesy_glyphs_in_maestro_subsets(self):
+        for font, text, width, expected in [
+            ('Maestro', '“', 0.384, 'natural'), ('Maestro', '\u039c', 0.435, 'natural'),
+            ('Maestro', '\uf8e5', 0.480, 'sharp'), ('Maestro', '“', 0.258, None),
+            ('Anastasia', '“', 0.384, None), ('Bravura', '\uf5d6', 0.432, None),
+            ('FinaleMaestro', '\uf5d5', 0.432, 'flat'), ('FinaleMaestro', '\uf5d6', 0.432, 'natural'),
+            ('FinaleMaestro', '\uf5d7', 0.484, 'sharp'),
+        ]:
+            with self.subTest(font=font, text=text, width=width):
+                char = dict(text=text, fontname='ABCDEF+' + font, x0=94, x1=94 + 20 * width, size=20,
+                            y0=0, bottom=112.5, matrix=(1, 0, 0, 1, 0, 0))
+                signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+                self.assertEqual([s['kind'] for s in signs if s.get('parentheses')], [expected] if expected else [])
+                if expected:
+                    result = _page([_sign('head black', 72, 110), *signs, _sign('head black', 106, 112.5)])
+                    self.assertIn(f'<accidental parentheses="yes">{expected}</accidental>', result['musicxml'])
+                    self.assertIn('[r:()2]', to_abc(result['parts']))
+                    self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_parentheses_by_font(self):
         for font, text, expected in [
             ('ABCDEF+Maestro', 'a', 'sharp'), ('Maestro', '[', 'sharp'), ('Maestro', 'A', 'flat'),

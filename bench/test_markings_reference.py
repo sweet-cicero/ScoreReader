@@ -398,6 +398,15 @@ class ReferenceTest(unittest.TestCase):
         self.assertIsNone(_glyph('Maestro', ord('{'), 0.126))
         self.assertIsNone(_glyph('Anastasia', ord('{'), 0.364))
 
+    def test_courtesy_symbols_in_maestro_subsets(self):
+        self.assertEqual(_glyph('Maestro', 0x201C, 0.384), 'natural')
+        self.assertEqual(_glyph('Maestro', 0x39C, 0.435), 'natural')
+        self.assertEqual(_glyph('Maestro', 0xF8E5, 0.480), 'sharp')
+        self.assertIsNone(_glyph('Maestro', 0x201C, 0.258))
+        self.assertIsNone(_glyph('Leland', 0xF5D5, 0.432))
+        self.assertEqual([_glyph('FinaleMaestro', code, w) for code, w in
+                          [(0xF5D5, 0.432), (0xF5D6, 0.432), (0xF5D7, 0.484)]], ['flat', 'natural', 'sharp'])
+
     def test_parenthesized_sharp(self):
         spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
         self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
