@@ -1200,6 +1200,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
+            fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
@@ -1210,6 +1211,42 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 if melody is not None:
                     heads.append(melody)
             heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+
+
+def _signed_overlaps(bare, row, space):
+    """Check two detections of a handwritten note with an accidental."""
+    for note in row:
+        if (not note.get('from_handdet') or note.get('sign') is None or note['hollow'] or note.get('dot')
+                or note.get('tails') != {'down': 0} or len(note['stems']) != 1
+                or not note['stems'][0].get('handdet_stem')):
+            continue
+        x, y = note['cx'], note['cy']
+        nearby = [n for n in row if n is not note and abs(n['cx'] - x) < 0.5 * space]
+        if len(nearby) != 1:
+            continue
+        other, = nearby
+        if (other.get('from_handdet') or other.get('sign') is not None or other['hollow'] or other.get('dot')
+                or abs(other['cy'] - y) > 0.7 * space or not _outer_stem(bare, note, space, 'up', reach=1.6)):
+            continue
+        if (other.get('tails') == {'up': 0} and note['stems'][0].get('lost')
+                and abs(x - other['cx']) < 0.2 * space and abs(y - other['cy']) < 0.2 * space):
+            # A held lower note can make a false downstem add a beat.
+            gap = bare[round(y + 0.65 * space):round(y + 1.6 * space), round(x - space):round(x)]
+            if gap.size and np.count_nonzero(gap.any(axis=1)) < 0.2 * space:
+                other['sign'] = note['sign']
+                yield note
+        elif (other.get('tails') == {'up': 0, 'down': 0} and other.get('x1', 0) - other.get('x0', 0) > 2 * space
+              and 0.4 * space < y - other['cy'] < 0.7 * space):
+            # A sharp can merge with a unison head. Require both stems and an empty upper position.
+            def fill(cx, cy):
+                box = bare[round(cy - 0.18 * space):round(cy + 0.18 * space),
+                           round(cx - 0.28 * space):round(cx + 0.28 * space)]
+                return box.mean() if box.size else 0.5
+
+            down = _outer_stem(bare, note, space, 'down', reach=1.6)
+            if down and fill(other['cx'], other['cy']) < 0.2 and fill(x, y) > 0.8:
+                note.update(stems=other['stems'], tails=other['tails'])
+                yield other
 
 
 def _flat_strokes(bare, row, space, edges):

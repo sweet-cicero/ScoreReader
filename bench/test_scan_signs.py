@@ -1139,6 +1139,37 @@ def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
         assert not list(_flat_halves(sample, staff, row, []))
 
 
+def test_check_the_ink_before_splitting_a_signed_unison():
+    from scorereader.scan_signs import _signed_overlaps
+
+    def read(wide=False, down=False, extra=False):
+        ink = _scene()['bare']
+        hand = dict(_note(_scene(), 200, 160, 'down'), from_handdet=True, sign=1)
+        hand['stems'][0].update(handdet_stem=True, lost=True)
+        up = dict(_note(_scene(), 188 if wide else 200, 144 if wide else 160, 'up'), x0=148, x1=224)
+        up['stems'][0].update(x=220, end=69)
+        cv2.ellipse(ink, (200, 160), (18, 11), 0, 0, 360, 1, -1)
+        cv2.line(ink, (220, 69), (220, 160), 1, 4)
+        if wide:
+            up.update(tails={'up': 0, 'down': 0})
+            up['stems'].append(dict(direction='down', x=180, end=241))
+        if extra:
+            cv2.ellipse(ink, (188, 144), (15, 11), 0, 0, 360, 1, -1)
+        if down:
+            cv2.line(ink, (180, 160), (180, 241), 1, 4)
+        drop = list(_signed_overlaps(ink, [hand, up], 32))
+        return [h['tails'] for h in drop], hand, up
+
+    dropped, _, up = read()
+    assert dropped == [{'down': 0}] and up['sign'] == 1
+    assert not read(down=True)[0]
+    dropped, hand, _ = read(wide=True, down=True)
+    assert dropped == [{'up': 0, 'down': 0}]
+    assert hand['tails'] == {'up': 0, 'down': 0}
+    assert not read(wide=True, down=True, extra=True)[0]
+    assert not read(wide=True)[0]
+
+
 def test_cut_edge_removes_the_upstem_after_a_dotted_half_chord():
     from scorereader.scan_signs import _signed_thirds
 
