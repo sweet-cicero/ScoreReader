@@ -360,6 +360,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(heads, strokes[:1] + strokes[2:]), [0])
         self.assertEqual(times(heads[:2] + [(109, 85, 2)] + heads[3:], strokes), [0])
 
+    def test_a_shared_rest_between_chords_requires_both_voices_to_stop(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 1), (100, 85, 1), (150, 75, 1), (150, 85, 1)]
+        stems = [(103, 53, 70), (97, 85, 102), (153, 57, 75), (147, 85, 100)]
+
+        def times(notes, rests, symbols=()):
+            return [beat for _, _, beat, _ in _attacks(notes, stems, [], [], 5, True, rests, symbols)]
+
+        self.assertEqual(times(heads, [(125, 1)]), [0, 2])
+        self.assertEqual(times(heads, [(125, 1), (125.2, 1)]), [0, 2])
+        self.assertEqual(times(heads, [(125, 1)], [(130, 80, 0)]), [0])
+        self.assertEqual(times(heads, [(145, 1)]), [0])
+        self.assertEqual(times(heads[:-1], [(125, 1)]), [0])
+        self.assertEqual(times([(100, 70, 2), *heads[1:]], [(125, 1)]), [0])
+
     def test_one_melody_before_the_first_chord_can_use_down_stems(self):
         from bench.direction_reference import _attacks
 

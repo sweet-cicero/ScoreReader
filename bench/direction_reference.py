@@ -544,9 +544,14 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 return
         previous = x, duration
         if x >= columns[0] - 1.4 * space:
-            if not split and not any(abs(a - x) <= 2 * space for a in columns):
+            if not any(abs(a - x) <= 2 * space for a in columns):
                 following = next((a for a in columns if a > x), None)
-                if following is not None and not any(x < a < following for a, _, _ in symbols):
+                before = next((a for a in reversed(columns) if a < x), None)
+                # Two voices can share one quarter rest between chords. Check their end times below.
+                shared = (before is not None and following is not None and duration == 1
+                          and len(onsets[before]) == len(onsets[following]) == 2)
+                if (following is not None and (not split or shared)
+                        and not any(x < a < following for a, _, _ in symbols)):
                     delays[following] += duration
                     continue
             limit = min(limit, x - 1.4 * space)
