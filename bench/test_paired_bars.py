@@ -18,6 +18,26 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_staff_size_changes_on_both_staves(self):
+        from scorereader.scan_barlines import add_paired_bars
+
+        def reduce_staff(y, x):
+            self.ink[y - 5:y + 86, x + 3:] = 0
+            for r in range(y + 7, y + 74, 16):
+                self.ink[r:r + 3, x + 3:590] = 1
+
+        for staff in self.staves:
+            staff['thick'] = 4
+        self.ink[40:121, 223:228] = 1
+        self.ink[240:321, 214:219] = 1
+        reduce_staff(40, 225)
+        bars = {0: [], 1: []}
+        add_paired_bars(self.layers, bars)
+        self.assertEqual(bars, {0: [], 1: []})
+        reduce_staff(240, 216)
+        add_paired_bars(self.layers, bars)
+        self.assertEqual(bars, {0: [225], 1: [216]})
+
     def test_faded_bar_in_one_space_before_a_shared_repeat(self):
         from scorereader.scan_barlines import align_before_repeat
 

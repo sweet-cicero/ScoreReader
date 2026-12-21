@@ -122,7 +122,27 @@ def _pairs(mask, ink, space, left, far=None):
     return found
 
 
-def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool, *, isolated: bool = False) -> list[tuple[float, int]]:
+def _smaller_staff(ink, staff, x):
+    """Check all five lines on each side of a change to a smaller staff."""
+    space, rows = staff['space'], staff['rows']
+    top, bottom = round(rows[0] - space / 2), round(rows[4] + space / 2)
+    centers = []
+    for side in (-1, 1):
+        a, b = sorted(round(x + side * space * f) for f in (0.56, 0.96))
+        profile = ink[top:bottom, a:b].mean(axis=1) > 0.55
+        runs = np.flatnonzero(np.diff(np.r_[False, profile, False])).reshape(-1, 2)
+        if len(runs) != 5 or np.max(runs[:, 1] - runs[:, 0]) > 0.42 * space:
+            return False
+        centers.append(runs.mean(axis=1))
+    left, right = centers
+    return (np.all(np.abs(np.diff(left) - space) < 0.18 * space)
+            and np.all(np.abs(np.diff(right) - space) < 0.29 * space)
+            and right[0] - left[0] > 0.15 * space and left[4] - right[4] > 0.12 * space
+            and abs(left[2] - right[2]) < 0.15 * space)
+
+
+def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool, *, isolated: bool = False,
+                   resized: list | None = None) -> list[tuple[float, int]]:
     """Check all four spaces when a thick barline tilts or touches a meter digit."""
     rows, space = staff['rows'], staff['space']
     top, bottom = round(rows[0]), round(rows[4])
@@ -150,6 +170,10 @@ def _thick_strokes(ink: np.ndarray, staff: dict, paired: bool, *, isolated: bool
             continue
         if any(ink[round(y)+near:round(y)+far, x0:x1].mean() > 0.08
                for y in rows[:4] for x0, x1 in ((a-pad, a-gap), (b+gap, b+pad))):
+            # At a change of scale the new staff lines can cross the old spaces.
+            center = float(a + b - 1) / 2
+            if resized is not None and b - a >= 0.2 * space and _smaller_staff(ink, staff, center):
+                resized.append(center)
             continue
         if isolated and any(ink[y0:y1, a-pad:b+pad].mean() > 0.05
                             for y0, y1 in ((top-far, top-near), (bottom+near, bottom+far))):
@@ -446,8 +470,14 @@ def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
             matches = [(x, y, da and db) for x, u, da in a for y, v, db in b
                        if abs(x - y) < 0.55 * space and max(u, v) > 135]
         if min(upper.get('thick', 0), lower.get('thick', 0)) >= 0.19 * space:
-            top_strokes = _thick_strokes(layers['ink'], upper, paired=True)
-            bottom_strokes = _thick_strokes(layers['ink'], lower, paired=True)
+            small_top, small_bottom = [], []
+            top_strokes = _thick_strokes(layers['ink'], upper, paired=True, resized=small_top)
+            bottom_strokes = _thick_strokes(layers['ink'], lower, paired=True, resized=small_bottom)
+            if small_top or small_bottom:
+                # Require the same change across both staves.
+                for strokes, staff, small in ((top_strokes, upper, small_top), (bottom_strokes, lower, small_bottom)):
+                    small.extend(x for x, _ in strokes if _smaller_staff(layers['ink'], staff, x))
+                matches.extend((x, y, False) for x in small_top for y in small_bottom if abs(x - y) < 0.55 * space)
             matches.extend((x, y, False) for x, _ in top_strokes for y, _ in bottom_strokes
                            if abs(x - y) <= 0.4 * space)
         top, full_top = _doubles(layers['ink'], upper, True)
