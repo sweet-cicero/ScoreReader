@@ -458,8 +458,21 @@ def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
                 if abs(x - y) < 0.65 * space:
                     upper['double_barlines'].append(x)
                     lower['double_barlines'].append(y)
-        doubles = [(x, y, True) for x in top for y in bottom if abs(x - y) < 0.65 * space]
-        # The two sides of a breve can look like two short double barlines.
+        # One staff can show both sides of a breve when the other shows only one side.
+        def has_head(x, strokes, staff):
+            for other in strokes:
+                if not 2 * space < abs(x - other) < 4.5 * space:
+                    continue
+                mid = (x + other) / 2
+                left, right = round(mid - 0.35 * space), round(mid + 0.35 * space)
+                for row in staff['rows'][:-1]:
+                    band = layers['ink'][round(row + 0.2 * space):round(row + 0.8 * space), left:right]
+                    if band.size and band.mean() > 0.5:
+                        return True
+            return False
+
+        doubles = [(x, y, True) for x in top for y in bottom
+                   if abs(x - y) < 0.65 * space and not has_head(x, top, upper) and not has_head(y, bottom, lower)]
         if len(doubles) >= 2 and all(b[0] - a[0] > 7 * space for a, b in zip(doubles, doubles[1:])):
             matches.extend(doubles)
         for x, y, double in matches:

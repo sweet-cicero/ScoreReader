@@ -205,6 +205,21 @@ class PairedBarsTest(unittest.TestCase):
         for i in (0, 1):
             self.assertEqual(self.staves[i]['double_barlines'], bars[i])
 
+    def test_breve_with_a_faint_right_side_on_one_staff(self):
+        for x in (165, 225, 365):
+            self.draw_short(x)
+        full = self.ink.copy()
+        for y in (80, 240):
+            self.ink[:] = full
+            self.ink[y:y + 41, 208:244] = 0
+            # An empty gap can precede a hollow chord after a real double barline.
+            self.assertEqual(bar_lines(self.layers, []), {0: [165, 365], 1: [169, 369]})
+            self.ink[82:99, 186:205] = 1
+            self.ink[242:259, 190:209] = 1
+            self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
+            for staff in self.staves:
+                self.assertFalse(staff['double_barlines'])
+
     def test_reject_breve_and_separate_systems(self):
         self.draw_short(165)
         self.assertEqual(bar_lines(self.layers, []), {0: [], 1: []})
