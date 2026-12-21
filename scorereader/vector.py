@@ -1535,6 +1535,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if abs(sign['wide'] - width * sign['size']) <= 0.002 * sign['size']:
                     family = 'Maestro'
             accidental = PARENTHESIZED.get(family, {}).get(ch)
+            # The compact courtesy flat in Maestro shares its code with the repeat dots in Anastasia.
+            if family == 'Maestro' and ch == '{' and abs(sign['wide'] - 0.364 * sign['size']) < 0.002 * sign['size']:
+                accidental = 'flat'
             if accidental:
                 kind = accidental
                 sign['parentheses'] = True

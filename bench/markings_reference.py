@@ -186,6 +186,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
             return 'coda'
         if ch in ('[', 'a'):
             return 'sharp'
+        if ch == '{' and abs(width - 0.364) < 0.002:
+            return 'flat'
     if font == 'Petrucci':
         # Some subsets remap music glyphs to ASCII punctuation. A filled
         # head and a half head have the same advance in this engraving.
@@ -1087,7 +1089,7 @@ def _page(spans: list[dict], page=None) -> dict:
             if mark in _ACCIDENTALS:
                 symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
                 origins[entry['x'], entry['y'], mark] = font, symbol, width
-            if font == 'Maestro' and code == ord('['):
+            if font == 'Maestro' and code in (ord('['), 0xF05B, ord('{'), 0xF07B):
                 entry['_parenthesized'] = True
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):
                 continue

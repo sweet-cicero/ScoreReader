@@ -390,6 +390,14 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(_page(spans[1:])['marks'], [])
             self.assertEqual(_page(spans)['marks'][0]['mark'], 'sharp')
 
+    def test_compact_courtesy_flat(self):
+        for char in ('{', '\uf07b'):
+            spans = [_run('Maestro', char, x=12, y=81.1, width=7.28), _run('Maestro', 'œ', x=22)]
+            sign, = _page(spans)['marks']
+            self.assertEqual((sign['mark'], sign['target_y']), ('flat', 80))
+        self.assertIsNone(_glyph('Maestro', ord('{'), 0.126))
+        self.assertIsNone(_glyph('Anastasia', ord('{'), 0.364))
+
     def test_parenthesized_sharp(self):
         spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
         self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
