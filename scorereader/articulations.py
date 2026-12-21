@@ -1294,7 +1294,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         for cx, cy in _v_breaths(bare, staff):
             target = _near_head(own, cx, cy, sp, 'breath-mark')
             if target is not None and not in_words(cx, cy, 'breath-mark'):
-                out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+                out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx']),
+                                shape='upbow', placement='above'))
         for cx, cy, target_x in _between_heads(bare, own, staff):
             out.append(dict(mark='tenuto', x=cx, y=cy, staff=i, target_x=target_x))
         joined = ((left >= staff['x0']) & (left <= staff['x1']) & (row > top - 5 * sp)

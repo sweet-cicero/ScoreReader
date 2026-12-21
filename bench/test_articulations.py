@@ -148,6 +148,9 @@ class ArticulationTest(unittest.TestCase):
             with self.subTest(scale=scale):
                 self.assertEqual(self.read(scale), [(100, 'breath-mark'), (460, 'breath-mark')])
 
+        marks = detect(dict(bare=self.bare), [self.staff], self.heads)
+        self.assertEqual({m['target_x']: m.get('shape') for m in marks}, {100: 'upbow', 460: None})
+
     def test_breath_in_parentheses(self):
         for start in (130, -50):
             cv2.ellipse(self.bare, (505, 65), (20, 20), 0, start, start + 100, 1, 2)
@@ -197,6 +200,8 @@ class ArticulationTest(unittest.TestCase):
         cv2.polylines(self.bare, [np.int32([(497, 35), (505, 43), (507, 49), (507, 58)])], False, 1, 2)
         cv2.line(self.bare, (506, 65), (502, 70), 1, 2)
         self.assertEqual(self.read(), [(100, 'breath-mark'), (460, 'breath-mark')])
+        marks = detect(dict(bare=self.bare), [self.staff], self.heads)
+        self.assertEqual({m['target_x']: m.get('shape') for m in marks}, {100: 'upbow', 460: None})
 
     def test_small_wedges_above_the_notes(self):
         for x in (100, 220, 340):
