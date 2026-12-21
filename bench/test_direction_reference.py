@@ -300,6 +300,19 @@ class DirectionReferenceTest(unittest.TestCase):
         for ambiguous in (pair[:-1], dotted[:-1], pair + [_symbol('j', 86, 67)]):
             self.assertEqual(assignments([self.level], self.spans + ambiguous, paths), [])
 
+    def test_a_half_note_can_share_a_pitch_with_a_whole_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 2), (101, 80, 4), (109, 80, 2), (140, 75, 2), (140, 95, 2)]
+        strokes = [(103, 56, 70), (106, 80, 95), (143, 60, 75), (137, 95, 110)]
+
+        def times(notes, lines):
+            return [beat for _, _, beat, _ in _attacks(notes, lines, [], [], 5, True, [], [])]
+
+        self.assertEqual(times(heads, strokes), [0, 2])
+        self.assertEqual(times(heads, strokes[:1] + strokes[2:]), [0])
+        self.assertEqual(times(heads[:2] + [(109, 85, 2)] + heads[3:], strokes), [0])
+
     def test_two_voices_after_a_held_note(self):
         spans = [self.spans[0], _symbol('œ', 80), _symbol('˙', 81, 85), _symbol('œ', 110),
                  _symbol('œ', 140), _symbol('œ', 140, 85)]

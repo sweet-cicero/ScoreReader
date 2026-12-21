@@ -376,9 +376,42 @@ def _lower_octave(x, group, strokes, space):
     return matching[0] if len(matching) == 1 else None
 
 
+def _shared_half_notes(onsets, strokes, space):
+    """Follow two moving voices when another voice holds their starting pitch."""
+    columns = list(onsets)
+    result = {}
+    for x, moved, following in zip(columns, columns[1:], columns[2:]):
+        if (not 1.4 * space <= moved - x <= 2.3 * space or following - moved < 2.5 * space
+                or len(onsets.get(x, ())) != 2 or len(onsets.get(moved, ())) != 1
+                or sorted(d for _, d in onsets[following]) != [2, 2]):
+            continue
+        (y, value), (held, duration) = sorted(onsets[x], key=lambda h: h[1])
+        low, other = onsets[moved][0]
+        if ((value, duration, other) != (2, 4, 2)
+                or abs(held - low) > 0.1 * space or abs(y - held) < 0.75 * space):
+            continue
+        # The whole note and the displaced half note share a pitch. The two halves
+        # must have opposite stems and another pair of halves must follow them.
+        stems = []
+        for a, b in sorted(((x, y), (moved, low)), key=lambda h: h[1]):
+            up = not stems
+            matches = [(u, top, bottom) for u, top, bottom in strokes
+                       if 0.3 * space < (u - a if up else a - u) < 0.9 * space
+                       and abs((bottom if up else top) - b) < 0.32 * space
+                       and 2 * space < bottom - top < 5 * space]
+            if len(matches) != 1:
+                break
+            stems.extend(matches)
+        if len(stems) == 2:
+            onsets[x] = [(y, 2), (low, 2)]
+            del onsets[moved]
+            result[x] = stems
+    return result
+
+
 def _offset_heads(onsets, strokes, space, split, targets):
     """Distinguish offset seconds on two stems from a stemless ison beside the melody."""
-    pairs = {}
+    pairs = _shared_half_notes(onsets, strokes, space) if split else {}
     columns = list(onsets)
     for first, second in zip(columns, columns[1:]):
         if not (0.95 * space < second - first < 1.4 * space and len(onsets.get(first, ())) == 1

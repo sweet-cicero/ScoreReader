@@ -190,6 +190,30 @@ def _ties(plan: list) -> None:
             solo.extend(col[0] for col in bar)
 
 
+def _divided_unison(bar: list, gap: float) -> None:
+    """Keep the sustained pitch when a third singer moves away from a unison."""
+    for i in range(len(bar) - 3, -1, -1):
+        first, offset, following = bar[i:i + 3]
+        if len(first) != 2 or len(offset) != 1 or len(following) != 2:
+            continue
+        if any(e.get('rest') for e in first + offset + following):
+            continue
+        moving, held = sorted(first, key=lambda e: e['length'])
+        separate = offset[0]
+        if (held['length'] != 4 or not held['head'].get('whole') or held['head'].get('breve')
+                or held['place'] != separate['place'] or held['voice'] != separate['voice']
+                or abs(held['x'] - moving['x']) > 0.6 * gap
+                or moving['voice'] == separate['voice'] or moving['place'] == separate['place']):
+            continue
+        if (not 0.9 * gap < separate['x'] - held['x'] < 2.5 * gap
+                or {e['voice'] for e in following} != {1, 2}
+                or any(e['length'] != 2 or e.get('stem_x') is None for e in [moving, separate, *following])):
+            continue
+        # Both halves start together. The whole note continues through the next pair.
+        held['voice'] = 3
+        first.extend(bar.pop(i + 1))
+
+
 def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_stems(bar, gap)
@@ -198,4 +222,5 @@ def align(plan: list, gap: float) -> None:
         _close_chords(bar, gap)
         _whole_duration(bar, gap)
         _single_line(bar)
+        _divided_unison(bar, gap)
     _ties(plan)

@@ -2189,7 +2189,7 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                         ]
                         if len(flanked_q) == 1:
                             flanked_q[0]['length'] = Fraction(1, 2)
-        free = {1: Fraction(0), 2: Fraction(0)}
+        free = dict.fromkeys((1, 2, 3), Fraction(0))
         last_onset, last_shortest = None, None
         notes = []
         alters = dict(base)

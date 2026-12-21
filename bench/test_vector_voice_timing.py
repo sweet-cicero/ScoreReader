@@ -21,6 +21,47 @@ def _read(bar):
 
 
 class VectorVoiceTiming(unittest.TestCase):
+    def test_a_divided_unison_keeps_the_whole_note_and_both_halves(self):
+        for voice in (1, 2):
+            with self.subTest(voice=voice):
+                side = 1 if voice == 2 else -1
+                start = [_note(60, 3 * side, 3 - voice, 2), _note(63, 0, voice, 4, whole=True)]
+                bar = [_chord(20), start, [_note(80, 0, voice, 2)], _chord(130, 2), _chord(170)]
+                notes = _read(bar)
+                self.assertEqual([(n['onset'], n['length']) for n in notes if n['voice'] == 3], [(1, 4)])
+                for moving in (1, 2):
+                    self.assertEqual([n['onset'] for n in notes if n['voice'] == moving], [0, 1, 3, 5])
+
+    def test_accidental_after_the_unison_keeps_its_beat_in_both_exports(self):
+        import io
+        from bench.test_abc_roundtrip import musicxml_to_parts, parse_abc
+        from scorereader.abc_export import to_abc
+        from scorereader.music import explode_voices, musicxml
+
+        start = [_note(60, 3, 1, 2), _note(63, 0, 2, 4, whole=True)]
+        last = [_note(130, 2, 1, 2, sign=1), _note(130, -4, 2, 2)]
+        lower = _read([start, [_note(80, 0, 2, 2)], last])
+        parts = [[dict(clef='G', key=0, notes=_read([_chord(60, 2), _chord(130, 2)]))],
+                 [dict(clef='F', key=0, notes=lower)]]
+        for split in (False, True):
+            with self.subTest(split=split):
+                score = explode_voices(parts)[0] if split else parts
+                written = musicxml_to_parts(io.StringIO(musicxml(score)))[0]
+                abc = parse_abc(to_abc(score), strict_meter=False)['voices']
+                xml_notes = [(n['onset'], n['length'], n['alter']) for p in written for n in p[0]['notes']]
+                abc_notes = [(e['onset'], e['length'], n['alter']) for v in abc.values()
+                             for e in v['bars'][0]['events'] for n in e['notes']]
+                for notes in (xml_notes, abc_notes):
+                    self.assertEqual(notes.count((0, 4, 0)), 1)
+                    self.assertEqual(notes.count((2, 2, 1)), 1)
+                    self.assertEqual(len(notes), 9)
+
+    def test_a_whole_note_needs_a_second_head_at_the_same_pitch(self):
+        for x, place in ((80, -1), (115, 0)):
+            start = [_note(60, 3, 1, 2), _note(63, 0, 2, 4, whole=True)]
+            bar = [start, [_note(x, place, 2, 2)], _chord(150, 2)]
+            self.assertFalse(any(n['voice'] == 3 for n in _read(bar)))
+
     def test_upper_quarter_moves_during_lower_half_note(self):
         for duration in (1, 2):
             with self.subTest(duration=duration):
