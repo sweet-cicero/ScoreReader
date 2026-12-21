@@ -387,6 +387,58 @@ def test_abc_parentheses_keep_one_accidental_per_pitch():
     assert page_marks(result)[0]['parentheses'] is True
 
 
+def _line_scene(*, dotted=False):
+    layers = _scene()
+    bare = layers['bare']
+    layers['strokes'] = [dict(x=240, y0=80, y1=206), dict(x=180, y0=144, y1=205)]
+    cv2.line(bare, (240, 80), (240, 196), 1, 3)
+    cv2.line(bare, (180, 144), (180, 205), 1, 3)
+    cv2.circle(bare, (189, 186), 8, 1, 3)
+    cv2.ellipse(bare, (225, 192), (16, 14), 0, 0, 360, 1, -1)
+    cv2.ellipse(bare, (231, 186), (5, 3), 0, 0, 360, 0, -1)
+    cv2.ellipse(bare, (219, 198), (5, 3), 0, 0, 360, 0, -1)
+    if dotted:
+        cv2.circle(bare, (262, 176), 5, 1, -1)
+    return layers
+
+
+def test_flat_and_half_note_joined_by_a_line():
+    from scorereader.scan_signs import _line_flats
+
+    for dotted in (False, True):
+        layers = _line_scene(dotted=dotted)
+        row = []
+        note, = _line_flats(layers, layers['staves'][0], 0, row)
+        assert note['place'] == -4 and note['sign'] == -1
+        assert note['hollow'] and note['dot'] == dotted
+        assert note['stems'][0]['length'] == 112
+        assert not list(_line_flats(layers, layers['staves'][0], 0, row))
+
+
+def test_half_note_on_a_line_needs_both_openings_and_a_flat():
+    from scorereader.scan_signs import _line_flats
+
+    for cut, color in [(np.s_[:170, :200], 0), (np.s_[193:203, 212:227], 1)]:
+        layers = _line_scene()
+        layers['bare'][cut] = color
+        assert not list(_line_flats(layers, layers['staves'][0], 0, []))
+
+
+def test_lower_flat_in_a_stack_of_thirds():
+    from scorereader.scan_signs import _line_flats
+
+    layers = _line_scene()
+    bare = layers['bare']
+    bare[146:175, 208:239] = bare[178:207, 208:239]
+    lower = dict(_note(layers, 220, 176, 'up', True), sign=-1)
+    upper = _note(layers, 220, 128, 'up', True)
+    row = [upper, lower]
+    middle, = _line_flats(layers, layers['staves'][0], 0, row)
+    assert lower['place'] == -4 and lower['sign'] == -1
+    assert middle['place'] == -2 and middle['sign'] is None
+    assert upper['place'] == 0
+
+
 def _printed_octave():
     layers = _scene()
     bare = layers['bare']

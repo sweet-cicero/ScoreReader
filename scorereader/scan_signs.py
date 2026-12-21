@@ -983,6 +983,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         row = [n for n in heads if n['staff'] == i]
         if staff['space'] >= 10 and np.isfinite(staff['space']):
             heads.extend(_octave_flats(bare, staff, row))
+            heads.extend(_line_flats(layers, staff, i, row))
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
@@ -1544,6 +1545,90 @@ def _octave_flats(bare, staff, row):
             head['stems'] = [dict(stem, length=cy - stem['end'])]
             if offset:
                 yield head
+
+
+def _half_dot(bare, x, y, space):
+    """Check for a separate round dot in the space above a half note."""
+    left, top = round(x + 0.15 * space), round(y - space)
+    if min(left, top) < 0:
+        return False
+    box = bare[top:round(y), left:round(x + 1.4 * space)]
+    if not box.size:
+        return False
+    for a, b, w, h, mass in cv2.connectedComponentsWithStats(box)[2][1:].tolist():
+        if (a and b and a + w < box.shape[1] and b + h < box.shape[0]
+                and 0.23 * space < min(w, h) <= max(w, h) < 0.58 * space
+                and abs(top + b + h / 2 - y + space / 2) < 0.17 * space and mass > 0.54 * w * h):
+            return True
+    return False
+
+
+def _half_center(bare, x, y, space):
+    """Find the two openings of a sloping half note where a line crosses it."""
+    holes = [(u, v) for u, v, w, h, _ in _openings(bare, dict(cx=x - 0.46 * space, cy=y), space)
+             if 0.2 < w < 0.6 and 0.08 < h < 0.33 and -0.12 * space < x - u < space
+             and 0.07 * space < abs(v - y) < 0.33 * space]
+    if len(holes) == 2:
+        (left, low), (right, high) = sorted(holes)
+        if high < y < low and 0.23 * space < right - left < 0.66 * space:
+            return (left + right) / 2
+
+
+def _line_flats(layers, staff, index, row):
+    """Check for a half note and a flat that a staff line joins together."""
+    bare, space = layers['bare'], staff['space']
+    strokes = [s for s in layers.get('strokes', ())
+               if staff['rows'][0] - space < s['y1'] < staff['rows'][4] + 4 * space]
+    for line, y in enumerate(staff['rows']):
+        shafts = [s['x'] for s in strokes if 1.05 * space < y - s['y0'] < 1.85 * space
+                  and 0.25 * space < s['y1'] - y < 0.8 * space]
+        if not shafts:
+            continue
+        place = 4 - 2 * line
+        for stroke in strokes:
+            x = stroke['x']
+            if (y - stroke['y0'] < 2.1 * space or stroke['y1'] < y
+                    or not any(1.5 * space < x - u < 2.4 * space for u in shafts)):
+                continue
+            near = [n for n in row if -0.3 * space < x - n['cx'] < 1.45 * space and abs(n['cy'] - y) < 0.74 * space]
+            if near and (len(near) != 1 or near[0].get('sign') != -1 or round(near[0]['place']) == place):
+                continue
+            if not _ink_on_line(bare, x, y, space) or not _flat_at_line(bare, x, y, space):
+                continue
+            cx = _half_center(bare, x, y, space)
+            if cx is None:
+                continue
+            stem = dict(direction='up', x=x, end=stroke['y0'], marks=[], beam_only=False)
+            if near:
+                # A stroke can continue into the staff above. Keep the measured stem of the chord.
+                original = near[0].get('stems', ())
+                if (len(original) != 1 or original[0]['direction'] != 'up'
+                        or original[0].get('x') is None or abs(original[0]['x'] - x) > 0.4 * space
+                        or any(near[0].get('tails', {}).values())):
+                    continue
+                stem = original[0]
+            if stem.get('end') is None or not 2 * space < y - stem['end'] < 6 * space:
+                continue
+            dotted = _half_dot(bare, x, y, space)
+            note = dict(staff=index, staff_ref=staff, cx=cx, cy=y, place=place, sign=-1, hollow=True,
+                        x0=round(cx - 0.55 * space), x1=round(x + 0.1 * space),
+                        y0=round(y - 0.5 * space), y1=round(y + 0.5 * space), hole=0.3,
+                        stems=[dict(stem, length=y - stem['end'])], tails={'up': 0},
+                        dot=dotted, dot_sure=dotted, flag_ink=[])
+            if (near and any(round(t['place']) == place + 4 and t['hollow']
+                             and abs(t['cx'] - cx) < 0.4 * space for t in row)
+                    and not any(abs(t['cx'] - cx) < space and abs(t['place'] - place - 2) < 0.6 for t in row)):
+                # A line can also hide the middle note of a stack of thirds.
+                center = _half_center(bare, x, y - space, space)
+                if center is not None and abs(center - cx) < 0.3 * space:
+                    yield dict(note, cx=center, cy=y - space, place=place + 2, sign=None,
+                               y0=round(y - 1.5 * space), y1=round(y - 0.5 * space),
+                               stems=[dict(stem, length=y - space - stem['end'])])
+            if near:
+                near[0].update(note)
+            else:
+                row.append(note)
+                yield note
 
 
 def _flat_chords(layers, heads, staff):
