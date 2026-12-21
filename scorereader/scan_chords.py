@@ -164,6 +164,39 @@ def _ending_whole(ink, staff, i, notes, edges):
     return matches[0] if len(matches) == 1 else None
 
 
+def _shared_second(ink, space, note, group):
+    """Check for a displaced half note on the opposite side of a shared upstem."""
+    down = note['stems'][0]
+    x, y = note['cx'], note['cy']
+    if (down.get('x') is None or down.get('end') is None or abs(down['x'] - x) > 0.2 * space
+            or down['end'] - y < 2.5 * space or note.get('tails', {}).get('down')):
+        return
+    peers = [h for h in group if 0.7 * space < x - h['cx'] < 1.2 * space and h.get('hollow')
+             and len(h['stems']) == 1 and h['stems'][0]['direction'] == 'up']
+    if (len(peers) < 2 or not any(round(h['place']) == round(note['place']) - 1 for h in peers)
+            or not any(h['place'] > note['place'] for h in peers)):
+        return
+    stems = [h['stems'][0] for h in peers]
+    up = stems[0]
+    if (up.get('x') is None or up.get('end') is None or not 0.3 * space < x - up['x'] < 0.75 * space
+            or any((s.get('x'), s.get('end')) != (up['x'], up['end']) for s in stems)):
+        return
+    # A diagonal dashed line below the chord can look like a second stem.
+    top = round(y + 0.65 * space)
+    bottom = round(min(max(h['cy'] for h in peers), down['end'] - 0.5 * space))
+    if bottom - top < space:
+        return
+    pad = max(1, round(0.12 * space))
+
+    def coverage(stem):
+        column = round(stem['x'])
+        strip = ink[top:bottom, column-pad:column+pad+1]
+        return strip.any(axis=1).mean() if strip.size else 0
+
+    if coverage(down) < 0.4 and coverage(up) > 0.9:
+        note.update(stems=[dict(up, length=y - up['end'])], tails={'up': 0})
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
@@ -196,10 +229,12 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                     continue
                 if len(group) == 1 and not note['stems']:
                     heads.extend(_stack(ink, staff, note, left, right))
-                elif (len(note['stems']) == 1 and note['stems'][0]['direction'] == 'down'
-                      and note.get('sign') == 1):
-                    pair = [h for h in group if 0.5 * space < h['cx'] - note['cx'] < 1.15 * space]
-                    if _sharp_gap(ink, space, note, pair):
-                        rejected.add(id(note))
+                elif len(note['stems']) == 1 and note['stems'][0]['direction'] == 'down':
+                    if note.get('sign') == 1:
+                        pair = [h for h in group if 0.5 * space < h['cx'] - note['cx'] < 1.15 * space]
+                        if _sharp_gap(ink, space, note, pair):
+                            rejected.add(id(note))
+                    if id(note) not in rejected and note.get('sign') is not None:
+                        _shared_second(ink, space, note, group)
     if rejected:
         heads[:] = [h for h in heads if id(h) not in rejected]

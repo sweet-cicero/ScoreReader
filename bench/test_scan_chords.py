@@ -37,6 +37,21 @@ class ScanChordTest(unittest.TestCase):
             cv2.ellipse(self.ink, (x, y), (9, 2), -28, 0, 360, 0, -1)
         return [_head(94, -1, 'down', 1), _head(110, -1, 'up'), _head(109, -3, 'down', 1)]
 
+    def test_displaced_natural_above_a_dashed_line(self):
+        heads = [_head(100, place, 'up') for place in (2, -1, -4)]
+        for h in heads:
+            h['stems'][0].update(end=25)
+        cv2.line(self.ink, (111, 25), (111, 140), 1, 2)
+        cv2.line(self.ink, (115, 148), (124, 157), 1, 2)
+        for separate in (False, True):
+            if separate:
+                cv2.line(self.ink, (120, 100), (120, 157), 1, 2)
+            inner = _head(120, 0, 'down', 0)
+            inner['stems'][0].update(x=120, end=157)
+            scan_chords.recover(self.layers, heads + [inner], {})
+            self.assertEqual(inner['stems'][0]['direction'], 'down' if separate else 'up')
+            self.assertEqual(inner['sign'], 0)
+
     def test_whole_note_in_the_last_measure_of_an_ending(self):
         self.layers.update(_handwritten_page=True, _printed_photocopy=False)
         self.staff['end_bar'] = True
