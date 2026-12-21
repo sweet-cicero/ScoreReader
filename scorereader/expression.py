@@ -48,6 +48,8 @@ _COUNT = re.compile(
     r'(?:TWICE|THRICE|Thrice|(?i:(?:twice|thrice|[1-9][0-9]? times):'
     r'|\((?:twice|thrice)(?: with(?:out)? (?:a|the) (?:verse|refrain|response)(?: in between)?)?\)))'
 )
+_RESPONSE = re.compile(
+    r"[A-Z][a-z'’]+,?(?: [A-Za-z'’]+,?){1,7}[.!?] \((?i:twice|thrice|[1-9][0-9]? times)\)")
 _CHANGE_SUFFIX = re.compile(
     r' (?:more and more|to the end|molto al fine!?|(?:final|last) time|'
     r'\(repeat and (?:ritard|ritardando|rit\.) (?:very )?(?:last|final) verse only[!.]?\))$', re.I)
@@ -214,6 +216,7 @@ def normalize(text: str) -> str | None:
         return 'sung-slowly'
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
             or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text == 'Twice'
+            or _RESPONSE.fullmatch(text)
             or _FIRST_PASSES.fullmatch(text) or _THIRD_PASS.fullmatch(text) or _CLOSING_COUNT.fullmatch(text)):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
@@ -2183,6 +2186,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     _singer_cues(ink, staves, directions, dynamic_marks or [])
     _tempo_targets(staves, directions, dynamic_marks or [])
     _repeat_titles(ink, words, staves, directions)
+    for direction in directions:
+        if direction['mark'] == 'repeat' and direction.get('staff') == len(staves) - 1:
+            scan_counts.spoken_response(direction, words, staves[-1])
     if exe:
         beats = metronome.scan(layers, staves, words)
         for beat in beats:

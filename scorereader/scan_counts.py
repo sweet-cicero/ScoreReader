@@ -36,6 +36,38 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
                for _, _, w, h, area in parts)
 
 
+def spoken_response(mark: dict, words: list[dict], staff: dict) -> None:
+    """Keep a count with the spoken response below the last line of music."""
+    if not re.fullmatch(r'\((?:twice|thrice|[1-9]\d? times)\)', mark.get('text', ''), re.I):
+        return
+    rows = staff['rows']
+    space = (rows[-1] - rows[0]) / 4
+    if mark['y'] - rows[-1] < 6 * space or 'box' not in mark:
+        return
+    left, top, _, bottom = mark['box']
+    # Require sung words between the staff and the response, then another line of prose.
+    if sum(rows[-1] < w['top'] and w['bottom'] < top - space for w in words) < 2:
+        return
+    if not any(abs(w['x0'] - staff['x0']) < space and bottom < w['top'] < bottom + 4 * space
+               for w in words):
+        return
+    line = sorted((w for w in words if w['x1'] <= left and w['top'] < mark['y'] < w['bottom']),
+                  key=lambda w: w['x0'])
+    if (len(line) < 2 or abs(line[0]['x0'] - staff['x0']) > space
+            or not line[-1]['text'].endswith(('.', '!', '?')) or left - line[-1]['x1'] > 1.5 * space
+            or any(not -0.1 * space <= b['x0'] - a['x1'] <= 1.5 * space for a, b in zip(line, line[1:]))):
+        return
+    # The music stops before the response. Keep the printed count out of the playback repeat.
+    text = ' '.join(w['text'] for w in line)
+    from .expression import _RESPONSE
+
+    phrase = f"{text} {mark['text']}"
+    if not _RESPONSE.fullmatch(phrase):
+        return
+    mark.update(text=phrase, target_x=staff['x1'], after_note=True)
+    mark['box'] = [line[0]['x0'], top, *mark['box'][2:]]
+
+
 def lyric_thrice(word: dict, words: list[dict], space: float) -> bool:
     """Identify the sung words “thrice holy” across parts with different note lengths."""
     if word['text'].lower() != 'thrice':

@@ -25,6 +25,28 @@ class FalseCountTest(unittest.TestCase):
         mark, = expression.vector(words, [staff])
         self.assertEqual((mark['text'], mark['target_x']), ('when repeated immediately', 330))
 
+    def test_count_after_a_spoken_response(self):
+        staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
+        words = [dict(text=t, x0=x, x1=x + 40, top=y, bottom=y + 20)
+                 for t, x, y in [('Sing', 70, 160), ('now.', 210, 160), ('Hear', 20, 210),
+                                 ('us.', 66, 210), ('Glory', 20, 250)]]
+        count = dict(mark='repeat', text='(thrice)', x=150, y=220, box=[118, 210, 182, 230], staff=0)
+        for partial in (words[1:], words[:-1], [*words[:3], dict(words[3], text='us'), words[4]]):
+            mark = count.copy()
+            scan_counts.spoken_response(mark, partial, staff)
+            self.assertEqual(mark, count)
+        scan_counts.spoken_response(count, words, staff)
+        note = dict(x=160, midi=60, onset=0, length=3, step='C', alter=0, octave=4, voice=1)
+        bars = [dict(notes=[note], rests=[dict(x=470, onset=3, length=1, voice=1)],
+                     clef='G', key=0, system=0, repeat_backward=True)]
+        mark, = markings.attach([staff], {0: bars}, [count])
+        text = 'Hear us. (thrice)'
+        self.assertEqual((mark['text'], mark['onset'], mark['placement']), (text, 4, 'below'))
+        xml = musicxml([bars])
+        self.assertIn(text, xml)
+        self.assertIn(text, to_abc([bars]))
+        self.assertIsNone(ElementTree.fromstring(xml).find('.//repeat').get('times'))
+
     def test_widely_spaced_lyrics(self):
         staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
         count = dict(text='THRICE', x0=180, x1=257, top=175, bottom=191)
