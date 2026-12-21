@@ -488,6 +488,16 @@ def test_sharp_touching_a_down_stem_needs_the_split_openings():
             note, = result
             assert note['place'] == -4 and note['sign'] == 1 and note['hollow']
             assert note['stems'][0]['direction'] == 'down'
+            cv2.ellipse(ink, (225, 192), (16, 14), 0, 0, 360, 1, -1)
+            quarter, = _line_sharps(layers, layers['staves'][0], 0, [])
+            assert quarter['place'] == -4 and quarter['sign'] == 1
+            assert not quarter['hollow'] and not quarter['hole']
+            assert not list(_line_sharps(layers, layers['staves'][0], 0, [quarter]))
+            natural = ink.copy()
+            natural[:178, 186:197] = natural[207:, 170:181] = 0
+            assert not list(_line_sharps(dict(layers, bare=natural), layers['staves'][0], 0, []))
+            ink[:, 214:] = 0
+            assert not list(_line_sharps(layers, layers['staves'][0], 0, []))
 
 
 def _printed_octave():

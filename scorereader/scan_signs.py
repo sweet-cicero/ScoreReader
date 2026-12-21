@@ -1612,8 +1612,28 @@ def _half_center(bare, x, y, space):
             return (left + right) / 2
 
 
+def _filled_sharp_head(bare, x, y, space, sharp):
+    """Check the ends of the sharp and the ink in the head."""
+    left, right = round(x + 0.18 * space), round(x + 0.86 * space)
+    if sharp < space or y < space or y + space >= bare.shape[0] or right > bare.shape[1]:
+        return False
+    for side in (-1, 1):
+        # A natural lacks the upper right and lower left ends of the sharp.
+        a, b = sorted(round(y + side * d * space) for d in (0.75, 1))
+        u, v = sorted(round(sharp - side * d * space) for d in (0.07, 0.48))
+        tip = bare[a:b, u:v]
+        if np.count_nonzero(tip) < 0.25 * tip.size:
+            return False
+        edge, middle, outer = (round(y + side * d * space) for d in (0.3, 0.56, 0.78))
+        body = bare[min(round(y), edge):max(round(y), edge), left:right]
+        gap = bare[min(middle, outer):max(middle, outer), left:right]
+        if np.count_nonzero(body) < 0.93 * body.size or np.count_nonzero(gap) > 0.15 * gap.size:
+            return False
+    return True
+
+
 def _line_sharps(layers, staff, index, row):
-    """Find an open notehead when a sharp touches its down stem."""
+    """Find a notehead when a sharp touches its down stem."""
     bare, space = layers['bare'], staff['space']
     for stroke in layers.get('strokes', ()):
         x, start, end = stroke['x'], stroke['y0'], stroke['y1']
@@ -1637,12 +1657,17 @@ def _line_sharps(layers, staff, index, row):
                 or not _sharp_strokes(bare, (a + b) / 2, y, space)):
             continue
         center = _half_center(bare, x + space, y, space)
-        if center is None or not 0.25 * space < center - x < 0.8 * space:
+        hollow = center is not None
+        if not hollow:
+            if not _filled_sharp_head(bare, x, y, space, (a + b) / 2):
+                continue
+            center = x + 0.55 * space
+        elif not 0.25 * space < center - x < 0.8 * space:
             continue
         stem = dict(direction='down', x=x, end=end, length=end - y, marks=[], beam_only=False)
-        note = dict(staff=index, staff_ref=staff, cx=center, cy=y, place=4 - 2 * line, sign=1, hollow=True,
+        note = dict(staff=index, staff_ref=staff, cx=center, cy=y, place=4 - 2 * line, sign=1, hollow=hollow,
                     x0=round(x - 0.1 * space), x1=round(center + 0.55 * space), y0=round(y - 0.5 * space),
-                    y1=round(y + 0.5 * space), hole=0.3, stems=[stem], tails={'down': 0},
+                    y1=round(y + 0.5 * space), hole=0.3 if hollow else 0, stems=[stem], tails={'down': 0},
                     dot=_half_dot(bare, center + 0.5 * space, y, space), flag_ink=[])
         row.append(note)
         yield note
