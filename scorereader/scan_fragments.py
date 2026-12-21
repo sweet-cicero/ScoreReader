@@ -4,6 +4,51 @@ import cv2
 import numpy as np
 
 
+def _melody_stem(head, space):
+    """Check the stem and the independent symbol reading for one note."""
+    symbol = head.get('symnet')
+    if (symbol is None or symbol[int(head['hollow'])] < 0.95 or abs(head['place']) > 4.5
+            or len(head['stems']) != 1 or head.get('from_handdet')):
+        return False
+    stem = head['stems'][0]
+    direction = stem['direction']
+    offset = (stem['x'] - head['cx']) * (1 if direction == 'up' else -1)
+    return (not stem.get('lost') and head.get('tails') == {direction: 0}
+            and 0.25 * space < offset < 1.15 * space
+            and 2.5 * space <= abs(head['cy'] - stem['end']) <= 4.5 * space
+            and min(stem.get('inked', 0), stem.get('slim', 0)) >= 2 * space)
+
+
+def restore_phrases(staves, bars, heads, kept):
+    """Retain a complete melody when the note classifier rejects most of a measure."""
+    accepted = {id(h) for h in kept}
+    measures = {}
+    for head in heads:
+        i = head['staff']
+        bar = sum(edge < head['cx'] for edge in bars.get(i, ()))
+        measures.setdefault((i, bar), []).append(head)
+    restored = set()
+    for (i, _), row in measures.items():
+        if len(row) < 4:
+            continue
+        rejected = [h for h in row if id(h) not in accepted or h.get('_nn_fp_diam_defer')]
+        if not len(row) / 2 < len(rejected) < len(row):
+            continue
+        space = staves[i]['space']
+        if not all(_melody_stem(h, space) for h in row):
+            continue
+        row.sort(key=lambda h: h['cx'])
+        if any(not 2 * space < b['cx'] - a['cx'] < 9 * space for a, b in zip(row, row[1:])):
+            continue
+        # The vertical strokes belong to the melody. A drone cue has no full stem.
+        for head in rejected:
+            head.pop('_nn_fp_diam_defer', None)
+            restored.add(id(head))
+    if not restored:
+        return kept
+    return [h for h in heads if id(h) in accepted or id(h) in restored]
+
+
 def _note(staff, i, x, y, place, sx, end, flags, *, hollow=False):
     space = staff['space']
     stem = dict(direction='up', x=sx, end=end, length=y - end, marks=[], beam_only=False)

@@ -6,6 +6,35 @@ import numpy as np
 from scorereader import scan_fragments
 
 
+def test_melody_with_several_rejected_notes_and_a_possible_drone():
+    staff = dict(space=20)
+    notes = []
+    for index in range(6):
+        x = 80 + index * 75
+        hollow = index in (3, 5)
+        stem = dict(direction='up', x=x + 12, end=64, inked=49, slim=46)
+        scores = [0.0, 0.0, 0.0, 0.0]
+        scores[int(hollow)] = 0.98
+        notes.append(dict(staff=0, cx=x, cy=130, place=-2, hollow=hollow, symnet=scores,
+                          stems=[stem], tails={'up': 0}))
+    notes[-1].update(_nn_fp_diam_defer=True, dot=True)
+    kept = [notes[1], notes[-1]]
+
+    def read(edges=()):
+        return scan_fragments.restore_phrases([staff], {0: edges}, notes, kept)
+
+    assert read([250]) == kept
+    for key, value in [('place', 6), ('stems', []), ('cx', 88), ('symnet', [0.1, 0.1, 0, 0])]:
+        original = notes[2][key]
+        notes[2][key] = value
+        assert read() == kept
+        notes[2][key] = original
+    assert notes[-1]['_nn_fp_diam_defer']
+    assert read() == notes
+    assert '_nn_fp_diam_defer' not in notes[-1]
+    assert notes[-1]['dot']
+
+
 def _measure():
     staff = dict(rows=[80, 100, 120, 140, 160], space=20)
     bare = np.zeros((240, 380), np.uint8)

@@ -15,7 +15,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
-from . import articulations, dynamics, expression, hairpins, markings, ornaments, scan_dynamics
+from . import articulations, dynamics, expression, hairpins, markings, ornaments, scan_dynamics, scan_fragments
 from .drone import diamond_breves, is_bare_breve, is_diamond_breve, letter_marks, start_breves, stemless_isons, without_breves
 from .fermatas import fermatas, on_fermata
 from .hymn import _page_ties, align_systems
@@ -6180,6 +6180,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 elif head.get('sign') is not None and hi_nn in _acc_flip_map:
                     head['sign'] = _acc_flip_map[hi_nn]
                 nn_kept.append(head)
+            if _nn_single_staff and crisp_engraved_page and _printed_photocopy_page and _nn_rejected:
+                nn_kept = scan_fragments.restore_phrases(staves, bars, heads, nn_kept)
             heads = nn_kept
             if not crisp_engraved_page and hand_w is not None and heads:
                 _fp_hcands = [
