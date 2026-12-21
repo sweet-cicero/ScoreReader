@@ -428,6 +428,7 @@ def _dynamic_abc(item: dict) -> str:
 
 _ABC_DIRECTIONS = {'segno': '!segno!', 'coda': '!coda!', 'da-capo': '!D.C.!', 'dal-segno': '!D.S.!', 'fine': '!fine!'}
 _ABC_SYMBOLS = {
+    'strong-accent': '!marcato!',
     'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!', 'caesura': '"^//"',
     'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
     'turn': '!turn!', 'inverted-turn': '!invertedturn!', 'tremblement': '"^Tremblement"',

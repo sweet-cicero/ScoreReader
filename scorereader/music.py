@@ -2468,7 +2468,10 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
                 if side is not None and side not in ('above', 'below'):
                     raise ValueError(f'Invalid placement {side!r} for {name}.')
                 placement = f' placement="{side}"' if side else ''
-                if name == 'tremblement':
+                if name == 'strong-accent':
+                    direction = 'down' if side == 'below' else 'up'
+                    tags.append(f'<strong-accent type="{direction}"{placement}/>')
+                elif name == 'tremblement':
                     tags.append(f'<other-ornament{placement} smufl="ornamentTremblementCouperin">'
                                 'Tremblement</other-ornament>')
                 else:

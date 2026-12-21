@@ -108,7 +108,7 @@ DIRECTIONS = {
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
 _DIRECTION_MARKS = frozenset(DIRECTIONS) | {'metronome'}
-ARTICULATIONS = frozenset({'staccato', 'accent', 'tenuto', 'breath-mark', 'caesura'})
+ARTICULATIONS = frozenset({'staccato', 'accent', 'strong-accent', 'tenuto', 'breath-mark', 'caesura'})
 ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
 ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
@@ -237,7 +237,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
         allow_rest = not any(n.get('x', x) < x + after_limit * space and n['length'] > 0
                              for bar in bars for n in bar['notes'] if not n.get('rest'))
     # An accent can sit over the start of a slur, to the right of the first notehead.
-    reach = 2.5 if mark == 'accent' else 2.2
+    reach = 2.5 if mark in ('accent', 'strong-accent') else 2.2
     for bi, bar in enumerate(bars):
         events = list(bar['notes'])
         if allow_rest:
@@ -660,7 +660,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                                    scanned='rows' in staves[previous])
                     if last:
                         i, bars, match = previous, prior_bars, last
-            if 'staff' not in symbol and mark in ('accent', 'staccato', 'tenuto'):
+            if 'staff' not in symbol and mark in ('accent', 'strong-accent', 'staccato', 'tenuto'):
                 prior = None
                 if match:
                     bi, event = match

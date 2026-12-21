@@ -52,7 +52,7 @@ _CLEF_TO_CODE = {v: k for k, v in CLEF_NAMES.items()}
 _KEY_TO_FIFTHS = {v: k for k, v in KEY_NAMES.items()}
 _ACC_TO_ALTER = {'__': -2, '_': -1, '=': 0, '^': 1, '^^': 2}
 _ACCIDENTALS = {'__': 'flat-flat', '_': 'flat', '=': 'natural', '^': 'sharp', '^^': 'double-sharp'}
-_ARTICULATIONS = {'accent': 'accent', 'tenuto': 'tenuto', 'breath': 'breath-mark'}
+_ARTICULATIONS = {'accent': 'accent', 'marcato': 'strong-accent', 'tenuto': 'tenuto', 'breath': 'breath-mark'}
 _ORNAMENTS = {
     'trill': 'trill-mark', 'lowermordent': 'mordent', 'uppermordent': 'inverted-mordent',
     'turn': 'turn', 'invertedturn': 'inverted-turn',

@@ -19,7 +19,7 @@ from pathlib import Path
 from bench.dynamics_reference import _glyph as _level
 from bench.markings_reference import _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
 
-_NOTE_MARKS = {'accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
+_NOTE_MARKS = {'accent', 'strong-accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
 _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
     'metronome', 'adagio', 'allegro', 'allegretto', 'andante', 'andantino',

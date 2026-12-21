@@ -21,7 +21,7 @@ _SMUFL = {
     0xE045: 'dal-segno', 0xE046: 'da-capo', 0xE047: 'segno', 0xE048: 'coda',
     0xE049: 'coda', 0xE04A: 'segno', 0xE04B: 'segno',
     0xE4A0: 'accent', 0xE4A1: 'accent', 0xE4A2: 'staccato', 0xE4A3: 'staccato',
-    0xE4A4: 'tenuto', 0xE4A5: 'tenuto',
+    0xE4A4: 'tenuto', 0xE4A5: 'tenuto', 0xE4AC: 'strong-accent', 0xE4AD: 'strong-accent',
     **dict.fromkeys(range(0xE4C0, 0xE4CE), 'fermata'),
     **dict.fromkeys(range(0xE4CE, 0xE4D1), 'breath-mark'),
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'),
@@ -165,6 +165,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     ch = chr(code - 0xF000 if 0xF000 <= code <= 0xF0FF else code)
     if font == 'Sonata' and code == 0xFFFD:
         return {611: 'treble', 300: 'head', 417: 'accent', 182: 'breath-mark'}.get(round(width * 1000))
+    if font == 'Aloisen' and ch == 'Â' and abs(width - 0.265) < 0.002:
+        return 'strong-accent'
     if font in _OTHER:
         return _OTHER[font].get(chr(code)) or _OTHER[font].get(ch)
     if font not in _LEGACY_FONTS:
@@ -260,6 +262,8 @@ def _offset(font: str, code: int, mark: str) -> float:
             below = below or (font == 'Aloisen' and code == 0xB3)
         height = 0.20 if font == 'Petrucci' else 0.18
         return height if below else -height
+    if mark == 'strong-accent' and font == 'Aloisen':
+        return -0.21
     if mark == 'accent':
         if code == 0xE4A1:
             return 0.12

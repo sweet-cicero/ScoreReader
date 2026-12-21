@@ -91,6 +91,13 @@ class MarkingParserTest(unittest.TestCase):
             damaged = xml.replace('2</tremolo>', '1</tremolo>')
             assert_marking_roundtrip([[bar]], musicxml_to_parts(StringIO(damaged))[0])
 
+    def test_strong_accent_preserves_the_direction(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'G', 4, articulations=['strong-accent'])])
+        abc, xml = self.check_score(bar)
+        self.assertIn('!marcato!', abc)
+        self.assertIn('<strong-accent type="up"/>', xml)
+        self.assertNotIn('<accent/>', xml)
+
     def test_chord_rest_and_grace(self):
         marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
         bar = dict(key=1, clef='G', notes=[
@@ -105,7 +112,7 @@ class MarkingParserTest(unittest.TestCase):
         self.assertEqual(xml.count('<fermata/>'), 2)
         self.assertIn('<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>', xml)
         self.assertIn('"^Tremblement"', abc)
-        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement'}:
+        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement', 'strong-accent'}:
             self.assertIn(f'<{name}/>', xml)
 
     def test_explicit_accidentals(self):

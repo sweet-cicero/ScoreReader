@@ -47,7 +47,7 @@ _SMUFL = {
     0xE045: 'dal-segno', 0xE046: 'da-capo', 0xE047: 'segno', 0xE048: 'coda', 0xE049: 'coda',
     0xE04A: 'segno', 0xE04B: 'segno',
     0xE4A0: 'accent', 0xE4A1: 'accent', 0xE4A2: 'staccato', 0xE4A3: 'staccato',
-    0xE4A4: 'tenuto', 0xE4A5: 'tenuto',
+    0xE4A4: 'tenuto', 0xE4A5: 'tenuto', 0xE4AC: 'strong-accent', 0xE4AD: 'strong-accent-below',
     **dict.fromkeys(range(0xE4C0, 0xE4CE), 'fermata'),
     0xE4CE: 'breath-mark', 0xE4CF: 'breath-mark', 0xE4D0: 'breath-mark', 0xE4D5: 'breath-mark',
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'), 0xE4D7: 'caesura',
@@ -56,7 +56,7 @@ _SMUFL = {
     0xE56C: 'inverted-mordent', 0xE56D: 'mordent', 0xE589: 'tremblement',
     0x1D109: 'dal-segno', 0x1D10A: 'da-capo', 0x1D10B: 'segno', 0x1D10C: 'coda',
     0x1D110: 'fermata', 0x1D111: 'fermata', 0x1D112: 'breath-mark', 0x1D113: 'caesura',
-    0x1D17B: 'accent', 0x1D17C: 'staccato', 0x1D17D: 'tenuto',
+    0x1D17B: 'accent', 0x1D17C: 'staccato', 0x1D17D: 'tenuto', 0x1D17F: 'strong-accent',
     0x1D196: 'trill-mark', 0x1D197: 'turn', 0x1D198: 'inverted-turn',
 }
 _COMBINED = {
@@ -94,6 +94,7 @@ _OFFSET = {
     'Leland': {'accent': -.117, 'tenuto': .023, 'breath-mark': -.160},
     'Bravura': {'breath-mark': -.126},
     'NWC2STDA': {'breath-mark': .053},
+    'Aloisen': {'strong-accent': -.2085},
 }
 _FERMATA = {'Petrucci': .192, 'OpusStd': .188, 'Bravura': .163, 'Leland': .184,
             'NWC2STDA': .096, 'NWC2SwingD': .096}
@@ -178,17 +179,17 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         if mark == 'tenuto' and not _tenuto(x, y, size, heads, vowels, digits):
             return
         y += size * _offset(font, mark)
-        inverted = mark == 'fermata-below'
+        inverted = mark in ('fermata-below', 'strong-accent-below')
         if inverted:
-            mark = 'fermata'
+            mark = mark.removesuffix('-below')
         key = (mark, round(x, 1), round(y, 1))
         if key not in seen:
             seen.add(key)
             marks.append(dict(mark=mark, x=x, y=y))
-            if mark == 'fermata':
-                # An inverted hold can lie closer to the next system than to its own staff.
+            if mark in ('fermata', 'strong-accent'):
+                # A mark between systems can lie closer to the other staff.
                 marks[-1]['placement'] = 'below' if inverted else 'above'
-            if inverted:
+            if inverted and mark == 'fermata':
                 marks[-1]['fermata_inverted'] = True
 
     for sign in signs or ():
@@ -245,6 +246,8 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
             if mark == 'fermata' and code % 2:
                 mark = 'fermata-below'
             add(mark, x, y, font, size)
+        elif font == 'Aloisen' and text == 'Â' and abs(width / size - .265) < .002:
+            add('strong-accent', x, y, font, size)
         elif font in _OTHER:
             mark = _OTHER[font].get(text)
             if mark:

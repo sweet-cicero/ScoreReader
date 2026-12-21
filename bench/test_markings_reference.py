@@ -383,6 +383,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_glyph('Maestro', 0xFFFD, 0.390), 'accent')
         self.assertIsNone(_glyph('Maestro', 0xFFFD, 0.210))
 
+    def test_marcato_has_its_own_shape(self):
+        self.assertEqual(_glyph('Bravura', 0xE4AC, 0.3), 'strong-accent')
+        self.assertEqual(_glyph('Leland', 0xE4AD, 0.3), 'strong-accent')
+        self.assertEqual(_glyph('Aloisen', 0xC2, 0.265), 'strong-accent')
+        self.assertIsNone(_glyph('Aloisen', 0xC2, 0.300))
+        self.assertIsNone(_glyph('Times', 0xC2, 0.265))
+
     def test_unmapped_glyphs(self):
         for name, widths in [('TT01', [709, 319, 328, 236]), ('Emmentaler-23', [641, 329, 346, 274]),
                              ('Emmentaler-26', [671, 329, 346, 275])]:

@@ -15,6 +15,30 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_strong_accent_and_horizontal_accent(self):
+        from bench.audit_markings import check_exports
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        chars = [_glyph('Â', .264, font='Aloisen'), _glyph('Â', .5, 65, 'Aloisen'),
+                 _glyph('>', .390, 90), _glyph('\ue4ac', .2, 108, 'Bravura')]
+        marks = detect(SimpleNamespace(chars=chars), {'Aloisen', 'Maestro', 'Bravura'})
+        self.assertEqual([m['mark'] for m in marks], ['strong-accent', 'accent', 'strong-accent'])
+        self.assertAlmostEqual(marks[0]['y'], 95.83)
+        self.assertEqual(marks[0]['placement'], 'above')
+        inverted, = detect(SimpleNamespace(chars=[_glyph('\ue4ad', .2, 108, 'Bravura')]), {'Bravura'})
+        self.assertEqual(inverted['placement'], 'below')
+        self.assertNotIn('fermata_inverted', inverted)
+        notes = [dict(onset=i, midi=64, step='E', octave=4, alter=0, voice=1, length=1,
+                      articulations=['strong-accent'], mark_placement={'strong-accent': side})
+                 for i, side in enumerate(('above', 'below'))]
+        parts = [[dict(notes=notes, rests=[], key=0, clef='G')]]
+        xml = musicxml(parts)
+        self.assertIn('<strong-accent type="up" placement="above"/>', xml)
+        self.assertIn('<strong-accent type="down" placement="below"/>', xml)
+        self.assertEqual(to_abc(parts).count('!marcato!'), 2)
+        self.assertEqual(check_exports(parts, {}, xml), {})
+
     def test_tempo_with_a_deep_font_descent(self):
         from scorereader import expression, vector
 
