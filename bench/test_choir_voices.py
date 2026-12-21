@@ -52,6 +52,42 @@ class ChoirVoiceTest(unittest.TestCase):
         normalize([notes], 7, 8, [(6, 7)])
         self.assertEqual([n['onset'] for n in notes], [0, 1, 2, 2, 3, 3])
 
+    def test_one_piano_chord_before_two_matching_chords(self):
+        pickup = [note(0, length=2, place=p) for p in (3, 5)]
+        following = [note(onset, length=2, place=p) for onset in (0, 2) for p in (2, 5)]
+        pickup[0]['head']['tie_stop'] = True
+        normalize([pickup, following], 9, 10, [(8, 9)])
+        self.assertEqual([n['voice'] for n in pickup], [2, 2])
+        self.assertTrue(all(n['voice'] == 1 for n in following))
+        pickup[0]['head']['tie_stop'] = False
+        normalize([pickup, following], 9, 10, [(8, 9)])
+        self.assertEqual([n['voice'] for n in pickup], [1, 1])
+
+    def test_two_whole_notes_tied_to_a_shared_stem_before_the_voices_divide(self):
+        starts, chord = [], []
+        for voice, pitch in [(1, 60), (2, 48)]:
+            first = note(0, voice, 4, midi=pitch)
+            first['head'].update(stems=[], tie_start=True)
+            last = note(0, 2, 2, midi=pitch)
+            last['head'].update(tie_stop=True)
+            starts.append(first)
+            chord.append(last)
+        line = chord + [note(2, 1, 2, 'up'), note(2), note(3)]
+        for changes in ('pitch', 'second tie', 'separate voices'):
+            a, b = deepcopy([starts, line])
+            if changes == 'pitch':
+                a[1]['midi'] += 1
+            elif changes == 'second tie':
+                b[0]['head']['tie_stop'] = False
+            else:
+                b[2]['voice'] = 2
+            normalize([a, b], 9, 10, [(8, 9)])
+            self.assertFalse(a[0].get('tie_start'))
+        normalize([starts, line], 9, 10, [(8, 9)])
+        self.assertTrue(all(n['tie_start'] for n in starts))
+        self.assertTrue(all(n['tie_stop'] for n in chord))
+        self.assertEqual([n['voice'] for n in chord], [1, 2])
+
     def test_shared_stem_after_a_tied_whole_chord(self):
         previous, continuation = [], []
         for pitch, voice in [(62, 2), (66, 1), (69, 1)]:

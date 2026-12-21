@@ -80,6 +80,46 @@ def _steps_over_tie(previous: list[dict], bar: list[dict]) -> None:
         middle['voice'] = last['voice'] = 1
 
 
+def _tied_pair(previous: list[dict], bar: list[dict]) -> None:
+    """Keep both ties when two voices share a stem before they separate."""
+    if (len(previous) != 2 or {n['voice'] for n in previous} != {1, 2}
+            or any(n.get('rest') or _stems(n) or n['onset'] or n['length'] != 4
+                   or not (n.get('head') or {}).get('tie_start') for n in previous)):
+        return
+    chord = [n for n in bar if not n['onset']]
+    if (len(chord) != 2 or not _one_stem(chord) or len({n['voice'] for n in chord}) != 1
+            or len({n['length'] for n in chord}) != 1 or any(n.get('tie_start') or not n['head'].get('tie_stop')
+                                                            for n in chord)):
+        return
+    following = [n for n in bar if n['onset'] == chord[0]['length'] and not n.get('rest')]
+    if {n['voice'] for n in following} != {1, 2}:
+        return
+    starts = {n.get('midi'): n for n in previous}
+    if len(starts) != 2 or None in starts or set(starts) != {n.get('midi') for n in chord}:
+        return
+    for n in chord:
+        start = starts[n['midi']]
+        start['tie_start'] = True
+        n.update(voice=start['voice'], tie_stop=True)
+
+
+def _pickup_chord(first: list[dict], following: list[dict]) -> None:
+    """Keep a single pickup chord in the same voice as the next two chords."""
+    if (len(first) < 2 or not _one_stem(first) or any(n['voice'] != 2 or n['onset'] or n['length'] != 2
+                                                    or _tied(n) for n in first)):
+        return
+    if (len(following) != 2 * len(first) or any(n['voice'] != 1 or n['length'] != 2 or _tied(n)
+                                                for n in following)):
+        return
+    for onset in (0, 2):
+        chord = [n for n in following if n['onset'] == onset]
+        if (len(chord) != len(first) or not _one_stem(chord)
+                or _stems(chord[0])[0]['direction'] != _stems(first[0])[0]['direction']):
+            return
+    for note in first:
+        note['voice'] = 1
+
+
 def _tied_wholes(previous: list[dict], bar: list[dict]) -> None:
     """Keep a piano chord in one voice if all its ties end on a shared stem."""
     if (len(previous) < 3 or not any(n['voice'] == 2 for n in previous)
@@ -317,7 +357,10 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
                 _beamed_entry(bar)
                 _entry_during_half(bar)
                 _piano_line(bar, i == len(bars) - 1)
+            if len(bars) >= 2:
+                _pickup_chord(bars[0], bars[1])
             for prev, bar in pairwise(bars):
+                _tied_pair(prev, bar)
                 _tied_wholes(prev, bar)
                 _steps_over_tie(prev, bar)
                 _chord_voice(prev, bar)
