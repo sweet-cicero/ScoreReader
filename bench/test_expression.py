@@ -302,11 +302,45 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(mark['target_x'], _STAVES[0]['x0'])
             self.assertEqual(mark['x'], x + 35)
 
+    def test_separate_a_dotted_cue_from_a_stem(self):
+        ink = np.zeros((180, 350), np.uint8)
+        staff = dict(x0=20, x1=320, rows=[90, 110, 130, 150, 170])
+        for left, top, width, height in [(100, 29, 23, 34), (128, 41, 9, 22), (142, 41, 18, 22),
+                                         (132, 31, 5, 5), (162, 57, 6, 6), (171, 66, 2, 42)]:
+            ink[top:top+height, left:left+width] = 1
+        words = []
+        with patch('scorereader.ocr._line', return_value=[('div.', 9, 75, 93)]) as read:
+            expression._cue_abbreviations(ink, [staff], words)
+            expression._cue_abbreviations(ink, [staff], words)
+            self.assertEqual([w['text'] for w in words], ['div.'])
+            read.assert_called_once()
+        with patch('scorereader.ocr._line', return_value=[('divine', 9, 75, 98)]) as read:
+            words.clear()
+            expression._cue_abbreviations(ink, [staff], words)
+            self.assertFalse(words)
+            ink[57:63, 162:168] = 0
+            expression._cue_abbreviations(ink, [staff], words)
+            read.assert_called_once()
+
+    def test_divided_choir_and_unison_after_a_dynamic(self):
+        ink = np.zeros((200, 500), np.uint8)
+        staff = dict(x0=20, x1=490, rows=[100, 110, 120, 130, 140])
+        words = [_word('tutti', 120, width=35), _word('div.', 165, width=28), _word('unis.', 320, width=35)]
+        marks = expression.vector(words, [staff])
+        levels = [dict(mark='p', x=105, y=76), dict(mark='f', x=300, y=76)]
+        expression._singer_cues(ink, [staff], marks, levels)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks],
+                         [('tutti', 105), ('divisi', 105), ('unison', 330)])
+        notes = [dict(x=x, voice=v, onset=t, length=2) for x, v, t in [(106, 2, 0), (108, 1, 0), (335, 1, 2)]]
+        commands = markings.attach([staff], {0: [dict(notes=notes)]}, marks)
+        self.assertEqual([(m['voice'], m['onset']) for m in commands if m['mark'] != 'tutti'], [(1, 0), (1, 2)])
+
     def test_singer_cues(self):
         from bench.audit_markings import check_exports
 
         for text, name in [('Solo', 'solo'), ('tutti', 'tutti'), ('(echo)', 'echo'),
-                           ('Full Choir', 'tutti'), ('(Unison)', 'unison'),
+                           ('Full Choir', 'tutti'), ('(Unison)', 'unison'), ('unis.', 'unison'),
+                           ('div.', 'divisi'), ('Divisi', 'divisi'), ('(Unis.)', 'unison'),
                            ('Unison, ISON = G', 'unison'), ('Unison Ison=G', 'unison'),
                            ('(optional solo)', 'solo'), ('(may be sung as a solo)', 'solo'),
                            ('Chanter (solo)', 'solo'), ('( tutti )', 'tutti'),
@@ -326,6 +360,10 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.vector([_word('Full', 60), _word('Choir:', 85)], _STAVES), [])
         self.assertEqual(expression.vector([_word('in', 135), _word('unison', 160)], _STAVES), [])
         self.assertEqual(expression.vector([_word('unison', 160, 165)], _STAVES), [])
+        for word in ('unis.', 'div.', 'divisi'):
+            self.assertEqual(expression.vector([_word(word, 160, 165)], _STAVES), [])
+        for word in ('div', 'divide', 'divine', 'undivided', 'unis'):
+            self.assertIsNone(expression.normalize(word))
 
     def test_full_choir_after_a_tied_solo_note(self):
         tied = dict(x=120, voice=1, onset=0, length=1, tie_stop=True)

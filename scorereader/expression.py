@@ -39,6 +39,7 @@ _ENDING_STARTS = {
 }
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
+    'unis', 'div',
     'ten', 'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
@@ -200,6 +201,10 @@ def normalize(text: str) -> str | None:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
     phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
+    if phrase.lower() == 'unis.':
+        return 'unison'
+    if phrase.lower() == 'div.':
+        return 'divisi'
     english = _NAMES.get(phrase.lower().rstrip('.!;'))
     if english in SINGER_CUES or english in ENGLISH_DIRECTIONS:
         return english
@@ -386,6 +391,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         for neighbor, gap in ((before, word['x0'] - before['x1'] if before else 0),
                               (after, after['x0'] - row[end - 1]['x1'] if after else 0)):
             if not neighbor or gap > 2 * height or neighbor['text'].lower() == 'div.':
+                continue
+            if mark == 'divisi' and neighbor is before and neighbor['text'].lower() == 'tutti':
                 continue
             if neighbor is after and _cue_lyric(word, after):
                 continue
@@ -1818,6 +1825,53 @@ def _preceding_hyphen(ink, word: dict) -> bool:
                and area >= 0.65 * w * height for dx, y, w, height, area in parts.tolist())
 
 
+def _cue_abbreviations(ink, staves: list[dict], words: list[dict]) -> None:
+    """Read a dotted singer cue that touches a stem or a dynamic."""
+    import cv2
+
+    from .ocr import _line
+
+    for staff in staves:
+        rows = staff['rows']
+        line = rows[0]
+        space = staff.get('space', (rows[4] - line) / 4)
+        top = max(0, round(line - 5 * space))
+        band = ink[top:round(line)].astype('uint8', copy=False)
+        if space < 8 or not band.size:
+            continue
+        _, _, stats, _ = cv2.connectedComponentsWithStats(band)
+        parts = stats[1:].tolist()
+        # Both abbreviations have a dot over the letter i and a period at the baseline.
+        dots = [(x + w / 2, y + h / 2) for x, y, w, h, area in parts
+                if 0.16 * space <= min(w, h) and max(w, h) <= 0.44 * space and area > 0.48 * w * h]
+        for x, y in dots:
+            if not any(0.9 * space < x - u < 1.75 * space and 0.9 * space < y - v < 1.65 * space
+                       for u, v in dots):
+                continue
+            if any(w['x0'] < x < w['x1'] + space and abs(w['bottom'] - top - y) < space for w in words):
+                continue
+            row = [(a, b, w, h) for a, b, w, h, _ in parts
+                   if 0 < x - a < 4.8 * space and abs(b + h - y) < 0.35 * space
+                   and 0.3 * space < w < 1.6 * space and 0.75 * space < h < 2.1 * space]
+            if len(row) not in (3, 4):
+                continue
+            left = min(a for a, *_ in row)
+            width = x - left
+            if not 2.5 * space < width < 4.6 * space:
+                continue
+            right = round(x + 0.23 * space)
+            low = round(y + 0.24 * space)
+            high = max(0, round(y - 1.62 * space))
+            patch = band[high:low, left:right]
+            raw = cv2.copyMakeBorder(255 - 255 * patch, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=255)
+            try:
+                result = _line(raw, lang='eng')
+            except OSError:
+                continue
+            if len(result) == 1 and result[0][0].lower() in ('div.', 'unis.'):
+                words.append(dict(text=result[0][0], x0=left, x1=right, top=top + high, bottom=top + low))
+
+
 def _cue_words(ink, words: list[dict]) -> None:
     """Read a short singer cue separately when OCR groups it with a dynamic."""
     import cv2
@@ -1899,8 +1953,18 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
                   and abs(m['y'] - cue['y']) < 1.5 * space
                   and not any(min(m['x'], cue['x']) < bar < max(m['x'], cue['x'])
                               for bar in staff.get('barlines', ()))]
-        if nearby:
+        # The shift to unison can occur during a different beat from the adjacent dynamic.
+        if nearby and cue['mark'] != 'unison':
             cue['target_x'] = min(nearby, key=lambda m: abs(m['x'] - cue['x']))['x']
+    for cue in cues:
+        if cue['mark'] == 'divisi':
+            # In "tutti div." both instructions apply at the first divided chord.
+            for group in cues:
+                if (group['mark'] == 'tutti' and group['staff'] == cue['staff']
+                        and 0 <= cue['box'][0] - group['box'][2] <= cue['box'][3] - cue['box'][1]
+                        and abs(group['y'] - cue['y']) < (cue['box'][3] - cue['box'][1]) / 2):
+                    cue['target_x'] = group['target_x']
+                    break
 
 
 def _tempo_targets(staves: list[dict], directions: list[dict], levels: list[dict]) -> None:
@@ -2090,6 +2154,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         phrases.append(word)
     if exe and layers.get('grey') is not None:
         phrases.extend(_bracketed_changes(ink, layers['grey'], staves, layers['space']))
+    if exe:
+        _cue_abbreviations(ink, staves, phrases)
     _cue_words(ink, phrases)
     directions = [m for m in vector(phrases, staves, dynamic_marks or ())
                   if not scan_counts.ledger_note(m, staves, layers['ink'])]

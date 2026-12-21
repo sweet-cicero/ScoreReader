@@ -82,7 +82,7 @@ BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
 ENSEMBLE_CUES = {'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio'}
 SINGER_CUES = {
     'solo': 'solo', 'tutti': 'tutti', 'unison': 'Unison', 'echo': '(echo)', 'chanter': 'Chanter',
-    'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
+    'divisi': 'Divisi', 'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
 }
 DIRECTIONS = {
     'pitch-options': 'Pitch options', 'suggested-tempo': 'suggested tempo',
@@ -288,7 +288,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 if any(n.get('voice', 1) == start.get('voice', 1) and n['onset'] == start['onset'] + start['length']
                        and n.get('midi') is not None and n['midi'] < start['midi'] for n in notes):
                     return bi, start
-        if mark in ('no-breath', 'tenuto-text', 'strongly'):
+        if mark in ('no-breath', 'tenuto-text', 'strongly', 'unison', 'divisi'):
             # Two heads at one onset can sit on opposite sides of a shared stem.
             for note in bars[bi]['notes']:
                 if (note.get('voice', 1) == preferred and note['onset'] == event['onset']
