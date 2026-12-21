@@ -710,6 +710,41 @@ def _inner_signs(bare, staff, row, heads):
                 _flat_second(bare, staff, note, row, heads)
 
 
+def _flat_on_space(bare, staff, upper, row):
+    """Check a flat that a staff line or a measure number joins to the upper note."""
+    from .scan_chords import _openings
+
+    if not upper.get('dot') or len(upper.get('stems', ())) != 1:
+        return
+    stem = upper['stems'][0]
+    space, x = staff['space'], upper['cx']
+    if x < 3 * space or stem.get('x') is None:
+        return
+    place = round(upper['place'])
+    other = [h for h in row if h.get('sign') is None and len(h.get('stems', ())) == 1
+             and 1 <= place - round(h['place']) <= 2 and round(h['place']) % 2
+             and h['stems'][0].get('x') is not None and abs(h['stems'][0]['x'] - stem['x']) < 0.2 * space
+             and h['stems'][0]['direction'] == stem['direction']
+             and -0.3 * space < h['cx'] - x < 1.3 * space]
+    if len(other) != 1:
+        return
+    lower = other[0]
+    y = staff['rows'][2] - round(lower['place']) * space / 2
+    if y < 2 * space:
+        return
+    # The bowl lies in the space. Only the shaft continues up from the left edge of the bowl.
+    holes = [(a, b) for a, b, w, h, fill in _openings(bare, upper, space)
+             if 0.9 * space < x - a < 2.2 * space and upper['cy'] - 0.35 * space < b < y + 0.2 * space
+             and 0.14 < w < 0.56 and 0.1 < h < 0.8 and fill > 0.45]
+    if len(holes) != 1 or abs(holes[0][1] - y) > 0.15 * space:
+        return
+    a, b = holes[0]
+    shaft = bare[round(b - 1.25 * space):round(b + 0.4 * space), round(a - 0.53 * space):round(a)]
+    gap = bare[round(b - space):round(b - 0.6 * space), round(a):round(a + 0.38 * space)]
+    if shaft.size and (shaft != 0).mean(axis=0).max() >= 0.9 and not gap.any():
+        upper['sign'], lower['sign'] = None, -1
+
+
 def _flat_groups(bare, staff, row):
     """Use the bowls of flats to check displaced half notes and stacks of open heads."""
     from .scan_chords import _openings
@@ -717,6 +752,9 @@ def _flat_groups(bare, staff, row):
     space = staff['space']
     for upper in row:
         if upper.get('sign') != -1 or not upper.get('hollow') or upper.get('parentheses'):
+            continue
+        _flat_on_space(bare, staff, upper, row)
+        if upper['sign'] is None:
             continue
         place, x = round(upper['place']), upper['cx']
         y = staff['rows'][2] - place * space / 2

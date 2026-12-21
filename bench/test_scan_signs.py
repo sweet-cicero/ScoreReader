@@ -6,6 +6,29 @@ import numpy as np
 from scorereader.scan_signs import recover
 
 
+def test_flat_bowl_below_the_top_of_a_dotted_chord():
+    from scorereader.sign_pairs import _flat_groups
+
+    def read(direction, remove_shaft=False, separate=False):
+        layers = _scene()
+        ink = layers['bare']
+        cv2.circle(ink, (175, 80), 8, 1, 4)
+        if not remove_shaft:
+            cv2.line(ink, (167, 36), (167, 95), 1, 3)
+        high = dict(_note(layers, 220, 48 if direction == 'down' else 64, direction, True), sign=-1, dot=True)
+        low = dict(_note(layers, 220 if direction == 'down' else 252, 80, direction, direction == 'down'),
+                   sign=None)
+        if not separate:
+            low['stems'] = high['stems']
+        _flat_groups(ink, layers['staves'][0], [high, low])
+        return high['sign'], low['sign']
+
+    assert read('down') == (None, -1)
+    assert read('up') == (None, -1)
+    assert read('up', separate=True) == (-1, None)
+    assert read('down', remove_shaft=True) == (-1, None)
+
+
 def test_flat_outside_a_sharp_and_a_lower_flat():
     from scorereader.scan_signs import _displaced_flat
 
