@@ -88,6 +88,24 @@ def _abc_signs(parsed):
     return signs
 
 
+def _shared_cue(page, note, route, y, source_position):
+    """Find the printed cue that shares one accidental with a displaced melody note."""
+    if source_position is None or 'unison_cue_x' not in note or len(route) != 4:
+        return None
+    part, bar, _, beat = route
+    x = note['unison_cue_x']
+    matches = []
+    for i, name in page.get('names', {}).items():
+        if name != 'Ison' or i == part or bar >= len(page['parts'][i]):
+            continue
+        for cue in page['parts'][i][bar]['notes']:
+            if (cue.get('x') == x and cue.get('place') == note['place'] and cue['onset'] == beat
+                    and cue.get('accidental') == note['accidental']):
+                matches.append((i, bar, cue.get('voice', 1), beat))
+    if len(matches) == 1:
+        return source_position(dict(x=x, y=y))['x'], matches[0]
+
+
 def _routes(page, source_position=None, *, include_event=False):
     """Index the reader's proposed note locations without using the decoded pitch."""
     order = Counter()
@@ -136,6 +154,8 @@ def _routes(page, source_position=None, *, include_event=False):
                         if include_event:
                             event = dict(staff=source.get('staff'), bar=source.get('bar'), voice=route[2],
                                          onset=float(route[3]), grace=grace, ison=cue, editorial=editorial)
+                            if not editorial and 'unison_cue_x' in note:
+                                event['shared_cue'] = _shared_cue(page, note, route, y, source_position)
                             yield point, event
                         else:
                             yield point
@@ -153,6 +173,11 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
         near = []
         for k, ((left, top, key, sign_x, sign_y), event) in enumerate(locations):
             dx, dy = abs(left - x), abs(top - y)
+            # A label can identify either printed head. Both parts must export the sign.
+            if 'shared_cue' in event:
+                if event['shared_cue'] is None:
+                    continue
+                dx = min(dx, abs(event['shared_cue'][0] - x))
             # Ison references use the text baseline. The reader uses the center of the text box.
             if any(bool(label.get(field)) != event[field] for field in ('ison', 'editorial')):
                 continue
@@ -170,21 +195,26 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
             errors.append(dict(label=label, error='No marked note matches the position and supplied event fields.'))
             continue
         _, _, index, route = min(near)
-        locations.pop(index)
+        _, event = locations.pop(index)
         kind = _editorial(label) if label.get('editorial') else label['mark']
         expected = kind, label['step'], label['octave'], label['alter']
         part, bar, voice, onset, *grace_order = route
-        abc_route = (part, bar, None, onset, *grace_order)
         if grace_order:
             counts['graces'] += 1
-        actual = {'xml': xml_signs[route], 'abc': abc_signs[abc_route if abc_route in abc_signs else route]}
+        routes = [route]
+        if 'shared_cue' in event:
+            routes.append(event['shared_cue'][1])
         failed = {}
-        for name, pitches in actual.items():
-            if pitches[expected]:
+        for name, signs in (('xml', xml_signs), ('abc', abc_signs)):
+            for key in routes:
+                abc_route = (*key[:2], None, *key[3:])
+                pitches = signs[abc_route if name == 'abc' and abc_route in signs else key]
+                if pitches[expected]:
+                    pitches[expected] -= 1
+                else:
+                    failed[name] = [list(map(str, pitch)) for pitch in pitches.elements()]
+            if name not in failed:
                 counts[name] += 1
-                pitches[expected] -= 1
-            else:
-                failed[name] = [list(map(str, pitch)) for pitch in pitches.elements()]
         if failed:
             errors.append(dict(label=label, route=[part, bar, voice, str(onset), *grace_order], observed=failed))
         else:

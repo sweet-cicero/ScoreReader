@@ -2261,6 +2261,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                             'votes': event.get('votes')}
                     if sign in ACCIDENTALS:
                         note['accidental'] = event['head'].get('accidental', ACCIDENTALS[sign])
+                        if 'unison_cue_x' in event['head']:
+                            note['unison_cue_x'] = event['head']['unison_cue_x']
                         if event['head'].get('parentheses'):
                             note['parentheses'] = True
                     if tie_start:

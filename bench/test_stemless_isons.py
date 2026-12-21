@@ -108,6 +108,28 @@ class StemlessIsonTest(unittest.TestCase):
         self.assertEqual([m['x'] for m in cues[2]], [50])
         self.assertNotIn(cue, melody)
 
+    def test_keep_written_harmony_before_the_first_ison(self):
+        self.heads[0]['cx'] = 245
+        self.heads[1]['cx'] = 285
+        self.heads = self.heads[:2] + self.heads[6:]
+        first, last = head(0, 70), head(0, 194)
+        upper, lower = head(0, 121, -2), head(0, 120, -4)
+        lower.update(hollow=True, stems=[dict(direction='down', x=110)])
+        self.heads += [first, upper, lower, last]
+        self.double_stem(-4)
+        self.double_stem(-1)
+        melody, cues = stemless_isons(self.staves, self.heads, {0: [45, 220]})
+        self.assertEqual([m['x'] for m in cues[0]], [245])
+        for note in (first, upper, lower, last):
+            self.assertIn(note, melody)
+        self.assertEqual(len(first['stems']), 2)
+        _, rejected = stemless_isons(self.staves, self.heads, {0: [45, 180, 220]})
+        self.assertFalse(rejected)
+        lower['hollow'] = False
+        lower['place'] = -5
+        _, rejected = stemless_isons(self.staves, self.heads, {0: [45, 220]})
+        self.assertFalse(rejected)
+
     def test_a_lower_quarter_connects_a_unison_to_the_next_ison(self):
         self.double_stem(2)
         self.heads[3]['place'] = -2
@@ -226,6 +248,7 @@ class StemlessIsonTest(unittest.TestCase):
         drone, = held(bars, [cues[0]], pitch, 20, {})
         for n in (bars[0][0], drone[0]):
             self.assertEqual((n['midi'], n['accidental']), (60, 'natural'))
+        self.assertEqual(bars[0][0]['unison_cue_x'], drone[0]['x'])
         self.assertIsNone(self.heads[1].get('sign'))
         self.heads[1]['sign'] = 1
         melody, _ = stemless_isons(self.staves, self.heads, {})

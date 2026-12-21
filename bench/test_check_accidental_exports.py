@@ -139,6 +139,33 @@ class ExportPitchTest(unittest.TestCase):
         counts, errors = compare(labels, self.page, abc)
         self.assertEqual((counts['xml'], counts['abc'], len(errors)), (0, 0, 2))
 
+    def test_shared_unison_sign_requires_both_exported_notes(self):
+        self.head.update(unison_cue_x=88)
+        cue = dict(self.head, x=88)
+        self.page.update(part_notes=[self.head], notes=[dict(staff=0, bar=0)], names={1: 'Ison'},
+                         layers=dict(staves=[dict(rows=[88, 94, 100, 106, 112])]))
+        self.page['parts'].append([dict(notes=[cue])])
+        self.page['musicxml'] = self.page['musicxml'].replace(
+            '</score-partwise>', '<part id="P2"><measure>' + _note('F', 4, 1, 'sharp') +
+            '</measure></part></score-partwise>')
+        abc = _abc('^F')
+        abc['voices']['P2'] = _abc('^F')['voices']['P1']
+        label = dict(self.label, target_x=88, staff=0, bar=0, voice=1, onset=0)
+
+        def check(*labels):
+            return compare(labels, self.page, abc, source_position=lambda p: p)[0]
+
+        self.assertEqual(check(label)['both'], 1)
+        self.assertEqual(check(self.label)['both'], 1)
+        self.assertEqual(check(label, self.label)['unrouted'], 1)
+        self.assertEqual(check(dict(label, target_x=94))['unrouted'], 1)
+        abc['voices']['P2'] = _abc('F')['voices']['P1']
+        self.assertEqual((check(label)['xml'], check(label)['abc']), (1, 0))
+        self.page['musicxml'] = _xml(_note('F', 4, 1, 'sharp'))
+        self.assertEqual(check(label)['xml'], 0)
+        cue['onset'] = 1
+        self.assertEqual(check(label)['unrouted'], 1)
+
     def test_scan_uses_the_original_staff_and_pdf_scale(self):
         from scorereader.page import MARGIN_X
 

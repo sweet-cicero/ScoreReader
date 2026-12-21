@@ -894,6 +894,28 @@ def _ison_endings(line: list[dict], melody: list[dict], marks: list[dict],
     return partners
 
 
+def _written_harmony(line, marks, edges, space):
+    """Find a bar of two written parts before the first held ison."""
+    first = min((mark['x'] for mark in marks), default=None)
+    if first is None:
+        return set()
+    left = [x for x in sorted(edges) if x < first]
+    if len(left) < 2 or first - left[-1] > 2 * space:
+        return set()
+    bar = [h for h in line if left[-2] < h['cx'] < left[-1]]
+    if len(bar) < 4 or not all(_ison_unison(h, space) for h in (bar[0], bar[-1])):
+        return set()
+    # A downstem half and an upper note between the two unisons identify the written lower part.
+    for a, c in zip(bar[1:-1], bar[2:-1]):
+        upper, lower = sorted((a, c), key=lambda h: -h['place'])
+        if (c['cx'] - a['cx'] < 0.3 * space and lower['hollow'] and not upper['hollow']
+                and round(upper['place']) - round(lower['place']) >= 2
+                and [s['direction'] for s in lower['stems']] == ['down']
+                and [s['direction'] for s in upper['stems']] == ['up']):
+            return {id(h) for h in bar}
+    return set()
+
+
 def stemless_isons(staves: list[dict], heads: list[dict],
                    bars: dict[int, list[float]], rests: list[dict] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
     """Read ison changes on a chant page with repeated stemless cues."""
@@ -905,6 +927,7 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     ordered = []
     replacements = {}
     partners = set()
+    written = set()
     for i, staff in enumerate(staves):
         sp = staff['space']
         line = sorted(groups[i], key=lambda h: h['cx'])
@@ -945,13 +968,15 @@ def stemless_isons(staves: list[dict], heads: list[dict],
                     beside.add(i)
                     # A sign before a unison cue also sets the pitch of the following melody note.
                     if h.get('sign') is not None and note.get('sign') is None:
-                        replacements[id(note)] = dict(note, sign=h['sign'])
+                        replacements[id(note)] = dict(note, sign=h['sign'], unison_cue_x=h['cx'])
                 x = note['cx'] if second else h['cx']
                 if rest_x is not None:
                     x = rest_x
                 marks[i].append(dict(x=x, place=place, voice=1, length=Fraction(4), stem_x=None, head=h))
                 break
         partners.update(_ison_endings(line, melody, marks[i], bars.get(i, []), sp))
+        if marks[i] and not any(marks[j] for j in range(i)):
+            written = _written_harmony(line, marks[i], bars.get(i, []), sp)
         # Several pairs of stacked heads can indicate a written second voice.
         if sum(c['cx'] - a['cx'] < 0.7 * sp and id(a) not in partners and id(c) not in partners
                for a, c in zip(melody, melody[1:])) > 1:
@@ -964,6 +989,8 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     # A new ison cue must end each unison passage, even across a system break.
     in_unison = False
     for h in ordered:
+        if id(h) in written and not in_unison:
+            continue
         if len(h.get('stems', ())) > 1:
             if not _ison_unison(h, staves[h['staff']]['space']):
                 return heads, {}
