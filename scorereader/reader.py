@@ -8078,6 +8078,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         opp_cols += 1
             if opp_cols >= 12 and opp_cols >= 0.25 * max(1, tot_cols):
                 letters = {index: [] for index in range(len(staves))}
+    if letters and any(letters.values()):
+        from .drone import restore_opening_letters
+        restore_opening_letters(layers, letters, clefs)
     kept = without_breves(layers, heads, letters)
     _kept_ids = {id(h) for h in kept}
     layers['ocr_breves'] = [dict(h, is_breve=True) for h in heads if id(h) not in _kept_ids]
@@ -10840,7 +10843,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     directions.extend(articulations.detect(layers, staves, heads))
     directions.extend(paired_breaths)
     directions.extend(ornaments.detect(scan_layers, staves))
-    printed_marks = markings.attach(staves, staff_bars, directions)
+    printed_marks = markings.attach(staves, staff_bars, directions, ison_letters=letters)
     printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))
     markings.update_notes(note_pairs)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key

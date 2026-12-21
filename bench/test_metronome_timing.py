@@ -52,6 +52,45 @@ def test_heading_after_a_chant_pitch_letter():
     assert later['onset'] == 1
 
 
+def test_repeated_ison_before_a_tempo_on_a_later_staff(monkeypatch):
+    import cv2
+    import numpy as np
+    from scorereader import drone
+
+    staves = [dict(x0=10, x1=400, rows=[top + i * 10 for i in range(5)]) for top in (60, 160, 260)]
+    bars = {1: [dict(notes=[_note(80, 0), _note(135, 1), _note(190, 2)])]}
+    word = dict(mark='quickly', staff=1, x=132, y=145, box=[102, 138, 162, 152], target_x=112)
+    ink = np.zeros((320, 420), np.uint8)
+    layers = dict(staves=staves, space=10, bare=ink, words=[dict(top=137, bottom=153)])
+    for y in (145, 245):
+        cv2.ellipse(ink, (80, y), (5, 7), 0, 50, 310, 1, 2)
+
+    def pitch(y):
+        head = dict(letter='C', cx=80, cy=y, x0=74, x1=86, y0=y - 8, y1=y + 8)
+        return dict(x=80, head=head)
+
+    earlier = pitch(145)
+    letters = {0: [], 1: [], 2: [pitch(245)]}
+    monkeypatch.setattr(drone, 'letter_marks', lambda *args: [earlier])
+
+    def read():
+        drone.restore_opening_letters(layers, letters, ['G'] * 3)
+        mark, = markings.attach(staves, bars, [word], ison_letters=letters)
+        return mark['onset']
+
+    letters[2][0]['head']['letter'] = 'D'
+    assert read() == 1
+    letters[2][0]['head']['letter'] = 'C'
+    original = ink.copy()
+    ink[137:154] = 0
+    assert read() == 1
+    ink[:] = original
+    assert read() == 0
+    assert letters[1] == [earlier]
+    word.update(y=125, box=[102, 118, 162, 132])
+    assert read() == 1
+
+
 def test_tempo_over_the_first_solo_measure():
     staves = [dict(x0=10, x1=400, rows=[y + j * 10 for j in range(5)], system=0, barlines=[185])
               for y in (100, 200)]

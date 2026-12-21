@@ -420,6 +420,39 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     return out
 
 
+def restore_opening_letters(layers, letters, clefs):
+    """Check for a repeated ison letter that a text row hides above a staff."""
+    space = layers['space']
+    staves = layers['staves']
+
+    def glyph(head):
+        ink = layers['bare'][head['y0']:head['y1'] + 1, head['x0']:head['x1'] + 1]
+        return cv2.resize(ink * 255, (24, 24), interpolation=cv2.INTER_AREA)
+
+    for i, staff in enumerate(staves[:-1]):
+        if letters[i] or not letters[i + 1] or clefs[i] != clefs[i + 1]:
+            continue
+        reference = letters[i + 1][0]['head']
+        if (not reference.get('letter') or reference['letter'] not in STEPS
+                or reference['cx'] - staves[i + 1]['x0'] > 10 * space):
+            continue
+        top = staff['rows'][0]
+        if not any(0 < top - band['bottom'] < 2 * space for band in layers.get('words') or ()):
+            continue
+        # Ignore the text mask only for the comparison with the next staff.
+        candidates = letter_marks(dict(layers, words=[]), i, clefs[i])
+        if not candidates:
+            continue
+        head = candidates[0]['head']
+        if (head['letter'] != reference['letter'] or head['cx'] - staff['x0'] > 10 * space
+                or abs(head['cx'] - reference['cx']) > space
+                or abs(top - head['cy'] - (staves[i + 1]['rows'][0] - reference['cy'])) > 0.5 * space
+                or not any(b['top'] <= head['cy'] <= b['bottom'] for b in layers.get('words') or ())):
+            continue
+        if cv2.matchTemplate(glyph(reference), glyph(head), cv2.TM_CCORR_NORMED)[0, 0] >= 0.90:
+            letters[i].append(candidates[0])
+
+
 def _bar(layers: dict, edge: int, step: int, row: float) -> bool:
     """Whether an outward-separated bar of a breve stands beside the inside edge through `row` (see BREVE)."""
     space, ink = layers['space'], layers['bare']

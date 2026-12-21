@@ -494,10 +494,10 @@ def _tempo_match(staves: list[dict], staff_bars: dict[int, list[dict]], symbols:
     return bi, event
 
 
-def _scan_heading(staves, staff_bars, symbol, space):
+def _scan_heading(staves, staff_bars, symbol, space, i, letters):
     """Find the first attack under an opening tempo that extends over later notes."""
-    staff = staves[0]
-    bar = staff_bars[0][0]
+    staff = staves[i]
+    bar = staff_bars[i][0]
     notes = [n for n in bar['notes'] if 'x' in n and not n.get('rest')]
     if not notes or bar.get('rests') or any(n.get('rest') for n in bar['notes']):
         return None
@@ -506,11 +506,17 @@ def _scan_heading(staves, staff_bars, symbol, space):
     if first['onset'] or left <= first['x']:
         return None
     if symbol['mark'] in ('quickly', 'slowly', 'moderately', 'fast', 'slow') and not bar.get('time'):
+        # A later system needs a pitch letter beside the tempo and over the first note.
+        if i:
+            pitch = letters[i][0].get('head', {})
+            if (not pitch.get('letter') or abs(pitch['cy'] - symbol['y']) > space
+                    or abs(pitch['cx'] - first['x']) > space or pitch['cx'] >= left):
+                return None
         # An ison letter can move a chant heading into the gap before the second note.
         if (left <= staff['x0'] + 10 * space and left - first['x'] <= 2.5 * space
                 and all(n['x'] > left + space for n in notes if n['onset'])):
             return first['x']
-    if symbol['mark'] in _ITALIAN_TEMPOS and bar.get('time') and 'system' in staff:
+    if not i and symbol['mark'] in _ITALIAN_TEMPOS and bar.get('time') and 'system' in staff:
         # A heading can span the end of the solo measure before the other voices enter.
         edge = min((x for x in staff.get('barlines', ()) if x > first['x']), default=None)
         if edge is not None and left < edge < right:
@@ -549,7 +555,8 @@ def _coda_entry(staves, staff_bars, signs, i, x, space):
             return notes[j]['x']
 
 
-def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> list[dict]:
+def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict], *,
+           ison_letters: dict | None = None) -> list[dict]:
     """Keep the printed location for review and the musical time for export."""
     records = []
     seen = {}
@@ -604,12 +611,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                              and abs(symbol['y'] - m['y']) < space), None)
                 if beat and not any(beat['x'] < edge < left for edge in staves[i].get('barlines', ())):
                     symbol = dict(symbol, target_x=beat.get('target_x', beat['x']))
-            if (not i and side == 'above' and 'rows' in staves[i] and bars and 'box' in symbol
+            if ((not i or ison_letters and ison_letters.get(i))
+                    and side == 'above' and 'rows' in staves[i] and bars and 'box' in symbol
                     and (mark in _ITALIAN_TEMPOS or mark in ENGLISH_DIRECTIONS)
                     and not any(m.get('staff') == i and m['x'] < symbol['box'][0]
                                 and (m['mark'] in _ITALIAN_TEMPOS or m['mark'] in ENGLISH_DIRECTIONS
                                      or m['mark'] == 'metronome') for m in symbols)):
-                start = _scan_heading(staves, staff_bars, symbol, space)
+                start = _scan_heading(staves, staff_bars, symbol, space, i, ison_letters)
                 if start is not None:
                     symbol = dict(symbol, target_x=start)
             if mark == 'repeat' and side == 'above' and 'box' in symbol:
