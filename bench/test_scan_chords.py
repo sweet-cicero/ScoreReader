@@ -16,6 +16,25 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_both_openings_must_confirm_the_reciting_chord(self):
+        ink = np.zeros((200, 650), np.uint8)
+        row = [_head(60, 0, 'up'), _head(60, -2, 'down'), _head(180, -2, 'up')]
+        peer = [_head(182, 2), _head(530, 1, 'up')]
+        ink[89:132, 163:198] = 1
+        ink[93:98, 170:191] = 0
+
+        def read(edges=()):
+            return list(scan_chords._reciting_chord(ink, self.staff, 0, row, peer, edges))
+
+        self.assertEqual(read(), [])
+        ink[122:127, 170:191] = 0
+        self.assertEqual(read([310]), [])
+        self.assertTrue(row[-1]['stems'])
+        note, = read()
+        self.assertEqual((note['place'], note['stems'], row[-1]['stems']), (0, [], []))
+        row.append(note)
+        self.assertEqual(read(), [])
+
     def test_two_dark_half_notes_between_open_chords(self):
         grey = np.full((200, 320), 255, np.uint8)
         row = [_head(x, p, stem) for x in (60, 155, 250) for p, stem in ((0, 'up'), (-2, 'down'))]

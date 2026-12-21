@@ -376,6 +376,45 @@ def _lower_seconds(ink, staff, group):
             yield _split_second(staff, note, round(hi['place']), shaft, [])
 
 
+def _reciting_chord(ink, staff, i, row, peer, edges):
+    """Check for two whole notes above a long recitation on the lower staff."""
+    space = staff['space']
+    if space < 10 or not row or not peer:
+        return
+    top, bottom = _columns(row, space), _columns(peer, space)
+    for chord, following in pairwise(bottom):
+        x = chord[0]['cx']
+        if (not any(n['hollow'] and not n['stems'] for n in chord)
+                or following[0]['cx'] - x < 12 * space
+                or any(x + space < n['cx'] < following[0]['cx'] - space for n in row)):
+            continue
+        current = [n for n in row if abs(n['cx'] - x) < space]
+        if len(current) >= 2 or any(not n['hollow'] or n.get('sign') is not None for n in current):
+            continue
+        previous = next((group for group in reversed(top) if group[0]['cx'] < x - space), [])
+        if len(previous) != 2 or any(previous[0]['cx'] < e < following[0]['cx'] for e in edges):
+            continue
+        high, low = sorted((round(n['place']) for n in previous), reverse=True)
+        if high - low != 2 or high % 2 or high > 4 or low < -4:
+            continue
+        # The staff lines cross both heads. The wide openings face away from the other head.
+        y = staff['rows'][2] - (high + low) * space / 4
+        holes = [(a, b, w * h * fill) for a, b, w, h, fill in _openings(ink, dict(cx=x, cy=y), space)
+                 if abs(a - x) < 0.55 * space and 0.72 < w < 1.45 and 0.1 < h < 0.48]
+        if len(holes) != 2 or abs(holes[0][0] - holes[1][0]) > 0.22 * space:
+            continue
+        holes.sort(key=lambda item: item[1])
+        if not (0.55 * space < y - holes[0][1] < 0.88 * space and 0.55 * space < holes[1][1] - y < 0.88 * space):
+            continue
+        if current and round(current[0]['place']) not in (high, low):
+            continue
+        for place, (cx, _, area) in zip((high, low), holes):
+            if current and round(current[0]['place']) == place:
+                current[0].update(stems=[], tails={})
+            else:
+                yield _whole(staff, i, cx, staff['rows'][2 - place // 2], place, area)
+
+
 def _faint_halves(grey, row, space, edges):
     """Check two faint openings in a sequence of half-note chords."""
     def pair(notes, hollow):
@@ -415,9 +454,13 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 _faint_halves(layers['grey'], [n for n in heads if n['staff'] == i], staff['space'], bars.get(i, ()))
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
         for i, staff in enumerate(layers['staves']):
-            if sum(s.get('system') == staff.get('system') for s in layers['staves']) != 1:
-                continue
+            size = sum(s.get('system') == staff.get('system') for s in layers['staves'])
             row = [n for n in heads if n['staff'] == i]
+            if size == 2 and staff.get('number') == 0:
+                peer = [n for n in heads if n['staff'] == i + 1]
+                heads.extend(_reciting_chord(layers['ink'], staff, i, row, peer, bars.get(i, ())))
+            if size != 1:
+                continue
             if note := _ending_whole(layers['ink'], staff, i, row, bars.get(i, ())):
                 heads.append(note)
     if not layers.get('_printed_photocopy') or layers.get('ink') is None:
