@@ -865,6 +865,39 @@ def _ledger_voices(bare, staff, row, head):
             return
 
 
+def _short_lower_flag(bare, row, upper, lower, space):
+    """Find the lower flag when it touches a letter below two eighth notes."""
+    up = upper['stems'][0]
+    if (up['direction'] != 'up' or upper.get('sign') is None or lower.get('sign') is None
+            or not any(m.get('right') and m.get('far', 0) >= 0.7 for m in up.get('marks', ()))):
+        return
+    x, y = lower['cx'], lower['cy']
+    # Check the next two stems to confirm the two voices.
+    following = [n for n in row if space < n['cx'] - x < 6 * space]
+    if len(following) < 2:
+        return
+    pair = sorted(sorted(following, key=lambda n: n['cx'])[:2], key=lambda n: n['cy'])
+    if (abs(pair[1]['cx'] - pair[0]['cx']) > 0.65 * space
+            or any(n.get('tails') != {side: 1} for n, side in zip(pair, ('up', 'down')))):
+        return
+    top, bottom = round(y + 0.45 * space), round(y + 1.25 * space)
+    left, right = round(x - 0.75 * space), round(x - 0.2 * space)
+    if left < 0 or top < 0 or bottom >= bare.shape[0] or x + space >= bare.shape[1]:
+        return
+    stems = np.flatnonzero(bare[top:bottom, left:right].all(axis=0))
+    if len(stems) < 0.1 * space:
+        return
+    # The flag curves up to the right. Require a clear gap between the flag and the notehead.
+    gap = bare[round(y + 0.6 * space):round(y + 0.85 * space), round(x + 0.1 * space):round(x + 0.5 * space)]
+    xs = np.arange(round(x - 0.2 * space), round(x + 0.85 * space))
+    ys = np.rint(y + 1.3 * space - 0.65 * np.maximum(0, xs - x)).astype(int)
+    if (not gap.size or gap.mean() > 0.12 or ys.max() + 1 >= bare.shape[0]
+            or (bare[ys - 1, xs] | bare[ys, xs] | bare[ys + 1, xs]).mean() < 0.9):
+        return
+    return dict(direction='down', x=left + round(float(stems.mean())), end=bottom,
+                length=bottom - y, marks=[], beam_only=False)
+
+
 def _signed_thirds(bare, staff, row):
     """Assign the two outer stems to the two notes of a third."""
     space = staff['space']
@@ -901,6 +934,9 @@ def _signed_thirds(bare, staff, row):
                 continue
             up = beams._flag(bare, upper['cx'], upper['cy'], space, True, 1)
             down = beams._flag(bare, lower['cx'], lower['cy'], space, False, 1)
+            if not up and first['direction'] == 'up' and len(upper['stems']) == 1:
+                down = _short_lower_flag(bare, row, upper, lower, space)
+                up = first
             if up and down:
                 upper.update(stems=[up], tails={'up': 1})
                 lower.update(stems=[down], tails={'down': 1})

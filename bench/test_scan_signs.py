@@ -949,6 +949,32 @@ def test_eighth_notes_in_a_third_require_both_flags():
     assert sorted((n['voice'], n['length'], n['head'].get('sign')) for n in column) == [(1, 0.5, None), (2, 0.5, 1)]
 
 
+def test_short_flag_above_a_lyric_requires_an_open_gap_and_two_more_stems():
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    upper, lower = _third(layers, 1)
+    upper.update(sign=1, stems=upper['stems'][:1], tails={'up': 1})
+    upper['stems'][0].update(marks=[dict(right=True, far=1.2)])
+    lower.update(tails={'up': 1})
+    row = [upper, lower]
+    cv2.line(bare, (226, 160), (226, 203), 1, 7)
+    cv2.line(bare, (226, 201), (241, 201), 1, 7)
+    cv2.line(bare, (241, 201), (268, 183), 1, 7)
+    _signed_thirds(bare, staff, row)
+    assert lower['tails'] == {'up': 1}
+    for y, direction in ((116, 'up'), (148, 'down')):
+        row.append(dict(_note(layers, 380, y, direction), tails={direction: 1}))
+    closed = bare.copy()
+    closed[170:201, 240:260] = 1
+    _signed_thirds(closed, staff, row)
+    assert lower['tails'] == {'up': 1}
+    _signed_thirds(bare, staff, row)
+    assert lower['tails'] == {'down': 1}
+    assert lower['stems'][0]['x'] == 226
+
+
 def test_only_the_note_on_the_ledger_line_takes_the_natural():
     from scorereader.scan_signs import _signed_thirds
 
