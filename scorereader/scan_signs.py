@@ -981,6 +981,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     _signed_heads(staves, heads)
     for i, staff in enumerate(staves):
         row = [n for n in heads if n['staff'] == i]
+        if staff['space'] >= 10 and np.isfinite(staff['space']):
+            heads.extend(_octave_flats(bare, staff, row))
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
@@ -1468,6 +1470,80 @@ def _small_flat(bare, note, space, *, ledger=False):
                     and 0.58 * h < cy < 0.85 * h and cx > 0.40 * w):
                 return True
     return False
+
+
+def _ink_on_line(bare, x, y, space):
+    """Check the two sides of a head where a staff line crosses it."""
+    left, right = round(x - 0.88 * space), round(x - 0.15 * space)
+    if left < 0 or y < 0.4 * space or right > bare.shape[1] or y + 0.4 * space > bare.shape[0]:
+        return False
+    for side in (-1, 1):
+        a, b = sorted(round(y + side * d * space) for d in (0.13, 0.38))
+        patch = bare[a:b, left:right]
+        if not patch.size or np.count_nonzero(patch) < 0.38 * patch.size:
+            return False
+    return True
+
+
+def _flat_at_line(bare, x, y, space):
+    """Locate the shaft and the opening of a flat to the left of an up stem."""
+    for u, v, width, height, _ in _openings(bare, dict(cx=x - 0.45 * space, cy=y), space):
+        if (not 1.3 * space < x - u < 2.2 * space or not 0.05 * space < y - v < 0.32 * space
+                or not 0.14 < width < 0.53 or not 0.13 < height < 0.56):
+            continue
+        a, b = round(y - 1.25 * space), round(y + 0.31 * space)
+        left, right = round(u - 0.5 * space), round(u)
+        if min(a, left) < 0:
+            continue
+        shaft = bare[a:b, left:right]
+        if shaft.size and np.count_nonzero(shaft, axis=0).max() > 0.9 * (b - a):
+            return True
+    return False
+
+
+def _octave_flats(bare, staff, row):
+    """Use the printed flats to check the positions of two heads on a long stem."""
+    space = staff['space']
+    pairs = {}
+    for note in row:
+        if note.get('sign') == -1 and len(note.get('stems', ())) == 1:
+            stem = note['stems'][0]
+            if stem['direction'] == 'up' and stem.get('x') is not None and stem.get('end') is not None:
+                pairs.setdefault(stem['x'], []).append(note)
+    for x, notes in pairs.items():
+        if len(notes) != 2:
+            continue
+        upper, lower = sorted(notes, key=lambda n: n['cy'])
+        interval = round(upper['place']) - round(lower['place'])
+        if interval not in (6, 8):
+            continue
+        # A flat and a line can merge with a head. A stem search can also put a head one step too high.
+        note, other = (lower, upper) if interval == 6 else (upper, lower)
+        if not note.get('from_long_stem_grid') and note.get('x1', 0) - note.get('x0', 0) < 1.65 * space:
+            continue
+        place = round(note['place']) - 1
+        if place % 2 or not -4 <= place <= 4 or not 0 < x - other['cx'] < space:
+            continue
+        y = staff['rows'][2] - place * space / 2
+        if not _ink_on_line(bare, x, y, space) or not _flat_at_line(bare, x, y, space):
+            continue
+        # A common stem gives the heads the same duration. Keep a second open head inside the chord.
+        double = (note is lower and other['hollow'] and note['y1'] - note['y0'] > 1.75 * space
+                  and _ink_on_line(bare, x, y - space, space)
+                  and any(0 < x - u < space and abs(v - y + space) < 0.3 * space
+                          and 0.2 < w < 1 and 0.1 < h < 0.75
+                          for u, v, w, h, _ in _openings(bare, note, space))
+                  and not any(h is not note and abs(h['cx'] - x) < space
+                              and abs(h['place'] - place - 2) < 0.6 for h in row))
+        note.update(cx=other['cx'], x0=other['x0'], x1=other['x1'], hollow=other['hollow'], hole=other.get('hole', 0))
+        for offset in ((0, 2) if double else (0,)):
+            head = dict(note, sign=None) if offset else note
+            cy = y - offset * space / 2
+            head.update(cy=cy, place=place + offset, y0=round(cy - space / 2), y1=round(cy + space / 2))
+            stem = head['stems'][0]
+            head['stems'] = [dict(stem, length=cy - stem['end'])]
+            if offset:
+                yield head
 
 
 def _flat_chords(layers, heads, staff):

@@ -387,6 +387,64 @@ def test_abc_parentheses_keep_one_accidental_per_pitch():
     assert page_marks(result)[0]['parentheses'] is True
 
 
+def _printed_octave():
+    layers = _scene()
+    bare = layers['bare']
+    upper = dict(_note(layers, 220, 80, 'up'), sign=-1, x0=205, x1=241, y0=65, y1=95)
+    lower = dict(_note(layers, 207, 176, 'up', True), sign=-1, x0=173, x1=241, y0=160, y1=208)
+    lower['stems'] = [dict(upper['stems'][0])]
+    cv2.ellipse(bare, (224, 192), (16, 14), 0, 0, 360, 1, -1)
+    cv2.line(bare, (180, 144), (180, 205), 1, 3)
+    cv2.circle(bare, (189, 186), 8, 1, 3)
+    return layers, upper, lower
+
+
+def test_flat_on_a_line_touches_the_lower_head_of_an_octave():
+    from scorereader.scan_signs import _octave_flats
+
+    layers, upper, lower = _printed_octave()
+    assert not list(_octave_flats(layers['bare'], layers['staves'][0], [upper, lower]))
+    assert (upper['place'], lower['place']) == (3, -4)
+    assert lower['cy'] == 192 and lower['cx'] == upper['cx']
+    assert not lower['hollow'] and lower['sign'] == -1
+
+
+def test_flat_needs_a_shaft_and_a_head_on_the_same_line():
+    from scorereader.scan_signs import _octave_flats
+
+    for cut in (np.s_[:170, :190], np.s_[:, 200:]):
+        layers, upper, lower = _printed_octave()
+        layers['bare'][cut] = 0
+        assert not list(_octave_flats(layers['bare'], layers['staves'][0], [upper, lower]))
+        assert lower['place'] == -3
+
+
+def test_two_open_heads_share_a_stem_but_only_the_lower_one_has_a_flat():
+    from scorereader.scan_signs import _octave_flats
+
+    layers, upper, lower = _printed_octave()
+    upper['hollow'] = True
+    lower['y0'] = 145
+    for y in (160, 192):
+        cv2.ellipse(layers['bare'], (224, y), (16, 14), 0, 0, 360, 1, -1)
+        cv2.ellipse(layers['bare'], (224, y), (11, 6), -25, 0, 360, 0, -1)
+    middle, = _octave_flats(layers['bare'], layers['staves'][0], [upper, lower])
+    assert middle['sign'] is None and lower['sign'] == -1
+    assert middle['place'] == -2 and lower['place'] == -4
+    assert middle['hollow'] and lower['hollow']
+
+
+def test_long_stem_search_above_a_flat_on_a_line():
+    from scorereader.scan_signs import _octave_flats
+
+    layers, near, far = _printed_octave()
+    near.update(cy=176, place=-3, from_long_stem_grid=True)
+    far.update(cy=304, place=-11, cx=220, x0=205)
+    assert not list(_octave_flats(layers['bare'], layers['staves'][0], [near, far]))
+    assert near['place'] == -4 and near['cy'] == 192
+    assert far['place'] == -11 and far['cy'] == 304
+
+
 def test_flat_pitch_requires_ink_at_the_higher_staff_position():
     from unittest.mock import patch
     from scorereader import scan_signs
