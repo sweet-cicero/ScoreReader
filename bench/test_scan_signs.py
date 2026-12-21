@@ -1139,6 +1139,31 @@ def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
         assert not list(_flat_halves(sample, staff, row, []))
 
 
+@pytest.mark.parametrize('hollow', (True, False))
+def test_detached_downstem_below_a_displaced_third(hollow):
+    from scorereader.scan_signs import _displaced_thirds
+
+    def read(stroke, shift=0):
+        layers = _scene()
+        ink = layers['bare']
+        high = _note(layers, 188, 128, 'up', hollow)
+        low = dict(_note(layers, 212, 160, 'up', hollow), sign=1)
+        low['stems'] = high['stems'][:]
+        down = dict(direction='down', x=179, end=244)
+        if hollow:
+            high['stems'].append(down)
+            high['tails']['down'] = 0
+        cv2.line(ink, (208, 48), (208, 112), 1, 4)
+        if stroke:
+            cv2.line(ink, (179 + shift, 182), (179 + shift, 244), 1, 4)
+        _displaced_thirds(ink, [high, low], 32)
+        return high['tails'], low['tails']
+
+    assert read(True) == ({'up': 0}, {'down': 0})
+    assert read(False)[1] == {'up': 0}
+    assert read(True, -30)[1] == {'up': 0}
+
+
 def test_check_the_ink_before_splitting_a_signed_unison():
     from scorereader.scan_signs import _signed_overlaps
 

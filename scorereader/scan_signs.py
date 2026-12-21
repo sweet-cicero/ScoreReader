@@ -1199,6 +1199,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             heads.extend(_line_sharps(layers, staff, i, row))
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
+            _displaced_thirds(bare, row, staff['space'])
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
@@ -1211,6 +1212,49 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 if melody is not None:
                     heads.append(melody)
             heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+
+
+def _displaced_thirds(bare, row, space):
+    """Check a detached downstem below a signed third when both heads use the same upstem."""
+    for low in row:
+        if low.get('sign') is None or low.get('tails') != {'up': 0} or len(low['stems']) != 1:
+            continue
+        x, y = low['cx'], low['cy']
+        nearby = [n for n in row if n is not low and abs(n['cx'] - x) < space]
+        if len(nearby) != 1:
+            continue
+        high, = nearby
+        if (not 0.35 * space < x - high['cx'] < 0.95 * space
+                or round(high['place']) - round(low['place']) != 2 or high['hollow'] != low['hollow']
+                or high.get('dot') != low.get('dot') or high.get('tails') not in ({'up': 0}, {'up': 0, 'down': 0})):
+            continue
+        stems = {s['direction']: s for s in high['stems']}
+        up = stems.get('up')
+        if (not up or any(up.get(k) is None or up[k] != low['stems'][0].get(k) for k in ('x', 'end'))
+                or not 0.3 * space < up['x'] - high['cx'] < space or high['cy'] - up['end'] < 2 * space):
+            continue
+        # A displaced head can put the downstem more than one space to the left of its center.
+        left = max(0, round(x - 1.35 * space))
+        top = max(0, round(y + 0.5 * space))
+        box = bare[top:round(y + 3 * space), left:round(x - 0.6 * space)]
+        if not box.size:
+            continue
+        lines = [(left + a + w // 2, top + b + h)
+                 for a, b, w, h, size in cv2.connectedComponentsWithStats(box)[2][1:].tolist()
+                 if a and a + w < box.shape[1] and b < 0.45 * space and h > 1.55 * space
+                 and w < 0.48 * space and size > 0.5 * w * h]
+        if len(lines) != 1:
+            continue
+        shaft, end = lines[0]
+        if not 0.8 * space < up['x'] - shaft < 1.8 * space:
+            continue
+        down = stems.get('down')
+        if down and (down.get('x') is None or abs(down['x'] - shaft) > 0.2 * space):
+            continue
+        if not down:
+            down = dict(direction='down', x=shaft, end=end, length=end - y, marks=[], beam_only=False)
+        high.update(stems=[up], tails={'up': 0})
+        low.update(stems=[down], tails={'down': 0})
 
 
 def _signed_overlaps(bare, row, space):
