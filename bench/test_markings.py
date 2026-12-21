@@ -2,7 +2,7 @@
 import unittest
 from fractions import Fraction
 
-from scorereader.markings import attach, update_notes
+from scorereader.markings import attach, unison_voice, update_notes
 
 
 class MarkingsTest(unittest.TestCase):
@@ -11,6 +11,28 @@ class MarkingsTest(unittest.TestCase):
         self.notes = [dict(x=x, onset=on, length=1, voice=v, midi=midi) for x, on, v, midi in (
             (55, 0, 1, 64), (55, 0, 2, 60), (95, Fraction(2, 3), 1, 62), (155, 2, 1, 67))]
         self.bar = dict(notes=self.notes, rests=[dict(x=220, onset=3, length=1, voice=1)])
+
+    def test_single_melody_after_a_unison_cue(self):
+        cue = dict(mark='unison', x=107, y=85, staff=0)
+        first = [dict(voice=v, onset=0, length=2, midi=64, x=105) for v in (1, 2)]
+        tune = [dict(voice=2, onset=i, length=1, midi=65 - i, x=171 + 37 * i) for i in (0, 1)]
+        last = dict(voice=2, onset=0, length=2, midi=67, x=253)
+        bars = {0: [dict(notes=first), dict(notes=tune), dict(notes=[last])]}
+        copy = dict(tune[0])
+        unison_voice(self.staves, bars, [cue, dict(mark='divisi', x=240, y=84, staff=0)])
+        update_notes([(tune[0], copy)])
+        self.assertEqual([n['voice'] for n in first + tune + [copy, last]], [1, 2, 1, 1, 1, 2])
+
+    def test_keep_separate_voices_and_rests_after_a_cue(self):
+        cue = dict(mark='unison', x=107, y=85, staff=0)
+        first = [dict(voice=v, onset=0, length=2, midi=64, x=105) for v in (1, 2)]
+        melody = dict(voice=2, onset=0, length=2, midi=67, x=211)
+        for other, bar in [(dict(first[1], midi=62), dict(notes=[melody])),
+                           (first[1], dict(notes=[melody], rests=[dict(voice=1, length=2)])),
+                           (first[1], dict(notes=[melody, dict(melody, midi=72)])),
+                           (first[1], dict(notes=[dict(melody, tie_stop=True)]))]:
+            unison_voice(self.staves, {0: [dict(notes=[first[0], other]), bar]}, [cue])
+            self.assertEqual(bar['notes'][0]['voice'], 2)
 
     def test_voices_and_rests(self):
         records = attach(self.staves, {0: [self.bar]}, [

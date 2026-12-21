@@ -686,9 +686,48 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
     return sorted(records, key=lambda m: (m['staff'], m['bar'], m['onset']))
 
 
+def unison_voice(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> None:
+    """Keep the shared melody in voice one when a unison passage loses its second stem."""
+    for cue in symbols:
+        if cue['mark'] != 'unison':
+            continue
+        owner = _staff(staves, cue)
+        if owner is None:
+            continue
+        index, side, space = owner
+        bars = staff_bars.get(index, [])
+        target = _target(bars, cue, side, space, scanned=True)
+        if target is None:
+            continue
+        number, first = target
+        # The two voices must sing the same notes from the cue to the barline.
+        notes = [n for n in bars[number]['notes'] if n['onset'] >= first['onset']]
+        if not notes or any('midi' not in n or n.get('tie_start') for n in notes):
+            continue
+        upper, lower = [sorted((n['onset'], n['length'], n['midi']) for n in notes if n.get('voice') == v)
+                        for v in (1, 2)]
+        if not upper or upper != lower or len(notes) != 2 * len(upper):
+            continue
+        length = max(n['onset'] + n['length'] for n in notes)
+        stop = min((s['x'] for s in symbols if s['mark'] in ('divisi', 'solo') and s['x'] > cue['x']
+                    and (_staff(staves, s) or (None,))[0] == index), default=float('inf'))
+        for bar in bars[number + 1:]:
+            melody = sorted(bar['notes'], key=lambda n: n['onset'])
+            if (not melody or bar.get('rests') or bar.get('graces') or melody[0]['onset'] != 0
+                    or melody[-1]['onset'] + melody[-1]['length'] != length
+                    or any(n.get('voice') != 2 or n.get('rest') or n.get('tie_start') or n.get('tie_stop')
+                           or n.get('x', stop) >= stop for n in melody)
+                    or any(a['onset'] + a['length'] != b['onset'] for a, b in zip(melody, melody[1:]))):
+                break
+            for note in melody:
+                note['voice'] = 1
+
+
 def update_notes(note_pairs: list[tuple[dict, dict]]) -> None:
     """Copy late markings to the JSON notes after the reader has built the parts."""
     for event, note in note_pairs:
+        if 'voice' in note and 'voice' in event:
+            note['voice'] = event['voice']
         for field in NOTE_FIELDS:
             if field in event:
                 note[field] = event[field]
