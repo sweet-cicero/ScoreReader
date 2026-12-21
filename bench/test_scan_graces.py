@@ -36,6 +36,33 @@ def _flagged_pair(slash=True):
     return dict(bare=image, staves=[staff]), [small, main]
 
 
+def test_crossed_note_inside_a_beam_does_not_extend_the_first_eighth():
+    staff = dict(rows=[50, 70, 90, 110, 130], space=20, _printed_photocopy=True)
+    ink = np.zeros((160, 240), np.uint8)
+    left = dict(direction='up', x=80, end=28, marks=[dict(right=True, beam=True)])
+    right = dict(direction='up', x=158, end=28, marks=[dict(right=False, beam=True)])
+    first = dict(cx=69, cy=100, staff=0, hollow=False, stems=[left], tails={'up': 1}, dot=True)
+    second = dict(first, cx=147, stems=[right], dot=False)
+    layers = dict(staves=[staff], bare=ink)
+    graces = []
+    cv2.ellipse(ink, (106, 90), (5, 4), -20, 0, 360, 1, -1)
+    scan_graces.recover(layers, [first, second], graces)
+    assert first['dot'] and not graces
+    cv2.line(ink, (112, 54), (112, 90), 1, 2)
+    cv2.line(ink, (112, 57), (119, 69), 1, 2)
+    scan_graces.recover(layers, [first, second], graces)
+    assert first['dot'] and not graces
+    cv2.line(ink, (107, 74), (128, 61), 1, 2)
+    scan_graces.recover(layers, [first, second], graces)
+    assert not first['dot']
+    grace, = graces
+    assert grace['slash'] and grace['place'] == 0
+    assert abs(grace['cx'] - 106) < 2
+    first['dot'] = True
+    scan_graces.recover(layers, [first, second], graces)
+    assert not first['dot'] and len(graces) == 1
+
+
 def test_crossed_eighth_preserves_its_flat_on_the_grace_note():
     layers, heads = _flagged_pair()
     graces = []

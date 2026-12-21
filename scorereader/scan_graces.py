@@ -87,6 +87,69 @@ def _crossed_up_stem(bare, head, space):
             and density(1.03, 1.48, -1.55, -0.61) > 0.05)
 
 
+def _grace_in_beam(bare, staff, first, last):
+    """Check for a small crossed stem between two beamed eighth notes."""
+    space = staff['space']
+    left, right = first['stems'][0], last['stems'][0]
+    if (not 2.8 * space < right['x'] - left['x'] < 5 * space
+            or not any(m.get('right') and m.get('beam') for m in left.get('marks', ()))
+            or not any(not m.get('right') and m.get('beam') for m in right.get('marks', ()))):
+        return
+    a, b = round(left['x'] + 0.4 * space), round(right['x'] - 0.55 * space)
+    top = round(max(left['end'], right['end']) + 0.78 * space)
+    bottom = round(first['cy'] + space)
+    if top < 0 or a < 0 or b > bare.shape[1] or bottom > bare.shape[0] or top >= bottom:
+        return
+    ink = bare[top:bottom, a:b]
+    for u, v, w, h, _ in cv2.connectedComponentsWithStats(ink)[2][1:].tolist():
+        if not (v > 0 and 0.12 * space < w < 1.55 * space and 1.55 * space < h < 2.32 * space):
+            continue
+        stem = ink[v:v + h, u:u + w]
+        cols = np.flatnonzero(stem.mean(axis=0) > 0.8)
+        if not 0 < len(cols) <= 0.25 * space:
+            continue
+        x = a + u + float(np.median(cols))
+        y = top + v + h - 0.12 * space
+        if not 1.1 * space < x - first['cx'] < 2.6 * space or abs(y - first['cy']) > 0.8 * space:
+            continue
+
+        def density(x0, x1, y0, y1):
+            i, j = round(x + x0 * space), round(x + x1 * space)
+            k, l = round(y + y0 * space), round(y + y1 * space)
+            region = bare[max(0, k):l, max(0, i):j]
+            return region.mean() if region.size else 0
+
+        # Verify the small head, a clear gap, and the rising slash on both sides of the stem.
+        if (density(-0.44, -0.12, -0.16, 0.17) > 0.6
+                and density(-0.49, -0.13, -0.68, -0.31) < 0.1
+                and density(-0.33, -0.11, -1.12, -0.72) > 0.08
+                and density(0.46, 0.86, -1.5, -1.16) > 0.15
+                and density(0.12, 0.31, -1.47, -1.16) > 0.18):
+            return x - 0.27 * space, y
+
+
+def _check_beam_dots(layers, heads, graces):
+    for head in heads:
+        if not head.get('dot') or head.get('dot_sure') or head.get('tails') != {'up': 1}:
+            continue
+        i = head['staff']
+        staff = layers['staves'][i]
+        space = staff['space']
+        if not staff.get('_printed_photocopy') or space < 10 or len(head['stems']) != 1:
+            continue
+        following = min((n for n in heads if n['staff'] == i and n['cx'] > head['cx'] + 0.7 * space),
+                        key=lambda n: n['cx'], default=None)
+        if not following or following.get('tails') != {'up': 1} or len(following['stems']) != 1:
+            continue
+        center = _grace_in_beam(layers['bare'], staff, head, following)
+        if center:
+            head['dot'] = head['dot_near'] = False
+            x, y = center
+            if not any(g['staff'] == i and abs(g['cx'] - x) < 0.5 * space for g in graces):
+                place = round(2 * (staff['rows'][2] - y) / space)
+                graces.append(dict(staff=i, cx=x, cy=y, place=place, slash=True))
+
+
 def _small_eighths(layers, heads, graces, remove):
     """Keep a slashed note and its accidental outside the duration of the measure."""
     for head in heads:
@@ -150,6 +213,7 @@ def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
             existing['slash'] = slashed
         note['sign'] = None
         remove.update(id(h) for h in small)
+    _check_beam_dots(layers, heads, graces)
     _small_eighths(layers, heads, graces, remove)
     if remove:
         heads[:] = [h for h in heads if id(h) not in remove]
