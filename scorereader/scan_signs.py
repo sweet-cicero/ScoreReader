@@ -886,6 +886,32 @@ def _signed_thirds(bare, staff, row):
         lower.update(stems=[dict(down, x=x, end=end, length=end - lower['cy'])], tails={'down': 0})
 
 
+def _flat_enclosures(bare, row, space):
+    """Find false half notes between a flat and the stem of its filled note."""
+    filled = [n for n in row if n.get('sign') == -1 and not n['hollow'] and len(n.get('stems', ())) == 1
+              and n['stems'][0]['direction'] == 'up']
+    if not filled:
+        return
+    for part in row:
+        if (not part['hollow'] or part.get('sign') is not None or len(part.get('stems', ())) != 1
+                or part['stems'][0]['direction'] != 'up' or part.get('x1', 0) - part.get('x0', 0) < 1.6 * space):
+            continue
+        stem = part['stems'][0]
+        for note in filled:
+            other = note['stems'][0]
+            if (not 0.28 * space < note['cx'] - part['cx'] < 0.93 * space
+                    or not 0.35 * space < note['cy'] - part['cy'] < 0.85 * space
+                    or any(stem.get(k) is None or other.get(k) is None
+                           or abs(stem[k] - other[k]) > 0.2 * space for k in ('x', 'end'))):
+                continue
+            # The area between two staff lines is wider than a half note.
+            if any(abs(x - part['cx']) < 0.2 * space and abs(y - part['cy']) < 0.2 * space
+                   and 1.45 < w < 2.4 and 0.6 < h < 1 and fill > 0.55
+                   for x, y, w, h, fill in _openings(bare, part, space)):
+                yield part
+                break
+
+
 def _signed_heads(staves, heads):
     """Count one note when the two sides of a signed head share a stem."""
     groups = {}
@@ -1019,6 +1045,10 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     for i, staff in enumerate(staves):
         row = [n for n in heads if n['staff'] == i]
         if staff['space'] >= 10 and np.isfinite(staff['space']):
+            enclosures = {id(n) for n in _flat_enclosures(bare, row, staff['space'])}
+            if enclosures:
+                heads[:] = [h for h in heads if id(h) not in enclosures]
+                row = [h for h in row if id(h) not in enclosures]
             _displaced_flat(bare, staff, row)
             heads.extend(_octave_flats(bare, staff, row))
             heads.extend(_line_flats(layers, staff, i, row))

@@ -797,6 +797,27 @@ def test_parenthesized_flat_beside_a_chord():
     assert other.get('sign') is None
 
 
+def test_large_opening_between_a_flat_and_the_stem():
+    from scorereader.scan_signs import _flat_enclosures
+
+    layers = _scene()
+    image = layers['bare']
+    flat = dict(_note(layers, 220, 160, 'up'), sign=-1)
+    half = dict(_note(layers, 208, 144, 'up', True), x0=176, x1=240, stems=[dict(flat['stems'][0])])
+    cv2.rectangle(image, (176, 128), (240, 160), 1, 4)
+    cv2.ellipse(image, (220, 160), (17, 13), 0, 0, 360, 1, -1)
+
+    def find():
+        return list(_flat_enclosures(image, [flat, half], 32))
+
+    assert find() == [half]
+    half['stems'][0]['x'] += 15
+    assert not find()
+    half['stems'][0]['x'] -= 15
+    cv2.line(image, (208, 128), (208, 160), 1, 3)
+    assert not find()
+
+
 def test_accidental_on_two_fragments_of_the_same_head():
     for duplicate in (None, -1):
         layers = _scene()
