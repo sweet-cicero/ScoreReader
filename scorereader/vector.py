@@ -3898,6 +3898,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                         for col in bar:
                             for event in col:
                                 event['voice'] = 1
+                if not (rests.get(index) or whole_rests.get(index) or printed_rests.get(index)):
+                    vector_voices.opening_melody(plan, gap)
             if width == 1 and LETTERS and plan:
                 # The ison as a letter over the staff: the name of its note, or "Un." where it sings with the melody.
                 for word in words:

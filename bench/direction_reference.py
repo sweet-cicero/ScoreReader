@@ -652,7 +652,13 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if (stems[0][0] < x) != voice:
                 return
         elif split and stems[0][0] < x:
-            return
+            # A pitch target can identify a single melody before the first chord on a choir staff.
+            # Require separate attack columns. Two voices can displace one of their noteheads.
+            if (targets is None or blockers or rests or top is None or len(columns) < 2
+                    or group[0][0] > top + 2.1 * space
+                    or any(len(onsets[a]) != 1 for a in columns[:i])
+                    or any(b - a < 2.5 * space for a, b in zip(columns[:i + 1], columns[1:]))):
+                return
         if together:
             yield x, group[0][0], float(next_onsets[0]), len(group)
         elif targets is not None:

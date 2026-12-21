@@ -164,6 +164,33 @@ def _single_line(bar: list) -> None:
         start = i + 1 if shared else None
 
 
+def opening_melody(plan: list, gap: float) -> None:
+    """Keep a solo line in the first voice until the first chord on a staff without rests."""
+    solo = []
+    for bar in plan:
+        previous = None
+        for column in bar:
+            first = column[0]
+            if previous is not None and first['x'] - previous < 2.5 * gap:
+                return
+            if len(column) > 1:
+                if (len(solo) >= 4 and len(column) == 2 and not solo[-1]['head'].get('tie_start')
+                        and all(not e.get('rest') and not e['head'].get('tie_stop') for e in column)):
+                    for event in solo:
+                        event['voice'] = 1
+                return
+            if first.get('rest') or first['length'] < 1:
+                return
+            # A stem pointing away from the middle line can indicate a separate part.
+            if first['stem_x'] is None:
+                if not first['head'].get('whole'):
+                    return
+            elif (first['stem_x'] - first['x']) * first['place'] > 0:
+                return
+            solo.append(first)
+            previous = first['x']
+
+
 def _ties(plan: list) -> None:
     solo = []
     divided = False

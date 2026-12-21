@@ -45,6 +45,21 @@ class VectorVoices(unittest.TestCase):
         align([first, [chord]], 10)
         self.assertEqual([e['voice'] for e in chord], [2, 1])
 
+    def test_opening_melody_before_a_division(self):
+        from scorereader.vector_voices import opening_melody
+
+        def read(place=2, distance=30, pause=False, tie=False, count=4):
+            solo = [dict(_note(50 + distance * i, 2, place), stem_x=45 + distance * i) for i in range(count)]
+            solo[0]['rest'] = pause
+            solo[-1]['head']['tie_start'] = tie
+            chord = [_note(180, 1, 3), _note(180, 2, 1)]
+            opening_melody([[[e] for e in solo] + [chord]], 10)
+            return [e['voice'] for e in solo + chord]
+
+        self.assertEqual(read(), [1, 1, 1, 1, 1, 2])
+        for options in (dict(place=-1), dict(distance=12), dict(pause=True), dict(tie=True), dict(count=3)):
+            self.assertEqual(read(**options)[0], 2)
+
     def test_tied_melody_before_the_first_voice_division(self):
         solo = [_note(50, 2, 1), _note(90, 2, 2, tie_start=True)]
         end = _note(140, 2, 2, 3, tie_stop=True)

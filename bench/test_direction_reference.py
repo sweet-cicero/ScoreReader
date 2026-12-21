@@ -360,6 +360,23 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(heads, strokes[:1] + strokes[2:]), [0])
         self.assertEqual(times(heads[:2] + [(109, 85, 2)] + heads[3:], strokes), [0])
 
+    def test_one_melody_before_the_first_chord_can_use_down_stems(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 1), (125, 75, 1), (150, 75, 1), (150, 85, 1)]
+        stems = [(97, 70, 90), (122, 75, 92), (153, 57, 75), (147, 85, 100)]
+
+        def times(notes, lines, **kwargs):
+            return [beat for _, _, beat, _ in _attacks(
+                notes, lines, [], [], 5, True, kwargs.get('rests', []), [], targets={}, top=kwargs.get('top', 70))]
+
+        self.assertEqual(times(heads, stems), [0, 1, 2])
+        self.assertEqual(times(heads, stems, top=58), [])
+        self.assertEqual(times(heads, stems, rests=[(75, 1)]), [])
+        self.assertEqual(times([heads[0], (110, 75, 1), *heads[2:]], stems), [])
+        self.assertEqual(times(heads[:1], stems), [])
+        self.assertEqual(times([(100, 65, 1), *heads], [(103, 50, 65), *stems]), [0])
+
     def test_two_voices_after_a_held_note(self):
         spans = [self.spans[0], _symbol('œ', 80), _symbol('˙', 81, 85), _symbol('œ', 110),
                  _symbol('œ', 140), _symbol('œ', 140, 85)]
