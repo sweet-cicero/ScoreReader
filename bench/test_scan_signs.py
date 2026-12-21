@@ -6,6 +6,29 @@ import numpy as np
 from scorereader.scan_signs import recover
 
 
+def test_flat_outside_a_sharp_and_a_lower_flat():
+    from scorereader.scan_signs import _displaced_flat
+
+    layers = _scene()
+    ink = layers['bare']
+    cv2.line(ink, (169, 81), (169, 140), 1, 3)
+    cv2.circle(ink, (178, 121), 8, 1, 3)
+    cv2.line(ink, (168, 128), (196, 128), 1, 2)
+
+    def read(high=1, low=-1, x=332):
+        chord = [dict(_note(layers, u, y, 'up', True), stems=[], sign=sign)
+                 for u, y, sign in [(x, 112, high), (294, 128, None), (294, 176, low)]]
+        _displaced_flat(ink, layers['staves'][0], chord)
+        return chord[1]['sign']
+
+    assert read() == -1
+    assert read(high=0) is None
+    assert read(low=None) is None
+    assert read(x=294) is None
+    ink[:110] = 0
+    assert read() is None
+
+
 def test_sharp_between_two_naturals_on_a_tied_chord():
     layers = _scene()
     bare = layers['bare']

@@ -1019,6 +1019,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     for i, staff in enumerate(staves):
         row = [n for n in heads if n['staff'] == i]
         if staff['space'] >= 10 and np.isfinite(staff['space']):
+            _displaced_flat(bare, staff, row)
             heads.extend(_octave_flats(bare, staff, row))
             heads.extend(_line_flats(layers, staff, i, row))
             heads.extend(_line_sharps(layers, staff, i, row))
@@ -1538,6 +1539,26 @@ def _flat_at_line(bare, x, y, space):
         if shaft.size and np.count_nonzero(shaft, axis=0).max() > 0.9 * (b - a):
             return True
     return False
+
+
+def _displaced_flat(bare, staff, row):
+    """Check the far left flat when a sharp and a lower flat precede a whole chord."""
+    space = staff['space']
+    whole = [h for h in row if h['hollow'] and not h.get('stems') and not h.get('dot')]
+    for note in whole:
+        place = round(note['place'])
+        if note.get('sign') is not None or place % 2 or not -4 <= place <= 4:
+            continue
+        x, y = note['cx'], staff['rows'][2 - place // 2]
+        if not any(h.get('sign') == 1 and round(h['place']) == place + 1
+                   and 0.8 * space < h['cx'] - x < 1.7 * space for h in whole):
+            continue
+        if not any(h.get('sign') == -1 and abs(h['cx'] - x) < 0.4 * space
+                   and 2 <= place - round(h['place']) <= 4 for h in whole):
+            continue
+        if (not any(x - 4 * space < h['cx'] < x - space for h in row)
+                and _flat_at_line(bare, x - 2 * space, y, space)):
+            note['sign'] = -1
 
 
 def _octave_flats(bare, staff, row):
