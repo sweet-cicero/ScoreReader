@@ -235,17 +235,65 @@ def _split_flat_chord(layers, staff, note, group):
         flats.extend(signs)
     if not 0.7 * space < abs(flats[0] - flats[1]) < 1.5 * space:
         return
-    # The lower head lies to the left of the upstem. Both notes share the same duration.
+    return _split_second(staff, note, upper, stem, peers)
+
+
+def _split_second(staff, note, upper, stem, peers):
+    """Place the two heads on opposite sides of a shared stem."""
+    space, x = staff['space'], stem['x']
     lower = dict(note)
     for h, place, dx in ((note, upper, 0.48), (lower, upper - 1, -0.48)):
         cx, cy = x + dx * space, staff['rows'][2] - place * space / 2
         h.pop('half_stemless', None)
         h.update(place=place, cx=cx, cy=cy, x0=round(cx - 0.52 * space), x1=round(cx + 0.52 * space),
                  y0=round(cy - 0.45 * space), y1=round(cy + 0.45 * space),
-                 stems=[dict(stem, length=cy - stem['end'])], tails={'up': 0}, paired_attack=x)
+                 stems=[dict(stem, length=abs(cy - stem['end']))], tails={stem['direction']: 0}, paired_attack=x)
     for n in peers:
         n['paired_attack'] = x
     return lower
+
+
+def _lower_seconds(ink, staff, group):
+    """Start a displaced lower chord with the upper voice at the same horizontal position."""
+    space = staff['space']
+    halves = [h for h in group if h['hollow'] and not h.get('dot') and len(h['stems']) == 1
+              and h['stems'][0]['direction'] == 'down' and h['stems'][0].get('x') is not None]
+    signed = [h for h in halves if h.get('sign') == -1]
+    for lo in signed:
+        x = lo['cx']
+        near = [h for h in signed if round(h['place']) == round(lo['place']) + 1
+                and 0.7 * space < h['cx'] - x < 1.24 * space]
+        if len(near) != 1:
+            continue
+        hi = near[0]
+        stem = lo['stems'][0]['x']
+        if not x < stem < hi['cx'] or abs(stem - hi['stems'][0]['x']) > 0.18 * space:
+            continue
+        melody = [h for h in group if h['place'] > hi['place'] + 1.4 and abs(h['cx'] - hi['cx']) < 0.4 * space
+                  and len(h['stems']) == 1 and h['stems'][0]['direction'] == 'up']
+        if len(melody) != 1 or any(h.get('paired_attack') is not None for h in (lo, hi, melody[0])):
+            continue
+        for h in (lo, hi, melody[0]):
+            h['paired_attack'] = stem
+        # At the next downstem the same two heads can touch. Require both openings.
+        later = [n for n in halves if n['cx'] > hi['cx'] + space]
+        if not later:
+            continue
+        note = min(later, key=lambda n: n['cx'])
+        shaft = note['stems'][0]
+        cx = shaft['x']
+        if (note.get('sign') is not None or shaft.get('end') is None or abs(note['cx'] - cx) > 0.2 * space
+                or not 1.72 * space < note.get('x1', 0) - note.get('x0', 0) < 2.4 * space
+                or any(n is not note and abs(n['cx'] - cx) < space for n in halves)):
+            continue
+        if (abs(note['cy'] - (lo['cy'] + hi['cy']) / 2) > 0.32 * space
+                or note.get('paired_attack') is not None or any(note.get('tails', {}).values())):
+            continue
+        holes = list(_openings(ink, note, space))
+        if all(any(abs(u - cx - dx * space) < 0.3 * space and abs(v - n['cy']) < 0.3 * space
+                   and 0.16 < w < 1.06 and 0.13 < h < 0.78 for u, v, w, h, _ in holes)
+               for n, dx in ((lo, -0.5), (hi, 0.5))):
+            yield _split_second(staff, note, round(hi['place']), shaft, [])
 
 
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
@@ -272,6 +320,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         edges = sorted(x for x in bars.get(i, ()) if staff['x0'] < x < staff['x1'])
         for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
             group = [h for h in row if left < h['cx'] < right]
+            heads.extend(_lower_seconds(ink, staff, group))
             if partner:
                 peer = [h for h in partner if left < h['cx'] < right]
                 heads.extend(_missing_chords(ink, staff, i, group, peer))

@@ -78,6 +78,29 @@ class ScanChordTest(unittest.TestCase):
         scan_chords.recover(self.layers, other, {})
         self.assertEqual(len(other), 2)
 
+    def test_lower_seconds_start_with_the_upper_voice(self):
+        lo, hi = _head(90, -5, 'down', -1), _head(110, -4, 'down', -1)
+        for n in (lo, hi):
+            n['stems'][0].update(x=100, end=198)
+        first = dict(_head(110, -2, 'up'), hollow=False)
+        later = dict(_head(210, -5, 'down'), cy=145, x0=190, x1=230)
+        later['stems'][0].update(x=210, end=198)
+        for x, y in [(200, 150), (220, 140)]:
+            cv2.ellipse(self.ink, (x, y), (9, 7), -20, 0, 360, 1, 2)
+        group = [lo, hi, first, later]
+        scan_chords.recover(self.layers, group, {})
+        self.assertEqual([n['paired_attack'] for n in group[:3]], [100, 100, 100])
+        self.assertEqual(sorted(n['place'] for n in group[3:]), [-5, -4])
+        for note in group[3:]:
+            self.assertEqual(note['tails'], {'down': 0})
+            self.assertIsNone(note['sign'])
+
+    def test_keep_distinct_lower_notes_without_a_shared_stem(self):
+        group = [_head(90, -5, 'down', -1), _head(110, -4, 'down', -1), _head(110, -2, 'up')]
+        scan_chords.recover(self.layers, group, {})
+        self.assertFalse(any('paired_attack' in n for n in group))
+        self.assertEqual(len(group), 3)
+
     def test_displaced_natural_above_a_dashed_line(self):
         heads = [_head(100, place, 'up') for place in (2, -1, -4)]
         for h in heads:
