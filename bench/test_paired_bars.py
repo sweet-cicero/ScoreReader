@@ -18,6 +18,32 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_a_beam_touches_the_barline_before_a_held_chord(self):
+        from scorereader.scan_barlines import _beam_bar
+
+        stroke = dict(x=480, y0=40, y1=120, slim=True)
+        layers = dict(self.layers, strokes=[stroke])
+        note = dict(cx=446, cy=110, x0=434, x1=458, staff=0, hollow=False, tails={'up': 1},
+                    stems=[dict(direction='up', x=460, end=59)])
+        joined = dict(note, cx=462, x1=485, stems=[dict(direction='up', x=479, end=40)])
+        chord = dict(cx=536, staff=0, stems=[], hollow=True)
+        heads = [note, joined, chord]
+        bars = {0: [265, 585], 1: [265, 585]}
+
+        def restore():
+            _beam_bar(layers, heads, bars, 0, 536, 535)
+
+        restore()
+        self.assertEqual(len(heads), 3)
+        bars[1].insert(1, 478)
+        stroke['y0'] = 58
+        restore()
+        self.assertEqual(len(heads), 3)
+        stroke['y0'] = 40
+        restore()
+        self.assertEqual(heads, [note, chord])
+        self.assertEqual(bars[0], [265, 480, 585])
+
     def test_interrupted_bar_needs_both_staves_and_clearance(self):
         from scorereader.scan_barlines import _interrupted_pair
 

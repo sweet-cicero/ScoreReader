@@ -597,6 +597,39 @@ def _before_hold(strokes, staff, notes, bars, holds):
     bars.sort()
 
 
+def _beam_bar(layers, heads, bars, i, top, bottom):
+    """Separate the last beamed note from a barline before a held chord."""
+    staff = layers['staves'][i]
+    rows, space = staff['rows'], staff['space']
+    peers = [x for x in bars[i + 1] if 1.6 * space < bottom - x < 5 * space]
+    if len(peers) != 1:
+        return
+    for stroke in layers['strokes']:
+        x = stroke['x']
+        if (not stroke['slim'] or abs(x - peers[0]) > 0.46 * space
+                or abs(stroke['y0'] - rows[0]) > 0.32 * space or abs(stroke['y1'] - rows[4]) > 0.32 * space
+                or any(abs(x - edge) < space for edge in bars[i])):
+            continue
+        row = [n for n in heads if n['staff'] == i]
+        if not any(n['hollow'] and not n['stems'] and abs(n['cx'] - top) < 0.7 * space for n in row):
+            continue
+        beamed = [n for n in row if len(n['stems']) == 1 and n.get('tails', {}).get('up') == 1
+                  and n['stems'][0]['direction'] == 'up' and 0 < x - n['cx'] < 2.5 * space]
+        for wide in beamed:
+            if (abs(wide['stems'][0]['x'] - x) > 0.26 * space or wide['x1'] - wide['x0'] < 2.1 * space
+                    or wide['x1'] < x - 0.15 * space):
+                continue
+            # The wider detection includes both the note and the barline.
+            if any(0.5 * space < wide['cx'] - n['cx'] < 1.15 * space
+                   and abs(wide['cy'] - n['cy']) < 0.2 * space and n['x0'] >= wide['x0'] - 0.18 * space
+                   and 0.6 * space < x - n['stems'][0]['x'] < 1.5 * space
+                   and n['stems'][0]['end'] > rows[0] + 0.45 * space for n in beamed):
+                heads.remove(wide)
+                bars[i].append(x)
+                bars[i].sort()
+                return
+
+
 def _interrupted_pair(layers, heads, bars, i, top, bottom, aligned):
     """Check a barline that crosses a handwritten mark on one of two tilted staves."""
     ink = layers.get('bare')
@@ -666,6 +699,7 @@ def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[d
         if not pairs:
             continue
         top, bottom = max(pairs)
+        _beam_bar(layers, heads, bars, i, top, bottom)
         a = _short_strokes(layers, heads, i, top)
         b = _short_strokes(layers, heads, i + 1, bottom)
         gap = lower['rows'][2] - upper['rows'][2]
