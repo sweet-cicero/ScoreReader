@@ -62,6 +62,39 @@ class ChoirVoiceTest(unittest.TestCase):
             normalize([prev, self.entry], 2, width, pairs)
             self.assertEqual([n['voice'] for n in self.entry], [2] * 4)
 
+    def test_two_steps_above_a_tied_bass(self):
+        for pitch, voices in [(5, [2, 1, 1]), (2, [2, 2, 2])]:
+            prev = [note(0, 1, 4, place=3, slur_start=True), note(0, 2, 4, place=0, midi=50, tie_start=True)]
+            bar = [note(0, 2, 2, place=0, midi=50, tie_stop=True), note(0, 2, 2, place=4),
+                   note(2, 2, 2, place=pitch, slur_stop=True)]
+            normalize([prev, bar], 7, 8, [(6, 7)])
+            self.assertEqual([n['voice'] for n in bar], voices)
+
+    def test_one_piano_rhythm_with_downstems(self):
+        for index in [6, 7]:
+            bar = [note(0, length=2, place=4), note(0, length=2, place=-3),
+                   note(2, length=2, place=5), note(2, length=2, place=-2)]
+            bar[1]['head']['stems'][0].update(x=101, end=48)
+            line = [note(0, length=2, place=4), note(2, length=2, place=5)]
+            normalize([bar, line], index, 8, [(6, 7)])
+            self.assertEqual([n['voice'] for n in bar + line], [1] * 6)
+
+    def test_rejected_tie_before_another_measure(self):
+        for final, confirmed, voice in [(False, False, 1), (False, True, 2), (True, False, 2)]:
+            bar = [note(0, length=2, place=2), note(2, length=2, place=3, tie_start=confirmed)]
+            bar[1]['head'].update(tie_start=True, tie_out=True)
+            normalize([bar] if final else [bar, [rest(0, 1, 4)]], 6, 8, [(6, 7)])
+            self.assertEqual([n['voice'] for n in bar], [voice, voice])
+
+    def test_separate_piano_stems_and_ties(self):
+        for change in [dict(voice=1), dict(tie_start=True), dict(length=1), dict(rest=True),
+                       dict(head=dict(stems=[dict(direction='down', x=112, end=46)]))]:
+            bar = [note(0, length=2, place=4), note(0, length=2, place=-3), note(2, length=2, place=5)]
+            bar[1].update(change)
+            before = deepcopy(bar)
+            normalize([bar], 6, 8, [(6, 7)])
+            self.assertEqual(bar, before)
+
     def test_shared_chord_after_full_measure_rest(self):
         bar = [rest(0, 2, 2)] + self.chord
         normalize([[rest(0, 1, 4)], bar], 6, 8, [(6, 7)])

@@ -61,6 +61,64 @@ def _one_stem(group: list[dict]) -> bool:
             and len({(s['x'], s['end'], s['direction']) for s in stems}) == 1)
 
 
+def _steps_over_tie(previous: list[dict], bar: list[dict]) -> None:
+    """Keep two upper steps in the same voice when the lower note is tied."""
+    if (len(previous) != 2 or len(bar) != 3 or not _one_stem(bar[:2]) or not _one_stem(bar[2:])
+            or any(n.get('rest') or n.get('place') is None for n in previous + bar)
+            or any(n['onset'] != 0 or n['length'] != 4 for n in previous)
+            or any(n['length'] != 2 or n['voice'] != 2 for n in bar)
+            or [n['onset'] for n in bar] != [0, 0, 2]):
+        return
+    base, start = sorted(previous, key=lambda n: n['place'])
+    bass, middle = sorted(bar[:2], key=lambda n: n['place'])
+    last = bar[2]
+    if (base['voice'] == 2 and start['voice'] == 1 and base.get('tie_start') and bass.get('tie_stop')
+            and base['place'] == bass['place'] and base.get('midi') is not None and base['midi'] == bass.get('midi')
+            and not bass.get('tie_start') and not _tied(start) and not _tied(middle) and not _tied(last)
+            and middle['place'] - start['place'] == last['place'] - middle['place'] == 1
+            and start['place'] - base['place'] > 1):
+        middle['voice'] = last['voice'] = 1
+
+
+def _piano_tie(note: dict, final: bool) -> bool:
+    """Protect confirmed ties and ties that continue past the end of the system."""
+    head = note.get('head') or {}
+    if not final and head.get('tie_out') and not head.get('tie_stop'):
+        # The rhythm check can reject an outgoing tie before another measure on this staff.
+        return bool(note.get('tie_start') or note.get('tie_stop'))
+    return _tied(note)
+
+
+def _piano_line(bar: list[dict], final: bool) -> None:
+    """Keep a single piano rhythm in voice 1 when the stem direction changes."""
+    if (not bar or not any(n['voice'] == 2 for n in bar)
+            or any(n.get('rest') or n.get('place') is None or n['voice'] not in (1, 2)
+                   or _piano_tie(n, final) for n in bar)):
+        return
+    end = 0
+    attacks = 0
+    chord = False
+    for onset, column in groupby(bar, key=lambda n: n['onset']):
+        group = list(column)
+        first = group[0]
+        if (onset != end or any(n['length'] != first['length'] or n['voice'] != first['voice'] for n in group)
+                or any(len(_stems(n)) != 1 for n in group)):
+            return
+        # Separate heads on a long stem can give slightly different estimates of the tip.
+        stems = [_stems(n)[0] for n in group]
+        direction = 'down' if first['voice'] == 2 else 'up'
+        if (any(s.get('direction') != direction or s.get('x') is None or s.get('end') is None for s in stems)
+                or any(max(s[k] for s in stems) - min(s[k] for s in stems) > 2 for k in ('x', 'end'))):
+            return
+        chord |= len(group) > 1
+        attacks += 1
+        end += first['length']
+    if attacks < 2 or end != 4 or (not chord and any(n['place'] < 0 for n in bar)):
+        return
+    for n in bar:
+        n['voice'] = 1
+
+
 def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
     """Check for a single piano line after a rest or the end of a tie."""
     groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]
@@ -145,7 +203,10 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
         return
     for upper, lower in piano_pairs:
         if index in (upper, lower):
+            for i, bar in enumerate(bars):
+                _piano_line(bar, i == len(bars) - 1)
             for prev, bar in pairwise(bars):
+                _steps_over_tie(prev, bar)
                 _chord_voice(prev, bar)
             return
         if lower % width == width - 1 and lower - width < index < upper:
