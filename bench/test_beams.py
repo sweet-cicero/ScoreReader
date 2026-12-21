@@ -23,6 +23,42 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    @staticmethod
+    def beamed(x, place, up, right):
+        note = head(x, place, up, 1, marks=[dict(right=right, far=1.6)])
+        note['stems'][0].update(x=x + (10 if up else -10), beam_only=True, thin_beam=True)
+        return note
+
+    def test_natural_touches_first_eighth(self):
+        first = self.beamed(100, -2, True, True)
+        first['stems'][0]['x'] = 102
+        first['hollow'] = True
+        second = self.beamed(160, -3, True, False)
+        second['sign'] = 0
+        bare = np.zeros((220, 220), np.uint8)
+        row = [first, second]
+        self.assertFalse(list(beams._signed_beams(bare, row, 20)))
+        self.assertTrue(first['hollow'])
+        cv2.ellipse(bare, (92, 160), (12, 9), 0, 0, 360, 1, -1)
+        self.assertFalse(list(beams._signed_beams(bare, row, 20)))
+        self.assertFalse(first['hollow'])
+
+    def test_two_beams_end_on_one_flat(self):
+        start = self.beamed(70, -3, True, True)
+        start['stems'] += self.beamed(70, -3, False, True)['stems']
+        upper = self.beamed(130, -3, True, False)
+        upper['hollow'] = True
+        lower = self.beamed(134, -4, False, False)
+        lower['sign'] = -1
+        row = [start, upper, lower]
+        bare = np.zeros((220, 220), np.uint8)
+        cv2.ellipse(bare, (131, 180), (10, 7), 0, 0, 360, 1, -1)
+        self.assertFalse(list(beams._signed_beams(bare, row, 20)))
+        start['tails']['down'] = 1
+        self.assertEqual(list(beams._signed_beams(bare, row, 20)), [upper])
+        self.assertEqual(lower['tails'], {'up': 1, 'down': 1})
+        self.assertEqual(len(lower['stems']), 2)
+
     def test_wide_flag_can_move_a_dot_before_a_sixteenth(self):
         def read(y, place=-2, flags=2, last=1):
             bare = np.zeros((240, 550), np.uint8)

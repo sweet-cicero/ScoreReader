@@ -377,6 +377,52 @@ def _handwritten_flags(layers, staff, row):
                 n['stems'][0]['parallel_beams'] = True
 
 
+def _signed_beams(bare, row, space):
+    """Check apparent half notes where an accidental touches a beamed pair."""
+    def linked(note, direction, right):
+        if note.get('tails', {}).get(direction) == 1:
+            for stem in note.get('stems', ()):
+                if (stem['direction'] == direction and stem.get('beam_only') and stem.get('thin_beam')
+                        and any(m.get('right') == right and m.get('far', 0) > 1.25 for m in stem.get('marks', ()))):
+                    return stem
+        return None
+
+    def fill(stem, y):
+        x = stem['x']
+        core = bare[max(0, round(y - 0.22 * space)):round(y + 0.22 * space),
+                    max(0, round(x - 0.8 * space)):round(x - 0.2 * space)]
+        return core.mean() if core.size else 0.5
+
+    for i, note in enumerate(row):
+        if (not note.get('hollow') or note.get('dot') or note.get('sign') is not None
+                or note.get('tails') != {'up': 1} or len(note['stems']) != 1 or i + 1 == len(row)):
+            continue
+        after = row[i + 1]
+        if after.get('sign') is None or after.get('hollow') or after.get('dot'):
+            continue
+        dx, dy = (after['cx'] - note['cx']) / space, (after['cy'] - note['cy']) / space
+        if not 0.25 < dy < 0.95:
+            continue
+        # The opening can belong to the accidental in front of the next eighth note.
+        if 2 < dx < 5 and linked(after, 'up', False):
+            stem = linked(note, 'up', True)
+            if stem and abs(stem['x'] - note['cx']) < 0.3 * space and fill(stem, note['cy']) > 0.9:
+                note['hollow'] = False
+        elif (i and 0 <= dx < 0.6 and after.get('tails') == {'down': 1}
+              and 2 < (note['cx'] - row[i - 1]['cx']) / space < 5):
+            # Two beams leave a unison. Check which head has ink between the two stems.
+            before = row[i - 1]
+            stem = linked(note, 'up', False)
+            lower = linked(after, 'down', False)
+            if (stem and lower and linked(before, 'up', True) and linked(before, 'down', True)
+                    and 0.7 * space < stem['x'] - lower['x'] < 1.5 * space
+                    and lower['x'] < after['cx'] < stem['x']
+                    and fill(stem, note['cy']) < 0.2 and fill(stem, after['cy']) > 0.7):
+                after['stems'].insert(0, stem)
+                after['tails']['up'] = 1
+                yield note
+
+
 def _crossing_slurs(row, space):
     """Find isolated eighth notes that precede a printed accidental."""
     for before, note, after in zip(row, row[1:], row[2:]):
@@ -557,6 +603,10 @@ def _unbarred(layers, heads, bars, rests):
             continue
         row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
         if layers.get('crisp_page'):
+            fragments = {id(h) for h in _signed_beams(layers['bare'], row, staff['space'])}
+            if fragments:
+                heads[:] = [h for h in heads if id(h) not in fragments]
+                row = [h for h in row if id(h) not in fragments]
             for note in _crossing_slurs(row, staff['space']):
                 if _thin_arc(layers['bare'], note['stems'][0], staff['space']):
                     note['tails']['up'] = 0
