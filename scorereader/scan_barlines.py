@@ -619,7 +619,7 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
     ink, staves = layers['ink'], layers['staves']
     for i, staff in enumerate(staves):
         notes = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
-        if not any(n.get('sign') is not None for n in notes):
+        if not any(n.get('sign') is not None or n.get('preceding_breve') for n in notes):
             continue
         space = staff['space']
         top, bottom = map(round, staff['rows'][::4])
@@ -631,7 +631,8 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
         stems = [s['x'] for n in notes for s in n.get('stems', ())]
         for left, right in zip(notes, notes[1:]):
             before = left.get('sign') is not None
-            after = right.get('sign') is not None
+            # A barline can touch the left edge of an ison cue.
+            after = right.get('sign') is not None or right.get('preceding_breve')
             if not (before or after):
                 continue
             a, z = round(left['cx'] + 0.9 * space), round(right['cx'] - 0.9 * space)

@@ -34,6 +34,23 @@ def _hand_staff():
     return layers
 
 
+def test_an_ison_cue_divided_by_a_staff_line_is_not_a_sharp():
+    for y in (99, 128):
+        layers = _hand_staff()
+        bare = layers['bare']
+        for x in (246, 262):
+            cv2.line(bare, (x + 12, 104), (x - 12, 152), 1, 3)
+        for row in (104, 120, 136, 152):
+            x = 254 - (row - 128) // 2
+            cv2.line(bare, (x - 9, row), (x + 9, row), 1, 3)
+        note = _note(layers, 320, 128, 'up')
+        note.update(x0=300, x1=340, y0=112, y1=144, dot=False)
+        layers.update(ocr_breves=[dict(staff=0, cx=254, cy=y)], ink=bare)
+        recover(layers, [note], {0: []})
+        assert note.get('sign') == (None if y == 128 else 1)
+        assert bool(note.get('preceding_breve')) == (y == 128)
+
+
 def test_sharp_and_natural_in_a_third():
     from scorereader.scan_signs import _sharp_beside_natural
 

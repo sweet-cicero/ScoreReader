@@ -950,6 +950,11 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if note.get('sign') is not None or note.get('crisp_page'):
             continue
         if (sharp := _sloped_sharp(bare, note, staff)) is not None:
+            # A staff line through an ison cue can form the same three openings.
+            if any(cue.get('staff') == note['staff'] and abs(cue['cx'] - sharp) < 0.5 * space
+                   and abs(cue['cy'] - note['cy']) < 0.45 * space for cue in layers.get('ocr_breves', ())):
+                note['preceding_breve'] = True
+                continue
             note['sign'] = 1
             _sharp_gap(heads, note, sharp, space)
             continue

@@ -13,6 +13,13 @@ def score():
     return dict(ink=ink, staves=[staff]), notes, {0: [280.]}
 
 
+def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
+    layers, notes, edges = score()
+    notes[1].update(sign=None, preceding_breve=True)
+    restore_signed_bars(layers, notes, edges)
+    assert edges[0] == [120, 280]
+
+
 def test_flat_against_barline():
     layers, notes, edges = score()
     ink = layers['ink']
