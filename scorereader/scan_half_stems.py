@@ -72,11 +72,38 @@ def _hole(ink, edge, rows, gap, sign):
         return x, y, float(area / (gap ** 2))
 
 
+def _outer_half(ink, staff, head, edge):
+    """Check for a gap between a half-note stem and the opposite staff line."""
+    stems = head['stems']
+    gap = staff['space']
+    if (not head['hollow'] or len(stems) != 1 or gap < 10 or head.get('hole', 0) < 0.09
+            or not staff['x0'] + 4 * gap < edge < staff['x1'] - 2 * gap):
+        return False
+    stem = stems[0]
+    sign = 1 if stem['direction'] == 'up' else -1
+    outer, opposite = (staff['rows'][4], staff['rows'][0]) if sign > 0 else (staff['rows'][0], staff['rows'][4])
+    if (abs(head['cy'] - outer) > 0.2 * gap or abs(stem['x'] - edge) > 0.12 * gap
+            or not 0.37 * gap < sign * (edge - head['cx']) < 0.8 * gap
+            or not 0.37 * gap < sign * (stem['end'] - opposite) < 0.72 * gap):
+        return False
+    ys = np.rint(opposite + sign * gap * np.linspace(0.2, 0.8, 13)).astype(int)
+    a, b = round(edge - 0.15 * gap), round(edge + 0.15 * gap)
+    if ys.min() < 0 or ys.max() >= ink.shape[0] or a < 0 or b >= ink.shape[1]:
+        return False
+    stroke = ink[ys, a:b + 1].any(axis=1)
+    return not stroke[:4].any() and stroke[-3:].all()
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Restore a hollow head only if two adjacent half notes confirm its position."""
     staves = layers['staves']
     if len({s['system'] for s in staves}) != len(staves):
         return
+    for head in heads:
+        i = head['staff']
+        for edge in list(bars.get(i, ())):
+            if abs(edge - head['cx']) < staves[i]['space'] and _outer_half(layers['ink'], staves[i], head, edge):
+                bars[i].remove(edge)
     interior = [i for i in range(len(staves)) if len(bars.get(i, ())) > 2]
     if len(interior) != 1:
         return

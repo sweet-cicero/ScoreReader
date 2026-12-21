@@ -23,6 +23,26 @@ def _chant(down=False, barline=False, filled=False):
 
 
 class ScanHalfStemTest(unittest.TestCase):
+    def test_a_solo_half_note_can_stop_short_of_the_opposite_line(self):
+        for down in (False, True):
+            for closed in (False, True):
+                with self.subTest(down=down, closed=closed):
+                    ink = np.zeros((161, 321), np.uint8)
+                    rows = [40, 60, 80, 100, 120]
+                    for y in rows:
+                        cv2.line(ink, (10, y), (310, y), 1, 2)
+                    cv2.line(ink, (171, 40 if closed else 50), (171, 120), 1, 2)
+                    cv2.ellipse(ink, (160, 120), (12, 7), -25, 0, 360, 1, 3)
+                    if down:
+                        ink = cv2.rotate(ink, cv2.ROTATE_180)
+                    edge = 149 if down else 171
+                    staff = dict(rows=rows, system=0, space=20, x0=10, x1=310)
+                    stem = dict(x=edge, direction='down' if down else 'up', end=110 if down else 50)
+                    head = dict(cx=160, cy=40 if down else 120, hollow=True, hole=0.17, staff=0, stems=[stem])
+                    bars = {0: [edge, 310]}
+                    scan_half_stems.recover(dict(staves=[staff], ink=ink), [head], bars)
+                    self.assertEqual(bars[0], [edge, 310] if closed else [310])
+
     def test_outer_line_and_first_space_on_paired_staves(self):
         for down in (False, True):
             for y in (110, 120):
