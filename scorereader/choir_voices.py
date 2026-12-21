@@ -275,8 +275,37 @@ def _melody_to_chord(bar: list[dict]) -> None:
             note['voice'] = 1
 
 
+def _divisi(bar):
+    """Time each line independently when two half notes on one stem have different lengths."""
+    if len(bar) != 5 or any(n.get('rest') or _tied(n) or not (n.get('head') or {}).get('divisi_voice') for n in bar):
+        return
+    lines = {v: sorted((n for n in bar if n['head']['divisi_voice'] == v), key=lambda n: n['x'])
+             for v in (1, 2, 3)}
+    if [len(lines[v]) for v in lines] != [1, 2, 2]:
+        return
+    for voice, line in lines.items():
+        onset = Fraction(0)
+        for note in line:
+            head = note['head']
+            length = 4 if voice == 1 else (2 if head['hollow'] else 1)
+            if head.get('dot'):
+                length *= Fraction(3, 2)
+            note.update(voice=voice, onset=onset, length=Fraction(length))
+            onset += length
+    # Keep a slur on the moving line that contains its end.
+    low, middle = lines[2][0], lines[3][0]
+    if (low.get('slur_start') and lines[3][1].get('slur_stop')
+            and not middle.get('slur_start') and not lines[2][1].get('slur_stop')):
+        low['slur_start'] = False
+        middle['slur_start'] = True
+    bar.sort(key=lambda n: (n['onset'], n['voice']))
+
+
 def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]]) -> None:
-    """Keep solo lines in voice 1 in large choir systems with a piano reduction."""
+    """Separate choral parts and keep solo melodies in voice 1."""
+    if width == 2 and not piano_pairs:
+        for bar in bars:
+            _divisi(bar)
     if width >= 3 and not piano_pairs:
         for bar in bars:
             _melody_to_chord(bar)

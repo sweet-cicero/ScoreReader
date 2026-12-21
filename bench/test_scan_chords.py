@@ -58,6 +58,40 @@ class ScanChordTest(unittest.TestCase):
         for y in self.staff['rows']:
             self.ink[y - 1:y + 2] = 1
 
+    def test_only_the_lower_half_note_has_a_dot(self):
+        from scorereader.choir_voices import normalize
+
+        self.staff.update(system=0)
+        self.layers['staves'].append(dict(self.staff, rows=[200, 220, 240, 260, 280]))
+        whole = _head(86, 1)
+        middle = _head(86, -1, 'down')
+        low = _head(86, -3, 'down')
+        last = dict(_head(238, -4, 'down', 1), hollow=False)
+        extra = dict(middle, cx=75, x0=68, x1=82)
+        notes = [whole, low, middle, _head(175, -2, 'down'), last, extra, dict(_head(86, 0), staff=1)]
+        edges = {0: [], 1: []}
+        scan_chords.recover(self.layers, notes, edges)
+        self.assertNotIn('divisi_voice', low)
+        self.assertIn(extra, notes)
+        cv2.circle(self.ink, (107, 130), 4, 1, -1)
+        self.assertTrue(scan_chords._lower_dot(self.ink, low, 20))
+        cv2.circle(self.ink, (107, 110), 4, 1, -1)
+        scan_chords.recover(self.layers, notes, edges)
+        self.assertNotIn('divisi_voice', low)
+        cv2.circle(self.ink, (107, 110), 4, 0, -1)
+        middle['dot'] = True
+        scan_chords.recover(self.layers, notes, edges)
+        self.assertNotIn(extra, notes)
+        bar = [dict(head=h, x=h['cx'], onset=0, voice=2, length=2) for h in notes if h['staff'] == 0]
+        bar[-1]['tie_start'] = True
+        normalize([bar], 0, 2, [])
+        self.assertTrue(all(n['voice'] == 2 for n in bar))
+        bar[-1]['tie_start'] = False
+        normalize([bar], 0, 2, [])
+        self.assertEqual([(n['voice'], n['onset'], n['length']) for n in bar],
+                         [(1, 0, 4), (2, 0, 3), (3, 0, 2), (3, 2, 2), (2, 3, 1)])
+        self.assertIs(bar[-1]['head'], last)
+
     def test_sharp_shaft_cannot_move_the_upper_whole_to_the_lower_voice(self):
         def read(stem=98, sharp=True, width=11):
             bare = np.zeros_like(self.ink)

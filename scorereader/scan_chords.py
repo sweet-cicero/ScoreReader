@@ -446,6 +446,56 @@ def _faint_halves(grey, row, space, edges):
                 n['hollow'] = True
 
 
+def _lower_dot(ink, note, space):
+    """Look for a separate dot level with a half note in a space."""
+    x, y = note['cx'], note['cy']
+    left, right = round(x + 0.3 * space), round(x + 1.65 * space)
+    top, bottom = round(y - 0.5 * space), round(y + 0.5 * space)
+    if top < 0 or bottom > len(ink) or left < 0 or right > ink.shape[1]:
+        return False
+    _, _, stats, centers = cv2.connectedComponentsWithStats(ink[top:bottom, left:right].astype(np.uint8))
+    return any(a and b and a + w < right - left and b + h < bottom - top
+               and 0.2 * space < min(w, h) <= max(w, h) < 0.52 * space and area > 0.55 * w * h
+               and 0.75 * space < left + cx - x < 1.4 * space and abs(top + cy - y) < 0.2 * space
+               for (a, b, w, h, area), (cx, cy) in zip(stats[1:], centers[1:]))
+
+
+def _divisi(ink, space, group, rejected):
+    """Separate two moving lines under a whole note when only the lower half note has a dot."""
+    if len(group) not in (5, 6):
+        return
+    *first, second, last = sorted(group, key=lambda h: h['cx'])
+    if (first[-1]['cx'] - first[0]['cx'] > space or second['cx'] - first[-1]['cx'] < 2 * space
+            or last['cx'] - second['cx'] < space or last['hollow'] or not second['hollow']
+            or any(not h['hollow'] for h in first) or any(h.get('dot') for h in (second, last))):
+        return
+    whole, inside, *extra, low = sorted(first, key=lambda h: (-round(h['place']), -h['cx']))
+    if (whole['stems'] or whole.get('dot') or any(h.get('half_stemless') for h in group)
+            or any(len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down'
+                   or any(h.get('tails', {}).values()) for h in group if h is not whole)):
+        return
+    shaft = low['stems'][0].get('x')
+    if (shaft is None or any(h['stems'][0].get('x') != shaft for h in (inside, *extra))
+            or round(whole['place']) <= round(inside['place']) or round(inside['place']) <= round(low['place'])
+            or round(low['place']) % 2 == 0 or round(low['place']) - round(last['place']) != 1
+            or round(inside['place']) - round(second['place']) != 1):
+        return
+    if extra:
+        # A pen mark around the inner head can enclose a small space on the stem.
+        copy = extra[0]
+        if (round(copy['place']) != round(inside['place']) or abs(copy['cx'] - shaft) > 0.2 * space
+                or inside['cx'] - shaft < 0.4 * space or copy.get('sign') is not None
+                or copy['x1'] - copy['x0'] > space):
+            return
+    if not _lower_dot(ink, low, space) or _lower_dot(ink, inside, space):
+        return
+    rejected.update(map(id, extra))
+    low.update(dot=True, dot_sure=True)
+    inside.update(dot=False, dot_sure=False, dot_near=False)
+    for head, voice in ((whole, 1), (inside, 3), (low, 2), (second, 3), (last, 2)):
+        head['divisi_voice'] = voice
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     if layers.get('grey') is not None and not layers.get('_handwritten_page'):
@@ -482,6 +532,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 _sharp_before_wholes(layers['bare'], space, group)
                 heads.extend(_upper_seconds(layers['bare'], staff, group))
             heads.extend(_lower_seconds(ink, staff, group))
+            if partner and i < peers[0]:
+                _divisi(ink, space, group, rejected)
             if partner:
                 peer = [h for h in partner if left < h['cx'] < right]
                 heads.extend(_missing_chords(ink, staff, i, group, peer))
