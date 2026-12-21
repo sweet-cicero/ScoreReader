@@ -465,8 +465,12 @@ def _before_chant(heads, rests, space, targets):
         if duration == 4 and i:
             # A whole ison can stand on the right of the first head at a unison.
             prev, pitch, value = heads[i - 1]
-            if (i + 1 < len(heads) and heads[i + 1][0] - x > 6 * space and value in (1, 2)
-                    and abs(pitch - y) < 0.2 * space and space < x - prev < 1.9 * space):
+            # A lower whole note can overlap the right edge of the melody head.
+            below = (y - pitch > 0.8 * space and x - prev < space
+                     and not any(abs(u - x) < space for u, _ in rests))
+            unison = (i + 1 < len(heads) and heads[i + 1][0] - x > 6 * space
+                      and abs(pitch - y) < 0.2 * space and space < x - prev < 1.9 * space)
+            if value in (1, 2) and (unison or below):
                 if targets is not None:
                     targets[round(x, 2), round(y, 2)] = prev
                 continue
@@ -475,7 +479,7 @@ def _before_chant(heads, rests, space, targets):
             # The ison can sit on either side of a quarter rest in the melody.
             near_rest = any(abs(u - x) < 3.75 * space and u < a - 1.5 * space for u, _ in rests)
             # When the two pitches differ, the noteheads can sit closer together.
-            separation = 0.25 if y - b > 1.3 * space else (0.9 if y - b > 0.8 * space else 1.1)
+            separation = 0.25 if y - b > 0.8 * space else 1.1
             together = (separation * space < a - x < 2.45 * space and y >= b - 1.1 * space
                         and not any(abs(u - x) < 0.8 * space for u, _ in rests))
             # At a new entry the ison can precede an entire group of sung notes.
@@ -568,6 +572,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                       # Two opposing stems can leave a short stem at the edge of the staff.
                       or (len(group) == 2 and top is not None and c - b >= 1.5 * space
                           and (b < top - 2 * space if a > x else c > top + 6 * space)))]
+        # Two parts can print the same chant head on one stem.
+        if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 1:
+            group = group[:1]
         octave = _lower_octave(x, group, strokes, space)
         if len(group) > 2:
             if not octave:
@@ -826,7 +833,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             elif kind == 'head':
                 cue = True
-                if font == 'Anastasia' and ch in ('w', '˙') and size < 3.2 * space:
+                if font == 'Anastasia' and ch in ('w', '˙', 'œ') and size < 3.2 * space:
                     cues.append((center, y, ch))
                 else:
                     blockers.append(center - 1.4 * space)
@@ -881,7 +888,21 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 limits.append(max(start, x - 1.4 * space))
         pauses = [r for r in rests if start < r[0] < end]
         for x, y, ch in cues:
-            if not start < x < end or any(abs(a - x) < 0.5 * space for a, _, _ in notes):
+            if not start < x < end:
+                continue
+            if ch == 'œ':
+                # A small quarter can share its left edge and pitch with the full quarter.
+                if not any(abs(a - x) < 0.25 * space and abs(y - b) < 0.1 * space and d == 1
+                           for a, b, d in notes):
+                    limits.append(x - 1.4 * space)
+                continue
+            if any(abs(a - x) < 0.5 * space for a, _, _ in notes):
+                continue
+            # On one chant staff a small half can precede its syllable.
+            if (ch == '˙' and not joined and not split
+                    and any(1.4 * space < a - x < 3 * space and d == 1 and abs(b - y) < 1.6 * space
+                            and any(0.3 * space < u - a < 0.9 * space and abs(v - b) < 0.3 * space
+                                    for u, _, v in strokes) for a, b, d in notes)):
                 continue
             # An ison can start at a rest or before the first syllable in this measure.
             if ch == 'w' and (any(abs(a - x) < 0.5 * space for a, _ in pauses)

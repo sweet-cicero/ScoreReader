@@ -403,6 +403,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual((mark['staff'], mark['placement']), (1, 'below'))
         self.assertEqual(assignments([dict(level, y=102)], spans, paths), [])
 
+    def test_lower_whole_ison_can_overlap_either_side_of_the_melody(self):
+        for x in (76, 82):
+            level, = assignments([self.level], self.spans + [_symbol('w', x, 85)], self.paths)
+            self.assertEqual(level['onset'], 3)
+
+    def test_small_chant_head_and_shared_quarter(self):
+        def cue(ch, x, y):
+            return dict(_symbol(ch, x, y), size=14, font='Anastasia')
+
+        for head in (cue('œ', 79, 80), cue('˙', 70, 85), _symbol('œ', 80)):
+            level, = assignments([self.level], self.spans + [head], self.paths)
+            self.assertEqual(level['onset'], 3)
+        for head in (cue('œ', 79, 85), cue('˙', 55, 85)):
+            self.assertEqual(assignments([self.level], self.spans + [head], self.paths), [])
+
     def test_uniform_small_heads_and_mixed_cue(self):
         heads = [dict(s, size=16.5) for s in self.spans[1:]]
         for font in ('Maestro', 'EngraverFontSet', 'Petrucci'):
