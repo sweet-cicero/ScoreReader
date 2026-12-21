@@ -468,6 +468,55 @@ def _divided_beats(bare, row, space):
         b.update(dot_sure=True)
 
 
+def _curved_tip(bare, stem, space):
+    """Look for a slur that rises on both sides of a downstem."""
+    x, y = stem.get('x'), stem.get('end')
+    if x is None or y is None or y < 1.4 * space or x < 3.8 * space or x + 4 * space >= bare.shape[1]:
+        return False
+    # A beam follows a straight line. A slur rises away from the stem in both directions.
+    for side in (-1, 1):
+        offsets = []
+        for distance in (0.65, 3.5):
+            center = x + side * distance * space
+            top = round(y - 1.35 * space)
+            patch = bare[top:round(y + 0.3 * space), round(center - 0.12 * space):round(center + 0.12 * space)]
+            if not patch.size:
+                return False
+            rows = np.flatnonzero(patch.mean(axis=1) > 0.5)
+            if not (0.1 * space < rows.size < 0.58 * space and rows[-1] - rows[0] + 1 == rows.size):
+                return False
+            offsets.append((y - top - rows.mean()) / space)
+        if not (-0.1 < offsets[0] < 0.4 and offsets[1] - offsets[0] > 0.24):
+            return False
+    return True
+
+
+def _under_whole(bare, row, space):
+    """Check whether a curved mark shortens the lower part by half a beat."""
+    whole = [n for n in row if n['hollow'] and not n['stems'] and not n.get('dot')]
+    if len(whole) != 1 or len(row) < 4:
+        return
+    notes = [n for n in row if n is not whole[0]]
+    if (abs(notes[0]['cx'] - whole[0]['cx']) > 0.5 * space
+            or any(n['hollow'] or n['cy'] <= whole[0]['cy'] or len(n['stems']) != 1
+                   or n['stems'][0]['direction'] != 'down' or set(n['tails']) != {'down'} for n in notes)
+            or any(b['cx'] - a['cx'] < 1.6 * space for a, b in itertools.pairwise(notes))
+            or sum((1.5 if n.get('dot') else 1) / 2**n['tails']['down'] for n in notes) != 3.5):
+        return
+    matches = []
+    for n in notes[1:-1]:
+        stem = n['stems'][0]
+        if n['tails']['down'] != 1 or n.get('dot') or n.get('flag_ink'):
+            continue
+        sides = {m.get('right') for m in stem.get('marks', ()) if m.get('beam') and m.get('far', 0) > 1.3}
+        if sides == {True, False} and _curved_tip(bare, stem, space):
+            matches.append(n)
+    if len(matches) == 1:
+        note, = matches
+        note.update(tails={'down': 0}, crossing_slur=True)
+        note['stems'][0].update(marks=[], beam_only=False)
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -487,6 +536,9 @@ def _unbarred(layers, heads, bars, rests):
                     stem.update(marks=[], beam_only=False)
                     note['crossing_slur'] = True
         if staff.get('system') in ensemble:
+            for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                if not any(r['staff'] == i and left < r['x'] < right for r in rests):
+                    _under_whole(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
             continue
         if layers.get('_handwritten_page'):
             for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):

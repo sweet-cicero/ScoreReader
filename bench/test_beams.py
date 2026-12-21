@@ -150,6 +150,26 @@ class BeamTest(unittest.TestCase):
         self.assertFalse(notes[4]['dot'])
         self.assertTrue(notes[5]['dot'])
 
+    def test_curved_line_under_a_held_note_must_rise_on_both_sides(self):
+        high = dict(head(50, 3, True), stems=[], tails={}, hollow=True)
+        marks = [dict(right=side, beam=True, far=1.6) for side in (True, False)]
+        short = head(220, -2, False, 1, marks=marks)
+        short['stems'][0].update(x=210, end=215)
+        row = [high, head(50, -1, False, 0, True), short, head(330, -1, False, 1), head(448, -2, False)]
+        bare = np.zeros_like(self.ink)
+        cv2.line(bare, (120, 211), (300, 211), 1, 5)
+        beams._under_whole(bare, row, 20)
+        self.assertEqual(short['tails'], {'down': 1})
+        bare.fill(0)
+        cv2.ellipse(bare, (210, 178), (101, 34), 0, 0, 180, 1, 5)
+        row[-1]['dot'] = True
+        beams._under_whole(bare, row, 20)
+        self.assertEqual(short['tails'], {'down': 1})
+        row[-1]['dot'] = False
+        beams._under_whole(bare, row, 20)
+        self.assertEqual(short['tails'], {'down': 0})
+        self.assertTrue(short['crossing_slur'])
+
     def test_secondary_beam(self):
         thick = [{'row': 30, 'right': True, 'far': 1.5, 'thick': 0.68}]
         thin = [{'row': r, 'right': False, 'far': 1.5, 'thick': 0.25} for r in (33, 43)]
