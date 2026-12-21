@@ -479,6 +479,34 @@ def _inner_sharp(bare, staff, row):
                     n.update(dot=False, dot_near=False)
 
 
+def _sharp_in_second(bare, staff, row):
+    """Match a sharp to the displaced upper head of a second on an up stem."""
+    space = staff['space']
+    for low in row:
+        if low.get('sign') != 1 or low['hollow'] or len(low['stems']) != 1:
+            continue
+        stem = low['stems'][0]
+        place = round(low['place'])
+        if place % 2 or stem['direction'] != 'up' or stem.get('x') is None or stem.get('end') is None:
+            continue
+        x, y = low['cx'], staff['rows'][2] - (place + 1) * space / 2
+        matches = [n for n in row if n.get('sign') is None and round(n['place']) == place + 1
+                   and not n['hollow'] and 0.6 * space < n['cx'] - x < 1.4 * space
+                   and x < stem['x'] < n['cx'] and len(n['stems']) == 1 and n['stems'][0]['direction'] == 'up'
+                   and all(n['stems'][0].get(k) is not None and abs(n['stems'][0][k] - stem[k]) < 0.2 * space
+                           for k in ('x', 'end'))]
+        if len(matches) != 1:
+            continue
+        holes = [(a, b) for a, b, w, h, fill in _openings(bare, dict(cx=x - space, cy=y), space)
+                 if 0.8 * space < x - a < 3.4 * space and -0.2 * space < b - y < 0.8 * space
+                 and 0.15 < w < 0.6 and 0.1 < h < 0.95 and fill > 0.5]
+        # A second opening at the staff line can belong to a separate sign.
+        if (len(holes) == 1 and abs(holes[0][1] - y) < 0.17 * space
+                and _sharp_strokes(bare, *holes[0], space)):
+            low['sign'] = None
+            matches[0]['sign'] = 1
+
+
 def _sharp_beside_natural(bare, staff, upper, row):
     """Check for a sharp on the lower note of a third when the two signs touch."""
     space = staff['space']
@@ -1049,6 +1077,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             if enclosures:
                 heads[:] = [h for h in heads if id(h) not in enclosures]
                 row = [h for h in row if id(h) not in enclosures]
+            _sharp_in_second(bare, staff, row)
             _displaced_flat(bare, staff, row)
             heads.extend(_octave_flats(bare, staff, row))
             heads.extend(_line_flats(layers, staff, i, row))

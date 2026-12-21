@@ -29,6 +29,23 @@ def test_flat_outside_a_sharp_and_a_lower_flat():
     assert read() is None
 
 
+def test_sharp_in_the_space_above_the_lower_note():
+    from scorereader.scan_signs import _sharp_in_second
+
+    for y, offset, move in [(144, 0, True), (160, 0, False), (144, 12, False)]:
+        layers = _scene()
+        ink = layers['bare']
+        for side in (-1, 1):
+            cv2.line(ink, (170 + side * 8, y - 36), (170 + side * 8, y + 36), 1, 4)
+            cv2.line(ink, (157, y + side * 13), (183, y + side * 13), 1, 7)
+        low = dict(_note(layers, 234, 160, 'up'), sign=1)
+        high = dict(_note(layers, 266, 144, 'up'), stems=[dict(low['stems'][0])])
+        high['stems'][0]['x'] += offset
+        _sharp_in_second(ink, layers['staves'][0], [low, high])
+        assert low['sign'] == (None if move else 1)
+        assert high.get('sign') == (1 if move else None)
+
+
 def test_sharp_between_two_naturals_on_a_tied_chord():
     layers = _scene()
     bare = layers['bare']
