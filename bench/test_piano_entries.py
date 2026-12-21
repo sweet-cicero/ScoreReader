@@ -1,4 +1,4 @@
-"""Check the printed rests above sustained piano notes."""
+"""Check the printed rests above and below sustained piano notes."""
 
 from fractions import Fraction
 
@@ -56,3 +56,38 @@ def test_use_a_printed_half_rest_above_a_whole_chord():
     assert seen == [rest]
     assert [(n['onset'], n['length']) for n in built if n.get('rest')] == [(0, 2)]
     assert min(n['onset'] for n in built if n['voice'] == 1 and not n.get('rest')) == 2
+
+
+def _lower(stroke=True, closing=-3):
+    ink = np.zeros((400, 500), np.uint8)
+    staff = dict(x0=30, x1=460, space=20, rows=[100, 120, 140, 160, 180])
+    if stroke:
+        cv2.circle(ink, (96, 190), 5, 1, -1)
+        cv2.line(ink, (96, 194), (107, 190), 1, 3)
+        cv2.line(ink, (107, 190), (100, 216), 1, 3)
+    layers = dict(ink=ink, staves=[staff, staff])
+    bar = [[_note(100, -1, 1, 6)]]
+    bar.extend([_note(150 + i * 50, -2 - i, 2, 0.5)] for i in range(3))
+    bar.append([_note(300, closing, 1, 4)])
+    seen = []
+    for _ in range(2):
+        rests.piano_entries(layers, {0: [bar]}, [(0, 1)], seen)
+    if not seen:
+        return seen, bar[-1][0]['voice']
+    measures, unused = reader._insert_shared_rests(staff, [bar], [], seen, 20, 6)
+    assert not unused
+    built, = music.build_staff(staff, [], [], 'G', 0, 20, measures=measures)
+    return seen, built
+
+
+def test_eighth_rest_below_a_dotted_whole_note():
+    seen, built = _lower()
+    assert [r['kind'] for r in seen] == ['eighth']
+    assert [(n['onset'], n['length']) for n in built if n['voice'] == 1] == [(0, 6)]
+    assert [(n['onset'], n['length']) for n in built if n['voice'] == 2] == [
+        (0, 0.5), (0.5, 0.5), (1, 0.5), (1.5, 0.5), (2, 4)]
+
+
+def test_keep_the_last_note_without_a_rest_or_with_a_higher_pitch():
+    assert _lower(stroke=False) == ([], 1)
+    assert _lower(closing=1) == ([], 1)

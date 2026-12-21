@@ -88,22 +88,28 @@ def triplet_rests(staves: list[dict], plans: dict, brackets: list[dict], rests: 
             break
 
 
-def _above_eighth(ink: np.ndarray, staff: dict, x: float) -> dict | None:
-    """Look for an eighth rest that touches the top line above a low chord."""
-    space, row = staff['space'], staff['rows'][0]
+def _outer_eighth(ink: np.ndarray, staff: dict, x: float, *, below: bool) -> dict | None:
+    """Look for an eighth rest just outside the staff."""
+    space = staff['space']
     left, right = round(x - 1.25 * space), round(x + 1.25 * space)
-    top, bottom = round(row - 2.5 * space), round(row - 0.18 * space)
-    if space < 8 or left < 0 or top < 0 or right > ink.shape[1]:
+    if below:
+        row = staff['rows'][-1]
+        top, bottom = round(row + 0.18 * space), round(row + 2.5 * space)
+    else:
+        row = staff['rows'][0]
+        top, bottom = round(row - 2.5 * space), round(row - 0.18 * space)
+    if space < 8 or left < 0 or top < 0 or right > ink.shape[1] or bottom > ink.shape[0]:
         return None
     strip = ink[top:bottom, left:right].astype(np.uint8)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(strip)
     for index, (a, b, w, h, _) in enumerate(stats[1:], 1):
+        gap = b if below else len(strip) - (b + h)
         if (not 0.65 * space < w < 1.25 * space or not 1.25 * space < h < 1.95 * space
-                or abs(a + left + w / 2 - x) > 0.5 * space or b + h < len(strip) - 0.2 * space):
+                or abs(a + left + w / 2 - x) > 0.5 * space or gap > 0.2 * space):
             continue
         piece = labels[b:b+h, a:a+w] == index
         tail = piece[h//2:]
-        # A thick bulb lies to the left of a thin stroke that slopes back to the staff.
+        # A thick bulb lies to the left of a thin stroke that slopes down to the left.
         if (piece[:h//2, :w//2].mean() < 0.45 or piece[:h//2, -w//4:].mean() < 0.15
                 or tail.sum(axis=1).max() > 0.4 * space
                 or np.nonzero(tail[:3])[1].mean() - np.nonzero(tail[-3:])[1].mean() < 0.1 * space):
@@ -114,8 +120,31 @@ def _above_eighth(ink: np.ndarray, staff: dict, x: float) -> dict | None:
     return None
 
 
+def _lower_entry(ink: np.ndarray, staff: dict, bar: list[list[dict]], rests: list[dict], i: int) -> None:
+    """Keep a closing whole note with the lower voice after a printed eighth rest."""
+    if any(len(col) != 1 or col[0].get('rest') for col in bar):
+        return
+    first, *moving, last = (col[0] for col in bar)
+    if (last['length'] != 4 or first.get('stem_x') is not None or last.get('stem_x') is not None
+            or last['place'] >= first['place']
+            or any(n['place'] >= first['place'] or n['voice'] != 2 for n in moving)
+            or sum(n['length'] for n in moving) + last['length'] + Fraction(1, 2) != first['length']):
+        return
+    x = first['x']
+    printed = [r for r in rests if r['staff'] == i and abs(r['x'] - x) <= 0.6 * staff['space']]
+    if not printed:
+        found = _outer_eighth(ink, staff, x, below=True)
+        if not found:
+            return
+        found['staff'] = i
+        rests.append(found)
+        printed.append(found)
+    if len(printed) == 1 and printed[0].get('middle', 0) >= 2 and printed[0].get('kind') == 'eighth':
+        first['voice'], last['voice'] = 1, 2
+
+
 def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests: list[dict]) -> None:
-    """Keep a low sustained chord in voice 2 under a printed rest in voice 1."""
+    """Assign sustained notes to the voice opposite a printed rest."""
     for pair in pairs:
         for i in pair:
             staff = layers['staves'][i]
@@ -124,6 +153,9 @@ def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests
                 if len(bar) < 3 or not all(bar):
                     continue
                 opening = bar[0]
+                if len(opening) == 1 and opening[0]['length'] > 4:
+                    _lower_entry(layers['ink'], staff, bar, rests, i)
+                    continue
                 x = opening[0]['x']
                 if (any(n.get('rest') or n['place'] >= 0 or n['length'] != opening[0]['length']
                         or n['length'] not in (3, 4) or abs(n['x'] - x) > 0.4 * space for n in opening)
@@ -132,7 +164,7 @@ def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests
                 above = [r for r in rests if r['staff'] == i and abs(r['x'] - x) <= 0.6 * space]
                 if (not above and len(opening) >= 2
                         and all(n['length'] == Fraction(1, 2) for col in bar[1:3] for n in col)):
-                    found = _above_eighth(layers['ink'], staff, x)
+                    found = _outer_eighth(layers['ink'], staff, x, below=False)
                     if found:
                         found['staff'] = i
                         rests.append(found)
