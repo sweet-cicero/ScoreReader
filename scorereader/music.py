@@ -2013,7 +2013,8 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
                 measures: list[list[list[dict]]] | None = None,
                 rests: list[dict] | None = None,
                 cancel_bars: list[float] | None = None,
-                measure_keys: list[int] | None = None) -> list[list[dict]]:
+                measure_keys: list[int] | None = None,
+                measure_clefs: list[str] | None = None) -> list[list[dict]]:
     """Builds the bars of a staff with exact onsets, tied barline accidentals, and optional rests."""
     if measures is None:
         measures = staff_columns(staff, heads, bars, space, rests=rests)
@@ -2058,6 +2059,13 @@ def build_staff(staff: dict, heads: list[dict], bars: list[float], clef: str, ke
         and sum(1 for col in measures[0] if len(col) >= 2) >= 6
     )
     for bi_bar, columns in enumerate(measures):
+        if measure_clefs is not None and measure_clefs[bi_bar] != clef:
+            # Keep the pitch of a tie when a new clef changes the staff position.
+            new = measure_clefs[bi_bar]
+            shift = MIDDLE[clef] - MIDDLE[new]
+            tied_alters = {(v, (step, p + shift)): a for (v, (step, p)), a in tied_alters.items()}
+            active_ties = {(v, (step, p + shift)): t for (v, (step, p)), t in active_ties.items()}
+            clef = new
         if measure_keys is not None:
             base = key_alters(measure_keys[bi_bar])
         for step, sign in staff.get('key_accidentals', {}).items():

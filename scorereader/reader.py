@@ -9486,6 +9486,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs
     scan_signs.recover(layers, heads, bars, graces)
+    bass_changes = piano.bass_changes(layers, reduced, clefs, bars, heads)
     if diamond_cues:
         from .drone import separate_diamonds
         separate_diamonds(staves, heads, diamond_cues)
@@ -10212,8 +10213,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             _cands_cb.append(_cx)
                     if _cands_cb:
                         st_cancel_bars = _cands_cb
+        measure_clefs = None
+        if index in bass_changes:
+            edge = bass_changes[index]
+            first_bass = next((i for i, cols in enumerate(plan_with_rests)
+                               if cols and cols[0] and cols[0][0]['x'] > edge), len(plan_with_rests))
+            measure_clefs = [clefs[index]] * first_bass + ['F'] * (len(plan_with_rests) - first_bass)
         built = build_staff(staff, [], bars[index], clefs[index], keys[index], space, plan_with_rests,
-                            cancel_bars=st_cancel_bars)
+                            cancel_bars=st_cancel_bars, measure_clefs=measure_clefs)
         if width == 1 and built and diamond_cues:
             st_cues = diamond_cues.get(index, [])
             st_sp = float(staff.get('space') or space)
@@ -10597,7 +10604,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 rep_bwd.add(target)
         active_bar_meter = effective_meter
         for number, bar in enumerate(built):
-            bar_entry = {'notes': bar, 'clef': clefs[index], 'key': keys[index]}
+            bar_clef = measure_clefs[number] if measure_clefs else clefs[index]
+            if measure_clefs and bar_clef == 'F' and not quiet.get(number):
+                above = [n for n in notes if index - width < n['staff'] < index and n['bar'] == number]
+                piano.held_bass(bar, above, staff['space'])
+            bar_entry = {'notes': bar, 'clef': bar_clef, 'key': keys[index]}
             if number in rep_fwd:
                 bar_entry['repeat_forward'] = True
             if number in rep_bwd:
@@ -10684,10 +10695,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             number, note = min(later, key=lambda item: (item[1]['x'], -item[1]['midi']))
             place = int(round(grace['place']))
             sign = grace.get('sign')
-            default = key_alters(keys[index]).get((MIDDLE[clefs[index]] + place) % 7, 0)
             entry = parts[part_index][first + number]
+            default = key_alters(keys[index]).get((MIDDLE[entry['clef']] + place) % 7, 0)
             alter = _music.grace_alter(entry, place, grace['cx'], default) if sign is None else sign
-            step, alter, octave, midi = pitch_of(place, clefs[index], alter)
+            step, alter, octave, midi = pitch_of(place, entry['clef'], alter)
             entry.setdefault('graces', []).append(
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx']), 'staff': index, 'bar': number, 'place': place,

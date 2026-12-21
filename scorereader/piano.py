@@ -25,6 +25,77 @@ def reduced_pairs(staves: list[dict], clefs: list[str], *, include_treble: bool 
     return pairs
 
 
+def _small_bass_clef(bare, staff, edge):
+    """Check the curve and both dots of a bass clef immediately before a barline."""
+    space, top = staff['space'], staff['rows'][0]
+    left, first = round(edge - 3.2 * space), round(top)
+    if left < 0 or first < 0 or space < 10:
+        return False
+    tile = bare[first:round(top + 3.5 * space), left:round(edge - 0.18 * space)]
+    if not tile.size:
+        return False
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(tile)
+    dots = []
+    curves = []
+    for i, (a, b, w, h, area) in enumerate(stats[1:], 1):
+        dx, dy = (edge - left - centers[i, 0]) / space, (centers[i, 1] + first - top) / space
+        if (0.23 < dx < 1.15 and 0.15 * space < w < 0.48 * space
+                and 0.15 * space < h < 0.6 * space and area > 0.43 * w * h):
+            dots.append((dx, dy))
+        if (1.05 * space < w < 1.93 * space and 1.65 * space < h < 2.75 * space
+                and 0.08 * space < b < 0.6 * space and 0.23 < area / (w * h) < 0.65):
+            # A round first stroke lies on the fourth line. The curve turns down on the right.
+            mark = labels[b:b + h, a:a + w] == i
+            if (mark[h // 4:h // 2, :w // 3].mean() > 0.42
+                    and mark[h // 2:h * 3 // 4, -w // 3:].mean() > 0.36
+                    and mark[h // 2:, :w // 3].mean() < 0.12):
+                curves.append((edge - left - a - w) / space)
+    return any(0.39 < y < 0.89 and 1.1 < v < 1.65 and abs(x - u) < 0.15 and 0 < c - x < 0.5
+               for x, y in dots for u, v in dots for c in curves)
+
+
+def bass_changes(layers, pairs, clefs, bars, heads):
+    """Find a change to bass clef on the lower staff of a piano reduction."""
+    changes = {}
+    for _, i in pairs:
+        if clefs[i] != 'G':
+            continue
+        staff = layers['staves'][i]
+        space, top = staff['space'], staff['rows'][0]
+        for edge in sorted(bars[i]):
+            if not staff['x0'] + 6 * space < edge < staff['x1'] - 2 * space:
+                continue
+            if not _small_bass_clef(layers['bare'], staff, edge):
+                continue
+            changes[i] = edge
+            # The first stroke in the clef can look like an open note.
+            heads[:] = [n for n in heads if not (
+                n['staff'] == i and n['hollow'] and not n.get('stems') and n.get('sign') is None
+                and 0.8 * space < edge - n['cx'] < 2.6 * space and top < n['cy'] < top + 1.8 * space)]
+            break
+    return changes
+
+
+def held_bass(bar, above, space):
+    """Check the entry over a held bass note against the notes in the choir."""
+    if len(bar) < 3 or any(n.get('rest') or n.get('tie_start') or n.get('tie_stop') for n in bar):
+        return
+    low, *line = bar
+    if (low['onset'] or low['length'] != 4 or not low['head']['hollow'] or low['head']['stems']
+            or line[0]['onset'] != 4 or any(n['voice'] != 1 or n['place'] <= low['place']
+                                            or not _shared_stem([n], 1) for n in line)
+            or any(a['onset'] + a['length'] != b['onset'] for a, b in zip(line, line[1:]))):
+        return
+    shift = line[-1]['onset'] + line[-1]['length'] - 4
+    if not 0 < shift < 4:
+        return
+    if all(any(abs(a['x'] - n['x']) < 0.7 * space and a['onset'] == n['onset'] - shift
+               for a in above) for n in line):
+        low['voice'] = 2
+        for n in line:
+            n['onset'] -= shift
+
+
 def _shared_stem(group: list[dict], voice: int) -> bool:
     """Check that a note or chord has a single printed stem."""
     stems = set()

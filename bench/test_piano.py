@@ -25,6 +25,36 @@ class PianoTest(unittest.TestCase):
         if line:
             cv2.line(self.ink, (x - 15, y), (x + 15, y), 1, 2)
 
+    def test_bass_clef_before_a_barline(self):
+        bare = np.zeros_like(self.ink)
+        cv2.ellipse(bare, (165, 220), (10, 11), 0, 180, 370, 1, 4)
+        cv2.circle(bare, (156, 220), 5, 1, -1)
+        cv2.line(bare, (176, 219), (172, 232), 1, 6)
+        cv2.line(bare, (172, 232), (155, 249), 1, 1)
+        for y in (213, 226):
+            cv2.circle(bare, (186, y), 3, 1, -1)
+        heads = [dict(staff=5, cx=x, cy=220, hollow=True, stems=[]) for x in (100, 156)]
+        self.clefs[5] = 'G'
+        args = dict(bare=bare, staves=self.staves), [(4, 5)], self.clefs, {5: [0, 200, 300]}, heads
+        self.assertEqual(piano.bass_changes(*args), {5: 200})
+        self.assertEqual([h['cx'] for h in heads], [100])
+        bare[220:, 182:190] = 0
+        self.assertEqual(piano.bass_changes(*args), {})
+
+    def test_tie_over_a_bass_clef_change(self):
+        from fractions import Fraction
+        from scorereader.music import build_staff
+
+        def event(place, **head):
+            return dict(x=100, voice=1, length=Fraction(4), place=place, head=head)
+
+        bars = [[[event(-6, sign=1, tie_start=True)]], [[event(6, tie_stop=True)]],
+                [[event(2, sign=1)]]]
+        result = build_staff(self.staves[5], [], [], 'G', 0, 20, bars, measure_clefs=['G', 'F', 'F'])
+        self.assertEqual([(n['step'], n['alter'], n['octave']) for bar in result for n in bar],
+                         [('C', 1, 4), ('C', 1, 4), ('F', 1, 3)])
+        self.assertTrue(result[0][0]['tie_start'] and result[1][0]['tie_stop'])
+
     def test_small_piano_pair(self):
         self.assertEqual(piano.reduced_pairs(self.staves, self.clefs), [(4, 5)])
         self.assertEqual(piano.reduced_pairs(self.staves, ['G'] * 6), [])
@@ -84,6 +114,17 @@ class PianoVoiceTest(unittest.TestCase):
         notes = [high, low, first, second]
         piano.normalize_chord_voice([notes])
         return [(n['voice'], n['onset'], n['length']) for n in notes]
+
+    def test_entry_over_a_held_bass_requires_each_choir_attack(self):
+        bar = [dict(voice=1, place=-3, onset=0, length=4, head=dict(hollow=True, stems=[]))]
+        for t in (4, 5):
+            n, = self.chord(t, 1, [56])
+            bar.append(dict(n, x=40 * t, place=1))
+        above = [dict(x=160, onset=2), dict(x=200, onset=3)]
+        piano.held_bass(bar, above[:1], 20)
+        self.assertEqual([n['onset'] for n in bar], [0, 4, 5])
+        piano.held_bass(bar, above, 20)
+        self.assertEqual([(n['voice'], n['onset']) for n in bar], [(2, 0), (1, 2), (1, 3)])
 
     def test_displaced_half_note_between_whole_notes(self):
         self.assertEqual(self.displaced(), [(1, 0, 4), (1, 0, 4), (2, 0, 2), (2, 2, 2)])
