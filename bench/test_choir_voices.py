@@ -23,6 +23,21 @@ class ChoirVoiceTest(unittest.TestCase):
         self.entry = [rest(0, 2, eighth)] + [note(i * eighth, 2, eighth) for i in range(1, 4)]
         self.chord = [note(2, length=2), note(2, length=2)]
 
+    def test_shared_stem_after_a_tied_whole_chord(self):
+        previous, continuation = [], []
+        for pitch, voice in [(62, 2), (66, 1), (69, 1)]:
+            whole = note(0, voice, 4, midi=pitch, tie_start=True)
+            whole['head']['stems'].clear()
+            previous.append(whole)
+            continuation.append(note(0, voice, 2, 'up', midi=pitch, tie_stop=True))
+        for changes in [dict(tie_stop=False), dict(midi=60), dict(head=note(0)['head']), dict(length=1)]:
+            bars = deepcopy([previous, continuation])
+            bars[1][0].update(changes)
+            normalize(bars, 6, 8, [(6, 7)])
+            self.assertEqual(bars[0][0]['voice'], 2)
+        normalize([previous, continuation], 6, 8, [(6, 7)])
+        self.assertTrue(all(n['voice'] == 1 for n in previous + continuation))
+
     def test_missing_stem_before_a_shared_chord(self):
         bar = [note(0), note(1, length=2), note(3, 1), note(4), note(5, 1, direction='up'),
                note(5, 1, direction='up')]

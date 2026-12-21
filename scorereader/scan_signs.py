@@ -443,6 +443,42 @@ def _sharp_strokes(bare, sx, sy, space):
     return len(cols) > 1 and cols[-1] - cols[0] >= 0.39 * space
 
 
+def _inner_sharp(bare, staff, row):
+    """Check the middle pitch of a whole chord for a sharp between two naturals."""
+    space = staff['space']
+    wholes = [n for n in row if n.get('hollow') and not n.get('stems')]
+    naturals = [n for n in wholes if n.get('sign') == 0]
+    if len(naturals) < 2:
+        return
+    for middle in wholes:
+        if middle.get('sign') is not None:
+            continue
+        x, place = middle['cx'], round(middle['place'])
+        y = staff['rows'][2] - place * space / 2
+        adjacent = [n for n in naturals if abs(n['cx'] - x) < 0.3 * space]
+        if len(adjacent) != 2 or {round(n['place']) - place for n in adjacent} != {-2, 2}:
+            continue
+        signs = sign_pairs._marks(bare, x, y - 2 * space, space, 1, 4, 0.8)
+        signs.sort(key=lambda q: q[1])
+        if len(signs) != 3 or any(abs(dy - k) > 0.23 for k, (_, dy, _, _) in enumerate(signs, 1)):
+            continue
+        dx, dy, width, height = max(signs)
+        sx = x - dx * space
+        if (abs(dy - 2) > 0.18 or not 0.6 < width < 1.2 or not 1.8 < height < 2.8
+                or not _sharp_strokes(bare, sx, y, space)):
+            continue
+        if any(abs(u - sx) < 0.18 * space and abs(v - y) < 0.2 * space
+               and 0.15 < w < 0.58 and 0.26 < h < 0.8
+               for u, v, w, h, _ in _openings(bare, dict(cx=sx, cy=y), space)):
+            middle['sign'] = 1
+            chord = [middle, *adjacent]
+            if (not all(n.get('dot') for n in chord)
+                    and all(n.get('tie_start') and not n.get('dot_sure') for n in chord)):
+                # The ends of the three ties can look like augmentation dots.
+                for n in chord:
+                    n.update(dot=False, dot_near=False)
+
+
 def _sharp_beside_natural(bare, staff, upper, row):
     """Check for a sharp on the lower note of a third when the two signs touch."""
     space = staff['space']
@@ -909,6 +945,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             note['sign'] = None
         _flat_chords(layers, own, staff)
         heads.extend(_flat_halves(bare, staff, own, (bars or {}).get(st, ())))
+        _inner_sharp(bare, staff, own)
         _chord_sharps(bare, staff, own, heads)
         for extra in _repeat_natural(layers, own, staff):
             heads.append(extra)

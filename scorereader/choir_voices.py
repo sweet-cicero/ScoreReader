@@ -80,6 +80,27 @@ def _steps_over_tie(previous: list[dict], bar: list[dict]) -> None:
         middle['voice'] = last['voice'] = 1
 
 
+def _tied_wholes(previous: list[dict], bar: list[dict]) -> None:
+    """Keep a piano chord in one voice if all its ties end on a shared stem."""
+    if (len(previous) < 3 or not any(n['voice'] == 2 for n in previous)
+            or any(n.get('rest') or _stems(n) or n['onset'] != 0 or n['length'] != 4
+                   or not n.get('tie_start') or n.get('tie_stop') or 'midi' not in n for n in previous)):
+        return
+    target = [n for n in bar if n['onset'] == 0]
+    if (len(target) != len(previous) or any(n.get('rest') or len(_stems(n)) != 1
+            or not n.get('tie_stop') or n.get('tie_start') or 'midi' not in n for n in target)):
+        return
+    if (len({n['length'] for n in target}) != 1
+            or sorted(n['midi'] for n in previous) != sorted(n['midi'] for n in target)):
+        return
+    stems = [_stems(n)[0] for n in target]
+    if (any(s['direction'] != 'up' or s.get('x') is None or s.get('end') is None for s in stems)
+            or any(max(s[k] for s in stems) - min(s[k] for s in stems) > 2 for k in ('x', 'end'))):
+        return
+    for n in previous + target:
+        n['voice'] = 1
+
+
 def _piano_tie(note: dict, final: bool) -> bool:
     """Protect confirmed ties and ties that continue past the end of the system."""
     head = note.get('head') or {}
@@ -206,6 +227,7 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
             for i, bar in enumerate(bars):
                 _piano_line(bar, i == len(bars) - 1)
             for prev, bar in pairwise(bars):
+                _tied_wholes(prev, bar)
                 _steps_over_tie(prev, bar)
                 _chord_voice(prev, bar)
             return

@@ -6,6 +6,33 @@ import numpy as np
 from scorereader.scan_signs import recover
 
 
+def test_sharp_between_two_naturals_on_a_tied_chord():
+    layers = _scene()
+    bare = layers['bare']
+    for x, y in [(218, 112), (186, 176)]:
+        cv2.line(bare, (x - 7, y - 39), (x - 7, y + 10), 1, 4)
+        cv2.line(bare, (x + 7, y - 10), (x + 7, y + 39), 1, 4)
+        for side in [-1, 1]:
+            cv2.line(bare, (x - 7, y + side * 10), (x + 7, y + side * 10), 1, 5)
+    x = 154
+    for side in [-1, 1]:
+        cv2.line(bare, (x + side * 7, 108), (x + side * 7, 180), 1, 4)
+        cv2.line(bare, (x - 11, 144 + side * 13), (x + 11, 144 + side * 13), 1, 7)
+
+    def read(dotted=False):
+        chord = [dict(_note(layers, 260, y, 'up', True), stems=[], sign=sign, tie_start=True,
+                      dot=dotted or y > 112, dot_sure=dotted) for y, sign in [(112, 0), (144, None), (176, 0)]]
+        recover(layers, chord)
+        return chord
+
+    group = read()
+    assert [h['sign'] for h in group] == [0, 1, 0]
+    assert not any(h['dot'] for h in group)
+    assert all(h['dot'] for h in read(True))
+    bare[:, 130:170] = 0
+    assert read()[1]['sign'] is None
+
+
 def _scene():
     staff = dict(rows=[64, 96, 128, 160, 192], space=32)
     return dict(staves=[staff], bare=np.zeros((320, 480), np.uint8))
