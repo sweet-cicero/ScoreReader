@@ -27,6 +27,30 @@ def _votes(layers, sites):
     yield votes
 
 
+def test_faint_sharps_on_the_same_pitch(monkeypatch):
+    layers, _ = _scene()
+    layers['_handwritten_page'] = True
+    layers['staves'].append(dict(layers['staves'][0]))
+    ink = layers['bare']
+    ink[:] = 0
+    first, second = _note(140, -3), _note(240, -3)
+    rows = {0: [first, second], 1: [_note(125, -3, 1), _note(242, -3, 1)]}
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(0))
+    for x in (110, 210):
+        ink[116:137, x - 4:x - 2] = ink[116:137, x + 2:x + 4] = 1
+        ink[121:123, x - 7:x + 7] = ink[130:132, x - 7:x + 7] = 1
+        sign_consensus._faint_sharps(layers, rows)
+        assert first['sign'] == second['sign'] == (None if x == 110 else 1)
+    first['sign'] = second['sign'] = None
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(2))
+    sign_consensus._faint_sharps(layers, rows)
+    assert first['sign'] is second['sign'] is None
+    monkeypatch.setattr(sign_consensus, '_votes', _unanimous(0))
+    rows[1].pop()
+    sign_consensus._faint_sharps(layers, rows)
+    assert first['sign'] is second['sign'] is None
+
+
 def test_matching_sharps_in_adjacent_parts(monkeypatch):
     layers, heads = _scene()
     staff = dict(layers['staves'][0], system=0)

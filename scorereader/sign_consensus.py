@@ -553,6 +553,59 @@ def _detached_third(layers, staff, row, counts, heads):
         heads.append(added)
 
 
+def _small_sharp(layers, staff, note):
+    """Center the three classifiers on a small handwritten sharp."""
+    space, x = staff['space'], round(note['cx'])
+    y = round(staff['rows'][2] - round(note['place']) * space / 2)
+    top, left = round(y - 0.9 * space), round(x - 2.2 * space)
+    if min(top, left) < 0:
+        return False
+    ink = layers['bare'][top:round(y + 0.65 * space), left:round(x - 0.68 * space)]
+    if not 0.18 * space**2 < np.count_nonzero(ink) < 0.56 * space**2:
+        return False
+    a, b, w, h = cv2.boundingRect(ink)
+    if not (0.48 * space < w < space and 0.75 * space < h < 1.45 * space):
+        return False
+    cx, cy = left + a + (w - 1) / 2, top + b + (h - 1) / 2
+    sites = [(dict(staff, space=scale * space), cx + dx * space, cy + dy * space)
+             for scale in (0.8, 0.9) for dx in (-0.08, 0, 0.08) for dy in (-0.08, 0, 0.08)]
+    for batch in _votes(layers, sites):
+        sharp = batch[:, :, 0]
+        if (batch[:, :, 1:].mean(axis=1).max() < 0.35
+                and np.any((sharp.mean(axis=1) > 0.60) & (sharp.min(axis=1) > 0.42))):
+            return True
+    return False
+
+
+def _faint_sharps(layers, rows):
+    """Check two faint sharps at a pitch with clear sharps on other staves."""
+    if not layers.get('_handwritten_page') or any(s.get('number') for s in layers['staves']):
+        return
+    counts = Counter(round(n['place']) for row in rows.values() for n in row if n.get('sign') == 1)
+    for index, row in rows.items():
+        staff = layers['staves'][index]
+        space = staff['space']
+        if not np.isfinite(space) or space < 12:
+            continue
+        local = Counter(round(n['place']) for n in row if n.get('sign') == 1)
+        matches = defaultdict(list)
+        for note in row:
+            place = round(note['place'])
+            if (counts[place] - local[place] < 2 or note.get('sign') is not None or note.get('hollow')
+                    or len(note['stems']) != 1 or note['stems'][0]['direction'] != 'up'
+                    or note['cx'] < staff.get('x0', 0) + 4 * space
+                    or any(n is not note and abs(n['cx'] - note['cx']) < 2.4 * space for n in row)):
+                continue
+            matches[place].append(note)
+        for group in matches.values():
+            if len(group) < 2:
+                continue
+            confirmed = [n for n in group if _small_sharp(layers, staff, n)]
+            if len(confirmed) >= 2:
+                for note in confirmed:
+                    note['sign'] = 1
+
+
 def repeated(layers, heads):
     """Check small signs with two other occurrences on the staff."""
     if 'grey' not in layers:
@@ -560,6 +613,7 @@ def repeated(layers, heads):
     rows = defaultdict(list)
     for h in heads:
         rows[h['staff']].append(h)
+    _faint_sharps(layers, rows)
     for index, row in rows.items():
         staff = layers['staves'][index]
         if staff['space'] < 10 or not np.isfinite(staff['space']):
