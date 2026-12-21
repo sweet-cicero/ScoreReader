@@ -1530,6 +1530,11 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 if ch in ('Ó', '”') and abs(sign['wide'] - 0.455 * size) < 0.002 * size:
                     music.extend(dict(sign, kind='bar', x=sign['x'] + offset * size) for offset in (0.2155, 0.38))
                     continue
+                if ch in ('(', ')') and abs(sign['wide'] - 0.165 * size) < 0.002 * size:
+                    # Encore puts the parentheses one staff space below the pitch baseline.
+                    side = '\ue26a' if ch == '(' else '\ue26b'
+                    parentheses.append(dict(sign, text=side, y=sign['y'] - 0.25 * size))
+                    continue
                 if ch == '{' and abs(sign['wide'] - 0.126 * size) < 0.002 * size:
                     music.extend(dict(sign, kind='repeat dot', y=sign['y'] - offset * size) for offset in (0.632, 0.37))
                     continue
@@ -1554,6 +1559,10 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if accidental:
                 kind = accidental
                 sign['parentheses'] = True
+        # An explicit font map can identify the natural but omit its parentheses.
+        if (kind == 'natural' and text in ('N', '\uf04e')
+                and any(abs(sign['wide'] - width * sign['size']) < 0.002 * sign['size'] for width in (0.435, 0.664))):
+            sign['parentheses'] = True
         if (name.split('+')[-1] == 'Anastasia' and text == 'Á'
                 and abs(sign['wide'] - 0.30 * sign['size']) < 0.01 * sign['size']):
             kind = 'pitch strokes'
@@ -1589,7 +1598,7 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if kind in HEADS and name.split('+')[-1] == 'Anastasia':
                 sign['encore'] = True
             music.append(dict(sign, kind=kind))
-    # SMuFL uses separate glyphs on the pitch line for the parentheses of a cautionary accidental.
+    # Check both sides at the pitch of the accidental.
     if parentheses:
         for s in music:
             if s['kind'] not in ('sharp', 'flat', 'natural'):

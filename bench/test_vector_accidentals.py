@@ -389,6 +389,26 @@ class VectorAccidentalsTest(unittest.TestCase):
                     self.assertIn('[r:()2]', to_abc(result['parts']))
                     self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
 
+    def test_font_map_names_only_the_natural(self):
+        for advance, enclosed in [(0.435, True), (0.663, True), (0.665, True), (0.198, False)]:
+            char = dict(text='N', fontname='F0', x0=84, x1=84 + 20 * advance, size=20,
+                        y0=0, bottom=110, matrix=(1, 0, 0, 1, 0, 0))
+            with patch.object(vector, '_font_glyph_maps', return_value={'F0': ({78: 'natural'}, None)}):
+                signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+            self.assertEqual(bool(signs[0].get('parentheses')), enclosed)
+
+    def test_encore_parentheses_around_a_natural(self):
+        chars = [dict(text=ch, fontname='Anastasia', x0=x, x1=x + width, size=20, y0=0,
+                      bottom=y, matrix=(1, 0, 0, 1, 0, 0))
+                 for ch, x, width, y in [('n', 90, 3.5, 110), ('(', 86.7, 3.3, 115), (')', 93.5, 3.3, 115)]]
+        for group, expected in [(chars, True), (chars[:2], False), (chars[:2] + [dict(chars[2], bottom=110)], False)]:
+            signs, _, _ = vector._signs(SimpleNamespace(chars=group))
+            natural, = [s for s in signs if s['kind'] == 'natural']
+            self.assertEqual(bool(natural.get('parentheses')), expected)
+            result = _page([*signs, _sign('head black', 98, 110)])
+            self.assertEqual('parentheses="yes"' in result['musicxml'], expected)
+            self.assertEqual('[r:()1]' in to_abc(result['parts']), expected)
+
     def test_parentheses_by_font(self):
         for font, text, expected in [
             ('ABCDEF+Maestro', 'a', 'sharp'), ('Maestro', '[', 'sharp'), ('Maestro', 'A', 'flat'),

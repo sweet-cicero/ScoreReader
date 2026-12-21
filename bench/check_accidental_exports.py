@@ -22,6 +22,10 @@ def _editorial(item):
     return 'editorial', item['mark'], item['placement'], bool(item.get('parentheses'))
 
 
+def _prefix(mark, parentheses):
+    return ('parenthesized', mark) if parentheses else mark
+
+
 def _xml_signs(text):
     """Read explicit accidentals and pitch alterations on the same XML note."""
     signs = defaultdict(Counter)
@@ -44,7 +48,7 @@ def _xml_signs(text):
                             onset = cursor
                             cursor += Fraction(int(el.findtext('duration')), divisions)
                         route = (i, j, voice, onset)
-                    kinds = [el.findtext('accidental')] if el.find('accidental') is not None else []
+                    kinds = [_prefix(item.text, item.get('parentheses') == 'yes') for item in el.findall('accidental')]
                     for item in el.findall('notations/accidental-mark'):
                         kinds.append(_editorial(dict(mark=item.text, placement=item.get('placement'),
                                                      parentheses=item.get('parentheses') == 'yes')))
@@ -80,7 +84,7 @@ def _abc_signs(parsed):
                     route = (part, j, number, onset)
                     if grace:
                         route = _grace_route(route, order)
-                    kinds = [note['accidental']] if 'accidental' in note else []
+                    kinds = [_prefix(note['accidental'], note.get('parentheses'))] if 'accidental' in note else []
                     kinds.extend(_editorial(item) for item in note.get('accidental_marks', ()))
                     for kind in kinds:
                         pitch = kind, note['step'], note['octave'], note['alter']
@@ -196,7 +200,8 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
             continue
         _, _, index, route = min(near)
         _, event = locations.pop(index)
-        kind = _editorial(label) if label.get('editorial') else label['mark']
+        kind = (_editorial(label) if label.get('editorial')
+                else _prefix(label['mark'], label.get('parentheses')))
         expected = kind, label['step'], label['octave'], label['alter']
         part, bar, voice, onset, *grace_order = route
         if grace_order:
@@ -209,8 +214,12 @@ def compare(labels: list, page: dict, parsed_abc: dict, *, source_position=None)
             for key in routes:
                 abc_route = (*key[:2], None, *key[3:])
                 pitches = signs[abc_route if name == 'abc' and abc_route in signs else key]
-                if pitches[expected]:
-                    pitches[expected] -= 1
+                target = expected
+                if not pitches[target] and 'parentheses' not in label and not label.get('editorial'):
+                    # A pitch-only reference may omit the shape of the sign.
+                    target = (_prefix(label['mark'], True), *expected[1:])
+                if pitches[target]:
+                    pitches[target] -= 1
                 else:
                     failed[name] = [list(map(str, pitch)) for pitch in pitches.elements()]
             if name not in failed:

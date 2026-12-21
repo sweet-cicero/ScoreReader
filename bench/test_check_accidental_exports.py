@@ -34,6 +34,19 @@ class ExportPitchTest(unittest.TestCase):
         self.page = dict(vec_staves=[dict(system=0, number=0, lines=[88, 94, 100, 106, 112])],
                          parts=[[self.bar]], musicxml=_xml(_note('F', 4, 1, 'sharp')))
 
+    def test_courtesy_sign_needs_parentheses_in_both_exports(self):
+        plain = self.page['musicxml']
+        enclosed = plain.replace('<accidental>', '<accidental parentheses="yes">')
+        for xml, abc, passed in [(plain, '^F', (0, 0)), (enclosed, '^F', (1, 0)),
+                                 (plain, '[r:()1]^F', (0, 1)), (enclosed, '[r:()1]^F', (1, 1))]:
+            self.page['musicxml'] = xml
+            parsed = _abc(abc)
+            counts, _ = compare([dict(self.label, parentheses=True)], self.page, parsed)
+            self.assertEqual((counts['xml'], counts['abc']), passed)
+            counts, _ = compare([dict(self.label, parentheses=False)], self.page, parsed)
+            self.assertEqual((counts['xml'], counts['abc']), tuple(1 - value for value in passed))
+            self.assertEqual(compare([self.label], self.page, parsed)[0]['both'], 1)
+
     def test_pitch_and_explicit_natural(self):
         self.bar['notes'].append(dict(self.head, x=130, onset=1))
         self.page['musicxml'] = _xml(_note('F', 4, 1, 'sharp') + _note('F', 4, 0, 'natural'))

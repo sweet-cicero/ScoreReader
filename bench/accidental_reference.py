@@ -21,10 +21,23 @@ _NAMES = 'CDEFGAB'
 _BOTTOM_LINE_CLEFS = {'NWC2STDA', 'Vivo', 'Sonata'}
 
 
+def _courtesy(font, code, width):
+    """Identify a sign with both parentheses in one glyph."""
+    symbol = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
+    if font == 'Maestro':
+        return symbol in 'ANa[{' or code in (0x201C, 0x39C, 0xF8E5)
+    if font == 'MaestroSubset':
+        return code == 0xFFFD and round(width * 1000) == 435
+    if font == 'FinaleMaestro':
+        return 0xF5D5 <= code <= 0xF5D7
+    return font in ('Petrucci', 'EngraverFontExtras', 'EngraverFontSet') and symbol in 'ANa'
+
+
 def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
     """Collect visible signs, heads and the reference line of each clef."""
     aliases = _subset_fonts(spans)
     glyphs, clefs = {}, []
+    sides, prefixes = defaultdict(list), []
     tenors, octave_marks = [], []
     for run in spans:
         name, size = run['font'], run['size']
@@ -39,9 +52,16 @@ def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
         for code, _, (x, y), box in run['chars']:
             if font == 'NWC2STDA' and code == ord('M'):
                 octave_marks.append((x, y))
-            kind = _glyph(font, code, (box[2] - box[0]) / size)
+            width = (box[2] - box[0]) / size
+            if enclosed is not None:
+                if font == 'Anastasia' and code in (40, 41) and abs(width - 0.165) < 0.002:
+                    sides[font, code == 40].append((box[2] if code == 40 else x, y - size / 4))
+                elif code in (0xE26A, 0xE26B):
+                    sides[font, code == 0xE26A].append((box[2] if code == 0xE26A else x, y))
+            kind = _glyph(font, code, width)
             if not kind:
                 continue
+            left = x
             x = (x + box[2]) / 2
             if kind in ('treble', 'bass'):
                 # A G clef encircles G4. A bass clef puts two dots around F3.
@@ -56,9 +76,21 @@ def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
             elif kind == 'head' or kind in _ALTERS:
                 key = kind, round(x, 2), round(y, 2)
                 glyphs[key] = (x, y, size, font)
-                symbol = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
-                if enclosed is not None and font in ('Maestro', 'Petrucci') and symbol in 'AN[':
-                    enclosed.add(key)
+                if enclosed is not None and kind in _ALTERS:
+                    if _courtesy(font, code, width):
+                        enclosed.add(key)
+                    else:
+                        prefixes.append((key, font, left, box[2], y, size))
+    # A PDF can draw the two parentheses in any order.
+    for key, font, left, right, y, size in prefixes:
+        if sides and all(any(abs(b - y) < 0.04 * size and abs(a - edge) < 0.075 * size
+                             for a, b in sides.get((font, start), ()))
+                         for start, edge in ((True, left), (False, right))):
+            enclosed.add(key)
+        # An arrow can cover a second print of the same sign in parentheses.
+        if key[0] in _ARROWS and any(kind == _ARROWS[key[0]] and abs(x - key[1]) < 0.06 * size
+                                     and abs(z - key[2]) < 0.06 * size for kind, x, z in enclosed):
+            enclosed.add(key)
     # A tenor sings the written treble pitch one octave lower. Require a printed cue.
     labeled = set()
     for i, (x, y, size, pitch, font) in enumerate(clefs):
@@ -308,6 +340,8 @@ def pitch_labels(marks: list[dict], spans: list[dict], page=None, *, key_acciden
         labels.append(dict(mark=name, x=m['x'], y=m['y'], target_x=m['target_x'], target_y=m['target_y'],
                            step=step, octave=octave, alter=_ALTERS[name], clef_pitch=clef,
                            clef_y=line, size=round(head[2], 2)))
+        if key in enclosed:
+            labels[-1]['parentheses'] = True
         if small:
             labels[-1]['small_head'] = True
     return labels, skipped

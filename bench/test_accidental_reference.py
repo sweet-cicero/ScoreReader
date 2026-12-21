@@ -18,6 +18,23 @@ class AccidentalTimingTest(unittest.TestCase):
                       symbol('b', 132, 80, 20), symbol('œ', 140, 80, 20)]
         self.flat = dict(mark='flat', x=132, y=80, target_x=140, target_y=80)
 
+    def test_courtesy_sign_with_separate_parentheses(self):
+        for font, left, right, sign, y in [('Anastasia', '(', ')', 'n', 85),
+                                           ('Leland', '\ue26a', '\ue26b', '\ue261', 80)]:
+            def piece(ch, x, base):
+                return dict(font=font, size=20, chars=[(ord(ch), 0, (x, base), (x, 68, x + 3.3, base))])
+
+            parts = [piece(right, 135.3, y), piece(sign, 132, 80), piece(left, 128.7, y)]
+            for brackets, expected in [(parts, True), (parts[:2], False)]:
+                enclosed = set()
+                _anchors(brackets, enclosed=enclosed)
+                self.assertEqual(('natural', 133.65, 80) in enclosed, expected)
+
+    def test_courtesy_sign_with_a_single_glyph(self):
+        label = dict(self.flat, mark='natural')
+        labels, _ = pitch_labels([label], [*self.spans[:2], symbol('N', 132, 80, 20), self.spans[-1]])
+        self.assertTrue(labels[0]['parentheses'])
+
     def test_ison_letter_centers_over_one_attack(self):
         cue = dict(ison=True, step='B', mark='flat', target_y=55, clef_pitch='G4', clef_y=85)
         labels = [dict(cue, target_x=x) for x in (144, 110)]
