@@ -377,6 +377,37 @@ def _handwritten_flags(layers, staff, row):
                 n['stems'][0]['parallel_beams'] = True
 
 
+def _crossing_slurs(row, space):
+    """Find isolated eighth notes that precede a printed accidental."""
+    for before, note, after in zip(row, row[1:], row[2:]):
+        if (after.get('sign') is None or note.get('hollow') or note.get('dot')
+                or note.get('tails') != {'up': 1} or len(note.get('stems', ())) != 1
+                or note['stems'][0]['direction'] != 'up' or note.get('flag_ink')
+                or abs(round(note['place']) - round(after['place'])) != 1):
+            continue
+        if all(2.4 * space < abs(other['cx'] - note['cx']) < 5.5 * space
+               and not any(other.get('tails', {}).values()) for other in (before, after)):
+            yield note
+
+
+def _thin_arc(bare, stem, space):
+    """Check for a thin curve across both sides of the upper stem tip."""
+    x, y = stem.get('x'), stem.get('end')
+    if x is None or y is None or x < 1.5 * space or y < 0.35 * space:
+        return False
+    heights = []
+    for low, high in ((-1.5, -0.25), (0.25, 1.5)):
+        band = bare[round(y - 0.33 * space):round(y + 0.8 * space),
+                    round(x + low * space):round(x + high * space)]
+        if band.shape[1] < space or not band.size:
+            return False
+        widths = np.count_nonzero(band, axis=0)
+        if widths.min() == 0 or widths.max() > 0.3 * space:
+            return False
+        heights.append(np.median(np.nonzero(band)[0]))
+    return abs(heights[0] - heights[1]) < 0.4 * space
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -384,10 +415,19 @@ def _unbarred(layers, heads, bars, rests):
         return
     ensemble = {s.get('system') for s in layers['staves'] if s.get('number', 0)}
     for i, staff in enumerate(layers['staves']):
-        if (staff.get('system') in ensemble
-                or not np.isfinite(staff['space']) or staff['space'] < 10):
+        if not np.isfinite(staff['space']) or staff['space'] < 10:
             continue
         row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        if layers.get('crisp_page'):
+            for note in _crossing_slurs(row, staff['space']):
+                if _thin_arc(layers['bare'], note['stems'][0], staff['space']):
+                    note['tails']['up'] = 0
+                    # The stem classifier and the beam check both saw the same slur.
+                    stem = note['stems'][0]
+                    stem.update(marks=[], beam_only=False)
+                    note['crossing_slur'] = True
+        if staff.get('system') in ensemble:
+            continue
         if layers.get('_handwritten_page'):
             for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                 _handwritten_flags(layers, staff, [h for h in row if low < h['cx'] < x])

@@ -23,6 +23,33 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_slur_crosses_a_quarter_stem_before_a_natural(self):
+        def count(thickness=3, left=132, sign=0, flags=0):
+            notes = [head(90, -1, True, flags), head(160, -2, True, 1), head(230, -3, True)]
+            notes[1]['stems'][0].update(x=170, end=90, stemnet=(0.04, 0.95, 0.01), beam_only=True)
+            notes[2]['sign'] = sign
+            bare = np.zeros_like(self.ink)
+            cv2.line(bare, (170, 90), (170, 160), 1, 2)
+            cv2.line(bare, (left, 90), (208, 95), 1, thickness)
+            layers = dict(self.layers, bare=bare, crisp_page=True)
+            beams.restore(layers, notes, {0: [32, 430]}, [], None)
+            stem = notes[1]['stems'][0]
+            if not notes[1]['tails']['up']:
+                from fractions import Fraction
+                from scorereader.grammar import event_log_likelihood
+
+                event = dict(voice=1, length=Fraction(1), head=notes[1], stem_x=170, stemnet=stem['stemnet'])
+                self.assertLess(event_log_likelihood(event, Fraction(1, 2)),
+                                event_log_likelihood(event, Fraction(1)) - 3)
+            self.assertEqual(stem['beam_only'], bool(notes[1]['tails']['up']))
+            return notes[1]['tails']['up']
+
+        self.assertEqual(count(), 0)
+        self.assertEqual(count(thickness=9), 1)
+        self.assertEqual(count(left=170), 1)
+        self.assertEqual(count(sign=None), 1)
+        self.assertEqual(count(flags=1), 1)
+
     def setUp(self):
         self.ink = np.zeros((300, 520), np.uint8)
         self.staff = {'space': 20, 'rows': [100, 120, 140, 160, 180]}

@@ -136,7 +136,11 @@ def event_log_likelihood(event: dict, dur: Fraction) -> float:
         if nn is None or float(nn['kind'][0]) < 0.65:
             score -= 1.5
 
-    stem_probs = event.get('stemnet')
+    # A slur at the stem tip can give a high flag score in both classifiers.
+    crossing = head.get('crossing_slur') and has_stem and d0 == 1
+    if crossing and dur < 1:
+        return -8.5
+    stem_probs = None if crossing else event.get('stemnet')
     if (stem_probs is not None or nn is not None) and want_kind == 'filled' and has_stem:
         base_d = _base_duration(dur)
         if base_d == Fraction(1):
