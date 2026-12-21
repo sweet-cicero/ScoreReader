@@ -858,8 +858,8 @@ def _ison_unison(head: dict, space: float) -> bool:
     left, right = sorted(stems, key=lambda s: s['x'])
     return (left['direction'] == 'down' and right['direction'] == 'up'
             and left['x'] < head['cx'] < right['x']
-            and 0.65 * space <= right['x'] - left['x'] <= 1.45 * space
-            and all(not s.get('lost') and s.get('slim', 0) >= space
+            and 0.65 * space <= right['x'] - left['x'] <= 1.6 * space
+            and all(not s.get('lost') and s.get('slim', 0) >= 0.85 * space
                     and any(m.get('beam') and m.get('witness') for m in s.get('marks', ())) for s in stems))
 
 
@@ -930,12 +930,13 @@ def stemless_isons(staves: list[dict], heads: list[dict],
                 # When the pitches differ by a second, the lower cue can move to the right.
                 second = steps == 1 and -1.6 < offset <= -0.5
                 # A whole or half note below a rest can precede the first sung quarter note.
-                pickup = (h is line[0] and note is melody[0] and steps == 0
-                          and 2.4 <= offset < 5.5 and not note['hollow'])
                 rest_x = None
-                if pickup:
-                    rest_x = next((r['x'] for r in rests or () if r['staff'] == i and r.get('length') == 1
-                                   and abs(r['x'] - h['cx']) < 2 * sp), None)
+                if steps == 0 and 2.4 <= offset < 5.5 and not note['hollow']:
+                    left = max((x for x in bars.get(i, ()) if x < h['cx']), default=staff['x0'])
+                    # The cue and the first melody note must start the measure after the rest.
+                    if not any(left < n['cx'] < note['cx'] and n is not h for n in line):
+                        rest_x = next((r['x'] for r in rests or () if r['staff'] == i and r.get('length') == 1
+                                       and left < r['x'] < note['cx'] and -3 * sp < r['x'] - h['cx'] < 2 * sp), None)
                 if not (unison or below or second or rest_x is not None):
                     continue
                 if any(min(h['cx'], note['cx']) < x < max(h['cx'], note['cx']) for x in bars.get(i, ())):
@@ -970,7 +971,12 @@ def stemless_isons(staves: list[dict], heads: list[dict],
                 i = h['staff']
                 marks[i].append(dict(x=h['cx'], unison=True, head=h))
             stem = next(s for s in h['stems'] if s['direction'] == 'up')
-            replacements[id(h)] = dict(replacements.get(id(h), h), stems=[stem])
+            note = dict(replacements.get(id(h), h), stems=[stem])
+            # A slur can cross the upper stem. Check the lower stem before adding a flag.
+            if (h.get('stemnet_nomark_01') == 'up' and h.get('tails') == {'up': 1, 'down': 0}
+                    and not any(s.get('marks') for s in h['stems'])):
+                note['tails'] = {'up': 0, 'down': 0}
+            replacements[id(h)] = note
             in_unison = True
         elif in_unison:
             if id(h) not in cues and id(h) not in partners:

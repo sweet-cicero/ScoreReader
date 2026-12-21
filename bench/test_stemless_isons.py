@@ -159,6 +159,30 @@ class StemlessIsonTest(unittest.TestCase):
         self.assertEqual([m['x'] for m in cues[2]], [35])
         self.assertNotIn(cue, melody)
 
+    def test_pickup_after_a_barline_needs_a_rest_in_that_measure(self):
+        self.staves.append(self.staves[0])
+        cue = head(2, 220, stem=False)
+        self.heads.extend([head(2, 90), cue, head(2, 275)])
+        rests = [dict(staff=2, x=168, length=1)]
+        melody, cues = stemless_isons(self.staves, self.heads, {2: [140]}, rests)
+        self.assertEqual([m['x'] for m in cues[2]], [168])
+        self.assertNotIn(cue, melody)
+        for bars in ({2: [183]}, {2: [230]}, {}):
+            melody, _ = stemless_isons(self.staves, self.heads, bars, rests)
+            self.assertIn(cue, melody)
+
+    def test_a_slur_across_one_unison_stem_does_not_shorten_a_quarter(self):
+        self.double_stem(2)
+        self.double_stem(3)
+        self.heads[5]['cx'] -= 10
+        note = self.heads[2]
+        note.update(tails=dict(up=1, down=0), stemnet_nomark_01='up')
+        for marked in (False, True):
+            note['stems'][0]['marks'] = [dict(beam=True)] if marked else []
+            melody, _ = stemless_isons(self.staves, self.heads, {})
+            self.assertEqual(melody[1]['tails']['up'], int(marked))
+            self.assertEqual(note['tails']['up'], 1)
+
     def test_opposing_beams_confirm_short_unison_stems(self):
         for n in (2, 3):
             self.double_stem(n)
@@ -174,6 +198,20 @@ class StemlessIsonTest(unittest.TestCase):
         self.heads[2]['stems'][0]['marks'] = []
         _, cues = stemless_isons(self.staves, self.heads, {})
         self.assertEqual(cues, {})
+
+    def test_both_short_stems_must_touch_a_beam(self):
+        self.double_stem(3)
+        self.heads[5]['cx'] -= 10
+        h = self.heads[3]
+        h['tails'] = dict(up=1, down=1)
+        h['stems'][0]['x'] += 10
+        for stem in h['stems']:
+            stem.update(slim=19, marks=[dict(beam=True, witness=True)])
+        _, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertTrue(cues[0][1]['unison'])
+        h['stems'][1]['marks'] = []
+        _, cues = stemless_isons(self.staves, self.heads, {})
+        self.assertFalse(cues)
 
     def test_a_natural_before_a_unison_cue_applies_to_both_parts(self):
         self.heads[0].update(place=-6, sign=0)
