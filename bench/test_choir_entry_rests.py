@@ -50,6 +50,26 @@ class ChoirEntryRestTest(unittest.TestCase):
         self.assertEqual(solo['notes'][0]['onset'], Fraction(1, 2))
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
 
+    def test_shared_quarter_rest_before_both_parts_enter(self):
+        def read(central=True, silence=4, first=100, edge=30):
+            notes = [dict(x=x, voice=v, onset=Fraction(i), length=Fraction(1))
+                     for i, x in enumerate([first, 130, 160]) for v in (1, 2)]
+            notes.append(dict(notes[3]))
+            active = dict(notes=notes)
+            silent = dict(notes=[], rests=[dict(x=120, onset=0, length=silence, voice=1)])
+            parts = [(dict(index=i, gap=6), bar, [edge, 200]) for i, bar in enumerate([active, silent])]
+            rests = {0: {70: Fraction(1)}}
+            vector._paired_pauses(parts, rests if central else {}, rests)
+            return active
+
+        bar = read()
+        self.assertEqual([n['onset'] for n in bar['notes']], [1, 1, 2, 2, 3, 3, 2])
+        self.assertEqual(bar['rests'], [dict(x=70, voice=1, length=1, onset=0)])
+        for options in (dict(central=False), dict(silence=2), dict(first=70), dict(edge=90)):
+            bar = read(**options)
+            self.assertNotIn('rests', bar)
+            self.assertEqual(bar['notes'][0]['onset'], 0)
+
     def test_opening_eighth_rest_opposite_a_silent_measure(self):
         staves = [dict(x0=30, x1=380, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

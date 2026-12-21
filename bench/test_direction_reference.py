@@ -319,6 +319,34 @@ class DirectionReferenceTest(unittest.TestCase):
         for ambiguous in (pair[:-1], dotted[:-1], pair + [_symbol('j', 86, 67)]):
             self.assertEqual(assignments([self.level], self.spans + ambiguous, paths), [])
 
+    def test_two_heads_share_the_upper_stem_above_a_lower_voice(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 1), (100, 80, 1), (100, 85, 1), (130, 75, 1), (130, 95, 1)]
+        strokes = [(103, 55, 79), (97, 86, 100), (133, 60, 75), (127, 95, 110)]
+        chords = {}
+
+        def times(notes, lines, dots=()):
+            return [beat for _, _, beat, _ in _attacks(notes, lines, [], [], 5, True, [], dots, chords=chords)]
+
+        self.assertEqual(times(heads, strokes), [0, 1])
+        self.assertEqual(chords, {(100, 70): 1, (100, 80): 1, (100, 85): 2})
+        self.assertEqual(times(heads, strokes, [(106, y, 0) for y in (70, 80, 87.5)]), [0, 1.5])
+        self.assertEqual(times(heads, strokes[1:]), [])
+        self.assertEqual(times(heads, strokes[:1] + strokes[2:]), [])
+        self.assertEqual(times([(100, 70, 2)] + heads[1:], strokes), [])
+
+    def test_lower_pair_with_a_shared_pitch_only_labels_the_separate_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 1), (100, 70, 1), (100, 85, 1), (130, 75, 1), (130, 95, 1)]
+        lines = [(103, 55, 69), (97, 71, 100), (133, 60, 75), (127, 95, 110)]
+        chords = {}
+        events = list(_attacks(heads, lines, [], [], 5, True, [], [], chords=chords))
+        self.assertEqual([beat for _, _, beat, _ in events], [0, 1])
+        self.assertEqual(chords, {(100, 85): 2})
+        self.assertEqual(list(_attacks(heads, lines + [(97, 70, 101)], [], [], 5, True, [], [])), [])
+
     def test_a_half_note_can_share_a_pitch_with_a_whole_note(self):
         from bench.direction_reference import _attacks
 

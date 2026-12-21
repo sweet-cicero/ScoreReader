@@ -2811,6 +2811,24 @@ def _paired_pauses(parts: list[tuple[dict, dict, list]], centered: dict, printed
                 break
             candidates.append(current)
 
+    # A whole rest in the other part gives no start column for the singers.
+    if len(parts) < 2 or len(candidates) != 1:
+        return
+    rest = candidates[0]
+    if rest.onset or not rest.centered or rest.bar.get('rests'):
+        return
+    for staff, bar, edges in parts:
+        if bar is rest.bar:
+            space = staff['gap']
+            continue
+        pauses = bar.get('rests', ())
+        if bar['notes'] or len(pauses) != 1 or pauses[0]['length'] != 4:
+            return
+    entry = [n for n in rest.bar['notes'] if not n['onset']]
+    if ({n['voice'] for n in entry} == {1, 2} and all(n['x'] - rest.x > space for n in entry)
+            and max(n['x'] for n in entry) - min(n['x'] for n in entry) < 0.75 * space):
+        rest.bar['rests'] = _held_rests(rest.bar['notes'], [], {rest.x: rest.length}, space)
+
 
 def _dotted_half_rest(bar: dict, staff: dict, dotted: dict) -> None:
     """Keep a dotted half rest when the notes confirm a three-beat measure."""

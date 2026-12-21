@@ -576,12 +576,28 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 1:
             group = group[:1]
         octave = _lower_octave(x, group, strokes, space)
-        if len(group) > 2:
-            if not octave:
-                return
+        divided = None
+        if octave:
             stems.append(octave)
             lower_y = group[-1][0]
             group = group[:2]
+        elif len(group) > 2:
+            # Two voices can print three heads. The longer stem touches the middle head.
+            if not split or len(group) != 3 or len(stems) != 1:
+                return
+            upper = stems[0][0] < x
+            pair = group[:2] if upper else group[1:]
+            divided = _one_stem(x, pair, strokes, space, True)
+            if not divided or (divided[0] > x) != upper:
+                return
+            if chords is not None:
+                for j, (y, _) in enumerate(group):
+                    # Leave the voice of a shared pitch open.
+                    if sum(abs(other - y) < 0.25 * space for other, _ in group) == 1:
+                        chords[round(x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
+            middle_y = group[1][0]
+            stems.append(divided)
+            group = [group[0], group[2]]
         together = next_onsets[0] == next_onsets[1]
         common = False
         if x in offset:
@@ -647,6 +663,15 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
+        if divided:
+            dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
+            if len(dots) == 3:
+                if (abs(dots[1][1] - middle_y) > 0.7 * space
+                        or abs(dots[1][0] - dots[0 if upper else 2][0]) > 0.25 * space):
+                    return
+                signs.remove(dots[1])
+            elif any(abs(dot[1] - middle_y) < 0.7 * space for dot in dots):
+                return
         if octave:
             # A dot on each lower pitch changes the duration of that voice only once.
             duplicate = [s for s in signs if not s[2] and abs(s[1] - lower_y) < 0.7 * space]
