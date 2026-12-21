@@ -59,6 +59,18 @@ class VectorAccidentalsTest(unittest.TestCase):
             self.assertEqual((note['accidental'], note['alter'], note['ison_x']), (kind, alter, 83))
             self.assertFalse(any(n.get('accidental_marks') for n in result['notes']))
 
+    def test_small_flat_above_a_beamed_note(self):
+        char = dict(text='i', fontname='Maestro', x0=102, x1=105.12, size=20, y0=0, bottom=95,
+                    matrix=(1, 0, 0, 1, 0, 0))
+        signs, _, _ = vector._signs(SimpleNamespace(chars=[char]))
+        result = _page([_sign('head black', 94, 110), _sign('head black', 106, 107.5), *signs])
+        note, = [n for n in result['notes'] if n.get('accidental_marks')]
+        self.assertEqual((note['step'], note['alter']), ('C', 0))
+        self.assertNotIn('accidental', note)
+        self.assertIn('<accidental-mark placement="above">flat</accidental-mark>', result['musicxml'])
+        self.assertIn('"^♭"', to_abc(result['parts']))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_editorial_signs_above_a_chord_and_below_a_note(self):
         result = _page([
             _sign('sharp', 90, 88, 4, 16), _sign('head black', 90, 110), _sign('head black', 90, 115),

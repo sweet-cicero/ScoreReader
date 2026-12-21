@@ -1543,6 +1543,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 width = {'a': 0.480, 'A': 0.436, 'N': 0.435}[ch]
                 if abs(sign['wide'] - width * sign['size']) <= 0.002 * sign['size']:
                     family = 'Maestro'
+            # This small glyph uses the full staff font size. It can sit above a slur.
+            if family == 'Maestro' and ch == 'i' and abs(sign['wide'] - 0.156 * sign['size']) < 0.002 * sign['size']:
+                kind = 'editorial flat'
             accidental = PARENTHESIZED.get(family, {}).get(ch)
             if family == 'Maestro' and ch in _MAESTRO_COURTESIES:
                 mark, width = _MAESTRO_COURTESIES[ch]
@@ -2290,7 +2293,9 @@ def _editorial_signs(signs, heads, staves, note_pairs) -> None:
     """Keep an accidental above or below a note separate from the prefix that sets its pitch."""
     used = {id(s) for h in heads for s in h.get('local_signs', ())}
     for sign in signs:
-        if sign['kind'] not in ('sharp', 'flat', 'natural') or sign.get('in_key') or sign.get('ison') or id(sign) in used:
+        small_flat = sign['kind'] == 'editorial flat'
+        if (not small_flat and sign['kind'] not in ('sharp', 'flat', 'natural')
+                or sign.get('in_key') or sign.get('ison') or id(sign) in used):
             continue
         x, y = sign['x'] + sign['wide'] / 2, sign['y']
         candidates = []
@@ -2300,11 +2305,11 @@ def _editorial_signs(signs, heads, staves, note_pairs) -> None:
             staff = staves[note['staff']]
             gap = staff['gap']
             dx = abs(note['x'] - x) / gap
-            if dx > 1.1:
+            if dx > (1.2 if small_flat else 1.1):
                 continue
-            # An editorial sign has parentheses or a smaller type size than a full staff sign.
+            # A font can supply a small glyph or scale down a standard sign.
             size = sign['size'] / gap
-            if not 2.8 <= size <= (4.3 if sign.get('parentheses') else 3.65):
+            if not 2.8 <= size <= (4.3 if small_flat or sign.get('parentheses') else 3.65):
                 continue
             offset = (staff['middle'] - y) / gap
             distance = abs(offset - note['place'] / 2)
@@ -2316,7 +2321,8 @@ def _editorial_signs(signs, heads, staves, note_pairs) -> None:
             candidates.append((rank, event, note, side))
         if candidates:
             _, event, note, side = min(candidates, key=lambda c: c[0])
-            item = dict(mark=sign['kind'], placement=side, parentheses=bool(sign.get('parentheses')), x=x, y=y)
+            item = dict(mark='flat' if small_flat else sign['kind'], placement=side,
+                        parentheses=bool(sign.get('parentheses')), x=x, y=y)
             event.setdefault('accidental_marks', []).append(item)
             note['accidental_marks'] = event['accidental_marks']
 

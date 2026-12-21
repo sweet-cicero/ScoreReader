@@ -189,6 +189,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
             return 'coda'
         if ch in ('[', 'a'):
             return 'sharp'
+        if ch == 'i' and abs(width - 0.156) < 0.002:
+            return 'flat'
         if ch == '{' and abs(width - 0.364) < 0.002:
             return 'flat'
         if (code == 0x201C and abs(width - 0.384) < 0.002) or (code == 0x39C and abs(width - 0.435) < 0.002):
@@ -670,6 +672,9 @@ def _classify_signs(signs: list[dict], clefs: list[dict], heads: list[dict]) -> 
     arrows = [s for s in signs if s['mark'] in _ARROWS]
     for sign in sorted(signs, key=lambda s: s['x']):
         x, y, size = sign['x'], sign['y'], sign['size']
+        if sign.pop('_editorial', False):
+            unclear.append(sign)
+            continue
         # A parenthesized accidental can share its printed position with an arrow glyph.
         if any(sign['mark'] == _ARROWS[a['mark']] and abs(x - a['x']) < 0.06 * size
                and abs(y - a['y']) < 0.06 * size for a in arrows):
@@ -824,7 +829,8 @@ def _resolve_signs(unclear: list, local: list, keys: list, signs: list, groups: 
         # These editions put editorial accidentals directly above or below the printed note.
         enclosed = font in ('Maestro', 'Petrucci') and symbol in 'AN['
         key_change = _key_change(sign, signs, clefs, bars)
-        if enclosed or (font == 'Petrucci' and symbol == '#' and not key_change):
+        small_flat = font == 'Maestro' and symbol == 'i'
+        if enclosed or small_flat or (font == 'Petrucci' and symbol == '#' and not key_change):
             targets = [h for h in groups['head'] if abs(x - h['x']) < 0.3 * size
                        and 0.9 < h['size'] / size < 1.5 and (0.45 < (h['y'] - y) / size < 2
                        or (enclosed and -1.5 < (h['y'] - y) / size < -0.4))]
@@ -1096,6 +1102,8 @@ def _page(spans: list[dict], page=None) -> dict:
             if mark in _ACCIDENTALS:
                 symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
                 origins[entry['x'], entry['y'], mark] = font, symbol, width
+                if font == 'Maestro' and symbol == 'i':
+                    entry['_editorial'] = True
             if font == 'Maestro' and code in (ord('['), 0xF05B, ord('{'), 0xF07B, 0x201C, 0x39C, 0xF8E5):
                 entry['_parenthesized'] = True
             if mark == 'tenuto' and font in _LEGACY_FONTS and _above_vowel(entry, spans):

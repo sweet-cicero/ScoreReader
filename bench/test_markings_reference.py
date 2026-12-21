@@ -407,6 +407,14 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([_glyph('FinaleMaestro', code, w) for code, w in
                           [(0xF5D5, 0.432), (0xF5D6, 0.432), (0xF5D7, 0.484)]], ['flat', 'natural', 'sharp'])
 
+    def test_small_flat_above_the_next_note(self):
+        spans = [_run('Maestro', 'œ', x=11), _run('Maestro', 'i', x=19, y=65, width=3.12),
+                 _run('Maestro', 'œ', x=23, y=77.5)]
+        sign, = _page(spans)['marks']
+        self.assertEqual((sign['mark'], sign['target_x'], sign['placement']), ('flat', 25.5, 'above'))
+        self.assertTrue(sign['editorial'])
+        self.assertIsNone(_glyph('Maestro', ord('i'), 0.300))
+
     def test_parenthesized_sharp(self):
         spans = [_run('Maestro', '[', x=12, y=81.1), _run('Maestro', 'œ', x=22)]
         self.assertEqual(_page(spans)['marks'][0]['target_y'], 80)
