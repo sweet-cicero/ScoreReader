@@ -11754,17 +11754,22 @@ def apply_bar_styles(staff: dict, edges: list[float], slots: list[int], bars: li
     dashed = staff.get('dashed_barlines', ())
     doubles = staff.get('double_barlines', ())
     ticks = staff.get('tick_barlines', ())
-    if not dashed and not doubles and not ticks:
+    short = staff.get('short_barlines', ())
+    if not dashed and not doubles and not ticks and not short:
         return
     # The reader excludes the right margin from the interior measure boundaries.
-    if ticks and bars and slots and slots[-1] == len(edges) and not bars[-1].get('repeat_backward'):
-        if any(abs(x - staff['x1']) <= staff['space'] for x in ticks):
-            bars[-1]['bar_style'] = 'tick'
+    if bars and slots and slots[-1] == len(edges) and not bars[-1].get('repeat_backward'):
+        for style, marks in (('tick', ticks), ('short', short)):
+            if any(abs(x - staff['x1']) <= staff['space'] for x in marks):
+                bars[-1]['bar_style'] = style
+                break
     for i, (slot, bar) in enumerate(zip(slots, bars)):
         if slot < 0 or slot >= len(edges) or bar.get('repeat_backward'):
             continue
         if any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in ticks):
             bar['bar_style'] = 'tick'
+        elif any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in short):
+            bar['bar_style'] = 'short'
         elif any(abs(edges[slot] - x) <= 0.45 * staff['space'] for x in dashed):
             bar['bar_style'] = 'dashed'
         elif (not (i + 1 < len(bars) and bars[i + 1].get('repeat_forward'))

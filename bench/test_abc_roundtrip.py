@@ -1974,7 +1974,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             assert el.get('location', 'right') == 'right' and 'ending_stop' not in endings
                             endings.update(ending_stop=True, ending_num=number)
                     if (el.get('location', 'right') == 'right'
-                            and el.findtext('bar-style') in ('dashed', 'light-light', 'tick')):
+                            and el.findtext('bar-style') in ('dashed', 'light-light', 'tick', 'short')):
                         bar_style = el.findtext('bar-style')
                     rep = el.find('repeat')
                     if rep is not None:

@@ -20,6 +20,31 @@ class TickBarsTest(unittest.TestCase):
         for name in ('ink', 'bare'):
             self.layers[name][y-10:y+11, x-1:x+2] = 1
 
+    def short(self, i, x, extra=0):
+        y = self.layers['staves'][i]['rows'][0]
+        for name in ('ink', 'bare'):
+            self.layers[name][y:y + 41 + extra, x:x + 2] = 1
+
+    def test_paired_strokes_to_the_middle_line(self):
+        for i in (0, 1):
+            self.short(i, 217 + i)
+            self.short(i, 549)
+            self.short(i, 335, extra=9)
+            self.tick(i, 420)
+        self.tick(0, 130)
+        self.short(1, 130)
+        edges = bar_lines(self.layers, [])
+        self.assertEqual(edges, {0: [217.5, 420, 549.5], 1: [218.5, 420, 549.5]})
+        bars = [{}, {}, {}]
+        apply_bar_styles(self.layers['staves'][0], edges[0][:2], [0, 1, 2], bars)
+        self.assertEqual([bar['bar_style'] for bar in bars], ['short', 'tick', 'short'])
+
+    def test_short_stem_beside_a_note(self):
+        for i in (0, 1):
+            self.short(i, 345)
+        head = dict(staff=1, x0=343, x1=368)
+        self.assertEqual(bar_lines(self.layers, [head]), {0: [], 1: []})
+
     def test_shared_ticks_and_style(self):
         for i in (0, 1):
             for x in (120, 245, 370, 495):
@@ -62,3 +87,9 @@ class TickBarsTest(unittest.TestCase):
         self.assertIn('C | C |]', to_abc(parts))
         self.assertEqual(check_exports(parts, {}, xml), {})
         self.assertIn('musicxml', check_exports(parts, {}, xml.replace('tick', 'regular')))
+        parts[0][0]['bar_style'] = 'short'
+        xml = musicxml(parts)
+        self.assertIn('<bar-style>short</bar-style>', xml)
+        self.assertIn('C | C |]', to_abc(parts))
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        self.assertIn('musicxml', check_exports(parts, {}, xml.replace('short', 'tick')))
