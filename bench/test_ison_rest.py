@@ -106,3 +106,22 @@ def test_isolated_low_whole_note_stays_in_the_music():
     heads.extend(dict(staff=0, place=0, hollow=False, cx=x, stems=[dict(direction='up')]) for x in (94, 164, 225))
     assert not opening_isons(staves, heads, {}, letters)
     assert len(letters[0]) == 1
+
+
+def test_printed_breves_below_the_melody_need_both_pairs_of_strokes():
+    import numpy as np
+    from scorereader.drone import _printed_breves
+
+    ink = np.zeros((300, 320), np.uint8)
+    layers = dict(staves=[dict(space=20)] * 2, bare=ink)
+    heads = []
+    for i, y in enumerate((80, 220)):
+        heads.append(dict(staff=i, cx=100, cy=y, x0=82, x1=118, place=-6, hollow=True,
+                          stems=[dict(direction='up')] if not i else []))
+        heads.append(dict(staff=i, cx=154, cy=y - 20, place=-4, hollow=False, stems=[dict(direction='up')]))
+        for x in (76, 83, 117, 124):
+            ink[y - 14:y + 15, x] = 1
+    cues = _printed_breves(layers, heads)
+    assert [cues[i][0]['place'] for i in (0, 1)] == [-6, -6]
+    ink[200:, 124] = 0
+    assert not _printed_breves(layers, heads)

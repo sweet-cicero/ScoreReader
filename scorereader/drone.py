@@ -1091,10 +1091,34 @@ def separate_diamonds(staves, heads, cues):
                     break
 
 
+def _printed_breves(layers, heads):
+    """Check the four side strokes of a printed ison below the melody."""
+    from .scan_signs import _plain_breve
+
+    cues = {}
+    for h in heads:
+        if not h.get('hollow') or h.get('dot') or h['place'] > -4.5 or h.get('sign') is not None:
+            continue
+        i = h['staff']
+        space = layers['staves'][i]['space']
+        if (space < 10 or not 1.5 * space < h['x1'] - h['x0'] < 2.3 * space
+                or not _plain_breve(layers['bare'], h['cx'], h['cy'], space)):
+            continue
+        # A nearby natural can supply a false stem on the right side of the breve.
+        if any(not n['hollow'] and n['staff'] == i and n.get('stems')
+               and abs(n['cx'] - h['cx']) < 10 * space and n['place'] > h['place'] for n in heads):
+            cues.setdefault(i, []).append(dict(staff=i, x=h['cx'], place=round(h['place']), head=h))
+    if len(cues) < 2:
+        return {}
+    for row in cues.values():
+        row.sort(key=lambda c: c['x'])
+    return cues
+
+
 def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict]],
                    ends: list[float] | None = None,
                    bars: dict[int, list[float]] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
-    """Detects handwritten diamond-bracketed <o> sustained ison breves on unlettered 1-staff chant pages.
+    """Find printed or handwritten ison breves on chant pages with one staff per system.
 
     Returns (kept_heads, cues_by_staff) where cues_by_staff[staff_idx] is a sorted list of
     {'staff', 'x', 'place', 'head'} cues to be emitted as sustained Ison drone notes.
@@ -1135,6 +1159,11 @@ def diamond_breves(layers: dict, heads: list[dict], letters: dict[int, list[dict
                 opp_cols_d += 1
     if opp_cols_d >= 8:
         return heads, {}
+
+    if (not opp_cols_d and layers.get('crisp_page') and not any(letters.values())
+            and (printed := _printed_breves(layers, heads))):
+        removed = {id(c['head']) for row in printed.values() for c in row}
+        return [n for n in heads if id(n) not in removed], printed
 
     def _after_clef(st_i: int, cx: float, sp: float) -> bool:
         if ends is not None and st_i < len(ends):
