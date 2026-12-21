@@ -898,6 +898,33 @@ def _short_lower_flag(bare, row, upper, lower, space):
                 length=bottom - y, marks=[], beam_only=False)
 
 
+def _clipped_upstem(bare, staff, row, upper, lower):
+    """Check a third at the cut edge of a staff after a dotted half note in each voice."""
+    space = staff['space']
+    edge = staff.get('x1')
+    if (not edge or staff.get('end_bar') or upper['hollow'] or upper.get('dot') or upper.get('sign') is None
+            or any(n.get('tails') != {'down': 0} or not 0 <= edge - n.get('x1', 0) < 0.25 * space
+                   or not 0.25 * space < edge - n['cx'] < 0.8 * space for n in (upper, lower))):
+        return
+    previous = [n for n in row if n['cx'] < upper['cx'] - space]
+    if len(previous) < 2:
+        return
+    x = max(n['cx'] for n in previous)
+    pair = [n for n in previous if x - n['cx'] < 0.5 * space]
+    if (len(pair) != 2 or not all(n['hollow'] and n.get('dot') for n in pair)
+            or {d for n in pair for d in n.get('tails', {})} != {'up', 'down'}):
+        return
+    # A common downstem must connect the two noteheads.
+    a, b = upper.get('y1'), lower.get('y0')
+    if a is None or b is None or b - a < 0.15 * space:
+        return
+    gap = bare[round(a):round(b), max(0, round(upper['cx'] - space)):round(upper['cx'])]
+    if gap.size and np.count_nonzero(~gap.any(axis=1)) >= 0.1 * space:
+        length = round(2.5 * space)
+        return dict(direction='up', x=round(edge), end=round(upper['cy'] - length), length=length,
+                    marks=[], beam_only=False, lost=True)
+
+
 def _signed_thirds(bare, staff, row):
     """Assign the two outer stems to the two notes of a third."""
     space = staff['space']
@@ -956,6 +983,8 @@ def _signed_thirds(bare, staff, row):
         if (not down and not upper['hollow'] and first['direction'] == 'up'
                 and all(n.get('sign') is not None for n in pair) and _outer_stem(bare, upper, space, 'up')):
             down = _outer_stem(bare, lower, space, 'down', reach=1.8)
+        if down and not up:
+            up = _clipped_upstem(bare, staff, row, upper, lower)
         if not up or not down or any(s.get('x') is None or s.get('end') is None for s in (up, down)):
             continue
         if not 0.15 * space < up['x'] - upper['cx'] < space or upper['cy'] - up['end'] < 1.5 * space:

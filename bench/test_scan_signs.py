@@ -1139,6 +1139,28 @@ def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
         assert not list(_flat_halves(sample, staff, row, []))
 
 
+def test_cut_edge_removes_the_upstem_after_a_dotted_half_chord():
+    from scorereader.scan_signs import _signed_thirds
+
+    def read(edge=326, join=False, dotted=True):
+        layers = _scene()
+        ink = layers['bare']
+        staff = dict(layers['staves'][0], x1=edge)
+        upper = dict(_note(layers, 310, 144, 'down'), sign=-1, x1=324, y1=155)
+        lower = dict(_note(layers, 310, 176, 'down'), x1=325, y0=165)
+        upper['stems'] = lower['stems']
+        before = [dict(_note(layers, 150, y, side, True), dot=dotted)
+                  for y, side in ((144, 'up'), (208, 'down'))]
+        cv2.line(ink, (290, 144 if join else 176), (290, 256), 1, 4)
+        _signed_thirds(ink, staff, [*before, upper, lower])
+        return upper['tails'], lower['tails']
+
+    assert read() == ({'up': 0}, {'down': 0})
+    assert read(edge=360)[0] == {'down': 0}
+    assert read(join=True)[0] == {'down': 0}
+    assert read(dotted=False)[0] == {'down': 0}
+
+
 def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
     from scorereader.scan_signs import _flat_strokes
 
