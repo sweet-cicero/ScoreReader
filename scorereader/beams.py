@@ -408,6 +408,66 @@ def _thin_arc(bare, stem, space):
     return abs(heights[0] - heights[1]) < 0.4 * space
 
 
+def _close_beams(bare, left, right, space):
+    """Check the two bands between the stems of adjacent sixteenths."""
+    if (any(n.get('x') is None or n.get('end') is None for n in (left, right))
+            or abs(left['end'] - right['end']) > 0.3 * space):
+        return False
+    a, b = round(left['x'] + 0.4 * space), round(right['x'] - 0.4 * space)
+    top = round(min(left['end'], right['end']) - 0.25 * space)
+    if b - a < space or a < 0 or top < 0 or b > bare.shape[1]:
+        return False
+    patch = bare[top:top + round(2 * space), a:b]
+    if len(patch) < 1.6 * space:
+        return False
+    rows = patch.mean(axis=1)
+    edges = np.flatnonzero(np.diff(np.r_[False, rows >= 0.7, False]))
+    if len(edges) != 4:
+        return False
+    u, v, w, z = edges
+    return (u < 0.5 * space and 0.14 * space < w - v < 0.65 * space
+            and 0.2 * space < min(v - u, z - w) <= max(v - u, z - w) < 0.75 * space
+            and rows[v:w].min() < 0.18)
+
+
+def _divided_beats(bare, row, space):
+    """Read a secondary beam above a quarter and a dotted eighth in the next lower group."""
+    from .paired_notes import _columns
+    from .scan_signs import _outer_stem
+
+    if len(row) != 10 or any(len(h['stems']) != 1 for h in row):
+        return
+    columns = _columns(row, space)
+    if [len(c) for c in columns] != [2, 1, 1, 2, 1, 1, 2]:
+        return
+    first, second, third, next_pair, upper, lower, hold = columns
+    if (not all(h['hollow'] and not h.get('dot') for h in hold)
+            or {h['stems'][0]['direction'] for h in hold} != {'up', 'down'}
+            or any(h['hollow'] or h.get('dot') and group is not next_pair for group in columns[:-1] for h in group)):
+        return
+    high, low = sorted(first, key=lambda h: h['cy'])
+    a, b = sorted(next_pair, key=lambda h: h['cy'])
+    if (high['tails'] != {'up': 1} or low['tails'] != {'up': 0} or second[0]['tails'] != {'up': 1}
+            or third[0]['tails'] != {'up': 2} or not a.get('dot') or not b.get('dot')
+            or a['tails'] != {'up': 1} or b['tails'] != {'down': 1}
+            or upper[0]['tails'] != {'up': 1} or lower[0]['tails'] != {'down': 2}):
+        return
+    if not _close_beams(bare, second[0]['stems'][0], third[0]['stems'][0], space):
+        return
+    # One beam connects two eighths above. A sixteenth ends the lower group.
+    for left, right in ((a, upper[0]), (b, lower[0])):
+        start, end = left['stems'][0], right['stems'][0]
+        if (not any(m.get('beam') and m.get('right') for m in start.get('marks', ()))
+                or not any(m.get('beam') and not m.get('right') for m in end.get('marks', ()))):
+            return
+    down = _outer_stem(bare, low, space, 'down', reach=2.0)
+    if down:
+        low.update(stems=[down], tails={'down': 0})
+        second[0]['tails']['up'] = 2
+        a.update(dot=False, dot_sure=False, dot_near=False)
+        b.update(dot_sure=True)
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -446,6 +506,14 @@ def restore(layers: dict, heads: list[dict], bars: dict, rests: list[dict], beat
         from .scan_fragments import measured
         measured(layers, heads, bars, rests)
         return
+    if layers.get('crisp_page') and layers.get('bare') is not None:
+        for i, staff in enumerate(layers['staves']):
+            if not np.isfinite(staff['space']) or staff['space'] < 10:
+                continue
+            row = [h for h in heads if h['staff'] == i]
+            for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                if not any(r['staff'] == i and left < r['x'] < right for r in rests):
+                    _divided_beats(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
     if not rests:
         return
     for i, staff in enumerate(layers['staves']):

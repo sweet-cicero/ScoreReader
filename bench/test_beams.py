@@ -122,6 +122,34 @@ class BeamTest(unittest.TestCase):
         self.rest['length'] = 1
         self.assertEqual(len(self.read()), 6)
 
+    def test_divided_beats_need_a_lower_stem_and_two_separate_upper_beams(self):
+        bare = np.zeros_like(self.ink)
+        right = [dict(beam=True, right=True)]
+        left = [dict(beam=True, right=False)]
+        notes = [head(50, -1, True, 1), head(50, -3, True),
+                 head(110, 0, True, 1), head(164, 1, True, 2),
+                 head(218, 0, True, 1, True, right), head(218, -2, False, 1, True, right),
+                 head(290, -1, True, 1, marks=left), head(336, -3, False, 2, marks=left),
+                 head(415, -1, True), head(415, -3, False)]
+        for n in notes:
+            n['stems'][0].update(x=n['cx'] + 10, end=56)
+        for n in notes[-2:]:
+            n.update(hollow=True)
+        bare[56:65, 120:175] = 1
+        bare[74:82, 120:175] = 1
+        beams._divided_beats(bare, notes, 20)
+        self.assertEqual(notes[2]['tails'], {'up': 1})
+        bare[170:229, 38:42] = 1
+        bare[65:74, 120:175] = 1
+        beams._divided_beats(bare, notes, 20)
+        self.assertTrue(notes[4]['dot'])
+        bare[65:74, 120:175] = 0
+        beams._divided_beats(bare, notes, 20)
+        self.assertEqual(notes[1]['tails'], {'down': 0})
+        self.assertEqual(notes[2]['tails'], {'up': 2})
+        self.assertFalse(notes[4]['dot'])
+        self.assertTrue(notes[5]['dot'])
+
     def test_secondary_beam(self):
         thick = [{'row': 30, 'right': True, 'far': 1.5, 'thick': 0.68}]
         thin = [{'row': r, 'right': False, 'far': 1.5, 'thick': 0.25} for r in (33, 43)]
