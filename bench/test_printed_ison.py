@@ -10,6 +10,23 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_ison_after_a_unison_starts_with_the_syllable(self):
+        for count in (1, 2):
+            shared = _event(80)
+            unison = [shared, dict(shared, voice=2, stem_x=77)]
+            melody = _event(100, place=0, lyric='word')
+            cues = [_event(113, place=0, whole=True), _event(111, place=-6, whole=True)][:count]
+            for cue in cues:
+                cue['head']['breve'] = True
+            bar = [unison, [melody], list(cues), [_event(150)], [_event(170)]]
+            (mark,), = _drones([bar], [], 5)
+            self.assertEqual(mark['x'], 100)
+            self.assertEqual(mark['place'], cues[-1]['place'])
+            if count == 2:
+                self.assertEqual(mark['second_ison'], cues[0])
+            self.assertEqual(len(bar), 4)
+            self.assertEqual(bar[1], [melody])
+
     def test_upward_run_before_a_quarter_with_a_down_stem(self):
         for place in (2, 4):
             up = dict(_event(90), length=0.25)

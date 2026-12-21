@@ -685,8 +685,12 @@ def _grace_symbols(spans, top, space, vertical):
                 continue
             if _NOTES.get(chr(code)) == 1:
                 heads.append(((x + box[2]) / 2, y, size, code))
-            elif chr(code) in _FLAGS or 0xe240 <= code <= 0xe245:
-                up = _FLAGS[chr(code)] > 0 if chr(code) in _FLAGS else code % 2 == 0
+            elif (chr(code) in _FLAGS or 0xe240 <= code <= 0xe245
+                  or (s['font'] == 'Petrucci' and chr(code) == 'r' and abs((box[2] - x) / size - 0.331) < 0.002)):
+                if 0xe240 <= code <= 0xe245:
+                    up = code % 2 == 0
+                else:
+                    up = chr(code) == 'r' or _FLAGS[chr(code)] > 0
                 on_head = s['font'] == 'Vivo' and abs(x - box[2]) < 0.01
                 flags.append(((x + box[2]) / 2, y, size, code, up, on_head))
     for x, y, size, code in heads:
@@ -703,7 +707,7 @@ def _grace_symbols(spans, top, space, vertical):
                 tip = start if up else end
                 if on_head:
                     tip = y
-                elif chr(flag) in _FLAGS:
+                elif chr(flag) in _FLAGS or chr(flag) == 'r':
                     tip += (0.25 if up else -0.25) * size
                 if abs(tip - b) < 0.1 * size:
                     found.update(((x, y, code), (a, b, flag)))
@@ -761,6 +765,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 clefs.append(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
+                continue
+            elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
+                # The ledger line below a breve does not change the rhythm.
                 continue
             elif font == 'Vivo' and ((ch == '_' and abs(width - 0.5) < 0.002)
                                     or (ch == 'l' and x <= left + 0.1 * space)):

@@ -159,6 +159,25 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual((level['staff'], level['bar'], level['onset']), (0, 0, 3))
         self.assertFalse(assignments([self.level], spans, paths[1:]))
 
+    def test_petrucci_sixteenth_grace_needs_its_own_stem(self):
+        from bench.direction_reference import _grace_symbols
+
+        notes = [(ord('œ'), 0, (100, 80), (100, 76, 103, 80)),
+                 (ord('r'), 0, (102.7, 73.75), (102.7, 71, 106.01, 80))]
+        spans = [dict(font='Petrucci', size=10, chars=notes)]
+        self.assertFalse(_grace_symbols(spans, 70, 5, []))
+        result = _grace_symbols(spans, 70, 5, [(103, 71.25, 79.6)])
+        self.assertEqual({code for x, y, code in result}, {ord('œ'), ord('r')})
+
+    def test_petrucci_ledger_line_keeps_the_beat(self):
+        def ledger(width):
+            chars = [(ord('_'), 0, (104, 95), (104, 90, 104 + width, 95))]
+            return dict(font='Petrucci', size=30, chars=chars)
+
+        level, = assignments([self.level], self.spans + [ledger(12.69)], self.paths)
+        self.assertEqual(level['onset'], 3)
+        self.assertFalse(assignments([self.level], self.spans + [ledger(10)], self.paths))
+
     def test_vivo_grace_flag_and_head_share_an_origin(self):
         from bench.direction_reference import _grace_symbols
 

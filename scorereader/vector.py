@@ -3193,6 +3193,30 @@ def _dot_heads(candidates: list[dict]) -> list[dict]:
     return candidates
 
 
+def _grace_stems(heads, flags, stems, anchors, staff_norm_sz):
+    """Separate a small flag and its stem from a nearby beam."""
+    small = {}
+    for flag in flags:
+        if id(flag) in anchors or flag['kind'] != 'flag up 2':
+            continue
+        size = flag.get('size', 0)
+        if size <= 0:
+            continue
+        for head in heads:
+            if (head['hollow'] or head['small'] > 0.72 * staff_norm_sz[head['staff']] or abs(head['small'] - size) > 0.05 * size
+                    or abs(head['x1'] - flag['x']) > 0.08 * size
+                    or not 0.45 * size < head['cy'] - flag['y'] < 0.8 * size):
+                continue
+            matches = [s for s in stems if abs(s['x'] - flag['x']) < 0.06 * size
+                       and abs(s['bottom'] - head['cy']) < 0.09 * size
+                       and abs(s['top'] + 0.25 * size - flag['y']) < 0.1 * size]
+            if len(matches) == 1:
+                small[id(matches[0])] = head
+                anchors[id(flag)] = head
+                break
+    return small
+
+
 def _flag_head(sign: dict, anchor: dict, heads: list[dict], pieces: list[dict], flags: list[dict]) -> dict:
     """Match two Encore flags at one origin to the separate stem pieces."""
     direction = sign['kind'].split()[1]
@@ -3409,10 +3433,23 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     and abs(sign['y'] - head['cy']) <= 0.18 * head['gap']:
                 head_flag_anchors[id(sign)] = _flag_head(sign, head, heads, pieces, flags)
                 break
+    staff_norm_sz: dict[int, float] = {}
+    for staff in staves:
+        own_s = [h['small'] for h in heads if h['staff'] == staff['index']]
+        if len(own_s) >= 3:
+            own_s.sort()
+            staff_norm_sz[staff['index']] = own_s[(3 * len(own_s)) // 4]
+        else:
+            staff_norm_sz[staff['index']] = 4.0 * staff['gap']
+    grace_stems = _grace_stems(heads, flags, stems, head_flag_anchors, staff_norm_sz)
+    grace_ids = {id(h) for h in grace_stems.values()}
     # A stem and its heads: the stem stands at an edge of the head and passes it or ends at it.
     for stem in stems:
         own = []
+        grace = grace_stems.get(id(stem))
         for head in heads:
+            if (grace is not None and head is not grace) or (grace is None and id(head) in grace_ids):
+                continue
             gap = head['gap']
             if head['whole'] or stem['bottom'] - stem['top'] < STEM_LEAST * gap:
                 continue
@@ -3549,8 +3586,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
         for sign in signs:
             if sign['kind'] == 'dot' and DOT_AT[0] * gap <= sign['x'] - head['x1'] + 0.3 * gap <= DOT_AT[1] * gap \
                     and -DOT_AT[2] * gap <= head['cy'] - sign['y'] <= DOT_AT[2] * gap:
+                # A full-size dot can sit directly under a grace note.
+                if id(head) in grace_ids and sign.get('size', 0) > 1.25 * head['small']:
+                    continue
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
-                           and head['x1'] < other['cx'] < sign['x'] and abs(other['cy'] - sign['y']) <= DOT_AT[2] * gap]
+                           and id(other) not in grace_ids and head['x1'] < other['cx'] < sign['x'] and abs(other['cy'] - sign['y']) <= DOT_AT[2] * gap]
                 if not between:
                     dot_heads.setdefault(id(sign), []).append(head)
             if sign['kind'] in ('sharp', 'flat', 'natural') and not sign.get('in_key') \
@@ -3612,14 +3652,6 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 head['parentheses'] = True
     # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
     grace_heads: list[dict] = []
-    staff_norm_sz: dict[int, float] = {}
-    for staff in staves:
-        own_s = [h['small'] for h in heads if h['staff'] == staff['index']]
-        if len(own_s) >= 3:
-            own_s.sort()
-            staff_norm_sz[staff['index']] = own_s[(3 * len(own_s)) // 4]
-        else:
-            staff_norm_sz[staff['index']] = 4.0 * staff['gap']
     releases = _release_graces(heads, bars, staff_norm_sz, other_marks or ())
     kept_heads: list[dict] = []
     for head in heads:
@@ -4551,6 +4583,13 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 # An octave pair can show the ison just after a unison on the upper pitch.
                 previous = bar[place - 1][0]
                 high = max(bare, key=lambda event: event['place'])
+                if (place - 2 in unisons and previous['stem_x'] is not None and previous['head'].get('lyric')
+                        and previous['place'] == high['place'] and high['place'] > low['place']
+                        and all(not n['head'].get('lyrics_all') and 0 < n['x'] - previous['x'] < 3 * gap for n in bare)):
+                    # After unison, the two ison pitches start on the next sung syllable.
+                    found.append(dict(low, x=previous['x'], second_ison=high))
+                    column.clear()
+                    continue
                 # The octave pair can start one step below the opening syllable.
                 opening = (place == 1 and previous['place'] == high['place'] + 1
                            and len(bar) > 2 and len(bar[2]) == 1 and bar[2][0]['stem_x'] is not None
@@ -4600,8 +4639,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 if (place and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
                         and len(bar[place - 1]) == 1):
                     previous = bar[place - 1][0]
+                    after_unison = place - 2 in unisons and previous['head'].get('lyric')
                     if (previous['stem_x'] is not None and previous['place'] == low['place']
-                            and 1.3 * gap < low['x'] - previous['x'] < 2.45 * gap):
+                            and 1.3 * gap < low['x'] - previous['x'] < (3 if after_unison else 2.45) * gap):
                         # A breve beside the same pitch starts with the syllable to its left.
                         if found and abs(found[-1]['x'] - previous['x']) < 0.2 * gap:
                             found[-1]['second_ison'] = low

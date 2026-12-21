@@ -9,6 +9,21 @@ def _event(x, pitch, stem, *, lyric=None, whole=False, breve=False, voice=1):
                 head=dict(hollow=whole or breve, whole=whole or breve, breve=breve, lyric=lyric))
 
 
+def test_small_flag_uses_its_own_stem_beside_a_beam():
+    small = dict(staff=0, small=12, x1=96.2, cy=110, gap=5, hollow=False)
+    melody = dict(small, small=20, x1=94.4)
+    flag = dict(x=96, y=102.5, size=12, kind='flag up 2')
+    beam = dict(x=94.4, top=98, bottom=112)
+    stem = dict(x=96.2, top=99.5, bottom=109.6)
+    notes = [small, melody]
+    anchors = {}
+    assert not vector._grace_stems(notes, [flag], [beam], anchors, {0: 20})
+    assert not vector._grace_stems(notes, [flag], [beam, stem], anchors, {0: 12})
+    assert not anchors
+    assert vector._grace_stems(notes, [flag], [beam, stem], anchors, {0: 20}) == {id(stem): small}
+    assert anchors == {id(flag): small}
+
+
 def test_one_syllable_for_two_whole_notes_in_unison():
     first = _event(80, -4, None, whole=True, lyric='man.')
     second = _event(91, -4, None, whole=True)
