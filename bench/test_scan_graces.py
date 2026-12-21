@@ -36,6 +36,28 @@ def _flagged_pair(slash=True):
     return dict(bare=image, staves=[staff]), [small, main]
 
 
+def test_pitch_cue_needs_two_strokes_and_a_smaller_opening_note():
+    bare = np.zeros((170, 260), np.uint8)
+    staff = dict(rows=[45, 70, 95, 120, 145], system=0, space=25)
+    layers = dict(staves=[staff], bare=bare)
+    stem = dict(x=90, end=58, direction='up')
+    cue = dict(staff=0, cx=80, cy=120, x0=69, x1=91, place=-2, hollow=True, stems=[stem], tails={'up': 0})
+    main = dict(staff=0, cx=160, cy=107, x0=145, x1=175, place=-1, hollow=False,
+                stems=[dict(direction='up', x=171, end=19)], tails={'up': 0})
+    cv2.line(bare, (90, 58), (90, 120), 1, 2)
+    cv2.line(bare, (73, 77), (101, 63), 1, 6)
+    graces = []
+    heads = [cue, main]
+    scan_graces.recover(layers, heads, graces)
+    assert not graces and heads == [cue, main]
+    cv2.line(bare, (73, 89), (101, 75), 1, 6)
+    scan_graces.recover(layers, [dict(cue, x0=60), main], graces)
+    assert not graces
+    scan_graces.recover(layers, heads, graces)
+    assert heads == [main]
+    assert graces == [dict(staff=0, cx=80, cy=120, place=-2, pitch_cue=True)]
+
+
 def test_crossed_note_inside_a_beam_does_not_extend_the_first_eighth():
     staff = dict(rows=[50, 70, 90, 110, 130], space=20, _printed_photocopy=True)
     ink = np.zeros((160, 240), np.uint8)

@@ -10703,6 +10703,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 {'onset': note['onset'], 'voice': note['voice'], 'step': step, 'alter': alter, 'octave': octave, 'midi': midi,
                  'x': float(grace['cx']), 'staff': index, 'bar': number, 'place': place,
                  **({'slash': False} if grace.get('slash') is False else {}),
+                 **({'pitch_cue': True} if grace.get('pitch_cue') else {}),
                  **({'accidental': markings.ACCIDENTALS[sign]} if sign in markings.ACCIDENTALS else {})})
             grace.update(step=step, alter=alter, octave=octave, bar=number)
         staff_bars[index] = parts[part_index][first:]

@@ -87,6 +87,46 @@ def _crossed_up_stem(bare, head, space):
             and density(1.03, 1.48, -1.55, -0.61) > 0.05)
 
 
+def _two_pitch_strokes(bare, stem, space):
+    """Check for two parallel strokes that cross the stem of a pitch cue."""
+    x, y = round(stem['x']), round(stem['end'])
+    dx = np.r_[round(-0.5 * space):round(-0.12 * space), round(0.12 * space):round(0.4 * space)]
+    ys = np.arange(y, y + round(1.65 * space))[:, None] - np.rint(0.5 * dx).astype(int)
+    if ys.min() < 0 or ys.max() >= bare.shape[0] or x + dx.min() < 0 or x + dx.max() >= bare.shape[1]:
+        return False
+    profile = bare[ys, x + dx].mean(axis=1)
+    runs = np.flatnonzero(np.diff(np.r_[False, profile > 0.76, False])).reshape(-1, 2)
+    if len(runs) != 2 or not all(0.16 * space <= b - a <= 0.43 * space for a, b in runs):
+        return False
+    return 0.36 * space <= runs[1].mean() - runs[0].mean() <= 0.65 * space
+
+
+def _pitch_cues(layers, heads, graces, remove):
+    """Keep a small slashed half note outside the beat count of a chant."""
+    staves = layers['staves']
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if space < 12 or 'system' not in staff or sum(s.get('system') == staff['system'] for s in staves) != 1:
+            continue
+        row = sorted((n for n in heads if n['staff'] == i and id(n) not in remove), key=lambda n: n['cx'])
+        if len(row) < 2:
+            continue
+        cue, main = row[:2]
+        if (not cue['hollow'] or cue.get('dot') or cue.get('tails') != {'up': 0} or len(cue['stems']) != 1
+                or not 0.6 * space < cue['x1'] - cue['x0'] < space
+                or not 2 * space < cue['cy'] - cue['stems'][0]['end'] < 3 * space
+                or main['x1'] - main['x0'] < 1.1 * space or not main['stems']
+                or not 1.5 * space < main['cx'] - cue['cx'] < 5 * space):
+            continue
+        if not _two_pitch_strokes(layers['bare'], cue['stems'][0], space):
+            continue
+        grace = dict(staff=i, cx=cue['cx'], cy=cue['cy'], place=round(cue['place']), pitch_cue=True)
+        if cue.get('sign') is not None:
+            grace['sign'] = cue['sign']
+        graces.append(grace)
+        remove.add(id(cue))
+
+
 def _grace_in_beam(bare, staff, first, last):
     """Check for a small crossed stem between two beamed eighth notes."""
     space = staff['space']
@@ -213,6 +253,7 @@ def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
             existing['slash'] = slashed
         note['sign'] = None
         remove.update(id(h) for h in small)
+    _pitch_cues(layers, heads, graces, remove)
     _check_beam_dots(layers, heads, graces)
     _small_eighths(layers, heads, graces, remove)
     if remove:
