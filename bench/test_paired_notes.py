@@ -14,6 +14,29 @@ def _head(x, place, stem, hollow=True, staff=0):
 
 
 class PairedNotesTests(unittest.TestCase):
+    def test_missing_repeated_third_needs_two_flags_and_a_matching_chord(self):
+        staff = self.layers['staves'][0]
+        upper = [[_head(80, p, side, False) for p, side in ((0, 'up'), (-2, 'down'))]]
+        chord = [_head(220, p, side, False, 1) for p, side in ((1, 'up'), (-3, 'down'))]
+        for note in chord:
+            note['tails'] = {note['stems'][0]['direction']: 1}
+
+        def read(notes):
+            return list(paired_notes._repeated_eighths(self.ink, staff, 0, upper, [notes]))
+
+        for y in (100, 120):
+            cv2.ellipse(self.ink, (220, y), (12, 8), -29, 0, 360, 1, -1)
+        cv2.line(self.ink, (231, 51), (231, 100), 1, 3)
+        cv2.line(self.ink, (231, 51), (250, 68), 1, 5)
+        cv2.line(self.ink, (209, 120), (209, 148), 1, 3)
+        self.assertEqual(read(chord), [])
+        cv2.line(self.ink, (209, 148), (228, 133), 1, 5)
+        self.assertEqual(read(chord[:1]), [])
+        first, second = read(chord)
+        self.assertEqual([(n['place'], n['tails']) for n in (first, second)], [(0, {'up': 1}), (-2, {'down': 1})])
+        upper.append([second])
+        self.assertEqual(len(read(chord)), 1)
+
     def setUp(self):
         self.ink = np.zeros((400, 500), np.uint8)
         staves = [dict(x0=10, x1=450, space=20, system=0, number=i,

@@ -517,6 +517,71 @@ def _delayed_entry(layers, i, upper, lower, rests):
     return [note for note, _ in found]
 
 
+def _opposing_eighths(bare, staff, x, pitches):
+    """Locate both short stems and both flags of a handwritten third."""
+    space = staff['space']
+    if min(x, bare.shape[1] - x) < 3 * space:
+        return
+    stems = []
+    for side, pitch in zip((1, -1), pitches):
+        y = staff['rows'][2] - pitch * space / 2
+        if min(y, bare.shape[0] - y) < 4 * space:
+            return
+        a, b = sorted((round(x + side * 0.14 * space), round(x + side * 1.4 * space)))
+        length = 1.9 if side > 0 else 0.95
+        top, bottom = sorted((round(y - side * 0.4 * space), round(y - side * length * space)))
+        cols = np.flatnonzero(bare[top:bottom, a:b].mean(axis=0) > 0.85)
+        if len(cols) < 2:
+            return
+        sx = round(a + float(np.median(cols[cols - cols[0] < 0.4 * space])))
+        # A downstem can touch a letter below the flag.
+        first, last = (-2.45, -1.12) if side > 0 else (0.5, 1.49)
+        flag = bare[round(y + first * space):round(y + last * space),
+                    round(sx + 0.36 * space):round(sx + 0.84 * space)]
+        if not 0.18 < flag.mean() < 0.7 or flag.any(axis=0).mean() < 0.9:
+            return
+        ys = np.flatnonzero(flag.any(axis=1))
+        end = round(y + first * space) + int(ys[0] if side > 0 else ys[-1])
+        stems.append(dict(direction='up' if side > 0 else 'down', x=sx, end=end,
+                          length=abs(y - end), marks=[], beam_only=False))
+    if 0.8 * space < stems[0]['x'] - stems[1]['x'] < 1.75 * space:
+        return stems
+
+
+def _repeated_eighths(bare, staff, i, upper, lower):
+    """Use a repeated third and a parallel eighth-note chord to check missing heads."""
+    from .beams import _ovals
+
+    space = staff['space']
+    for chord in lower:
+        if len(chord) != 2 or any(n['hollow'] or list(n['tails'].values()) != [1] for n in chord):
+            continue
+        x = sum(n['cx'] for n in chord) / 2
+        here = [n for group in upper for n in group if abs(n['cx'] - x) < space]
+        if len(here) >= 2 or any(n['hollow'] or n.get('sign') is not None for n in here):
+            continue
+        before = next((group for group in reversed(upper) if len(group) == 2 and group[0]['cx'] < x - space), None)
+        if not before or not 3 * space < x - before[0]['cx'] < 10 * space or any(n['hollow'] for n in before):
+            continue
+        pitches = sorted((round(n['place']) for n in before), reverse=True)
+        if pitches[0] - pitches[1] != 2:
+            continue
+        found = {p for p, _ in _ovals(bare, staff, x)} | {round(n['place']) for n in here}
+        if found != set(pitches):
+            continue
+        stems = _opposing_eighths(bare, staff, x, pitches)
+        if not stems:
+            continue
+        cx = sum(s['x'] for s in stems) / 2
+        for pitch, stem in zip(pitches, stems):
+            y = staff['rows'][2] - pitch * space / 2
+            old = here and round(here[0]['place']) == pitch
+            note = here[0] if old else _whole(staff, i, cx, y, pitch, 0)
+            note.update(hollow=False, stems=[stem], tails={stem['direction']: 1})
+            if not old:
+                yield note
+
+
 def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | None = None) -> list[dict]:
     """Check handwritten chords and paired staves before the reader assigns voices."""
     if layers.get('grey') is not None and any(s.get('repeat_edges') for s in layers['staves']):
@@ -557,6 +622,8 @@ def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | Non
                 continue
             upper, lower = _columns(row, space), _columns(peer, space)
             if any(any((h.get('tails') or {}).values()) for h in peer):
+                if space >= 12 and layers.get('bare') is not None:
+                    added.extend(_repeated_eighths(layers['bare'], staff, i, upper, lower))
                 continue
             _shared_halves(upper, lower, space)
             if any(any((h.get('tails') or {}).values()) for h in row):
