@@ -37,6 +37,47 @@ class ScanChordTest(unittest.TestCase):
             cv2.ellipse(self.ink, (x, y), (9, 2), -28, 0, 360, 0, -1)
         return [_head(94, -1, 'down', 1), _head(110, -1, 'up'), _head(109, -3, 'down', 1)]
 
+    def flat_chord(self, hollow):
+        # A pair of flats precedes the two heads that share the lower end of the stem.
+        self.ink[:] = 0
+        for y in self.staff['rows']:
+            self.ink[y - 1:y + 2] = 1
+        self.layers['strokes'] = []
+        for x, y in [(121, 140), (142, 150)]:
+            self.layers['strokes'].append(dict(x=x, y0=y - 29, y1=y + 11, slim=True))
+            self.ink[y - 29:y + 12, x - 1:x + 2] = 1
+            cv2.ellipse(self.ink, (x + 5, y - 2), (5, 7), 16, 0, 360, 1, 2)
+        for point in [(190, 150), (210, 140), (190, 120)]:
+            cv2.ellipse(self.ink, point, (10, 7), -25, 0, 360, 1, 3 if hollow else -1)
+        self.ink[54:151, 199:202] = 1
+        high = _head(189, -2, 'up')
+        high['stems'][0]['end'] = 54
+        wide = dict(_head(200, -4, sign=-1), x0=180, x1=220, y0=132, y1=159)
+        for note in (high, wide):
+            note.update(hollow=hollow, dot=hollow)
+        return [high, wide]
+
+    def test_two_flats_before_adjacent_chord_notes(self):
+        for hollow in (True, False):
+            with self.subTest(hollow=hollow):
+                group = self.flat_chord(hollow)
+                scan_chords.recover(self.layers, group, {})
+                scan_chords.recover(self.layers, group, {})
+                self.assertEqual(sorted((n['place'], n['sign']) for n in group), [(-5, -1), (-4, -1), (-2, None)])
+                self.assertTrue(all(n['stems'][0]['x'] == 200 and n['dot'] == hollow for n in group))
+                self.assertLess(group[-1]['cx'], 200)
+                self.assertGreater(group[1]['cx'], 200)
+
+    def test_require_both_flats_and_a_shared_stem(self):
+        group = self.flat_chord(True)
+        self.ink[135:165, 142:159] = 1
+        scan_chords.recover(self.layers, group, {})
+        self.assertEqual(len(group), 2)
+        other = self.flat_chord(False)
+        other[0]['stems'][0]['direction'] = 'down'
+        scan_chords.recover(self.layers, other, {})
+        self.assertEqual(len(other), 2)
+
     def test_displaced_natural_above_a_dashed_line(self):
         heads = [_head(100, place, 'up') for place in (2, -1, -4)]
         for h in heads:

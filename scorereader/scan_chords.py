@@ -5,6 +5,7 @@ from itertools import pairwise
 import cv2
 import numpy as np
 
+from . import ledger
 from .paired_notes import _columns, _whole
 
 
@@ -197,6 +198,56 @@ def _shared_second(ink, space, note, group):
         note.update(stems=[dict(up, length=y - up['end'])], tails={'up': 0})
 
 
+def _split_flat_chord(layers, staff, note, group):
+    """Separate two heads on opposite sides of a stem after two printed flats."""
+    space = staff['space']
+    if (note.get('sign') != -1 or not layers.get('strokes') or any(note.get('tails', {}).values())
+            or not 1.65 * space < note.get('x1', 0) - note.get('x0', 0) < 2.35 * space
+            or not 1.08 * space < note.get('y1', 0) - note.get('y0', 0) < 1.65 * space
+            or any(s['direction'] != 'up' for s in note['stems'])):
+        return
+    peers = [n for n in group if n is not note and abs(n['cx'] - note['cx']) < 0.75 * space]
+    if (not peers or any(len(n['stems']) != 1 or n['stems'][0]['direction'] != 'up'
+                         or n['hollow'] != note['hollow'] or n['cy'] > note['cy'] - 0.65 * space
+                         or n.get('dot') != note.get('dot') or any(n['tails'].values()) for n in peers)):
+        return
+    stem = peers[0]['stems'][0]
+    if (stem.get('x') is None or stem.get('end') is None or abs(note['cx'] - stem['x']) > 0.22 * space
+            or any(abs(n['stems'][0]['x'] - stem['x']) > 0.18 * space for n in peers)):
+        return
+    x = stem['x']
+    upper = round((staff['rows'][2] - note['y0']) * 2 / space - 1)
+    y = staff['rows'][2] - upper * space / 2
+    if (min(x - 5.7 * space, y - space, layers['ink'].shape[0] - y - 1.6 * space) < 0
+            or abs(note['y1'] - y - space) > 0.28 * space
+            or any(n['cy'] > y - 0.7 * space for n in peers)):
+        return
+    # The two bowls must align with adjacent pitches. Either flat can come first.
+    flats = []
+    for height in (y, y + 0.5 * space):
+        signs = [s['x'] for s in layers['strokes'] if s.get('slim') and 1.4 * space < x - s['x'] < 4.6 * space
+                 and 1.12 * space < height - s['y0'] < 2.25 * space and 0.32 * space < s['y1'] - height < 0.85 * space
+                 and any(0.07 * space < u - s['x'] < 0.55 * space and abs(v - height) < 0.29 * space
+                         and area < 0.24 * space**2
+                         for u, v, area in ledger._openings(layers['ink'], round(s['x']), round(height), space))]
+        if len(signs) != 1:
+            return
+        flats.extend(signs)
+    if not 0.7 * space < abs(flats[0] - flats[1]) < 1.5 * space:
+        return
+    # The lower head lies to the left of the upstem. Both notes share the same duration.
+    lower = dict(note)
+    for h, place, dx in ((note, upper, 0.48), (lower, upper - 1, -0.48)):
+        cx, cy = x + dx * space, staff['rows'][2] - place * space / 2
+        h.pop('half_stemless', None)
+        h.update(place=place, cx=cx, cy=cy, x0=round(cx - 0.52 * space), x1=round(cx + 0.52 * space),
+                 y0=round(cy - 0.45 * space), y1=round(cy + 0.45 * space),
+                 stems=[dict(stem, length=cy - stem['end'])], tails={'up': 0}, paired_attack=x)
+    for n in peers:
+        n['paired_attack'] = x
+    return lower
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
@@ -225,6 +276,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 peer = [h for h in partner if left < h['cx'] < right]
                 heads.extend(_missing_chords(ink, staff, i, group, peer))
             for note in group:
+                if lower := _split_flat_chord(layers, staff, note, group):
+                    heads.append(lower)
+                    continue
                 if not note['hollow'] or note.get('dot') or note.get('half_stemless'):
                     continue
                 if len(group) == 1 and not note['stems']:
