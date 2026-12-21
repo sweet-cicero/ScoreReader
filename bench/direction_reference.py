@@ -1059,7 +1059,8 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
         if name not in _NOTE_MARKS:
             continue
         rows = [(i, g, events) for i, (g, events) in enumerate(staves)
-                if g[1] <= x <= g[2] + g[3] and abs((y - g[0]) / g[3] - 2) < 7]
+                if g[1] <= x <= g[2] + g[3] and abs((y - g[0]) / g[3] - 2) < 7
+                and (mark.get('shape') != 'upbow' or y < g[0] + 1.25 * g[3])]
         if len(rows) != 1:
             continue
         staff, (top, _, _, space), events = rows[0]
@@ -1090,7 +1091,7 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
                 for sx, sy, kind in symbols if kind == 'head'):
             continue
         voice = 2 if count == 2 and side == 'below' else 1
-        label = {k: mark[k] for k in ('mark', 'size', 'x', 'y') if k in mark}
+        label = {k: mark[k] for k in ('mark', 'size', 'x', 'y', 'shape') if k in mark}
         labels.append(dict(label, staff=staff, bar=bar, voice=voice, onset=time, placement=side))
     return labels
 

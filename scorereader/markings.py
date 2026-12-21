@@ -108,7 +108,7 @@ DIRECTIONS = {
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
 _DIRECTION_MARKS = frozenset(DIRECTIONS) | {'metronome'}
-ARTICULATIONS = frozenset({'staccato', 'accent', 'strong-accent', 'tenuto', 'breath-mark', 'caesura'})
+ARTICULATIONS = frozenset({'staccato', 'accent', 'strong-accent', 'tenuto', 'breath-mark', 'breath-mark-upbow', 'caesura'})
 ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
 ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
@@ -345,6 +345,13 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 return bi, dict(event, voice=1)
             return bi, min(shared, key=lambda e: e.get('voice', 1))
         if mark in ('breath-mark', 'caesura') and not event.get('rest'):
+            if symbol.get('shape') == 'upbow':
+                # The upper voice can breathe while the lower voice sustains a note.
+                for note in bars[bi]['notes']:
+                    if (note.get('voice', 1) == preferred and note['onset'] == event['onset']
+                            and abs(note.get('x', float('inf')) - event['x']) <= 1.5 * space
+                            and note['length'] <= event['length'] and not note.get('rest')):
+                        return bi, note
             if printed_pause and event.get('voice', 1) != preferred:
                 # Both voices can finish together after different numbers of notes.
                 for note in bars[bi]['notes']:
@@ -724,6 +731,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 event['fermata_inverted'] = record['fermata_inverted'] = True
         else:
             field = 'articulations' if mark in ARTICULATIONS else 'ornaments'
+            if mark == 'breath-mark' and symbol.get('shape') == 'upbow':
+                record['shape'] = 'upbow'
+                mark = 'breath-mark-upbow'
             event.setdefault(field, []).append(mark)
             event.setdefault('mark_placement', {})[mark] = side
         records.append(record)

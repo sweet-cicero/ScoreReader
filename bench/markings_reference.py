@@ -165,6 +165,9 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     ch = chr(code - 0xF000 if 0xF000 <= code <= 0xF0FF else code)
     if font == 'Sonata' and code == 0xFFFD:
         return {611: 'treble', 300: 'head', 417: 'accent', 182: 'breath-mark'}.get(round(width * 1000))
+    if ch == '≤' and round(width * 1000) in {'Maestro': (241, 242), 'Anastasia': (229,),
+                                              'EngraverFontSet': (206,)}.get(font, ()):
+        return 'breath-mark'
     if font == 'Aloisen' and ch == 'Â' and abs(width - 0.265) < 0.002:
         return 'strong-accent'
     if font in _OTHER:
@@ -269,6 +272,8 @@ def _offset(font: str, code: int, mark: str) -> float:
             return 0.12
         return {'Petrucci': -0.08, 'Maestro': -0.15, 'EngraverFontSet': -0.09}.get(font, -0.12)
     if mark == 'breath-mark':
+        if code == 0x2264:
+            return {'Maestro': -0.22, 'Anastasia': -0.21, 'EngraverFontSet': -0.18}[font]
         return -0.14 if font in _SMUFL_FONTS else 0.08
     if mark == 'tenuto':
         return 0.02 if code == 0xE4A5 else -0.03
@@ -1103,6 +1108,12 @@ def _page(spans: list[dict], page=None) -> dict:
             y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
             entry = _entry(mark, x + width / 2, y, size)
+            if mark == 'breath-mark' and code in (0x2264, 0xE4D0):
+                # A typesetter can overprint the same V with small horizontal shifts.
+                if any(m.get('shape') == 'upbow' and abs(m['x'] - entry['x']) < size * 0.04
+                       and abs(m['y'] - entry['y']) < size * 0.04 for m in marks):
+                    continue
+                entry.update(shape='upbow', placement='above')
             if mark in _ACCIDENTALS:
                 symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
                 origins[entry['x'], entry['y'], mark] = font, symbol, width
@@ -1125,6 +1136,9 @@ def _page(spans: list[dict], page=None) -> dict:
                 last_head = entries[0]
             elif previous and previous['size'] == entries[0]['size']:
                 _check_run([previous, entries[0]])
+    marks = [m for m in marks if m.get('shape') != 'upbow' or not any(
+        abs(h['x'] - m['x']) < .15 * m['size'] and abs(h['y'] - m['y']) < .15 * m['size']
+        for h in groups['head'])]
     # A symbol with its name alongside it denotes one navigation target.
     standalone = []
     for caption in captions:

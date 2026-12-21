@@ -515,6 +515,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_graces: list[dict] = []
                 arrows = Counter()
                 parentheses = set()
+                upbows = set()
                 editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
@@ -537,6 +538,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         quote_positions = list(map(int, remark[1].split()))
                         i += remark.end()
                         ch = b_content[i]
+                    if b_content.startswith('[r:upbow', i):
+                        remark = re.match(r'\[r:upbow([1-9]\d*)\]', b_content[i:])
+                        assert remark and not events, f'Invalid breath remark in {b_content!r}.'
+                        index = int(remark[1])
+                        assert index not in upbows, f'Duplicate breath remark in {b_content!r}.'
+                        upbows.add(index)
+                        i += remark.end()
+                        continue
                     if b_content.startswith('[r:', i):
                         remark = re.match(r'\[r:\(\)([1-9]\d*)\]', b_content[i:])
                         assert remark and not events and not pending_graces, f'Invalid accidental remark in {b_content!r}.'
@@ -935,6 +944,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
+                for index in upbows:
+                    assert index <= len(events), f'Unmatched breath remark in {b_content!r}.'
+                    marks = events[index - 1]['articulations']
+                    assert 'breath-mark' in marks, f'Missing breath decoration in {b_content!r}.'
+                    marks[marks.index('breath-mark')] = 'breath-mark-upbow'
                 pitch_index = 0
                 for event in _grace_events(events):
                     for field in ('graces', 'notes'):
@@ -2023,6 +2037,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         tags = []
                         for node in el.findall(f'notations/{group}/*'):
                             mark = node.tag
+                            if mark == 'breath-mark' and node.text == 'upbow':
+                                mark = 'breath-mark-upbow'
                             if mark == 'other-ornament' and node.get('smufl') == 'ornamentTremblementCouperin':
                                 mark = 'tremblement'
                             if node.get('placement'):

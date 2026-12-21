@@ -429,6 +429,7 @@ def _dynamic_abc(item: dict) -> str:
 _ABC_DIRECTIONS = {'segno': '!segno!', 'coda': '!coda!', 'da-capo': '!D.C.!', 'dal-segno': '!D.S.!', 'fine': '!fine!'}
 _ABC_SYMBOLS = {
     'strong-accent': '!marcato!',
+    'breath-mark-upbow': '!breath!',
     'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!', 'caesura': '"^//"',
     'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
     'turn': '!turn!', 'inverted-turn': '!invertedturn!', 'tremblement': '"^Tremblement"',
@@ -697,6 +698,11 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                for note in ev.get(group, ()))
     prefix_fields.extend(f'[r:(){i}]' for i, note in enumerate(pitches, 1)
                          if note.get('accidental') and note.get('parentheses'))
+    # Put the shape before the bar so an inline field cannot split a group of decorations.
+    for i, event in enumerate(timeline, 1):
+        notes = [event] if event['rest'] else event['notes']
+        if any('breath-mark-upbow' in note.get('articulations', ()) for note in notes):
+            prefix_fields.append(f'[r:upbow{i}]')
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
     idx = 0

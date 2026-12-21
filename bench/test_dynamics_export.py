@@ -321,7 +321,12 @@ class DynamicsExport(unittest.TestCase):
                    rests=[dict(onset=1, length=5, voice=1, articulations=['breath-mark'], fermata=True)])
         abc, root = self.check_score([[bar]])
         self.assertIn('!breath!!fermata!z4', abc)
-        self.assertEqual({n.tag for n in root.findall('.//articulations/*')}, ARTICULATIONS)
+        articulations = root.findall('.//articulations/*')
+        self.assertEqual({n.tag for n in articulations}, ARTICULATIONS - {'breath-mark-upbow'})
+        self.assertEqual([n.text for n in articulations if n.tag == 'breath-mark'].count('upbow'), 1)
+        self.assertEqual([n.get('type') for n in articulations if n.tag == 'strong-accent'], ['up'])
+        self.assertIn('[r:upbow1]', abc)
+        self.assertIn('!marcato!', abc)
         self.assertEqual({n.tag for n in root.findall('.//ornaments/*')},
                          (ORNAMENTS - {'tremblement'}) | {'other-ornament'})
         self.assertEqual(root.find('.//other-ornament').get('smufl'), 'ornamentTremblementCouperin')

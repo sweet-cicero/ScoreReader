@@ -15,6 +15,51 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_breath_above_a_sustained_lower_voice(self):
+        from scorereader.markings import attach
+
+        staff = dict(x0=10, x1=210, lines=[100, 105, 110, 115, 120])
+        for shift in (.12, 6):
+            marks = detect(SimpleNamespace(chars=[_glyph('≤', .241)]), {'Maestro'})
+            notes = [dict(x=20, voice=1, onset=0, length=1), dict(x=20 + shift, voice=2, onset=0, length=2),
+                     dict(x=35, voice=1, onset=1, length=1)]
+            item, = attach([staff], {0: [dict(notes=notes)]}, marks)
+            self.assertEqual((item['voice'], item['onset']), (1, 0))
+        head = dict(kind='head black', x=30, y=96, wide=6)
+        self.assertEqual(_read([_glyph('≤', .241)], [head]), [])
+
+    def test_v_shaped_breath_mark(self):
+        from bench.audit_markings import check_exports
+        from bench.check_mark_exports import compare
+        from bench.test_abc_roundtrip import parse_abc
+        from scorereader.abc_export import to_abc
+        from scorereader.markings import attach
+        from scorereader.music import musicxml
+
+        for font, text, width in [('Maestro', '≤', .2415), ('EngraverFontSet', '≤', .206),
+                                  ('Anastasia', '≤', .229), ('Bravura', '\ue4d0', .26)]:
+            sign, = detect(SimpleNamespace(chars=[_glyph(text, width, font=font)]), {font})
+            self.assertEqual((sign['mark'], sign['shape']), ('breath-mark', 'upbow'))
+        self.assertEqual(_read([_glyph('≤', .29), _glyph('≤', .241, font='Petrucci')]), [])
+        marks = detect(SimpleNamespace(chars=[_glyph('≤', .241)]), {'Maestro'})
+        notes = [dict(x=x, onset=i, midi=64, step='E', octave=4, alter=0, voice=1, length=1)
+                 for i, x in enumerate([22, 35])]
+        parts = [[dict(notes=notes, rests=[], key=0, clef='G')]]
+        staff = dict(x0=10, x1=210, lines=[100, 105, 110, 115, 120])
+        label, = attach([staff], {0: parts[0]}, marks)
+        self.assertEqual((label['shape'], label['placement'], label['onset']), ('upbow', 'above', 0))
+        xml, abc = musicxml(parts), to_abc(parts)
+        self.assertIn('<breath-mark placement="above">upbow</breath-mark>', xml)
+        self.assertIn('[r:upbow1] !breath!', abc)
+        self.assertEqual(check_exports(parts, {}, xml), {})
+        page = dict(parts=parts, notes=[dict(staff=0, bar=0) for _ in notes], part_notes=notes, musicxml=xml)
+        parsed = parse_abc(abc, strict_meter=False)
+        self.assertEqual(compare([label], page, parsed)[0]['both'], 1)
+        plain = parse_abc(abc.replace('[r:upbow1]', ''), strict_meter=False)
+        self.assertEqual(compare([label], page, plain)[1][0]['missing'], ['abc'])
+        page['musicxml'] = xml.replace('>upbow<', '><')
+        self.assertEqual(compare([label], page, parsed)[1][0]['missing'], ['xml'])
+
     def test_strong_accent_and_horizontal_accent(self):
         from bench.audit_markings import check_exports
         from scorereader.abc_export import to_abc

@@ -98,6 +98,14 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('<strong-accent type="up"/>', xml)
         self.assertNotIn('<accent/>', xml)
 
+    def test_breath_shape_above_the_second_note(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'C', 4),
+                   _note(1, 1, 1, 'D', 4, articulations=['breath-mark-upbow'])])
+        abc, xml = self.check_score(bar)
+        self.assertIn('!breath!', abc)
+        self.assertIn('<breath-mark>upbow</breath-mark>', xml)
+        self.assertNotIn('<breath-mark/>', xml)
+
     def test_chord_rest_and_grace(self):
         marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
         bar = dict(key=1, clef='G', notes=[
@@ -112,7 +120,7 @@ class MarkingParserTest(unittest.TestCase):
         self.assertEqual(xml.count('<fermata/>'), 2)
         self.assertIn('<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>', xml)
         self.assertIn('"^Tremblement"', abc)
-        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement', 'strong-accent'}:
+        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement', 'strong-accent', 'breath-mark-upbow'}:
             self.assertIn(f'<{name}/>', xml)
 
     def test_explicit_accidentals(self):

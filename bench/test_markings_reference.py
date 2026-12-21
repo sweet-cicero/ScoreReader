@@ -14,6 +14,13 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_breath_shape_and_width(self):
+        signs = [_run('Maestro', '≤', x=x, width=4.82) for x in (1.04, 1.06, 1.08)]
+        mark, = _page(signs)['marks']
+        self.assertEqual((mark['mark'], mark['shape'], mark['placement']), ('breath-mark', 'upbow', 'above'))
+        self.assertEqual(_page([_run('Maestro', '≤', width=7)])['marks'], [])
+        self.assertEqual(_page([_run('Times', '≤', width=4.82)])['marks'], [])
+
     def test_italian_changes_and_initials(self):
         words = [_run('Times-Italic', t, x=20, y=y, size=10) for y, t in
                  [(30, 'Tempo Io ('), (51, 'poco allarg.'), (73, 'in tempo')]]

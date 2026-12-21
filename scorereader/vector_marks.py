@@ -49,7 +49,7 @@ _SMUFL = {
     0xE4A0: 'accent', 0xE4A1: 'accent', 0xE4A2: 'staccato', 0xE4A3: 'staccato',
     0xE4A4: 'tenuto', 0xE4A5: 'tenuto', 0xE4AC: 'strong-accent', 0xE4AD: 'strong-accent-below',
     **dict.fromkeys(range(0xE4C0, 0xE4CE), 'fermata'),
-    0xE4CE: 'breath-mark', 0xE4CF: 'breath-mark', 0xE4D0: 'breath-mark', 0xE4D5: 'breath-mark',
+    0xE4CE: 'breath-mark', 0xE4CF: 'breath-mark', 0xE4D0: 'upbow', 0xE4D5: 'breath-mark',
     **dict.fromkeys(range(0xE4D1, 0xE4D5), 'caesura'), 0xE4D7: 'caesura',
     0xE566: 'trill-mark', 0xE567: 'turn', 0xE568: 'inverted-turn',
     # MusicXML calls the zigzag without a vertical line an inverted mordent.
@@ -77,6 +77,9 @@ _SONATA = {
 _LEGACY = ('Maestro', 'Petrucci', 'Anastasia', 'Sonata', 'EngraverFontSet', 'OpusStd', 'Opus', 'Vivo')
 
 
+_UPBOW_WIDTH = {'Maestro': .241, 'Anastasia': .229, 'EngraverFontSet': .206}
+
+
 _OTHER = {
     'NWC2STDA': {'t': 'fermata-below', 'y': 'fermata', 'I': 'breath-mark'},
     'NWC2SwingD': {'t': 'fermata-below', 'y': 'fermata', 'I': 'breath-mark'},
@@ -87,10 +90,10 @@ _OTHER = {
 # Offsets from the baseline to the center of the embedded glyph bounds, in em units.
 # PDF coordinates increase downward. The advance gives the horizontal center.
 _OFFSET = {
-    'Maestro': {'accent': -.153, 'tenuto': -.031, 'breath-mark': .082, 'segno': -.347, 'coda': -.240},
-    'Anastasia': {'accent': -.131, 'breath-mark': .060, 'inverted-mordent': -.119},
+    'Maestro': {'upbow': -.221, 'accent': -.153, 'tenuto': -.031, 'breath-mark': .082, 'segno': -.347, 'coda': -.240},
+    'Anastasia': {'upbow': -.209, 'accent': -.131, 'breath-mark': .060, 'inverted-mordent': -.119},
     'Petrucci': {'accent': -.085, 'tenuto': -.025, 'breath-mark': .082},
-    'EngraverFontSet': {'accent': -.098, 'tenuto': -.019},
+    'EngraverFontSet': {'upbow': -.176, 'accent': -.098, 'tenuto': -.019},
     'Leland': {'accent': -.117, 'tenuto': .023, 'breath-mark': -.160},
     'Bravura': {'breath-mark': -.126},
     'NWC2STDA': {'breath-mark': .053},
@@ -182,10 +185,18 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         inverted = mark in ('fermata-below', 'strong-accent-below')
         if inverted:
             mark = mark.removesuffix('-below')
+        upbow = mark == 'upbow'
+        if upbow:
+            # A V overprinted on a notehead cannot indicate a break between words.
+            if any(h['x'] <= x <= h['x'] + h['wide'] and abs(h['y'] - y) < .14 * size for h in heads):
+                return
+            mark = 'breath-mark'
         key = (mark, round(x, 1), round(y, 1))
         if key not in seen:
             seen.add(key)
             marks.append(dict(mark=mark, x=x, y=y))
+            if upbow:
+                marks[-1].update(shape='upbow', placement='above')
             if mark in ('fermata', 'strong-accent'):
                 # A mark between systems can lie closer to the other staff.
                 marks[-1]['placement'] = 'below' if inverted else 'above'
@@ -226,7 +237,7 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         if 0xF000 <= code <= 0xF0FF:
             text = chr(code - 0xF000)
         if (not symbols and code not in _SMUFL and code not in _COMBINED and font not in _OTHER
-                and text not in _SONATA and text not in ('.', '*')):
+                and text not in _SONATA and text not in ('.', '*', '≤')):
             continue
         y = float(char['bottom'] - (char['matrix'][5] - char['y0']))
         size = float(char['size'])
@@ -253,7 +264,9 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
             if mark:
                 add(mark, x, y, font, size)
         elif font in _LEGACY:
-            if font == 'Petrucci' and text in ('*', ',') and .65 <= width / size <= .70:
+            if text == '≤' and font in _UPBOW_WIDTH and abs(width / size - _UPBOW_WIDTH[font]) < .002:
+                add('upbow', x, y, font, size)
+            elif font == 'Petrucci' and text in ('*', ',') and .65 <= width / size <= .70:
                 add('fermata' if text == '*' else 'fermata-below', x, y, font, size)
             elif text == '.' and _staccato(x, y, size, heads):
                 add('staccato', x, y, font, size)

@@ -55,7 +55,10 @@ def _note_marks(note, onset, grace=False):
         yield dict(mark='fermata', onset=onset, grace=grace, fermata_inverted=bool(note.get('fermata_inverted')))
     for group in ('articulations', 'ornaments'):
         for mark in note.get(group, ()):
-            yield dict(mark=mark, onset=onset, placement=note.get('mark_placement', {}).get(mark))
+            item = dict(mark=mark, onset=onset, placement=note.get('mark_placement', {}).get(mark))
+            if mark == 'breath-mark-upbow':
+                item.update(mark='breath-mark', shape='upbow')
+            yield item
 
 
 def _index(bars, voice=None):
@@ -87,6 +90,8 @@ def _matches(item, label, onset, xml):
         return all(key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace'))
     # ABC decorations and inline tempo fields have no side. Text annotations have a side.
     if (xml or item.get('placement')) and item.get('placement') != label['placement']:
+        return False
+    if 'shape' in label and item.get('shape') != label['shape']:
         return False
     if 'text' in label:
         text = label['text'] + (' ' + label['suffix'] if label.get('suffix') else '')
