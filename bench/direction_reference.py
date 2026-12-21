@@ -826,7 +826,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     clefs, heads, blockers, dots = [], [], [], []
     rests, symbols, digits, threes = [], [], [], []
     cue = False
-    previous, printed, cues, breves = set(), set(), [], []
+    previous, printed, cues, breves, slashes = set(), set(), [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
@@ -883,6 +883,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                         or (ch == '*' and abs(width - 0.432) < 0.002)):
                 # The small pointer under a chant letter and the printed asterisk have no duration.
                 continue
+            elif font == 'Anastasia' and ch == 'Á':
+                slashes.append((center, y))
             elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
                 breves.append(center)
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
@@ -986,6 +988,18 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if joined or split or not any(abs(a - x) < reach and d in (1, 2) for a, _, d in notes):
                 limits.append(max(start, x - 1.4 * space))
         pauses = [r for r in rests if start < r[0] < end]
+        for x, y in slashes:
+            if not start < x < end:
+                continue
+            # A slashed pitch cue and a small ison can precede the first syllable of a chant.
+            if (not joined and not split and notes and 1.4 * space < notes[0][0] - x < 3 * space
+                    and any(ch == 'w' and 0 <= x - a < 3 * space for a, _, ch in cues)
+                    and any(ch == '˙' and 0 < x - a < 0.45 * space and 0.7 * space < b - y < 1.3 * space
+                            and any(0.3 * space < u - a < 0.55 * space and abs(v - b) < 0.15 * space
+                                    and top_y < y < v for u, top_y, v in strokes)
+                            for a, b, ch in cues)):
+                continue
+            limits.append(x)
         for x, y, ch in cues:
             if not start < x < end:
                 continue

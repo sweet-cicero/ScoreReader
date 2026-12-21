@@ -685,7 +685,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         slash = g_inner.startswith('/')
                         if slash:
                             g_inner = g_inner[1:]
-                        gm_all = list(re.finditer(r"(\^\^|\^|__|_|=)?([A-Ga-g])([',]*)", g_inner))
+                        gm_all = list(re.finditer(r"(\^\^|\^|__|_|=)?([A-Ga-g])([',]*)(4?)", g_inner))
                         if not gm_all or ''.join(m.group(0) for m in gm_all) != g_inner:
                             raise AssertionError(f'Invalid grace group {{{b_content[i + 1:end]}}} in {b_content!r}')
                         for gm in gm_all:
@@ -694,6 +694,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 g_acc, g_step_raw, g_oct_m, bar_alters, key_map, tied_in, False,
                             )
                             pending_graces.append({'step': g_step, 'alter': g_alt, 'octave': g_oct, 'slash': slash})
+                            if gm.group(4):
+                                assert slash, 'A half note pitch cue needs a slash.'
+                                pending_graces[-1]['pitch_cue'] = True
                             if pending_fermata:
                                 pending_graces[-1].update(fermata=True, fermata_inverted=pending_fermata == 'invertedfermata')
                                 pending_fermata = False
@@ -1161,7 +1164,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     assert got == want, f'{label} grace note fermatas {got} != {want}'
 
     def grace_style(g, onset):
-        return onset, g['step'], g['octave'], g.get('slash', True)
+        return onset, g['step'], g['octave'], g.get('slash', True), g.get('pitch_cue', False)
 
     ordered = sorted(bar.get('graces', ()), key=lambda g: (_frac(g['onset']), g.get('x', 0)))
     want = [grace_style(g, _frac(g['onset'])) for g in ordered if int(g.get('voice', 1)) == voice]
@@ -1284,6 +1287,8 @@ def _xml_marks(bar: dict) -> Counter:
             pitch = (n.get('step'), n.get('octave'), n.get('alter', 0), field == 'graces')
             if field == 'graces':
                 marks[('grace slash', time, pitch, n.get('slash', True))] += 1
+                if n.get('pitch_cue'):
+                    marks[('pitch cue', time, pitch)] += 1
             if n.get('fermata'):
                 if field == 'graces':
                     marks[('grace fermata', time, pitch, bool(n.get('fermata_inverted')))] += 1
@@ -1981,6 +1986,10 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                                 'midi': g_midi, 'x': float(len(pending_graces)), 'onset': pos,
                                 'slash': el.find('grace').get('slash') == 'yes',
                             })
+                            if (el.findtext('type') == 'half' and el.find('type').get('size') == 'cue'
+                                    and el.find('grace').get('slash') == 'no'
+                                    and el.findtext('notations/ornaments/tremolo[@type="single"]') == '2'):
+                                pending_graces[-1].update(slash=True, pitch_cue=True)
                             hold = el.find('notations/fermata')
                             if hold is not None:
                                 pending_graces[-1].update(fermata=True, fermata_inverted=hold.get('type') == 'inverted')

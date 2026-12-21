@@ -9,6 +9,24 @@ def _event(x, pitch, stem, *, lyric=None, whole=False, breve=False, voice=1):
                 head=dict(hollow=whole or breve, whole=whole or breve, breve=breve, lyric=lyric))
 
 
+def test_slashed_half_before_a_chant():
+    def note(x, size, hollow, whole):
+        return dict(cx=x, cy=105, staff=0, gap=5, encore=True, small=size, hollow=hollow, whole=whole,
+                    stems=[] if whole else [dict(x=x + 2, end=92, direction='up')])
+
+    drone = note(62, 14, True, True)
+    cue = note(74, 14, True, False)
+    first = note(86, 20, False, False)
+    slashes = dict(kind='pitch strokes', x=72, wide=6, y=100)
+    notes = [drone, cue, first]
+    assert list(vector._encore_pitch_cues(notes, [slashes], {0: []})) == [cue]
+    assert not list(vector._encore_pitch_cues(notes, [], {0: []}))
+    assert not list(vector._encore_pitch_cues(notes[1:], [slashes], {0: []}))
+    assert not list(vector._encore_pitch_cues(notes, [slashes], {0: [82]}))
+    cue['small'] = 20
+    assert not list(vector._encore_pitch_cues(notes, [slashes], {0: []}))
+
+
 def test_small_flag_uses_its_own_stem_beside_a_beam():
     small = dict(staff=0, small=12, x1=96.2, cy=110, gap=5, hollow=False)
     melody = dict(small, small=20, x1=94.4)

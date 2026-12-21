@@ -53,6 +53,27 @@ class DirectionReferenceTest(unittest.TestCase):
         spans[4] = symbol('a', 45, 90)
         self.assertEqual(beats(), [])
 
+    def test_slashes_on_a_pitch_cue_before_the_melody(self):
+        from bench.direction_reference import _events, _staves
+
+        def cue(ch, x, y):
+            return dict(_symbol(ch, x, y), font='Anastasia', size=14)
+
+        spans = [self.spans[0], cue('w', 62, 85), cue('˙', 73, 85), dict(cue('Á', 74, 80), size=20),
+                 _symbol('œ', 86, 85), _symbol('œ', 110, 85)]
+        stems = [_line(75, 72, 75, 85), _line(89, 68, 89, 85), _line(113, 68, 113, 85)]
+        staff, = _staves(self.lines + stems)
+
+        def beats():
+            return [q for _, _, _, q, _, _ in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(), [0, 1])
+        ison = spans.pop(1)
+        self.assertEqual(beats(), [])
+        spans.insert(1, ison)
+        spans[3] = dict(cue('Á', 79, 80), size=20)
+        self.assertEqual(beats(), [])
+
     def test_beam_with_flat_caps(self):
         points = [(83, 62), (83.25, 62), (113, 59.5), (113, 57), (112.75, 57), (83, 59.5)]
         beam = dict(type='f', rect=(83, 57, 113, 62),

@@ -76,6 +76,21 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('!D.S.!', abc)
         self.assertIn('<coda/>', xml)
 
+    def test_pitch_cue_before_the_first_syllable(self):
+        cue = _note(0, 2, 1, 'G', 4, pitch_cue=True)
+        bar = dict(key=-3, clef='G', graces=[cue], notes=[
+            _note(0, 1, 1, 'G', 4), _note(1, 1, 1, 'B', 4, accidental='natural')])
+        abc, xml = self.check_score(bar)
+        self.assertIn('{/G4}', abc)
+        self.assertIn('<type size="cue">half</type>', xml)
+        self.assertIn('<tremolo type="single">2</tremolo>', xml)
+        self.assertIn('<grace slash="no"/>', xml)
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[bar]], parse_abc(abc.replace('{/G4}', '{/G}')))
+        with self.assertRaises(AssertionError):
+            damaged = xml.replace('2</tremolo>', '1</tremolo>')
+            assert_marking_roundtrip([[bar]], musicxml_to_parts(StringIO(damaged))[0])
+
     def test_chord_rest_and_grace(self):
         marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
         bar = dict(key=1, clef='G', notes=[

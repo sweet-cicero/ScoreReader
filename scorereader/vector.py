@@ -1538,6 +1538,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if accidental:
                 kind = accidental
                 sign['parentheses'] = True
+        if (name.split('+')[-1] == 'Anastasia' and text == 'Á'
+                and abs(sign['wide'] - 0.30 * sign['size']) < 0.01 * sign['size']):
+            kind = 'pitch strokes'
         if kind is None and name in codecs:
             # Some ToUnicode entries give both the Mac Roman and private-use forms of one sign.
             if len(text) == 2 and 0xF000 <= ord(text[1]) <= 0xF0FF:
@@ -3211,6 +3214,30 @@ def _dot_heads(candidates: list[dict]) -> list[dict]:
     return candidates
 
 
+def _encore_pitch_cues(heads, signs, bars):
+    """Find a small slashed half note between an ison and the first sung note."""
+    strokes = [s for s in signs if s['kind'] == 'pitch strokes']
+    if not strokes:
+        return
+    for cue in heads:
+        if (not cue.get('encore') or not cue['hollow'] or cue['whole'] or cue.get('dot')
+                or len(cue['stems']) != 1 or cue['stems'][0]['direction'] != 'up'
+                or cue['small'] >= 3.2 * cue['gap']):
+            continue
+        x, y, i, gap = cue['cx'], cue['cy'], cue['staff'], cue['gap']
+        stem = cue['stems'][0]
+        if not any(s['x'] < stem['x'] < s['x'] + s['wide']
+                   and stem['end'] < s['y'] < y - 0.4 * gap for s in strokes):
+            continue
+        row = [h for h in heads if h['staff'] == i and h is not cue and abs(h['cx'] - x) < 3.4 * gap]
+        drones = [h for h in row if h['whole'] and not h.get('breve') and h['small'] < 3.2 * gap
+                  and h['cx'] <= x + 0.5 * gap]
+        melody = [h for h in row if h['stems'] and h['small'] > 3.5 * gap and h['cx'] > x + gap]
+        if (len(drones) == len(melody) == 1 and len(row) == 2
+                and not any(min(x, drones[0]['cx']) < a < melody[0]['cx'] for a in bars[i])):
+            yield cue
+
+
 def _grace_stems(heads, flags, stems, anchors, staff_norm_sz):
     """Separate a small flag and its stem from a nearby beam."""
     small = {}
@@ -3671,11 +3698,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
     # Separate small flagged/beamed grace notes (acciaccaturas) before ties, lyric placement, and rhythmic column building.
     grace_heads: list[dict] = []
     releases = _release_graces(heads, bars, staff_norm_sz, other_marks or ())
+    for cue in _encore_pitch_cues(heads, signs, bars):
+        cue['pitch_cue'] = True
     kept_heads: list[dict] = []
     for head in heads:
         norm_sz = staff_norm_sz.get(head['staff'], 4.0 * head['gap'])
-        if not head['hollow'] and not head['whole'] and head['small'] <= 0.72 * norm_sz \
-                and (id(head) in releases or any(t >= 1 for t in head['tails'].values())):
+        if (head.get('pitch_cue') or (
+                not head['hollow'] and not head['whole'] and head['small'] <= 0.72 * norm_sz
+                and (id(head) in releases or any(t >= 1 for t in head['tails'].values())))):
             grace_heads.append(head)
         else:
             kept_heads.append(head)
@@ -4010,6 +4040,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     'step': gn['step'], 'alter': gn['alter'], 'octave': gn['octave'], 'midi': gn['midi'],
                     'staff': index, 'bar': number, 'place': g['place'], 'x': float(g['cx']), 'y': float(g['cy']),
                     **_accidental_position(g, note['voice']),
+                    **({'pitch_cue': True} if g.get('pitch_cue') else {}),
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                     **({'parentheses': True} if g.get('parentheses') else {}),
                 })

@@ -2449,6 +2449,8 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
         items.append('<slur type="start" number="1"/>')
     if note.get('fermata') and not chord:
         items.append('<fermata type="inverted"/>' if note.get('fermata_inverted') else '<fermata/>')
+    if note.get('pitch_cue'):
+        items.append('<ornaments><tremolo type="single">2</tremolo></ornaments>')
     for item in note.get('accidental_marks', ()):
         name, side = item['mark'], item['placement']
         if name not in ('flat', 'sharp', 'natural') or side not in ('above', 'below'):
@@ -2523,10 +2525,12 @@ def _note_xml(note: dict, chord: bool, ticks: int = DIVISIONS) -> str:
 
 def _grace_xml(grace: dict) -> str:
     """A grace note takes no time in the bar. A fermata can extend its sound."""
-    slash = 'yes' if grace.get('slash', True) else 'no'
+    # A pitch cue has two printed strokes. A grace slash would add a third stroke.
+    slash = 'yes' if grace.get('slash', True) and not grace.get('pitch_cue') else 'no'
+    kind = '<type size="cue">half</type>' if grace.get('pitch_cue') else '<type>eighth</type>'
     return (f"<note><grace slash=\"{slash}\"/><pitch><step>{grace['step']}</step>"
             + (f"<alter>{grace['alter']}</alter>" if grace['alter'] else '')
-            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice><type>eighth</type>"
+            + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice>{kind}"
             + _accidental_xml(grace) + _notations_xml(grace) + '</note>')
 
 
