@@ -301,7 +301,7 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
         return 2
 
 
-def _lengths(group, stems, beams, strokes, signs, x, space):
+def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None):
     """Use stem direction to separate two voices. Each dot must have a clear target."""
     if any(value is None for _, value in group):
         return
@@ -313,12 +313,14 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
         # Opposing stems can share one printed head and its dot.
         dotted[1] = dots[0]
     elif len(dots) == 1 and len(group) == 2:
-        matches = [i for i, (y, _) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space]
+        matches = [i for i, (y, value) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space
+                   and (not anchors or 1 < (dots[0][0] - anchors[i]) / space < (1.95 if value == 4 else 1.5))]
         if len(matches) != 1:
             return
         dotted = {matches[0]: dots[0]}
     lengths = []
     for voice, ((y, value), stem) in enumerate(zip(group, stems)):
+        origin = anchors[voice] if anchors else x
         flags = [(a, b, sign) for a, b, sign in signs if sign and (len(group) == 1 or (sign < 0) == voice)]
         beam = _beam_count(stem, strokes, beams, space) if stem else 0
         if beam is None or (beam and flags) or (value != 1 and (flags or beam)):
@@ -328,7 +330,7 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
                 return
             a, b, sign = flags[0]
             edge, low, high = stem
-            if (edge > x) != (sign > 0) or abs(a - edge - 0.6 * space) >= 0.25 * space:
+            if (edge > origin) != (sign > 0) or abs(a - edge - 0.6 * space) >= 0.25 * space:
                 return
             if abs(b - (low if sign > 0 else high) - sign * space) >= 0.25 * space:
                 return
@@ -338,7 +340,7 @@ def _lengths(group, stems, beams, strokes, signs, x, space):
             a, b = dotted[voice]
             # A whole note has a wider head and needs more room for its dot.
             reach = 2.5 if flags else (1.95 if value == 4 else 1.5)
-            if not 1 < (a - x) / space < reach or abs(b - y) > 0.7 * space:
+            if not 1 < (a - origin) / space < reach or abs(b - y) > 0.7 * space:
                 return
             value *= 1.5
         lengths.append(value)
@@ -407,6 +409,41 @@ def _shared_half_notes(onsets, strokes, space):
             del onsets[moved]
             result[x] = stems
     return result
+
+
+def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors):
+    """Check both stem contacts independently for close notes on a divided staff."""
+    columns = list(onsets)
+    for x, other in zip(columns, columns[1:]):
+        gap = (other - x) / space
+        if not 0.85 < gap < 1.8 or len(onsets.get(x, ())) != 1 or len(onsets[other]) != 1:
+            continue
+        left, right = onsets[x][0], onsets[other][0]
+        step = abs(left[0] - right[0]) / space
+        unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap
+        if not unison and (gap >= 1.4 or not 0.4 < step < 1.1):
+            continue
+        # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
+        pair = sorted(((x, *left), (other, *right)), key=lambda n: n[1])
+        stems = []
+        for i, (a, y, value) in enumerate(pair):
+            matches = [(u, t, b) for u, t, b in strokes if 0.3 < abs(u - a) / space < 0.9
+                       and 2 < (b - t) / space < 5 and abs((b if u > a else t) - y) < 0.32 * space]
+            if value == 4 and not matches:
+                stems.append(None)
+            elif value in (1, 2) and len(matches) == 1 and (matches[0][0] < a) == bool(i):
+                stems.append(matches[0])
+            else:
+                break
+        if len(stems) != 2 or stems == [None, None] and not unison:
+            continue
+        offset[x] = stems
+        anchors[x] = [a for a, _, _ in pair]
+        onsets[x].extend(onsets.pop(other))
+        if not unison:
+            targets[round(other, 2), round(right[0], 2)] = x
+            for voice, (a, y, _) in enumerate(pair, 1):
+                chords[round(a, 2), round(y, 2)] = voice
 
 
 def _offset_heads(onsets, strokes, space, split, targets):
@@ -528,6 +565,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     if not onsets:
         return
     offset = _offset_heads(onsets, strokes, space, split, targets)
+    anchors = {}
+    if split and targets is not None and chords is not None:
+        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
@@ -691,7 +731,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                                                   and abs(y - group[1][0]) < 0.7 * space for a, y, flag in signs):
                     return
                 signs.remove(duplicate[0])
-        lengths = _lengths(group, stems, beams, strokes, signs, x, space)
+        lengths = _lengths(group, stems, beams, strokes, signs, x, space, anchors.get(x))
         if not lengths:
             return
         if common:

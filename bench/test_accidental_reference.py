@@ -240,6 +240,36 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
         self.assertNotIn('grace', lower)
 
+    def test_inner_dot_uses_the_position_of_the_displaced_head(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 85, 2), (86, 82.5, 2), (120, 85, 1), (150, 80, 1), (150, 85, 1)]
+        strokes = [(77, 85, 103), (89, 65, 82.5), (117, 85, 102), (153, 62, 80), (147, 85, 103)]
+        for x, expected in ((92, [0, 2, 3]), (96, [0])):
+            events = _attacks(heads, strokes, [], [], 5, True, [], [(x, 82.5, 0)], targets={}, chords={})
+            self.assertEqual([e[2] for e in events], expected)
+
+    def test_close_notes_need_both_contacts_on_a_divided_staff(self):
+        from bench.direction_reference import _attacks
+
+        def read(first, second, stems):
+            targets, chords = {}, {}
+            heads = [first, second, (120, 80, 1), (120, 90, 1)]
+            strokes = stems + [(123, 62, 80), (117, 90, 108)]
+            events = list(_attacks(heads, strokes, [], [], 5, True, [], [], targets=targets, chords=chords))
+            return [e[2] for e in events], chords
+
+        for a, b, stems in [
+                ((80, 80, 1), (84.5, 82.5, 1), [(83, 62, 80), (81.5, 82.5, 100)]),
+                ((80, 85, 2), (86, 82.5, 2), [(77, 85, 103), (89, 65, 82.5)])]:
+            events, chords = read(a, b, stems)
+            self.assertEqual(events, [0, a[2]])
+            self.assertEqual(chords[a[:2]], 1 if a[1] < b[1] else 2)
+            self.assertEqual(chords[b[:2]], 2 if a[1] < b[1] else 1)
+            self.assertEqual(read(a, b, stems[:1]), ([], {}))
+        self.assertEqual(read((80, 80, 4), (87.5, 80, 4), []), ([0, 4], {}))
+        self.assertEqual(read((80, 80, 4), (87.5, 80, 4), [(83, 62, 80)]), ([], {}))
+
     def test_multiple_unisons_with_one_head(self):
         from bench.test_direction_reference import _line
 
