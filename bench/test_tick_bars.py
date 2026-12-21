@@ -39,6 +39,14 @@ class TickBarsTest(unittest.TestCase):
         apply_bar_styles(self.layers['staves'][0], edges[0][:2], [0, 1, 2], bars)
         self.assertEqual([bar['bar_style'] for bar in bars], ['short', 'tick', 'short'])
 
+    def test_short_bar_after_staff_removal(self):
+        for i in (0, 1):
+            top = self.layers['staves'][i]['rows'][0]
+            self.layers['ink'][top:top + 41, 180:184] = 1
+            self.layers['bare'][top + 4:top + 37, 180:184] = 1
+            self.layers['bare'][top + 6:top + 41, 380:384] = 1
+        self.assertEqual(bar_lines(self.layers, []), {0: [181.5], 1: [181.5]})
+
     def test_short_stem_beside_a_note(self):
         for i in (0, 1):
             self.short(i, 345)

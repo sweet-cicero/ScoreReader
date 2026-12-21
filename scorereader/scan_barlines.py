@@ -26,8 +26,9 @@ def add_ticks(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> 
             start = y0 + b - top
             if 0.8 * space <= h <= 1.2 * space and abs(start + (h - 1) / 2) < 0.13 * space:
                 style = 'tick_barlines'
-            elif (abs(start) < 0.12 * space and abs(start + h - 1 - 2 * space) < 0.12 * space
-                  and w <= 0.15 * space and area >= 0.85 * w * h):
+            # Staff removal can erase the ends of a thick stroke at both staff lines.
+            elif (-0.12 * space < start < 0.24 * space
+                  and 1.76 * space < start + h - 1 < 2.12 * space and area >= 0.85 * w * h):
                 style = 'short_barlines'
             else:
                 continue
