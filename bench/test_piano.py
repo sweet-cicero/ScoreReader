@@ -88,6 +88,24 @@ class PianoVoiceTest(unittest.TestCase):
     def test_displaced_half_note_between_whole_notes(self):
         self.assertEqual(self.displaced(), [(1, 0, 4), (1, 0, 4), (2, 0, 2), (2, 2, 2)])
 
+    def test_whole_chord_beside_a_moving_upper_voice(self):
+        for shift, step, duration, move in [(17, 1, 2, True), (35, 1, 2, False), (17, 3, 2, False), (17, 1, 1, False)]:
+            with self.subTest(shift=shift, step=step, duration=duration):
+                first, = self.chord(0, 1, [74])
+                first.update(x=40, place=step + 1)
+                chord = self.chord(1, 1, [72, 67, 63], 4)
+                for n, place in zip(chord, [1, -2, -4]):
+                    n.update(x=40 + shift, place=place, head=dict(hollow=True, stems=[], x0=47, x1=67))
+                chord[-1]['voice'] = 2
+                second, = self.chord(5, 1, [72])
+                second.update(x=115, place=1, slur_start=True)
+                last, = self.chord(6, 1, [74], duration)
+                last.update(x=155, place=2, slur_stop=True)
+                notes = [first] + chord + [second, last]
+                piano.normalize_chord_voice([notes])
+                self.assertEqual([n['onset'] for n in notes], [0, 0, 0, 0, 1, 2] if move else [0, 1, 1, 1, 5, 6])
+                self.assertEqual([n['voice'] for n in chord], [2, 2, 2] if move else [1, 1, 2])
+
     def test_keep_separate_stems(self):
         expected = [(2, 0, 4), (1, 0, 2), (2, 4, 2), (2, 6, 2)]
         self.assertEqual(self.displaced(x=75), expected)

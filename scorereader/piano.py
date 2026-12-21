@@ -111,6 +111,37 @@ def _inner_half(groups: list[list[dict]]) -> bool:
     return True
 
 
+def _displaced_wholes(groups: list[list[dict]]) -> bool:
+    """Start a whole chord with an adjacent upper note when their heads would touch."""
+    moving = groups[:1] + groups[2:]
+    if len(groups) < 3 or len(groups[1]) < 2 or any(len(g) != 1 for g in moving):
+        return False
+    chord = groups[1]
+    melody = [g[0] for g in moving]
+    first = melody[0]
+    if any(n.get('rest') or not n.get('head') or n.get('place') is None or n.get('x') is None
+           for n in melody + chord):
+        return False
+    if (first['onset'] != 0 or sum(n['length'] for n in melody) != 4
+            or any(a['onset'] + a['length'] != b[0]['onset'] for g, b in zip(groups, groups[1:]) for a in g)
+            or any(n['voice'] != 1 or len(n['head'].get('stems', ())) != 1
+                   or n['head']['stems'][0]['direction'] != 'up' for n in melody)
+            or any(n['length'] != 4 or not n['head'].get('hollow') or n['head'].get('stems') for n in chord)):
+        return False
+    high = max(chord, key=lambda n: n['place'])
+    head = high['head']
+    width = head.get('x1', 0) - head.get('x0', 0)
+    if (first['place'] - high['place'] != 1 or not 0.5 * width < high['x'] - first['x'] < 1.2 * width
+            or any(abs(n['x'] - high['x']) > 0.2 * width for n in chord)
+            or melody[1]['x'] - high['x'] < width):
+        return False
+    for note in chord:
+        note.update(onset=first['onset'], voice=2)
+    for note in melody[1:]:
+        note['onset'] -= 4
+    return True
+
+
 def normalize_chord_voice(bars: list[list[dict]]) -> None:
     """Keep a piano chord in voice 1 when only the stem direction changes."""
     for i, bar in enumerate(bars):
@@ -118,7 +149,7 @@ def normalize_chord_voice(bars: list[list[dict]]) -> None:
         for note in bar:
             columns[note['onset']].append(note)
         groups = [columns[t] for t in sorted(columns)]
-        if len(groups) < 2 or _inner_half(groups):
+        if len(groups) < 2 or _inner_half(groups) or _displaced_wholes(groups):
             continue
         if i and all(n['onset'] + n['length'] == group[0]['onset']
                      for prev, group in zip(groups, groups[1:]) for n in prev):
