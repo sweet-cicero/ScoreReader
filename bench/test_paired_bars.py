@@ -18,6 +18,31 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_interrupted_bar_needs_both_staves_and_clearance(self):
+        from scorereader.scan_barlines import _interrupted_pair
+
+        bare = np.zeros_like(self.ink)
+        stroke = dict(x=360, y0=240, y1=320, width=3, slim=True)
+        layers = dict(self.layers, bare=bare, strokes=[stroke])
+        aligned = [(120, 110), (240, 230)]
+        bars = {0: [120, 240], 1: [110, 230]}
+
+        def pairs(heads=(), anchors=aligned):
+            return list(_interrupted_pair(layers, heads, bars, 0, 510, 500, anchors))
+
+        for y in range(240, 321):
+            x = 360 + round((280 - y) * 0.05)
+            bare[y, x - 1:x + 2] = 1
+        self.assertEqual(pairs(), [])
+        for y in range(40, 121):
+            if not 82 < y < 91:
+                x = 370 + round((80 - y) * 0.05)
+                bare[y, x - 1:x + 2] = 1
+        self.assertEqual(pairs(), [(370, 360)])
+        self.assertEqual(pairs(anchors=aligned[:1]), [])
+        self.assertEqual(pairs([dict(staff=0, cx=381, stems=[])]), [])
+        self.assertEqual(pairs([dict(staff=1, cx=390, stems=[dict(x=366)])]), [])
+
     def test_staff_size_changes_on_both_staves(self):
         from scorereader.scan_barlines import add_paired_bars
 

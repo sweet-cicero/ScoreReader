@@ -597,6 +597,56 @@ def _before_hold(strokes, staff, notes, bars, holds):
     bars.sort()
 
 
+def _interrupted_pair(layers, heads, bars, i, top, bottom, aligned):
+    """Check a barline that crosses a handwritten mark on one of two tilted staves."""
+    ink = layers.get('bare')
+    upper, lower = layers['staves'][i:i + 2]
+    space = upper['space']
+    gap = lower['rows'][2] - upper['rows'][2]
+    if ink is None or gap <= 0:
+        return
+    known = [(x, y) for x, y in aligned if any(abs(x - a) < 0.5 * space for a in bars[i])
+             and any(abs(y - b) < 0.5 * space for b in bars[i + 1])]
+    if len(known) < 2 or np.ptp([y - x for x, y in known]) > 0.4 * space:
+        return
+    shift = float(np.median([y - x for x, y in known]))
+    slope = shift / gap
+    if not 0.02 < abs(slope) < 0.14:
+        return
+
+    def crossing(j, x):
+        rows = layers['staves'][j]['rows']
+        if (any(abs(x - edge) < 2 * space for edge in bars[j])
+                or any(h['staff'] == j and (abs(x - h['cx']) < 1.3 * space
+                       or any(abs(x - s['x']) < 0.65 * space for s in h['stems'])) for h in heads)):
+            return
+        ys = np.arange(round(rows[0]), round(rows[4]) + 1)
+        dx = np.rint((ys - rows[2]) * slope).astype(int)
+        offsets = np.arange(-round(0.18 * space), round(0.18 * space) + 1)
+        xs = round(x) + dx[:, None] + offsets
+        if ys[0] < 0 or ys[-1] >= ink.shape[0] or xs.min() < 0 or xs.max() >= ink.shape[1]:
+            return
+        hits = ink[ys[:, None], xs] != 0
+        # Require a long continuous stroke in both the upper and lower half of the staff.
+        strong = hits.mean(axis=0) >= 0.74
+        if strong.any() and all(half.any(axis=1).mean() >= 0.68 for half in np.array_split(hits[:, strong], 2)):
+            return float(round(x) + np.median(offsets[strong]))
+
+    for stroke in layers['strokes']:
+        if not stroke['slim'] or stroke['width'] > 0.24 * space:
+            continue
+        for staff, delta in ((upper, 0), (lower, shift)):
+            rows = staff['rows']
+            x = stroke['x'] - delta
+            if (min(a for a, _ in known) < x < min(top, bottom - shift) - 2 * space
+                    and abs(stroke['y0'] - rows[0]) < 0.45 * space
+                    and abs(stroke['y1'] - rows[4]) < 0.45 * space):
+                a = crossing(i, x)
+                b = crossing(i + 1, x + shift)
+                if a is not None and b is not None:
+                    yield a, b
+
+
 def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[dict]) -> None:
     """Check barlines before handwritten fermatas on one or more staves."""
     if not holds or not layers.get('_handwritten_page') or not layers.get('strokes'):
@@ -627,6 +677,7 @@ def restore_held_bars(layers: dict, heads: list[dict], bars: dict, holds: list[d
         if not any(any(abs(x - p) < 0.5 * space for p in bars[i])
                    and any(abs(y - q) < 0.5 * space for q in bars[i + 1]) for x, y in aligned):
             continue
+        aligned.extend(_interrupted_pair(layers, heads, bars, i, top, bottom, aligned))
         for x, y in aligned:
             for j, cx in ((i, x), (i + 1, y)):
                 if all(abs(cx - p) >= 0.9 * space for p in bars[j]):
