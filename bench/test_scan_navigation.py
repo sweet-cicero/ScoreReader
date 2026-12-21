@@ -121,6 +121,18 @@ class MarginalNavigationTest(unittest.TestCase):
                 dict(two, hollow=True), dict(two, cy=298)]
         self.assertEqual(scan_navigation.without_numbers([two] + real, [heading]), real)
 
+    def test_ending_bracket_starts_before_the_caption(self):
+        self.staff['repeat_edges'] = [(402, 'repeat_backward')]
+        box = [210, 40, 395, 57]
+        mark = dict(mark='repeat', box=box, **expression._repeat_target([self.staff], 'Intermediate Ending', box))
+        self.grey[34:36, 169:405] = 0
+        scan_navigation.align_ending(self.grey, self.staff, mark)
+        self.assertEqual(mark['target_x'], 220)
+        self.grey[34:68, 403:405] = 0
+        scan_navigation.align_ending(self.grey, self.staff, mark)
+        self.assertEqual(mark['target_x'], 169)
+        self.assertTrue(mark['before_note'])
+
     def test_two_ending_captions_over_separate_measures(self):
         self.staff.update(thick=2, barlines=[110, 255])
         for x in (132, 196, 292, 355):

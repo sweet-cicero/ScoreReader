@@ -341,6 +341,34 @@ def _interior_repeats(grey, staff, index, first):
                 break
 
 
+def align_ending(grey, staff, mark):
+    """Use the left end of the bracket when the caption starts over a later note."""
+    if mark.get('before_note') or not mark.get('box'):
+        return
+    left, top, right, bottom = mark['box']
+    space = staff['space']
+    edges = [x for x, kind in staff.get('repeat_edges', ())
+             if kind == 'repeat_backward' and abs(right - x) < 2 * space]
+    if not edges or bottom >= staff['rows'][0]:
+        return
+    a = max(0, round(left - 8 * space))
+    b = max(0, round(top - 2 * space))
+    crop = grey[b:round(bottom + 2 * space), a:round(right + 3 * space)]
+    if not crop.size:
+        return
+    ink = (crop < 160).astype(np.uint8)
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(ink)[2][1:].tolist():
+        if (not x or not 1.5 * space < left - (a + x) < 7 * space or b + y >= top
+                or b + y + h < bottom or not any(abs(a + x + w - edge) < space for edge in edges)):
+            continue
+        # Require a continuous roof and a downstroke at the closing repeat.
+        shape = ink[y:y + h, x:x + w]
+        margin = max(1, round(0.45 * space))
+        if shape[:margin].any(axis=0).all() and shape[:, -margin:].any(axis=1).all():
+            mark.update(target_x=a + x, before_note=True)
+            return
+
+
 def _ending_captions(grey, staff):
     """Find short captions above the barlines of a handwritten staff."""
     space = staff['space']

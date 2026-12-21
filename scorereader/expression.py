@@ -2209,4 +2209,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
             from . import scan_directions
 
             directions.extend(scan_directions.read(layers['grey'], staves, layers['space'], directions, exe))
+            for mark in directions:
+                if mark['mark'] == 'repeat' and ending_label(mark.get('text', '')):
+                    scan_navigation.align_ending(layers['grey'], staves[mark['staff']], mark)
     return directions
