@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from scorereader.sign_pairs import resolve
+from scorereader.sign_pairs import _flat_over_third, resolve
 
 
 def _scene():
@@ -14,6 +14,26 @@ def _scene():
 
 def _head(y, sign, x=180):
     return dict(staff=0, place=(120 - y) / 10, cx=x, cy=y, sign=sign)
+
+
+@pytest.mark.parametrize('copied', [-1, None])
+@pytest.mark.parametrize('extra', [False, True])
+def test_flat_on_upper_eighth_of_a_third(copied, extra):
+    layers = _scene()
+    bare = layers['bare']
+    for y in (120, 140):
+        cv2.ellipse(bare, (180, y), (12, 10), 0, 0, 360, 1, -1)
+    for x, y in [(147, 120)] + ([(126, 140)] if extra else []):
+        cv2.line(bare, (x, y - 32), (x, y + 14), 1, 2)
+        cv2.rectangle(bare, (x, y - 10), (x + 10, y), 1, 2)
+    upper, lower = _head(120, -1), _head(134, copied)
+    upper.update(tails={'up': 1}, stems=[dict(direction='up', end=60)])
+    lower.update(tails={'down': 1}, stems=[dict(direction='down', end=205)])
+
+    _flat_over_third(bare, layers['staves'][0], upper, [upper, lower])
+    assert lower['sign'] == (copied if extra else None)
+    assert lower['cy'] == (134 if extra else 140)
+    assert upper['sign'] == -1
 
 
 def _sharp(ink, x, y):

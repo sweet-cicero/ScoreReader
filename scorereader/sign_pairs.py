@@ -745,6 +745,49 @@ def _flat_on_space(bare, staff, upper, row):
         upper['sign'], lower['sign'] = None, -1
 
 
+def _flat_over_third(bare, staff, upper, row):
+    """Check for one flat before two eighth notes with opposite stems."""
+    from .scan_chords import _openings
+
+    if (upper.get('tails') != {'up': 1} or upper.get('hollow') or upper.get('parentheses')
+            or round(upper['place']) % 2):
+        return
+    space, x = staff['space'], upper['cx']
+    place = round(upper['place'])
+    y = staff['rows'][2] - place * space / 2
+    if x < 4 * space or y < 2 * space:
+        return
+    mates = [n for n in row if n.get('tails') == {'down': 1} and not n.get('hollow')
+             and n.get('sign') in (None, -1) and not n.get('parentheses')
+             and (n.get('sign') == -1 or round(n['place']) == place - 1)
+             and len(n.get('stems', ())) == 1 and n['stems'][0].get('end') is not None
+             and abs(n['cx'] - x) < 0.25 * space and 0.6 * space < n['cy'] - y < 1.2 * space]
+    if len(mates) != 1 or not _filled(bare, x, y, space) or not _filled(bare, x, y + space, space):
+        return
+    # A slur can join the bowl to the lower note. Check the shaft above and below the staff line.
+    holes = [u for u, v, w, h, _ in _openings(bare, upper, space)
+             if 0.95 * space < x - u < 2.4 * space and 0.1 * space < y - v < 0.36 * space
+             and 0.22 < w < 0.6 and 0.23 < h < 0.56]
+    if len(holes) != 1:
+        return
+    a, b = round(holes[0] - 0.48 * space), round(holes[0] - 0.05 * space)
+    shaft = bare[round(y - 1.5 * space):round(y - 0.4 * space), a:b]
+    if not shaft.size or (shaft != 0).mean(axis=0).max() < 0.8:
+        return
+    # Only the shaft at the bowl can continue below the line. A second shaft indicates another flat.
+    left = round(x - 3.8 * space)
+    band = bare[round(y - 0.48 * space):round(y + 0.68 * space), left:round(x - 0.78 * space)]
+    if not band.size:
+        return
+    strokes = left + np.flatnonzero((band != 0).mean(axis=0) > 0.8)
+    if not len(strokes) or strokes[0] < a or strokes[-1] > b:
+        return
+    lower = mates[0]
+    lower['sign'] = None
+    if round(lower['place']) == place - 1:
+        _move_head(lower, staff, lower['cx'], place - 2)
+
+
 def _flat_groups(bare, staff, row):
     """Use the bowls of flats to check displaced half notes and stacks of open heads."""
     from .scan_chords import _openings
@@ -823,5 +866,8 @@ def resolve(layers: dict, heads: list[dict]) -> None:
                 if note['sign'] == 0:
                     _printed_natural(layers['bare'], staff, note, heads)
                     _natural_above(layers['bare'], staff, note, heads)
+        for note in signed:
+            if note['sign'] == -1:
+                _flat_over_third(layers['bare'], staff, note, own)
         _flat_groups(layers['bare'], staff, own)
         _inner_signs(layers['bare'], staff, own, heads)
