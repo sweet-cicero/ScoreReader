@@ -23,6 +23,27 @@ class ScanChordTest(unittest.TestCase):
         for y in self.staff['rows']:
             self.ink[y - 1:y + 2] = 1
 
+    def test_sharp_shaft_cannot_move_the_upper_whole_to_the_lower_voice(self):
+        def read(stem=98, sharp=True, width=11):
+            bare = np.zeros_like(self.ink)
+            bare[68:136, 76:141] = 1
+            if sharp:
+                bare[95:105, 89:96] = 0
+            for y in (100, 120):
+                bare[y - 7:y + 7, 115:115 + width] = 0
+            notes = [_head(120, 0, sign=1), _head(120, -2, 'up')]
+            notes[1]['stems'][0]['x'] = stem
+            scan_chords.recover(dict(self.layers, bare=bare), notes, {0: []})
+            return notes
+
+        notes = read()
+        self.assertFalse(notes[1]['stems'])
+        self.assertEqual(notes[0]['sign'], 1)
+        events = staff_columns(self.staff, notes, [], 20)[0][0]
+        self.assertEqual(sorted((n['voice'], n['place'], n['length']) for n in events), [(1, 0, 4), (2, -2, 4)])
+        for kwargs in (dict(sharp=False), dict(stem=131), dict(width=17)):
+            self.assertTrue(read(**kwargs)[1]['stems'])
+
     def stack(self):
         for point in ((105, 90), (105, 110), (130, 120)):
             cv2.ellipse(self.ink, point, (10, 9), 0, 0, 360, 1, 6)

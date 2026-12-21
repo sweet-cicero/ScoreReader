@@ -103,6 +103,31 @@ def _missing_chords(ink: np.ndarray, staff: dict, index: int, group: list[dict],
     return result
 
 
+def _sharp_before_wholes(bare, space, group):
+    """Remove the false upstem when it belongs to the sharp beside two whole notes."""
+    if len(group) != 2 or any(not n['hollow'] or n.get('dot') or n.get('half_stemless') for n in group):
+        return
+    upper, lower = sorted(group, key=lambda n: n['cy'])
+    if (upper.get('sign') != 1 or lower.get('sign') is not None or upper['stems']
+            or len(lower['stems']) != 1 or abs(upper['cx'] - lower['cx']) > 0.2 * space
+            or not 0.8 * space < lower['cy'] - upper['cy'] < 1.2 * space):
+        return
+    stem = lower['stems'][0]
+    if (stem['direction'] != 'up' or stem.get('x') is None
+            or not 0.9 * space < lower['cx'] - stem['x'] < 1.5 * space):
+        return
+    holes = list(_openings(bare, upper, space))
+    # A whole note has a tall opening. A half note has a narrow diagonal opening.
+    for head in group:
+        if not any(abs(x - head['cx']) < 0.2 * space and abs(y - head['cy']) < 0.2 * space
+                   and 0.4 < w < 0.8 and w < h < 0.95 and fill > 0.65 for x, y, w, h, fill in holes):
+            return
+    if any(0.1 * space < stem['x'] - x < 0.55 * space and abs(y - upper['cy']) < 0.2 * space
+           and 0.2 < w < 0.55 and 0.3 < h < 0.65 and fill > 0.55 for x, y, w, h, fill in holes):
+        lower['stems'] = []
+        lower['tails'] = {}
+
+
 def _sharp_gap(ink: np.ndarray, space: float, note: dict, chord: list[dict]) -> bool:
     """Check the gap between a sharp and the upper half note of a chord."""
     if len(chord) != 2 or any(not h['hollow'] or len(h['stems']) != 1 for h in chord):
@@ -375,6 +400,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
             group = [h for h in row if left < h['cx'] < right]
             if layers.get('bare') is not None:
+                _sharp_before_wholes(layers['bare'], space, group)
                 heads.extend(_upper_seconds(layers['bare'], staff, group))
             heads.extend(_lower_seconds(ink, staff, group))
             if partner:
