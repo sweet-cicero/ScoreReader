@@ -26,6 +26,17 @@ class NavigationPositionTest(unittest.TestCase):
             event, = markings.attach([_staff()], {0: bars}, signs)
             self.assertEqual((event['bar'], event['onset']), (len(opening), 0))
 
+    def test_coda_between_notes_before_a_matching_final_ending(self):
+        staves = [dict(rows=[y + 10 * k for k in range(5)], system=i, number=0, x0=20, x1=500)
+                  for i, y in enumerate((100, 240))]
+        signs = [dict(mark='coda', x=x, y=y) for x, y in ((150, 80), (42, 220))]
+        for pitches, onset in [([64, 65, 67], 1), ([64, 65, 69], 0)]:
+            bars = {0: [dict(notes=[dict(_note(120 + 64 * i, i), midi=m)
+                                    for i, m in enumerate([67, 64, 65, 67])])],
+                    1: [dict(notes=[dict(_note(80 + 64 * i, i), midi=m) for i, m in enumerate(pitches)])]}
+            first, ending = markings.attach(staves, bars, signs)
+            self.assertEqual((first['x'], first['onset'], ending['onset']), (150, onset, 0))
+
     def test_shared_jump(self):
         bars = [dict(notes=[_note(410, voice=2), _note(415)])]
         event, = markings.attach([_staff()], {0: bars}, [dict(mark='da-capo-al-fine', x=420, y=165)])

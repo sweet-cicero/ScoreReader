@@ -502,6 +502,34 @@ def _scan_heading(staves, staff_bars, symbol, space):
     return None
 
 
+def _coda_entry(staves, staff_bars, signs, i, x, space):
+    """Use the opening notes of the final ending to place a coda sign between two notes."""
+    if (i + 1 >= len(staves) or staves[i].get('system') == staves[i + 1].get('system')
+            or staves[i].get('number') != staves[i + 1].get('number')):
+        return
+    bars, ending = staff_bars.get(i), staff_bars.get(i + 1)
+    if not bars or not ending:
+        return
+    notes = sorted((n for n in bars[-1]['notes'] if not n.get('rest') and 'x' in n), key=lambda n: n['x'])
+    start = sorted((n for n in ending[0]['notes'] if not n.get('rest') and 'x' in n), key=lambda n: n['x'])[:3]
+    if len(start) < 3 or start[0]['onset'] or not any(
+            m['mark'] == 'coda' and m['x'] < start[0]['x'] and (owner := _staff(staves, m)) and owner[0] == i + 1
+            for m in signs):
+        return
+    for j in range(1, len(notes) - 2):
+        if not (0.5 * space < x - notes[j - 1]['x'] < 4 * space and 0.5 * space < notes[j]['x'] - x < 4 * space):
+            continue
+        phrase = notes[j:j + 3]
+        if any(n.get('midi') is None or n['voice'] != 1 for n in phrase + start):
+            return
+        if any(a['onset'] + a['length'] != b['onset'] for line in (phrase, start) for a, b in zip(line, line[1:])):
+            return
+        if (all(a['midi'] == b['midi'] for a, b in zip(phrase, start))
+                and all(a['length'] == b['length'] for a, b in zip(phrase[:2], start))
+                and notes[j - 1].get('midi') != start[0]['midi']):
+            return notes[j]['x']
+
+
 def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[dict]) -> list[dict]:
     """Keep the printed location for review and the musical time for export."""
     records = []
@@ -530,6 +558,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             # A caption next to a navigation sign identifies the same destination.
             continue
         bars = staff_bars.get(i, [])
+        if mark == 'coda' and 'rows' in staves[i] and 'target_x' not in symbol and not symbol.get('text'):
+            entry = _coda_entry(staves, staff_bars, signs, i, symbol['x'], space)
+            if entry is not None:
+                symbol = dict(symbol, target_x=entry)
         if ((mark in ('repeat', 'attacca', 'proceed') or mark == 'fine' and 'target_x' in symbol)
                 and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']):
             # The instruction and its dynamic level apply after the last voice releases the note.
