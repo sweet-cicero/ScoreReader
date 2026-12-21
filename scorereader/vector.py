@@ -4222,20 +4222,22 @@ def _triplets(heads, words, signs, shapes):
             left, middle, right = stems
             gap = notes[0]['gap']
             center = (left['x'] + right['x']) / 2
+            opposite = 'down' if direction == 'up' else 'up'
+            shared = all(_plain_eighth(h, opposite) for h in notes)
+            reach = (2.65 if shared else 2.2) * gap
             if abs(middle['x'] - center) > gap:
                 continue
             for word in numbers:
                 if id(word) in used:
                     continue
                 x, y = (word['x0'] + word['x1']) / 2, (word['top'] + word['bottom']) / 2
-                if abs(x - center) > 0.85 * gap or not 0.45 * gap <= side * (y - middle['end']) <= 2.2 * gap:
+                if abs(x - center) > 0.85 * gap or not 0.45 * gap <= side * (y - middle['end']) <= reach:
                     continue
                 if not _triplet_group(stems, shapes, flags, gap):
                     continue
                 for head in notes:
                     head.setdefault('triplet', []).append(direction)
                 used.add(id(word))
-                opposite = 'down' if direction == 'up' else 'up'
                 if (staff, opposite) in groups:
                     paired.append((groups[staff, opposite], opposite, triplet, x, y, gap))
                 break
@@ -4244,20 +4246,22 @@ def _triplets(heads, words, signs, shapes):
         other = next((w for w in numbers if id(w) not in used
                       and abs((w['x0'] + w['x1']) / 2 - x) < 0.5 * gap
                       and abs((w['top'] + w['bottom']) / 2 - y) < 1.8 * gap), None)
-        if other is None:
-            continue
         centers = [chord[0]['cx'] for _, chord in triplet]
         columns = [col for col in group.values() if centers[0] - 0.4 * gap < col[1][0]['cx'] < centers[2] + 0.4 * gap]
         columns.sort(key=lambda col: col[0]['x'])
         if len(columns) != 3 or any(abs(chord[0]['cx'] - cx) > 0.4 * gap for (_, chord), cx in zip(columns, centers)):
             continue
         notes = [h for _, chord in columns for h in chord]
+        # One number can cover both beams when all three attacks share the same heads.
+        if other is None and {id(h) for h in notes} != {id(h) for _, chord in triplet for h in chord}:
+            continue
         if not all(_plain_eighth(h, direction) for h in notes):
             continue
         if _triplet_group([s for s, _ in columns], shapes, flags, gap):
             for head in notes:
                 head.setdefault('triplet', []).append(direction)
-            used.add(id(other))
+            if other is not None:
+                used.add(id(other))
     return [w for w in words if id(w) not in used]
 
 
@@ -4594,8 +4598,12 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 opening = (place == 1 and previous['place'] == high['place'] + 1
                            and len(bar) > 2 and len(bar[2]) == 1 and bar[2][0]['stem_x'] is not None
                            and (previous['head'].get('lyric') or previous['head'].get('lyrics_all')))
+                # An augmentation dot pushes the stacked breves to the right.
+                dotted = (place == 1 and previous['head'].get('dot') and previous['head'].get('lyric')
+                          and abs(high['x'] - low['x']) < 0.5 * gap)
                 if (previous['stem_x'] is not None and high['place'] == low['place'] + 7
-                        and (previous['place'] == high['place'] or opening) and high['x'] - previous['x'] < 2.2 * gap):
+                        and (previous['place'] == high['place'] or opening)
+                        and high['x'] - previous['x'] < (3 if dotted else 2.2) * gap):
                     found.append(dict(low, x=previous['x']))
                     column.clear()
                     continue

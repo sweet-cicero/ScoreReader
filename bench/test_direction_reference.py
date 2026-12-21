@@ -513,6 +513,9 @@ class DirectionReferenceTest(unittest.TestCase):
         spans = [self.spans[0]] + [_symbol('œ', x) for x in (80, 135, 190, 240)]
         paths = self.lines + [_line(x + 3, 62, x + 3, 80) for x in (80, 135, 190, 240)]
         paths.extend(_line(83, 61 + i / 10, 193, 61 + i / 10) for i in range(26))
+        raised = dict(_symbol('3', 138, 52.5), size=8, font='Times')
+        mark, = assignments([dict(self.level, x=240)], spans + [raised], paths)
+        self.assertEqual(mark['onset'], 1)
         for x, time in [(138, 2 / 3), (170, 1)]:
             three = dict(_symbol('3', x, 59), size=8, font='Times')
             mark, = assignments([dict(self.level, x=190)], spans + [three], paths)
@@ -537,6 +540,12 @@ class DirectionReferenceTest(unittest.TestCase):
             span = dict(font=font, size=20, chars=[(ord(symbol), 0, (95, 80), (95, 70, 95 + width, 80))])
             level, = assignments([self.level], self.spans + [span], self.paths)
             self.assertEqual(level['onset'], 3)
+
+    def test_paired_ison_cues_beside_the_syllable(self):
+        cues = [_symbol('W', 94, 85), _symbol('W', 94.5, 95)]
+        self.assertEqual(assignments([self.level], self.spans + cues[:1], self.paths), [])
+        level, = assignments([self.level], self.spans + cues, self.paths)
+        self.assertEqual(level['onset'], 3)
 
     def test_breve_beside_a_chant_note(self):
         for x in (70, 80, 90):

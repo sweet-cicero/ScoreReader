@@ -51,6 +51,18 @@ def test_octave_ison_below_the_opening_note():
     assert high in plan[0][1]
 
 
+def test_dot_moves_a_pair_of_breves_away_from_the_first_note():
+    first = _event(80, -2, 83, lyric='Lord')
+    first['head']['dot'] = True
+    first['length'] = Fraction(3, 2)
+    high = _event(94, -2, None, breve=True)
+    low = _event(94, -9, None, breve=True)
+    following = _event(116, -3, 119)
+    plan = [[[first], [high, low], [following]]]
+    assert vector._drones(plan, [], 5) == [[dict(low, x=80)]]
+    assert plan == [[[first], [following]]]
+
+
 def test_breve_after_the_same_pitch():
     first = _event(80, -4, 83, lyric='Al')
     lower = _event(80, -9, None, breve=True)

@@ -350,7 +350,7 @@ def _triplet_columns(columns, strokes, beams, threes, space):
     result = set()
     for a, b, c, d, height in beams:
         if not 0.35 < height / space < 0.65 or not any(
-                abs(x - (a + c) / 2) < space and b - 1.5 * space < y < d + 2.6 * space
+                abs(x - (a + c) / 2) < space and b - 1.85 * space < y < d + 2.6 * space
                 for x, y in threes):
             continue
         stems = [x for x, low, high in strokes if a - 1 < x < c + 1 and 2 < (high - low) / space < 5
@@ -872,9 +872,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
         for x in breves:
-            # A chant score can place an ison beside a moving note in the same bar.
-            if start < x < end and (joined or split or not any(
-                    abs(a - x) < 2.7 * space and d in (1, 2) for a, _, d in notes)):
+            # A pair of ison cues can stand farther from the syllable than a single breve.
+            if not start < x < end:
+                continue
+            pair = sum(start < u < end and abs(x - u) < 0.5 * space for u in breves) == 2
+            reach = (3 if pair else 2.7) * space
+            if joined or split or not any(abs(a - x) < reach and d in (1, 2) for a, _, d in notes):
                 limits.append(max(start, x - 1.4 * space))
         pauses = [r for r in rests if start < r[0] < end]
         for x, y, ch in cues:

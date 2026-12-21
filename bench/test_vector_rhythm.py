@@ -78,6 +78,30 @@ def test_mordent_requires_a_complete_tie_at_one_pitch_and_space_from_both_heads(
     assert _mordent(x=101)['markings'][0]['onset'] == 1
 
 
+def test_one_triplet_number_above_two_beams_on_shared_heads():
+    words = [dict(text='3', x0=101, x1=105, top=52, bottom=60)]
+    up = dict(points=[(87, 70), (127, 70), (127, 73), (87, 73)])
+    down = dict(points=[(80, 111), (120, 111), (120, 114), (80, 114)])
+    for shared in (True, False):
+        heads = []
+        for x in (80, 100, 120):
+            first = dict(x=x + 7, direction='up', end=71)
+            second = dict(x=x, direction='down', end=112)
+            head = dict(staff=0, cx=x + 3, gap=6, hollow=False)
+            if shared:
+                heads.append(dict(head, stems=[first, second], tails={'up': 1, 'down': 1}))
+            else:
+                heads.append(dict(head, stems=[first], tails={'up': 1}))
+                heads.append(dict(head, stems=[second], tails={'down': 1}))
+        unused = vector._triplets(heads, words, [], [up, down])
+        if shared:
+            assert not unused
+            assert all(set(h['triplet']) == {'up', 'down'} for h in heads)
+        else:
+            assert unused == words
+            assert not any('triplet' in h for h in heads)
+
+
 def test_stacked_numbers_require_an_aligned_group_in_the_second_voice():
     shapes = [dict(points=[(87, 70), (127, 70), (127, 73), (87, 73)]),
               dict(points=[(80, 111), (120, 111), (120, 114), (80, 114)])]
