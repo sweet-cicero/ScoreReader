@@ -315,6 +315,33 @@ def _melody_to_chord(bar: list[dict]) -> None:
             note['voice'] = 1
 
 
+def _held_under_unisons(bar):
+    """Time the moving voices over a half note below shared quarter notes."""
+    if len(bar) not in (6, 8) or any(n.get('rest') or _tied(n) or not n.get('head') for n in bar):
+        return
+    upper, lower = ([n for n in bar if n['voice'] == v] for v in (1, 2))
+    beats = len(bar) // 2 - 1
+    if (len(upper) != beats + 1 or len(lower) != beats + 1 or lower[0]['length'] != beats
+            or any(n['length'] != 1 for n in upper + lower[1:])
+            or not lower[0]['head'].get('hollow') or bool(lower[0]['head'].get('dot_sure')) != (beats == 3)
+            or lower[0].get('midi', 128) >= min(n.get('midi', 0) for n in upper)):
+        return
+    delayed = [0, *range(beats, 2 * beats)]
+    if any([n['onset'] for n in line] != delayed for line in (upper, lower)):
+        return
+    for i, (a, b) in enumerate(zip(upper, lower)):
+        if 0 < i < beats:
+            if a['head'] is not b['head'] or a['head'].get('tails') != {'up': 0, 'down': 0}:
+                return
+        elif a['head'].get('tails') != {'up': 0} or b['head'].get('tails') != {'down': 0}:
+            return
+    # The downstems between the chords cannot interrupt the held lower voice.
+    for i, (a, b) in enumerate(zip(upper, lower)):
+        a['onset'] = b['onset'] = Fraction(i)
+        if 0 < i < beats:
+            b['voice'] = 3
+
+
 def _divisi(bar):
     """Time each line independently when two half notes on one stem have different lengths."""
     if len(bar) != 5 or any(n.get('rest') or _tied(n) or not (n.get('head') or {}).get('divisi_voice') for n in bar):
@@ -346,6 +373,7 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
     if width == 2 and not piano_pairs:
         for bar in bars:
             _divisi(bar)
+            _held_under_unisons(bar)
     if width >= 3 and not piano_pairs:
         for bar in bars:
             _melody_to_chord(bar)

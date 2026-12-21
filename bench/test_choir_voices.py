@@ -17,6 +17,34 @@ def rest(onset, voice, length):
 
 
 class ChoirVoiceTest(unittest.TestCase):
+    def test_dotted_half_below_shared_quarters(self):
+        bar = []
+        for i, onset in enumerate((0, 3, 4, 5)):
+            a = note(onset, 1, 1, 'up', midi=69 + i)
+            b = note(onset, 2, 1 if i else 3, 'down', midi=57 if not i else 69 + i)
+            a['head'].update(tails={'up': 0})
+            b['head'].update(tails={'down': 0}, hollow=not i, dot_sure=not i)
+            if i in (1, 2):
+                a['head']['tails']['down'] = 0
+                b['head'] = a['head']
+            bar.extend([a, b])
+        for k, change in ((1, dict(midi=72)), (5, dict(head=deepcopy(bar[5]['head']))), (7, dict(tie_start=True))):
+            copy = deepcopy(bar)
+            copy[k].update(change)
+            normalize([copy], 0, 2, [])
+            self.assertEqual(copy[-1]['onset'], 5)
+        shorter = deepcopy(bar[:4] + bar[-2:])
+        shorter[1].update(length=2)
+        shorter[1]['head']['dot_sure'] = False
+        for n, onset in zip(shorter, (0, 0, 2, 2, 3, 3)):
+            n['onset'] = onset
+        normalize([shorter], 0, 2, [])
+        self.assertEqual([n['onset'] for n in shorter], [0, 0, 1, 1, 2, 2])
+        normalize([bar], 0, 2, [])
+        self.assertEqual([n['onset'] for n in bar], [0, 0, 1, 1, 2, 2, 3, 3])
+        self.assertEqual([n['voice'] for n in bar], [1, 2, 1, 3, 1, 3, 1, 2])
+        self.assertEqual(bar[1]['length'], 3)
+
     def setUp(self):
         eighth = Fraction(1, 2)
         self.line = [note(i * eighth, 1, eighth, 'up') for i in range(4)]
