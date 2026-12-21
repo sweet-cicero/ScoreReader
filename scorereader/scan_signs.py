@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from . import cautionary, scan_fragments, scan_graces, sign_consensus, sign_pairs
+from . import beams, cautionary, scan_fragments, scan_graces, sign_consensus, sign_pairs
 from .scan_chords import _openings
 
 
@@ -881,9 +881,9 @@ def _signed_thirds(bare, staff, row):
         if round(upper['place']) - round(lower['place']) in (3, 4):
             _separate_ledger_half(bare, staff, row, upper, lower)
         if (round(upper['place']) - round(lower['place']) != 2
-                or upper['hollow'] != lower['hollow'] or bool(upper.get('dot')) != bool(lower.get('dot'))
-                or any(any(h.get('tails', {}).values()) for h in pair)):
+                or upper['hollow'] != lower['hollow'] or bool(upper.get('dot')) != bool(lower.get('dot'))):
             continue
+        flagged = any(any(h.get('tails', {}).values()) for h in pair)
         if len(lower.get('stems', ())) != 1:
             continue
         second = lower['stems'][0]
@@ -894,6 +894,16 @@ def _signed_thirds(bare, staff, row):
         if (any(s.get('x') is None or s.get('end') is None for s in (first, second))
                 or abs(first['x'] - second['x']) > 0.22 * space
                 or abs(first['end'] - second['end']) > 0.2 * space):
+            continue
+        if flagged:
+            # A slur can hide the lower flag. Require a separate flag on each stem.
+            if upper['hollow'] or any(n.get('tails') != {first['direction']: 1} for n in pair):
+                continue
+            up = beams._flag(bare, upper['cx'], upper['cy'], space, True, 1)
+            down = beams._flag(bare, lower['cx'], lower['cy'], space, False, 1)
+            if up and down:
+                upper.update(stems=[up], tails={'up': 1})
+                lower.update(stems=[down], tails={'down': 1})
             continue
         # One head can take both stems. The other can take the wrong stem.
         up = stems.get('up') or _outer_stem(bare, upper, space, 'up')

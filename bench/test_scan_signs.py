@@ -902,6 +902,28 @@ def _third(layers, sign):
     return [upper, lower]
 
 
+def test_eighth_notes_in_a_third_require_both_flags():
+    from scorereader.music import staff_columns
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    staff.update(x0=0, x1=480)
+    row = _third(layers, 1)
+    for note in row:
+        note.update(stems=[dict(row[0]['stems'][0])], tails={'up': 1})
+    cv2.line(bare, (260, 48), (260, 128), 1, 3)
+    cv2.line(bare, (220, 160), (220, 240), 1, 3)
+    cv2.line(bare, (260, 58), (282, 91), 1, 10)
+    _signed_thirds(bare, staff, row)
+    assert row[1]['tails'] == {'up': 1}
+    cv2.line(bare, (220, 230), (242, 197), 1, 10)
+    _signed_thirds(bare, staff, row)
+    assert row[1]['tails'] == {'down': 1}
+    [[column]] = staff_columns(staff, row, [], 32)
+    assert sorted((n['voice'], n['length'], n['head'].get('sign')) for n in column) == [(1, 0.5, None), (2, 0.5, 1)]
+
+
 def test_only_the_note_on_the_ledger_line_takes_the_natural():
     from scorereader.scan_signs import _signed_thirds
 
