@@ -984,6 +984,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if staff['space'] >= 10 and np.isfinite(staff['space']):
             heads.extend(_octave_flats(bare, staff, row))
             heads.extend(_line_flats(layers, staff, i, row))
+            heads.extend(_line_sharps(layers, staff, i, row))
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
@@ -1572,6 +1573,42 @@ def _half_center(bare, x, y, space):
         (left, low), (right, high) = sorted(holes)
         if high < y < low and 0.23 * space < right - left < 0.66 * space:
             return (left + right) / 2
+
+
+def _line_sharps(layers, staff, index, row):
+    """Find an open notehead when a sharp touches its down stem."""
+    bare, space = layers['bare'], staff['space']
+    for stroke in layers.get('strokes', ()):
+        x, start, end = stroke['x'], stroke['y0'], stroke['y1']
+        if not 2.6 * space < end - start < 5 * space:
+            continue
+        line = round((start - staff['rows'][0]) / space)
+        if not 0 <= line < 5:
+            continue
+        y = staff['rows'][line]
+        if (abs(y - start) > 0.39 * space
+                or any(abs(h['cx'] - x - 0.46 * space) < space and abs(h['cy'] - y) < space for h in row)):
+            continue
+        # The two crossbars and the staff line leave two small openings in the sharp.
+        slots = [(u, v) for u, v, w, h, _ in _openings(bare, dict(cx=x, cy=y), space)
+                 if 0.48 * space < x - u < 1.42 * space and abs(v - y) < 0.39 * space
+                 and 0.13 < w < 0.44 and 0.08 < h < 0.32]
+        if len(slots) != 2:
+            continue
+        (a, top), (b, bottom) = sorted(slots, key=lambda item: item[1])
+        if (abs(a - b) > 0.13 * space or not top < y < bottom
+                or not _sharp_strokes(bare, (a + b) / 2, y, space)):
+            continue
+        center = _half_center(bare, x + space, y, space)
+        if center is None or not 0.25 * space < center - x < 0.8 * space:
+            continue
+        stem = dict(direction='down', x=x, end=end, length=end - y, marks=[], beam_only=False)
+        note = dict(staff=index, staff_ref=staff, cx=center, cy=y, place=4 - 2 * line, sign=1, hollow=True,
+                    x0=round(x - 0.1 * space), x1=round(center + 0.55 * space), y0=round(y - 0.5 * space),
+                    y1=round(y + 0.5 * space), hole=0.3, stems=[stem], tails={'down': 0},
+                    dot=_half_dot(bare, center + 0.5 * space, y, space), flag_ink=[])
+        row.append(note)
+        yield note
 
 
 def _line_flats(layers, staff, index, row):

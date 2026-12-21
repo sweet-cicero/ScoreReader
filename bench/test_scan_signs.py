@@ -439,6 +439,30 @@ def test_lower_flat_in_a_stack_of_thirds():
     assert upper['place'] == 0
 
 
+def test_sharp_touching_a_down_stem_needs_the_split_openings():
+    from scorereader.scan_signs import _line_sharps
+
+    for missing in (False, True):
+        layers = _line_scene()
+        ink = layers['bare']
+        ink[:, :206] = 0
+        layers['strokes'] = [dict(x=208, y0=184, y1=285)]
+        cv2.line(ink, (208, 184), (208, 285), 1, 3)
+        for x in (176, 190):
+            cv2.line(ink, (x, 150), (x, 234), 1, 4)
+        for y in (180, 204):
+            cv2.line(ink, (170, y), (196, y), 1, 5)
+        if not missing:
+            cv2.line(ink, (174, 192), (193, 192), 1, 3)
+        result = list(_line_sharps(layers, layers['staves'][0], 0, []))
+        if missing:
+            assert not result
+        else:
+            note, = result
+            assert note['place'] == -4 and note['sign'] == 1 and note['hollow']
+            assert note['stems'][0]['direction'] == 'down'
+
+
 def _printed_octave():
     layers = _scene()
     bare = layers['bare']

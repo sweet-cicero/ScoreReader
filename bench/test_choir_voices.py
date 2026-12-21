@@ -82,6 +82,13 @@ class ChoirVoiceTest(unittest.TestCase):
         self.assertEqual(first, before)
         self.assertEqual([n['voice'] for n in self.chord], [1, 1])
 
+    def test_step_from_the_upper_pitch_of_a_tied_chord(self):
+        for pitch, voice in [(2, 1), (0, 2), (1, 2)]:
+            bar = [note(0, 1, 2, place=3, tie_stop=True), note(0, 2, 2, place=-1, tie_stop=True),
+                   note(2, 2, 2, place=pitch)]
+            normalize([self.line, bar], 7, 8, [(6, 7)])
+            self.assertEqual([n['voice'] for n in bar], [1, 2, voice])
+
     def test_lower_piano_staff_after_an_opening_tie(self):
         first = [note(0, tie_stop=True), note(0), note(1)]
         normalize([self.line, first + self.chord], 9, 10, [(8, 9)])

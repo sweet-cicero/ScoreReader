@@ -374,6 +374,23 @@ def test_sharps_that_share_a_crossbar(both, second):
     assert [n['sign'] for n in notes] == [1 if both else None, 1]
 
 
+def test_natural_divides_one_half_note_above_two_lower_notes():
+    layers = _scene()
+    ink = layers['bare']
+    _printed_natural(ink, 120, divided=True)
+    ink[:, 7:] = ink[:, :-7].copy()
+    for y in (117, 124):
+        ink[y - 2:y + 2, 177:185] = 0
+        cv2.rectangle(ink, (175, y - 3), (186, y + 2), 1, 1)
+    stem = dict(direction='up', x=190, end=40)
+    notes = [dict(_head(y, sign, x), crisp_page=True, hollow=True, stems=[stem], tails={'up': 0},
+                  x0=x - 11, x1=x + 11, y0=y - 8, y1=y + 8)
+             for x, y, sign in [(175, 110, 0), (175, 130, None), (181, 150, None), (181, 170, None)]]
+    resolve(layers, notes)
+    assert [n['place'] for n in notes] == [0, -3, -5]
+    assert [n['sign'] for n in notes] == [0, None, None]
+
+
 @pytest.mark.parametrize('lower_y', [130, 140])
 @pytest.mark.parametrize('missing', [None, 'shared stem', 'lower opening', 'staff line', 'wide head',
                                      'upper stem position', 'lower stem end'])

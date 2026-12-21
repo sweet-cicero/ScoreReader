@@ -79,13 +79,23 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
     if any(n.get('tie_start') or (n.get('head') or {}).get('tie_start') or n.get('slur_start') for n in first):
         return
     if any(n.get('tie_stop') for n in first):
-        # Keep the opening tie. Only a new chord or a new upstem can start the single line.
+        # Keep the opening tie. Check which voice continues after the chord.
         if len(first) < 2 or any(n.get('rest') or len(_stems(n)) != 1 for n in first):
             return
         if not _one_stem(first) and not all(n.get('tie_stop') or n.get('slur_stop') for n in first):
             return
-        if any(n['voice'] != 2 for n in last) or (len(last) == 1 and _stems(last[0])[0]['direction'] != 'up'):
+        if any(n['voice'] != 2 for n in last):
             return
+        if len(last) == 1 and _stems(last[0])[0]['direction'] != 'up':
+            # A single step after a tied chord can continue the upper line on a down stem.
+            if (len(groups) != 2 or len(first) != 2 or not _one_stem(first)
+                    or not all(n.get('tie_stop') for n in first) or any(n.get('place') is None for n in bar)):
+                return
+            high, low = sorted(first, key=lambda n: n['place'], reverse=True)
+            pitch = last[0]['place']
+            if (high['voice'] != 1 or low['voice'] != 2 or abs(pitch - high['place']) != 1
+                    or pitch - low['place'] <= 1):
+                return
         move = last
     elif len(first) == 1 and first[0].get('rest'):
         if (len(previous) != 1 or not previous[0].get('rest') or previous[0]['voice'] != 1
