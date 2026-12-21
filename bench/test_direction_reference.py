@@ -393,6 +393,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(heads[:1], stems), [])
         self.assertEqual(times([(100, 65, 1), *heads], [(103, 50, 65), *stems]), [0])
 
+    def test_one_voice_can_play_a_chord_during_a_held_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 2), (100, 85, 1), (125, 80, 1), (125, 95, 1), (150, 75, 1), (150, 85, 1)]
+        stems = [(103, 54, 70), (97, 85, 102), (153, 57, 75), (147, 85, 100)]
+
+        def times(lines):
+            chords = {}
+            attacks = _attacks(heads, stems + lines, [], [], 5, True, [], [], targets={}, chords=chords)
+            return [a[2] for a in attacks], chords
+
+        self.assertEqual(times([(122, 80, 110)]), ([0, 1, 2], {(125, 80): 2, (125, 95): 2}))
+        self.assertEqual(times([(128, 65, 95)]), ([0], {}))
+        self.assertEqual(times([(122, 80, 110), (128, 65, 80)]), ([0], {}))
+        self.assertEqual(times([]), ([0], {}))
+
     def test_two_voices_after_a_held_note(self):
         spans = [self.spans[0], _symbol('œ', 80), _symbol('˙', 81, 85), _symbol('œ', 110),
                  _symbol('œ', 140), _symbol('œ', 140, 85)]

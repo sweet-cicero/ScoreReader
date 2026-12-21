@@ -649,7 +649,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if not together:
                 return
             stems = offset[x]
-        elif (together and len(group) == 2 and group[0][1] == group[1][1] != 4 and len(stems) < 2
+        elif (len(group) == 2 and group[0][1] == group[1][1] != 4 and len(stems) < 2
               and group[1][0] - group[0][0] > 0.75 * space):
             if shared_stems is None:
                 shared_stems = {u: stem for u, chord in onsets.items()
@@ -659,11 +659,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             # A displaced half note can overlap a chord in the lower voice.
             if i and x - columns[i - 1] < 2 * space and len(onsets[columns[i - 1]]) == 1:
                 return
+            voice = 0
+            if not together:
+                # One voice can play a chord while the other holds a note.
+                voice = int(next_onsets[1] < next_onsets[0])
+                if (not split or targets is None or chords is None or (shared_stems[x][0] < x) != voice
+                        or any(stem != shared_stems[x] for stem in stems)):
+                    return
             common = True
             stems = [shared_stems[x]] * 2
             if chords is not None:
                 for y, _ in group:
-                    chords[round(x, 2), round(y, 2)] = 1
+                    chords[round(x, 2), round(y, 2)] = 1 + voice
         elif len(group) == 2:
             if not together or len(stems) != sum(d != 4 for _, d in group):
                 return
