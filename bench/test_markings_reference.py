@@ -14,6 +14,19 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_stroked_carets(self):
+        from bench.markings_reference import _printed_carets
+
+        page = Mock()
+        strokes = [('l', (x + dx, 70), (42 + dx, 65)) for x in (39.5, 44.5) for dx in (0, .12)]
+        page.get_cdrawings.return_value = [dict(type='s', items=strokes)]
+        head = dict(x=40, y=85, size=20)
+        mark, = _printed_carets(page, [head])
+        self.assertEqual((mark['mark'], mark['x'], mark['y']), ('strong-accent', 42, 67.5))
+        self.assertEqual(list(_printed_carets(page, [dict(head, x=52)])), [])
+        page.get_cdrawings.return_value = [dict(type='f', items=strokes)]
+        self.assertEqual(list(_printed_carets(page, [head])), [])
+
     def test_breath_shape_and_width(self):
         signs = [_run('Maestro', '≤', x=x, width=4.82) for x in (1.04, 1.06, 1.08)]
         mark, = _page(signs)['marks']

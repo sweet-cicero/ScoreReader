@@ -960,6 +960,38 @@ def _subset_fonts(spans: list[dict]) -> dict:
     return aliases
 
 
+def _printed_carets(page, heads):
+    """Find symmetric peaks within a stroked path above the printed music."""
+    if page is None or not heads:
+        return
+    for path in page.get_cdrawings():
+        if path.get('type') != 's':
+            continue
+        left, right = [], []
+        for item in path['items']:
+            if item[0] != 'l':
+                continue
+            (_, base), (x, tip) = sorted(item[1:], key=lambda pt: -pt[1])
+            height = base - tip
+            span = item[2][0] - item[1][0]
+            if height > 1 and .4 < abs(span) / height < .6:
+                (left if min(item[1][0], item[2][0]) < x else right).append((x, tip, base))
+        positions = []
+        for x, y, base in left:
+            if not any(abs(x - u) + abs(y - v) + abs(base - z) < .6 for u, v, z in right):
+                continue
+            center = (y + base) / 2
+            if any(abs(x - u) + abs(center - v) < 1 for u, v in positions):
+                continue
+            for note in heads:
+                size = note['size']
+                if (.20 * size < base - y < .30 * size and abs(note['x'] - x) < .20 * size
+                        and .32 * size <= note['y'] - center < 1.65 * size):
+                    positions.append((x, center))
+                    yield _entry('strong-accent', x, center, size)
+                    break
+
+
 def _staccato_rows(dots: list[dict], heads: list[dict]):
     """Label groups of dots above or below consecutive noteheads."""
     candidates = []
@@ -1162,6 +1194,7 @@ def _page(spans: list[dict], page=None) -> dict:
         positions = {(s['x'], s['y'], s['mark']) for s in other}
         unclear = [s for s in unclear if (s['x'], s['y'], s['mark']) not in positions]
     marks.extend(_staccato_rows(dots, groups['head']))
+    marks.extend(_printed_carets(page, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear, **({'non_note_accidentals': other} if other else {})}
 

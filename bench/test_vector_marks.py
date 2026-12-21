@@ -60,6 +60,18 @@ class VectorMarksTest(unittest.TestCase):
         page['musicxml'] = xml.replace('>upbow<', '><')
         self.assertEqual(compare([label], page, parsed)[1][0]['missing'], ['xml'])
 
+    def test_drawn_strong_accent(self):
+        heads = [dict(kind='head black', x=24, y=111, wide=6, size=20)]
+        arms = [dict(pts=[(x + offset, 94), (29 + offset, 89)], stroke=True)
+                for offset in (0, .2, .4) for x in (26.5, 31.5)]
+        page = SimpleNamespace(lines=arms, chars=[])
+        mark, = detect(page, set(), heads)
+        self.assertEqual((mark['mark'], mark['placement']), ('strong-accent', 'above'))
+        self.assertEqual(detect(page, set(), []), [])
+        self.assertEqual(detect(page, set(), [dict(heads[0], y=81)]), [])
+        page.lines = arms[::2]
+        self.assertEqual(detect(page, set(), heads), [])
+
     def test_strong_accent_and_horizontal_accent(self):
         from bench.audit_markings import check_exports
         from scorereader.abc_export import to_abc

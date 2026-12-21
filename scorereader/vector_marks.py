@@ -146,6 +146,36 @@ def _staccato(x: float, y: float, size: float, heads: list[dict]) -> bool:
     return aligned
 
 
+def _drawn_accents(lines, heads):
+    """Find an open caret above a note when the PDF draws the arms as separate strokes."""
+    rising, falling = [], []
+    for line in lines:
+        pts = line.get('pts', ())
+        if len(pts) != 2 or not line.get('stroke'):
+            continue
+        (x, y), (end, bottom) = sorted(pts)
+        height = abs(y - bottom)
+        if 2 <= height <= 12 and .38 * height <= end - x <= .65 * height:
+            (rising if y > bottom else falling).append((x, y, end, bottom))
+    found = []
+    for left, foot, x, y in rising:
+        height = foot - y
+        for tip, top, right, base in falling:
+            if (abs(x - tip) > .12 * height or abs(y - top) > .1 * height or abs(foot - base) > .1 * height
+                    or abs(x - left - (right - tip)) > .15 * height):
+                continue
+            cx, cy = (x + tip) / 2, (y + foot) / 2
+            # Some drivers thicken each arm with several overlapping strokes.
+            if any(abs(cx - a) < .25 * height and abs(cy - b) < .25 * height for a, b in found):
+                break
+            if any(.19 * head['size'] < height < .32 * head['size']
+                   and abs(cx - head['x'] - head['wide'] / 2) < .9 * height
+                   and 1.2 * height < head['y'] - cy < 7 * height for head in heads if head.get('size')):
+                found.append((cx, cy))
+            break
+    return found
+
+
 def text_breaths(words: list[dict], staves: list[dict]) -> list[dict]:
     """Some scores use a large bold comma just above the top staff line."""
     marks = []
@@ -274,6 +304,8 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
                 mark, low, high = _SONATA[text]
                 if low <= width / size <= high:
                     add(mark, x, y, font, size)
+    for x, y in _drawn_accents(getattr(page, 'lines', ()), heads):
+        add('strong-accent', x, y, '', 0)
     for sign in symbols.values():
         add(sign['kind'][7:], sign['x'] + sign['wide'] / 2, sign['y'], '', sign.get('size', 0))
     return marks
