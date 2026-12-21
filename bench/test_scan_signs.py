@@ -1139,6 +1139,29 @@ def test_a_broken_ledger_note_requires_the_flat_stem_and_next_note():
         assert not list(_flat_halves(sample, staff, row, []))
 
 
+def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
+    from scorereader.scan_signs import _flat_strokes
+
+    layers = _scene()
+    ink = layers['bare']
+    upper = dict(_note(layers, 264, 144, 'up'), sign=-1)
+    lower = _note(layers, 262, 176, 'down')
+    part = _note(layers, 184, 145, 'up')
+    part['stems'][0].update(x=184, end=82, handdet_stem=True)
+    row = [lower, upper, part]
+
+    def fragments(edges=()):
+        return list(_flat_strokes(ink, row, 32, edges))
+
+    assert not fragments()
+    cv2.line(ink, (184, 82), (184, 151), 1, 3)
+    assert fragments() == [part]
+    assert not fragments([221])
+    assert not list(_flat_strokes(ink, [upper, part], 32, []))
+    cv2.line(ink, (201, 67), (201, 143), 1, 3)
+    assert not fragments()
+
+
 def test_short_stroke_of_a_flat_does_not_add_a_beat():
     from scorereader.scan_signs import _sign_fragments
 

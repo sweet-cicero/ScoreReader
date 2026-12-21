@@ -1171,6 +1171,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         _signed_thirds(bare, staff, row)
         if layers.get('_handwritten_page'):
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
+            fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
                 row = [n for n in row if id(n) not in fragments]
@@ -1180,6 +1181,33 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 if melody is not None:
                     heads.append(melody)
             heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+
+
+def _flat_strokes(bare, row, space, edges):
+    """Find the shaft of a handwritten flat that looks like a separate stem before a chord."""
+    for note in row:
+        if (note.get('sign') != -1 or note['hollow'] or note.get('tails') != {'up': 0}
+                or not any(abs(n['cx'] - note['cx']) < 0.3 * space and n['place'] < note['place'] - 1.5
+                           and n.get('tails') == {'down': 0} for n in row)):
+            continue
+        for part in row:
+            x, y = part['cx'], part['cy']
+            if (part.get('sign') is not None or part['hollow'] or part.get('flag_ink') or part.get('dot')
+                    or part.get('tails') != {'up': 0} or len(part['stems']) != 1
+                    or abs(y - note['cy']) > 0.3 * space or not 1.5 * space < note['cx'] - x < 3 * space
+                    or any(x < edge < note['cx'] for edge in edges)):
+                continue
+            stem = part['stems'][0]
+            if (not stem.get('handdet_stem') or abs(stem['x'] - x) > 0.2 * space
+                    or not space < y - stem['end'] < 2.5 * space):
+                continue
+            # A separate note needs a stem on the right side of its head.
+            strip = bare[max(0, round(y - 2.5 * space)):round(y - 0.5 * space)]
+            center = strip[:, max(0, round(x - 0.2 * space)):round(x + 0.2 * space)]
+            right = strip[:, round(x + 0.25 * space):round(x + space)]
+            if (center.size and right.size and np.count_nonzero(center, axis=0).max() > 1.2 * space
+                    and np.count_nonzero(right.any(axis=1)) < 0.4 * space):
+                yield part
 
 
 def _sign_fragments(notes, space, edges):
