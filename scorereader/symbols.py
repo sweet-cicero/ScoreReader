@@ -2385,14 +2385,47 @@ def _label_beams(layers: dict, heads: list[dict], index: int, left: float, right
             stem['marks'] = []
 
 
+def _boxed_label(ink: np.ndarray, staff: dict, head: dict, bars: list[float]) -> bool:
+    """Check for a digit inside a closed rehearsal box above a barline."""
+    if (head.get('place', 0) < 6 or head.get('sign') is not None or head.get('hollow')
+            or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'up'
+            or not {'cy', 'x0', 'x1', 'y0', 'y1'} <= head.keys()):
+        return False
+    space, x, y = staff['space'], head['cx'], head['cy']
+    if not any(abs(x - bar) < 4 * space for bar in bars):
+        return False
+    top = max(0, round(y - 4 * space))
+    bottom = min(round(staff['rows'][0] - 0.2 * space), round(y + 3 * space))
+    left = max(0, round(x - 5 * space))
+    patch = ink[top:bottom, left:round(x + 5 * space)].astype(np.uint8)
+    if patch.size == 0:
+        return False
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(patch)
+    for index, (a, b, w, h, _) in enumerate(stats[1:], 1):
+        if not (2 * space < w < 7 * space and 2 * space < h < 5 * space
+                and left + a < head['x0'] and head['x1'] < left + a + w
+                and top + b < head['y0'] and head['y1'] < top + b + h):
+            continue
+        frame = labels[b:b+h, a:a+w] == index
+        margin = max(1, round(0.3 * space))
+        if (frame[:margin].mean(1).max() > 0.9 and frame[-margin:].mean(1).max() > 0.9
+                and frame[:, :margin].mean(0).max() > 0.9 and frame[:, -margin:].mean(0).max() > 0.9
+                and not frame[margin:-margin, margin:-margin].any()):
+            return True
+    return False
+
+
 def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
-    """Reject noteheads on handwritten arrows and pointed labels."""
+    """Reject false noteheads on handwritten arrows, pointed labels, and boxed digits."""
     if not layers.get('_handwritten_page') or layers.get('ink') is None:
         return heads
     staves = layers['staves']
     rejected = set()
     labels = set()
     for head in heads:
+        if _boxed_label(layers['ink'], staves[head['staff']], head, bars.get(head['staff'], ())):
+            rejected.add(id(head))
+            continue
         bar = _label_bar(layers, head)
         if bar is not None:
             rejected.add(id(head))

@@ -34,6 +34,19 @@ class AnnotationArrowTest(unittest.TestCase):
         cv2.line(ink, (104, 306), (104, 368), 1, 2)
         self.assertIn(self.arrow, self.read())
 
+    def test_digit_inside_a_rehearsal_box(self):
+        ink = self.layers['ink']
+        cv2.rectangle(ink, (183, 129), (263, 202), 1, 2)
+        cv2.putText(ink, "12", (194, 180), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 1, 3)
+        heads = [dict(staff=1, cx=231, cy=178, place=8, x0=222, x1=241, y0=171, y1=185,
+                      stems=[dict(direction='up', x=239, end=152)])]
+        bars = {1: [200, 440]}
+        self.assertEqual(without_annotation_arrows(self.layers, heads, bars), [])
+        self.assertEqual(bars[1], [200, 440])
+        self.assertEqual(without_annotation_arrows(self.layers, heads, {1: [60, 440]}), heads)
+        ink[150:185, 260:266] = 0
+        self.assertEqual(without_annotation_arrows(self.layers, heads, bars), heads)
+
     def test_shaded_label_above_a_barline(self):
         grey = np.full((420, 500), 255, np.uint8)
         grey[188:216, 50:235] = 140
