@@ -648,7 +648,7 @@ def _bracketed(bare: np.ndarray, x: float, y: float, sp: float) -> bool:
     return True
 
 
-def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: float) -> bool:
+def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: float, top: float) -> bool:
     """Follow a thin pen stroke that curves to the right and then back to the left."""
     h, w = piece.shape
     if h < 12 or not (1.12 * sp < h < 2.75 * sp and 0.17 < w / h < 0.76):
@@ -670,6 +670,11 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
     if w > 0.86 * sp:
         return 1.2 * sp < h < 1.85 * sp and mid > 0.67 and start > 0.49 and end < 0.24 and neck - end > 0.42
     if h > 1.7 * sp:
+        # A handwritten number can follow a heading above the music.
+        if y + h < top - 2 * sp:
+            letters = bare[y:y + h, max(0, x - round(9 * sp)):x].any(axis=0)
+            if letters.sum() > 2 * sp and letters[-round(3 * sp):].any():
+                return False
         # A closing parenthesis has a matching stroke on the left.
         left = bare[y:y + h, max(0, x - round(3 * sp)):x]
         if left.shape[1] >= w:
@@ -1359,7 +1364,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 piece = labels[y:y + h, x:x + w] == k
                 printed = (-4 < rel and 0.39 <= sw <= 1 and sh <= 1.8 and 0.4 <= w / h <= 0.87 and 0.36 <= fill <= 0.77
                            and _comma(piece) and _isolated_comma(bare, cx, cy, sp, top))
-                if not printed and not (rel < -0.18 and _written_comma(bare, piece, x, y, sp)):
+                if not printed and not (rel < -0.18 and _written_comma(bare, piece, x, y, sp, top)):
                     continue
                 mark = 'breath-mark'
             elif 0.84 <= sw <= 1.9 and 0.07 <= sh <= 0.27 and w >= 4 * h and fill >= 0.45:

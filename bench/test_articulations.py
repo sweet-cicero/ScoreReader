@@ -140,6 +140,18 @@ class ArticulationTest(unittest.TestCase):
         cv2.line(self.bare, (200, 70), (200, 145), 1, 3)
         self.assertEqual(self.read(), [])
 
+    def test_handwritten_number_after_a_heading(self):
+        points = np.int32([(498, 8), (503, 15), (506, 25), (506, 36), (501, 46)])
+        cv2.polylines(self.bare, [points], False, 1, 3)
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+        cv2.putText(self.bare, 'Tone', (373, 44), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, 1.4, 1, 2)
+        self.assertEqual(self.read(), [])
+
+        # A comma near the staff can share a row with a word.
+        self.bare[35:85] = self.bare[:50].copy()
+        self.bare[:35] = 0
+        self.assertEqual(self.read(), [(460, 'breath-mark')])
+
     def test_handwritten_breaths(self):
         cv2.polylines(self.bare, [np.int32([(114, 23), (149, 86), (184, 23)])], False, 1, 2)
         cv2.polylines(self.bare, [np.int32([(497, 35), (502, 44), (505, 61), (504, 74), (500, 79)])],
