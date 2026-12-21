@@ -2,6 +2,7 @@
 
 import cv2
 import numpy as np
+import pytest
 
 from scorereader.scan_signs import recover
 
@@ -947,6 +948,25 @@ def test_eighth_notes_in_a_third_require_both_flags():
     assert row[1]['tails'] == {'down': 1}
     [[column]] = staff_columns(staff, row, [], 32)
     assert sorted((n['voice'], n['length'], n['head'].get('sign')) for n in column) == [(1, 0.5, None), (2, 0.5, 1)]
+
+
+@pytest.mark.parametrize('end', [12, 32])
+def test_two_signed_quarters_need_separate_stem_ink(end):
+    from scorereader.scan_signs import _signed_thirds
+
+    layers = _scene()
+    staff, bare = layers['staves'][0], layers['bare']
+    upper, lower = _third(layers, 1)
+    upper.update(stems=upper['stems'][:1], tails={'up': 0}, sign=1)
+    upper['stems'][0]['end'] = 12
+    lower['stems'][0]['end'] = end
+    cv2.line(bare, (260, 12), (260, 128), 1, 3)
+    _signed_thirds(bare, staff, [upper, lower])
+    assert lower['tails'] == {'up': 0}
+    cv2.line(bare, (224, 160), (224, 230), 1, 3)
+    _signed_thirds(bare, staff, [upper, lower])
+    assert lower['tails'] == {'down': 0}
+    assert abs(lower['stems'][0]['x'] - 224) <= 2
 
 
 def test_short_flag_above_a_lyric_requires_an_open_gap_and_two_more_stems():

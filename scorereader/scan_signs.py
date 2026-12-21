@@ -718,7 +718,7 @@ def _lower_stem(bare, lower, space):
     return None
 
 
-def _outer_stem(bare, head, space, direction):
+def _outer_stem(bare, head, space, direction, *, reach=2.5):
     """Find a straight stem on the outside of the chord."""
     x, y = head['cx'], head['cy']
     step = -1 if direction == 'up' else 1
@@ -730,7 +730,7 @@ def _outer_stem(bare, head, space, direction):
     strip = bare[start:stop:step, left:right]
     if not strip.size:
         return None
-    depth = round(space * 2.5)
+    depth = round(space * reach)
     counts = np.count_nonzero(strip[:depth], axis=0)
     if counts.max() < 0.9 * depth:
         return None
@@ -925,8 +925,17 @@ def _signed_thirds(bare, staff, row):
         if not first or (second['direction'] == 'down' and 'up' in stems):
             continue
         if (any(s.get('x') is None or s.get('end') is None for s in (first, second))
-                or abs(first['x'] - second['x']) > 0.22 * space
-                or abs(first['end'] - second['end']) > 0.2 * space):
+                or abs(first['x'] - second['x']) > 0.22 * space):
+            continue
+        ends = abs(first['end'] - second['end'])
+        if ends > 0.2 * space:
+            # The lower head can reach the end of the search area before the tip of a shared upstem.
+            if (flagged or first['direction'] != 'up' or upper['hollow'] or ends > space
+                    or any(n.get('sign') is None for n in pair) or first['end'] > second['end']):
+                continue
+            down = _outer_stem(bare, lower, space, 'down', reach=1.8)
+            if down and _outer_stem(bare, upper, space, 'up'):
+                lower.update(stems=[down], tails={'down': 0})
             continue
         if flagged:
             # A slur can hide the lower flag. Require a separate flag on each stem.
@@ -944,6 +953,9 @@ def _signed_thirds(bare, staff, row):
         # One head can take both stems. The other can take the wrong stem.
         up = stems.get('up') or _outer_stem(bare, upper, space, 'up')
         down = stems.get('down') or _outer_stem(bare, lower, space, 'down')
+        if (not down and not upper['hollow'] and first['direction'] == 'up'
+                and all(n.get('sign') is not None for n in pair) and _outer_stem(bare, upper, space, 'up')):
+            down = _outer_stem(bare, lower, space, 'down', reach=1.8)
         if not up or not down or any(s.get('x') is None or s.get('end') is None for s in (up, down)):
             continue
         if not 0.15 * space < up['x'] - upper['cx'] < space or upper['cy'] - up['end'] < 1.5 * space:
