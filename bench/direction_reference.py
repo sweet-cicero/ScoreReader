@@ -28,7 +28,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 _NOTES = {'w': 4, 'ϖ': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
 _READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro',
-             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen', 'Vivo'}
+             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen', 'Vivo', 'NWC2STDA'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -174,6 +174,20 @@ def _staves(paths: list[dict], *, filled_lines=False):
 def _short_barlines(staves, spans):
     """Check paired strokes, three-part dashes, and repeated chant divisions."""
     matches = [set() for _ in staves]
+    if staves and any(s['font'] == 'NWC2STDA' for s in spans):
+        # NoteWorthy divides a long barline between the staves of a system.
+        segments = []
+        for x, y, end in staves[0][4]:
+            if segments and abs(x - segments[-1][0]) < 0.02 and abs(y - segments[-1][2]) < 0.02:
+                segments[-1][2] = end
+            else:
+                segments.append([x, y, end])
+        for x, top, bottom in segments:
+            rows = [i for i, (y, left, right, space, *_) in enumerate(staves)
+                    if left < x < right and top <= y + 0.1 * space and bottom >= y + 3.9 * space]
+            if len(rows) > 1:
+                for i in rows:
+                    matches[i].add(x)
     candidates = []
     for top, left, right, space, vertical, _ in staves:
         row = {}
@@ -850,9 +864,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= top - 4 * space:
                 continue
             ch = chr(code)
-            line = 4 if font in ('Sonata', 'Vivo') else (3 if kind == 'treble' else 1)
+            line = 4 if font in ('Sonata', 'Vivo', 'NWC2STDA') else (3 if kind == 'treble' else 1)
             if kind in ('treble', 'bass') and abs(y - top - line * space) < 0.25 * space:
-                clefs.append(center)
+                # NoteWorthy can print a clef for each voice on the same staff.
+                if font != 'NWC2STDA' or not any(abs(center - a) < 0.08 * space for a in clefs):
+                    clefs.append(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
                 continue
@@ -1264,6 +1280,13 @@ def _music_spans(visible, page=None):
                 sonata = _sonata_symbols(page)
             s = dict(s, chars=[(ord(sonata[g]) if c == 0xfffd and g in sonata else c, g, origin, box)
                                for c, g, origin, box in s['chars']])
+        elif font == 'NWC2STDA':
+            # NoteWorthy uses five staff spaces per em. Both flag origins lie one space below the reference point.
+            space = s['size'] / 5
+            table = {'i': 'w', 'j': '˙', 'k': 'œ', 'z': '.', '‚': 'j', '‡': 'J'}
+            chars = [(ord(table.get(chr(c), chr(c))), g, (x, y - space if chr(c) in '‚‡' else y), box)
+                     for c, g, (x, y), box in s['chars']]
+            s = dict(s, chars=chars, size=4 * space)
         elif font == 'Aloisen':
             table = {'t': 'œ', '|': '˙', 'A': 'w', 'I': 'j', 'Y': 'J', 'Ç': '.', 'c': 'Œ', 'd': '‰'}
             s = dict(s, chars=[(ord(table.get(chr(c), chr(c))), g, origin, box)

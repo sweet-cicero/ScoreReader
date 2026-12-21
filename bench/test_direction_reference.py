@@ -22,6 +22,37 @@ class DirectionReferenceTest(unittest.TestCase):
         self.level = dict(mark='mf', x=140, y=98, size=20)
 
 
+    def test_noteworthy_splits_a_double_bar_between_staves(self):
+        from bench.direction_reference import _short_barlines
+
+        lines = [(120, 70, 103), (120, 103, 145), (122, 70, 103), (122, 103, 145),
+                 (200, 70, 103), (200, 110, 145)]
+        staves = [(y, 20, 410, 5, lines, []) for y in (70, 125)]
+        spans = [dict(_symbol('a', 28, 90), font='NWC2STDA', size=25)]
+        self.assertEqual(_short_barlines(staves, spans), [{120, 122}, {120, 122}])
+
+    def test_noteworthy_voices_share_a_clef(self):
+        from bench.direction_reference import _events, _music_geometry
+
+        def symbol(ch, x, y):
+            return dict(_symbol(ch, x, y), font='NWC2STDA', size=25)
+
+        clef = symbol('a', 28, 90)
+        spans = [clef, symbol('k', 80, 80), symbol('‚', 86, 75), symbol('j', 110, 80),
+                 clef, symbol('k', 80, 90), symbol('‡', 80, 105), symbol('j', 110, 90)]
+        stems = [_line(x + 3, 65, x + 3, 80) for x in (80, 110)]
+        stems += [_line(x - 3, 90, x - 3, 105) for x in (80, 110)]
+
+        def beats():
+            music, staff = _music_geometry(spans, self.lines + stems)
+            return [onset for _, _, _, onset, _, _ in _events(music, staff[0], 0)]
+
+        self.assertEqual(beats(), [0, 0.5])
+        spans[6] = symbol('‡', 80, 99)
+        self.assertEqual(beats(), [0])
+        spans[4] = symbol('a', 45, 90)
+        self.assertEqual(beats(), [])
+
     def test_beam_with_flat_caps(self):
         points = [(83, 62), (83.25, 62), (113, 59.5), (113, 57), (112.75, 57), (83, 59.5)]
         beam = dict(type='f', rect=(83, 57, 113, 62),
