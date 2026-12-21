@@ -25,6 +25,7 @@ from . import meter as _meter_mod
 from . import piano
 from .music import MIDDLE, agree_lengths, bar_sums, build_staff, full_sum, held, key_alters, musicxml, pitch_of, staff_columns
 from .music import meter_change_bar as _meter_change_bar
+from . import ledger as _ledger_mod
 from . import music as _music
 from . import classify
 from . import grammar as _grammar
@@ -5493,7 +5494,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     if crisp_engraved_page:
                         hd_p_c = float(head.get('handdet_prob', 0.0))
                         if not ((hd_p_c >= 0.85 and float(pk[:3].max()) >= 0.90)
-                                or _music.aligned_whole(head, heads, staves, bars)):
+                                or _music.aligned_whole(head, heads, staves, bars)
+                                or (float(pk[0]) >= 0.90 and _ledger_mod.flat_quarter(layers, head, heads))):
                             _nn_rejected.add(hi_nn)
                             continue
                     if not head['hollow'] and float(pk[2]) >= 0.85 and float(pk[0]) <= 0.08:
@@ -9475,8 +9477,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         layers['ending_captions'] = list(scan_navigation.endings(grey, ending_rows))
         heads = scan_navigation.without_numbers(heads, layers['ending_captions'])
     scan_chords.recover(layers, heads, bars)
-    from . import ledger as _ledger_mod
     _ledger_mod.restore_quarters(layers, heads, bars, all_rests, nn_w)
+    _ledger_mod.restore_upper_halves(layers, heads, bars, all_rests)
     _ledger_mod.restore_sharp_half(layers, heads, bars, all_rests)
     from . import scan_half_stems
     scan_half_stems.recover(layers, heads, bars)

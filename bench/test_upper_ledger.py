@@ -5,7 +5,58 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader.ledger import restore_sharp_half
+from scorereader.ledger import flat_quarter, restore_sharp_half, restore_upper_halves
+
+
+class PrintedLedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.ink = ink = np.zeros((480, 560), np.uint8)
+        staves = [dict(rows=list(range(y, y + 81, 20)), space=20, system=0) for y in (90, 320)]
+        self.heads = [dict(staff=1, cx=x, cy=350, place=1, hollow=True, tails={'down': 0},
+                           stems=[dict(direction='down')]) for x in (180, 300)]
+        for x, y in [(180, 290), (300, 280)]:
+            cv2.ellipse(ink, (x, y), (14, 9), -24, 0, 360, 1, -1)
+            cv2.ellipse(ink, (x, y), (10, 5), -24, 0, 360, 0, -1)
+            ink[299:302, x - 20:x + 21] = 1
+        ink[279:282, 280:321] = 1
+        cv2.ellipse(ink, (271, 279), (6, 8), 12, 0, 360, 1, 3)
+        ink[243:292, 264:267] = 1
+        grey = 255 - 255 * ink
+        grey[240:290, 192] = grey[230:280, 312] = 185
+        self.layers = dict(ink=ink, grey=grey, staves=staves, crisp_page=True,
+                           strokes=[dict(x=265, y0=243, y1=292, slim=True)])
+
+    def read(self, bars=(), rests=()):
+        restore_upper_halves(self.layers, self.heads, {1: bars}, rests)
+        return [(n['place'], n['sign']) for n in self.heads[2:]]
+
+    def test_faint_stems_above_the_lower_halves(self):
+        self.assertEqual(self.read(), [(7, None), (8, -1)])
+        self.assertEqual(self.read(), [(7, None), (8, -1)])
+        self.assertTrue(all(n['hollow'] and n['stems'][0]['direction'] == 'up' for n in self.heads[2:]))
+
+    def test_require_both_stems_and_the_flat(self):
+        self.layers['grey'][230:268, 312] = 255
+        self.assertEqual(self.read(), [])
+        self.layers['grey'][230:268, 312] = 185
+        self.ink[267:293, 267:278] = 1
+        self.assertEqual(self.read(), [])
+
+    def test_stop_at_a_barline_or_rest(self):
+        self.assertEqual(self.read([234]), [])
+        self.assertEqual(self.read(rests=[dict(staff=1, x=232)]), [])
+        self.ink[299:302, 280:321] = 0
+        self.assertEqual(self.read(), [])
+
+    def test_require_a_filled_head_above_a_whole_note(self):
+        base = self.heads[1]
+        base['stems'] = []
+        high = dict(staff=1, cx=300, cy=280, place=8, hollow=False, sign=-1, stems=[dict(direction='up')], tails={})
+        self.assertFalse(flat_quarter(self.layers, high, [base]))
+        cv2.ellipse(self.ink, (300, 280), (12, 7), -24, 0, 360, 1, -1)
+        self.assertTrue(flat_quarter(self.layers, high, [base]))
+        self.assertFalse(flat_quarter(self.layers, high, []))
+        self.assertFalse(flat_quarter(self.layers, dict(high, sign=0), [base]))
 
 
 class UpperLedgerTest(unittest.TestCase):

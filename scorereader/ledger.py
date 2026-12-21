@@ -166,6 +166,122 @@ def _openings(ink: np.ndarray, x: int, y: int, space: float) -> list[tuple]:
     ]
 
 
+def _printed_flat(layers: dict, x: int, y: int, space: float) -> bool:
+    """Check for a tall stroke and a closed bowl on its right."""
+    for s in layers['strokes']:
+        if (1.2 * space < x - s['x'] < 2.2 * space and 1.3 * space < y - s['y0'] < 2.45 * space
+                and 0.3 * space < s['y1'] - y < 0.95 * space and s.get('slim')):
+            holes = _openings(layers['ink'], round(s['x']), y, space)
+            if any(0.08 * space < u - s['x'] < 0.6 * space and abs(v - y) < 0.27 * space
+                   and 0.035 * space**2 < area < 0.32 * space**2 for u, v, area in holes):
+                return True
+    return False
+
+
+def flat_quarter(layers: dict, head: dict, heads: list[dict]) -> bool:
+    """Keep a filled head that touches a flat above a sustained lower note."""
+    if (head.get('sign') != -1 or head['hollow'] or abs(head['place'] - 8) > 0.25
+            or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'up' or any(head['tails'].values())):
+        return False
+    staff = layers['staves'][head['staff']]
+    space, top = staff['space'], staff['rows'][0]
+    x, y = round(head['cx']), round(head['cy'])
+    ink = layers['ink']
+    if (space < 10 or min(x, ink.shape[1] - x, y, ink.shape[0] - y) < 3.5 * space or not layers.get('strokes')
+            or not any(h['staff'] == head['staff'] and h['hollow'] and not h['stems'] and h['place'] < 5
+                       and abs(h['cx'] - x) < 0.45 * space for h in heads)):
+        return False
+    return (all(_ledger_row(ink, x, top - n * space, space) is not None for n in (1, 2))
+            and not _openings(ink, x, y, space) and _printed_flat(layers, x, y, space))
+
+
+def _faint_stem(grey: np.ndarray, x: int, y: int, space: float) -> dict | None:
+    # Use the original scan. A thin stem can disappear from the binary image.
+    top, left = round(y - 2.5 * space), round(x + 0.4 * space)
+    strip = grey[top:round(y - 0.5 * space), left:round(x + 0.8 * space)]
+    contrast = np.median(strip, axis=1) - strip.min(axis=1)
+    if (contrast > 18).mean() < 0.88:
+        return None
+    column = int(np.argmin(strip.mean(axis=0)))
+    if (np.median(strip, axis=1) - strip[:, column]).mean() < 30:
+        return None
+    return dict(direction='up', x=left + column, end=top, length=y - top, marks=[], beam_only=False)
+
+
+def _upper_half(layers: dict, base: dict, staff: dict) -> dict | None:
+    """Find an open head above one ledger line or across the second line."""
+    space, top = staff['space'], staff['rows'][0]
+    ink = layers['ink']
+    x = round(base['cx'])
+    if not 3.5 * space < x < ink.shape[1] - 3.5 * space:
+        return None
+    lines = []
+    for n in (1, 2):
+        y = round(top - n * space)
+        a, b = round(0.66 * space), round(0.18 * space)
+        strip = ink[y - b:y + b + 1, x - a:x + a]
+        if not ((strip != 0).mean(axis=1) > 0.92).any():
+            break
+        lines.append(y)
+    if not lines:
+        return None
+    place = 6 + len(lines)
+    y = round(top - (place - 4) * space / 2)
+    holes = sorted(_openings(ink, x, y, space), key=lambda h: h[1])
+    if len(holes) != len(lines) or any(abs(u - x) > 0.34 * space or abs(v - y) > 0.32 * space
+                                      or area < 0.06 * space**2 for u, v, area in holes):
+        return None
+    if len(holes) == 2 and not (holes[0][1] < y < holes[1][1] and holes[0][0] > x > holes[1][0]):
+        return None
+    area = sum(h[2] for h in holes) / space**2
+    stem = _faint_stem(layers['grey'], x, y, space)
+    if not 0.19 < area < 0.54 or not stem:
+        return None
+    a, b = round(0.64 * space), round(0.5 * space)
+    return dict(staff=base['staff'], staff_ref=staff, cx=x, cy=y, x0=x - a, x1=x + a, y0=y - b, y1=y + b,
+                place=place, hollow=True, hole=float(area / 1.28), stems=[stem], tails={'up': 0},
+                dot=False, ledgers=lines, flag_ink=[], from_fragment=True,
+                sign=-1 if _printed_flat(layers, x, y, space) else None)
+
+
+def restore_upper_halves(layers: dict, heads: list[dict], bars: dict, rests: list[dict]) -> None:
+    """Check a sequence of half notes for a missing upper voice with a printed flat."""
+    if not layers.get('crisp_page') or not layers.get('strokes') or layers.get('grey') is None:
+        return
+    staves = layers['staves']
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if (len(staff['rows']) != 5 or not np.isfinite([space, staff['rows'][0]]).all()
+                or space < 12 or not 5 * space < staff['rows'][0] < layers['ink'].shape[0]
+                or sum(s['system'] == staff['system'] for s in staves) != 2):
+            continue
+        own = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        runs = []
+        run = []
+        for j, h in enumerate(own):
+            if (not h['hollow'] or h.get('dot') or len(h['stems']) != 1 or h['stems'][0]['direction'] != 'down'
+                    or any(h['tails'].values()) or h['place'] > 4
+                    or (j and h['cx'] - own[j - 1]['cx'] < space)
+                    or (j + 1 < len(own) and own[j + 1]['cx'] - h['cx'] < space)):
+                run = []
+                continue
+            high = _upper_half(layers, h, staff)
+            if high is None:
+                run = []
+                continue
+            if run:
+                left, right = run[-1]['cx'], high['cx']
+                if (not 2 * space < right - left < 9 * space or any(left < x < right for x in bars.get(i, ()))
+                        or any(r['staff'] == i and left < r['x'] < right for r in rests)):
+                    run = []
+            if not run:
+                runs.append(run)
+            run.append(high)
+        for group in runs:
+            if len(group) >= 2 and any(p['sign'] == -1 for p in group):
+                heads.extend(group)
+
+
 def _printed_sharp(ink: np.ndarray, strokes: list[dict], x: int, y: int, space: float) -> bool:
     """Check for two short vertical strokes and a closed center before the head."""
     pair = sorted(
