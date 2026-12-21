@@ -71,6 +71,22 @@ class PianoTest(unittest.TestCase):
         self.assertCountEqual([(n['staff'], n['place']) for n in notes], [(4, -3), (4, -5), (5, 0)])
         self.assertEqual(piano.whole_notes(self.layers, notes, [(4, 5)]), [])
 
+    def test_upper_whole_note_continues_into_a_chord_over_four_quarters(self):
+        self.ring(42, 70)
+        self.ring(254, 70)
+        moving = [dict(staff=4, cx=x, place=-1, hollow=False, stems=[dict(direction='down')])
+                  for x in (42, 95, 148, 201)]
+
+        def held():
+            return any(n['staff'] == 4 and abs(n['cx'] - 42) <= 1 and n['place'] == 1
+                       for n in piano.whole_notes(self.layers, moving, [(4, 5)]))
+
+        self.assertFalse(held())
+        self.ring(254, 110)
+        self.assertTrue(held())
+        moving[2]['tails'] = {'down': 1}
+        self.assertFalse(held())
+
     def test_second_on_a_shared_stem(self):
         for x, y in ((90, 120), (110, 110)):
             cv2.ellipse(self.ink, (x, y), (12, 6), -30, 0, 360, 1, -1)

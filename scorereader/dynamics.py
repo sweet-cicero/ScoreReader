@@ -649,6 +649,15 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             first = min(after, key=lambda p: (p.voice, abs(p.x - x)))
     shared = column(first)
     scan = 'rows' in staff
+    # A level under the first moving quarter belongs to that line when the upper voice holds a whole note.
+    if (scan and symbol['mark'] in LEVELS and symbol['y'] > staff['rows'][-1] and not first.onset
+            and any(p.voice == 1 and not p.rest and p.length == 4 for p in shared)):
+        lower = [p for p in points if p.bar == first.bar and p.voice == 2 and not p.rest]
+        if (len(lower) == 4 and all(p.length == 1 for p in lower)
+                and {p.onset for p in lower} == {0, 1, 2, 3}):
+            start = min(lower, key=lambda p: p.onset)
+            if abs(start.x - x) < 0.5 * space:
+                return start
     # A dynamic nearest a sounding note belongs to that voice if the other voice rests.
     if not scan and symbol['mark'] in LEVELS and not first.rest:
         shared = [p for p in shared if not p.rest]

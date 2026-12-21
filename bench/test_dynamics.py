@@ -309,6 +309,14 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, marks)
         self.assertEqual([m.get('end_onset', m['onset']) for m in result], [0, 0, 0, 0])
 
+    def test_level_at_the_start_of_four_quarters_below_a_whole_note(self):
+        notes = [dict(x=80, onset=0, voice=1, length=4)]
+        notes.extend(dict(x=79 + 40 * i, onset=i, voice=2, length=1) for i in range(4))
+        for y, duration, voice in ((160, 4, 2), (80, 4, 1), (160, 2, 1)):
+            notes[0]['length'] = duration
+            level, = attach(self.staves, {0: [dict(notes=notes)]}, [dict(x=80, y=y, mark='mf')])
+            self.assertEqual((level['onset'], level['voice']), (0, voice))
+
     def test_level_below_a_held_note_and_a_moving_lower_part(self):
         notes = [dict(x=80, onset=0, voice=1, length=4), dict(x=79, onset=0, voice=2, length=1),
                  dict(x=121, onset=1, voice=2, length=1)]

@@ -282,6 +282,24 @@ def _rings(ink: np.ndarray, staff: dict):
             yield int(i) + left + pad, place, float(scores[i])
 
 
+def _held_ring(heads, candidates, staff, x, place, space):
+    """Look for a whole note above four moving quarters and the same pitch in the next chord."""
+    ends = [u for i, u, p, _ in candidates if i == staff and p == place and 8 * space < u - x < 30 * space]
+    if not ends:
+        return False
+    stop = min(ends)
+    if not any(i == staff and p < place and abs(u - stop) < 1.55 * space for i, u, p, _ in candidates):
+        return False
+    lower = sorted((h for h in heads if h['staff'] == staff and x - space < h['cx'] < stop - 1.6 * space),
+                   key=lambda h: h['cx'])
+    if (len(lower) != 4 or abs(lower[0]['cx'] - x) > 0.3 * space or place - round(lower[0]['place']) < 2
+            or any(h['hollow'] or h.get('dot') or h['place'] >= place or len(h['stems']) != 1
+                   or h['stems'][0]['direction'] != 'down' or any(h.get('tails', {}).values()) for h in lower)):
+        return False
+    steps = np.diff([h['cx'] for h in lower])
+    return min(steps) > 1.6 * space and max(steps) < 1.5 * min(steps)
+
+
 def whole_notes(layers: dict, heads: list[dict], pairs: list[tuple[int, int]]) -> list[dict]:
     """Recover whole notes when staff lines or ties divide the openings in a chord."""
     staves = layers['staves']
@@ -292,8 +310,10 @@ def whole_notes(layers: dict, heads: list[dict], pairs: list[tuple[int, int]]) -
             staff = staves[i]
             space = staff['space']
             # Require a second whole note in the same column. A single rest can resemble a ring.
-            if not any(abs(x - x2) < 0.35 * space and (j != i or abs(p2 - place) >= 2)
-                       and max(score, score2) >= 0.80 for j, x2, p2, score2 in candidates):
+            chord = any(abs(x - x2) < 0.35 * space and (j != i or abs(p2 - place) >= 2)
+                        and max(score, score2) >= 0.80 for j, x2, p2, score2 in candidates)
+            if not chord and not (i == pair[0] and score >= 0.78
+                                  and _held_ring(heads, candidates, i, x, place, space)):
                 continue
             if any(h['staff'] == i and abs(h['cx'] - x) < space and abs(h['place'] - place) < 0.8
                    for group in (heads, added) for h in group):
