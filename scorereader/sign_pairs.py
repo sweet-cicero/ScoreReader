@@ -710,6 +710,52 @@ def _inner_signs(bare, staff, row, heads):
                 _flat_second(bare, staff, note, row, heads)
 
 
+def _flat_groups(bare, staff, row):
+    """Use the bowls of flats to check displaced half notes and stacks of open heads."""
+    from .scan_chords import _openings
+
+    space = staff['space']
+    for upper in row:
+        if upper.get('sign') != -1 or not upper.get('hollow') or upper.get('parentheses'):
+            continue
+        place, x = round(upper['place']), upper['cx']
+        y = staff['rows'][2] - place * space / 2
+        if x < 4 * space or y < 3 * space:
+            continue
+        lower = [h for h in row if h.get('hollow') and 0 < place - round(h['place']) <= 5
+                 and abs(h['cx'] - x) < 1.2 * space]
+        if not lower:
+            continue
+        marks = _marks(bare, x, y - 2 * space, space, -1, 5, 0.8)
+        if len(lower) == len(marks) == 1:
+            # Opposite stems can displace the lower half to the right of the upper half.
+            note = lower[0]
+            dx, dy, width, height = marks[0]
+            if (note.get('sign') is not None or round(note['place']) != place - 1
+                    or not 0.7 * space < note['cx'] - x < 1.15 * space
+                    or len(upper.get('stems', ())) != 1 or len(note.get('stems', ())) != 1
+                    or upper['stems'][0]['direction'] != 'up' or note['stems'][0]['direction'] != 'down'
+                    or abs(upper['stems'][0]['x'] - note['stems'][0]['x']) > 0.2 * space
+                    or not (0.85 < dx < 2.2 and 2.4 < dy < 2.8 and width < 1.1 and 1.6 < height < 2.7)):
+                continue
+            if any(abs((x - u) / space - dx) < 0.25 and 0.28 < (v - y) / space < 0.68
+                   and 0.14 < w < 0.55 and 0.18 < h < 0.72
+                   for u, v, w, h, _ in _openings(bare, upper, space)):
+                upper['sign'], note['sign'] = None, -1
+        elif len(lower) == 2 and len(marks) == 3:
+            # A flat on the middle pitch can stand farther left than the two outer flats.
+            middle, bottom = sorted(lower, key=lambda h: -h['place'])
+            if (middle.get('sign') is not None or bottom.get('sign') != -1
+                    or any(h.get('stems') or abs(h['cx'] - x) > 0.45 * space for h in lower)
+                    or not all(0.55 < w < 1.05 and 1.6 < h < 2.65 for _, _, w, h in marks)):
+                continue
+            signs = sorted(marks, key=lambda m: m[1])
+            if (signs[1][0] > max(signs[0][0], signs[2][0]) + 0.55
+                    and all(abs(dy - 2 - (place - round(n['place'])) / 2) < 0.26
+                            for n, (_, dy, _, _) in zip((upper, middle, bottom), signs))):
+                middle['sign'] = -1
+
+
 def resolve(layers: dict, heads: list[dict]) -> None:
     """Resolve copied signs and misplaced signs before pitch calculation."""
     for index, staff in enumerate(layers['staves']):
@@ -739,4 +785,5 @@ def resolve(layers: dict, heads: list[dict]) -> None:
                 if note['sign'] == 0:
                     _printed_natural(layers['bare'], staff, note, heads)
                     _natural_above(layers['bare'], staff, note, heads)
+        _flat_groups(layers['bare'], staff, own)
         _inner_signs(layers['bare'], staff, own, heads)

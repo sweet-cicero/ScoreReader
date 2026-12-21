@@ -76,6 +76,34 @@ def test_unison_uses_one_printed_sharp():
     assert [h['sign'] for h in notes] == [None, 1]
 
 
+def _draw_flat(ink, x, y):
+    cv2.line(ink, (x, y - 31), (x, y + 9), 1, 2)
+    cv2.ellipse(ink, (x + 5, y), (5, 8), 10, 0, 360, 1, 2)
+
+
+@pytest.mark.parametrize('height', [100, 110])
+def test_flat_between_opposite_stems(height):
+    layers = _scene()
+    _draw_flat(layers['bare'], 149, height)
+    upper = dict(_head(100, -1), hollow=True, stems=[dict(x=189, direction='up')])
+    lower = dict(_head(110, None, 199), hollow=True, stems=[dict(x=190, direction='down')])
+    resolve(layers, [upper, lower])
+    assert (upper['sign'], lower['sign']) == ((None, -1) if height == 110 else (-1, None))
+
+
+@pytest.mark.parametrize('printed', [True, False])
+def test_flat_on_the_middle_whole_note(printed):
+    layers = _scene()
+    _draw_flat(layers['bare'], 149, 70)
+    _draw_flat(layers['bare'], 129, 120)
+    if printed:
+        _draw_flat(layers['bare'], 110, 90)
+    notes = [dict(_head(70, -1), hollow=True, stems=[dict(direction='up', x=190)]),
+             dict(_head(90, None), hollow=True, stems=[]), dict(_head(120, -1), hollow=True, stems=[])]
+    resolve(layers, notes)
+    assert [h.get('sign') for h in notes] == [-1, -1 if printed else None, -1]
+
+
 def test_flat_pitch_uses_bowl():
     layers = _scene()
     ink = layers['bare']
