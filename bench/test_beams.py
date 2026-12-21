@@ -23,6 +23,22 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_wide_flag_can_move_a_dot_before_a_sixteenth(self):
+        def read(y, place=-2, flags=2, last=1):
+            bare = np.zeros((240, 550), np.uint8)
+            first = head(90, place, True, 1)
+            row = [first, head(220, -3, True, flags), head(360, -4, True, 1), head(480, -5, True, last)]
+            cv2.circle(bare, (136, y), 3, 1, -1)
+            beams._wide_dot(bare, row, 20)
+            return first['dot']
+
+        self.assertTrue(read(150))
+        self.assertTrue(read(170, -3))
+        self.assertFalse(read(170))
+        self.assertFalse(read(150, flags=1))
+        self.assertFalse(read(150, last=2))
+
+
     def test_slur_crosses_a_quarter_stem_before_a_natural(self):
         def count(thickness=3, left=132, sign=0, flags=0):
             notes = [head(90, -1, True, flags), head(160, -2, True, 1), head(230, -3, True)]

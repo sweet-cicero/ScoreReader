@@ -517,6 +517,35 @@ def _under_whole(bare, row, space):
         note['stems'][0].update(marks=[], beam_only=False)
 
 
+def _wide_dot(bare, row, space):
+    """Check a dot beyond a wide flag when an eighth and a sixteenth fall short of a beat."""
+    if (len(row) < 2 or any(h.get('hollow') or len(h.get('tails', ())) != 1 for h in row)
+            or any(b['cx'] - a['cx'] < 1.4 * space for a, b in itertools.pairwise(row))):
+        return
+    lengths = [(1.5 if h.get('dot') else 1) / 2 ** next(iter(h['tails'].values())) for h in row]
+    if (sum(lengths) + 0.25) % 1:
+        return
+    found = []
+    for i, (a, b) in enumerate(itertools.pairwise(row)):
+        if (lengths[i:i + 2] != [0.5, 0.25] or sum(lengths[:i]) % 1
+                or a['tails'] != {'up': 1} or b['cx'] - a['cx'] < 4 * space):
+            continue
+        # A dot after a line note occupies the space above the line.
+        x = a['cx']
+        y = a['cy'] - (0 if round(a['place']) % 2 else 0.5 * space)
+        left, top = round(x + 1.5 * space), max(0, round(y - 0.5 * space))
+        box = bare[top:round(y + 0.5 * space), left:round(x + 2.9 * space)]
+        if not box.size:
+            continue
+        for u, v, w, h, area in cv2.connectedComponentsWithStats(box)[2][1:].tolist():
+            if (u and v and u + w < box.shape[1] and v + h < box.shape[0]
+                    and 0.2 * space < min(w, h) <= max(w, h) < 0.42 * space
+                    and area > 0.58 * w * h and abs(top + v + h / 2 - y) < 0.2 * space):
+                found.append(a)
+    if len(found) == 1:
+        found[0].update(dot=True, dot_sure=True)
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -535,10 +564,13 @@ def _unbarred(layers, heads, bars, rests):
                     stem = note['stems'][0]
                     stem.update(marks=[], beam_only=False)
                     note['crossing_slur'] = True
-        if staff.get('system') in ensemble:
+        paired = staff.get('system') in ensemble
+        if paired or (layers.get('crisp_page') and bars.get(i)):
+            check = _under_whole if paired else _wide_dot
             for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                 if not any(r['staff'] == i and left < r['x'] < right for r in rests):
-                    _under_whole(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
+                    check(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
+        if paired:
             continue
         if layers.get('_handwritten_page'):
             for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
