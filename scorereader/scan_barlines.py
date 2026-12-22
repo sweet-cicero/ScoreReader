@@ -751,13 +751,36 @@ def _pen_curve(ink, staff, x):
     return min(bends) > 0.09 * space or max(bends) < -0.09 * space
 
 
-def _short_before_chord(bare, staff, notes, edges):
-    """Check for an isolated short barline before a chord with an accidental."""
+def _short_bar(bare, staff, edges, left, right, max_width):
+    """Check for a stroke between the first two staff lines."""
     space = staff['space']
     first, second = staff['rows'][:2]
     top, bottom = round(first - 0.55 * space), round(second + 0.55 * space)
     if top < 0 or bottom > len(bare):
         return
+    a, b = round(left['cx'] + 1.2 * space), round(right['cx'] - 2 * space)
+    crop = bare[top:bottom, a:b]
+    if not crop.size:
+        return
+    boxes = cv2.connectedComponentsWithStats(crop.astype(np.uint8))[2][1:]
+    for x, y, w, h, area in boxes.tolist():
+        if (not x or x + w >= b - a or not 0.09 * space < w < max_width * space or area < 0.7 * w * h
+                or abs(top + y - first) > 0.18 * space or abs(top + y + h - second) > 0.21 * space):
+            continue
+        # The barline stops at the second staff line. A stem can continue below it.
+        mid = a + x + (w - 1) / 2
+        strip = bare[bottom:round(staff['rows'][4] + 0.5 * space), a + x:a + x + w]
+        if (not strip.size or strip.any(axis=1).mean() > 0.1
+                or any(abs(mid - edge) < space for edge in edges)):
+            continue
+        edges.append(mid)
+        staff.setdefault('short_barlines', []).append(mid)
+        break
+
+
+def _short_before_chord(bare, staff, notes, edges):
+    """Check for an isolated short barline before a chord with an accidental."""
+    space = staff['space']
     for left, low, high in zip(notes, notes[1:], notes[2:]):
         if (low.get('sign') is None or not low.get('hollow') or not high.get('hollow')
                 or not 5 * space < low['cx'] - left['cx'] < 12 * space
@@ -766,24 +789,43 @@ def _short_before_chord(bare, staff, notes, edges):
                 or left.get('tails') != {'up': 0} or low['cy'] <= high['cy']
                 or not any(x < left['cx'] for x in edges) or not any(x > high['cx'] for x in edges)):
             continue
-        a, b = round(left['cx'] + 1.2 * space), round(low['cx'] - 2 * space)
-        crop = bare[top:bottom, a:b]
-        if not crop.size:
+        _short_bar(bare, staff, edges, left, low, 0.35)
+
+
+def _four_quarters(bare, staff, notes, edges):
+    """Find a short barline after four quarter notes in a handwritten melody."""
+    space = staff['space']
+    # A second voice can double the rhythm below the melody.
+    columns = []
+    for note in notes:
+        if not columns or note['cx'] - columns[-1][0]['cx'] > 0.7 * space:
+            columns.append([])
+        columns[-1].append(note)
+    if len(columns) < 5 or not edges:
+        return
+    for i in range(4, len(columns)):
+        group = columns[i - 4:i]
+        if any(not any(n.get('tails') == {'up': 0} for n in chord) or len(chord) > 2
+               or any(n.get('dot') or n.get('hollow') or any(n.get('tails', {}).values()) for n in chord)
+               for chord in group):
             continue
-        boxes = cv2.connectedComponentsWithStats(crop.astype(np.uint8))[2][1:]
-        for x, y, w, h, area in boxes.tolist():
-            if (not x or x + w >= b - a or not 0.09 * space < w < 0.35 * space or area < 0.7 * w * h
-                    or abs(top + y - first) > 0.18 * space or abs(top + y + h - second) > 0.21 * space):
-                continue
-            # The barline stops at the second staff line. A stem can continue below it.
-            mid = a + x + (w - 1) / 2
-            strip = bare[bottom:round(staff['rows'][4] + 0.5 * space), a + x:a + x + w]
-            if (not strip.size or strip.any(axis=1).mean() > 0.1
-                    or any(abs(mid - edge) < space for edge in edges)):
-                continue
-            edges.append(mid)
-            staff.setdefault('short_barlines', []).append(mid)
-            break
+        left, right = group[-1][-1], columns[i][0]
+        if not 5 * space < right['cx'] - left['cx'] < 10 * space:
+            continue
+        start = group[0][0]['cx']
+        if (i > 4 and not any(columns[i - 5][-1]['cx'] < x < start for x in edges)
+                or any(start <= x <= right['cx'] for x in edges)):
+            continue
+        # Check the next division. It contains one half note or two quarter notes.
+        end = min((x for x in edges if x > right['cx']), default=None)
+        if end is None:
+            continue
+        following = [col for col in columns[i:] if col[0]['cx'] < end]
+        if len(following) not in (1, 2) or any(
+                n.get('hollow') != (len(following) == 1) or n.get('dot') or any(n.get('tails', {}).values())
+                for col in following for n in col):
+            continue
+        _short_bar(bare, staff, edges, left, right, 0.45)
 
 
 def _tilted_bars(strokes, heads, bars, i, upper, lower):
@@ -894,6 +936,7 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
         solo = sum(s['system'] == staff['system'] for s in staves) == 1
         if solo and layers.get('_handwritten_page') and 'bare' in layers:
             _short_before_chord(layers['bare'], staff, notes, edges)
+            _four_quarters(layers['bare'], staff, notes, edges)
         stems = [s['x'] for n in notes for s in n.get('stems', ())]
         for left, right in zip(notes, notes[1:]):
             before = left.get('sign') is not None

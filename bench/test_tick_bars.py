@@ -64,6 +64,36 @@ class TickBarsTest(unittest.TestCase):
                 self.assertEqual(bars[0], [55, 171.5, 385] if case == 'short' else [55, 385])
         self.assertEqual(staff['short_barlines'], [171.5])
 
+    def test_short_barline_after_four_quarters(self):
+        from scorereader.scan_barlines import restore_signed_bars
+
+        for case in ('natural', 'two quarters', 'dot', 'full stroke', 'stem', 'only three', 'no end'):
+            with self.subTest(case=case):
+                staff = dict(self.layers['staves'][0])
+                bare = np.zeros_like(self.layers['bare'])
+                bare[34:58, 295:303] = 1
+                if case == 'full stroke':
+                    bare[58:116, 295:303] = 1
+                if case == 'stem':
+                    bare[22:34, 295:303] = 1
+                layers = dict(self.layers, staves=[staff], bare=bare, _handwritten_page=True)
+                notes = [dict(staff=0, cx=x, cy=110, hollow=False, tails={'up': 0}) for x in (60, 115, 181, 240)]
+                if case == 'two quarters':
+                    notes.extend([dict(notes[0], cx=368, sign=-1), dict(notes[0], cx=422)])
+                else:
+                    notes.append(dict(notes[0], cx=368, hollow=True, sign=0, tails={'down': 0}))
+                if case == 'dot':
+                    notes[0]['dot'] = True
+                if case == 'only three':
+                    notes.pop(0)
+                bars = {0: [] if case == 'no end' else [467]}
+                restore_signed_bars(layers, notes, bars)
+                if case in ('natural', 'two quarters'):
+                    self.assertEqual(bars[0], [298.5, 467])
+                    self.assertEqual(staff['short_barlines'], [298.5])
+                else:
+                    self.assertNotIn(298.5, bars[0])
+
     def test_short_bar_after_staff_removal(self):
         for i in (0, 1):
             top = self.layers['staves'][i]['rows'][0]
