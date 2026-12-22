@@ -466,6 +466,20 @@ class DirectionReferenceTest(unittest.TestCase):
         for ambiguous in (_symbol('Œ', 49), _symbol('Œ', 80), _symbol('.', 54)):
             self.assertEqual(assignments([level], self.spans + rests + [ambiguous], self.paths), [])
 
+    def test_dot_at_a_displaced_half_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 80, 1), (86, 80, 2), (110, 75, 1), (130, 70, 1), (155, 70, 1), (155, 80, 1)]
+        stems = [(83, 63, 80), (83, 80, 97), (113, 58, 75), (133, 53, 70), (158, 53, 70), (152, 80, 97)]
+
+        def beats(dots, targets=None):
+            return [q for _, _, q, _ in _attacks(heads, stems, [], [], 5, True, [], dots, targets=targets)]
+
+        self.assertEqual(beats([(92.5, 82.5, 0)], {}), [0, 1, 2, 3])
+        self.assertEqual(beats([(92.5, 82.5, 0)]), [0, 3])
+        self.assertEqual(beats([(88, 82.5, 0)]), [0])
+        self.assertEqual(beats([]), [0, 2, 3])
+
     def test_paired_flags_and_dots(self):
         pair = [_symbol('œ', 80, 85), _symbol('j', 86, 67), _symbol('J', 80, 97)]
         paths = self.paths + [_line(77, 85, 77, 102)]

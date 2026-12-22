@@ -481,7 +481,7 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors):
                 chords[round(a, 2), round(y, 2)] = voice
 
 
-def _offset_heads(onsets, strokes, space, split, targets):
+def _offset_heads(onsets, strokes, space, split, targets, anchors):
     """Distinguish offset seconds on two stems from a stemless ison beside the melody."""
     pairs = _shared_half_notes(onsets, strokes, space) if split else {}
     columns = list(onsets)
@@ -502,6 +502,9 @@ def _offset_heads(onsets, strokes, space, split, targets):
         if len(down) == 1 and other in (1, 2) and (low - y > 0.4 * space or other != duration):
             # Different durations can move a lower unison to the right of a shared stem column.
             pairs[first] = [up[0], down[0]]
+            # Measure a dot from the head on its own stem when the two voices share a pitch.
+            if y == low and duration != other:
+                anchors[first] = (first, second)
             onsets[first].extend(onsets.pop(second))
             if targets is not None:
                 targets[round(second, 2), round(low, 2)] = first
@@ -599,8 +602,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         onsets.setdefault(column, []).append((y, duration))
     if not onsets:
         return
-    offset = _offset_heads(onsets, strokes, space, split, targets)
     anchors = {}
+    offset = _offset_heads(onsets, strokes, space, split, targets, anchors)
     if split and targets is not None and chords is not None:
         _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors)
     columns = list(onsets)
