@@ -176,6 +176,19 @@ class ReferenceTest(unittest.TestCase):
             ('repeat', 'Choir: First and third time'), ('repeat', 'Clergy: Second and fourth time')])
         self.assertEqual([m['y'] for m in row['marks']], [73.4, 98.4])
 
+    def test_named_endings_need_a_bracket(self):
+        page = Mock()
+        line = ('l', (50, 80), (175, 80))
+        hook = ('l', (50, 87), (50, 80))
+        page.get_cdrawings.return_value = [dict(type='s', items=[line, hook])]
+        for text in ('Final', 'Original Ending', 'Alternate Ending'):
+            row = _page([_run('Times', text, x=54, y=86, size=10)], page)
+            mark, = row['marks']
+            self.assertEqual((mark['mark'], mark['text']), ('repeat', text))
+        self.assertEqual(_page([_run('Times', 'Final', x=80, y=86, size=10)], page)['marks'], [])
+        page.get_cdrawings.return_value = [dict(type='s', items=[line])]
+        self.assertEqual(_page([_run('Times', 'Final', x=54, y=86, size=10)], page)['marks'], [])
+
     def test_repeat_instructions(self):
         row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),

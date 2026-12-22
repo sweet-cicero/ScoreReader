@@ -298,15 +298,44 @@ def _offset(font: str, code: int, mark: str) -> float:
     return 0.0
 
 
-def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
+def _ending_bracket(page, x: float, y: float, size: float) -> bool:
+    """Require a long horizontal line and a downward hook at its left end."""
+    for path in page.get_cdrawings():
+        if path.get('type') != 's':
+            continue
+        lines = [item[1:] for item in path['items'] if item[0] == 'l']
+        for a, b in lines:
+            left, right = sorted((a, b))
+            if abs(left[1] - right[1]) > .04 * size or right[0] - left[0] < 6 * size:
+                continue
+            if not (0 <= x - left[0] <= 2 * size and abs(y - left[1]) < 3.5 * size):
+                continue
+            for start, end in lines:
+                top, bottom = sorted((start, end), key=lambda p: p[1])
+                if (top == left and abs(bottom[0] - left[0]) < .04 * size
+                        and .25 * size < bottom[1] - left[1] < 3 * size):
+                    return True
+    return False
+
+
+def _text_marks(span: dict, spans: list[dict], tempos: list[dict], page=None):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         # EZOmega can print a complete repeat instruction beside the lyrics.
         text = ''.join(chr(c[0]) for c in span['chars']).strip()
         if not (_REPEAT_COUNT.fullmatch(text)
                 or (span['font'].startswith('EZOmega') and (_REPEAT.fullmatch(text) or _REPEAT_FACTOR.fullmatch(text)))):
             return
-    # A single text operation can put the verse number below the stop instruction.
     chars = span['chars']
+    if page is not None and len(chars) in (5, 15, 16):
+        text = ''.join(chr(c[0]) for c in chars)
+        if text.lower() in ('final', 'original ending', 'alternate ending'):
+            left, y = chars[0][2]
+            size = span['size']
+            if _ending_bracket(page, left, y, size):
+                x = (left + chars[-1][3][2]) / 2
+                yield dict(_entry('repeat', x, y - size * .33, size), text=text)
+                return
+    # A single text operation can put the verse number below the stop instruction.
     if chars and chars[0][0] == ord('E') and len(chars) <= 30:
         size = span['size']
         text = ''.join((' ' if i and c[2][1] - chars[i - 1][2][1] > 0.5 * size else '') + chr(c[0])
@@ -1133,7 +1162,7 @@ def _page(spans: list[dict], page=None) -> dict:
                         and chr(left['chars'][0][0]) in 'ABCDEFG'
                         and abs(left['chars'][0][2][1] - span['chars'][0][2][1]) < 0.05 * size):
                     span = dict(left, chars=[left['chars'][0], span['chars'][0]])
-            for entry in _text_marks(span, spans, tempos):
+            for entry in _text_marks(span, spans, tempos, page):
                 # Some PDF writers paint a bold instruction twice at the same location.
                 key = ('text', entry['mark'], entry['x'], entry['y'])
                 if key in seen:
