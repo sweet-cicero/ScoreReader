@@ -1291,6 +1291,33 @@ def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
     assert not fragments()
 
 
+def test_flat_shaft_next_to_a_barline_or_a_beamed_head():
+    from scorereader.scan_signs import _merged_flats
+
+    staff = dict(rows=[40, 60, 80, 100, 120])
+    staff['space'] = 20
+    flat = dict(x=150, y0=54, y1=92)
+    bar = dict(x=126, y0=41, y1=121)
+    half = dict(cx=144, cy=70, x0=124, x1=165, stems=[dict(x=126, end=121)], hollow=True, tails={'down': 0})
+    note = dict(cx=200, cy=80, hollow=False, sign=-1, stems=[dict(x=214, end=25)], tails={'up': 0})
+
+    def fragments(strokes, left, right):
+        return list(_merged_flats(strokes, staff, [left, right]))
+
+    assert fragments([bar, flat], half, note) == [half]
+    assert not fragments([bar], half, note)
+    assert not fragments([dict(bar, y0=68), flat], half, note)
+    assert not fragments([bar, flat], dict(half, sign=0), note)
+    shaft = dict(flat, x=172)
+    stroke = dict(x=218, y0=26, y1=81)
+    wide = dict(cx=186, cy=78, x0=158, x1=217, hollow=False, stems=[dict(x=218, end=26)], tails={'up': 1})
+    right = dict(note, tails={'up': 1}, stems=[dict(x=211, end=35, handdet_stem=True)])
+    assert not fragments([shaft, stroke, dict(stroke, x=210)], wide, right)
+    assert not fragments([shaft, stroke], dict(wide, cy=68), right)
+    assert fragments([shaft, stroke], wide, right) == [wide]
+    assert right['stems'] == wide['stems']
+
+
 def test_short_stroke_of_a_flat_does_not_add_a_beat():
     from scorereader.scan_signs import _sign_fragments
 

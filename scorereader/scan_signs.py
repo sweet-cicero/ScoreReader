@@ -1202,6 +1202,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             _displaced_thirds(bare, row, staff['space'])
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
+            if layers.get('strokes'):
+                fragments.update(id(h) for h in _merged_flats(layers['strokes'], staff, row))
             fragments.update(id(h) for h in _slur_under_chord(row, (bars or {}).get(i, ()), staff['space']))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
@@ -1395,6 +1397,46 @@ def _signed_overlaps(bare, row, space):
             if down and fill(other['cx'], other['cy']) < 0.2 and fill(x, y) > 0.8:
                 note.update(stems=other['stems'], tails=other['tails'])
                 yield other
+
+
+def _merged_flats(strokes, staff, row):
+    """Find a second detection that combines a flat with a barline or a beamed head."""
+    space = staff['space']
+    top, bottom = staff['rows'][::4]
+    for note in row:
+        if (note.get('sign') != -1 or note['hollow'] or note.get('tails') not in ({'up': 0}, {'up': 1})
+                or len(note['stems']) != 1):
+            continue
+        x, y = note['cx'], note['cy']
+        # Require the short vertical stroke of the flat beside the note.
+        shafts = [s for s in strokes if 1.1 * space < x - s['x'] < 2.8 * space
+                  and space < y - s['y0'] < 2.1 * space and .25 * space < s['y1'] - y < .9 * space]
+        if len(shafts) != 1:
+            continue
+        shaft = shafts[0]['x']
+        for part in row:
+            if (part is note or part.get('sign') is not None or part.get('dot') or len(part['stems']) != 1
+                    or not part.get('x0', shaft) < shaft < part.get('x1', shaft)
+                    or abs(part['cy'] - y) > .65 * space):
+                continue
+            stem = part['stems'][0]
+            if (part['hollow'] and part.get('tails') == {'down': 0} and note['tails'] == {'up': 0}
+                    and 2 * space < x - part['cx'] < 3.5 * space and .8 * space < shaft - stem['x'] < 1.6 * space
+                    and abs(stem['end'] - bottom) < .2 * space):
+                # A true barline stops at both outer lines. A separate half note needs its own stem.
+                if any(abs(s['x'] - stem['x']) < .2 * space and abs(s['y0'] - top) < .2 * space
+                       and abs(s['y1'] - bottom) < .2 * space for s in strokes):
+                    yield part
+            elif (not part['hollow'] and part.get('tails') == note['tails'] == {'up': 1}
+                  and note['stems'][0].get('handdet_stem') and .3 * space < x - part['cx'] < space
+                  and part['x1'] - part['x0'] > 2 * space and abs(part['cy'] - y) < .3 * space):
+                # The wide box covers the flat and the note. Only one stem reaches the beam.
+                stems = [s for s in strokes if .25 * space < s['x'] - x < 1.3 * space
+                         and s['y0'] < y - 1.8 * space and abs(s['y1'] - y) < .5 * space]
+                if (len(stems) == 1 and abs(stems[0]['x'] - stem['x']) < .2 * space
+                        and abs(stem['x'] - note['stems'][0]['x']) < .6 * space):
+                    note['stems'] = [stem]
+                    yield part
 
 
 def _flat_strokes(bare, row, space, edges):
