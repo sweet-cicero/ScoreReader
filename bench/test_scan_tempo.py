@@ -9,6 +9,21 @@ from scorereader.scan_tempo import before_beat, changes, restore_words
 
 
 class TempoTest(unittest.TestCase):
+    def test_navigation_period_outside_the_ocr_box(self):
+        ink = np.zeros((60, 120), np.uint8)
+        cv2.ellipse(ink, (54, 26), (15, 17), 0, 35, 325, 1, 4)
+        cv2.circle(ink, (30, 42), 4, 1, -1)
+        for text in ('D.C', 'D.S'):
+            word = dict(text=text, top=7, bottom=48, x0=1, x1=71)
+            restore_words(ink, [word])
+            self.assertEqual(word['text'], text)
+            printed = ink.copy()
+            cv2.circle(printed, (78, 42), 4, 1, -1)
+            restore_words(printed, [word])
+            self.assertEqual(word['text'], text + '.')
+            restore_words(printed, [word])
+            self.assertEqual(word['text'], text + '.')
+
     def test_period_at_the_baseline(self):
         ink = np.zeros((60, 110), np.uint8)
         cv2.line(ink, (60, 10), (60, 43), 1, 5)

@@ -27,7 +27,7 @@ def _conjunction(ink, start, end):
 
 
 def _final_period(ink, word: dict) -> bool:
-    """Check the baseline of the t or d. A lyric comma extends below this line."""
+    """Check the baseline of the last letter. A lyric comma extends below this line."""
     left, top, right, bottom = (round(word[k]) for k in ('x0', 'top', 'x1', 'bottom'))
     h = bottom - top
     crop = ink[top:bottom, max(left, right - h):right + round(0.5 * h)]
@@ -164,7 +164,7 @@ def restore_words(ink, words: list[dict]) -> None:
     for word in words.copy():
         _retry_short(ink, words, word)
         text = word['text']
-        if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,') and _final_period(ink, word):
+        if text.lower() in ('rit', 'rit,', 'ritard', 'ritard,', 'd.c', 'd.s') and _final_period(ink, word):
             word['text'] = text.rstrip(',') + '.'
         if text.lower().startswith(('legg', 'sost')):
             _retry_italics(ink, words, word)
