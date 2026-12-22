@@ -1971,10 +1971,24 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
 
 
 def _tempo_targets(staves: list[dict], directions: list[dict], levels: list[dict]) -> None:
-    """An opening dynamic can shift a tempo phrase over the second syllable."""
+    """Use a nearby dynamic or hairpin to locate the start of a tempo instruction."""
     from .dynamics import LEVELS
 
     for i, direction in enumerate(directions):
+        if direction['mark'] in ENGLISH_DIRECTIONS and not direction.get('opening') and 'box' in direction:
+            # An instruction can sit directly above the start of a hairpin.
+            staff = staves[direction['staff']]
+            rows = staff['rows']
+            space = (rows[4] - rows[0]) / 4
+            bottom = direction['box'][3]
+            starts = [m['x'] for m in levels if m['mark'] in ('crescendo', 'diminuendo')
+                      and m.get('x2', m['x']) - m['x'] > 2 * space
+                      and abs(m['x'] - direction['x']) < space
+                      and bottom <= m['y'] <= min(bottom + 1.5 * space, rows[0])
+                      and not any(direction['target_x'] < edge < m['x'] for edge in staff.get('barlines', ()))]
+            if len(starts) == 1:
+                direction['target_x'] = starts[0]
+                continue
         modifier = directions[i + 1] if i + 1 < len(directions) else None
         pair = (modifier and modifier['mark'] == 'moderato' and modifier['staff'] == direction['staff']
                 and direction['mark'] in ('allegro', 'allegretto', 'andante', 'andantino')

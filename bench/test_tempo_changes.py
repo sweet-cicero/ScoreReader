@@ -17,6 +17,21 @@ def _change(x, y=65, staff=0, mark='ritardando', text='rit.', left=None):
 
 
 class TempoChangeTest(unittest.TestCase):
+    def test_tempo_above_the_start_of_a_hairpin(self):
+        staff = dict(rows=[100, 110, 120, 130, 140], x0=0, x1=400)
+        hairpin = dict(mark='crescendo', x=180, x2=320, y=85)
+        tempo = dict(mark='a-little-faster', text='a little faster', x=185, y=66, staff=0,
+                     box=[132, 57, 238, 75], target_x=142)
+        for symbol, expected in [(hairpin, 2), (dict(hairpin, x=209), 0), (dict(hairpin, y=55), 0),
+                                 (dict(hairpin, y=154), 0), (dict(hairpin, x2=185), 0)]:
+            change = tempo.copy()
+            expression._tempo_targets([staff], [change], [symbol])
+            bars = [dict(notes=[_note(121, 0, 2), _note(176, 2, 2)])]
+            event, = markings.attach([staff], {0: bars}, [change])
+            self.assertEqual(event['onset'], expected)
+        expression._tempo_targets([dict(staff, barlines=[162])], [tempo], [hairpin])
+        self.assertEqual(tempo['target_x'], 142)
+
     def test_between_systems(self):
         word = dict(text='rit.', x0=83, x1=103, top=162, bottom=178)
         staves = [_staff(100), _staff(205, system=1)]
