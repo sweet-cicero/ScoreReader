@@ -17,6 +17,22 @@ def rest(onset, voice, length):
 
 
 class ChoirVoiceTest(unittest.TestCase):
+    def test_single_line_descends_through_the_staff_in_the_last_bar(self):
+        upper = [note(0, 1, 3, 'up', place=-3)]
+        middle = [note(j, 1, place=p) for j, p in enumerate((3, 3, 2))]
+        end = [note(0, 2, 2, place=1), note(2, 2, place=-1)]
+        for change in (dict(place=-5), dict(tie_stop=True), dict(onset=1), dict(rest=True),
+                       dict(length=2), dict(head=dict(stems=[]))):
+            last = deepcopy(end)
+            last[-1].update(change)
+            normalize([upper, middle, last], 3, 4, [])
+            self.assertEqual([n['voice'] for n in last], [2, 2], change)
+        for first, pairs in ((upper, [(2, 3)]), (upper + [note(0, 2, 3)], [])):
+            normalize([first, middle, end], 3, 4, pairs)
+            self.assertEqual([n['voice'] for n in end], [2, 2])
+        normalize([upper, middle, end], 3, 4, [])
+        self.assertEqual([n['voice'] for n in end], [1, 1])
+
     def test_melody_before_the_ison_joins(self):
         bar = [note(0, 1), note(1, 2, 0.5), note(1.5, 1, 0.5), note(2, 2),
                note(3, 1, 2, 'up'), note(3, 2, 2)]

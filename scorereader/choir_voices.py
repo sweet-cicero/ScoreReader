@@ -18,6 +18,33 @@ def _tied(note: dict) -> bool:
     return any(note.get(key) or (note.get('head') or {}).get(key) for key in ('tie_start', 'tie_stop'))
 
 
+def _solo_ending(bars: list[list[dict]]) -> None:
+    """Keep the last bar of one melody in its voice when the line crosses the middle staff line."""
+    if len(bars) < 3 or not all(bars) or min(len(bars[-2]), len(bars[-1])) < 2:
+        return
+    beat_count = None
+    for i, bar in enumerate(bars):
+        end = 0
+        for n in bar:
+            if (n.get('rest') or _tied(n) or n.get('slur_start') or n.get('slur_stop')
+                    or n['onset'] != end or n['voice'] != (2 if i == len(bars) - 1 else 1)
+                    or len(_stems(n)) != 1):
+                return
+            end += n['length']
+        if beat_count is not None and end != beat_count:
+            return
+        beat_count = end
+    # Both bars have downstems. The melody moves by step or by a third across the barline.
+    phrase = bars[-2] + bars[-1]
+    if any(n.get('place') is None or _stems(n)[0]['direction'] != 'down' for n in phrase):
+        return
+    if (phrase[0]['place'] <= 0 or phrase[-1]['place'] >= 0
+            or any(abs(a['place'] - b['place']) > 2 for a, b in pairwise(phrase))):
+        return
+    for n in bars[-1]:
+        n['voice'] = 1
+
+
 def _solo(bars: list[list[dict]]) -> None:
     """Check for an isolated downstem group within a single beamed melody."""
     changes = []
@@ -389,6 +416,8 @@ def _divisi(bar):
 
 def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]]) -> None:
     """Separate choral parts and keep solo melodies in voice 1."""
+    if width == 4 and not piano_pairs:
+        _solo_ending(bars)
     if width == 2 and not piano_pairs:
         for bar in bars:
             _divisi(bar)
