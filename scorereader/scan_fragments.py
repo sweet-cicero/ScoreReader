@@ -193,6 +193,67 @@ def _faint_half(bare, staff, left, right):
         return found[0]
 
 
+def _close_dot(bare, note, space):
+    """Find the narrow gap before a dot when the staff lines touch it."""
+    x, y = round(note['cx']), round(note['cy'])
+    reach = round(0.25 * space)
+    if y < reach or round(note['place']) % 2 == 0:
+        return False
+    patch = bare[y - reach:y + reach, x:x + round(2.3 * space)]
+    if not patch.size:
+        return False
+    edges = np.flatnonzero(np.diff(np.r_[False, patch.mean(axis=0) > 0.55, False]))
+    if len(edges) != 4:
+        return False
+    a, b, c, d = edges
+    return (a == 0 and 0.07 * space < c - b < 0.56 * space and 0.5 * space < c < space
+            and 0.3 * space < d - c < 0.73 * space and d < patch.shape[1] - 0.4 * space)
+
+
+def _held_below(bare, staff, notes):
+    """Check a dotted melody over a whole note when a natural looks like a downstem."""
+    from .scan_chords import _openings
+
+    space = staff['space']
+    for j in range(len(notes) - 3):
+        high, low = sorted(notes[j:j + 2], key=lambda n: n['cy'])
+        if (any(h.get('tails') != {'up': 0} or len(h.get('stems', ())) != 1 or h.get('dot')
+                or h.get('hollow') for h in (high, low))
+                or abs(low['cx'] - high['cx']) > 0.45 * space
+                or not 1.5 * space < low['cy'] - high['cy'] < 3 * space
+                or abs(low['cy'] - low['stems'][0].get('end', -1)) > 1.45 * space
+                or not _close_dot(bare, high, space)):
+            continue
+        holes = [(x, y) for x, y, w, h, fill in _openings(bare, low, space)
+                 if 0.55 < w < 1.15 and 0.25 < h < 0.75 and fill > 0.42
+                 and abs(x - low['cx']) < 0.23 * space and abs(y - low['cy']) < 0.23 * space]
+        if len(holes) != 1:
+            continue
+        # Count the upper rhythm in eighths. The lower part must sustain all eight.
+        count, previous, collisions = 3, high, []
+        for note in notes[j + 2:]:
+            tails = note.get('tails', {})
+            if (note['cx'] - previous['cx'] < 2 * space or tails.get('up') not in (0, 1)
+                    or note.get('dot') or note.get('hollow')):
+                break
+            if 'down' in tails:
+                down = next((s for s in note['stems'] if s['direction'] == 'down'), None)
+                if (not down or note.get('sign') != 0 or tails['down'] or tails['up'] != 1
+                        or not 0.8 * space < note['cx'] - down['x'] < 1.5 * space
+                        or not 0.95 * space < down['end'] - note['cy'] < 2 * space):
+                    break
+                collisions.append(note)
+            count += 2 - tails['up']
+            if count >= 8:
+                if count == 8 and len(collisions) == 1:
+                    high.update(dot=True, dot_sure=True)
+                    low.update(stems=[], tails={}, hollow=True, hole=0.2)
+                    signed = collisions[0]
+                    signed.update(stems=[s for s in signed['stems'] if s['direction'] == 'up'], tails={'up': 1})
+                break
+            previous = note
+
+
 def _same_natural(bare, staff, row, x, place):
     """Compare a sign that touches a stem with a separate natural on the same staff."""
     space, mid = staff['space'], staff['rows'][2]
@@ -285,6 +346,7 @@ def missing_notes(layers, staff, row, edges):
         return
     notes = sorted(row, key=lambda n: n['cx'])
     if any(h.get('sign') == 0 for h in row):
+        _held_below(layers['bare'], staff, notes)
         for a, b, c in zip(notes, notes[1:], notes[2:]):
             found = _lower_beam(layers['bare'], staff, row, a, b, c)
             if found:

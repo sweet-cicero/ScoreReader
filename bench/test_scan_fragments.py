@@ -70,6 +70,32 @@ def test_two_downstems_beside_a_beamed_natural():
             [(2, -2, 1), (1, 1, 0.5)], [(1, 0, 0.5)]]
 
 
+def test_dot_at_staff_lines_over_a_held_lower_part():
+    for case in ('complete', 'no gap', 'no hole', 'no sign', 'long stem', 'wrong count'):
+        bare = np.zeros((260, 620), np.uint8)
+        staff = dict(space=20, rows=[80, 100, 120, 140, 160])
+        high = dict(cx=80, cy=130, place=-1, tails={'up': 0}, stems=[dict(direction='up', end=58)])
+        low = dict(cx=80, cy=170, place=-5, tails={'up': 0}, stems=[dict(direction='up', end=148)])
+        cv2.ellipse(bare, (80, 170), (17, 11), -22, 0, 360, 1, -1)
+        if case != 'no hole':
+            cv2.ellipse(bare, (80, 170), (8, 4), -22, 0, 360, 0, -1)
+        bare[125:136, 70:89] = 1
+        bare[125:136, 89 if case == 'no gap' else 93:102] = 1
+        for y in (120, 140):
+            bare[y - 2:y + 3] = 1
+        run = [dict(cx=180 + j * 100, cy=140, tails={'up': n}, stems=[dict(direction='up')])
+               for j, n in enumerate([1, 0, 1, 0 if case == 'wrong count' else 1])]
+        signed = run[2]
+        signed['tails']['down'] = 0
+        signed['stems'].append(dict(direction='down', x=358, end=210 if case == 'long stem' else 172))
+        if case != 'no sign':
+            signed['sign'] = 0
+        scan_fragments._held_below(bare, staff, [high, low, *run])
+        assert bool(high.get('dot')) == (case == 'complete')
+        assert bool(low.get('hollow')) == (case == 'complete')
+        assert ('down' in signed['tails']) == (case != 'complete')
+
+
 def _measure():
     staff = dict(rows=[80, 100, 120, 140, 160], space=20)
     bare = np.zeros((240, 380), np.uint8)
