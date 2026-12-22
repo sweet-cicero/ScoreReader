@@ -2467,6 +2467,36 @@ def without_annotation_arrows(layers: dict, heads: list[dict], bars: dict[int, l
     return [h for h in heads if id(h) not in rejected] if rejected else heads
 
 
+def _slanted_sharp(ink: np.ndarray, x: float, y: float, space: float) -> bool:
+    """Check for two parallel strokes through the crossbars of a handwritten sharp."""
+    pad = round(2 * space)
+    if x < pad or x + pad >= ink.shape[1] or y < pad or y + pad >= ink.shape[0]:
+        return False
+    extent = round(1.05 * space)
+    dy = np.arange(-extent, extent + 1)
+    dx = np.arange(-round(.9 * space), round(.9 * space) + 1)
+    rows = np.rint(y + dy).astype(int)[:, None]
+    ends = abs(dy) > .7 * space
+    for slope in (.3, .4, .5, .6, .7, .8):
+        columns = np.rint(x + dx[None, :] - slope * dy[:, None]).astype(int)
+        strokes = ink[rows, columns] != 0
+        outside = strokes[ends].mean(axis=0)
+        solid = np.flatnonzero((strokes.mean(axis=0) >= .94) & (outside >= .9))
+        bands = [a for a in np.split(solid, np.flatnonzero(np.diff(solid) > 1) + 1) if len(a) >= .09 * space]
+        if len(bands) != 2:
+            continue
+        left, right = bands
+        if not .3 * space < right.mean() - left.mean() < .75 * space:
+            continue
+        # Require a gap between the long strokes and ink on both sides of the center.
+        middle = round((left.mean() + right.mean()) / 2)
+        bridge = strokes[:, left[-1]:right[0] + 1].all(axis=1)
+        if outside[middle] < .45 and all(np.any(bridge & (sign * dy > .2 * space) & (sign * dy < .7 * space))
+                                         for sign in (-1, 1)):
+            return True
+    return False
+
+
 def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
     """Remove a false note when a short stroke belongs to the accidental of the next note."""
     heads = _sharp_crossbars(layers, heads, bars)
@@ -2475,6 +2505,7 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
     from . import classify
 
     # NoteNet identifies the accidental from the note. Check the glyph itself with SymNet.
+    rejected = set()
     candidates, points = [], []
     for note in heads:
         sign = note.get('sign')
@@ -2489,7 +2520,7 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
         space = layers['staves'][staff]['space']
         for head in heads:
             if (head['staff'] != staff or head.get('sign') is not None or head.get('dot')
-                    or len(head['stems']) != 1 or head['stems'][0]['length'] > 2 * space
+                    or len(head['stems']) != 1 or head['stems'][0]['length'] > 2.5 * space
                     or head.get('flag_ink')):
                 continue
             # A crossbar can look like a flag. Require a second match at the original head position.
@@ -2506,18 +2537,24 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
             if any(h is not head and h['staff'] == staff and x - 0.65 * space <= h['cx'] < note['cx'] - 0.65 * space
                    for h in heads):
                 continue
+            # A long stroke can run from one crossbar to the staff line below the sharp.
+            stem = head['stems'][0]
+            if (sign == 1 and stem.get('direction') == 'down' and not head.get('hollow')
+                    and not any(head.get('tails', {}).values()) and 'ink' in layers
+                    and _slanted_sharp(layers['ink'], x, note['cy'], space)):
+                rejected.add(id(head))
+                continue
+            if stem['length'] > 2 * space:
+                continue
             # A detector can put the head on either stroke of a sharp.
             for offset in (-0.25, 0, 0.25):
                 candidates.append((head, glyph))
                 points.append((staff, x + offset * space, note['cy']))
-    if not points:
-        return heads
-    weights = classify.load_hand_weights()
-    if weights is None:
-        return heads
-    probs = classify.classify_points(layers, points, weights)
-    rejected = {id(head) for (head, kind), scores in zip(candidates, probs)
-                if scores[kind] >= 0.55 and scores[:4].sum() < 0.35}
+    weights = classify.load_hand_weights() if points else None
+    if weights is not None:
+        probs = classify.classify_points(layers, points, weights)
+        rejected.update(id(head) for (head, kind), scores in zip(candidates, probs)
+                        if scores[kind] >= 0.55 and scores[:4].sum() < 0.35)
     return [head for head in heads if id(head) not in rejected] if rejected else heads
 
 

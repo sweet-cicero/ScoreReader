@@ -48,6 +48,28 @@ class AccidentalHeadTest(unittest.TestCase):
             self.check(self.heads)
             self.heads.pop()
 
+    def test_slanted_sharp_with_a_long_lower_stroke(self):
+        self.note['cy'] = 100
+        self.extra['stems'][0].update(length=43, direction='down')
+        ink = np.zeros((180, 240), np.uint8)
+        self.layers['ink'] = ink
+        with patch.object(classify, 'load_hand_weights', return_value=None):
+            for y in (91, 109):
+                cv2.line(ink, (58, y), (102, y), 1, 4)
+            cv2.line(ink, (61, 123), (89, 77), 1, 4)
+            self.check(self.heads)
+            cv2.line(ink, (71, 123), (99, 77), 1, 4)
+            self.check([self.note])
+            self.check(self.heads, bars=[105])
+            self.extra['hollow'] = True
+            self.check(self.heads)
+            self.extra['hollow'] = False
+            self.extra['stems'][0]['length'] = 55
+            self.check(self.heads)
+            self.extra['stems'][0]['length'] = 43
+            self.note.update(sign=0, notenet=dict(acc=[0, 0, 0, 1]))
+            self.check(self.heads)
+
     def test_handwritten_sharp(self):
         if classify.load_hand_weights() is None:
             self.skipTest('The handwritten symbol weights are unavailable.')
