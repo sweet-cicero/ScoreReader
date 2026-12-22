@@ -332,7 +332,7 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
         return 2
 
 
-def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None):
+def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None, *, lower_dot=False):
     """Use stem direction to separate two voices. Each dot must have a clear target."""
     if any(value is None for _, value in group):
         return
@@ -346,6 +346,8 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None):
     elif len(dots) == 1 and len(group) == 2:
         matches = [i for i, (y, value) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space
                    and (not anchors or 1 < (dots[0][0] - anchors[i]) / space < (1.95 if value == 4 else 1.5))]
+        if len(matches) == 2 and lower_dot:
+            matches = [1]
         if len(matches) != 1:
             return
         dotted = {matches[0]: dots[0]}
@@ -590,6 +592,30 @@ def _one_stem(x, group, strokes, space, split):
         return stems[0]
 
 
+def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
+    """Check whether the upper voice fills a dotted half or whole note in the lower voice."""
+    if len(group) != 2 or group[1][1] not in (2, 4) or group[0][1] not in (1, 2, 4):
+        return False
+    # Only the moving voice has attacks before the voices meet at the next chord.
+    total = group[0][1]
+    end = group[1][1] * 1.5
+    for x, following in zip(columns, columns[1:]):
+        if len(onsets[x]) != 1 or following - x < 2.5 * space:
+            return False
+        y, duration = onsets[x][0]
+        if duration not in (1, 2) or any(x - 0.1 * space <= a < following - 0.1 * space
+                                         for a, _, _ in symbols):
+            return False
+        stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
+                 and 2 < (c - b) / space < 5 and abs((c if a > x else b) - y) < 0.32 * space]
+        if len(stems) != 1 or stems[0][0] < x or _beam_count(stems[0], strokes, beams, space) != 0:
+            return False
+        total += duration
+        if total >= end:
+            return total == end and len(onsets[following]) == 2
+    return False
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
              chords=None):
     """Track both voices. Assign marks only where the two voices start together."""
@@ -784,6 +810,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                     return
                 signs.remove(duplicate[0])
         lengths = _lengths(group, stems, beams, strokes, signs, x, space, anchors.get(x))
+        if (not lengths and together and not common and x not in offset and not triplets
+                and not rests and not blockers and len(signs) == 1 and not signs[0][2]
+                and _lower_dot(group, columns[i + 1:i + 4], onsets, strokes, beams, symbols, space)):
+            lengths = _lengths(group, stems, beams, strokes, signs, x, space, lower_dot=True)
         if not lengths:
             return
         if common:

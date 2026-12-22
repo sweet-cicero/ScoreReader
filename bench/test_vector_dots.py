@@ -37,6 +37,36 @@ def test_dot_belongs_to_the_held_voice():
         assert not check_split(parts, score['names'])
 
 
+def test_one_dot_between_equal_notes_before_an_upper_attack():
+    for kind, length in [('head half', 2), ('head whole', 4)]:
+        for separate in (False, True):
+            staff = dict(x0=40, x1=260, lines=[80, 86, 92, 98, 104], gap=6)
+            signs, lines = [], []
+
+            def sign(name, x, y):
+                signs.append(dict(kind=name, x=x, y=y, size=24, wide=7))
+
+            for x in (80, 165):
+                for y in (92, 98):
+                    sign(kind, x, y)
+                if length == 2:
+                    lines.extend([dict(x=x + 7, top=71, bottom=92), dict(x=x, top=98, bottom=119)])
+            sign('dot', 90, 95)
+            if separate:
+                sign('dot', 90, 89)
+            sign('head black' if length == 2 else 'head half', 120, 89)
+            lines.append(dict(x=127, top=68, bottom=89))
+            sign('dynamic f', 165, 65)
+            score = vector._read([staff], signs, [], lines, [], [], '')
+            parts = score['parts']
+            first = [n for n in parts[0][0]['notes'] if n['onset'] == 0]
+            expected = length * Fraction(3, 2)
+            assert sorted(n['length'] for n in first) == [expected if separate else length, expected]
+            assert score['dynamics'][0]['onset'] == (2 * length if separate else expected)
+            assert not check_exports(parts, score['names'], score['musicxml'])
+            assert not check_split(parts, score['names'])
+
+
 def test_separate_dots_keep_both_voices_dotted():
     heads = _score(both=True)['heads']
     assert sum(bool(h.get('dot')) for h in heads) == 2

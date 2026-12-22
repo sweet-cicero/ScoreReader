@@ -3045,14 +3045,28 @@ def _choir_clefs(staves, clefs, words, width, opening_layout):
         clefs[staff['index']] = 'G8vb'
 
 
-def _shared_dot(plan: list) -> None:
+def _shared_dot(plan: list, sources: dict[int, list[int]] | None = None) -> None:
     """Use the next shared attack to identify which stem takes the dot."""
     for bar in plan:
         for i, column in enumerate(bar):
-            if (len(column) != 2 or column[0]['head'] is not column[1]['head']
-                    or not column[0]['head'].get('dot') or column[0]['length'] == column[1]['length']):
+            if len(column) != 2 or not column[0]['head'].get('dot'):
                 continue
-            short, long = sorted(column, key=lambda event: event['length'])
+            first, second = column
+            shared_head = first['head'] is second['head']
+            if shared_head:
+                if first['length'] == second['length']:
+                    continue
+                short, long = sorted(column, key=lambda event: event['length'])
+            else:
+                # A single dot between two half notes or whole notes can extend the lower voice alone.
+                if (not sources or first['length'] != second['length'] or first['length'] not in (3, 6)
+                        or {first['voice'], second['voice']} != {1, 2}):
+                    continue
+                short, long = sorted(column, key=lambda event: event['voice'])
+                dots = sources.get(id(short['head']), ())
+                if (len(dots) != 1 or dots != sources.get(id(long['head'])) or short['place'] % 2
+                        or short['place'] - long['place'] != 2):
+                    continue
             plain = short['length'] * Fraction(2, 3)
             elapsed = plain
             for following in bar[i + 1:]:
@@ -3061,6 +3075,8 @@ def _shared_dot(plan: list) -> None:
                 voices = {e['voice'] for e in following}
                 if voices == {1, 2} and elapsed == long['length']:
                     short['length'] = plain
+                    if not shared_head:
+                        short['head'].pop('dot', None)
                 if len(following) != 1 or voices != {short['voice']}:
                     break
                 elapsed += following[0]['length']
@@ -3683,9 +3699,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                            and sign['x'] < other['cx'] < head['x0'] and other['place'] == head['place']]
                 if not between:
                     head.setdefault('local_signs', []).append(sign)
-    for candidates in dot_heads.values():
+    dot_sources = {}
+    for source, candidates in dot_heads.items():
         for head in _dot_heads(candidates):
             head['dot'] = True
+            dot_sources.setdefault(id(head), []).append(source)
     for head in heads:
         local = head.get('local_signs', [])
         if len(local) == 1 and local[0].get('paired_head', head['x0']) > head['x0']:
@@ -3910,7 +3928,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             tacet = width == 1 and not own and not printed_rests.get(index)
             silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], halves)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
-            _shared_dot(plan)
+            _shared_dot(plan, dot_sources)
             _displaced_wholes(plan, gap)
             if width > 1:
                 vector_voices.align(plan, gap)

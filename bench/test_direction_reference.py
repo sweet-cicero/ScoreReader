@@ -480,6 +480,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats([(88, 82.5, 0)]), [0])
         self.assertEqual(beats([]), [0, 2, 3])
 
+    def test_dot_between_two_voices_that_meet_at_the_next_chord(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 75, 1), (80, 80, 2), (110, 75, 1), (130, 70, 1), (155, 70, 1), (155, 80, 1)]
+        stems = [(83, 58, 75), (77, 80, 97), (113, 58, 75), (133, 53, 70), (158, 53, 70), (152, 80, 97)]
+        dot = (86.5, 77.5, 0)
+
+        def beats(notes, lines, extra=()):
+            return [q for _, _, q, _ in _attacks(notes, lines, [], [], 5, True, [], [dot, *extra])]
+
+        self.assertEqual(beats(heads, stems), [0, 3])
+        self.assertEqual(beats(heads[:4], stems), [0])
+        self.assertEqual(beats(heads, stems, [(117, 75, 0)]), [0])
+        self.assertEqual(beats(heads, stems + [(107, 75, 92)]), [0])
+        self.assertEqual(beats([(80, 75, 2), *heads[1:3], *heads[4:]], stems), [0, 3])
+
     def test_paired_flags_and_dots(self):
         pair = [_symbol('œ', 80, 85), _symbol('j', 86, 67), _symbol('J', 80, 97)]
         paths = self.paths + [_line(77, 85, 77, 102)]
