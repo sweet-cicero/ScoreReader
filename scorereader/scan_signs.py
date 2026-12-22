@@ -1202,6 +1202,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             _displaced_thirds(bare, row, staff['space'])
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
+            fragments.update(id(h) for h in _slur_under_chord(row, (bars or {}).get(i, ()), staff['space']))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
@@ -1212,6 +1213,39 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 if melody is not None:
                     heads.append(melody)
             heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+
+
+def _slur_under_chord(row, edges, space):
+    """Find a short arc below the first chord of a passage in quarter notes."""
+    for left, right in zip(edges, edges[1:]):
+        notes = [n for n in row if left < n['cx'] < right]
+        for arc in notes:
+            if (not arc.get('from_handdet') or arc.get('sign') is not None or arc.get('hollow')
+                    or arc.get('tails') != {'up': 0} or abs(arc['place'] + 4) > 0.35
+                    or len(arc.get('stems', ())) != 1):
+                continue
+            stem = arc['stems'][0]
+            if not stem.get('handdet_stem') or not 0 < arc['cy'] - stem['end'] < 1.5 * space:
+                continue
+            # The arc can look like a note with an upstem. Both voices already fill the bar.
+            others = sorted((n for n in notes if n is not arc), key=lambda n: n['cx'])
+            if (not any(n.get('sign') is not None and n['cx'] > arc['cx'] for n in others)
+                    or any(n.get('dot') or n.get('hollow') or not n.get('tails')
+                           or any(n['tails'].values()) for n in others)):
+                continue
+            chords = []
+            for n in others:
+                if not chords or n['cx'] - chords[-1][0]['cx'] > 0.6 * space:
+                    chords.append([])
+                chords[-1].append(n)
+            if len(chords) != 4 or any(sorted(t for n in chord for t in n['tails']) != ['down', 'up']
+                                       for chord in chords):
+                continue
+            start = chords[0]
+            if (len(start) == 2 and 0.7 * space < arc['cx'] - start[-1]['cx'] < 1.8 * space
+                    and chords[1][0]['cx'] - arc['cx'] > 1.4 * space
+                    and arc['cy'] - max(n['cy'] for n in start) > 1.8 * space):
+                yield arc
 
 
 def _displaced_thirds(bare, row, space):

@@ -7,6 +7,29 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_short_arc_between_chords_before_a_sharp():
+    from scorereader.scan_signs import _slur_under_chord
+
+    def quarter(x, up, down):
+        tails = {k: 0 for k, active in [('up', up), ('down', down)] if active}
+        return dict(cx=x, cy=90 if up else 112, tails=tails)
+
+    first = [quarter(100, True, False), quarter(100, False, True)]
+    arc = dict(quarter(125, True, False), cy=160, place=-4, from_handdet=True,
+               stems=[dict(handdet_stem=True, end=136)])
+    notes = first + [arc, quarter(171, True, True), dict(quarter(232, False, True), sign=1),
+                     quarter(232, True, False), quarter(306, True, False), quarter(306, False, True)]
+
+    def fragments(row):
+        return list(_slur_under_chord(row, [60, 340], 20))
+
+    assert fragments(notes) == [arc]
+    assert fragments(notes[:-1]) == []
+    for change in (dict(sign=0), dict(stems=[dict(handdet_stem=True, end=102)]), dict(place=-2),
+                   dict(cy=125), dict(from_handdet=False)):
+        assert not fragments(first + [dict(arc, **change)] + notes[3:])
+
+
 def test_flat_bowl_below_the_top_of_a_dotted_chord():
     from scorereader.sign_pairs import _flat_groups
 
