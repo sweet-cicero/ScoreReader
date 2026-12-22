@@ -36,6 +36,33 @@ def _flagged_pair(slash=True):
     return dict(bare=image, staves=[staff]), [small, main]
 
 
+def test_parenthesized_starting_notes_need_both_sides_and_a_second_example():
+    bare = np.zeros((370, 450), np.uint8)
+    heads = []
+    layers = dict(staves=[], bare=bare, _handwritten_page=True)
+    for i, y in enumerate((130, 300)):
+        layers['staves'].append(dict(x0=0, space=20, rows=list(range(y - 90, y, 20)), system=i))
+        first = dict(staff=i, cx=120, cy=y, x0=100, x1=140, place=-5, hollow=True, stems=[], tails={})
+        if i:
+            first['stems'] = [dict(direction='down', x=101, end=y + 28)]
+        second = dict(first, cx=160, x0=148, x1=172, hollow=False, tails={'up': 1},
+                      stems=[dict(direction='up', x=171, end=y - 50)])
+        heads.extend((first, second, dict(second, cx=310, x0=297, x1=323, tails={'up': 0})))
+        cv2.ellipse(bare, (102, y), (18, 21), 0, 100, 260, 1, 4)
+        cv2.ellipse(bare, (176, y), (20, 21), 0, -80, 80, 1, 4)
+    graces = []
+    scan_graces.recover(layers, heads[:3], graces)
+    assert not graces
+    bare[288:312, 180:220] = 0
+    scan_graces.recover(layers, heads, graces)
+    assert not graces and len(heads) == 6
+    cv2.ellipse(bare, (176, 300), (20, 21), 0, -80, 80, 1, 4)
+    scan_graces.recover(layers, heads, graces)
+    assert [n['cx'] for n in heads] == [310, 310]
+    assert [n.get('whole_cue', False) for n in graces] == [True, False] * 2
+    assert not any(n['slash'] for n in graces)
+
+
 def test_pitch_cue_needs_two_strokes_and_a_smaller_opening_note():
     bare = np.zeros((170, 260), np.uint8)
     staff = dict(rows=[45, 70, 95, 120, 145], system=0, space=25)

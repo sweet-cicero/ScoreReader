@@ -2542,6 +2542,8 @@ def _grace_xml(grace: dict) -> str:
     # A pitch cue has two printed strokes. A grace slash would add a third stroke.
     slash = 'yes' if grace.get('slash', True) and not grace.get('pitch_cue') else 'no'
     kind = '<type size="cue">half</type>' if grace.get('pitch_cue') else '<type>eighth</type>'
+    if grace.get('whole_cue'):
+        kind = '<type size="cue">whole</type>'
     return (f"<note><grace slash=\"{slash}\"/><pitch><step>{grace['step']}</step>"
             + (f"<alter>{grace['alter']}</alter>" if grace['alter'] else '')
             + f"<octave>{grace['octave']}</octave></pitch><voice>{grace['voice']}</voice>{kind}"

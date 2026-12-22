@@ -76,6 +76,19 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('!D.S.!', abc)
         self.assertIn('<coda/>', xml)
 
+    def test_whole_and_eighth_cues_before_the_first_syllable(self):
+        cues = [_note(0, 4, 1, 'D', 4, whole_cue=True, slash=False), _note(0, 0.5, 1, 'D', 4, slash=False)]
+        bar = dict(key=0, clef='G', graces=cues, notes=[_note(0, 2, 1, 'G', 4, fermata=True)])
+        abc, xml = self.check_score(bar)
+        self.assertIn('{D8D}', abc)
+        self.assertIn('<type size="cue">whole</type>', xml)
+        self.assertNotIn('tremolo', xml)
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[bar]], parse_abc(abc.replace('{D8D}', '{DD}')))
+        with self.assertRaises(AssertionError):
+            damaged = xml.replace('whole</type>', 'eighth</type>')
+            assert_marking_roundtrip([[bar]], musicxml_to_parts(StringIO(damaged))[0])
+
     def test_pitch_cue_before_the_first_syllable(self):
         cue = _note(0, 2, 1, 'G', 4, pitch_cue=True)
         bar = dict(key=-3, clef='G', graces=[cue], notes=[

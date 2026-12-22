@@ -773,7 +773,8 @@ def _grace_group(graces: list[dict], bar_alters: dict, key_map: dict) -> str:
             tokens.append(_fermata_abc([grace]) + ('{/' if slash else '{'))
             group_slash = slash
         # ABC uses an eighth as the default length inside a grace group.
-        tokens.append(accidental + _abc_pitch(step, octave) + ('4' if grace.get('pitch_cue') else ''))
+        length = '8' if grace.get('whole_cue') else '4' if grace.get('pitch_cue') else ''
+        tokens.append(accidental + _abc_pitch(step, octave) + length)
     return ''.join(tokens) + '}' if tokens else ''
 
 

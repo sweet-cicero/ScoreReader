@@ -101,6 +101,50 @@ def _two_pitch_strokes(bare, stem, space):
     return 0.36 * space <= runs[1].mean() - runs[0].mean() <= 0.65 * space
 
 
+def _opening_pair(layers, heads, graces, remove):
+    """Find repeated whole and eighth note cues inside parentheses before the first syllable."""
+    if not layers.get('_handwritten_page'):
+        return
+    staves = layers['staves']
+    if len({s['system'] for s in staves}) != len(staves):
+        return
+    bare = layers['bare']
+    pairs = []
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        line = sorted((h for h in heads if h['staff'] == i and id(h) not in remove), key=lambda h: h['cx'])
+        if len(line) < 3 or not np.isfinite(space) or space < 12:
+            continue
+        first, second, note = line[:3]
+        x, y = first['cx'], first['cy']
+        if (not first['hollow'] or second['hollow'] or not -6 <= round(first['place']) <= -4
+                or round(first['place']) != round(second['place']) or second.get('tails') != {'up': 1}
+                or any(n.get('dot') or n.get('sign') is not None or n.get('accidental') for n in (first, second))
+                or not 1.55 * space < second['cx'] - x < 2.6 * space
+                or not 5 * space < note['cx'] - second['cx'] < 12 * space
+                or not 3 * space < x - staff['x0'] < 9 * space):
+            continue
+        # The left parenthesis can supply a short false down stem.
+        if first['stems'] and (len(first['stems']) != 1 or first['stems'][0]['direction'] != 'down'
+                               or first['stems'][0]['end'] - y > 2 * space):
+            continue
+        top, bottom = round(y - 0.2 * space), round(y + 0.63 * space)
+        if top < 0 or bottom > bare.shape[0] or x < 2.5 * space or x + 5.25 * space >= bare.shape[1]:
+            continue
+        if all(bare[top:bottom, round(x + a * space):round(x + b * space)].any(axis=1).all()
+               for a, b in ((-2.5, -1.03), (3, 5.25))):
+            pairs.append((first, second))
+    if len(pairs) < 2 or len({round(a['place']) for a, _ in pairs}) != 1:
+        return
+    for first, second in pairs:
+        for head in (first, second):
+            cue = dict(staff=head['staff'], cx=head['cx'], cy=head['cy'], place=round(head['place']), slash=False)
+            if head is first:
+                cue['whole_cue'] = True
+            graces.append(cue)
+            remove.add(id(head))
+
+
 def _pitch_cues(layers, heads, graces, remove):
     """Keep a small slashed half note outside the beat count of a chant."""
     staves = layers['staves']
@@ -253,6 +297,7 @@ def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
             existing['slash'] = slashed
         note['sign'] = None
         remove.update(id(h) for h in small)
+    _opening_pair(layers, heads, graces, remove)
     _pitch_cues(layers, heads, graces, remove)
     _check_beam_dots(layers, heads, graces)
     _small_eighths(layers, heads, graces, remove)
