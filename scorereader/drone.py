@@ -1049,10 +1049,54 @@ def stemless_isons(staves: list[dict], heads: list[dict],
     return [replacements.get(id(h), h) for h in heads if id(h) not in cues], marks
 
 
-def opening_isons(staves, heads, bars, letters):
-    """Separate repeated low ison cues from the first melody note of an unbarred chant."""
-    if len(staves) < 4 or not any(letters.values()):
+def _low_isons(staves, heads, bars, letters):
+    """Check for low, open ison cues before a handwritten melody and a written unison."""
+    cues = []
+    stops = []
+    starts = set()
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        row = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        if len(row) < 4 or not np.isfinite(space) or space < 10:
+            continue
+        for cue, note in zip(row, row[1:]):
+            if (not cue['hollow'] or cue['stems'] or cue.get('dot') or cue.get('sign') is not None
+                    or cue.get('accidental') or not -6.4 < cue['place'] < -4.6 or note['hollow']
+                    or not 1.5 * space < note['cx'] - cue['cx'] < 4.5 * space
+                    or not 0 <= round(note['place']) - round(cue['place']) <= 5
+                    or any(cue['cx'] < edge < note['cx'] for edge in bars.get(i, ()))):
+                continue
+            stems = {s['direction'] for s in note['stems']}
+            if stems == {'up'}:
+                if cue is row[0] and cue['cx'] < staff['x0'] + 11 * space:
+                    starts.add(i)
+            elif stems == {'up', 'down'} and round(note['place']) == round(cue['place']):
+                # Both voices now sing the written note.
+                stops.append((i, cue, note))
+                continue
+            else:
+                continue
+            cues.append((i, cue, note))
+    if len(starts) < max(4, len(staves) * 2 / 3) or not any(i in starts for i, _, _ in stops):
         return []
+    for i, cue, note in cues:
+        mark = dict(x=note['cx'], place=round(cue['place']), length=Fraction(4), voice=1, stem_x=None, head=cue)
+        letters.setdefault(i, []).append(mark)
+    # Stop the held ison where both singers have their own stems.
+    for note in heads:
+        if {s['direction'] for s in note['stems']} == {'up', 'down'}:
+            letters.setdefault(note['staff'], []).append(dict(x=note['cx'], stop_ison=True))
+    for marks in letters.values():
+        marks.sort(key=lambda m: m['x'])
+    return [cue for _, cue, _ in cues + stops]
+
+
+def opening_isons(staves, heads, bars, letters):
+    """Separate repeated low ison cues from a chant melody."""
+    if len(staves) < 4:
+        return []
+    if not any(letters.values()):
+        return _low_isons(staves, heads, bars, letters)
     starts = []
     for i, staff in enumerate(staves):
         if bars.get(i):

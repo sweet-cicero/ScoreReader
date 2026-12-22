@@ -97,6 +97,32 @@ def test_repeated_opening_cues_with_one_displaced_sharp():
     assert heads[9]['sign'] == 1
 
 
+def test_low_openings_and_an_ison_change_before_a_written_unison():
+    from scorereader.drone import opening_isons
+
+    staves = [dict(space=20, x0=0) for _ in range(5)]
+    heads = []
+    for i in range(5):
+        heads.append(dict(staff=i, place=-5 - i % 2, cx=120, hollow=True, stems=[]))
+        heads.extend(dict(staff=i, place=-3, cx=x, hollow=False, stems=[dict(direction='up')])
+                     for x in (180, 260, 340))
+    cue = dict(staff=4, place=-5, cx=410, hollow=True, stems=[])
+    unison = dict(staff=4, place=-5, cx=460, hollow=False, stems=[dict(direction='up'), dict(direction='down')])
+    heads.extend([cue, unison])
+    letters = {i: [] for i in range(5)}
+    assert not opening_isons(staves, heads[:-2], {}, letters)
+    assert not opening_isons(staves, heads, {4: [430]}, letters)
+    assert not opening_isons(staves, heads[8:], {}, letters)
+    assert not any(letters.values())
+    heads[3]['stems'].append(dict(direction='down'))
+    lifted = opening_isons(staves, heads, {}, letters)
+    assert len(lifted) == 6 and lifted[-1] is cue
+    assert letters[0][1] == dict(x=340, stop_ison=True)
+    assert letters[1][0]['place'] == -6
+    assert [m['x'] for m in letters[4]] == [180, 460]
+    assert letters[4][1]['stop_ison']
+
+
 def test_isolated_low_whole_note_stays_in_the_music():
     from scorereader.drone import opening_isons
 
