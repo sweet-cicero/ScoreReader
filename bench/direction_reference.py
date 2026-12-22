@@ -938,6 +938,55 @@ def _confirm_earlier_staves(spans, earlier, previous, left, right):
     return len(notes) >= 2
 
 
+def _melody_with_breves(notes, held, rests, signs, strokes, beams, space):
+    """Check one moving voice against a sequence of double whole notes on the same staff."""
+    if not held or len(notes) < 3 or len(rests) > 1:
+        return
+    # Each new sustained pitch must start with a note or a quarter rest in the moving part.
+    held.sort()
+    voice = None
+    onset = 0
+    if rests:
+        x, y = rests[0]
+        if abs(x - held[0][0]) > space or notes[0][0] - x < 2 * space:
+            return
+        voice = 2 if y > held[0][1] else 1
+        onset = 1
+    if any(x < notes[0][0] - .1 * space for x, _, _ in signs):
+        return
+    events = []
+    for i, (x, y, value) in enumerate(notes):
+        index = int(onset // 8)
+        if index >= len(held):
+            return
+        a, b = held[index]
+        if onset % 8 == 0 and abs(x - a) > space:
+            return
+        if voice is None:
+            voice = 2 if y > b else 1
+        # The moving voice can end in unison with the sustained pitch.
+        gap = y - b if voice == 2 else b - y
+        if gap < .4 * space and (i + 1 < len(notes) or abs(gap) > .1 * space):
+            return
+        following = notes[i + 1][0] if i + 1 < len(notes) else float('inf')
+        if following - x < 1.4 * space:
+            return
+        stems = [(u, v, w) for u, v, w in strokes if .3 < abs(u - x) / space < .9
+                 and 1.5 < (w - v) / space < 5 and abs((v if u < x else w) - y) < .32 * space]
+        if value == 4 and not stems and i + 1 == len(notes):
+            stems = [None]
+        elif value not in (1, 2) or len(stems) != 1 or (stems[0][0] < x) != (voice == 2):
+            return
+        symbols = [s for s in signs if x - .1 * space <= s[0] < following - .1 * space]
+        lengths = _lengths([(y, value)], stems, beams, strokes, symbols, x, space)
+        if not lengths or onset + lengths[0] > 8 * (index + 1):
+            return
+        events.append((x, y, onset, voice))
+        onset += lengths[0]
+    if onset == 8 * len(held):
+        return events
+
+
 def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
             chord_targets=None, *, band=None, earlier=()):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
@@ -950,7 +999,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves = []
-    upper_rests = []
+    upper_rests, outer_rests = [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
@@ -988,6 +1037,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                 for a, b, c in vertical)):
                     symbols.append(((x + box[2]) / 2, y, 2 if up else -2))
                     continue
+            # A downward eighth flag can reach the bottom edge of the pitch band.
+            if (font == 'Maestro' and code == ord('J') and y >= high and abs(size / space - 4) < .15
+                    and abs((box[2] - x) / size - .330) < .002
+                    and any(abs(a - x) < .15 * space and low < b < high
+                            and abs(c - y - space) < .15 * space for a, b, c in vertical)):
+                symbols.append(((x + box[2]) / 2, y, -1))
+                continue
             if y >= high:
                 continue
             center = (x + box[2]) / 2
@@ -1091,6 +1147,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 rests.append((center, _RESTS[ch]))
             elif ch == 'Œ' and font in _READABLE and abs(y - top + space) < 0.15 * space:
                 upper_rests.append(center)
+            elif ch == 'Œ' and font in _READABLE and (y < top - 1.5 * space or y > bottom + 1.5 * space):
+                outer_rests.append((center, y))
             # A dot can change a duration. Other known marks leave the rhythm unchanged.
             elif kind in _NOTE_MARKS and kind != 'staccato':
                 continue
@@ -1150,6 +1208,20 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        if joined and not split and chord_targets is not None and not limits and not threes:
+            held = [(x, y) for x, y in full_breves if start < x < end]
+            if (held and len(held) == sum(start < x < end for x in breves)
+                    and not any(start < x < end for x, _ in rests)
+                    and not any(start < x < end for x in upper_rests)
+                    and not any(start < x < end for x, _ in slashes)):
+                outside = [(x, y) for x, y in outer_rests if start < x < end]
+                signs = [s for s in symbols if start < s[0] < end]
+                events = _melody_with_breves(notes, held, outside, signs, strokes, beams, space)
+                if events:
+                    for x, y, onset, voice in events:
+                        chord_targets[round(x, 2), round(y, 2)] = voice
+                        yield x, y, bar, onset, start, 1
+                    continue
         chords = set()
         for x in breves:
             # A pair of ison cues can stand farther from the syllable than a single breve.

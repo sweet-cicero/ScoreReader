@@ -1024,6 +1024,46 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(breve(85), breve(85))[0], [0])
         self.assertEqual(beats(breve(85), breve(75, 6))[0], [0])
 
+    def test_downward_eighth_flag_at_the_pitch_band_edge(self):
+        from bench.direction_reference import _events, _staves
+
+        spans = [self.spans[0], _symbol('œ', 80, 97.5), _symbol('œ', 115, 90)]
+        paths = self.lines + [_line(77, 98, 77, 115), _line(112, 90, 112, 107)]
+        staff, = _staves(paths)
+        flag = dict(font='Maestro', size=20, chars=[(ord('J'), 0, (77, 110), (77, 101, 83.6, 115))])
+        self.assertEqual([a[3] for a in _events([*spans, flag], staff, 0)], [0, .5])
+        self.assertEqual([a[3] for a in _events(spans, staff, 0)], [0, 1])
+
+    def test_moving_voice_beside_full_breves(self):
+        from bench.direction_reference import _events, _staves
+
+        def read(*, lower=True, rest=True, shift=0, reverse=False, short=False):
+            held, melody = (75, 85) if lower else (85, 75)
+            spans = [self.spans[0]]
+            for x in (60, 220 + shift):
+                spans.append(dict(font='Maestro', size=20, chars=[
+                    (ord('W'), 0, (x - 6, held), (x - 6, held - 10, x + 5.88, held))]))
+            if rest:
+                spans.append(_symbol('Œ', 60, 100 if lower else 60))
+            paths = self.lines + [_line(20, 70, 20, 130)]
+            for j in range(int(rest), 16 - int(short)):
+                x = 60 + 20 * j
+                spans.append(_symbol('œ', x, melody))
+                side = -1 if lower != (reverse and j == 5) else 1
+                paths.append(_line(x + 3 * side, melody, x + 3 * side, melody - side * 16))
+            staff, = _staves(paths)
+            targets = {}
+            result = list(_events(spans, staff, 0, chord_targets=targets))
+            return [q for _, _, _, q, _, _ in result], targets
+
+        for lower in (False, True):
+            for rest in (False, True):
+                times, targets = read(lower=lower, rest=rest)
+                self.assertEqual(times, list(range(int(rest), 16)))
+                self.assertEqual(list(targets.values()), [2 if lower else 1] * len(times))
+        for change in (dict(shift=10), dict(reverse=True), dict(short=True)):
+            self.assertEqual(read(**change), ([], {}))
+
     def test_breve_beside_a_chant_note(self):
         for x in (70, 80, 90):
             level, = assignments([self.level], self.spans + [_symbol('W', x, 90)], self.paths)
