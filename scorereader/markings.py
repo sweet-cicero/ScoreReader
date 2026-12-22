@@ -849,6 +849,15 @@ def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_ho
                 candidates.append((rank, bi, event))
         if candidates:
             _, bi, event = min(candidates, key=lambda c: c[0])
+            # A written unison can put the second head outside the search area.
+            if (event.get('fermata') and event.get('voice') != preferred and event.get('midi') is not None
+                    and event.get('length') == 4):
+                unison = [n for n in staff_bars[i][bi]['notes']
+                          if n.get('voice') == preferred and n.get('fermata') and n.get('midi') == event['midi']
+                          and n['onset'] == event['onset'] and n['length'] == event['length']
+                          and abs(n['x'] - x) <= 1.6 * space]
+                if len(unison) == 1:
+                    event = unison[0]
             event['fermata'] = True
             records.append(dict(mark='fermata', x=x, y=y, staff=i, bar=bi, voice=int(event.get('voice', 1)),
                                 onset=float(event['onset']), placement=side))

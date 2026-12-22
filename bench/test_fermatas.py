@@ -388,6 +388,19 @@ class FermataTest(unittest.TestCase):
         cv2.ellipse(ink, (115, 66), (4, 8), 0, 0, 360, 1, -1)
         self.assertEqual(fermatas(layers), [])
 
+    def test_displaced_whole_notes_in_unison_share_an_inverted_hold(self):
+        from scorereader.markings import scan_holds
+
+        staff = dict(system=0, rows=[80, 100, 120, 140, 160])
+        hold = dict(x=100, top=168, bottom=184, dome=False)
+        for pitch in (55, 57):
+            top = dict(x=100, voice=1, midi=57, length=4, onset=0, fermata=True)
+            low = dict(x=129, voice=2, midi=pitch, length=4, onset=0)
+            bars = {0: [dict(notes=[top, low])]}
+            mark, = scan_holds([staff], bars, [hold], {0: [hold]})
+            self.assertEqual(mark['voice'], 2 if pitch == 57 else 1)
+            self.assertEqual(bool(low.get('fermata_inverted')), pitch == 57)
+
     def test_release_after_adjacent_heads(self):
         from scorereader.markings import scan_holds, update_notes
 
