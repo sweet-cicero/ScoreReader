@@ -751,6 +751,41 @@ def _pen_curve(ink, staff, x):
     return min(bends) > 0.09 * space or max(bends) < -0.09 * space
 
 
+def _short_before_chord(bare, staff, notes, edges):
+    """Check for an isolated short barline before a chord with an accidental."""
+    space = staff['space']
+    first, second = staff['rows'][:2]
+    top, bottom = round(first - 0.55 * space), round(second + 0.55 * space)
+    if top < 0 or bottom > len(bare):
+        return
+    for left, low, high in zip(notes, notes[1:], notes[2:]):
+        if (low.get('sign') is None or not low.get('hollow') or not high.get('hollow')
+                or not 5 * space < low['cx'] - left['cx'] < 12 * space
+                or high['cx'] - low['cx'] > 0.7 * space
+                or low.get('tails') != {'down': 0} or high.get('tails') != {'up': 0}
+                or left.get('tails') != {'up': 0} or low['cy'] <= high['cy']
+                or not any(x < left['cx'] for x in edges) or not any(x > high['cx'] for x in edges)):
+            continue
+        a, b = round(left['cx'] + 1.2 * space), round(low['cx'] - 2 * space)
+        crop = bare[top:bottom, a:b]
+        if not crop.size:
+            continue
+        boxes = cv2.connectedComponentsWithStats(crop.astype(np.uint8))[2][1:]
+        for x, y, w, h, area in boxes.tolist():
+            if (not x or x + w >= b - a or not 0.09 * space < w < 0.35 * space or area < 0.7 * w * h
+                    or abs(top + y - first) > 0.18 * space or abs(top + y + h - second) > 0.21 * space):
+                continue
+            # The barline stops at the second staff line. A stem can continue below it.
+            mid = a + x + (w - 1) / 2
+            strip = bare[bottom:round(staff['rows'][4] + 0.5 * space), a + x:a + x + w]
+            if (not strip.size or strip.any(axis=1).mean() > 0.1
+                    or any(abs(mid - edge) < space for edge in edges)):
+                continue
+            edges.append(mid)
+            staff.setdefault('short_barlines', []).append(mid)
+            break
+
+
 def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
     """Find barlines next to accidentals after the reader separates the signs from the notes."""
     ink, staves = layers['ink'], layers['staves']
@@ -765,6 +800,8 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
             continue
         edges = bars[i]
         solo = sum(s['system'] == staff['system'] for s in staves) == 1
+        if solo and layers.get('_handwritten_page') and 'bare' in layers:
+            _short_before_chord(layers['bare'], staff, notes, edges)
         stems = [s['x'] for n in notes for s in n.get('stems', ())]
         for left, right in zip(notes, notes[1:]):
             before = left.get('sign') is not None

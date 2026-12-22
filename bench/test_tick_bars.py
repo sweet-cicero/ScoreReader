@@ -39,6 +39,31 @@ class TickBarsTest(unittest.TestCase):
         apply_bar_styles(self.layers['staves'][0], edges[0][:2], [0, 1, 2], bars)
         self.assertEqual([bar['bar_style'] for bar in bars], ['short', 'tick', 'short'])
 
+    def test_solo_stroke_before_a_signed_chord(self):
+        from scorereader.scan_barlines import restore_signed_bars
+
+        staff = self.layers['staves'][0]
+        left = dict(cx=110, cy=95, tails={'up': 0}, staff=0)
+        low = dict(cx=260, cy=120, tails={'down': 0}, sign=1, hollow=True, staff=0)
+        high = dict(cx=263, cy=103, tails={'up': 0}, hollow=True, staff=0)
+        for case in ('short', 'another staff', 'stem', 'missing accidental', 'only one note', 'broken stroke'):
+            with self.subTest(case=case):
+                group = self.layers['staves'] if case == 'another staff' else [staff]
+                bare = np.zeros_like(self.layers['bare'])
+                bare[35:56, 170:174] = 1
+                if case == 'stem':
+                    bare[68:98, 170:174] = 1
+                if case == 'broken stroke':
+                    bare[46:49, 170:174] = 0
+                layers = dict(self.layers, staves=group, bare=bare, _handwritten_page=True)
+                notes = [left, dict(low, sign=None) if case == 'missing accidental' else low, high]
+                if case == 'only one note':
+                    notes.pop()
+                bars = {0: [55, 385], 1: []}
+                restore_signed_bars(layers, notes, bars)
+                self.assertEqual(bars[0], [55, 171.5, 385] if case == 'short' else [55, 385])
+        self.assertEqual(staff['short_barlines'], [171.5])
+
     def test_short_bar_after_staff_removal(self):
         for i in (0, 1):
             top = self.layers['staves'][i]['rows'][0]
