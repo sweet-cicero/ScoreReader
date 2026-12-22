@@ -508,6 +508,33 @@ def _pickup_half(layers, staff, row, edges, rests):
         return note
 
 
+def _beam_tips(row, space):
+    """Find a beam tip that the detector also read as an eighth note with an upstem."""
+    def linked(head, right):
+        if head.get('tails') != {'down': 1} or len(head.get('stems', ())) != 1 or head.get('hollow'):
+            return False
+        return any(m.get('witness') and m.get('right') == right for m in head['stems'][0].get('marks', ()))
+
+    for a, b, tip, last in zip(row, row[1:], row[2:], row[3:]):
+        if (tip.get('tails') != {'up': 1} or len(tip.get('stems', ())) != 1
+                or tip.get('hollow') or tip.get('dot') or tip.get('sign') is not None):
+            continue
+        up = tip['stems'][0]
+        if (not up.get('orphan_symnet') or any(m.get('witness') for m in up.get('marks', ()))
+                or not linked(last, False)):
+            continue
+        # The lower half note sounds through both eighth notes.
+        held, first = (a, b) if a['cy'] > b['cy'] else (b, a)
+        if (not held.get('hollow') or held.get('tails') != {'down': 0} or not linked(first, True)
+                or b['cx'] - a['cx'] > 0.7 * space or held['cy'] - first['cy'] < 2 * space
+                or abs(last['cy'] - first['cy']) > 1.5 * space):
+            continue
+        down = last['stems'][0]
+        if (abs(up['x'] - down['x']) < 0.4 * space and abs(up['end'] - last['cy']) < 0.6 * space
+                and abs(down['end'] - tip['cy']) < 0.6 * space):
+            yield tip
+
+
 def measured(layers, heads, bars, rests):
     """Check handwritten notes where the meter and the ink both support a repair."""
     if 'bare' not in layers:
@@ -533,6 +560,7 @@ def measured(layers, heads, bars, rests):
         boundaries = [-np.inf, *sorted(edges + [r['x'] for r in rests if r['staff'] == i]), np.inf]
         for a, b in zip(boundaries, boundaries[1:]):
             group = [n for n in row if a < n['cx'] < b]
+            remove.update(id(tip) for tip in _beam_tips(group, space))
             remove.update(id(tip) for tip in _dotted_entry(layers['bare'], staff, group))
     if remove:
         heads[:] = [h for h in heads if id(h) not in remove]

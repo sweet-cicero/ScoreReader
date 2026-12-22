@@ -246,6 +246,26 @@ def test_faded_quarters_require_two_heads_and_two_stems_without_rests():
     assert [(n['place'], n['tails']) for n in heads[2:]] == [(-3, {'up': 0}), (-2, {'up': 0})]
 
 
+def test_beam_above_half_note_does_not_add_an_eighth():
+    held = dict(cx=55, cy=168, hollow=True, tails={'down': 0})
+    first = dict(cx=62, cy=90, tails={'down': 1}, stems=[dict(marks=[dict(witness=True, right=True)])])
+    tip = dict(cx=130, cy=136, tails={'up': 1}, stems=[dict(x=142, end=87, orphan_symnet=True)])
+    last = dict(cx=155, cy=82, tails={'down': 1},
+                stems=[dict(x=139, end=144, marks=[dict(witness=True, right=False)])])
+
+    def tips():
+        return list(scan_fragments._beam_tips([held, first, tip, last], 20))
+
+    assert tips() == [tip]
+    tip['stems'][0]['x'] = 122
+    assert not tips()
+    tip['stems'][0].update(x=142, marks=[dict(witness=True)])
+    assert not tips()
+    tip['stems'][0]['marks'] = []
+    held['hollow'] = False
+    assert not tips()
+
+
 def test_dot_and_flag_require_separate_ink():
     staff, layers, row = _measure()
     first, short = row
