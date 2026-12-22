@@ -1568,10 +1568,19 @@ def _section_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
     return replace(end, bar=end.bar - 1, onset=held[0].length, length=Fraction(0), x=tip)
 
 
+def _lower_wedge(symbol: dict, first: _Anchor, side: str, points: list[_Anchor], group: list) -> bool:
+    """A second wedge below a separate upper wedge identifies the lower voice."""
+    return (side == 'below'
+            and any(p.voice == 2 and not p.rest and p.bar == first.bar
+                    and p.onset <= first.onset < p.onset + p.length for p in points)
+            and any(place == 'above' and max(m['x'], symbol['x']) < min(m['x2'], symbol['x2'])
+                    for m, _, _, place, _ in group))
+
+
 def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
-                         levels: list, staff: dict, bars: list[dict]) -> _Anchor:
+                         levels: list, staff: dict, bars: list[dict], voice: int) -> _Anchor:
     """Keep a crescendo with the final chord before a change in the voice rhythm."""
-    if (first.rest or not first.onset or end.onset or end.bar <= first.bar or end.bar >= len(bars)
+    if (first.rest or end.onset or end.bar <= first.bar or end.bar >= len(bars)
             or any(start.time == end.time for _, start, _ in levels)):
         return end
     tip = symbol['x2']
@@ -1582,6 +1591,19 @@ def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: floa
     notes = [n for n in bars[last_bar]['notes'] if not n.get('rest') and n.get('length') and 'x' in n]
     voices = {n.get('voice', 1) for n in notes}
     if len(voices) < 2:
+        return end
+    # A wedge inside a single held note can end before the voice starts a faster rhythm.
+    own = [n for n in notes if n.get('voice', 1) == voice]
+    if (last_bar == first.bar and len(own) == 1 and not own[0]['onset'] and own[0]['length'] >= 2
+            and own[0]['x'] + space < symbol['x'] and tip + space < end.x
+            and not own[0].get('tie_start')):
+        length = own[0]['length']
+        after = [n for n in bars[end.bar]['notes'] if n.get('voice', 1) == voice and not n['onset']]
+        if (after and all(not n.get('tie_stop') and 0 < n['length'] < length for n in after)
+                and not any(n['onset'] + n['length'] > length
+                            for n in [*notes, *bars[last_bar].get('rests', ())])):
+            return replace(first, x=tip, onset=Fraction(length), length=Fraction(0))
+    if not first.onset:
         return end
     onset = max(n['onset'] for n in notes)
     chord = [n for n in notes if n['onset'] == onset]
@@ -3218,7 +3240,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     first = start
                     end = replace(end, voice=first.voice)
                 if symbol['mark'] == 'crescendo':
-                    end = _final_chord_release(symbol, first, end, space, levels, staves[i], staff_bars[i])
+                    voice = 2 if _lower_wedge(symbol, first, side, anchors[i], group) else first.voice
+                    end = _final_chord_release(symbol, first, end, space, levels, staves[i], staff_bars[i], voice)
                 else:
                     end = _section_release(symbol, first, end, space, staves[i], anchors[i])
             if end.voice != first.voice:
@@ -3252,12 +3275,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             detected.append(record)
             continue
         if 'rows' not in staves[i]:
-            # A second wedge below a separate upper wedge identifies the lower voice.
-            if (last and side == 'below'
-                    and any(p.voice == 2 and not p.rest and p.bar == first.bar
-                            and p.onset <= first.onset < p.onset + p.length for p in anchors[i])
-                    and any(place == 'above' and max(m['x'], symbol['x']) < min(m['x2'], symbol['x2'])
-                            for m, _, _, place, _ in wedges[i])):
+            if last and _lower_wedge(symbol, first, side, anchors[i], wedges[i]):
                 first = replace(first, voice=2)
             elif first.voice == 2:
                 solo = (not last and side == 'above' and not first.onset and i > 0

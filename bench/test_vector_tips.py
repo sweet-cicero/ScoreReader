@@ -15,6 +15,40 @@ def _rise(i, start, stop):
     return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
 
 
+def test_crescendo_under_a_held_voice_with_a_separate_upper_wedge():
+    staff, = _staves(1)
+    staff.update(x1=335, barlines=[10, 162, 330])
+    first = _bar((32, 0, 3, 2), (32, 0, 1, 1), (78, 1, 1, 1), (122, 2, 1, 1))
+    second = _bar((184, 0, 3, 1), (184, 0, 1, 2), (229, 1, 1, 2), (275, 2, 1, 2))
+    lower = dict(mark='crescendo', x=68, x2=144, y=164, staff=0)
+    upper = dict(mark='diminuendo', x=86, x2=164, y=76, staff=0)
+    result = attach([staff], {0: [first, second]}, [lower, upper])
+    mark = next(m for m in result if m['mark'] == 'crescendo')
+    assert (mark['voice'], mark['onset'], mark['end_bar'], mark['end_onset']) == (2, 1, 0, 3)
+
+
+def test_crescendo_inside_a_held_note_before_a_change_in_rhythm():
+    staff, = _staves(1)
+    staff.update(x1=335, barlines=[10, 162, 330])
+
+    def read(start=58, tip=146, tied=False, level=False):
+        chord = _bar((32, 0, 3, 1), (32, 0, 3, 2))
+        following = _bar((184, 0, 1, 1), (229, 1, 1, 1), (275, 2, 1, 1),
+                         (184, 0, 2, 2), (275, 2, 1, 2))
+        following['notes'][0]['tie_stop'] = tied
+        marks = [_rise(0, start, tip)]
+        if level:
+            marks.append(dict(mark='f', staff=0, x=181, y=75))
+        event = attach([staff], {0: [chord, following]}, marks)[0]
+        return event['end_bar'], event['end_onset']
+
+    assert read() == (0, 3)
+    assert read(start=32) == (1, 0)
+    assert read(tip=165) == (1, 0)
+    assert read(tied=True) == (1, 0)
+    assert read(level=True) == (1, 0)
+
+
 def test_crescendo_across_the_barline_before_a_split_rhythm():
     staff, = _staves(1)
     staff.update(barlines=[10, 154, 310, 480], x1=480)
