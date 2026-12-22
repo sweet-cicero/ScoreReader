@@ -696,6 +696,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(assignments([normal], spans, paths + [slur]), [])
         self.assertEqual([m['mark'] for m in assignments([quicker, normal], spans, paths)], ['quicker'])
 
+    def test_tempo_phrase_starts_over_the_second_attack(self):
+        for name, text in [('ritardando', 'poco rit.'), ('a-tempo', '(a tempo)')]:
+            chars = [(ord(c), 0, (111 + i * 5, 127), (111 + i * 5, 118, 116 + i * 5, 127))
+                     for i, c in enumerate(text)]
+            spans = self.spans + [_symbol('&', 28, 155), _symbol('œ', 80, 150), _symbol('˙', 110, 150),
+                                  _symbol('œ', 140, 150), dict(font='Times', size=9, chars=chars)]
+            paths = self.paths + [_line(20, y, 410, y) for y in range(140, 161, 5)]
+            paths += [_line(x, 132, x, 150) for x in (83, 113, 143)]
+            mark = dict(mark=name, x=133.5, y=124)
+            result, = assignments([mark], spans, paths)
+            self.assertEqual((result['staff'], result['onset'], result['text']), (1, 1, text))
+            self.assertEqual(assignments([dict(mark, x=137)], spans, paths), [])
+            self.assertEqual(assignments([mark], spans[:-1], paths), [])
+            self.assertEqual(assignments([mark], spans, paths[:-2]), [])
+
     def test_tempo_heading_with_metronome(self):
         words = dict(mark='allegro', x=45, y=48)
         equation = dict(self.tempo, x=110)

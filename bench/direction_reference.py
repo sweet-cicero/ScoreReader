@@ -1651,6 +1651,22 @@ def _encore_staves(staves, stems, upright, notes, paths):
     return geometry
 
 
+def _tempo_phrase(mark, visible):
+    """Read the complete phrase above a note. Use the first letter to locate the attack."""
+    pattern = {'ritardando': r'poco\s+rit(?:ardando|\.)', 'a-tempo': r'\(a\s+tempo\)'}[mark['mark']]
+    for span in visible:
+        chars = span['chars']
+        text = ''.join(chr(c[0]) for c in chars)
+        if not re.fullmatch(pattern, text, re.I):
+            continue
+        left, y = chars[0][2]
+        right = chars[-1][3][2]
+        if (abs((left + right) / 2 - mark['x']) < .1 * span['size']
+                and abs(y - mark['y']) < .5 * span['size']):
+            return left, text
+    return None
+
+
 def _slurred_return(mark, marks, visible, paths, events, space):
     """Find a return to tempo over the first slurred syllable after a faster passage."""
     if len(events) < 2 or events[0][2:4] != (0, 0) or events[1][2] or not 0 < events[1][3] <= 1:
@@ -1697,7 +1713,8 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             tempo = name in _TEMPO
             later_return = name == 'a-tempo' and index > 0
             if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0
-                                                    or later_return or name == 'repeat' and short[staff]):
+                                                    or later_return or name == 'ritardando'
+                                                    or name == 'repeat' and short[staff]):
                 continue
             if any(i != staff and abs((y - row[0]) / row[3] - 2) < 6.5 for i, row in enumerate(staves)):
                 continue
@@ -1707,6 +1724,22 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 placement = 'below'
             else:
                 continue
+            if name == 'ritardando' or later_return:
+                phrase = _tempo_phrase(mark, visible)
+                if phrase and placement == 'above':
+                    # Check both voices when a lower note lasts through the upper entrance.
+                    attacks = _events(spans, geometry, staff, short[staff], lower_targets={},
+                                      band=_pitch_band(staves, staff), earlier=staves[:staff])
+                    start, text = phrase
+                    matches = [e for e in attacks if abs(e[0] - start) < .75 * space]
+                    if len(matches) == 1 and matches[0][3] > 0:
+                        nx, ny, bar, onset, _, _ = matches[0]
+                        label = {key: mark[key] for key in ('mark', 'x', 'y', 'size') if key in mark}
+                        found.append(dict(label, text=text, staff=index, bar=bar, onset=onset, voice=1,
+                                          placement=placement, target_x=round(nx, 2), target_y=round(ny, 2)))
+                        continue
+                if name == 'ritardando':
+                    continue
             if events is None:
                 events = list(_events(spans, geometry, staff, short[staff], band=_pitch_band(staves, staff),
                                       earlier=staves[:staff]))
