@@ -503,6 +503,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             if staff['space'] >= 12:
                 _faint_halves(layers['grey'], [n for n in heads if n['staff'] == i], staff['space'], bars.get(i, ()))
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
+        ledger.remove_line_tips(layers['ink'], layers['staves'], heads)
         for i, staff in enumerate(layers['staves']):
             size = sum(s.get('system') == staff.get('system') for s in layers['staves'])
             row = [n for n in heads if n['staff'] == i]

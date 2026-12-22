@@ -166,6 +166,44 @@ def _openings(ink: np.ndarray, x: int, y: int, space: float) -> list[tuple]:
     ]
 
 
+def remove_line_tips(ink: np.ndarray, staves: list[dict], heads: list[dict]) -> None:
+    """Keep a ledger line to the left of a half-note stem out of the rhythm."""
+    tips = set()
+    for note in heads:
+        if (not note['hollow'] or len(note['stems']) != 1 or len(note.get('ledgers') or []) != 1
+                or note['stems'][0]['direction'] != 'down' or note.get('dot')
+                or note.get('sign') is not None or any(note['tails'].values())):
+            continue
+        staff = staves[note['staff']]
+        gap, x, y = staff['space'], round(note['cx']), round(note['cy'])
+        if gap < 10 or abs(staff['rows'][0] - gap - y) > 0.25 * gap or min(y, x) < gap:
+            continue
+        stem = note['stems'][0]
+        if not 0.35 * gap < x - stem['x'] < gap:
+            continue
+        line = _ledger_row(ink, x, y, gap)
+        if line is None or abs(line - y) > 0.2 * gap:
+            continue
+        # The ledger line must divide the white opening into two parts.
+        sides = {v < line for u, v, area in _openings(ink, x, y, gap)
+                 if abs(u - x) < 0.5 * gap and 0.1 * gap < abs(v - line) < 0.4 * gap}
+        if len(sides) != 2:
+            continue
+        for tip in heads:
+            if (tip['staff'] != note['staff'] or tip['hollow'] or len(tip['stems']) != 1
+                    or tip.get('dot') or tip.get('sign') is not None or tip.get('accidental')
+                    or any(tip['tails'].values()) or not 0 < stem['x'] - tip['cx'] < 0.6 * gap
+                    or abs(tip['cy'] - line) > 0.15 * gap or tip['x1'] - tip['x0'] > gap
+                    or tip['y1'] - tip['y0'] > 0.45 * gap):
+                continue
+            other = tip['stems'][0]
+            if (other['direction'] == 'down' and abs(other['x'] - stem['x']) < 0.1 * gap
+                    and abs(other['end'] - stem['end']) < 0.15 * gap):
+                tips.add(id(tip))
+    if tips:
+        heads[:] = [h for h in heads if id(h) not in tips]
+
+
 def _printed_flat(layers: dict, x: int, y: int, space: float) -> bool:
     """Check for a tall stroke and a closed bowl on its right."""
     for s in layers['strokes']:

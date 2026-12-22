@@ -5,7 +5,29 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader.ledger import flat_quarter, restore_sharp_half, restore_upper_halves
+from scorereader.ledger import flat_quarter, remove_line_tips, restore_sharp_half, restore_upper_halves
+
+
+class LedgerTipTest(unittest.TestCase):
+    def test_the_ledger_line_extends_past_the_down_stem(self):
+        for case in ('tip', 'tall', 'separate stem', 'no opening', 'accidental'):
+            with self.subTest(case=case):
+                ink = np.zeros((200, 260), np.uint8)
+                cv2.ellipse(ink, (140, 70), (14, 10), -18, 0, 360, 1, -1 if case == 'no opening' else 3)
+                cv2.line(ink, (110, 70), (170, 70), 1, 4)
+                cv2.line(ink, (127, 70), (127, 150), 1, 3)
+                stem = dict(direction='down', x=127, end=150)
+                lower = dict(staff=0, cx=140, cy=70, hollow=True, stems=[stem], ledgers=[70], tails={'down': 0})
+                tip = dict(lower, cx=119, x0=110, x1=126, y0=66, y1=74, hollow=False, stems=[dict(stem)])
+                if case == 'tall':
+                    tip['y0'] = 60
+                if case == 'separate stem':
+                    tip['stems'][0]['end'] = 131
+                if case == 'accidental':
+                    tip['sign'] = 0
+                heads = [tip, lower]
+                remove_line_tips(ink, [dict(space=20, rows=[90, 110, 130, 150, 170])], heads)
+                self.assertEqual(heads, [lower] if case == 'tip' else [tip, lower])
 
 
 class PrintedLedgerTest(unittest.TestCase):
