@@ -1,4 +1,4 @@
-"""Check a sharp beside two printed half notes."""
+"""Check for false half notes beside the crossbars of an accidental."""
 import unittest
 
 from scorereader.symbols import without_accidental_heads
@@ -17,6 +17,20 @@ class SharpCrossbarTest(unittest.TestCase):
     def read(self, bars=()):
         heads = [self.extra, self.lower, self.upper]
         return without_accidental_heads(dict(staves=[dict(space=20)]), heads, {0: bars})
+
+    def test_natural_before_a_lower_whole_note(self):
+        self.extra.update(sign=None)
+        self.extra['stems'][0].update(x=77, end=132)
+        self.lower.update(sign=0, stems=[], notenet=dict(acc=[.01, .01, .01, .97]))
+        self.assertEqual(self.read(), [self.lower, self.upper])
+        self.assertEqual(len(self.read([81])), 3)
+        self.extra['stems'][0].update(end=155)
+        self.assertEqual(len(self.read()), 3)
+        self.extra['stems'][0].update(end=132)
+        self.lower['stems'] = [dict(direction='down')]
+        self.assertEqual(len(self.read()), 3)
+        self.lower.update(stems=[], sign=None)
+        self.assertEqual(len(self.read()), 3)
 
     def test_remove_only_the_crossbar(self):
         self.assertEqual(self.read(), [self.lower, self.upper])

@@ -2257,31 +2257,44 @@ def _narrow_ledgers(layers: dict, staff: dict, head: dict, fewest: int | None = 
     return _step_rows(staff, head, rows, LEDGER_NARROW[2] if fewest is None else fewest)
 
 
-def _sharp_crossbars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
-    """Reject an extra half note when the detector uses a sharp as its stem."""
+def _accidental_crossbars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
+    """Reject an extra half note when the detector uses a sharp or a natural as its stem."""
     rejected = set()
     for head in heads:
-        if (not head.get('from_hole') or not head.get('hollow') or head.get('sign') != 1
+        if (not head.get('from_hole') or not head.get('hollow') or head.get('sign') not in (1, None)
                 or len(head['stems']) != 1 or head.get('dot') or head.get('notenet') is None
                 or head['notenet']['acc'][0] < 0.85):
             continue
         index, x = head['staff'], head['cx']
         space = layers['staves'][index]['space']
         stem = head['stems'][0]
-        if (stem['direction'] != 'down' or stem.get('slim', space) >= 0.8 * space
-                or not 0.35 * space < x - stem['x'] < 0.85 * space):
+        if stem['direction'] != 'down' or stem.get('slim', space) >= 0.8 * space:
+            continue
+        natural = head.get('sign') is None
+        if natural:
+            # The right stroke of a natural can pass through the middle of the false head.
+            if abs(x - stem['x']) > .15 * space:
+                continue
+        elif not 0.35 * space < x - stem['x'] < 0.85 * space:
             continue
         pair = [h for h in heads if h['staff'] == index and 0.5 * space <= h['cx'] - x <= 1.15 * space]
-        if len(pair) != 2 or any(not h.get('hollow') or len(h['stems']) != 1
-                                 or h.get('notenet') is None for h in pair):
+        if len(pair) != 2 or any(not h.get('hollow') or h.get('notenet') is None for h in pair):
             continue
         upper, lower = sorted(pair, key=lambda h: h['cy'])
-        # The duplicated pitch has no accidental. The lower pitch has a confirmed sharp.
+        if len(upper['stems']) != 1 or upper['stems'][0]['direction'] != 'up':
+            continue
+        if natural:
+            # A whole note below a half note has no stem. The natural ends just below the lower head.
+            if (lower['stems'] or lower.get('sign') != 0 or lower['notenet']['acc'][3] < .9
+                    or not .7 * space < stem.get('end', 0) - lower['cy'] < 1.4 * space):
+                continue
+        elif (len(lower['stems']) != 1 or lower['stems'][0]['direction'] != 'down'
+              or upper['notenet']['acc'][0] < .85 or lower.get('sign') != 1 or lower['notenet']['acc'][1] < .9):
+            continue
+        # The duplicated pitch has no accidental.
         if (abs(head['cy'] - upper['cy']) > 0.25 * space or abs(upper['cx'] - lower['cx']) > 0.3 * space
                 or not 0.8 * space <= lower['cy'] - upper['cy'] <= 1.2 * space
-                or upper['stems'][0]['direction'] != 'up' or lower['stems'][0]['direction'] != 'down'
-                or upper.get('sign') is not None or upper['notenet']['acc'][0] < 0.85
-                or lower.get('sign') != 1 or lower['notenet']['acc'][1] < 0.90
+                or upper.get('sign') is not None
                 or any(x <= edge <= max(h['cx'] for h in pair) for edge in bars.get(index, ()))):
             continue
         rejected.add(id(head))
@@ -2499,7 +2512,7 @@ def _slanted_sharp(ink: np.ndarray, x: float, y: float, space: float) -> bool:
 
 def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> list[dict]:
     """Remove a false note when a short stroke belongs to the accidental of the next note."""
-    heads = _sharp_crossbars(layers, heads, bars)
+    heads = _accidental_crossbars(layers, heads, bars)
     if not layers.get('_handwritten_page'):
         return heads
     from . import classify
