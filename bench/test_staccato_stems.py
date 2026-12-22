@@ -20,6 +20,28 @@ class StaccatoStemTest(unittest.TestCase):
             head['stems'].append(dict(direction='up', x=head['cx']+1, length=30, inked=12))
             head['tails']['up'] = 0
 
+    def test_detached_dot_over_one_downstem(self):
+        ink = np.zeros((240, 380), np.uint8)
+        for x in (60, 140, 220, 300):
+            cv2.ellipse(ink, (x, 140), (13, 10), -20, 0, 360, 1, -1)
+        cv2.ellipse(ink, (140, 116), (4, 5), 0, 0, 360, 1, -1)
+        self.row[1]['stems'][1]['end'] = 110
+        self.row[-1]['stems'].pop()
+        self.row[-1]['tails'].pop('up')
+
+        def count(bare):
+            row = without_dot_stems(copy.deepcopy(self.row), [self.staff], 1, bare)
+            return len(row[1]['stems'])
+
+        self.assertEqual(count(ink), 1)
+        self.assertEqual(count(np.zeros_like(ink)), 2)
+        connected = ink.copy()
+        cv2.line(connected, (140, 116), (140, 140), 1, 2)
+        self.assertEqual(count(connected), 2)
+        # A second melody can use a real upward stem.
+        self.row[2]['stems'][0]['direction'] = 'up'
+        self.assertEqual(count(ink), 2)
+
     def test_keep_one_voice(self):
         fragment = dict(staff=0, cx=49, cy=172, from_handdet=True, local_ink_w=0.25, tails={'down': 0},
                         stems=[dict(direction='down', x=48, end=204, handdet_stem=True)])

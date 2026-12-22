@@ -1036,9 +1036,30 @@ def _thin_stroke(head: dict, row: list[dict], space: float) -> bool:
                and h['cy'] + space < head['cy'] < stems[0]['end'] - space for h in row)
 
 
-def without_dot_stems(heads: list[dict], staves: list[dict], width: int) -> list[dict]:
-    """Separate repeated staccato dots from the stems of a single choral melody."""
-    if width < 4:
+def _staccato_shape(sw: float, sh: float, count: int, fill: float) -> bool:
+    return (0.23 <= sw <= 0.55 and 0.23 <= sh <= 0.62 and 0.7 <= sw / sh <= 1.28
+            and count >= 6 and 0.58 <= fill <= 0.94)
+
+
+def _detached_dot(bare: np.ndarray, head: dict, space: float) -> bool:
+    """Check for a separate dot at the tip of a short stroke over the center of a note."""
+    tip = next(s for s in head['stems'] if s['direction'] == 'up').get('end')
+    if tip is None:
+        return False
+    left, top = max(0, round(head['cx'] - space)), max(0, round(tip - space))
+    crop = bare[top:round(head['cy']), left:round(head['cx'] + space)]
+    if not crop.size:
+        return False
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(crop)[2][1:].tolist():
+        if (abs(left + x + w / 2 - head['cx']) < 0.24 * space and abs(top + y - tip) < 0.15 * space
+                and y + h < len(crop) and _staccato_shape(w / space, h / space, area, area / (w * h))):
+            return True
+    return False
+
+
+def without_dot_stems(heads: list[dict], staves: list[dict], width: int, bare: np.ndarray | None = None) -> list[dict]:
+    """Separate staccato dots from the stems of a single choral melody."""
+    if width < 4 and bare is None:
         return heads
     remove = set()
     for index, staff in enumerate(staves):
@@ -1049,8 +1070,13 @@ def without_dot_stems(heads: list[dict], staves: list[dict], width: int) -> list
         if len(row) < 4 or any(h.get('hollow') or h.get('dot') or any(h['tails'].values()) for h in row):
             continue
         dots = [h for h in row if _center_stem(h, space)]
-        if len(dots) < 2 or len(dots) != sum(len(h['stems']) == 2 for h in row):
+        if not dots or len(dots) != sum(len(h['stems']) == 2 for h in row):
             continue
+        # A single dot needs a visible gap above the head and a consistent row of downward stems.
+        if width < 4 or len(dots) == 1:
+            if (bare is None or any(not any(s['direction'] == 'down' for s in h['stems']) for h in row)
+                    or not all(_detached_dot(bare, h, space) for h in dots)):
+                continue
         # A separate chord or a second melody can also produce two stems.
         fragments = {id(h) for h in row if _thin_stroke(h, row, space)}
         notes = [h for h in row if id(h) not in fragments]
@@ -1381,8 +1407,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     if sh > 0.2 or sw > 1.25 or (labels[y:y + h, x:x + w] == k).mean(axis=1).max() < 0.95:
                         continue
                 mark = 'tenuto'
-            elif (0.23 <= sw <= 0.55 and 0.23 <= sh <= 0.62 and 0.7 <= w / h <= 1.28
-                  and count >= 6 and 0.58 <= fill <= 0.94):
+            elif _staccato_shape(sw, sh, count, fill):
                 mark = 'staccato'
             else:
                 continue
