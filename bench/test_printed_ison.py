@@ -10,6 +10,25 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_ison_before_a_sung_breve(self):
+        for case in ('label', 'full size', 'whole', 'word', 'missing verse'):
+            cue = _event(60, whole=True, place=-6, lyric='Word' if case == 'word' else 'Ison',
+                         size=20 if case == 'full size' else 14)
+            cue['head'].update(encore=True, lyrics_all=[(1, cue['head']['lyric'], 'single'), (2, 'Both', 'single')])
+            start = _event(96, whole=True)
+            verse = 3 if case == 'missing verse' else 2
+            start['head'].update(breve=case != 'whole', lyrics_all=[(verse, 'now and ever', 'single')])
+            bar = [[cue], [start], [_event(185)]]
+            marks, = _drones([bar], [], 5)
+            if case == 'label':
+                self.assertEqual(marks, [cue])
+                self.assertEqual(bar[0], [start])
+                self.assertEqual(start['head']['lyrics_all'], [(2, 'Both now and ever', 'single')])
+            else:
+                self.assertEqual(marks, [], case)
+                self.assertEqual(bar[0], [cue])
+                self.assertEqual(start['head']['lyrics_all'], [(verse, 'now and ever', 'single')])
+
     def test_entry_labels_under_an_ison_with_a_rest(self):
         for breve, labels, x in [(False, ['(All)', '(W)'], 80), (True, ['3.', '4.'], 91)]:
             cue = _event(80, whole=True, place=-6, lyric=labels[0])

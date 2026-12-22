@@ -990,6 +990,18 @@ class DirectionReferenceTest(unittest.TestCase):
         level, = assignments([self.level], self.spans + cues, self.paths)
         self.assertEqual(level['onset'], 3)
 
+    def test_full_breve_before_a_recitation_gap(self):
+        def breve(x, width=11.88):
+            return dict(font='Maestro', size=20, chars=[(ord('W'), 0, (x, 85), (x, 75, x + width, 85))])
+
+        notes = [self.spans[0], _symbol('œ', 140), _symbol('œ', 180)]
+        paths = self.lines + [_line(x, 62, x, 80) for x in (143, 183)]
+        result, = assignments([self.level], notes + [breve(63)], paths)
+        self.assertEqual((result['bar'], result['onset']), (0, 8))
+        for extra in [[breve(63, 6)], [breve(101)], [breve(63), _symbol('Œ', 95, 80)]]:
+            self.assertEqual(assignments([self.level], notes + extra, paths), [])
+        self.assertEqual(assignments([self.level], notes + [breve(63)], paths + [_line(73, 67, 73, 85)]), [])
+
     def test_two_voices_recite_on_a_breve_chord(self):
         from bench.direction_reference import _events, _staves
 

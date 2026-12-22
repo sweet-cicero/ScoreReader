@@ -4590,6 +4590,27 @@ def _separate_last_sixteenth(bar, gap):
             bar[i:i + 1] = [[first], [second]]
 
 
+def _recitation_ison(cue, following, gap):
+    """Keep a labeled pitch cue out of the melody before a recitation on a breve."""
+    head = cue['head']
+    if (len(following) != 1 or not head.get('encore') or head.get('breve')
+            or not 0 < head.get('small', 0) < 3.2 * gap or (head.get('lyric') or '').casefold() != 'ison'):
+        return False
+    start = following[0]['head']
+    if (not start.get('breve') or start.get('small', 0) < 3.6 * gap
+            or not 2 * gap < following[0]['x'] - cue['x'] < 12 * gap):
+        return False
+    # The words of the recitation can start under the cue on a separate line.
+    words = start.get('lyrics_all', ())
+    prefixes = {i: text for i, text, _ in head.get('lyrics_all', ()) if text.casefold() != 'ison'}
+    if not words or not prefixes.keys() <= {i for i, _, _ in words}:
+        return False
+    if prefixes:
+        start['lyrics_all'] = [(i, f'{prefixes[i]} {text}' if i in prefixes else text, kind)
+                               for i, text, kind in words]
+    return True
+
+
 def _verse_ison(cue: dict, following: list[dict], gap: float, rests=()) -> bool:
     """Keep each verse number or choir label with the first syllable after an ison."""
     # A rest leaves more space between the label and the first sung note.
@@ -4749,7 +4770,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 column.remove(low)
                 continue
             if (not place and len(column) == 1 and low['head'].get('whole')
-                    and _verse_ison(low, following, gap, rests)):
+                    and (_recitation_ison(low, following, gap) or _verse_ison(low, following, gap, rests))):
                 found.append(low)
                 column.clear()
                 continue

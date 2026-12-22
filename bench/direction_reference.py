@@ -738,6 +738,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if not together:
                 return
             stems = offset[x]
+        elif len(group) == 1 and group[0][1] == 8:
+            if split or stems or not together:
+                return
+            stems = [None]
         elif len(group) == 2 and group[0][1] == group[1][1] == 8:
             if not together or stems:
                 return
@@ -1158,6 +1162,17 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 pitches = [(a, b) for a, b in full_breves if start < a < end and abs(a - x) < .1 * space]
                 if len(pitches) == 2 and abs(pitches[0][1] - pitches[1][1]) > .75 * space:
                     chords.update((a, b, 8) for a, b in pitches)
+                    continue
+            # A recitation on one full-size breve takes eight quarter notes.
+            # Require a wide interval before the melody resumes. An ison can share a syllable.
+            if (not split and not pair and any(a == x for a, _ in full_breves)
+                    and not any(start < a < end and abs(a - x) < 3 * space for a, _ in rests)
+                    and not any(abs(a - x) < 3 * space for a, _, _ in notes)):
+                following = next((a for a, _, _ in notes if a > x), None)
+                if (following is not None and following - x > 10 * space
+                        and not any(x < a < following for a, _ in rests)
+                        and not any(x < a < following for a in breves)):
+                    chords.update((a, b, 8) for a, b in full_breves if a == x)
                     continue
             # At the opening rest, the breve gives the ison pitch while the melody waits.
             if (not joined and not split and not pair and notes and 3 * space < notes[0][0] - x < 10 * space
