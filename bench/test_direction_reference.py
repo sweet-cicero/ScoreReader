@@ -374,6 +374,18 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual((top['staff'], top['bar'], top['onset']), (0, 1, 2))
         self.assertEqual((bass['staff'], bass['bar'], bass['onset'], bass['placement']), (1, 1, 1, 'above'))
 
+    def test_end_clef_and_change_on_the_previous_staff(self):
+        lower = [_line(20, y, 410, y) for y in range(140, 161, 5)]
+        stems = [_line(83, 130, 83, 150), _line(143, 130, 143, 150)]
+        spans = self.spans + [_symbol('?', 28, 145), _symbol('œ', 80, 150), _symbol('œ', 140, 150)]
+        level = dict(self.level, y=170)
+        for x, expected in [(395, [0, 1]), (93, [1])]:
+            change = dict(_symbol('?', x, 75), size=15)
+            labels = assignments([self.level, level], [*spans, change], self.paths + lower + stems)
+            self.assertEqual([label['staff'] for label in labels], expected)
+        extra = dict(_symbol('?', 395, 53), size=15)
+        self.assertEqual(assignments([level], [*spans, extra], self.paths + lower + stems), [])
+
     def test_missing_staff_and_unverified_lower_voice(self):
         extra_clef = _symbol('?', 28, 25)
         self.assertEqual(assignments([self.level], self.spans + [extra_clef], self.paths), [])

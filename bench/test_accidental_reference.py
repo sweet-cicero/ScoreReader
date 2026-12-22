@@ -43,6 +43,16 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual((labels[0]['onset'], labels[0]['voice']), (1, 1))
         self.assertNotIn('onset', labels[1])
 
+    def test_short_first_staff_without_a_clef(self):
+        from bench.test_direction_reference import _line
+
+        lines = [_line(140, y, 410, y) for y in range(10, 31, 5)]
+        labels = [dict(self.flat, clef_pitch='G4', clef_y=85)]
+        spans = [*self.spans, symbol('œ', 210, 15, 20), symbol('˙', 260, 20, 20)]
+        self.assertEqual(add_timing(labels, spans[:-1], lines + self.paths), {'rhythm': 1})
+        self.assertEqual(add_timing(labels, spans, lines + self.paths), {'timed': 1})
+        self.assertEqual((labels[0]['staff'], labels[0]['onset']), (1, 1))
+
     def test_filled_barline_crosses_all_five_staff_lines(self):
         for top, bar, onset in [(70, 1, 0), (75, 0, 1)]:
             path = dict(type='f', rect=(109, top, 110, 90), items=[('re', (109, top, 110, 90), -1)])

@@ -422,7 +422,7 @@ def add_timing(labels, spans, paths, page=None):
             chords[k] = {}
             band = rhythm._pitch_band(geometry, k)
             events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k], isons[k], chords[k],
-                                            band=band))
+                                            band=band, earlier=geometry[:k]))
             heads[k] = [n for n in notes if band[0] < n[1] < band[1]]
         key = x, mark['target_y']
         target = graces[k].get(key, lower[k].get(key, isons[k].get(key, x)))

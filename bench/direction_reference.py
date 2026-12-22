@@ -843,13 +843,40 @@ def _grace_symbols(spans, top, space, vertical):
     return found
 
 
+def _confirm_earlier_staves(spans, earlier, previous, left, right):
+    """Check previous clefs against the lines before accepting an unusual staff count."""
+    if not earlier:
+        return False
+    seen = set()
+    for y in previous:
+        owners = [i for i, (top, _, _, space, *_) in enumerate(earlier)
+                  if any(abs(y - top - line * space) < 0.3 * space for line in (1, 3))]
+        if len(owners) != 1:
+            return False
+        seen.add(owners[0])
+    if len(seen) == len(earlier):
+        # A clef change can put two clefs on the same staff.
+        return True
+    if set(range(len(earlier))) - seen != {0}:
+        return False
+    # An indented continuation can start a page without a clef. Require notes on its five lines.
+    top, start, end, space, *_ = earlier[0]
+    if start <= left + 6 * space or abs(end - right) > space:
+        return False
+    notes = {round(x, 1) for s in spans if s['font'] in _READABLE and 3.2 <= s['size'] / space <= 4.15
+             for code, _, (x, y), _ in s['chars'] if chr(code) in _NOTES and start < x < end
+             and top - space < y < top + 6 * space}
+    return len(notes) >= 2
+
+
 def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
-            chord_targets=None, *, band=None):
+            chord_targets=None, *, band=None, earlier=()):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
     low, high = band or (top - 4 * space, bottom + 4 * space)
     clefs, heads, blockers, dots = [], [], [], []
+    courtesy = set()
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
@@ -897,6 +924,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 # NoteWorthy can print a clef for each voice on the same staff.
                 if font != 'NWC2STDA' or not any(abs(center - a) < 0.08 * space for a in clefs):
                     clefs.append(center)
+                    if center >= right - 4 * space and 2.5 < size / space < 3.25:
+                        courtesy.add(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
                 continue
@@ -981,8 +1010,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 blockers.append(center)
     # A missing set of staff lines must not change the staff numbers below it.
     # Encore can use a short staff without a clef for the end of a phrase.
-    if len(previous) != staff and not (len(previous) < staff == len(printed)):
+    if (len(previous) != staff and not (len(previous) < staff == len(printed))
+            and not _confirm_earlier_staves(spans, earlier, previous, left, right)):
         return
+    # A small clef after the last note announces the clef of the next system.
+    if courtesy and heads:
+        last = max(x for x, _, _ in heads)
+        clefs = [x for x in clefs if x not in courtesy or x <= last]
     if len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
         return
     heads.sort(key=lambda head: head[:2])
@@ -1101,7 +1135,7 @@ def _note_positions(spans: list[dict]):
 
 def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short) -> list[dict]:
     symbols = list(_note_positions(spans))
-    staves = [(g[:4], list(_events(spans, g, i, short[i], band=_pitch_band(geometry, i))))
+    staves = [(g[:4], list(_events(spans, g, i, short[i], band=_pitch_band(geometry, i), earlier=geometry[:i])))
               for i, g in enumerate(geometry)]
     labels = []
     for mark in marks:
@@ -1516,7 +1550,8 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             else:
                 continue
             if events is None:
-                events = list(_events(spans, geometry, staff, short[staff], band=_pitch_band(staves, staff)))
+                events = list(_events(spans, geometry, staff, short[staff], band=_pitch_band(staves, staff),
+                                      earlier=staves[:staff]))
             if name == 'repeat':
                 count = _count_before_division(mark, visible, events, short[staff], space)
                 if count and placement == 'above':
