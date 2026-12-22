@@ -1292,8 +1292,8 @@ def _lyrics_below_half(bare, staff, row, edges):
     """Check for a capital letter on the last line below a dotted half note."""
     space = staff['space']
     for note in row:
-        if (not note.get('dot') or not note.get('hollow') or note.get('sign') is None
-                or note['place'] < 5 or len(note['stems']) != 1 or note['stems'][0]['direction'] != 'down'):
+        if (not note.get('dot') or not note.get('hollow') or note['place'] < 4
+                or len(note['stems']) != 1 or note['stems'][0]['direction'] != 'down'):
             continue
         x = note['cx']
         left = max((edge for edge in edges if edge < x), default=None)

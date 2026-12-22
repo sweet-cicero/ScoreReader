@@ -23,6 +23,11 @@ def test_capital_letter_under_an_altered_dotted_half():
     assert not found()
     cv2.circle(bare, (171, 149), 10, 1, 3)
     assert found() == [part]
+    held.update(place=4, cy=40, sign=None)
+    assert found() == [part]
+    held.update(place=3, cy=50)
+    assert not found()
+    held.update(place=4, cy=40)
     assert not found(dict(cx=325))
     part['stems'][0]['end'] = 172
     assert not found()
