@@ -106,6 +106,9 @@ _REPEAT_CUE = re.compile(
 )
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
+_SHORT_COUNT = re.compile(
+    r'(?:^\s*|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
+    r'(\(?(?:sing|sung)\s+(?:twice|thrice)\)?|(?:1st and 2nd|first and second) times)\s*$', re.I)
 _SUNG_COUNT = re.compile(
     r'(?:^\s*|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
     r'(\(?(?:sing|sung)(?:\s+first\s+part)?\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+times\)?)'
@@ -555,7 +558,11 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield direction
         return
     count = text.strip()
-    if sung := _SUNG_COUNT.search(text):
+    if short := _SHORT_COUNT.search(text):
+        x0, y = chars[short.start(1)][2]
+        x1 = chars[short.end(1) - 1][3][2]
+        yield dict(_entry('repeat', (x0 + x1) / 2, y - size * 0.33, size), text=short[1])
+    elif sung := _SUNG_COUNT.search(text):
         x0, y = chars[sung.start(1)][2]
         x1 = chars[sung.end(1) - 1][3][2]
         yield _entry('repeat', (x0 + x1) / 2, y - size * 0.33, size)

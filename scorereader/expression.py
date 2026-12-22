@@ -615,6 +615,9 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
                     return dict(target_x=x, staff=index, before_note=True)
         # A short label can sit over the last note, several spaces before the barline.
         reach = 5 if text.lower() == '(repeat)' or count and any(c.isdigit() for c in text) else 2
+        # A sung count above the last note can end one staff space before the final barline.
+        if sung and 'lines' in staff and y < lines[0] and text.lower().endswith(('twice', 'thrice')):
+            reach = 1
         footer = (index == len(staves) - 1 and y >= lines[4] + 3 * space
                   and text.lower().startswith('repeat '))
         if ending and not (lines[0] - 9 * space <= y < lines[0]):

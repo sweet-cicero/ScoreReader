@@ -157,6 +157,17 @@ class ReferenceTest(unittest.TestCase):
                      _run('Times', 'We sing three times', y=220)])
         self.assertEqual([m['mark'] for m in row['marks']], ['repeat', 'repeat', 'quickly'])
 
+    def test_short_sung_counts_and_numbered_passes(self):
+        headings = ['Sing twice', 'Verse 11 Sing thrice', 'Refrain - Sing Twice', '(Sing twice)',
+                    'Sung twice', '1st and 2nd times', 'First and second times']
+        prose = ['The choir will sing twice', 'Sing twice as fast', 'We sing thrice']
+        marks = _page([_run('Times', text, y=40 * i)
+                       for i, text in enumerate(headings + prose, 1)])['marks']
+        self.assertEqual([m['text'] for m in marks], ['Sing twice', 'Sing thrice', 'Sing Twice',
+                                                       '(Sing twice)', *headings[4:]])
+        self.assertEqual({m['mark'] for m in marks}, {'repeat'})
+        self.assertEqual([m['x'] for m in marks[:3]], [25, 72.5, 75])
+
     def test_repeat_instructions(self):
         row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),

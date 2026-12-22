@@ -718,6 +718,18 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual(expression.vector(words, _STAVES), [])
         self.assertEqual(expression.vector([_word('Third', 50, 165), _word('time', 74, 165)], _STAVES), [])
 
+    def test_sung_count_over_the_last_whole_note(self):
+        from bench.audit_markings import check_exports
+
+        note = dict(x=437, midi=60, onset=0, length=4, voice=1, step='C', alter=0, octave=4)
+        for left, onset in [(410, 0), (492, 4)]:
+            words = [_word('Sung', left, width=30), _word('twice', left + 35, width=40)]
+            bars = [dict(notes=[note.copy()], rests=[], key=0, clef='G')]
+            direction, = expression.vector(words, _STAVES)
+            repeat, = markings.attach(_STAVES, {0: bars}, [direction])
+            self.assertEqual((repeat['text'], repeat['onset']), ('Sung twice', onset))
+            self.assertEqual(check_exports([bars], {}), {})
+
     def test_numeric_repeat_at_the_last_barline(self):
         from bench.audit_markings import check_exports
         for text in ('2x', '3X', '(x3)', '×4', '2 ×', 'x 5'):
