@@ -22,6 +22,22 @@ class MarginalNavigationTest(unittest.TestCase):
                       dict(part, box=[50, 245, 200, 267]), dict(part, box=[214, 290, 375, 310])):
             self.assertFalse(scan_navigation.replaces_prefix(full, other, 10))
 
+    def test_repeat_number_above_the_last_chord(self):
+        for a, b in ((340, 398), (415, 436), (450, 515)):
+            self.grey[47:67, a:b] = 0
+        for text in ('Repeat 1st section', 'Repeat 2nd section', 'Repeat 3rd section', 'Repeat 4th section'):
+            with self.subTest(text=text), patch.object(scan_navigation, '_read', return_value=text):
+                mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+                self.assertEqual((mark['text'], mark['target_x']), (text, 520))
+                self.assertTrue(mark['section_repeat'])
+        with patch.object(scan_navigation, '_read', return_value='Re gext'):
+            with patch('scorereader.ocr._line', return_value=[('Regeat |5t section', 0, 172, 60)]):
+                mark, = scan_navigation.read(self.grey, [self.staff], 10, [])
+                self.assertEqual(mark['text'], 'Repeat 1st section')
+                self.grey[47:67, 415:436] = 255
+                self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
+        self.assertIsNone(expression.normalize('Repeat 1th section'))
+
     def test_vertical_pass_count_requires_the_full_column(self):
         self.staff['repeat_edges'] = [(518, 'repeat_backward')]
         for j in range(6):

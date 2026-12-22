@@ -76,6 +76,41 @@ class PairedNotesTests(unittest.TestCase):
         self.assertEqual([(r['staff'], r['kind']) for r in rests], [(0, 'quarter'), (1, 'quarter')])
         self.assertEqual(paired_notes.recover(layers, heads, self.bars, rests), [])
 
+    def test_two_dotted_halves_after_the_last_eighth_notes(self):
+        grey = np.full_like(self.ink, 255)
+        strokes = []
+        for i, y in enumerate((140, 240)):
+            cv2.ellipse(grey, (368, y), (15, 9), -18, 0, 360, 0, 3)
+            cv2.circle(grey, (400, y - 9 if not i else y), 3, 0, -1)
+            start = 60 + 150 * i
+            strokes.extend([dict(x=320 + i * 5, y0=start, y1=start + 78, slim=True),
+                            dict(x=383, y0=y - 50, y1=y, slim=True),
+                            dict(x=353, y0=y, y1=y + 48, slim=True)])
+        for case in ('present', 'different pitch', 'no dot', 'no barline', 'no upstem', 'no rim'):
+            with self.subTest(case=case):
+                upper = dict(_head(368, -4, 'up'), tails={'up': 0})
+                heads = [dict(_head(285, -2 if case == 'different pitch' else -4, 'up', False), tails={'up': 1}),
+                         dict(_head(286, 1, 'up', False, 1), tails={'up': 1}), upper]
+                patch = grey.copy()
+                if case == 'no dot':
+                    patch[230:250, 396:406] = 255
+                if case == 'no rim':
+                    patch[230:250, 348:388] = 255
+                remove = {'no upstem': 4, 'no barline': 3}.get(case)
+                layers = dict(self.layers, grey=patch, strokes=[s for i, s in enumerate(strokes) if i != remove])
+                bars = {0: [130], 1: [130]}
+                notes = paired_notes.recover(layers, heads, bars)
+                if case == 'present':
+                    self.assertEqual(bars, {0: [130, 320], 1: [130, 325]})
+                    self.assertEqual([(n['place'], n['staff']) for n in notes], [(1, 1)])
+                    for note in [upper, *notes]:
+                        self.assertTrue(note['dot'] and note['hollow'])
+                        self.assertEqual(note['tails'], {'up': 0, 'down': 0})
+                else:
+                    self.assertFalse(notes)
+                    self.assertFalse(upper.get('dot'))
+                    self.assertEqual(bars, {0: [130], 1: [130]})
+
     def test_dotted_unison_at_a_closing_repeat(self):
         self.layers['_handwritten_page'] = False
         grey = self.layers['grey'] = np.full_like(self.ink, 255)

@@ -447,6 +447,80 @@ def _repeat_unisons(grey, staves, heads, bars):
             peer[0]['dot'] = True
 
 
+def _closing_half(layers, staff, pitch, x):
+    """Check for two stems and one duration dot on a repeated pitch."""
+    from .symbols import place_row
+
+    space = staff['space']
+    y = place_row(staff, pitch)
+    stems = []
+    for direction, side in (('up', 1), ('down', -1)):
+        strokes = [s for s in layers['strokes'] if s.get('slim') and 0.42 * space < side * (s['x'] - x) < 1.2 * space
+                   and abs(s['y1' if side == 1 else 'y0'] - y) < 0.65 * space
+                   and 1.8 * space < side * (y - s['y0' if side == 1 else 'y1']) < 3.6 * space]
+        if len(strokes) != 1:
+            return
+        stroke = strokes[0]
+        end = stroke['y0' if side == 1 else 'y1']
+        stems.append(dict(x=stroke['x'], end=end, length=abs(end - y), direction=direction, marks=[], beam_only=False))
+    cx = (stems[0]['x'] + stems[1]['x']) / 2
+    grey = layers['grey']
+    if pitch % 2 and not all(_open_rim(grey, cx, y, space, side) for side in (True, False)):
+        return
+    a, b = round(cx + 0.95 * space), round(cx + 2.3 * space)
+    top, bottom = round(y - 0.9 * space), round(y + 0.9 * space)
+    if top < 0 or bottom > len(grey) or b > grey.shape[1]:
+        return
+    stats = cv2.connectedComponentsWithStats((grey[top:bottom, a:b] < 160).astype(np.uint8))[2]
+    dots = [a + u + w / 2 for u, v, w, h, area in stats[1:]
+            if 0 < u < b - a - w and 0 < v < bottom - top - h and area > 0.45 * w * h
+            and 0.16 * space < min(w, h) <= max(w, h) < 0.55 * space
+            and abs(top + v + h / 2 - y) < (0.4 if pitch % 2 else 0.7) * space]
+    if len(dots) == 1:
+        return cx, y, stems, dots[0]
+
+
+def _closing_unisons(layers, heads, bars, i):
+    """Restore the last bar when two dotted half notes repeat the preceding eighth notes."""
+    upper, lower = layers['staves'][i:i + 2]
+    space = upper['space']
+    if space < 10 or not layers.get('strokes') or layers.get('grey') is None:
+        return
+    row, peer = [sorted((n for n in heads if n['staff'] == j), key=lambda n: n['cx']) for j in (i, i + 1)]
+    if len(row) < 2 or not peer:
+        return
+    last, left, other = row[-1], row[-2], peer[-1]
+    x = last['cx']
+    if (not last['hollow'] or last.get('tails') != {'up': 0} or last.get('sign') is not None
+            or not 2 * space < upper['x1'] - x < 7 * space or not 3 * space < x - left['cx'] < 6 * space
+            or abs(other['cx'] - left['cx']) > 0.5 * space or round(last['place']) != round(left['place'])
+            or not round(other['place']) % 2 or any(n.get('tails') != {'up': 1} for n in (left, other))):
+        return
+    edges = []
+    for j, staff, note in ((i, upper, left), (i + 1, lower, other)):
+        if any(edge > note['cx'] for edge in bars.get(j, ())):
+            return
+        # Each barline must extend to both outer lines and stay clear of both stems.
+        strokes = [s for s in layers['strokes'] if s.get('slim') and note['cx'] + 1.35 * space < s['x'] < x - 1.6 * space
+                   and s['y1'] - s['y0'] > 3.4 * space and abs(s['y0'] - staff['rows'][0]) < 0.5 * space
+                   and abs(s['y1'] - staff['rows'][4]) < 0.5 * space]
+        if len(strokes) != 1:
+            return
+        edges.append(strokes[0]['x'])
+    if abs(edges[0] - edges[1]) > 0.7 * space:
+        return
+    a = _closing_half(layers, upper, round(last['place']), x)
+    b = _closing_half(layers, lower, round(other['place']), x)
+    if not a or not b or abs(a[3] - b[3]) > 0.45 * space or abs(a[0] - b[0]) > 0.6 * space:
+        return
+    bass = _whole(lower, i + 1, b[0], b[1], round(other['place']), 0.0)
+    bass['from_fragment'] = True
+    for j, note, pair in ((i, last, a), (i + 1, bass, b)):
+        bars[j].append(edges[j - i])
+        note.update(stems=pair[2], tails={'up': 0, 'down': 0}, dot=True, dot_sure=True)
+    return bass
+
+
 def _opening_note(layers, index, x, model, hollow):
     """Check a downstem and the quarter rest above it on a staff without a clef."""
     staff = layers['staves'][index]
@@ -606,6 +680,8 @@ def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | Non
         top, bottom = staff, staves[i + 1]
         if space < 8:
             continue
+        if final := _closing_unisons(layers, heads, bars, i):
+            added.append(final)
         edges = [[s['x0']] + [x for x in sorted(bars.get(j, ())) if s['x0'] + 2 * space < x < s['x1'] - space] + [s['x1']]
                  for j, s in ((i, top), (i + 1, bottom))]
         if len(edges[0]) != len(edges[1]):

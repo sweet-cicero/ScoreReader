@@ -200,6 +200,43 @@ def _vertical_count(grey, staff, space):
     return None
 
 
+def _ordinal_repeat(grey, staff, space):
+    """Read an instruction above the last chord that gives a section number."""
+    from .expression import normalize
+
+    top = max(0, round(staff['rows'][0] - 4.5 * space))
+    left = max(0, round(staff['x1'] - 20 * space))
+    strip = grey[top:round(staff['rows'][0] - 0.65 * space), left:round(staff['x1'])]
+    if not strip.size:
+        return
+    mask = (strip < 160).astype(np.uint8)
+    x, y, w, h = cv2.boundingRect(mask)
+    if not (x and y and y + h < len(strip) and 0 < strip.shape[1] - x - w < 2 * space
+            and 12 * space < w < 20 * space and 1.2 * space < h < 2.8 * space):
+        return
+    # Check for three words. The short middle word gives the section number.
+    cols = np.flatnonzero(mask.any(axis=0))
+    words = np.split(cols, np.where(np.diff(cols) > 0.7 * space)[0] + 1)
+    if len(words) != 3 or not 1.2 * space < np.ptp(words[1]) < 3.5 * space:
+        return
+    box = left + x, top + y, left + x + w, top + y + h
+    text = _read(grey, box, space)
+    if re.fullmatch(r'Repeat \w+ section', text, re.I) and normalize(text) == 'repeat':
+        return text, box
+    # Increase the height of short pen strokes. A loop on the p can look like a g.
+    pad = round(0.375 * space)
+    patch = grey[max(0, box[1] - pad):box[3] + pad, max(0, box[0] - pad):box[2] + pad]
+    image = cv2.resize(patch, None, fx=1, fy=1.5, interpolation=cv2.INTER_CUBIC)
+    try:
+        text = ' '.join(w[0] for w in ocr._line(image, lang='eng', psm='7'))
+    except OSError:
+        return
+    if re.fullmatch(r'Re[pg]eat [1Il|][s5]t section', text, re.I):
+        return 'Repeat 1st section', box
+    if re.fullmatch(r'Repeat \w+ section', text, re.I) and normalize(text) == 'repeat':
+        return text, box
+
+
 def _count_above(grey, staff, space):
     """Check the short caption above the last notes of a repeated passage."""
     top = max(0, round(staff['rows'][0] - 2.8 * space))
@@ -504,6 +541,9 @@ def read(grey, staves, space, words, captions=None):
         top, bottom = staff['rows'][0], staff['rows'][4]
         right = staff['x1']
         gap = (bottom - top) / 4
+        if gap >= 6 and (command := _ordinal_repeat(grey, staff, gap)):
+            text, box = command
+            yield dict(_direction(text, 'repeat', box, i, right), section_repeat=True)
         if i == len(staves) - 1 and gap >= 6:
             if refrain := _refrain(grey, staff, gap):
                 text, box = refrain

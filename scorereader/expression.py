@@ -58,6 +58,7 @@ _REPEAT = re.compile(
     r'repeat (?:(?:[a-z]+ ){0,4}'
     r'(?:hymn|verse|chorus|refrain|section|idiomelon|sticheron|stichera|troparion|kathisma|antiphon|apolytikion|above)'
     r'|(?:verse|section|hymn|idiomelon|sticheron|prosomion) \d{1,3}'
+    r'|(?:1st|2nd|3rd|[4-9]th) section'
     r'|once|twice|(?:two|three|four|five|six|\d{1,2})(?: more)? times|as (?:needed|necessary)'
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
