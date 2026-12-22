@@ -561,6 +561,24 @@ class DirectionReferenceTest(unittest.TestCase):
         labels = assignments([self.tempo, words], spans, paths)
         self.assertEqual([(m['mark'], m['onset']) for m in labels], [('metronome', 0), ('dynamic', 0)])
 
+    def test_close_systems_keep_the_pitches_on_their_own_staff(self):
+        from bench.direction_reference import _events, _pitch_band, _staves
+
+        lower = [_line(20, y, 410, y) for y in range(105, 126, 5)]
+        paths = self.paths + lower + [_line(83, 100, 83, 120), _line(113, 100, 113, 120)]
+        spans = [*self.spans, _symbol('œ', 64, 90), _symbol('&', 28, 120),
+                 _symbol('œ', 80, 120), _symbol('œ', 110, 120)]
+        staves = list(_staves(paths))
+        self.assertEqual(len(staves), 2)
+        band = _pitch_band(staves, 1)
+        self.assertEqual(band, (97.5, 145))
+        self.assertEqual([q for _, _, _, q, _, _ in _events(spans, staves[1], 1, band=band)], [0, 1])
+        level, = assignments([dict(self.level, x=110, y=139)], spans, paths)
+        self.assertEqual((level['staff'], level['onset']), (1, 1))
+        self.assertEqual(assignments([dict(self.level, x=110, y=98)], spans, paths), [])
+        crowded = [_line(20, y, 410, y) for y in range(100, 121, 5)]
+        self.assertEqual(list(_staves(self.paths + crowded)), [])
+
     def test_close_staves_and_a_shared_gap(self):
         lower = [_line(20, y, 410, y) for y in range(115, 136, 5)]
         paths = self.paths + lower + [_line(83, 107, 83, 125)]

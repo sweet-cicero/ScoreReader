@@ -164,12 +164,26 @@ def _staves(paths: list[dict], *, filled_lines=False):
         for j, (y, x0, x1) in enumerate(rows[i:i + 5]):
             if abs(y - top - j * space) > 0.4 or abs(x0 - left) > 1 or abs(x1 - right) > 1:
                 return
-        if len(rows) > i + 5 and rows[i + 5][0] < top + 8 * space:
+        if len(rows) > i + 5 and rows[i + 5][0] < top + 6.9 * space:
             return
         # Some print drivers fill a narrow rectangle from the first staff line to the fifth.
         bars = [(x, y, z) for x, y, z, w in rectangles if left < x < right and w < 0.3 * space
                 and abs(y - top) < 0.1 * space and abs(z - top - 4 * space) < 0.1 * space]
         yield top, left, right, space, sorted(vertical + bars) if bars else vertical, beams
+
+
+def _pitch_band(staves, index):
+    """Separate the pitches of two closely spaced systems at the middle of their gap."""
+    top, _, _, space, *_ = staves[index]
+    bottom = top + 4 * space
+    low, high = top - 4 * space, bottom + 4 * space
+    if index:
+        y, _, _, gap, *_ = staves[index - 1]
+        if top - y < 8 * gap:
+            low = max(low, (top + y + 4 * gap) / 2)
+    if index + 1 < len(staves) and staves[index + 1][0] < top + 8 * space:
+        high = (bottom + staves[index + 1][0]) / 2
+    return low, high
 
 
 def _short_barlines(staves, spans):
@@ -827,10 +841,11 @@ def _grace_symbols(spans, top, space, vertical):
 
 
 def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
-            chord_targets=None):
+            chord_targets=None, *, band=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
+    low, high = band or (top - 4 * space, bottom + 4 * space)
     clefs, heads, blockers, dots = [], [], [], []
     rests, symbols, digits, threes = [], [], [], []
     cue = False
@@ -840,7 +855,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
                   and 3.2 <= s['size'] / space <= 4.15
-                  and any(top - 4 * space < y < bottom + 4 * space and chr(code) in _NOTES
+                  and any(low < y < high and chr(code) in _NOTES
                           for code, _, (_, y), _ in s['chars'])), default=4)
     for span in spans:
         font, size = span['font'], span['size']
@@ -862,7 +877,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if top - 6 * space < y < bottom + 6 * space:
                     symbols.append(((x + box[2]) / 2, y + sign * space, sign))
                 continue
-            if y >= bottom + 4 * space:
+            if y >= high:
                 continue
             center = (x + box[2]) / 2
             width = (box[2] - x) / size
@@ -870,7 +885,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if kind in ('treble', 'bass') and y < top - space:
                 previous.add(round(y, 1))
                 continue
-            if not left <= center <= right or y <= top - 4 * space:
+            if not left <= center <= right or y <= low:
                 continue
             ch = chr(code)
             line = 4 if font in ('Sonata', 'Vivo', 'NWC2STDA') else (3 if kind == 'treble' else 1)
@@ -1078,7 +1093,8 @@ def _note_positions(spans: list[dict]):
 
 def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short) -> list[dict]:
     symbols = list(_note_positions(spans))
-    staves = [(g[:4], list(_events(spans, g, i, short[i]))) for i, g in enumerate(geometry)]
+    staves = [(g[:4], list(_events(spans, g, i, short[i], band=_pitch_band(geometry, i))))
+              for i, g in enumerate(geometry)]
     labels = []
     for mark in marks:
         name, x, y = mark['mark'], mark['x'], mark['y']
@@ -1492,7 +1508,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             else:
                 continue
             if events is None:
-                events = list(_events(spans, geometry, staff, short[staff]))
+                events = list(_events(spans, geometry, staff, short[staff], band=_pitch_band(staves, staff)))
             if name == 'repeat':
                 count = _count_before_division(mark, visible, events, short[staff], space)
                 if count and placement == 'above':

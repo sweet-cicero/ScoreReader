@@ -420,8 +420,10 @@ def add_timing(labels, spans, paths, page=None):
             lower[k] = {}
             isons[k] = {}
             chords[k] = {}
-            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k], isons[k], chords[k]))
-            heads[k] = [n for n in notes if top - 4 * space < n[1] < top + 8 * space]
+            band = rhythm._pitch_band(geometry, k)
+            events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k], isons[k], chords[k],
+                                            band=band))
+            heads[k] = [n for n in notes if band[0] < n[1] < band[1]]
         key = x, mark['target_y']
         target = graces[k].get(key, lower[k].get(key, isons[k].get(key, x)))
         # The pitch letter and its sign form a single cue above a melody attack.
