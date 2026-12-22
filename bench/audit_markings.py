@@ -207,9 +207,10 @@ def page_marks(result: dict) -> list[dict]:
             continue
         staff = staves[note['staff']]
         rows = staff.get('rows', staff.get('lines'))
+        pitch = {k: note[k] for k in ('step', 'octave', 'alter') if k in note}
         for item in note.get('accidental_marks', ()):
             y = rows[2] - note['place'] * (rows[4] - rows[0]) / 8
-            marks.append(dict(mark=item['mark'], x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
+            marks.append(dict(pitch, mark=item['mark'], x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
                               voice=note['voice'], onset=float(note['onset']), editorial=True,
                               placement=item['placement'], parentheses=bool(item.get('parentheses'))))
         kind = note.get('accidental')
@@ -226,7 +227,7 @@ def page_marks(result: dict) -> list[dict]:
             continue
         seen.add(key)
         y = rows[2] - note.get('place', 0) * (rows[4] - rows[0]) / 8
-        mark = dict(mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
+        mark = dict(pitch, mark=kind, x=note['x'], y=y, staff=note['staff'], bar=note['bar'],
                     voice=note['voice'], onset=float(note['onset']))
         if grace:
             mark['grace'] = True

@@ -85,6 +85,22 @@ class ReferenceTest(unittest.TestCase):
         plain = dict(above, parentheses=False)
         self.assertEqual(compare([above], [plain]), ([above], [plain]))
 
+    def test_voice_and_pitch_must_match_the_same_accidental(self):
+        upper = dict(staff=0, place=-4, onset=1, bar=0, voice=1, x=140,
+                     step='F', octave=4, alter=1, accidental='sharp')
+        lower = dict(upper, step='D', place=-6, voice=2)
+        page = dict(layers=dict(staves=[dict(rows=[40, 45, 50, 55, 60])]), notes=[upper, lower])
+        a, b = page_marks(page)
+        self.assertEqual((a['step'], b['step']), ('F', 'D'))
+        self.assertEqual(compare([a, b], [b, a], scan=True), ([], []))
+        swapped = [dict(a, voice=2), dict(b, voice=1)]
+        self.assertEqual(compare(swapped, [a, b], scan=True), (swapped, [a, b]))
+        for other in (dict(a, alter=0), dict(a, octave=5)):
+            self.assertEqual(compare([other], [a]), ([other], [a]))
+        # Older reports contain only the position and event.
+        old = {k: v for k, v in a.items() if k not in ('step', 'octave', 'alter')}
+        self.assertEqual(compare([a], [old]), ([], []))
+
     def test_accidentals_on_shared_heads_ison_and_graces(self):
         note = dict(x=140, staff=0, place=-7, bar=1, voice=1, onset=2, accidental='natural')
         grace = dict(note, x=120, place=0, accidental='sharp', onset=Fraction(2))

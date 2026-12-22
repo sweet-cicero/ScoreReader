@@ -22,6 +22,10 @@ def _distance(ref: dict, mark: dict, scan: bool) -> float:
     # The reader reports the center of the notehead for a printed accidental.
     x, y = ref['x'], ref['y']
     if ref['mark'] in ACCIDENTAL_ALTERS:
+        # The scan tolerance can include two notes of a chord. Check the printed pitch when available.
+        for field in ('step', 'octave', 'alter'):
+            if field in ref and field in mark and ref[field] != mark[field]:
+                return float('inf')
         # A note can have both a prefix and an editorial sign of the same pitch.
         if 'grace' in ref and ref['grace'] != mark.get('grace', False):
             return float('inf')
