@@ -19,6 +19,16 @@ def _words(text, x, y, width=30):
 
 
 class NavigationPositionTest(unittest.TestCase):
+    def test_count_above_a_slurred_syllable(self):
+        staff = dict(rows=[100, 110, 120, 130, 140], x0=20, x1=500)
+        notes = [_note(75), _note(140, 1, 2), _note(185, 3, 2), _note(230, 5, 4),
+                 dict(_note(140, 1, 2, 2), slur_start=True), dict(_note(185, 3, 2, 2), slur_stop=True)]
+        for edges, expected in [([], 1), ([(174, 'repeat_backward')], 3)]:
+            staff['repeat_edges'] = edges
+            signs = expression.vector(_words('(twice)', 122, 78, 71), [staff])
+            event, = markings.attach([staff], {0: [dict(notes=notes)]}, signs)
+            self.assertEqual((event['voice'], event['onset']), (1, expected))
+
     def test_count_above_first_sung_note(self):
         for opening in ([], [dict(notes=[], rests=[_note(60, length=4)])]):
             bars = opening + [dict(notes=[_note(140), _note(166, 1)])]

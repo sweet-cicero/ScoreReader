@@ -188,6 +188,23 @@ def align_headings(staves: list[dict], staff_bars: dict[int, list[dict]], direct
             direction['target_x'] = min(starts)
 
 
+def _slurred_count(bars: list[dict], symbol: dict) -> float | None:
+    """Find the first note of a slurred syllable under a repeat count."""
+    left, _, right, _ = symbol['box']
+    center = symbol['x']
+    if not symbol.get('after_note') or symbol['target_x'] != center:
+        return None
+    for bar in bars:
+        for note in bar['notes']:
+            if not note.get('slur_start') or not left <= note.get('x', -1) <= center:
+                continue
+            if any(end.get('slur_stop') and end.get('voice', 1) == note.get('voice', 1)
+                   and end['onset'] == note['onset'] + note['length']
+                   and center < end.get('x', -1) <= right for end in bar['notes']):
+                return note['x']
+    return None
+
+
 def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space: float) -> dict:
     """Check for a heading above an opening rest or a sustained syllable."""
     notes = bar['notes']
@@ -638,6 +655,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                         and (abs(symbol['target_x'] - first) <= space or opening_count)):
                     # A count above the first sung note can follow a silent measure.
                     symbol = dict(symbol, target_x=first, after_note=False)
+                elif 'rows' in staves[i] and (entry := _slurred_count(bars, symbol)) is not None:
+                    symbol = dict(symbol, target_x=entry, after_note=False)
                 elif (first is not None and first < left - space
                       and symbol.get('text', '').lower() in ('repeat as needed', 'repeat as necessary')):
                     # An instruction over an ending can span the last two notes.
