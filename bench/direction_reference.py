@@ -664,6 +664,13 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if not together:
                 return
             stems = offset[x]
+        elif len(group) == 2 and group[0][1] == group[1][1] == 8:
+            if not together or stems:
+                return
+            stems = [None, None]
+            if chords is not None:
+                for voice, (y, _) in enumerate(group, 1):
+                    chords[round(x, 2), round(y, 2)] = voice
         elif (len(group) == 2 and group[0][1] == group[1][1] != 4 and len(stems) < 2
               and group[1][0] - group[0][0] > 0.75 * space):
             if shared_stems is None:
@@ -828,6 +835,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
+    full_breves = []
     graces = _grace_symbols(spans, top, space, vertical)
     # Some scores scale down every notehead. Do not promote small cues next to regular notes.
     normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
@@ -892,6 +900,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 slashes.append((center, y))
             elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
                 breves.append(center)
+                if (3.8 < size / space < 4.2
+                        and abs(width - {'Maestro': .594, 'Petrucci': .637, 'Anastasia': .614}[font]) < .002):
+                    full_breves.append((center, y))
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
             elif (font == 'Petrucci' and ch not in _NOTES and kind == 'head' and 0.28 < width < 0.30
@@ -984,14 +995,24 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        chords = set()
         for x in breves:
             # A pair of ison cues can stand farther from the syllable than a single breve.
             if not start < x < end:
                 continue
             pair = sum(start < u < end and abs(x - u) < 0.5 * space for u in breves) == 2
+            # Two voices can recite on a double whole note before the next sung chord.
+            if (split and pair and not any(abs(a - x) < 3 * space for a, _, _ in notes)
+                    and not any(abs(a - x) < 3 * space for a, _ in rests)):
+                pitches = [(a, b) for a, b in full_breves if start < a < end and abs(a - x) < .1 * space]
+                if len(pitches) == 2 and abs(pitches[0][1] - pitches[1][1]) > .75 * space:
+                    chords.update((a, b, 8) for a, b in pitches)
+                    continue
             reach = (3 if pair else 2.7) * space
             if joined or split or not any(abs(a - x) < reach and d in (1, 2) for a, _, d in notes):
                 limits.append(max(start, x - 1.4 * space))
+        if chords:
+            notes = sorted([*notes, *chords])
         pauses = [r for r in rests if start < r[0] < end]
         for x, y in slashes:
             if not start < x < end:

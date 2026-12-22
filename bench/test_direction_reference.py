@@ -729,6 +729,28 @@ class DirectionReferenceTest(unittest.TestCase):
         level, = assignments([self.level], self.spans + cues, self.paths)
         self.assertEqual(level['onset'], 3)
 
+    def test_two_voices_recite_on_a_breve_chord(self):
+        from bench.direction_reference import _events, _staves
+
+        def breve(y, width=11.88):
+            return dict(font='Maestro', size=20, chars=[(ord('W'), 0, (94, y), (94, y - 10, 94 + width, y))])
+
+        notes = [_symbol('œ', x, y) for x in (60, 180) for y in (75, 85)]
+        strokes = [_line(x + 3, 59, x + 3, 75) for x in (60, 180)]
+        strokes += [_line(x - 3, 85, x - 3, 101) for x in (60, 180)]
+        staff, = _staves(self.lines + strokes)
+
+        def beats(*chord):
+            targets = {}
+            times = [q for _, _, _, q, _, _ in _events(
+                [self.spans[0], *notes, *chord], staff, 0, chord_targets=targets)]
+            return times, targets
+
+        self.assertEqual(beats(breve(85), breve(75)), ([0, 1, 9], {(99.94, 75): 1, (99.94, 85): 2}))
+        self.assertEqual(beats(breve(85))[0], [0])
+        self.assertEqual(beats(breve(85), breve(85))[0], [0])
+        self.assertEqual(beats(breve(85), breve(75, 6))[0], [0])
+
     def test_breve_beside_a_chant_note(self):
         for x in (70, 80, 90):
             level, = assignments([self.level], self.spans + [_symbol('W', x, 90)], self.paths)
