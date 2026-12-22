@@ -415,6 +415,30 @@ def _reciting_chord(ink, staff, i, row, peer, edges):
                 yield _whole(staff, i, cx, staff['rows'][2 - place // 2], place, area)
 
 
+def _quarter_below_half(group, space):
+    """Check a displaced lower head before the last accidental in a four-beat bar."""
+    if len(group) != 6 or any(len(n['stems']) != 1 or n.get('dot') or any(n.get('tails', {}).values())
+                              for n in group):
+        return
+    ordered = sorted(group, key=lambda n: n['cx'])
+    high = [n for n in ordered if n['stems'][0]['direction'] == 'up']
+    low = [n for n in ordered if n['stems'][0]['direction'] == 'down']
+    if (len(high) != 2 or len(low) != 4 or not all(n['hollow'] for n in high)
+            or low[-1].get('sign') is None or any(n['hollow'] for n in (low[0], low[1], low[3]))):
+        return
+    note = low[2]
+    if (not note['hollow'] or not note.get('net_flip') or note.get('hole', 1) > .12
+            or min(n.get('hole', 0) for n in high) < .25
+            or abs(high[0]['cx'] - low[0]['cx']) > .25 * space
+            or not .35 * space < note['cx'] - high[1]['cx'] < .85 * space
+            or not .7 < high[1]['place'] - note['place'] < 1.3):
+        return
+    # The upper half notes span two lower attacks each. Check the spacing of all four attacks.
+    gaps = [b['cx'] - a['cx'] for a, b in pairwise(low)]
+    if min(gaps) > 2 * space and max(gaps) < 1.25 * min(gaps):
+        note['hollow'] = False
+
+
 def _faint_halves(grey, row, space, edges):
     """Check two faint openings in a sequence of half-note chords."""
     def pair(notes, hollow):
@@ -655,6 +679,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         edges = sorted(x for x in bars.get(i, ()) if staff['x0'] < x < staff['x1'])
         for left, right in pairwise([staff['x0'], *edges, staff['x1']]):
             group = [h for h in row if left < h['cx'] < right]
+            _quarter_below_half(group, space)
             if layers.get('bare') is not None:
                 _sharp_before_wholes(layers['bare'], space, group)
                 heads.extend(_upper_seconds(layers['bare'], staff, group))

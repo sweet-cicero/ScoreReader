@@ -16,6 +16,25 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_small_opening_in_a_lower_quarter_before_a_sharp(self):
+        def read(**change):
+            upper = [_head(75, -2, 'up'), _head(243, -1, 'up')]
+            for n in upper:
+                n['hole'] = .38
+            lower = [_head(x, -2, 'down') for x in (75, 165, 255, 345)]
+            for n in lower:
+                n['hollow'] = False
+            lower[-1].update(sign=1, place=-3)
+            lower[2].update(hollow=True, hole=.08, net_flip=True)
+            lower[2].update(change)
+            scan_chords._quarter_below_half(upper + lower, 20)
+            return [h['hollow'] for h in upper + lower]
+
+        self.assertEqual(read(), [True, True, False, False, False, False])
+        for change in (dict(hole=.28), dict(net_flip=False), dict(place=-4), dict(dot=True),
+                       dict(cx=245), dict(tails={'down': 1})):
+            self.assertTrue(read(**change)[4], change)
+
     def test_repeated_eighth_chords_with_opposite_stems(self):
         for case in ('joined above', 'gap above', 'joined below', 'different pitches', 'longer note'):
             with self.subTest(case=case):
