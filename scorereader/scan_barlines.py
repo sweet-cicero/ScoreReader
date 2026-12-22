@@ -786,6 +786,54 @@ def _short_before_chord(bare, staff, notes, edges):
             break
 
 
+def _tilted_bars(strokes, heads, bars, i, upper, lower):
+    """Use the slope of faded barlines to match their ends on two staves."""
+    space = upper['space']
+    if bars[i] or bars[i + 1] or abs(lower['space'] - space) > 0.08 * space:
+        return
+    signs = [n['cx'] for n in heads if n['staff'] == i and n.get('sign') is not None]
+    if len(signs) < 2:
+        return
+
+    def candidates(staff, j):
+        notes = [n for n in heads if n['staff'] == j]
+        if not notes:
+            return []
+        first, last = min(n['cx'] for n in notes), max(n['cx'] for n in notes)
+        rows = staff['rows']
+        found = []
+        for stroke in strokes:
+            x = stroke['x']
+            if (not first < x < last or not stroke.get('slim') or stroke['width'] > 0.16 * space
+                    or not -0.25 * space <= stroke['y0'] - rows[0] <= 0.8 * space
+                    or not -0.5 * space <= stroke['y1'] - rows[4] <= 0.28 * space
+                    or stroke['y1'] - stroke['y0'] < 2.9 * space
+                    or any(abs(n['cx'] - x) < 1.4 * space for n in notes)
+                    or any(abs(s['x'] - x) < 0.6 * space for n in notes for s in n.get('stems', ()))):
+                continue
+            xs = stroke['xs']
+            if len(xs) > 1 and max(max(stroke['left']), max(stroke['right'])) < 0.23 * space:
+                found.append((x, (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)))
+        return sorted(found)
+
+    top = candidates(upper, i)
+    if len(top) < 3:
+        return
+    bottom = candidates(lower, i + 1)
+    height = lower['rows'][2] - upper['rows'][2]
+    pairs = [(x, y) for x, a in top for y, b in bottom
+             if 0.4 * space < abs(x - y) < 1.2 * space
+             and max(abs(y - x - height * slope) for slope in (a, b)) < 0.32 * space]
+    # Require a consistent tilt across the system. A single pair can be two stems.
+    if (len(pairs) < 3 or np.ptp([x - y for x, y in pairs]) > 0.24 * space
+            or any(min(u - x, v - y) < 4 * space for (x, y), (u, v) in zip(pairs, pairs[1:]))
+            or not any(1.4 * space < cx - x < 4 * space for x, _ in pairs for cx in signs)):
+        return
+    for x, y in pairs:
+        bars[i].append(x)
+        bars[i + 1].append(y)
+
+
 def _connected_bars(layers, heads, bars):
     """Find a faded barline that connects two staves just before an accidental."""
     bare = layers.get('bare')
@@ -803,6 +851,7 @@ def _connected_bars(layers, heads, bars):
         signed = [n['cx'] for n in heads if n['staff'] == i and n.get('sign') is not None]
         if not signed:
             continue
+        _tilted_bars(layers['strokes'], heads, bars, i, upper, lower)
         for stroke in layers['strokes']:
             x = round(stroke['x'])
             if (not stroke.get('slim') or stroke.get('width', space) > 0.22 * space

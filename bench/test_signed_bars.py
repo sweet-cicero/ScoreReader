@@ -20,6 +20,32 @@ def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     assert edges[0] == [120, 280]
 
 
+def test_faded_bars_on_two_tilted_staves():
+    from scorereader.scan_barlines import _tilted_bars
+
+    def stroke(x, y):
+        return dict(x=x, slim=True, width=2, y0=y + 10, y1=y + 74,
+                    xs=np.linspace(x + 1.5, x - 1.5, 65), left=[2], right=[2])
+
+    top = dict(space=20, rows=[40, 60, 80, 100, 120])
+    bottom = dict(space=20, rows=[280, 300, 320, 340, 360])
+    notes = [dict(staff=i, cx=x, sign=0 if i == 0 and x > 140 else None)
+             for i in (0, 1) for x in (44, 166, 296, 460)]
+    strokes = [stroke(x, 40) for x in (110, 240, 400)] + [stroke(x, 280) for x in (98, 228, 388)]
+
+    def read(lines, heads=notes):
+        bars = {0: [], 1: []}
+        _tilted_bars(lines, heads, bars, 0, top, bottom)
+        return bars
+
+    empty = {0: [], 1: []}
+    assert read(strokes) == {0: [110, 240, 400], 1: [98, 228, 388]}
+    assert read(strokes[:-1]) == empty
+    assert read(strokes, notes + [dict(staff=1, cx=360, stems=[dict(x=385)])]) == empty
+    for change in (dict(x=382), dict(width=5), dict(right=[12]), dict(xs=[0, 0])):
+        assert read(strokes[:-1] + [dict(strokes[-1], **change)]) == empty
+
+
 def test_flat_against_barline():
     layers, notes, edges = score()
     ink = layers['ink']
