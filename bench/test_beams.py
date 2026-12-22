@@ -23,6 +23,30 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_a_slur_below_a_natural_and_a_beam(self):
+        for case in ('beam', 'no beam', 'down stem', 'wide head', 'no natural'):
+            with self.subTest(case=case):
+                bare = np.zeros((240, 350), np.uint8)
+                first, lower = head(60, 0, False, 1), head(61, -2, False)
+                tip, last = head(213, -3, True, 1), head(216, -1, True, 1)
+                first['sign'] = None if case == 'no natural' else 0
+                last['tails']['down'] = 1
+                last['stems'].append(dict(direction='down'))
+                tip.update(x0=205, x1=226 if case == 'wide head' else 220)
+                cv2.line(bare, (70, 70), (70, 140), 1, 4)
+                cv2.line(bare, (226, 80), (226, 150), 1, 4)
+                if case != 'no beam':
+                    cv2.line(bare, (70, 73), (226, 83), 1, 8)
+                if case == 'down stem':
+                    cv2.line(bare, (207, 150), (207, 210), 1, 4)
+                fragments = list(beams._natural_beam(bare, [first, lower, tip, last], 20))
+                if case == 'beam':
+                    self.assertEqual(fragments, [tip])
+                    self.assertEqual([h['tails'] for h in (first, last)], [{'up': 1}] * 2)
+                    self.assertEqual(lower['tails'], {'down': 0})
+                else:
+                    self.assertFalse(fragments)
+
     @staticmethod
     def beamed(x, place, up, right):
         note = head(x, place, up, 1, marks=[dict(right=right, far=1.6)])

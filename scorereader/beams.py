@@ -377,6 +377,60 @@ def _handwritten_flags(layers, staff, row):
                 n['stems'][0]['parallel_beams'] = True
 
 
+def _right_stem(bare, note, space):
+    """Find the right stem above an eighth note and measure its tip."""
+    x, y = note['cx'], note['cy']
+    a, b = round(x + 0.2 * space), round(x + 0.95 * space)
+    top, bottom = round(y - 4 * space), round(y - 0.35 * space)
+    if min(a, top) < 0 or b >= bare.shape[1] or bottom >= bare.shape[0]:
+        return
+    patch = bare[top:bottom, a:b]
+    cols = np.flatnonzero(patch[-round(2.2 * space):].mean(axis=0) > 0.88)
+    if not 0.12 * space < len(cols) < 0.6 * space or cols[-1] - cols[0] + 1 != len(cols):
+        return
+    pos = round(cols.mean())
+    stop = np.flatnonzero(patch[:, pos] == 0)
+    if len(stop) and stop[-1] < 1.2 * space:
+        return a + pos, top + int(stop[-1]) + 1
+
+
+def _natural_beam(bare, row, space):
+    """Check a natural above a lower quarter note for two beamed melody notes."""
+    for i, first in enumerate(row):
+        if first.get('sign') != 0 or first.get('tails') != {'down': 1}:
+            continue
+        group = row[max(0, i - 1):i + 4]
+        below = [n for n in group if n.get('tails') == {'down': 0} and abs(n['cx'] - first['cx']) < 0.4 * space
+                 and 0.7 * space < n['cy'] - first['cy'] < 1.5 * space]
+        last_pair = [n for n in group if 4 * space < n['cx'] - first['cx'] < 10 * space]
+        if len(below) != 1 or len(last_pair) != 2:
+            continue
+        last, tip = sorted(last_pair, key=lambda h: h['cy'])
+        if (any(h.get('hollow') or h.get('dot') for h in (first, below[0], last, tip))
+                or any(h.get('sign') is not None for h in (last, tip))
+                or last.get('tails') != {'up': 1, 'down': 1} or tip.get('tails') != {'up': 1}
+                or abs(last['cx'] - tip['cx']) > 0.35 * space or tip['x1'] - tip['x0'] > 0.85 * space
+                or not 0.85 * space < tip['cy'] - last['cy'] < 1.6 * space):
+            continue
+        # The lower arc ends under the second note. It has no down stem.
+        x, y = tip['cx'], tip['cy']
+        strip = bare[round(y + 0.5 * space):round(y + 1.5 * space),
+                     round(x - space):round(x + space)]
+        if not strip.size or strip.any(axis=1).mean() > 0.3:
+            continue
+        left, right = _right_stem(bare, first, space), _right_stem(bare, last, space)
+        if not left or not right or abs(left[1] - right[1]) > space:
+            continue
+        xs = np.arange(left[0], right[0])
+        ys = np.rint(np.interp(xs, [left[0], right[0]], [left[1], right[1]])).astype(int)
+        if bare[ys + round(0.25 * space), xs].mean() < 0.94:
+            continue
+        for note, (sx, end) in ((first, left), (last, right)):
+            stem = dict(direction='up', x=sx, end=end, length=note['cy'] - end, marks=[], beam_only=False)
+            note.update(stems=[stem], tails={'up': 1})
+        yield tip
+
+
 def _signed_beams(bare, row, space):
     """Check apparent half notes where an accidental touches a beamed pair."""
     def linked(note, direction, right):
@@ -627,6 +681,11 @@ def _unbarred(layers, heads, bars, rests):
                 _handwritten_flags(layers, staff, [h for h in row if low < h['cx'] < x])
         if bars.get(i):
             continue
+        if layers.get('_handwritten_page'):
+            tips = {id(h) for h in _natural_beam(layers['bare'], row, staff['space'])}
+            if tips:
+                heads[:] = [h for h in heads if id(h) not in tips]
+                row = [h for h in row if id(h) not in tips]
         before_accidentals(layers, staff, i, row, rests)
         _interrupted_beam(layers['bare'], row, staff)
 
