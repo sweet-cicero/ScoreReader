@@ -1212,7 +1212,77 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 melody = _touching_melody(bare, staff, row)
                 if melody is not None:
                     heads.append(melody)
+            heads.extend(_ledger_thirds(bare, staff, row, edges))
             heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+
+
+def _ledger_thirds(bare, staff, row, edges):
+    """Separate two ascending thirds when the ledger line joins the heads of a chord."""
+    space = staff['space']
+    mid = staff['rows'][2]
+    if not np.isfinite(space) or space < 10 or mid < space or mid + 5.5 * space >= len(bare):
+        return
+
+    def stem(x, place, direction):
+        y = mid - place * space / 2
+        step = 1 if direction == 'down' else -1
+        start = round(y + step * 0.35 * space)
+        left = round(x - (0.95 if step > 0 else -0.16) * space)
+        strip = bare[start:start + step * round(2.46 * space):step, left:left + round(0.79 * space)]
+        # A detached stem can stop just before the ledger line.
+        required = (0.72 if step > 0 else 1.05) * space
+        best = None
+        for j in range(strip.shape[1]):
+            edges = np.flatnonzero(np.diff(np.r_[0, strip[:, j], 0]))
+            for a, z in zip(edges[::2], edges[1::2]):
+                if a < 0.72 * space and z - a >= required:
+                    end = start + step * int(z - 1)
+                    required = z - a
+                    best = dict(direction=direction, x=left + j, end=end,
+                                length=abs(y - end), marks=[], beam_only=False)
+        return best
+
+    def open_head(x, place):
+        y = mid - place * space / 2
+        strip = bare[round(y - 0.28 * space):round(y + 0.28 * space)]
+        center = strip[:, round(x - 0.21 * space):round(x + 0.21 * space)]
+        left = strip[:, round(x - 0.75 * space):round(x - 0.28 * space)]
+        right = strip[:, round(x + 0.28 * space):round(x + 0.75 * space)]
+        return center.mean() < 0.26 and min(left.mean(0).max(), right.mean(0).max()) > 0.55
+
+    def prefix(note):
+        x = note['cx']
+        return bare[round(mid + 3.25 * space):round(mid + 4.2 * space),
+                    round(x - 2.2 * space):round(x - 0.8 * space)].mean()
+
+    for start, stop in zip(edges, edges[1:]):
+        notes = sorted((n for n in row if start < n['cx'] < stop), key=lambda n: n['cx'])
+        if len(notes) != 3 or any(not n.get('from_handdet') or n.get('hollow') or n.get('dot')
+                                  or 'y0' not in n or 'y1' not in n for n in notes):
+            continue
+        a, b, c = notes
+        if ([round(n['place']) for n in notes] != [-6, -5, -7] or c.get('sign') != 0
+                or a.get('sign') is not None or b.get('sign') is not None
+                or a.get('tails') != b.get('tails') or b.get('tails') != {'down': 0} or c.get('tails') != {'up': 0}
+                or not all(2.8 * space < v['cx'] - u['cx'] < 5 * space for u, v in zip(notes, notes[1:]))):
+            continue
+        # The natural belongs to the first third. Check the ink below the ledger line in both gaps.
+        if (a['cx'] < space or c['cx'] + space > bare.shape[1] or prefix(b) < 0.12 or prefix(c) > 0.09
+                or not open_head(c['cx'], -4) or not open_head(c['cx'], -6)):
+            continue
+        parts = [(n, stem(n['cx'], high, 'up'), stem(n['cx'], low, 'down'), high, low)
+                 for n, high, low in ((a, -6, -6), (b, -5, -7), (c, -4, -6))]
+        if not all(up and down for n, up, down, high, low in parts):
+            continue
+        for note, up, down, high, low in parts:
+            if high == low:
+                note.update(stems=[up, down], tails={'up': 0, 'down': 0})
+                continue
+            note.update(hollow=note is c, sign=None, stems=[up], tails={'up': 0})
+            _raise_note(note, staff, high)
+            lower = dict(note, sign=0 if note is b else None, stems=[down], tails={'down': 0})
+            _raise_note(lower, staff, low)
+            yield lower
 
 
 def _slur_under_chord(row, edges, space):

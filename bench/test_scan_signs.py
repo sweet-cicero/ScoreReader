@@ -30,6 +30,34 @@ def test_short_arc_between_chords_before_a_sharp():
         assert not fragments(first + [dict(arc, **change)] + notes[3:])
 
 
+def test_broken_natural_between_ledger_chords():
+    from scorereader.scan_signs import _ledger_thirds
+
+    def read(sign=100, lost=False, closed=False):
+        ink = np.zeros((240, 320), np.uint8)
+        staff = dict(space=20, rows=[40, 60, 80, 100, 120])
+        notes = []
+        for x, p, high, low in [(60, -6, 140, 140), (132, -5, 130, 150), (206, -7, 120, 140)]:
+            notes.append(dict(cx=x, cy=80 - p * 10, y0=70 - p * 10, y1=90 - p * 10, place=p,
+                              tails={'up' if p == -7 else 'down': 0}, from_handdet=True, sign=0 if p == -7 else None))
+            ink[high - 46:high - 14, x + 8:x + 12] = 1
+            if not lost or x != 132:
+                ink[low + 11:low + 31, x - 12:x - 8] = 1
+        for h in (120, 140):
+            cv2.circle(ink, (206, h), 10, 1, -1 if closed else 3)
+        ink[146:164, sign:sign + 6] = 1
+        return list(_ledger_thirds(ink, staff, notes, [10, 260])), notes
+
+    lower, notes = read()
+    assert [(n['place'], n['sign'], n['hollow']) for n in lower] == [(-7, 0, False), (-6, None, True)]
+    assert [n['place'] for n in notes] == [-6, -5, -4]
+    assert notes[0]['tails'] == {'up': 0, 'down': 0}
+    assert all(n['sign'] is None for n in notes)
+    assert read(sign=174)[0] == []
+    assert read(lost=True)[0] == []
+    assert read(closed=True)[0] == []
+
+
 def test_flat_bowl_below_the_top_of_a_dotted_chord():
     from scorereader.sign_pairs import _flat_groups
 
