@@ -749,6 +749,18 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(assignments([self.tempo], [span], self.paths), [])
         self.assertEqual(assignments([self.tempo], [span], paths[:5] + paths[6:]), [])
 
+    def test_repeat_in_the_middle_of_a_staff(self):
+        dots = [_symbol('.', 103, y) for y in (77.5, 82.5)]
+        paths = self.paths + [_line(x, 70, x, 90) for x in (95, 100)]
+        for signs in (dots, dots * 2):
+            level, = assignments([self.level], self.spans + signs, paths)
+            self.assertEqual((level['bar'], level['onset']), (1, 2))
+        self.assertEqual(assignments([self.level], self.spans + dots[:1], paths), [])
+        # The augmentation dot belongs to the note before the barline.
+        first = dict(self.level, x=80)
+        mark, = assignments([first], self.spans + dots + [_symbol('.', 86, 78)], paths)
+        self.assertEqual((mark['bar'], mark['onset']), (0, 0))
+
     def test_opening_repeat_dots_and_augmentation_dots(self):
         dots = [_symbol('.', 56, 77.5), _symbol('.', 56, 82.5)]
         paths = self.paths + [_line(50, 70, 50, 90), _line(53, 70, 53, 90)]

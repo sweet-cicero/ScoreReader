@@ -278,12 +278,14 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits, short):
         double_repeat = len(edges) > 1 and x - edges[-1] < 2.5 * space and all(
             any(0 < edges[-1] - a < space and abs(b - top - line * space) < 0.15 * space
                 for a, b in dots) for line in (1.5, 2.5))
-        if after_meter or double_repeat or (len(edges) == 1 and x < left + 14 * space):
-            pair = [(a, b) for a, b in dots if 0 < a - x < 2 * space]
-            if all(any(abs(b - top - line * space) < 0.15 * space for _, b in pair)
-                   for line in (1.5, 2.5)):
-                if len(pair) == 2 and abs(pair[0][0] - pair[1][0]) < 0.1 * space:
-                    repeats.update(pair)
+        opening = after_meter or double_repeat or (len(edges) == 1 and x < left + 14 * space)
+        # A repeat after sung notes starts a new measure. Its dots have no duration.
+        pair = sorted({(a, b) for a, b in dots if 0 < a - x < 2 * space})
+        if pair and all(any(abs(b - top - line * space) < 0.15 * space for _, b in pair)
+                        for line in (1.5, 2.5)):
+            if len(pair) == 2 and abs(pair[0][0] - pair[1][0]) < 0.1 * space:
+                repeats.update(pair)
+            if opening:
                 continue
         edges.append(x)
     edges.append(right)
