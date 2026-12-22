@@ -820,6 +820,42 @@ def _pencil_templates():
     return tuple(np.array(a) for a in zip(*samples))
 
 
+def _broken_forte(band: np.ndarray, space: float, x: int, y: int, w: int, h: int) -> int:
+    """Find the two detached strokes of a capital F above the staff."""
+    if not (2.2 * space < h < 3.9 * space and 0.07 * space < w < 0.55 * space):
+        return 0
+    # The bottom of the pencil stroke nearly touches the top staff line.
+    if y < space or band.shape[0] - y - h > 0.55 * space or x < space:
+        return 0
+    left = x + w
+    right = left + round(2.3 * space)
+    if right > band.shape[1]:
+        return 0
+    top = y - round(space)
+    side = band[top:y + h, left:right]
+    dark = side < 210
+    if np.count_nonzero(dark[round(1.85 * space):]) > 0.06 * space**2:
+        return 0
+    # The top stroke starts just to the right of the vertical stroke and curves up.
+    a, b = np.nonzero(dark[:round(1.6 * space)])
+    if not len(a) or b.min() > 0.45 * space or not 0.8 * space < b.max() < 2.1 * space:
+        return 0
+    if not (0.3 * space < a.min() < space and a.max() - a.min() > 0.5 * space):
+        return 0
+    if np.mean(a[b < b.min() + 0.35 * space]) - np.mean(a[b > b.max() - 0.35 * space]) < 0.34 * space:
+        return 0
+    # A light, broken crossbar can disappear at the threshold for the vertical stroke.
+    cross = side[round(1.8 * space):round(2.4 * space)] < 245
+    cols = np.flatnonzero(cross.any(axis=0))
+    if (len(cols) < 0.65 * space or cols[0] > 0.45 * space or cols[-1] < 1.05 * space
+            or np.count_nonzero(cross.any(axis=1)) > 0.48 * space):
+        return 0
+    # Separate a single F from the last letter of a word or an MF.
+    if np.count_nonzero(band[y:y + h, x - round(space):x] < 210) > 0.12 * space**2:
+        return 0
+    return w + int(max(b.max(), cols[-1])) + 1
+
+
 def _faded_levels(grey: np.ndarray, space: float, staves: list[dict]):
     """Compare faint pencil marks above a staff at different ink thresholds."""
     labels, styles, ratios, features = _script_templates()
@@ -830,11 +866,14 @@ def _faded_levels(grey: np.ndarray, space: float, staves: list[dict]):
         if end - start < 2.2 * space:
             continue
         for level, gap in ((210, 0.12), (240, 0.70), (245, 0), (249, 0)):
-            ink = (grey[start:end] < level).astype(np.uint8)
+            band = grey[start:end]
+            ink = (band < level).astype(np.uint8)
             if level == 210:
                 # A slur through both capitals obscures the F crossbar. Locate the long vertical strokes.
                 contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                 for x, y, w, h in map(cv2.boundingRect, contours):
+                    if width := _broken_forte(band, space, x, y, w, h):
+                        yield x + width / 2, start + y + h / 2, width, 'f'
                     if not (7 * space < w < 18 * space and 2.8 * space < h < 4.4 * space):
                         continue
                     crop = ink[y:y + h, x:x + w]

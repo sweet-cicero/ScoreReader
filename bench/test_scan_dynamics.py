@@ -160,6 +160,25 @@ def test_pencil_over_print() -> None:
     assert [mark['mark'] for mark in sorted(found, key=lambda mark: mark['x'])] == ['mp', 'f'], found
 
 
+def test_detached_forte_above_the_staff() -> None:
+    from scorereader.scan_dynamics import _faded_levels
+
+    staff = {'rows': [180, 200, 220, 240, 260], 'x0': 5, 'x1': 460}
+    for cross, neighbor in ((True, False), (False, False), (True, True)):
+        gray = np.full((300, 480), 255, np.uint8)
+        for row in staff['rows']:
+            cv2.line(gray, (5, row), (460, row), 0, 1)
+        cv2.polylines(gray, [np.int32([(101, 174), (103, 143), (99, 118)])], False, 40, 2)
+        cv2.polylines(gray, [np.int32([(109, 127), (110, 118), (119, 113), (133, 110)])], False, 168, 2)
+        if cross:
+            for x in (106, 120, 133):
+                cv2.line(gray, (x, 138), (x + 6, 138), 236, 2)
+        if neighbor:
+            cv2.line(gray, (89, 120), (89, 169), 52, 3)
+        events = list(_faded_levels(gray, 20, [staff]))
+        assert [name for _, _, _, name in events] == (['f'] if cross and not neighbor else []), events
+
+
 def test_faint_capital_f() -> None:
     staff = {'rows': [153, 173, 193, 213, 233], 'x0': 0, 'x1': 450}
     paths = [[(82, 130), (83, 102), (85, 81)], [(73, 94), (121, 77)], [(82, 114), (116, 106)]]
@@ -477,6 +496,7 @@ if __name__ == '__main__':
     test_open_bowls()
     test_script_piano()
     test_pencil_over_print()
+    test_detached_forte_above_the_staff()
     test_faint_capital_f()
     test_repeated_modifier()
     test_short_words()
