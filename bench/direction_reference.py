@@ -991,6 +991,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     tolerance = (0.1 if font == 'Anastasia' else 0.25) * space
                     stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < tolerance
                              and abs(a - x - (1.2 * space if sign > 0 else 0)) < tolerance]
+                    if (not stems and font == 'Anastasia'
+                            and abs(width - (0.544 if sign > 0 else 0.264)) < 0.002):
+                        # Opposite flags can start at different heights on a shared pitch.
+                        # Check both the shaft and the free end of the flag.
+                        stems = [(a, b, c) for a, b, c in vertical
+                                 if abs(a - x - (1.2 * space if sign > 0 else 0)) < tolerance
+                                 and abs((b if sign > 0 else c) - y + sign * 3.5 * space) < tolerance
+                                 and abs((c if sign > 0 else b) - y
+                                         - (0.5 if sign > 0 else 1) * space) < tolerance]
                     if len(stems) != 1:
                         blockers.append(x)
                         continue

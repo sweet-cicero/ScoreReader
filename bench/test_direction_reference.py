@@ -66,6 +66,26 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats([large[0], *self.spans[2:]]), [])
         self.assertEqual(beats([dict(s, size=26) for s in large]), [])
 
+    def test_short_stem_with_an_offset_flag_in_encore(self):
+        from bench.direction_reference import _events, _staves
+
+        def flag(ch, x, y, width):
+            return dict(font='Anastasia', size=20, chars=[(ord(ch), 0, (x, y), (x, y, x + 20 * width, y + 6))])
+
+        def beats(up, down):
+            spans = [self.spans[0], _symbol('œ', 80, 75), _symbol('œ', 80, 85), up, down,
+                     _symbol('œ', 110, 75), _symbol('œ', 110, 85)]
+            stems = [_line(83, 55, 83, 75), _line(77, 85, 77, 97.5),
+                     _line(113, 58, 113, 75), _line(107, 85, 107, 102)]
+            staff, = _staves(self.lines + stems)
+            return [q for _, _, _, q, _, _ in _events(spans, staff, 0)]
+
+        up = flag('j', 77, 72.5, .544)
+        down = flag('J', 77, 80, .264)
+        self.assertEqual(beats(up, down), [0, .5])
+        self.assertEqual(beats(up, flag('J', 77, 80, .33)), [])
+        self.assertEqual(beats(flag('j', 77, 71, .544), down), [])
+
     def test_legacy_symbols_do_not_add_beats(self):
         from bench.direction_reference import _events, _staves
 
