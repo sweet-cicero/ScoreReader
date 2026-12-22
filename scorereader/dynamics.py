@@ -3217,6 +3217,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 end = _phrase_tip(staff_bars[i], anchors[i], first, end, symbol['x2'], space)
                 if side == 'above' and symbol['mark'] == 'diminuendo':
                     first, end = _scanned_choir_fall(i, symbol, first, end, space, staves, anchors, staff_bars)
+                    # A later taper on a sustained note can start with an attack in the accompaniment.
+                    if (not first.rest and first.length >= 4 and first.bar < end.bar
+                            and symbol['x'] - first.x > 5.5 * space
+                            and any(s == side and a.time == first.time and m['mark'] in ('ff', 'fff')
+                                    and abs(m['x'] - first.x) < space for m, a, s in levels)):
+                        first = _moving_start(i, symbol, first, end, space, anchors, staves, wedges)
             # An upper wedge can start on a chord and end during a held soprano note.
             if (side == 'above' and first.voice != 1 and first.bar == end.bar
                     and any(p.voice == 1 and not p.rest and p.time == first.time

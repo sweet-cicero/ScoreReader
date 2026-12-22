@@ -67,6 +67,23 @@ def test_parallel_eighth_notes_before_a_wide_meter_change():
     assert attach(staves, bars, marks[:1])[0]['end_bar'] == 1
 
 
+def test_diminuendo_after_fortissimo_over_moving_eighths():
+    staves = _staves(2)
+    bars = {0: [_bar((80, 0, 4)), _bar((360, 0, 4))],
+            1: [_bar(*[(80 + 30 * i, i / 2, 0.5) for i in range(8)]), _bar((360, 0, 4))]}
+    level = dict(x=77, y=78, mark='ff')
+    wedge = dict(x=151, x2=355, y=78, mark='diminuendo')
+
+    def start(parts, notes, markings):
+        return next(m['onset'] for m in attach(parts, notes, markings) if m['mark'] == 'diminuendo')
+
+    assert start(staves, bars, [level, wedge]) == 1
+    assert start(staves, bars, [level, dict(wedge, x=167)]) == 1.5
+    assert start(staves, bars, [level, dict(wedge, x=110)]) == 0
+    assert start(staves, bars, [wedge]) == 0
+    assert start(staves[:1], {0: bars[0]}, [level, wedge]) == 0
+
+
 def test_shared_diminuendo_start_in_a_held_note():
     bars = {k: [_bar((80, 0, 1), (130, 1, 1), (170, 2, 2)), _bar((280, 0, 4))] for k in (0, 1)}
     bars[2] = [_bar((80, 0, 4)), _bar((280, 0, 4))]
