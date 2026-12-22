@@ -600,6 +600,8 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
             length = length_of(head, head['tails'].get(stem['direction'], 0) if stem else 0)
             if (stem['direction'] if stem else '') in head.get('triplet', ()):
                 length *= TRIPLET
+            if len(voices) == 1:
+                voice = head.get('beam_voice', voice)
             events.append({'x': head['cx'], 'place': place, 'voice': voice, 'head': head, 'length': length,
                            'stem_x': stem['x'] if stem else None})
     for rest in rests or []:

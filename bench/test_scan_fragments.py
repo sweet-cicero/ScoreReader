@@ -35,6 +35,41 @@ def test_melody_with_several_rejected_notes_and_a_possible_drone():
     assert notes[-1]['dot']
 
 
+def test_two_downstems_beside_a_beamed_natural():
+    from scorereader.music import staff_columns
+
+    staff = dict(x0=0, x1=600, rows=[80, 100, 120, 140, 160], space=20)
+    for case in ('pair', 'no beam', 'no quarter', 'no natural', 'no head', 'no sample'):
+        bare = np.zeros((260, 600), np.uint8)
+        a, b = [dict(staff=0, cx=x, cy=y, place=p, stems=[dict(direction='down', x=160)],
+                     tails={'down': 1}, hollow=False, x0=x - 10, x1=x + 10, dot=False)
+                for x, y, p in [(160, 140, -2), (173, 110, 1)]]
+        c = dict(staff=0, cx=392, place=-1)
+        d = dict(staff=0, cx=520, place=0, sign=None if case == 'no sample' else 0)
+        for x, y in [(140, 140), (160, 110), (265, 120)]:
+            if x != 140 or case != 'no quarter':
+                cv2.line(bare, (x, y), (x, 190), 1, 5)
+        if case != 'no beam':
+            cv2.line(bare, (160, 178), (265, 184), 1, 10)
+        if case != 'no head':
+            cv2.ellipse(bare, (278, 120), (11, 7), -29, 0, 360, 1, -1)
+        for x in ([520] if case == 'no natural' else [278, 520]):
+            pts = [(x - 36, 92), (x - 36, 131), (x - 24, 127), (x - 24, 148)]
+            cv2.polylines(bare, [np.int32(pts)], False, 1, 5)
+            cv2.line(bare, (x - 36, 113), (x - 24, 108), 1, 6)
+            cv2.line(bare, (x - 24, 108), (x - 24, 129), 1, 5)
+        last = scan_fragments._lower_beam(bare, staff, [a, b, c, d], a, b, c)
+        if case != 'pair':
+            assert last is None
+            assert a['tails'] == {'down': 1}
+            continue
+        assert last['sign'] == 0 and last['place'] == 0
+        assert last['stems'][0]['direction'] == 'down'
+        columns = staff_columns(staff, [a, b, last], [], 20)[0]
+        assert [[(n['voice'], n['place'], n['length']) for n in col] for col in columns] == [
+            [(2, -2, 1), (1, 1, 0.5)], [(1, 0, 0.5)]]
+
+
 def _measure():
     staff = dict(rows=[80, 100, 120, 140, 160], space=20)
     bare = np.zeros((240, 380), np.uint8)

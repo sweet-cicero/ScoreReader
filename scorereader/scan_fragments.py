@@ -193,12 +193,102 @@ def _faint_half(bare, staff, left, right):
         return found[0]
 
 
+def _same_natural(bare, staff, row, x, place):
+    """Compare a sign that touches a stem with a separate natural on the same staff."""
+    space, mid = staff['space'], staff['rows'][2]
+    left, right, high = round(2.35 * space), round(0.5 * space), round(1.8 * space)
+    margin = round(0.55 * space)
+    y = round(mid - place * space / 2)
+    if x < left + margin or y < high + margin:
+        return False
+    area = bare[y - high - margin:y + high + margin, x - left - margin:x - right + margin]
+    for other in row:
+        if (other.get('sign') != 0 or abs(x - other['cx']) < 4 * space
+                or round(other['place']) % 2 != place % 2):
+            continue
+        cx = round(other['cx'])
+        cy = round(mid - round(other['place']) * space / 2)
+        if cx < left or cy < high:
+            continue
+        sign = bare[cy - high:cy + high, cx - left:cx - right]
+        if (sign.shape != (2 * high, left - right) or any(a < b for a, b in zip(area.shape, sign.shape))
+                or not 0.18 < sign.mean() < 0.68):
+            continue
+        if cv2.matchTemplate(area, sign, cv2.TM_CCOEFF_NORMED).max() > 0.71:
+            return True
+    return False
+
+
+def _lower_beam(bare, staff, row, low, high, following):
+    """Find two beamed downstems beside a separate quarter note and a natural."""
+    from .beams import _ovals
+
+    space, x, y = staff['space'], low['cx'], low['cy']
+    if (any(h.get('hollow') or h.get('dot') or h.get('sign') is not None
+            or h.get('tails') != {'down': 1} or len(h.get('stems', ())) != 1 for h in (low, high))
+            or not 0.3 * space < high['cx'] - x < 1.15 * space
+            or not 1.1 * space < y - high['cy'] < 2.3 * space
+            or not 7 * space < following['cx'] - x < 16 * space):
+        return
+    start = round(x - 1.6 * space)
+    stop = round(following['cx'] - 2 * space)
+    if start < 0 or y < 3 * space or y + 4 * space >= bare.shape[0]:
+        return
+    strip = bare[round(y + 0.6 * space):round(y + 2.15 * space), start:stop]
+    if not strip.size:
+        return
+    cols = np.flatnonzero(strip.mean(axis=0) > 0.88) + start
+    runs = np.split(cols, np.flatnonzero(np.diff(cols) > 1) + 1)
+    if len(runs) != 3 or not all(0.12 * space < len(r) < 0.68 * space for r in runs):
+        return
+    quarter, first, last = (round(r.mean()) for r in runs)
+    if (not all(strip[:, sx - start].any() for sx in (quarter, first, last))
+            or not 0.4 * space < x - quarter < 1.35 * space or abs(first - x) > 0.34 * space
+            or not 3.5 * space < last - first < 8 * space):
+        return
+    # Only the second and third stems connect below the staff.
+    beam = bare[round(y + 0.8 * space):round(y + 3.1 * space),
+                first + round(0.65 * space):last - round(0.65 * space)]
+    gap = strip[:, runs[0][-1] + 1 - start:runs[1][0] - start]
+    end = np.flatnonzero(beam.mean(axis=1) > 0.86)
+    if (not 0.2 * space < len(end) < 0.95 * space or end[-1] - end[0] + 1 != len(end)
+            or beam.mean(axis=0).min() < 0.13 or gap[len(gap) // 2:].mean() > 0.21):
+        return
+    heads = _ovals(bare, staff, last + 0.65 * space)
+    if len(heads) != 1:
+        return
+    place, cx = heads[0]
+    if (abs(place - round(high['place'])) != 1 or place <= round(low['place'])
+            or not _same_natural(bare, staff, row, cx, place)):
+        return
+
+    def stem(sx, cy):
+        top = round(y + 0.6 * space)
+        rows = np.flatnonzero(bare[top:round(y + 3.25 * space), sx])
+        bottom = top + int(rows[-1])
+        return dict(direction='down', x=sx, end=bottom, length=bottom - cy, marks=[], beam_only=False)
+
+    # The upper part follows the beam. All three written stems point down.
+    cy = staff['rows'][2] - place * space / 2
+    high.update(stems=[stem(first, high['cy'])], paired_attack=x, beam_voice=1)
+    low.update(stems=[stem(quarter, low['cy'])], paired_attack=x, tails={'down': 0})
+    return dict(staff=low['staff'], staff_ref=staff, place=place, cx=cx, cy=cy,
+                x0=last, x1=2 * cx - last, y0=round(cy - 0.4 * space), y1=round(cy + 0.4 * space),
+                hollow=False, hole=0, dot=False, stems=[stem(last, cy)], tails={'down': 1}, beam_voice=1,
+                sign=0, ledgers=[], flag_ink=[], from_fragment=True)
+
+
 def missing_notes(layers, staff, row, edges):
     """Use two adjacent notes to bound a search in a single unbarred melody."""
     space = staff['space']
     if edges or space < 10 or not np.isfinite(space) or staff.get('number', 0):
         return
     notes = sorted(row, key=lambda n: n['cx'])
+    if any(h.get('sign') == 0 for h in row):
+        for a, b, c in zip(notes, notes[1:], notes[2:]):
+            found = _lower_beam(layers['bare'], staff, row, a, b, c)
+            if found:
+                yield found
     for left, right in zip(notes, notes[1:]):
         if (any(h.get('hollow') or h.get('dot') or len(h.get('stems', ())) != 1 for h in (left, right))
                 or right.get('tails') != {'up': 0}):
