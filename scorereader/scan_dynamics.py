@@ -926,6 +926,65 @@ def _faded_levels(grey: np.ndarray, space: float, staves: list[dict]):
                 yield x + w / 2, start + y + h / 2, w, mark
 
 
+def _mf_strokes(patch, grey, space):
+    """Check the strokes that remain after a light pencil mark fades."""
+    h, w = patch.shape
+    if not 0.025 < patch.mean() < 0.085:
+        return False
+    # The vertical strokes of M flank a diagonal that rises to the right.
+    first = patch[:, :round(0.54 * w)]
+    mid = first[:, round(0.14 * w):round(0.34 * w)]
+    v, u = np.nonzero(mid)
+    if (len(u) < 0.12 * space**2 or np.ptp(u) < 0.11 * w
+            or not 0.32 * h < v.mean() < 0.77 * h or np.ptp(v) < 0.19 * h
+            or v[u <= np.median(u)].mean() - v[u >= np.median(u)].mean() < 0.09 * h):
+        return False
+    for side in (first[:, :round(0.14 * w)], first[:, round(0.34 * w):]):
+        rows = np.flatnonzero(side.any(axis=1))
+        if len(rows) < 0.21 * h or rows[0] > 0.21 * h or rows[-1] < 0.6 * h:
+            return False
+    # Require the crossbar and a trace of the upright below it.
+    bar = patch[:, round(0.66 * w):]
+    v, u = np.nonzero(bar)
+    if (len(u) < 0.07 * space**2 or np.ptp(u) < 0.2 * w
+            or not 0.24 * h < np.median(v) < 0.62 * h or v.min() < 0.16 * h
+            or np.count_nonzero(v > 0.7 * h) > 0.1 * len(v)):
+        return False
+    foot = grey[round(0.76 * h):, round(0.62 * w):] < 249
+    return (foot[:, :foot.shape[1] // 2].any(axis=1).sum() > 0.07 * h
+            and foot[:, foot.shape[1] // 2:].sum() < 0.016 * space**2)
+
+
+def _faint_mf(grey, space, staves, levels):
+    """Check broken pencil strokes against a clear capital MF on another staff."""
+    examples = [(y, w) for _, y, w, mark in levels if mark == 'mf' and 3.5 * space < w < 6 * space]
+    if not examples or space < 12:
+        return
+    # Connect separated strokes for the bounding box only. Check each letter in the original image.
+    rx, ry = round(0.7 * space), round(0.5 * space)
+    kernel = np.ones((2 * ry + 1, 2 * rx + 1), np.uint8)
+    for staff in staves:
+        top = staff['rows'][0]
+        start, end = max(0, round(top - 4.8 * space)), round(top - 0.28 * space)
+        if end - start < 2.5 * space or any(0 < top - y < 5 * space for y, _ in examples):
+            continue
+        band = grey[start:end]
+        ink = (band < 240).astype(np.uint8)
+        padded = cv2.copyMakeBorder(ink, ry, ry, 0, 0, cv2.BORDER_CONSTANT)
+        rects = cv2.connectedComponentsWithStats(cv2.dilate(padded, kernel))[2][1:]
+        for x, y, w, h, _ in rects.tolist():
+            x += rx
+            w -= 2 * rx
+            h -= 2 * ry
+            if (not 2.1 * space < h < 3.8 * space or not 1.25 * h < w < 2.1 * h
+                    or len(band) - y - h > 0.5 * space or x < staff['x0'] or x + w > staff['x1']
+                    or not any(0.75 * width < w < 1.25 * width for _, width in examples)):
+                continue
+            patch = ink[y:y + h, x:x + w]
+            if _mf_strokes(patch, band[y:y + h, x:x + w], space):
+                yield x + w / 2, start + y + h / 2, w, 'mf'
+
+
 def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     """Use a lighter threshold for pencil and compare the strokes with handwritten letters."""
     paper = int(np.percentile(grey[::12, ::12], 85))
@@ -937,7 +996,9 @@ def _pen_marks(grey: np.ndarray, space: float, staves: list[dict]):
     yield from _pen_letters(clean, space, staves, unruled=True)
     yield from _pen_words(ink, clean, space, staves)
     yield from _pale_marks(grey, space, staves, paper)
-    yield from _faded_levels(grey, space, staves)
+    levels = list(_faded_levels(grey, space, staves))
+    yield from levels
+    yield from _faint_mf(grey, space, staves, levels)
 
 
 @lru_cache(maxsize=1)

@@ -51,6 +51,26 @@ def test_text() -> None:
             assert (marks[0]['x'], marks[0]['y']) == (x + w / 2, y + h / 2)
 
 
+def test_faded_capitals_need_another_mf_and_both_letters() -> None:
+    from scorereader.scan_dynamics import _faint_mf
+
+    staff = dict(rows=[170, 194, 218, 242, 266], x0=10, x1=410)
+    paths = [((105, 112), (109, 133)), ((102, 151), (100, 160)), ((116, 148), (132, 126)),
+             ((144, 103), (145, 113)), ((146, 136), (146, 143)), ((171, 130), (200, 123)),
+             ((175, 151), (174, 158))]
+    for case in ('mf', 'no example', 'same staff', 'no diagonal', 'no foot', 'no bar', 'opposite slope'):
+        grey = np.full((280, 430), 255, np.uint8)
+        for i, (a, b) in enumerate(paths):
+            if i == {'no diagonal': 2, 'no bar': 5, 'no foot': 6}.get(case):
+                continue
+            if case == 'opposite slope' and i == 2:
+                a, b = (116, 126), (132, 148)
+            cv2.line(grey, a, b, 246 if i == 6 else 160, 2)
+        levels = [] if case == 'no example' else [(280, 136 if case == 'same staff' else 350, 118, 'mf')]
+        matches = list(_faint_mf(grey, 24, [staff], levels))
+        assert [m[3] for m in matches] == (['mf'] if case == 'mf' else []), case
+
+
 def test_pencil() -> None:
     staff = {'rows': [150, 170, 190, 210, 230], 'x0': 0, 'x1': 460}
     for shade in (100, 195):
