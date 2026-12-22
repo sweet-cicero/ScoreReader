@@ -86,6 +86,24 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(up, flag('J', 77, 80, .33)), [])
         self.assertEqual(beats(flag('j', 77, 71, .544), down), [])
 
+    def test_sixteenth_flags_on_opposite_stems(self):
+        from bench.direction_reference import _events, _staves
+
+        def flag(ch, x, y, advance):
+            return dict(font='Maestro', size=20, chars=[(ord(ch), 0, (x, y), (x, y, x + 20 * advance, y + 6))])
+
+        def beats(down):
+            spans = [self.spans[0], _symbol('œ', 80, 62.5), _symbol('œ', 80, 80),
+                     flag('r', 83, 49, .296), down, _symbol('œ', 110, 70), _symbol('œ', 110, 82.5)]
+            stems = [_line(83, 45, 83, 62.5), _line(77, 80, 77, 97.5),
+                     _line(113, 53, 113, 70), _line(107, 82.5, 107, 100)]
+            staff, = _staves(self.lines + stems)
+            return [q for _, _, _, q, _, _ in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(flag('R', 77, 93.5, .328)), [0, .25])
+        self.assertEqual(beats(flag('R', 77, 93.5, .3)), [])
+        self.assertEqual(beats(flag('R', 77, 90, .328)), [0])
+
     def test_legacy_symbols_do_not_add_beats(self):
         from bench.direction_reference import _events, _staves
 

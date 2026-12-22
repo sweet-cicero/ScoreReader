@@ -361,10 +361,11 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None):
             edge, low, high = stem
             if (edge > origin) != (sign > 0) or abs(a - edge - 0.6 * space) >= 0.25 * space:
                 return
-            if abs(b - (low if sign > 0 else high) - sign * space) >= 0.25 * space:
+            offset = sign if abs(sign) == 1 else 0.4 * sign
+            if abs(b - (low if sign > 0 else high) - offset * space) >= 0.25 * space:
                 return
         if flags or beam:
-            value /= 2 ** (beam or 1)
+            value /= 2 ** (abs(flags[0][2]) if flags else beam)
         if voice in dotted:
             a, b = dotted[voice]
             # A whole note has a wider head and needs more room for its dot.
@@ -908,6 +909,16 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if top - 6 * space < y < bottom + 6 * space:
                     symbols.append(((x + box[2]) / 2, y + sign * space, sign))
                 continue
+            if font == 'Maestro' and chr(code) in ('r', 'R') and abs(size / space - 4) < 0.15:
+                # A sixteenth flag can extend outside the pitch band. Check the stem tip and the note end.
+                up = chr(code) == 'r'
+                advance = (box[2] - x) / size
+                if (abs(advance - (0.296 if up else 0.328)) < 0.002
+                        and any(abs(a - x) < 0.15 * space and low < (c if up else b) < high
+                                and abs((b if up else c) - y + (0.8 if up else -0.8) * space) < 0.15 * space
+                                for a, b, c in vertical)):
+                    symbols.append(((x + box[2]) / 2, y, 2 if up else -2))
+                    continue
             if y >= high:
                 continue
             center = (x + box[2]) / 2
