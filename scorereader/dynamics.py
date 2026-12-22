@@ -1551,6 +1551,20 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                     break
 
 
+def _rest_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                  staff: dict, points: list[_Anchor]) -> _Anchor:
+    """Keep a wedge before the barline when both measures have rests."""
+    if not first.rest or not end.rest or end.time != (first.bar + 1, 0):
+        return end
+    tip = symbol['x2']
+    if not any(0 <= edge - tip < space and edge < end.x for edge in staff.get('barlines', ())):
+        return end
+    release = first.onset + first.length
+    if any(p.bar == first.bar and (not p.rest or p.onset + p.length > release) for p in points):
+        return end
+    return replace(first, x=tip, onset=release, length=Fraction(0))
+
+
 def _rest_start(i: int, symbol: dict, first: _Anchor, last: _Anchor, space: float,
                 staves: list[dict], anchors: dict[int, list[_Anchor]]) -> _Anchor:
     """Use a sung beat to time a wedge printed under a full measure of rest."""
@@ -3035,6 +3049,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             if 'rows' in staves[i] and symbol['mark'] == 'diminuendo':
                 first, last = _after_fortissimo(symbol, first, last, side, space, levels, anchors[i])
             end = _target_level(symbol, first, last, side, space, levels, anchors[i], staves[i])
+            if first.rest and end.rest and 'rows' not in staves[i]:
+                end = _rest_release(symbol, first, end, space, staves[i], anchors[i])
             if 'rows' in staves[i]:
                 # A later level cannot extend a wedge past the start of the opposite wedge.
                 if end.time > last.time and any(

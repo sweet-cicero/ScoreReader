@@ -15,6 +15,24 @@ def _rise(i, start, stop):
     return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
 
 
+def test_release_before_a_second_rest():
+    staves = _staves(2)
+    for staff in staves:
+        staff['barlines'] = [20, 190, 282]
+    lead = [_bar((45, 0, 2, 1), (128, 2, 1, 1), (165, 3, 1, 1)), _bar((228, 0, 4, 1))]
+    lower = [dict(notes=[], rests=[dict(x=104, onset=0, length=4, voice=1)]),
+             dict(notes=[dict(x=253, onset=2, length=2, voice=1)], rests=[dict(x=223, onset=0, length=2, voice=1)])]
+
+    def read(tip):
+        bars = {0: lead, 1: lower}
+        mark = dict(mark='diminuendo', x=128, x2=tip, y=298, staff=1)
+        event, = attach(staves, bars, [mark])
+        return event['onset'], event['end_bar'], event['end_onset']
+
+    assert read(185) == (2, 0, 4)
+    assert read(200) == (2, 1, 0)
+
+
 def test_parallel_hairpins_over_dotted_whole_notes():
     bars = {i: [_bar((100, 0, 6, 1))] for i in range(3)}
     bars[3] = [_bar((100, 0, 2, 1), (160, 2, 2, 1), (201, 4, 2, 1))]
