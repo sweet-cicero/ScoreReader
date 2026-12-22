@@ -711,6 +711,13 @@ class DirectionReferenceTest(unittest.TestCase):
             self.assertEqual(assignments([mark], spans[:-1], paths), [])
             self.assertEqual(assignments([mark], spans, paths[:-2]), [])
 
+    def test_ending_title_above_the_first_note(self):
+        title = dict(mark='repeat', text='3rd Ending', x=88, y=48)
+        result, = assignments([title], self.spans, self.paths)
+        self.assertEqual((result['staff'], result['bar'], result['onset'], result['target_x']), (0, 0, 0, 80))
+        self.assertFalse(assignments([dict(title, x=155)], self.spans, self.paths))
+        self.assertFalse(assignments([dict(title, text='3 times')], self.spans, self.paths))
+
     def test_ritardando_before_a_new_time_signature(self):
         chars = [(ord(c), 0, (150 + i * 3, y), (150 + i * 3, y - 8, 153 + i * 3, y))
                  for y in (60, 165) for i, c in enumerate('rit.')]

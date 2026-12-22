@@ -298,6 +298,48 @@ def _offset(font: str, code: int, mark: str) -> float:
     return 0.0
 
 
+_ENDING_TITLE = re.compile(r'(?:[1-9]\d*(?:st|nd|rd|th)|alternate (?:first|second|third)|ikos) ending'
+                           r'|final refrain:|finale:', re.I)
+
+
+def _ending_titles(spans, clefs):
+    """Find section titles at the start of a staff. Omit the same words in prose."""
+    if not clefs:
+        return
+    for i, span in enumerate(spans):
+        chars, size = span['chars'], span['size']
+        if (not 1 <= len(chars) <= 32 or span['font'] in _FONTS or size <= 0
+                or span.get('type') == 3 or span.get('opacity') == 0):
+            continue
+        # Small capitals and ligatures can require separate print operations.
+        if chr(chars[0][0]).lower() not in '123456789aifﬁ':
+            continue
+        _, y = chars[0][2]
+        for extra in spans[i + 1:i + 5]:
+            part = extra['chars']
+            if (not part or extra['font'] != span['font'] or extra.get('type') == 3 or extra.get('opacity') == 0
+                    or abs(part[0][2][1] - y) > 0.1 * size or abs(part[0][2][0] - chars[-1][3][2]) > 0.2 * size):
+                break
+            chars = [*chars, *part]
+        text = ''.join((' ' if j and c[2][1] - chars[j - 1][2][1] > 0.5 * size else '') + chr(c[0])
+                       for j, c in enumerate(chars))
+        text = ' '.join(text.replace('ﬁ', 'fi').split())
+        if not _ENDING_TITLE.fullmatch(text):
+            continue
+        x0 = min(c[2][0] for c in chars)
+        x1 = max(c[3][2] for c in chars)
+        bottom = chars[-1][2][1]
+        if not 0 <= bottom - y <= 1.5 * size:
+            continue
+        for clef in clefs:
+            height, dx, dy = clef['size'], x0 - clef['x'], clef['y'] - y
+            above = -height < dx < 1.8 * height and height < dy < 2.2 * height
+            beside = 0 < clef['x'] - x1 < 1.5 * height and 0 < dy < 0.75 * height
+            if above or beside:
+                yield dict(_entry('repeat', (x0 + x1) / 2, (y + bottom) / 2 - size * .33, size), text=text)
+                break
+
+
 def _ending_bracket(page, x: float, y: float, size: float) -> bool:
     """Require a long horizontal line and a downward hook at its left end."""
     for path in page.get_cdrawings():
@@ -1251,6 +1293,7 @@ def _page(spans: list[dict], page=None) -> dict:
         else:
             standalone.append(caption)
     marks.extend(standalone)
+    marks.extend(_ending_titles(spans, groups['treble'] + groups['bass']))
     marks.extend(_letter_tempos(spans, tempos))
     marks = [m for m in marks if not m.pop('_check_staff', False) or _above_staff(m, groups)]
     marks.extend(tempos)

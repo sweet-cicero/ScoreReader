@@ -18,7 +18,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from bench.dynamics_reference import _glyph as _level
-from bench.markings_reference import _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
+from bench.markings_reference import _ENDING_TITLE, _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
 
 _NOTE_MARKS = {'accent', 'strong-accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
@@ -1755,6 +1755,19 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
         events = None
         for mark in marks:
             name, x, y = mark['mark'], mark['x'], mark['y']
+            if name == 'repeat' and _ENDING_TITLE.fullmatch(mark.get('text', '')):
+                # The heading can be above the clef or immediately to its left.
+                above = left <= x <= left + 16 * space and top - 6 * space <= y < top - space
+                beside = left - 12 * space < x < left and top <= y <= top + 4 * space
+                if above or beside:
+                    attacks = _events(spans, geometry, staff, short[staff], band=_pitch_band(staves, staff),
+                                      earlier=staves[:staff])
+                    first = next(iter(attacks), None)
+                    if first and first[2:4] == (0, 0) and x - first[0] < 6 * space:
+                        label = {key: mark[key] for key in ('mark', 'x', 'y', 'size', 'text') if key in mark}
+                        found.append(dict(label, staff=index, bar=0, onset=0, voice=1, placement='above',
+                                          target_x=round(first[0], 2), target_y=round(first[1], 2)))
+                continue
             tempo = name in _TEMPO
             later_return = name == 'a-tempo' and index > 0
             if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0
@@ -1858,7 +1871,7 @@ def main() -> int:
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
     counts = Counter()
-    kinds = _NOTE_MARKS if args.notes else _DYNAMICS | _TEMPO
+    kinds = _NOTE_MARKS if args.notes else _DYNAMICS | _TEMPO | {'ritardando', 'repeat'}
     with args.positions.open() as src, args.out.open('x') as dst:
         for line in src:
             row = json.loads(line)

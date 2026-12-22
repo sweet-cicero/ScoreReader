@@ -176,6 +176,20 @@ class ReferenceTest(unittest.TestCase):
             ('repeat', 'Choir: First and third time'), ('repeat', 'Clergy: Second and fourth time')])
         self.assertEqual([m['y'] for m in row['marks']], [73.4, 98.4])
 
+    def test_ending_titles_at_the_start_of_a_staff(self):
+        clef = _run('Maestro', '&', x=50, y=115)
+        words = [_run('Times', 'ﬁ', x=45, y=83, size=10), _run('Times', 'nal ', x=50, y=83, size=10),
+                 _run('Times', 'refrain:', x=70, y=83, size=10)]
+        mark, = _page([clef, *words])['marks']
+        self.assertEqual((mark['mark'], mark['text']), ('repeat', 'final refrain:'))
+        self.assertEqual(_page(words)['marks'], [])
+        self.assertEqual(_page([clef, _run('Times', '3rd Ending', x=285, y=80)])['marks'], [])
+        self.assertEqual(_page([clef, _run('Times', 'Sing the 3rd Ending', x=48, y=80)])['marks'], [])
+        lines = _run('Times', 'Alternate', x=9, y=108, size=10, width=3)
+        lines['chars'] += _run('Times', 'first ending', x=6, y=119, size=10, width=3)['chars']
+        mark, = _page([clef, lines])['marks']
+        self.assertEqual(mark['text'], 'Alternate first ending')
+
     def test_named_endings_need_a_bracket(self):
         page = Mock()
         line = ('l', (50, 80), (175, 80))
