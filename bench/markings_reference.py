@@ -301,6 +301,19 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict]):
         if not (_REPEAT_COUNT.fullmatch(text)
                 or (span['font'].startswith('EZOmega') and (_REPEAT.fullmatch(text) or _REPEAT_FACTOR.fullmatch(text)))):
             return
+    # A single text operation can put the verse number below the stop instruction.
+    chars = span['chars']
+    if chars and chars[0][0] == ord('E') and len(chars) <= 30:
+        size = span['size']
+        text = ''.join((' ' if i and c[2][1] - chars[i - 1][2][1] > 0.5 * size else '') + chr(c[0])
+                       for i, c in enumerate(chars))
+        if (re.fullmatch(r'End here after [Vv]erse [1-9][0-9]?\.?', text)
+                and 0 <= chars[-1][2][1] - chars[0][2][1] <= 1.9 * size
+                and all(b[2][0] - a[3][2] <= size for a, b in zip(chars, chars[1:]))):
+            x = (min(c[2][0] for c in chars) + max(c[3][2] for c in chars)) / 2
+            y = (chars[0][2][1] + chars[-1][2][1]) / 2 - size * 0.33
+            yield dict(_entry('fine', x, y, size), text=text)
+            return
     # A PDF can use a single text operation for the same direction on
     # separate staves. Split at the change in baseline before matching words.
     # On a rotated page the baseline runs vertically. Keep prose punctuation with the preceding word.

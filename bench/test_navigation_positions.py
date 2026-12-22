@@ -164,6 +164,30 @@ class NavigationPositionTest(unittest.TestCase):
         self.assertEqual(expression.vector([word], [_staff(), _staff(220, 1)]), [])
         self.assertEqual(expression.vector([word, *_words('linen', 555, 180)], staves), [])
 
+    def test_end_after_a_numbered_verse(self):
+        from scorereader.abc_export import _marking_abc
+        from scorereader.music import _direction_xml
+
+        bars = [dict(notes=[_note(320), _note(377, 1), _note(425, 2)])]
+        for text, words in [('End here after Verse 5', _words('End here after', 355, 62, 20)
+                             + _words('Verse 5', 355, 78, 20)),
+                            ('End here after verse 2.', _words('End here after verse 2.', 330, 70, 20))]:
+            sign, = expression.vector(words, [_staff()])
+            self.assertEqual(expression.without_markings(words, [sign]), [])
+            event, = markings.attach([_staff()], {0: bars}, [sign])
+            self.assertEqual((event['mark'], event['onset'], event['text']), ('fine', 1, text))
+            self.assertEqual(_marking_abc(event), f'"^{text}"')
+            self.assertIn(f'<words>{text}</words>', _direction_xml(event, Fraction(0), 4))
+
+    def test_end_instruction_needs_a_close_number_above_the_staff(self):
+        first = _words('End here after', 310, 62)
+        for line in [[], _words('Verse 3', 60, 78), _words('Verse 3', 310, 110),
+                     _words('Verse 0', 310, 78), _words('Verse 3 again', 310, 78)]:
+            self.assertEqual(expression.vector(first + line, [_staff()]), [])
+        for y in (60, 170):
+            words = _words('End here after Verse 2', 310, y)
+            self.assertEqual(expression.vector(words, [_staff(110 if y == 170 else 220)]), [])
+
     def test_fine_above_a_closing_repeat(self):
         staves = [_staff(), dict(_staff(220, 1), repeat_edges=[(465, 'repeat_backward')])]
         sign, = expression.vector(_words('Fine', 450, 179), staves)

@@ -147,6 +147,9 @@ _RUBRIC = re.compile(
 )
 
 
+_VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
+
+
 def repeat_rubric(text: str) -> bool:
     return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
                 or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
@@ -161,6 +164,8 @@ def normalize(text: str) -> str | None:
     if text.count('"') == 2 and 'repeat' in text.lower():
         # Keep the source title and spacing for export. Use standard quotation marks only for the lookup.
         text = _quotes(re.sub(' +', ' ', text))
+    if _VERSE_END.fullmatch(text):
+        return 'fine'
     if repeat_rubric(text):
         return 'repeat'
     if re.fullmatch(r'[1-9](?:, [1-9])*:', text):
@@ -838,6 +843,35 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
     return None
 
 
+def _verse_end(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
+    """Keep the verse number with the end instruction, even on a second line."""
+    row = rows[index]
+    if not row or not row[0]['text'].startswith('End'):
+        return None
+    height = row[0]['bottom'] - row[0]['top']
+    text = ' '.join(w['text'] for w in row)
+    if text in ('End here', 'End here after') and index + 1 < len(rows):
+        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+        if (not tail or abs(tail[0]['x0'] - row[0]['x0']) > 1.5 * height
+                or not 0.6 * height < tail[0]['bottom'] - row[0]['bottom'] < 1.9 * height):
+            return None
+        row = row + tail
+        text += ' ' + ' '.join(w['text'] for w in tail)
+    if not _VERSE_END.fullmatch(text) or any(
+            b['x0'] - a['x1'] > 1.5 * height for a, b in zip(row, row[1:])):
+        return None
+    left, right = min(w['x0'] for w in row), max(w['x1'] for w in row)
+    top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+    x, y = (left + right) / 2, (top + bottom) / 2
+    for i, staff in enumerate(staves):
+        lines = staff.get('lines') or staff['rows']
+        space = (lines[4] - lines[0]) / 4
+        if (staff['x0'] <= x <= staff['x1'] and 0.4 * space <= height <= 3 * space
+                and 0 <= lines[0] - bottom <= 5 * space):
+            return dict(mark='fine', text=text, x=x, y=y, staff=i, target_x=x, box=[left, top, right, bottom])
+    return None
+
+
 def _margin_fine(word: dict, staves: list[dict]) -> dict | None:
     """Check for a lowercase Fine in the margin between two choral staves."""
     if word['text'] != 'fine' or not re.search('italic|oblique', word.get('fontname', ''), re.I):
@@ -952,6 +986,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
+        if stop := _verse_end(rows, row_num, staves):
+            marks.append(stop)
+            continue
         if passes := _refrain_passes(row, staves):
             marks.extend(passes)
             # A conducting instruction can follow the closing parenthesis of a numbered heading.

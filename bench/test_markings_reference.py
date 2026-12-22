@@ -688,6 +688,17 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['marks']],
                          ['dal-segno-al-fine', 'allegro', 'ritardando', 'a-tempo'])
 
+    def test_end_after_a_numbered_verse(self):
+        for y in (100, 128, 220):
+            run = _run('Arial', 'End here after' + (' ' if y == 100 else ''), y=100)
+            run['chars'] += _run('Arial', 'Verse 7', x=75 if y == 100 else 0, y=y)['chars']
+            entries = _page([run])['marks']
+            if y == 220:
+                self.assertEqual(entries, [])
+            else:
+                entry, = entries
+                self.assertEqual((entry['mark'], entry['text']), ('fine', 'End here after Verse 7'))
+
     def test_directions_on_multiple_staves(self):
         run = _run('Times', 'D.C. al Fine', y=100)
         run['chars'].extend(_run('Times', 'D.C. al Fine', y=155)['chars'])
