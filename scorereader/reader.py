@@ -8079,8 +8079,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if opp_cols >= 12 and opp_cols >= 0.25 * max(1, tot_cols):
                 letters = {index: [] for index in range(len(staves))}
     if letters and any(letters.values()):
-        from .drone import restore_opening_letters
+        from .drone import restore_opening_letters, without_letter_heads
         restore_opening_letters(layers, letters, clefs)
+        heads = without_letter_heads(heads, letters)
     kept = without_breves(layers, heads, letters)
     _kept_ids = {id(h) for h in kept}
     layers['ocr_breves'] = [dict(h, is_breve=True) for h in heads if id(h) not in _kept_ids]

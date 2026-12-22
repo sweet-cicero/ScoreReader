@@ -97,6 +97,19 @@ def test_repeated_opening_cues_with_one_displaced_sharp():
     assert heads[9]['sign'] == 1
 
 
+def test_an_ison_letter_can_contain_a_false_open_head():
+    from scorereader.drone import without_letter_heads
+
+    glyph = dict(letter='D', x0=90, x1=130, y0=30, y1=58)
+    letters = {i: [dict(head=glyph)] for i in (0, 1)}
+    head = dict(staff=0, place=8, x0=100, x1=122, y0=36, y1=52, from_handdet=True, hollow=True, stems=[])
+    heads = [head, dict(head, staff=1)]
+    assert without_letter_heads(heads, letters) == []
+    for change in (dict(ledgers=[48]), dict(x0=84), dict(stems=[dict(direction='down')]), dict(sign=0)):
+        pair = [head, dict(heads[1], **change)]
+        assert without_letter_heads(pair, letters) == pair
+
+
 def test_low_openings_and_an_ison_change_before_a_written_unison():
     from scorereader.drone import opening_isons
 

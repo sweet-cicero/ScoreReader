@@ -420,6 +420,26 @@ def letter_marks(layers: dict, index: int, clef: str, after: float = 0.0, trace:
     return out
 
 
+def without_letter_heads(heads, letters):
+    """Keep repeated handwritten ison letters out of the notes above the staff."""
+    matches = []
+    for note in heads:
+        if (not note.get('from_handdet') or not note['hollow'] or note['stems'] or note.get('ledgers')
+                or note['place'] < 7 or note.get('dot') or note.get('sign') is not None
+                or note.get('accidental')):
+            continue
+        for mark in letters.get(note['staff'], ()):
+            glyph = mark.get('head', {})
+            if (glyph.get('letter') == 'D' and glyph['x0'] <= note['x0'] < note['x1'] <= glyph['x1']
+                    and glyph['y0'] <= note['y0'] < note['y1'] <= glyph['y1']):
+                matches.append(note)
+                break
+    if len({h['staff'] for h in matches}) < 2:
+        return heads
+    rejected = set(map(id, matches))
+    return [h for h in heads if id(h) not in rejected]
+
+
 def restore_opening_letters(layers, letters, clefs):
     """Check for a repeated ison letter that a text row hides above a staff."""
     space = layers['space']
