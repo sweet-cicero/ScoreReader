@@ -845,7 +845,7 @@ def _without_stem_meters(signs: list[dict], bars, space: float) -> list[dict]:
 
 def _shared_digit(ink: np.ndarray, bold: np.ndarray) -> tuple[int, float]:
     """Read a single large digit between two staves."""
-    scores = _digit_scores(ink, ('2', '3', '4', '5', '6', '8', '9', 'other'))
+    scores = _digit_scores(ink, ('2', '3', '4', '5', '6', '7', '8', '9', 'other'))
     digit = max(scores, key=scores.get, default='other')
     if digit == 'other':
         return 0, 0.0
@@ -1041,7 +1041,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                             continue
                         up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
                         dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
-                        us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
+                        us = _digit_scores(up_m, ('2', '3', '4', '5', '6', '7', 'other'))
                         ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
                         if not us or not ds:
                             continue
@@ -1229,7 +1229,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                             continue
                         up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
                         dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
-                        us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
+                        us = _digit_scores(up_m, ('2', '3', '4', '5', '6', '7', 'other'))
                         ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
                         if not us or not ds:
                             continue
@@ -1406,7 +1406,7 @@ def _add_paired_post_bar_time_signs(layers: dict, ends: list[float], bars: dict,
                                     continue
                                 up_m = keep[ys[0]:max(ys[0] + 1, y_sp - y0), a:b]
                                 dn_m = keep[min(keep.shape[0] - 1, y_sp - y0):ys[-1] + 1, a:b]
-                                us = _digit_scores(up_m, ('2', '3', '4', '5', '6', 'other'))
+                                us = _digit_scores(up_m, ('2', '3', '4', '5', '6', '7', 'other'))
                                 ds = _digit_scores(dn_m, ('2', '4', '8', 'other'))
                                 if not us or not ds or us.get('other', 0.0) > 0.18 or ds.get('other', 0.0) > 0.18:
                                     continue
@@ -1569,8 +1569,8 @@ _SMUFL_DIGITS = {
 }
 VALID_METERS = {
     (2, 2), (3, 2), (4, 2),
-    (2, 4), (3, 4), (4, 4), (5, 4), (6, 4),
-    (3, 8), (6, 8), (9, 8), (12, 8),
+    (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4),
+    (3, 8), (6, 8), (7, 8), (9, 8), (12, 8),
 }
 _DIGIT_HOLES = {'2': 0, '3': 0, '4': 1, '5': 0, '6': 1, '8': 2, '9': 1, '12': 0}
 
@@ -1658,6 +1658,32 @@ def _bridge_staff_rows(free: np.ndarray, ink: np.ndarray, staff: dict,
     return out
 
 
+def _flat_top_five(crop: np.ndarray) -> bool:
+    """A printed five has a flat top, an open upper right corner, and a round base."""
+    h, w = crop.shape
+    return (h >= 12 and w >= 8 and crop[:h // 6].mean(axis=1).max() > 0.75
+            and crop[:h // 4, :w // 4].mean() > 0.55
+            and crop[h // 4:h // 3, w // 2:].mean() < 0.25
+            and crop[h // 2:, 4 * w // 5:].mean() > 0.4)
+
+
+def _seven(crop: np.ndarray) -> bool:
+    """Check the wide top and the narrow diagonal that ends near the center of a seven."""
+    h, w = crop.shape
+    if h < 10 or w < 7 or not 0.5 < w / h < 1.1:
+        return False
+    top = crop[:round(h * 0.28)]
+    middle = crop[round(h * 0.40):round(h * 0.60)]
+    foot = crop[round(h * 0.77):]
+    if top.any(axis=0).mean() < 0.9 or top.mean() < 0.32 or not 0.08 < middle.mean() < 0.4:
+        return False
+    # A two has a wide base. A nine returns to the left edge.
+    xs = np.nonzero(foot)[1]
+    return (len(xs) > 0 and xs.min() > 0.1 * w and xs.max() < 0.83 * w
+            and np.ptp(xs) < 0.55 * w and crop.any(axis=1).mean() > 0.9
+            and np.nonzero(middle)[1].mean() - xs.mean() > 0.075 * w)
+
+
 def _digit_scores(mask: np.ndarray, allowed: tuple[str, ...]) -> dict[str, float]:
     """Scores each allowed time-signature digit using multi-font templates, topology cues, and local TimeNet."""
     norm = _normalize_glyph(mask)
@@ -1686,6 +1712,10 @@ def _digit_scores(mask: np.ndarray, allowed: tuple[str, ...]) -> dict[str, float
     flat_two = holes == 0 and bottom_bar >= 0.85 and mid_right_lower < 0.42
     scores: dict[str, float] = {}
     for digit in allowed:
+        if digit == '7':
+            if _seven(crop_bin):
+                scores[digit] = 0.95
+            continue
         if digit == '12' and aspect < 0.95:
             continue
         if digit != '12' and aspect > 1.45:
@@ -1717,6 +1747,8 @@ def _digit_scores(mask: np.ndarray, allowed: tuple[str, ...]) -> dict[str, float
                 best_t += 0.08
             elif left_mid >= 0.98 and holes >= 1:
                 best_t -= 0.10
+        elif digit == '5' and best_t >= 0.65 and _flat_top_five(crop_bin):
+            best_t += 0.15
         elif digit == '6':
             if left_mid >= 0.95 and holes >= 1:
                 best_t += 0.08
@@ -1747,6 +1779,7 @@ def _digit_scores(mask: np.ndarray, allowed: tuple[str, ...]) -> dict[str, float
         block_override = (
             (best_digit == '4' and tn_label == '3' and bottom_left <= 0.40)
             or (best_digit == '3' and tn_label == '6' and holes == 0 and right_mid >= 0.90 and right_upper >= 0.85)
+            or (best_digit == '5' and tn_label == '6' and _flat_top_five(crop_bin))
             or (best_digit == '4' and best_score >= 0.75 and tn_label == '3')
         )
         if tn_label == best_digit:
@@ -1837,7 +1870,7 @@ def read_meter(layers: dict, staff: dict, sign: dict) -> tuple[tuple[int, int, s
                     return (2, 2, 'cut'), float(sc_cut['cut'])
     upper = _bridge_staff_rows(free, ink, staff, y_top, y_mid, x0, x1)
     lower = _bridge_staff_rows(free, ink, staff, y_mid, y_bot, x0, x1)
-    u_scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '9', '12'))
+    u_scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '7', '9', '12'))
     l_scores = _digit_scores(lower, ('2', '4', '8'))
     if not u_scores or not l_scores:
         return None, 0.0
@@ -1970,7 +2003,7 @@ def _probe_sys0_meter(layers: dict, starts: list[dict], ends: list[float]) -> tu
                     continue
                 up = _bridge_staff_rows(free, ink, staff, gy0, y_split, bx0_s, bx1_s)
                 dn = _bridge_staff_rows(free, ink, staff, y_split, gy1, bx0_s, bx1_s)
-                us = _digit_scores(up, ('2', '3', '4', '5', '6', '9', '12', 'other'))
+                us = _digit_scores(up, ('2', '3', '4', '5', '6', '7', '9', '12', 'other'))
                 ds = _digit_scores(dn, ('2', '4', '8', 'other'))
                 if us.get('other', 0.0) > max_other or ds.get('other', 0.0) > max_other:
                     continue
@@ -2063,7 +2096,7 @@ def _whole_time(layers: dict, staff: dict, clef_end: float) -> dict | None:
         ys, xs = np.nonzero(upper)
         if not ys.size or np.ptp(ys) < 1.5 * space or np.ptp(xs) < 0.55 * space:
             continue
-        scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '9', '12'))
+        scores = _digit_scores(upper, ('2', '3', '4', '5', '6', '7', '9', '12'))
         if scores.get('2', 0) >= 0.65 and max(scores, key=scores.get) == '2':
             return dict(x0=a, x1=b, parsed_meter=(2, 1, None), parsed_conf=min(1.0, scores['2']))
     return None

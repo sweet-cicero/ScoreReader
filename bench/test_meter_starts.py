@@ -8,6 +8,32 @@ from scorereader import meter, starts
 from scorereader.layers import staff_lines
 
 
+def test_five_with_a_closed_lower_loop():
+    ink = np.zeros((48, 34), np.uint8)
+    cv2.rectangle(ink, (1, 0), (27, 9), 1, -1)
+    cv2.rectangle(ink, (1, 6), (6, 22), 1, -1)
+    cv2.ellipse(ink, (16, 31), (13, 13), 0, 0, 360, 1, 7)
+    assert meter._flat_top_five(ink)
+    # A round upper loop closes the open corner.
+    cv2.line(ink, (21, 5), (29, 22), 1, 7)
+    assert not meter._flat_top_five(ink)
+
+
+def test_seven_quarter_and_eighth_signatures():
+    staff = dict(space=20, rows=[10, 30, 50, 70, 90], thick=1)
+    sign = dict(x0=10, x1=55)
+    for bottom in (4, 8):
+        ink = np.zeros((105, 70), np.uint8)
+        cv2.line(ink, (17, 15), (45, 15), 1, 6)
+        cv2.line(ink, (45, 15), (26, 46), 1, 6)
+        cv2.putText(ink, str(bottom), (16, 86), cv2.FONT_HERSHEY_TRIPLEX, 1.5, 1, 3)
+        layers = dict(ink=ink, number_ink=ink, lines=np.zeros_like(ink))
+        assert meter.read_meter(layers, staff, sign)[0] == (7, bottom, None)
+        # A wide foot makes a two, even when the top looks like a seven.
+        cv2.line(ink, (17, 46), (45, 46), 1, 6)
+        assert not meter._seven(ink[12:50, 14:49])
+
+
 def _opening_meter(x, confidence):
     staves = [dict(space=16, x0=0, x1=600, thick=2, system=0, rows=[80 + i * 200 + n * 16 for n in range(5)])
               for i in range(5)]
