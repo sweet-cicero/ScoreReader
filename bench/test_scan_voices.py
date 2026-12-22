@@ -215,6 +215,22 @@ class RestGapTest(unittest.TestCase):
             self.assertEqual(rest_gap_start([self.rest], block, 1, 1, 4), 1)
 
 
+class HeldWholeTest(unittest.TestCase):
+    def test_a_whole_note_completes_the_lower_voice(self):
+        def note(x, place, direction=None, dot=False):
+            stems = [dict(x=x + (5 if direction == 'up' else -5), direction=direction)] if direction else []
+            return dict(cx=x, x0=x - 6, x1=x + 6, place=place, hollow=True, dot=dot,
+                        stems=stems, tails={s['direction']: 0 for s in stems})
+
+        for dotted, place, voice in ((True, -1, 2), (False, -1, 1), (True, 6, 1)):
+            with self.subTest(dotted=dotted, place=place):
+                heads = [note(32, 2, 'up'), note(33, -2, 'down'),
+                         note(80, 5, dot=dotted), note(81, 3, 'down'), note(135, place),
+                         note(190, 4), note(191, 2)]
+                bar, = staff_columns(dict(x0=0, x1=230), heads, [], 10)
+                self.assertEqual(bar[2][0]['voice'], voice)
+
+
 class HeldUnisonTest(unittest.TestCase):
     def setUp(self):
         def note(x, place, direction, hollow=False):

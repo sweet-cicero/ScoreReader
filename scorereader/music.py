@@ -1145,7 +1145,7 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
             # member sharing a column with a moving-voice note of the same length (e.g. a mis-stemmed inner
             # tenor chord note above a sustained bass whole note) belongs to the moving voice, not the held voice.
             if len(columns) >= 2:
-                hold_until: dict[int, tuple[Fraction, float, float]] = {}
+                hold_until: dict[int, tuple[Fraction, Fraction, float, float]] = {}
                 cur_t = {1: Fraction(0), 2: Fraction(0)}
                 for col in columns:
                     notes_c = [ev for ev in col if not ev.get('rest')]
@@ -1153,8 +1153,16 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                         if v_hold not in hold_until:
                             continue
                         v_move = 3 - v_hold
-                        end_h, lo_h, hi_h = hold_until[v_hold]
+                        end_h, span, lo_h, hi_h = hold_until[v_hold]
                         if cur_t[v_move] < end_h:
+                            # A half note and a whole note can fill the span of a dotted whole note.
+                            if len(col) == len(notes_c) == 1 and span == 6 and end_h - cur_t[v_move] == 4:
+                                note = notes_c[0]
+                                if (note['voice'] == v_hold and note['stem_x'] is None and note['length'] == 4
+                                        and note['head'].get('hollow')
+                                        and ((v_hold == 1 and note['place'] < lo_h)
+                                             or (v_hold == 2 and note['place'] > hi_h))):
+                                    note['voice'] = v_move
                             move_evs = [ev for ev in notes_c if ev['voice'] == v_move and not ev['head'].get('hollow')]
                             bad_evs = [
                                 ev for ev in notes_c
@@ -1174,7 +1182,8 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                         cur_t[v] = on_c + v_len
                         whs = [ev for ev in v_evs if not ev.get('rest') and ev['stem_x'] is None and ev['length'] >= Fraction(4)]
                         if whs:
-                            hold_until[v] = (on_c + v_len, min(float(e['place']) for e in whs), max(float(e['place']) for e in whs))
+                            hold_until[v] = (on_c + v_len, v_len, min(e['place'] for e in whs),
+                                             max(e['place'] for e in whs))
                         elif v in hold_until and on_c >= hold_until[v][0]:
                             del hold_until[v]
 
