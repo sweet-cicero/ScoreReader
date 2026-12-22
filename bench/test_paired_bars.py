@@ -18,6 +18,30 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_faded_upper_barline_before_a_natural(self):
+        from scorereader.scan_barlines import restore_signed_bars
+
+        bare = np.zeros_like(self.ink)
+        bare[40:56, 460:462] = 1
+        bare[92:321, 460:462] = 1
+        stroke = dict(x=461, y0=92, y1=320, slim=True, width=2)
+        for case in ('connected', 'no top', 'no bridge', 'stem', 'no accidental', 'separate systems'):
+            with self.subTest(case=case):
+                mask = bare.copy()
+                if case == 'no top':
+                    mask[:58] = 0
+                if case == 'no bridge':
+                    mask[160:200] = 0
+                self.staves[1]['system'] = int(case == 'separate systems')
+                notes = [dict(cx=428, staff=0), dict(cx=492, staff=0, sign=None if case == 'no accidental' else 0)]
+                if case == 'stem':
+                    notes.append(dict(cx=479, staff=1, stems=[dict(x=461)]))
+                bars = {0: [240, 580], 1: [240, 580]}
+                layers = dict(self.layers, bare=mask, strokes=[stroke], _handwritten_page=True)
+                restore_signed_bars(layers, notes, bars)
+                expected = [240, 461, 580] if case == 'connected' else [240, 580]
+                self.assertEqual(bars, {0: expected, 1: expected})
+
     def test_a_beam_touches_the_barline_before_a_held_chord(self):
         from scorereader.scan_barlines import _beam_bar
 

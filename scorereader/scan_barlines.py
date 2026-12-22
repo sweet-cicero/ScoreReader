@@ -786,8 +786,51 @@ def _short_before_chord(bare, staff, notes, edges):
             break
 
 
+def _connected_bars(layers, heads, bars):
+    """Find a faded barline that connects two staves just before an accidental."""
+    bare = layers.get('bare')
+    if bare is None or not layers.get('strokes') or not layers.get('_handwritten_page'):
+        return
+    staves = layers['staves']
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if upper['system'] != lower['system']:
+            continue
+        space = upper['space']
+        top, middle, base = map(round, upper['rows'][::2])
+        start, bottom = map(round, lower['rows'][::4])
+        if space < 10 or top < 0 or base >= start or bottom >= len(bare):
+            continue
+        signed = [n['cx'] for n in heads if n['staff'] == i and n.get('sign') is not None]
+        if not signed:
+            continue
+        for stroke in layers['strokes']:
+            x = round(stroke['x'])
+            if (not stroke.get('slim') or stroke.get('width', space) > 0.22 * space
+                    or not top < stroke['y0'] < base - 0.5 * space
+                    or abs(stroke['y1'] - bottom) > 0.45 * space
+                    or not any(1.25 * space < cx - x < 3 * space for cx in signed)
+                    or any(abs(x - edge) < space for j in (i, i + 1) for edge in bars[j])):
+                continue
+            if any(n['staff'] in (i, i + 1) and (abs(x - n['cx']) < 0.8 * space
+                   or any(abs(x - stem['x']) < 0.35 * space for stem in n.get('stems', ()))) for n in heads):
+                continue
+            radius = round(0.16 * space)
+            band = bare[:, max(0, x - radius):x + radius + 1]
+            if not band.size:
+                continue
+            # Check both ends of the broken stroke and the continuous line between the staves.
+            if (band[top:middle].any(axis=1).mean() >= 0.28
+                    and band[middle:base].any(axis=1).mean() >= 0.55
+                    and band[base:start].any(axis=1).mean() >= 0.8
+                    and band[start:bottom].any(axis=1).mean() >= 0.8):
+                for j in (i, i + 1):
+                    bars[j].append(float(x))
+                    bars[j].sort()
+
+
 def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
     """Find barlines next to accidentals after the reader separates the signs from the notes."""
+    _connected_bars(layers, heads, bars)
     ink, staves = layers['ink'], layers['staves']
     for i, staff in enumerate(staves):
         notes = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
