@@ -16,6 +16,30 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_repeated_eighth_chords_with_opposite_stems(self):
+        for case in ('joined above', 'gap above', 'joined below', 'different pitches', 'longer note'):
+            with self.subTest(case=case):
+                ink = np.zeros((190, 280), np.uint8)
+                heads = []
+                for x in (100, 210):
+                    for place, direction in ((3, 'up'), (1, 'down'), (-1, 'down')):
+                        note = _head(x, place, direction, 1 if place == 1 else None)
+                        note.update(hollow=False, tails={direction: 1})
+                        note['stems'][0]['end'] = 30 if direction == 'up' else 160
+                        heads.append(note)
+                if case == 'longer note':
+                    heads[2]['tails']['down'] = 0
+                if case == 'different pitches':
+                    heads[-1]['place'] -= 1
+                cv2.line(ink, (111, 30), (111, 70 if case == 'gap above' else 90), 1, 3)
+                cv2.line(ink, (89, 90 if case == 'joined below' else 110), (89, 160), 1, 3)
+                scan_chords._repeated_thirds(ink, 20, heads)
+                direction = 'up' if case == 'joined above' else 'down'
+                self.assertEqual(heads[1]['stems'][0]['direction'], direction)
+                self.assertEqual(heads[1]['tails'], {direction: 1})
+                self.assertEqual(heads[1]['sign'], 1)
+                self.assertEqual(heads[2]['stems'][0]['direction'], 'down')
+
     def test_double_whole_notes_must_line_up_on_both_staves(self):
         for case in ('both', 'single', 'missing side', 'no holes', 'metered', 'two systems'):
             with self.subTest(case=case):

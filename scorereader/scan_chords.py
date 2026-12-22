@@ -496,6 +496,47 @@ def _divisi(ink, space, group, rejected):
         head['divisi_voice'] = voice
 
 
+def _repeated_thirds(ink, space, row):
+    """Check which stem reaches the middle head of repeated handwritten triads."""
+    if space < 10:
+        return
+    columns = _columns(row, space)
+    for i, group in enumerate(columns):
+        if len(group) != 3 or any(h['hollow'] or h.get('dot') or len(h['stems']) != 1 for h in group):
+            continue
+        high, middle, low = sorted(group, key=lambda h: h['cy'])
+        up, stem, down = (h['stems'][0] for h in (high, middle, low))
+        if ('end' not in up or up['direction'] != 'up' or down['direction'] != 'down' or stem['direction'] != 'down'
+                or abs(stem['x'] - down['x']) > 0.15 * space
+                or any(h.get('tails', {}).get(h['stems'][0]['direction']) != 1 for h in group)):
+            continue
+        pitches = sorted(round(h['place']) for h in group)
+        if any(q - p != 2 for p, q in pairwise(pitches)):
+            continue
+        # A change of voice can occur at the first note of a new chord.
+        neighbors = columns[max(i - 1, 0):i] + columns[i + 1:i + 2]
+        if not any(sorted(round(h['place']) for h in other) == pitches
+                   and abs(other[0]['cx'] - group[0]['cx']) < 8 * space for other in neighbors):
+            continue
+        # Allow the stem to lean. Require continuous ink on the right and a gap on the left.
+        radius = round(0.25 * space)
+
+        def contact(a, b, x):
+            y = round((a['cy'] + b['cy']) / 2)
+            x = round(x)
+            if y < radius or x < radius or y + radius >= ink.shape[0] or x + radius >= ink.shape[1]:
+                return None
+            return ink[y - radius:y + radius + 1, x - radius:x + radius + 1].mean(axis=0)
+
+        upper = contact(high, middle, up['x'])
+        lower = contact(middle, low, down['x'])
+        if (upper is None or lower is None or np.count_nonzero(upper > 0.95) < 2
+                or lower.max() > 0.9 or lower[radius] > 0.75):
+            continue
+        middle['stems'] = [dict(up, length=middle['cy'] - up['end'])]
+        middle['tails'] = dict(high['tails'])
+
+
 def _breve_positions(ink, staff, x):
     """Read hollow noteheads between two vertical strokes. A staff line can divide a hole."""
     space, middle = staff['space'], staff['rows'][2]
@@ -591,6 +632,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
         for i, staff in enumerate(layers['staves']):
             size = sum(s.get('system') == staff.get('system') for s in layers['staves'])
             row = [n for n in heads if n['staff'] == i]
+            _repeated_thirds(layers['ink'], staff['space'], row)
             if size == 2 and staff.get('number') == 0:
                 peer = [n for n in heads if n['staff'] == i + 1]
                 heads.extend(_reciting_chord(layers['ink'], staff, i, row, peer, bars.get(i, ())))
