@@ -4,7 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
-from scorereader import expression, markings
+from scorereader import expression, markings, rests
 from scorereader.symbols import bar_lines
 
 
@@ -21,6 +21,18 @@ class RestBarlineTest(unittest.TestCase):
     def draw_rest(self):
         points = np.array([(157, 74), (177, 94), (156, 116), (166, 123), (163, 136), (171, 145)])
         cv2.polylines(self.ink, [points], False, 1, 6)
+
+    def test_slur_across_a_line_is_not_a_half_rest(self):
+        block = dict(top=84, bottom=100, x=170, sits=True)
+        self.ink.fill(0)
+        self.ink[97:104] = 1
+        cv2.ellipse(self.ink, (170, 140), (62, 50), 0, 202, 338, 1, 12)
+        self.assertTrue(rests._slur_over_line(self.ink, block, 30))
+        self.ink[107:125, 110:170] = 0
+        self.assertFalse(rests._slur_over_line(self.ink, block, 30))
+        self.ink[84:101, 150:191] = 1
+        self.ink[100:134, 122:127] = 1
+        self.assertFalse(rests._slur_over_line(self.ink, block, 30))
 
     def test_tempo_after_the_rest(self):
         self.draw_rest()

@@ -811,6 +811,33 @@ def _is_tie_arc_belly(box: np.ndarray, cx0: int, cx1: int, space: float) -> bool
     return h_m >= max(h_l, h_r) + 0.05 and b_m >= max(b_l, b_r) + 0.035
 
 
+def _slur_over_line(ink: np.ndarray, block: dict, space: float) -> bool:
+    """Check for a slur whose top looks like a half rest above a staff line."""
+    if space < 12 or not block.get('sits') or block.get('hangs'):
+        return False
+    x = round(block['x'])
+    top, line = block['top'], block['bottom']
+    radius = round(2.25 * space)
+    if (not 0.36 * space <= line - top <= 0.7 * space or x < radius or x + radius >= ink.shape[1]
+            or top < 0 or line + space >= ink.shape[0]):
+        return False
+    for direction in (-1, 1):
+        side = ink[:, x:x + direction * radius:direction]
+        # The arch widens as it approaches the line. A half rest has straight sides.
+        crown = np.flatnonzero(side[top + round(0.08 * space)] == 0)
+        base = np.flatnonzero(side[line - round(0.25 * space)] == 0)
+        if (not len(crown) or not len(base) or crown[0] < 0.25 * space
+                or base[0] - crown[0] < 0.22 * space or base[0] < 0.78 * space):
+            return False
+        # Both arms must continue below the line and move away from the center.
+        arm = side[line + round(0.26 * space):line + round(0.7 * space)]
+        edges = (arm != 0).argmax(axis=1)
+        if (edges.min() < space or edges[-1] - base[0] < 0.3 * space
+                or np.abs(np.diff(edges)).max() > 0.24 * space):
+            return False
+    return True
+
+
 def _block_length(box: np.ndarray, y: int, high: int, rows: list[float], hangs: bool, sits: bool,
                   core_wide: int) -> Fraction:
     """Returns whole-rest (4) or half-rest (2) duration from line attachment and ledger wings."""
@@ -1211,6 +1238,8 @@ def block_rests(layers: dict, ends: list[float], measure: bool = False,
             grey_src = layers.get('grey')
             for i, (r, pr) in enumerate(zip(out, probs_all)):
                 if r.get('bar_peeled'):
+                    if _slur_over_line(ink, r, space):
+                        drop.add(i)
                     continue
                 p_block = float(pr[4] + pr[5])
                 p_noise = float(pr[noise_idx])
