@@ -21,6 +21,33 @@ class UnisonStemTest(unittest.TestCase):
         self.heads = [quarter(100), quarter(190, unison=True)]
         self.bars = {0: []}
 
+    def test_altered_eighth_between_shared_quarters(self):
+        import cv2
+        import numpy as np
+
+        for case in ('both', 'no flag', 'no stem', 'barline', 'different pitch', 'no dot'):
+            with self.subTest(case=case):
+                first = dict(quarter(75, True), dot=case != 'no dot')
+                last = quarter(240, True)
+                if case == 'different pitch':
+                    last.update(place=2, cy=130)
+                eighth = dict(quarter(160), place=-1, cy=160, sign=1, tails={'up': 1},
+                              stems=[dict(direction='up', x=168, end=110, length=50)])
+                notes = [first, eighth, last]
+                bare = self.layers['bare'] = np.zeros((240, 330), np.uint8)
+                if case != 'no stem':
+                    cv2.line(bare, (154, 160), (154, 200), 1, 3)
+                if case != 'no flag':
+                    cv2.line(bare, (154, 198), (170, 186), 1, 4)
+                edges = [195] if case == 'barline' else []
+                restore_unison_stems(self.layers, notes, {0: edges})
+                if case == 'both':
+                    bar, = staff_columns(self.layers['staves'][0], notes, [], 20)
+                    self.assertEqual(sorted((n['voice'], n['length'], n['head']['sign']) for n in bar[1]),
+                                     [(1, .5, 1), (2, .5, 1)])
+                else:
+                    self.assertEqual(eighth['tails'], {'up': 1})
+
     def test_wide_shared_half_before_two_unisons(self):
         head = dict(quarter(100), hollow=True, x0=85, x1=117)
         notes = [head, quarter(190, True), quarter(260, True)]

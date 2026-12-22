@@ -2721,13 +2721,53 @@ def _held_stem(notes, strokes, edges, space):
         _add_upper_stem(head, candidates[0])
 
 
+def _shared_eighth(bare, notes, edges, space):
+    """Check for a lower eighth flag between two notes with opposite stems."""
+    if bare is None or space < 10:
+        return
+    for first, note, last in zip(notes, notes[1:], notes[2:]):
+        if (not first.get('dot') or note.get('dot') or last.get('dot') or note.get('sign') is None
+                or note.get('tails') != {'up': 1} or len(note['stems']) != 1
+                or any(n.get('hollow') for n in (first, note, last))
+                or any(n.get('tails') != {'up': 0, 'down': 0} for n in (first, last))
+                or any(first['cx'] < x < last['cx'] for x in edges)):
+            continue
+        x, y = note['cx'], note['cy']
+        if (not 2 * space < x - first['cx'] < 6 * space or not 2 * space < last['cx'] - x < 6 * space
+                or round(first['place']) != round(last['place'])
+                or abs(round(first['place']) - round(note['place'])) != 1):
+            continue
+        # Require a continuous shaft and a flag that rises to its right.
+        left = round(x - .55 * space)
+        top = round(y + .35 * space)
+        patch = bare[top:round(y + 2.45 * space), left:round(x + 1.25 * space)]
+        if left < 0 or top < 0 or min(patch.shape) < 1.6 * space:
+            continue
+        shaft = patch[:, :round(.55 * space)] != 0
+        rows = np.flatnonzero(shaft.any(axis=1))
+        if (not len(rows) or rows[-1] < 1.35 * space or len(rows) < .90 * rows[-1]
+                or rows[-1] > 1.9 * space):
+            continue
+        end = int(rows[-1])
+        tip = patch[end - round(space):end + 1, round(.6 * space):]
+        yy, xx = np.nonzero(tip)
+        if (len(xx) < .07 * space ** 2 or max(xx) > .78 * space
+                or not np.any((xx > .32 * space) & (yy < .78 * space))
+                or not np.any((xx < .17 * space) & (yy > .48 * space))):
+            continue
+        stem_x = left + round(float(np.median(np.nonzero(shaft)[1])))
+        note['stems'].append(dict(direction='down', x=stem_x, end=top + end, length=top + end - y, lost=True))
+        note['tails']['down'] = 1
+
+
 def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:
-    """Restore detached or faint upper stems where two voices sing in unison."""
+    """Restore detached or faint stems where two voices sing in unison."""
     if not layers.get('_handwritten_page') or not layers.get('strokes'):
         return
     for index, staff in enumerate(layers['staves']):
         space = staff['space']
         notes = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
+        _shared_eighth(layers.get('bare'), notes, bars[index], space)
         _paired_beams(layers, notes, bars[index], space)
         _opening_half(notes, layers['strokes'], bars[index], space)
         _opening_beams(notes, layers, bars[index], space)
