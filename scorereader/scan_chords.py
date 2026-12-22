@@ -496,8 +496,92 @@ def _divisi(ink, space, group, rejected):
         head['divisi_voice'] = voice
 
 
+def _breve_positions(ink, staff, x):
+    """Read hollow noteheads between two vertical strokes. A staff line can divide a hole."""
+    space, middle = staff['space'], staff['rows'][2]
+    left, top = round(x - 1.55 * space), round(middle - 5 * space)
+    if min(left, top) < 0:
+        return []
+    tile = ink[top:round(middle + 5 * space), left:round(x + 1.55 * space)]
+    if tile.shape[0] < 8 * space or tile.shape[1] < 3 * space:
+        return []
+    _, _, boxes, centers = cv2.connectedComponentsWithStats((tile == 0).astype(np.uint8))
+    holes = [(top + cy, w / space, h / space, area / space ** 2)
+             for (a, b, w, h, area), (cx, cy) in zip(boxes[1:], centers[1:])
+             if a and b and a + w < tile.shape[1] and b + h < tile.shape[0]
+             and abs(left + cx - x) < 0.36 * space and 0.32 * space < w < 1.28 * space
+             and 0.08 * space < h < space and area > 0.45 * h * w]
+    found = []
+    for place in range(-8, 9):
+        y = middle - place * space / 2
+        near = [(v - y, w, h, area) for v, w, h, area in holes if abs(v - y) < 0.38 * space]
+        if place % 2:
+            if not any(abs(dy) < 0.17 * space and h > 0.28 and area > 0.12 for dy, _, h, area in near):
+                continue
+        elif not all(any(0.055 * space < sign * dy < 0.35 * space and h < 0.47 for dy, _, h, _ in near)
+                     for sign in (-1, 1)):
+            continue
+        # A breve must have an upright stroke outside each side of the head.
+        block = tile[round(y - top - 0.67 * space):round(y - top + 0.67 * space)]
+        if not block.size:
+            continue
+        offsets = (np.flatnonzero(block.mean(axis=0) >= 0.8) + left - x) / space
+        if all(np.any((0.93 < side * offsets) & (side * offsets < 1.37)) for side in (-1, 1)):
+            found.append((place, float(sum(h[-1] for h in near))))
+    return found
+
+
+def _paired_breves(layers, heads, bars):
+    """Check a column of double whole notes on both staves of an unmetered system."""
+    ink = layers.get('ink')
+    if ink is None or not layers.get('strokes'):
+        return
+    staves = layers['staves']
+    for i, staff in enumerate(staves[:-1]):
+        lower = staves[i + 1]
+        space = staff['space']
+        if (staff.get('number') != 0 or lower.get('number') != 1 or staff['system'] != lower['system']
+                or space < 12 or not 0.9 * space < lower['space'] < 1.1 * space
+                or any(staff['x0'] + 3 * space < e < staff['x1'] - 2 * space
+                       for k in (i, i + 1) for e in bars.get(k, ()))):
+            continue
+        middle = staff['rows'][2]
+        strokes = sorted((s['x'], s['y0'], s['y1']) for s in layers['strokes']
+                         if abs((s['y0'] + s['y1']) / 2 - middle) < 3.6 * space
+                         and s.get('width', space) < 0.3 * space
+                         and 1.1 * space < s['y1'] - s['y0'] < 4.4 * space)
+        previous = -np.inf
+        for j, (a, top, bottom) in enumerate(strokes):
+            for b, y0, y1 in strokes[j + 1:]:
+                if b - a > 2.65 * space:
+                    break
+                x = (a + b) / 2
+                if (b - a < 2.12 * space or x - previous < 2 * space
+                        or max(abs(y0 - top), abs(y1 - bottom)) > 0.45 * space
+                        or not staff['x0'] + 4 * space < x < staff['x1'] - 3 * space):
+                    continue
+                chord = []
+                for k in (i, i + 1):
+                    s = staves[k]
+                    pitches = _breve_positions(ink, s, x)
+                    if len(pitches) != 2 or pitches[1][0] - pitches[0][0] < 2:
+                        break
+                    for place, hole in pitches:
+                        y = s['rows'][2] - place * s['space'] / 2
+                        chord.append(dict(_whole(s, k, x, y, place, hole), breve=True))
+                if len(chord) != 4:
+                    continue
+                old = {id(h) for h in heads if h['staff'] in (i, i + 1) and abs(h['cx'] - x) < 1.4 * space}
+                if any(id(h) in old and (h.get('sign') is not None or h.get('dot')) for h in heads):
+                    continue
+                heads[:] = [h for h in heads if id(h) not in old]
+                heads.extend(chord)
+                previous = x
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
+    _paired_breves(layers, heads, bars)
     if layers.get('grey') is not None and not layers.get('_handwritten_page'):
         for i, staff in enumerate(layers['staves']):
             if staff['space'] >= 12:

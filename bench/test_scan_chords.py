@@ -16,6 +16,39 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_double_whole_notes_must_line_up_on_both_staves(self):
+        for case in ('both', 'single', 'missing side', 'no holes', 'metered', 'two systems'):
+            with self.subTest(case=case):
+                ink = np.zeros((480, 600), np.uint8)
+                staves = [dict(x0=10, x1=580, rows=[mid + 20 * k for k in range(-2, 3)],
+                               number=i, system=i if case == 'two systems' else 0, space=20)
+                          for i, mid in enumerate((120, 350))]
+                strokes = [dict(x=x, y0=105, y1=155, width=3) for x in (157, 203)]
+                for y in (120, 140, 300, 340):
+                    if y >= 300 and case == 'single':
+                        continue
+                    cv2.ellipse(ink, (180, y), (17, 10), 0, 0, 360, 1, -1)
+                    if case != 'no holes':
+                        cv2.ellipse(ink, (180, y), (7, 8), 0, 0, 360, 0, -1)
+                    for x in (157, 203):
+                        if not (case == 'missing side' and x == 203 and y == 300):
+                            cv2.line(ink, (x, y - 14), (x, y + 14), 1, 2)
+                for s in staves:
+                    for y in s['rows']:
+                        ink[y - 1:y + 2] = 1
+                layers = dict(staves=staves, ink=ink, strokes=strokes)
+                original = _head(183, 0)
+                heads = [original]
+                scan_chords._paired_breves(layers, heads, {0: [270]} if case == 'metered' else {})
+                if case != 'both':
+                    self.assertEqual(heads, [original])
+                    continue
+                self.assertEqual([(h['staff'], h['place']) for h in heads], [(0, -2), (0, 0), (1, 1), (1, 5)])
+                for i in (0, 1):
+                    row = [h for h in heads if h['staff'] == i]
+                    column, = staff_columns(staves[i], row, [], 20)[0]
+                    self.assertEqual([e['length'] for e in column], [8, 8])
+
     def test_both_openings_must_confirm_the_reciting_chord(self):
         ink = np.zeros((200, 650), np.uint8)
         row = [_head(60, 0, 'up'), _head(60, -2, 'down'), _head(180, -2, 'up')]
