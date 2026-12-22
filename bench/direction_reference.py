@@ -1772,6 +1772,57 @@ def _tempo_phrase(mark, visible):
     return None
 
 
+def _final_ritardandos(marks, visible, spans, staves, short):
+    """Check two ritardandos after the last eighth note of a system."""
+    words = [m for m in marks if m['mark'] == 'ritardando']
+    if len(words) < 2:
+        return {}
+    endings = {}
+    for i, (top, left, right, space, _, _) in enumerate(staves):
+        for word in words:
+            x, y = word['x'], word['y']
+            if not (right - 3 * space < x < right and top - 4 * space < y < top - .5 * space):
+                continue
+            for run in visible:
+                chars = [c for c in run['chars'] if abs(c[2][1] - y) < .55 * run['size']]
+                if ''.join(chr(c[0]) for c in chars).lower() != 'rit.':
+                    continue
+                start, end = chars[0][2][0], chars[-1][3][2]
+                if abs((start + end) / 2 - x) > .2 * space:
+                    continue
+                lower = {}
+                events = list(_events(spans, staves[i], i, short[i], lower_targets=lower,
+                                      band=_pitch_band(staves, i), earlier=staves[:i]))
+                # An unknown duration can stop the count before the end of the line.
+                low, high = _pitch_band(staves, i)
+                if (events and events[-1][0] < start and not any(
+                        low < b < high and events[-1][0] + space < a < right and chr(code) in _NOTES
+                        for s in spans if s['font'] in _READABLE for code, _, (a, b), _ in s['chars'])):
+                    endings[i] = word, events, lower
+                break
+    labels = {}
+    for i, (word, events, lower) in endings.items():
+        if i + 1 not in endings or len(events) < 2:
+            continue
+        other, peer, _ = endings[i + 1]
+        top, left, _, space, strokes, _ = staves[i]
+        bottom = staves[i + 1][0] + 4 * staves[i + 1][3]
+        if (abs(word['x'] - other['x']) > space
+                or not any(abs(x - left) < space and y <= top + .2 * space and end >= bottom - .2 * space
+                           for x, y, end in strokes)):
+            continue
+        chord, last = events[-2:]
+        # The lower voice of the upper staff moves while the other staff holds its chord.
+        if (chord[5] != 2 or last[5] != 1 or peer[-1][5] != 2 or chord[2:4] != peer[-1][2:4]
+                or abs(chord[0] - peer[-1][0]) > .4 * space or last[2] != chord[2]
+                or last[3] != chord[3] + .5 or (round(last[0], 2), round(last[1], 2)) not in lower
+                or not last[0] < min(word['x'], other['x']) <= last[0] + 3 * space):
+            continue
+        for m, voice in ((word, 2), (other, 1)):
+            labels[id(m)] = dict(text='rit.', voice=voice, bar=last[2], onset=last[3])
+    return labels
+
+
 def _rit_before_meter(mark, visible, geometry, events):
     """Find the last chord under a ritardando before a new time signature."""
     top, _, _, space, *_ = geometry
@@ -1836,6 +1887,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             mark['staff'] += sum(y < staves[mark['staff']][0] for y in images)
         return found
     found = []
+    endings = _final_ritardandos(marks, visible, spans, staves, short)
     for staff, geometry in enumerate(staves):
         top, left, right, space, _, _ = geometry
         index = staff + sum(y < top for y in images)
@@ -1870,6 +1922,10 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
             else:
                 continue
             if name == 'ritardando' or later_return:
+                if placement == 'above' and id(mark) in endings:
+                    label = {k: mark[k] for k in ('mark', 'x', 'y', 'size') if k in mark}
+                    found.append(dict(label, staff=index, placement=placement, **endings[id(mark)]))
+                    continue
                 phrase = _tempo_phrase(mark, visible)
                 if placement == 'above' and (phrase or name == 'ritardando'):
                     # Check both voices when a lower note lasts through the upper entrance.

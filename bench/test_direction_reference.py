@@ -718,6 +718,27 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertFalse(assignments([dict(title, x=155)], self.spans, self.paths))
         self.assertFalse(assignments([dict(title, text='3 times')], self.spans, self.paths))
 
+    def test_two_ritardandos_after_the_last_eighth(self):
+        lower = [_line(20, y, 410, y) for y in range(145, 166, 5)]
+        paths = self.lines + lower + [_line(20, 70, 20, 165)]
+        spans, marks = [], []
+        for y in (70, 145):
+            paths.extend([_line(368, y - 12, 368, y + 5), _line(362, y + 15, 362, y + 31)])
+            spans.extend([_symbol('&', 28, y + 15), _symbol('œ', 365, y + 5), _symbol('œ', 365, y + 15)])
+            chars = [(ord(c), 0, (397 + 3 * i, y - 6), (397 + 3 * i, y - 14, 400 + 3 * i, y - 6))
+                     for i, c in enumerate('rit.')]
+            spans.append(dict(font='Times', size=10, chars=chars))
+            marks.append(dict(mark='ritardando', x=403, y=y - 9))
+        spans.append(_symbol('œ', 390, 85))
+        beam = (362, 99, 387, 101.5)
+        paths.extend([_line(387, 85, 387, 101), dict(type='f', rect=beam, items=[('re', beam)])])
+        labels = assignments(marks, spans, paths)
+        self.assertEqual([(m['staff'], m['voice'], m['onset']) for m in labels], [(0, 2, .5), (1, 1, .5)])
+        self.assertEqual(assignments(marks, spans, paths[:-1]), [])
+        self.assertEqual(assignments(marks[:1], spans, paths), [])
+        self.assertEqual(assignments(marks, spans + [_symbol('œ', 403)], paths), [])
+        self.assertEqual(assignments(marks, spans, [p for p in paths if p['rect'] != (20, 70, 20, 165)]), [])
+
     def test_ritardando_before_a_new_time_signature(self):
         chars = [(ord(c), 0, (150 + i * 3, y), (150 + i * 3, y - 8, 153 + i * 3, y))
                  for y in (60, 165) for i, c in enumerate('rit.')]
