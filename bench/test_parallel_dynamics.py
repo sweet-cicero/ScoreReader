@@ -11,6 +11,31 @@ def _bar(*notes):
     return dict(notes=[dict(x=x, onset=t, length=d, voice=1) for x, t, d in notes])
 
 
+def test_parallel_falls_end_before_the_next_syllable():
+    staves = _staves(4)
+    for staff in staves:
+        staff['lines'] = staff.pop('rows')
+        staff['barlines'] = [10, 175, 315, 460, 580]
+        staff['x1'] = 580
+
+    def read(tip, voices=4):
+        endings = [[(334, 0, 4)], [(334, 0, 2), (400, 2, 2)], [(334, 0, 4)],
+                   [(334, 0, 1), (370, 1, 2), (428, 3, 1)]]
+        bars = {i: [_bar((32, 0, 4)), _bar((192, 0, 2), (254, 2, 2)), _bar(*notes), _bar((482, 0, 4))]
+                for i, notes in enumerate(endings)}
+        marks = []
+        for i in range(voices):
+            y = 75 + 120 * i
+            marks.append(dict(staff=i, x=30, x2=tip, y=y, mark='diminuendo'))
+            marks.append(dict(staff=i, x=470, y=y, mark='p'))
+        result = attach(staves, bars, marks)
+        assert [(m['bar'], m['onset']) for m in result if m['mark'] == 'p'] == [(3, 0)] * voices
+        return [(m['end_bar'], m['end_onset']) for m in result if m['mark'] == 'diminuendo']
+
+    assert read(420) == [(2, 4)] * 4
+    assert read(456) == [(3, 0)] * 4
+
+
 def test_diminuendo_stops_before_separate_level():
     bars = {0: [_bar((80, 0, 4)), _bar((180, 0, 2), (260, 2, 2))]}
     fall = dict(x=100, x2=202, y=75, mark='diminuendo')

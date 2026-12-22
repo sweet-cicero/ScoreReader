@@ -2001,6 +2001,42 @@ def _continued_wedges(events: list, staves: list[dict], bars: dict[int, list[dic
                 break
 
 
+def _separate_choir_level(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
+    """End parallel diminuendos at the release before a new level on the next syllable."""
+    levels = {(i, p.time, side): symbol['x'] for i, symbol, p, _, side, _ in events
+              if symbol['mark'] in LEVELS}
+    groups = {}
+    for j, (i, wedge, first, end, side, space) in enumerate(events):
+        staff = staves[i]
+        if ('rows' in staff or staff.get('system') is None or wedge['mark'] != 'diminuendo'
+                or end is None or end.onset or end.bar - first.bar < 2 or end.rest):
+            continue
+        target = levels.get((i, end.time, side))
+        tip = wedge['x2']
+        if target is None or not any(tip + 3 * space < x < min(target, end.x)
+                                     for x in staff.get('barlines', ())):
+            continue
+        notes = [p for p in anchors[i] if p.bar == end.bar - 1]
+        last = max((p for p in notes if p.voice == first.voice), key=lambda p: p.onset, default=None)
+        if not last or last.rest or any(p.onset + p.length > last.onset + last.length for p in notes):
+            continue
+        release = replace(last, onset=last.onset + last.length, length=Fraction(0), x=tip)
+        key = staff['system'], first.time, release.time, side
+        groups.setdefault(key, []).append((j, i, release, last, space))
+
+    for group in groups.values():
+        if len({i for _, i, *_ in group}) < 3:
+            continue
+        # A moving part must confirm the tip during the sustained notes of the other parts.
+        center = median(p.x for _, _, p, _, _ in group)
+        if (any(abs(p.x - center) > 2 * space for _, _, p, _, space in group)
+                or not any(abs(last.x - p.x) < 2 * space for _, _, p, last, space in group)):
+            continue
+        for j, i, release, _, space in group:
+            _, wedge, first, _, side, _ = events[j]
+            events[j] = i, wedge, first, release, side, space
+
+
 def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anchor]]) -> None:
     """Use parallel attacks to locate shared hairpin tips in a printed system."""
     groups = {}
@@ -3196,6 +3232,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
     _choir_releases(events, staves, anchors)
     _before_tie(events, staves, staff_bars)
     _choir_piano_wedges(events, staves, anchors, staff_bars)
+    _separate_choir_level(events, staves, anchors)
     tips = _opening_tips(events, staves)
     for j, (i, symbol, first, last, side, space) in enumerate(events):
         bars = staff_bars[i]
