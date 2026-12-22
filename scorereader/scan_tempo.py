@@ -453,6 +453,49 @@ def _script_rit(strip, parts, space, left, top, staff):
             break
 
 
+def _large_rit(strip, space, left, top, staff):
+    """Read a large handwritten rit. above the ison letters."""
+    if space < 10 or strip.shape[0] < 4.5 * space:
+        return
+    parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+    dots = [(x + w / 2, y + h / 2) for x, y, w, h, n in parts
+            if 0.29 * space < min(w, h) <= max(w, h) < 0.89 * space
+            and min(w, h) > 0.55 * max(w, h) and n > 0.55 * w * h]
+    if len(dots) < 2:
+        return
+    for x, y, w, h, area in parts:
+        if (not 1.9 * space < h < 3.2 * space or not 0.38 * h < w < 0.78 * h
+                or not 0.27 < area / (w * h) < 0.6 or y < 1
+                or not 2.1 * space < len(strip) - y - h < 4.25 * space):
+            continue
+        # The t has a high crossbar and a continuous vertical stroke.
+        cross = strip[y:y + h, x:x + w]
+        if (cross[h // 5:h // 2].mean(axis=1).max() < 0.77
+                or cross.mean(axis=0).max() < 0.73 or cross[:h // 5].mean() > 0.55
+                or cross[h // 2:3 * h // 4].mean() > 0.56):
+            continue
+        stops = [(u, v) for u, v in dots if 0.12 * h < u - x - w < 0.5 * h and 0.57 * h < v - y < h]
+        points = [(u, v) for u, v in dots if -0.33 * h < u - x < 0.13 * h and 0 < v - y < 0.32 * h]
+        if len(stops) != 1 or len(points) != 1:
+            continue
+        dot, dot_y = points[0]
+        for a, b, c, d, n in parts:
+            if (not 0.62 * h < dot - a < 1.23 * h or not -0.1 * h < b - dot_y < 0.32 * h
+                    or not -0.12 * h < a + c - dot < 0.39 * h or not 0.48 * h < d < 0.89 * h
+                    or not 0.3 < n / (c * d) < 0.61 or abs(b + d - y - h) > 0.24 * h):
+                continue
+            # The r and i share a shoulder. Require both uprights below it.
+            body = strip[b + d // 3:b + 3 * d // 4, a:a + c]
+            cols = np.flatnonzero(body.mean(axis=0) > 0.67)
+            if len(cols) < 2 or np.diff(cols).max() < 0.12 * h or cols[0] > 0.28 * c:
+                continue
+            x0, x1 = left + a, left + round(stops[0][0] + h * 0.1)
+            y0, y1 = top + y, top + y + h
+            yield dict(mark='ritardando', text='rit.', staff=staff, target_x=(x0 + x1) / 2,
+                       x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
+            break
+
+
 def _pencil_rit(grey, space, left, top, staff):
     """Check faint handwriting between a slur and the staff above it."""
     if not grey.size or space < 10:
@@ -542,7 +585,7 @@ def _fractional_tempo(grey, left, top, staff, space):
                 x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
 
 
-def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None):
+def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None, source_ink=None):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
         rows = staff.get('rows') or staff['lines']
@@ -561,6 +604,10 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
         yield from _italic_rit(strip, parts, space, left, top, i)
         if staff.get('thick', 0) >= 0.15 * space:
             yield from _script_rit(strip, parts, space, left, top, i)
+            high = max(0, round(edge - 7 * space))
+            # Removing stems can also erase the vertical stroke of a large t.
+            source = ink if source_ink is None else source_ink
+            yield from _large_rit(source[high:edge, left:round(staff['x1'])], space, left, high, i)
             if read_words and grey is not None and space >= 10:
                 start = max(0, round(staff['x0'] - 1.5 * space))
                 band = grey[top:edge, start:left + round(22 * space)]

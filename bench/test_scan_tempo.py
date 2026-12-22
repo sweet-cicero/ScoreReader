@@ -45,6 +45,31 @@ class TempoTest(unittest.TestCase):
             ink[52:59, 105:112] = 0
             self.assertFalse(list(changes(ink, [staff])))
 
+    def test_large_rit_above_an_ison_letter(self):
+        staff = dict(x0=5, x1=260, rows=[140, 156, 172, 188, 204], thick=4)
+        for case in ('rit', 'no crossbar', 'no period', 'no dot', 'no shoulder', 'low period'):
+            with self.subTest(case=case):
+                ink = np.zeros((240, 280), np.uint8)
+                cv2.line(ink, (113, 48), (114, 84), 1, 6)
+                if case != 'no crossbar':
+                    cv2.line(ink, (105, 60), (124, 60), 1, 5)
+                if case != 'no dot':
+                    cv2.circle(ink, (99, 51), 4, 1, -1)
+                if case != 'no period':
+                    cv2.circle(ink, (138, 105 if case == 'low period' else 79), 4, 1, -1)
+                if case != 'no shoulder':
+                    cv2.line(ink, (68, 55), (72, 82), 1, 6)
+                    cv2.polylines(ink, [np.int32([(69, 65), (78, 59), (93, 60),
+                                                 (90, 77), (100, 72)])], False, 1, 6)
+                cv2.ellipse(ink, (75, 108), (10, 9), 0, 0, 360, 1, 5)
+                from scorereader.expression import _text_ink
+                marks = list(changes(_text_ink(ink, 16), [staff], source_ink=ink))
+                if case == 'rit':
+                    self.assertEqual([m['text'] for m in marks], ['rit.'])
+                    self.assertAlmostEqual(marks[0]['target_x'], 104, delta=3)
+                else:
+                    self.assertFalse(marks)
+
     def test_rising_tempo(self):
         words = [dict(text='Sken', x0=20, x1=85, top=45, bottom=80),
                  dict(text='Fast', x0=95, x1=160, top=25, bottom=60)]
