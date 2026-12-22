@@ -445,12 +445,15 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors):
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
         gap = (other - x) / space
-        if not 0.85 < gap < 1.8 or len(onsets.get(x, ())) != 1 or len(onsets[other]) != 1:
+        if not 0.85 < gap < 2 or len(onsets.get(x, ())) != 1 or len(onsets[other]) != 1:
             continue
         left, right = onsets[x][0], onsets[other][0]
         step = abs(left[0] - right[0]) / space
-        unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap
-        if not unison and (gap >= 1.4 or not 0.4 < step < 1.1):
+        unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap < 1.8
+        # A wide whole note can displace a unison or a second in the moving voice.
+        held = left[1] in (1, 2) and right[1] == 4 and step < .1 and gap > 1.4
+        second = 4 in (left[1], right[1]) and .4 < step < .6 and gap < 1.6
+        if not (unison or held or second) and (gap >= 1.4 or not 0.4 < step < 1.1):
             continue
         # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
         pair = sorted(((x, *left), (other, *right)), key=lambda n: n[1])
@@ -899,6 +902,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif font == 'Maestro' and ((ch == '(' and abs(width - .129) < .002)
                                         or (ch == ')' and abs(width - .163) < .002)):
                 # Parentheses can enclose a pitch cue or a note with two stems.
+                continue
+            elif ((font == 'Anastasia' and ch in '()' and abs(width - .165) < .002)
+                  or (font == 'Petrucci' and ch in ('\uf028', '\uf029') and abs(width - .241) < .002)):
+                # Parentheses can surround an accidental or a note on the same staff.
                 continue
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.

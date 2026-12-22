@@ -741,6 +741,32 @@ class DirectionReferenceTest(unittest.TestCase):
             level, = assignments([self.level], self.spans + [span], self.paths)
             self.assertEqual(level['onset'], 3)
 
+    def test_displaced_whole_note_and_moving_voice(self):
+        from bench.direction_reference import _attacks
+
+        def events(notes, stems):
+            chords = {}
+            attacks = list(_attacks(notes, stems, [], [], 5, True, [], [], targets={}, chords=chords))
+            return [time for _, _, time, _ in attacks], chords
+
+        upper = [(80, 80, 1), (89.2, 80, 4), (110, 75, 2), (140, 77.5, 1)]
+        up = [(83, 63, 80), (113, 58, 75), (143, 60, 77.5)]
+        self.assertEqual(events(upper, up)[0], [0, 1, 3])
+        self.assertEqual(events(upper, [])[0], [])
+        lower = [(80, 80, 4), (87.1, 82.5, 2), (110, 85, 2)]
+        down = [(84.2, 82.5, 100), (107, 85, 103)]
+        self.assertEqual(events(lower, down), ([0, 2], {(80, 80): 1, (87.1, 82.5): 2}))
+        self.assertEqual(events(lower, [(90, 65, 82.5), down[1]])[0], [])
+
+    def test_courtesy_parentheses_leave_the_beat_unchanged(self):
+        for font, code, width, size in [('Petrucci', 0xf028, .241, 10), ('Anastasia', 40, .165, 20)]:
+            brackets = [dict(font=font, size=size, chars=[(code + j, 0, (x, 80), (x, 70, x + size * width, 80))])
+                        for j, x in enumerate((92, 101))]
+            level, = assignments([self.level], self.spans + brackets, self.paths)
+            self.assertEqual(level['onset'], 3)
+            brackets[0]['size'] *= 1.5
+            self.assertEqual(assignments([self.level], self.spans + brackets, self.paths), [])
+
     def test_paired_ison_cues_beside_the_syllable(self):
         cues = [_symbol('W', 94, 85), _symbol('W', 94.5, 95)]
         self.assertEqual(assignments([self.level], self.spans + cues[:1], self.paths), [])
