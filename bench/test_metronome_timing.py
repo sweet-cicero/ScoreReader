@@ -14,6 +14,27 @@ def _speed(x):
     return dict(mark='metronome', text='♩ = 80', x=x, y=75, target_x=x - 10)
 
 
+def test_beat_equation_at_a_double_bar_after_a_completed_phrase():
+    from bench.audit_markings import check_exports
+
+    def read(edges, lyric, rest=0):
+        staff = dict(_staff(), barlines=edges)
+        beat = dict(_speed(178), target_x=155, box=[155, 65, 201, 85], opening=False)
+        pitch = dict(midi=60, step='C', alter=0, octave=4)
+        bars = [dict(notes=[_note(80, 0, 2, **pitch), _note(138, 2, 2, lyrics=[(1, lyric, 'end')], **pitch)],
+                     rests=[], key=0, clef='G'),
+                dict(notes=[_note(234, rest, 1, **pitch)], rests=[_note(216, 0)] if rest else [], key=0, clef='G')]
+        event, = markings.attach([staff], {0: bars}, [beat])
+        if event['bar'] == 1:
+            assert check_exports([bars], {}) == {}
+        return event['bar'], event['onset']
+
+    assert read([200, 205], 'men.') == (1, 0)
+    assert read([200], 'men.') == (0, 2)
+    assert read([200, 205], 'men') == (0, 2)
+    assert read([200, 205], 'men.', 1) == (0, 2)
+
+
 def test_tempo_at_opening_rest():
     bar = dict(notes=[_note(100, 1), _note(140, 2)], rests=[_note(70, 0)])
     result, = markings.attach([_staff()], {0: [bar]}, [_speed(105)])

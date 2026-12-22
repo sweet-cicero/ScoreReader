@@ -205,6 +205,25 @@ def _slurred_count(bars: list[dict], symbol: dict) -> float | None:
     return None
 
 
+def _section_tempo(staff: dict, bars: list[dict], symbol: dict, space: float) -> float | None:
+    """Find the new phrase when a tempo value reaches a double barline."""
+    left, _, right, _ = symbol['box']
+    edges = [x for x in staff.get('barlines', ()) if right - space <= x <= right + space]
+    if len(edges) < 2 or not .2 * space < edges[-1] - edges[0] < space:
+        return None
+    for before, after in zip(bars, bars[1:]):
+        last = max((n['x'] for n in before['notes'] if 'x' in n), default=None)
+        first = min((n['x'] for n in after['notes'] if 'x' in n), default=None)
+        if last is None or first is None or not last < left < edges[0] < edges[-1] < first:
+            continue
+        if not any(n['x'] == last and any(text.endswith(('.', '!', '?')) for _, text, _ in n.get('lyrics') or ())
+                   for n in before['notes'] if 'x' in n):
+            continue
+        if any(n.get('x') == first and n['onset'] == 0 for n in after['notes']):
+            return first
+    return None
+
+
 def _tempo_start(bar: dict, event: dict, mark: str, first: bool, x: float, space: float) -> dict:
     """Check for a heading above an opening rest or a sustained syllable."""
     notes = bar['notes']
@@ -620,6 +639,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                        and 'box' in m and 0 <= left - m['box'][2] <= 5.5 * space
                        and abs(m['y'] - symbol['y']) <= space for m in symbols):
                     symbol = dict(symbol, target_x=staves[i]['x0'])
+                elif side == 'above' and (start := _section_tempo(staves[i], bars, symbol, space)) is not None:
+                    symbol = dict(symbol, target_x=start)
             if mark in ENGLISH_DIRECTIONS and 'lines' in staves[i] and 'box' in symbol:
                 # A tempo phrase after a beat equation can extend over the second note.
                 left = symbol['box'][0]
