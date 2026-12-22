@@ -104,6 +104,28 @@ def test_interior_start_on_a_held_chord_is_not_a_voice_change():
     assert marks[0][3] == release
 
 
+def test_swell_in_the_measure_before_the_final_chord():
+    staff, = _staves(1)
+    staff.update(x1=526, barlines=[10, 248, 524])
+
+    def read(tip=243, target=False, chord_length=4):
+        held = _bar((42, 0, 1, 1), (42, 0, 2, 2), (115, 1, 1, 1),
+                    (180, 2, 2, 1), (180, 2, 2, 2))
+        after = _bar((290, 0, chord_length, 1), (290, 0, chord_length, 2))
+        marks = [dict(staff=0, mark='crescendo', y=166, x=12, x2=103),
+                 dict(staff=0, mark='diminuendo', y=166, x=148, x2=tip)]
+        if target:
+            marks.append(dict(staff=0, mark='p', y=164, x=282))
+        result = attach([staff], {0: [held, after]}, marks)
+        fall = next(m for m in result if m['mark'] == 'diminuendo')
+        return fall['end_bar'], fall['end_onset']
+
+    assert read() == (0, 4)
+    assert read(target=True) == (1, 0)
+    assert read(tip=256) == (1, 0)
+    assert read(chord_length=2) == (1, 0)
+
+
 def test_diminuendo_after_forte_ends_before_the_barline():
     staff, = _staves(1)
     staff['barlines'] = [10, 128, 292]

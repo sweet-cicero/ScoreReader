@@ -1626,13 +1626,23 @@ def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: floa
 
 
 def _fall_before_barline(symbol: dict, first: _Anchor, end: _Anchor, side: str, space: float,
-                         levels: list, staff: dict, points: list[_Anchor]) -> _Anchor:
-    """Keep a diminuendo after a printed level in the measure that contains both ends."""
+                         levels: list, staff: dict, points: list[_Anchor], group: list) -> _Anchor:
+    """Keep the end of a printed swell or a fall after a level in the same measure."""
     if first.rest or end.time != (first.bar + 1, 0) or not staff.get('barlines'):
         return end
     x, tip = symbol['x'], symbol['x2']
     if not any(0 < edge - tip < 2 * space and edge < end.x for edge in staff['barlines']):
         return end
+    # A full swell can end before a sustained closing chord with its own syllable.
+    if (first.onset and end.length >= 4 and first.x + space < tip
+            and any(rise['mark'] == 'crescendo' and place == side and start.bar == first.bar
+                    and not start.onset and stop.time <= first.time and rise['x2'] < x
+                    for rise, start, stop, place, _ in group)
+            and not any(start.time == end.time for _, start, _ in levels)):
+        chord = [p for p in points if p.bar == first.bar and p.time >= first.time]
+        if (len({p.voice for p in chord}) >= 2 and all(not p.rest and p.time == first.time
+                and p.length == first.length for p in chord)):
+            return replace(first, x=tip, onset=first.onset + first.length, length=Fraction(0))
     if not any(position == side and start.time == first.time and 0 < x - level['x'] < 4 * space
                and abs(level['y'] - symbol['y']) < 2 * space for level, start, position in levels):
         return end
@@ -3227,7 +3237,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     first, end = _sung_rise(first, end, symbol, space, anchors[i],
                                             staff_bars[i][first.bar], levels, group)
                 else:
-                    end = _fall_before_barline(symbol, first, end, side, space, levels, staves[i], anchors[i])
+                    end = _fall_before_barline(symbol, first, end, side, space, levels, staves[i], anchors[i], group)
                 end = _tied_target(end, symbol, levels, staff_bars[i], space)
                 end = _held_note_tip(i, symbol, first, end, space, staves, anchors, wedges)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,
