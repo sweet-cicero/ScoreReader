@@ -1331,6 +1331,21 @@ def test_short_stroke_of_a_flat_does_not_add_a_beat():
     assert not list(_sign_fragments([note, part], 32, []))
 
 
+def test_slanted_sharp_with_a_short_stroke_below_the_crossbars():
+    from scorereader.scan_signs import _sign_fragments
+
+    layers = _scene()
+    note = dict(_note(layers, 264, 176, 'up'), sign=1)
+    part = dict(_note(layers, 206, 178, 'down'), x0=183, x1=229, y0=155, y1=199)
+    part['stems'][0].update(x=195, end=223)
+    assert list(_sign_fragments([part, note], 32, [])) == [part]
+    assert not list(_sign_fragments([part, note], 32, [235]))
+    assert not list(_sign_fragments([dict(part, y1=185), note], 32, []))
+    assert not list(_sign_fragments([part, dict(note, sign=-1)], 32, []))
+    part['stems'][0]['end'] = 252
+    assert not list(_sign_fragments([part, note], 32, []))
+
+
 def test_keep_a_note_with_its_own_stem_before_a_sharp():
     from scorereader.scan_signs import _sign_fragments
 

@@ -1474,15 +1474,25 @@ def _sign_fragments(notes, space, edges):
                 or part['hollow'] or note['hollow'] or part.get('dot') or part.get('flag_ink')
                 or len(part['stems']) != 1 or len(note['stems']) != 1
                 or any(part.get('tails', {}).values()) or abs(part['place'] - note['place']) >= 0.6
-                or not 0.45 * space < note['cx'] - part['cx'] < 1.55 * space
+                or not 0.45 * space < note['cx'] - part['cx'] < 2.1 * space
                 or any(part['cx'] < x < note['cx'] for x in edges)):
             continue
         left, right = part['stems'][0], note['stems'][0]
-        if (left['direction'] != 'up' or right['direction'] != 'up'
-                or right['x'] - note['cx'] < 0.27 * space or note['cy'] - right['end'] < 1.8 * space):
+        if (right['direction'] != 'up' or right['x'] - note['cx'] < 0.27 * space
+                or note['cy'] - right['end'] < 1.8 * space):
+            continue
+        offset = (left['x'] - part['cx']) / space
+        if left['direction'] == 'down':
+            # A slanted sharp can look like a large head with a short stem below its crossbars.
+            if (note['sign'] == 1 and -0.55 < offset < 0 and left['end'] - part['cy'] < 1.6 * space
+                    and abs(note['cy'] - part['cy']) < 0.4 * space
+                    and part.get('y1', 0) - part.get('y0', 0) > 1.25 * space
+                    and part.get('x1', 0) - part.get('x0', 0) > 1.15 * space):
+                yield part
+            continue
+        if left['direction'] != 'up' or note['cx'] - part['cx'] >= 1.55 * space:
             continue
         # A flat has a stroke on the left. A crossbar can put the stem of a sharp near the center.
-        offset = (left['x'] - part['cx']) / space
         height = (part['cy'] - left['end']) / space
         if note['sign'] == -1 and offset < -0.35 and height < 2:
             yield part
