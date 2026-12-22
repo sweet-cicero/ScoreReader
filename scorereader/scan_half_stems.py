@@ -154,13 +154,57 @@ def _held_halves(layers, heads, bars, holds):
                 heads.remove(other)
 
 
+def _ledger_halves(layers, heads):
+    """Distinguish a low half note from the ledger line above it and the lyric below it."""
+    remove = set()
+    for head in heads:
+        if (not head.get('hollow') or head.get('sign') is None or head.get('place', 0) > -6.5
+                or head.get('tails') != {'down': 0} or len(head['stems']) != 1):
+            continue
+        i, x, y = head['staff'], head['cx'], head['cy']
+        space = layers['staves'][i]['space']
+        down = head['stems'][0]
+        if not down.get('words') or not 0 <= down['end'] - y < space:
+            continue
+        # Check the long stroke on the right side of the open head.
+        strokes = [s for s in layers.get('strokes', ()) if x - 1.4 * space < s['x'] < x + 1.4 * space
+                   and s['y0'] < y + .6 * space and s['y1'] > y - .6 * space
+                   and s['y1'] - s['y0'] > 1.8 * space]
+        if len(strokes) != 1:
+            continue
+        stroke, = strokes
+        if (not .45 * space < stroke['x'] - x < 1.35 * space
+                or not 2.2 * space < y - stroke['y0'] < 4.3 * space or abs(stroke['y1'] - y) > .75 * space):
+            continue
+        others = [n for n in heads if n['staff'] == i and n is not head and abs(n['cx'] - x) < space]
+        if others:
+            # A second head can come from the junction of the stem and the ledger line.
+            if len(others) != 1:
+                continue
+            other, = others
+            if (other.get('hollow') or other.get('sign') is not None or other.get('tails') != {'up': 0}
+                    or abs(other['place'] + 6) > .2 or not .3 * space < y - other['cy'] < .8 * space
+                    or not any(abs(a - other['cy']) < .2 * space for a in head.get('ledgers', ()))
+                    or not any(abs(s['x'] - stroke['x']) < .25 * space
+                               and abs(s['end'] - stroke['y0']) < .25 * space for s in other['stems'])):
+                continue
+            remove.add(id(other))
+        stem = dict(direction='up', x=stroke['x'], end=stroke['y0'], length=y - stroke['y0'],
+                    marks=[], beam_only=False)
+        head.update(stems=[stem], tails={'up': 0})
+    if remove:
+        heads[:] = [h for h in heads if id(h) not in remove]
+
+
 def recover(layers: dict, heads: list[dict], bars: dict, holds=()) -> None:
     """Check handwritten stems and restore half notes between adjacent half notes."""
     staves = layers['staves']
     if len({s['system'] for s in staves}) != len(staves):
         return
-    if holds and layers.get('_handwritten_page'):
-        _held_halves(layers, heads, bars, holds)
+    if layers.get('_handwritten_page'):
+        _ledger_halves(layers, heads)
+        if holds:
+            _held_halves(layers, heads, bars, holds)
     for head in heads:
         i = head['staff']
         for edge in list(bars.get(i, ())):

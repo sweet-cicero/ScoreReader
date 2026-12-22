@@ -123,6 +123,28 @@ class ScanHalfStemTest(unittest.TestCase):
                     scan_half_stems.remove_line_stems(layers, bars)
                     self.assertIn(edge, bars[0])
 
+    def test_half_below_a_ledger_line_and_above_a_lyric(self):
+        for case in ('open', 'extra', 'chord', 'two stems', 'no lyric', 'short'):
+            with self.subTest(case=case):
+                stroke = dict(x=138, y0=100 if case == 'short' else 68, y1=135)
+                down = dict(direction='down', x=108, end=142, words=case != 'no lyric')
+                half = dict(cx=120, cy=130, staff=0, stems=[down], hollow=True, tails={'down': 0},
+                            ledgers=[120], sign=0, place=-7)
+                heads = [half]
+                if case in ('extra', 'chord'):
+                    heads.append(dict(cx=129, cy=120, staff=0, stems=[dict(x=137, end=68)],
+                                      hollow=False, tails={'up': 0}, sign=1 if case == 'chord' else None, place=-6))
+                strokes = [stroke]
+                if case == 'two stems':
+                    strokes.append(dict(x=108, y0=130, y1=190))
+                layers = dict(staves=[dict(system=0, space=20)], _handwritten_page=True, strokes=strokes)
+                scan_half_stems.recover(layers, heads, {})
+                found = case in ('open', 'extra')
+                self.assertEqual(len(heads), 2 if case == 'chord' else 1)
+                self.assertEqual(half['stems'][0]['direction'], 'up' if found else 'down')
+                self.assertEqual(half['tails'], {'up': 0} if found else {'down': 0})
+                self.assertEqual((half['place'], half['sign']), (-7, 0))
+
     def test_half_note_between_evenly_spaced_half_notes(self):
         for down in (True, False):
             layers, heads, bars = _chant(down=down)
