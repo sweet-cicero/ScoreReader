@@ -1571,14 +1571,15 @@ def _section_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
 def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
                          levels: list, staff: dict, bars: list[dict]) -> _Anchor:
     """Keep a crescendo with the final chord before a change in the voice rhythm."""
-    if (first.rest or not first.onset or end.time != (first.bar + 1, 0) or end.bar >= len(bars)
+    if (first.rest or not first.onset or end.onset or end.bar <= first.bar or end.bar >= len(bars)
             or any(start.time == end.time for _, start, _ in levels)):
         return end
     tip = symbol['x2']
     if not any(0 < edge - tip < 2 * space and edge < end.x for edge in staff.get('barlines', ())):
         return end
-    # The voices must end the bar with a common attack and release.
-    notes = [n for n in bars[first.bar]['notes'] if not n.get('rest') and n.get('length') and 'x' in n]
+    # The crescendo can start in an earlier measure. Check the chord just before the tip.
+    last_bar = end.bar - 1
+    notes = [n for n in bars[last_bar]['notes'] if not n.get('rest') and n.get('length') and 'x' in n]
     voices = {n.get('voice', 1) for n in notes}
     if len(voices) < 2:
         return end
@@ -1588,8 +1589,8 @@ def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: floa
             or max(n['x'] for n in chord) + space >= tip):
         return end
     release = onset + chord[0]['length']
-    if first.onset >= release or any(n['onset'] + n['length'] > release
-                                     for n in [*notes, *bars[first.bar].get('rests', ())]):
+    if first.time >= (last_bar, release) or any(
+            n['onset'] + n['length'] > release for n in [*notes, *bars[last_bar].get('rests', ())]):
         return end
     # The next bar can start with a tie, a single voice or different note lengths.
     after = [n for n in bars[end.bar]['notes'] if not n.get('rest') and not n['onset'] and n.get('length')]
@@ -1599,7 +1600,7 @@ def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: floa
             return end
         if {n.get('voice', 1) for n in after} == voices and len({n['length'] for n in after}) == 1:
             return end
-    return replace(first, x=tip, onset=Fraction(release), length=Fraction(0))
+    return replace(first, x=tip, bar=last_bar, onset=Fraction(release), length=Fraction(0))
 
 
 def _fall_before_barline(symbol: dict, first: _Anchor, end: _Anchor, side: str, space: float,

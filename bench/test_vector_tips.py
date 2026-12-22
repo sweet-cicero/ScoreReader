@@ -15,6 +15,22 @@ def _rise(i, start, stop):
     return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
 
 
+def test_crescendo_across_the_barline_before_a_split_rhythm():
+    staff, = _staves(1)
+    staff.update(barlines=[10, 154, 310, 480], x1=480)
+
+    def read(tip=294, lower=2):
+        start = _bar(*[(x, t, 2, v) for v in (1, 2) for t, x in [(0, 40), (2, 98)]])
+        held = _bar(*[(x, t, d, v) for v in (1, 2) for t, x, d in [(0, 176, 2), (2, 237, 1), (3, 277, 1)]])
+        split = _bar((330, 0, 1, 1), (330, 0, lower, 2), (370, 1, 1, 1))
+        event, = attach([staff], {0: [start, held, split]}, [_rise(0, 119, tip)])
+        return event['bar'], event['onset'], event['end_bar'], event['end_onset']
+
+    assert read() == (0, 2, 1, 4)
+    assert read(lower=1) == (0, 2, 2, 0)
+    assert read(tip=312) == (0, 2, 2, 0)
+
+
 def test_crescendo_before_a_change_of_voice_rhythm():
     staff, = _staves(1)
     staff['barlines'] = [10, 160, 299]
