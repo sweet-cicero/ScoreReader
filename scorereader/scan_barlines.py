@@ -775,7 +775,7 @@ def _short_bar(bare, staff, edges, left, right, max_width):
             continue
         edges.append(mid)
         staff.setdefault('short_barlines', []).append(mid)
-        break
+        return mid
 
 
 def _short_before_chord(bare, staff, notes, edges):

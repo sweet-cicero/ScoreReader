@@ -466,6 +466,48 @@ def _dotted_entry(bare, staff, row):
             yield tip
 
 
+def _pickup_half(layers, staff, row, edges, rests):
+    """Check a wide half note and a short barline before four handwritten quarter notes."""
+    from .scan_barlines import _short_bar
+
+    space = staff['space']
+    if (not edges or not layers.get('strokes') or 'ink' not in layers or 'x0' not in staff
+            or len(staff.get('rows', ())) != 5):
+        return
+    end = min(edges)
+    first = [n for n in row if n['cx'] < end]
+    if (len(first) != 4 or any(n.get('tails') != {'up': 0} or n.get('hollow') or n.get('dot') for n in first)
+            or not 12 * space < first[0]['cx'] - staff['x0'] < 24 * space
+            or any(r['staff'] == first[0]['staff'] and r['x'] < end for r in rests)):
+        return
+    # The opening fills most of the first space above the bottom line.
+    base = staff['rows'][4]
+    a, b = round(staff['x0'] + 3 * space), round(first[0]['cx'] - 3 * space)
+    top, bottom = round(base - 1.5 * space), round(base + 0.6 * space)
+    if a < 0 or top < 0 or bottom > len(layers['ink']):
+        return
+    crop = layers['ink'][top:bottom, a:b]
+    if not crop.size:
+        return
+    regions = cv2.connectedComponentsWithStats((crop == 0).astype(np.uint8))[2][1:]
+    holes = [(a + u + w / 2, top + v + h / 2) for u, v, w, h, area in regions.tolist()
+             if 0 < u < b - a - w and 0 < v < bottom - top - h and area > 0.55 * w * h
+             and 1.4 * space < w < 2.2 * space and 0.35 * space < h < 0.85 * space
+             and abs(top + v + h / 2 - base + 0.5 * space) < 0.17 * space]
+    if len(holes) != 1:
+        return
+    x, y = holes[0]
+    stems = [s for s in layers['strokes'] if 0.85 * space < s['x'] - x < 1.5 * space
+             and 2.4 * space < y - s['y0'] < 3.45 * space and abs(s['y1'] - base) < 0.35 * space
+             and s.get('width', space) < 0.45 * space]
+    if len(stems) != 1 or not 5 * space < first[0]['cx'] - x < 11 * space:
+        return
+    note = _note(staff, first[0]['staff'], x, y, -3, stems[0]['x'], stems[0]['y0'], 0, hollow=True)
+    if _short_bar(layers['bare'], staff, edges, note, first[0], 0.45) is not None:
+        edges.sort()
+        return note
+
+
 def measured(layers, heads, bars, rests):
     """Check handwritten notes where the meter and the ink both support a repair."""
     if 'bare' not in layers:
@@ -480,6 +522,9 @@ def measured(layers, heads, bars, rests):
         row = sorted((h for h in heads if h['staff'] == i), key=lambda n: n['cx'])
         if not any(n.get('sign') is not None for n in row):
             continue
+        if pickup := _pickup_half(layers, staff, row, bars.get(i), rests):
+            heads.append(pickup)
+            row.insert(0, pickup)
         edges = sorted(bars.get(i, ()))
         for a, b in zip(edges, edges[1:]):
             group = [n for n in row if a < n['cx'] < b]

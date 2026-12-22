@@ -6,6 +6,30 @@ import numpy as np
 from scorereader import scan_fragments
 
 
+def test_wide_half_pickup_needs_a_stem_and_a_short_barline():
+    staff = dict(x0=10, rows=[40, 60, 80, 100, 120], space=20, system=0)
+    for case in ('half', 'no stem', 'no opening', 'no barline', 'rest', 'short bar'):
+        ink = np.zeros((200, 680), np.uint8)
+        ink[staff['rows'], :] = 1
+        cv2.ellipse(ink, (185, 110), (19, 9), 0, 0, 360, 1, -1 if case == 'no opening' else 2)
+        bare = np.zeros_like(ink)
+        if case != 'no barline':
+            bare[40:61, 255:261] = 1
+        stems = [] if case == 'no stem' else [dict(x=205, y0=50, y1=121, width=4)]
+        layers = dict(staves=[dict(staff)], bare=bare, ink=ink, strokes=stems)
+        heads = [dict(cx=x, cy=110, staff=0, hollow=False, tails={'up': 0}) for x in (346, 426, 489, 562)]
+        heads[1]['sign'] = 0
+        bars = {0: [540 if case == 'short bar' else 625]}
+        rests = [dict(staff=0, x=173)] if case == 'rest' else []
+        scan_fragments.measured(layers, heads, bars, rests)
+        if case == 'half':
+            assert bars[0] == [257.5, 625]
+            assert len(heads) == 5
+            assert heads[-1]['hollow'] and heads[-1]['from_fragment'] and heads[-1]['place'] == -3
+        else:
+            assert len(heads) == 4 and len(bars[0]) == 1, case
+
+
 def test_melody_with_several_rejected_notes_and_a_possible_drone():
     staff = dict(space=20)
     notes = []
