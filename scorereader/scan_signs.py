@@ -1204,6 +1204,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
             if layers.get('strokes'):
                 fragments.update(id(h) for h in _merged_flats(layers['strokes'], staff, row))
+            fragments.update(id(h) for h in _lyrics_below_half(bare, staff, row, (bars or {}).get(i, ())))
             fragments.update(id(h) for h in _slur_under_chord(row, (bars or {}).get(i, ()), staff['space']))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
@@ -1285,6 +1286,41 @@ def _ledger_thirds(bare, staff, row, edges):
             lower = dict(note, sign=0 if note is b else None, stems=[down], tails={'down': 0})
             _raise_note(lower, staff, low)
             yield lower
+
+
+def _lyrics_below_half(bare, staff, row, edges):
+    """Check for a capital letter on the last line below a dotted half note."""
+    space = staff['space']
+    for note in row:
+        if (not note.get('dot') or not note.get('hollow') or note.get('sign') is None
+                or note['place'] < 5 or len(note['stems']) != 1 or note['stems'][0]['direction'] != 'down'):
+            continue
+        x = note['cx']
+        left = max((edge for edge in edges if edge < x), default=None)
+        right = min((edge for edge in edges if x < edge), default=None)
+        if left is None or right is None:
+            continue
+        others = [n for n in row if n is not note and left < n['cx'] < right]
+        if len(others) != 1:
+            continue
+        part, = others
+        if (not -5 < part['place'] < -4 or part.get('sign') is not None or part.get('hollow')
+                or part.get('dot') or not 0 < x - part['cx'] < 1.5 * space
+                or len(part['stems']) != 1 or part['stems'][0]['direction'] != 'down'
+                or part['stems'][0]['length'] > 2.3 * space or any(part.get('tails', {}).values())):
+            continue
+        # The bottom of each letter must reach the same baseline as the short stroke.
+        start = round(staff['rows'][-1] + .15 * space)
+        col = round(left)
+        crop = bare[start:start + round(3 * space), col:round(min(right, x + 7 * space))]
+        if not crop.size:
+            continue
+        stats = cv2.connectedComponentsWithStats(crop.astype(np.uint8))[2][1:]
+        letters = [(a + col, w) for a, b, w, h, _ in stats if .5 * space < w < 2 * space
+                   and .75 * space < h < 2.5 * space
+                   and abs(start + b + h - part['stems'][0]['end']) < .35 * space]
+        if len(letters) >= 3 and any(a < part['cx'] < a + w for a, w in letters):
+            yield part
 
 
 def _slur_under_chord(row, edges, space):

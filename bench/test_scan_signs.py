@@ -7,6 +7,30 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_capital_letter_under_an_altered_dotted_half():
+    from scorereader.scan_signs import _lyrics_below_half
+
+    bare = np.zeros((240, 600), np.uint8)
+    staff = dict(rows=[40, 60, 80, 100, 120], space=20)
+    part = dict(cx=102, cy=125, place=-4.5, stems=[dict(direction='down', length=34, end=159)])
+    held = dict(cx=122, cy=15, place=6.5, hollow=True, sign=1, dot=True, stems=[dict(direction='down')])
+
+    def found(*other):
+        return list(_lyrics_below_half(bare, staff, [part, held, *other], [50, 420]))
+
+    cv2.ellipse(bare, (102, 140), (11, 19), 0, 0, 360, 1, 3)
+    cv2.circle(bare, (138, 149), 10, 1, 3)
+    assert not found()
+    cv2.circle(bare, (171, 149), 10, 1, 3)
+    assert found() == [part]
+    assert not found(dict(cx=325))
+    part['stems'][0]['end'] = 172
+    assert not found()
+    part['stems'][0]['end'] = 159
+    held['dot'] = False
+    assert not found()
+
+
 def test_short_arc_between_chords_before_a_sharp():
     from scorereader.scan_signs import _slur_under_chord
 
