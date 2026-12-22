@@ -1551,6 +1551,28 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                     break
 
 
+def _fall_before_barline(symbol: dict, first: _Anchor, end: _Anchor, side: str, space: float,
+                         levels: list, staff: dict, points: list[_Anchor]) -> _Anchor:
+    """Keep a diminuendo after a printed level in the measure that contains both ends."""
+    if first.rest or end.time != (first.bar + 1, 0) or not staff.get('barlines'):
+        return end
+    x, tip = symbol['x'], symbol['x2']
+    if not any(0 < edge - tip < 2 * space and edge < end.x for edge in staff['barlines']):
+        return end
+    if not any(position == side and start.time == first.time and 0 < x - level['x'] < 4 * space
+               and abs(level['y'] - symbol['y']) < 2 * space for level, start, position in levels):
+        return end
+    # A printed target on the next downbeat takes precedence over the gap at the barline.
+    if any(position == side and start.time == end.time for _, start, position in levels):
+        return end
+    notes = [p for p in points if p.bar == first.bar and p.voice == first.voice]
+    last = max(notes, key=lambda p: p.onset + p.length, default=None)
+    if (last is None or last.rest or last.onset <= first.onset or last.x + space >= tip
+            or any(p.bar == first.bar and p.onset + p.length > last.onset + last.length for p in points)):
+        return end
+    return replace(last, x=tip, onset=last.onset + last.length, length=Fraction(0))
+
+
 def _rest_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
                   staff: dict, points: list[_Anchor]) -> _Anchor:
     """Keep a wedge before the barline when both measures have rests."""
@@ -3091,6 +3113,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 if symbol['mark'] == 'crescendo':
                     first, end = _sung_rise(first, end, symbol, space, anchors[i],
                                             staff_bars[i][first.bar], levels, group)
+                else:
+                    end = _fall_before_barline(symbol, first, end, side, space, levels, staves[i], anchors[i])
                 end = _tied_target(end, symbol, levels, staff_bars[i], space)
                 end = _held_note_tip(i, symbol, first, end, space, staves, anchors, wedges)
                 start = _vector_start(i, symbol, first, end, side, space, levels, anchors, staves,

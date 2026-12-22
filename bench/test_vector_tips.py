@@ -15,6 +15,26 @@ def _rise(i, start, stop):
     return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
 
 
+def test_diminuendo_after_forte_ends_before_the_barline():
+    staff, = _staves(1)
+    staff['barlines'] = [10, 128, 292]
+
+    def read(tip, start=True, target=False):
+        bars = {0: [_bar((35, 0, 2, 1), (79, 2, 2, 1)), _bar((162, 0, 4, 1))]}
+        marks = [dict(mark='diminuendo', x=49, x2=tip, y=75, staff=0)]
+        if start:
+            marks.append(dict(mark='f', x=23, y=75, staff=0))
+        if target:
+            marks.append(dict(mark='p', x=157, y=75, staff=0))
+        fall = next(m for m in attach([staff], bars, marks) if m['mark'] == 'diminuendo')
+        return fall['end_bar'], fall['end_onset']
+
+    assert read(117) == (0, 4)
+    assert read(117, target=True) == (1, 0)
+    assert read(117, start=False) == (1, 0)
+    assert read(140) == (1, 0)
+
+
 def test_release_before_a_second_rest():
     staves = _staves(2)
     for staff in staves:
