@@ -993,6 +993,21 @@ class DirectionReferenceTest(unittest.TestCase):
         marks = assignments([wedge, next_level], self.spans, self.paths)
         self.assertEqual([m['mark'] for m in marks], ['mf'])
 
+    def test_shared_whole_before_a_divided_entry(self):
+        from bench.direction_reference import _attacks
+
+        chords = [(x, y, 1) for x in (150, 180) for y in (75, 85)]
+        stems = [(153, 60, 75), (147, 85, 100), (183, 60, 75), (177, 85, 100)]
+
+        def beats(first, following, lines=stems):
+            attacks = _attacks([first, *following], lines, [], [], 5, True, [], [], targets={}, chords={})
+            return [q for _, _, q, _ in attacks]
+
+        self.assertEqual(beats((80, 80, 4), chords), [0, 4, 5])
+        self.assertEqual(beats((140, 80, 4), chords), [])
+        self.assertEqual(beats((80, 80, 4), chords[:2]), [])
+        self.assertEqual(beats((80, 80, 4), chords, stems + [(83, 65, 80)]), [])
+
     def test_whole_notes_in_a_long_phrase(self):
         spans = [self.spans[0], _symbol('w', 80), _symbol('w', 80, 85), self.spans[2],
                  _symbol('˙', 110, 85), _symbol('w', 140), _symbol('w', 140, 85)]

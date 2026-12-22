@@ -775,7 +775,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if any((d == 4) != (stem is None) for (_, d), stem in zip(group, stems)):
                 return
         elif group[0][1] == 4:
-            if stems or not together or split:
+            if stems or not together:
+                return
+            # A choir can hold one whole note before both voices enter on separate pitches.
+            if split and (i or targets is None or chords is None or rests or blockers
+                          or len(columns) < 3 or any(len(onsets[a]) != 2 for a in columns[1:3])):
                 return
             if len(onsets) > 1 and (i + 1 == len(columns) or columns[i + 1] - x < 7 * space):
                 return
