@@ -1181,8 +1181,14 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads += thin_heads(layers, heads, bars, ends)
     # A head whose stem the scan lost.
     heads += gone_stems(layers, heads, orphans, symbols['marks'])
-    # A head of a chord that stands where the stem of a read head begins and was left without it.
-    heads += chord_stems(layers, heads, orphans)
+    # The loops of a turn can look like a detached notehead above a downward stem.
+    ornament_marks = ornaments.detect(dict(layers, grey=grey), staves)
+    turns = [m for m in ornament_marks if m['mark'] in ('turn', 'inverted-turn')]
+    candidates = orphans
+    if turns:
+        candidates = [h for h in orphans if not any(h['x0'] <= m['x'] <= h['x1'] and h['y0'] <= m['y'] <= h['y1']
+                                                    for m in turns)]
+    heads += chord_stems(layers, heads, candidates)
     # A hollow head read from its hole; where the copy broke its rim, it replaces the pieces of the rim.
     from_holes = hole_heads(layers, heads, ends, bars, symbols['signs'])
     from_holes = [head for head in from_holes if not any(head is mark for mark in bar_marks(layers, from_holes))]
@@ -10848,7 +10854,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions.extend(articulations.detect(layers, staves, heads))
     directions.extend(paired_breaths)
-    directions.extend(ornaments.detect(scan_layers, staves))
+    directions.extend(ornament_marks)
     printed_marks = markings.attach(staves, staff_bars, directions, ison_letters=letters)
     printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))
     markings.update_notes(note_pairs)

@@ -147,7 +147,22 @@ class OrnamentTest(unittest.TestCase):
                                         pageMarginTop=150))
                 self.assertTrue(toolkit.loadData(score))
                 grey = _render_svg_to_grey(toolkit.renderToSVG(1), 1200)
-                self.assertEqual([m['mark'] for m in _read(grey)], expected)
+                from bench.audit_markings import check_exports, page_marks
+                from bench.check_mark_exports import compare
+
+                staves = drawn_check.find_staves(grey)
+                systems = drawn_check.find_systems(grey, staves)
+                result = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
+                labels = [dict(mark=name, staff=0, bar=0, voice=1, onset=i, placement='above')
+                          for i, name in enumerate(expected)]
+                self.assertCountEqual([{k: m[k] for k in labels[0]} for m in page_marks(result)], labels)
+                abc = {}
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml'], parsed_abc=abc), {})
+                counts, errors = compare(labels, result, abc)
+                self.assertEqual(errors, [])
+                self.assertEqual(counts['both'], len(labels))
+                # The loops of a turn must not add a note to the chord below it.
+                self.assertEqual([(n['step'], n['octave']) for n in result['notes']], [('C', 5)] * len(labels))
 
 
 if __name__ == '__main__':
