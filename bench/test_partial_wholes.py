@@ -39,6 +39,21 @@ class PartialWholeTest(unittest.TestCase):
         self.layers['ink'][270:295] = 0
         self.assertEqual(self.read(), [])
 
+    def test_lower_part_of_the_rim_reaches_the_middle_line(self):
+        ink = self.layers['ink']
+        ink[265:295] = 0
+        cv2.line(ink, (206, 292), (218, 281), 1, 3)
+        note, = self.read()
+        self.assertEqual((note['place'], note['cy']), (0, 280))
+        # A stroke below the line can be part of the damaged staff.
+        ink[265:295] = 0
+        cv2.line(ink, (206, 293), (218, 285), 1, 3)
+        self.assertEqual(self.read(), [])
+        # Keep a shallow stroke separate from a rising notehead rim.
+        ink[265:295] = 0
+        cv2.line(ink, (206, 289), (220, 283), 1, 3)
+        self.assertEqual(self.read(), [])
+
     def test_visible_accidental_or_pitch(self):
         self.assertEqual(self.read([dict(x1=167, staff=5)]), [])
         self.heads[-1]['sign'] = 0

@@ -2975,14 +2975,18 @@ def _rim_in_gap(ink: np.ndarray, staff: dict, x: float, place: int) -> tuple[int
         px, py = centers[k]
         if not (0.08 <= area / space ** 2 <= 0.36 and 0.32 <= w / space <= 0.95
                 and 0.4 <= h / space <= 1.2 and 0.3 <= (px - dx) / space <= 0.95
-                and abs(py - dy) <= 0.2 * space and x0 > dx + 0.1 * space):
+                and x0 > dx + 0.1 * space):
+            continue
+        # Damage can leave only the lower arc. Its upper end must reach the staff line.
+        lower = 0.2 * space < py - dy <= 0.35 * space and y0 <= dy and h >= 0.55 * space
+        if abs(py - dy) > 0.2 * space and not lower:
             continue
         # The right rim rises toward the end of the staff.
         ys, xs = np.nonzero(labels == k)
         if w < 2 or h < 2:
             continue
         slope = np.corrcoef(xs, ys)[0, 1]
-        if np.isfinite(slope) and slope <= -0.5:
+        if np.isfinite(slope) and slope <= (-0.75 if lower else -0.5):
             matches.append((cx - dx + x0, cy - dy + y0, w, h))
     return matches[0] if len(matches) == 1 else None
 
