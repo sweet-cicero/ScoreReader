@@ -686,6 +686,61 @@ def _wide_dot(bare, row, space):
         found[0].update(dot=True, dot_sure=True)
 
 
+def _inner_sixteenth(layers, staff, group):
+    """Find a missing sixteenth under a dotted quarter in a handwritten duet."""
+    from .scan_chords import _lower_dot
+
+    bare, space = layers['bare'], staff['space']
+    first, high, start, following, last, top = group
+    if (start.get('tails') != {'down': 2} or following.get('tails') != {'down': 1}
+            or first.get('tails') != {'down': 1} or last.get('sign') is None
+            or high.get('tails') not in ({'up': 1}, {'up': 0}) or top.get('tails') != {'up': 0}
+            or any(n.get('hollow') or len(n.get('stems', ())) != 1 for n in group)
+            or high['cx'] - first['cx'] > space or top['cx'] - last['cx'] > space
+            or not _lower_dot(bare, high, space)):
+        return
+    # The secondary beam ends on a stem between the two recognized notes.
+    a, b, c, d = [n['stems'][0] for n in (first, start, following, last)]
+    if (any(s.get('x') is None or s.get('end') is None or s['direction'] != 'down' for s in (a, b, c, d))
+            or not 5 * space < c['x'] - b['x'] < 12 * space
+            or max(s['end'] for s in (a, b, c, d)) - min(s['end'] for s in (a, b, c, d)) > 0.45 * space):
+        return
+    strokes = [s for s in layers.get('strokes', ()) if s.get('slim')
+               and b['x'] + 2 * space < s['x'] < c['x'] - 2 * space
+               and abs(s['y1'] - b['end']) < 0.55 * space and s['y1'] - s['y0'] > 2.5 * space]
+    if len(strokes) != 1:
+        return
+    stem = strokes[0]
+    sx, end = round(stem['x']), round(b['end'])
+    ovals = _ovals(bare, staff, sx + 0.6 * space)
+    if len(ovals) != 1:
+        return
+    place, x = ovals[0]
+    y = staff['rows'][2] - place * space / 2
+    if abs(y - stem['y0']) > 0.45 * space:
+        return
+    left, right = round(b['x'] + 0.5 * space), round(sx - 0.5 * space)
+    band = bare[max(0, round(end - 1.25 * space)):round(end + 0.25 * space), left:right]
+    if not band.size:
+        return
+    runs = np.flatnonzero(np.diff(np.r_[False, band.mean(axis=1) > 0.7, False]))
+    if len(runs) != 4:
+        return
+    u, v, w, z = runs
+    if not (0.12 * space < min(v - u, z - w) and 0.22 * space < w - v < 0.85 * space):
+        return
+    # The primary beam continues to the note with the accidental.
+    beam = bare[round(end - 0.45 * space):round(end + 0.25 * space), sx:round(d['x'])]
+    if not beam.size or beam.any(axis=0).mean() < 0.98:
+        return
+    high.update(dot=True, dot_sure=True, tails={'up': 0})
+    last['tails'] = {'down': 1}
+    return dict(staff=start['staff'], staff_ref=staff, place=place, cx=x, cy=y,
+                x0=sx, x1=2 * x - sx, y0=round(y - 0.4 * space), y1=round(y + 0.4 * space),
+                hollow=False, hole=0, dot=False, tails={'down': 2}, ledgers=[], flag_ink=[], from_fragment=True,
+                stems=[dict(direction='down', x=sx, end=end, length=end - y, marks=[], beam_only=False)])
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -718,7 +773,12 @@ def _unbarred(layers, heads, bars, rests):
             continue
         if layers.get('_handwritten_page'):
             for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
-                _handwritten_flags(layers, staff, [h for h in row if low < h['cx'] < x])
+                line = [h for h in row if low < h['cx'] < x]
+                _handwritten_flags(layers, staff, line)
+                for j in range(len(line) - 5):
+                    extra = _inner_sixteenth(layers, staff, line[j:j + 6])
+                    if extra is not None:
+                        heads.append(extra)
         if bars.get(i):
             continue
         if layers.get('_handwritten_page'):

@@ -23,6 +23,37 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_inner_sixteenth_under_a_dotted_quarter(self):
+        staff = dict(space=20, rows=[100, 120, 140, 160, 180])
+        for case in ('complete', 'no dot', 'no head', 'no secondary beam', 'broken beam', 'other stem'):
+            with self.subTest(case=case):
+                bare = np.zeros((300, 570), np.uint8)
+                notes = [head(100, -1, False, 1), head(108, 1, True, 1), head(190, 0, False, 2),
+                         head(370, -1, False, 1), head(460, -2, False), head(464, 0, True)]
+                for n in notes:
+                    n['stems'][0].update(x=n['cx'] - 12, end=210)
+                notes[4]['sign'] = 0
+                if case != 'no dot':
+                    cv2.circle(bare, (130, 130), 4, 1, -1)
+                if case != 'no head':
+                    cv2.ellipse(bare, (280, 130), (11, 7), -29, 0, 360, 1, -1)
+                if case != 'no secondary beam':
+                    bare[192:196, 178:270] = 1
+                bare[206:210, 88:448] = 1
+                if case == 'broken beam':
+                    bare[:, 389:420] = 0
+                bare[130:210, 266:270] = 1
+                stroke = dict(x=268, y0=130, y1=210, slim=True)
+                strokes = [stroke, dict(stroke, x=298)] if case == 'other stem' else [stroke]
+                extra = beams._inner_sixteenth(dict(bare=bare, strokes=strokes), staff, notes)
+                if case == 'complete':
+                    self.assertEqual((extra['place'], extra['tails']), (1, {'down': 2}))
+                    self.assertEqual((notes[1]['dot'], notes[1]['tails'], notes[4]['tails']), (True, {'up': 0}, {'down': 1}))
+                else:
+                    self.assertIsNone(extra)
+                    self.assertFalse(notes[1]['dot'])
+                    self.assertEqual(notes[4]['tails'], {'down': 0})
+
     def test_unison_after_handwritten_quarter_rest(self):
         staff = dict(x0=0, space=20, rows=[100, 120, 140, 160, 180])
         for case in ('both flags', 'plain stem', 'no rest', 'bar', 'low cue', 'no sharp', 'rest present'):
