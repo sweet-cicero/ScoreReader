@@ -15,6 +15,18 @@ class VectorDynamicBarlineTest(unittest.TestCase):
         result, = attach(self.staves, {0: list(bars)}, [mark])
         return result
 
+    def test_diminuendo_over_a_held_chord_before_a_new_section(self):
+        fall = dict(mark='diminuendo', staff=0, x=54, x2=119, y=76)
+        level = dict(mark='p', x=185, y=76)
+        for edges, target in [([160, 165], (0, 3)), ([160], (1, 0)), ([160, 161], (1, 0))]:
+            self.staff['barlines'] = edges + [300]
+            bars = [_bar((50, 0, 3, 1), (50, 0, 3, 2)), _bar((190, 0, 1, 1), (240, 1, 2, 1))]
+            wedge, piano = attach(self.staves, {0: bars}, [fall, level])
+            self.assertEqual((wedge['end_bar'], wedge['end_onset']), target)
+            self.assertEqual((piano['bar'], piano['onset']), (1, 0))
+            stop, = [m for m in bars[target[0]]['dynamics'] if m['mark'] == 'diminuendo-stop']
+            self.assertEqual(stop['onset'], target[1])
+
     def test_level_before_a_forward_repeat(self):
         bars = [_bar((65, 0, 4, 1)), _bar((205, 0, 3, 1))]
         level = dict(mark='mf', x=130, y=76)

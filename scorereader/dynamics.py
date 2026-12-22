@@ -1551,6 +1551,23 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                     break
 
 
+def _section_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                     staff: dict, points: list[_Anchor]) -> _Anchor:
+    """Close a diminuendo on a held chord before a double barline."""
+    if end.onset or end.bar <= first.bar or end.rest:
+        return end
+    tip = symbol['x2']
+    edges = sorted(e for e in staff.get('barlines', ()) if tip < e < end.x)
+    if not edges or not .2 * space < edges[-1] - edges[0] < space:
+        return end
+    held = [p for p in points if p.bar == end.bar - 1]
+    if (not held or any(p.rest or p.onset or p.x >= tip for p in held)
+            or len({p.length for p in held}) != 1):
+        return end
+    # The next section can start with a separate level on the other side of the double barline.
+    return replace(end, bar=end.bar - 1, onset=held[0].length, length=Fraction(0), x=tip)
+
+
 def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
                          levels: list, staff: dict, bars: list[dict]) -> _Anchor:
     """Keep a crescendo with the final chord before a change in the voice rhythm."""
@@ -3165,6 +3182,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                     end = replace(end, voice=first.voice)
                 if symbol['mark'] == 'crescendo':
                     end = _final_chord_release(symbol, first, end, space, levels, staves[i], staff_bars[i])
+                else:
+                    end = _section_release(symbol, first, end, space, staves[i], anchors[i])
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
