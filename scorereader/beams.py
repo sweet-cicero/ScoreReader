@@ -657,6 +657,46 @@ def _under_whole(bare, row, space):
         note['stems'][0].update(marks=[], beam_only=False)
 
 
+def _dot_over_ison(bare, staff, row):
+    """Separate a duration dot from the upright of a double whole note below the melody."""
+    space = staff['space']
+    if len(row) < 3 or len(staff.get('rows', ())) != 5:
+        return
+    first, second = row[:2]
+    if (first.get('tails') != {'up': 0} or second.get('tails') != {'up': 1}
+            or any(n.get('dot') or n.get('hollow') for n in (first, second))
+            or not 5 * space < second['cx'] - first['cx'] < 10 * space
+            or abs(first['cy'] - staff['rows'][4] + 0.5 * space) > 0.22 * space):
+        return
+    x, y = first['cx'], first['cy']
+    top, bottom = round(y - 0.6 * space), round(y + 3 * space)
+    left, right = round(x - 2.2 * space), round(x + 2.4 * space)
+    if left < 0 or top < 0 or right > bare.shape[1] or bottom > len(bare):
+        return
+    boxes = cv2.connectedComponentsWithStats(bare[top:bottom, left:right].astype(np.uint8))[2][1:]
+    parts = [((left + a + w / 2 - x) / space, (top + b - y) / space, w / space, h / space, area / (w * h))
+             for a, b, w, h, area in boxes.tolist() if a and a + w < right - left and b + h < bottom - top]
+    # Identify the left stroke and the head below the bottom line.
+    if not any(-1.9 < u < -1.1 and 0.7 < v < 1.4 and w < 0.65 and 1 < h < 1.8 for u, v, w, h, _ in parts):
+        return
+    if not any(abs(u) < 0.4 and 0.65 < v < 1.2 and 1.35 < w < 2.6 and 0.75 < h < 1.45
+               and 0.28 < fill < 0.75 for u, v, w, h, fill in parts):
+        return
+    for u, v, w, h, fill in parts:
+        if not (1.2 < u < 2 and -0.35 < v < 0.15 and 0.28 < w < 0.72 and 2 < h < 2.9 and fill > 0.28):
+            continue
+        # The dot is wider than the upright. A narrow gap separates the two at the staff line.
+        a, b = round(x + (u - w / 2) * space), round(x + (u + w / 2) * space)
+        profile = bare[round(y - 0.4 * space):round(y + 2.1 * space), a:b].sum(axis=1)
+        cap = profile[:round(0.95 * space)]
+        gap = profile[round(0.95 * space):round(1.25 * space)]
+        stem = profile[round(1.35 * space):]
+        if ((cap > 0.28 * space).sum() > 0.25 * space and gap.min() < 0.1 * space
+                and np.all(stem > 0) and cap.max() > 1.4 * np.median(stem)):
+            first.update(dot=True, dot_sure=True)
+            return
+
+
 def _wide_dot(bare, row, space):
     """Check a dot beyond a wide flag when an eighth and a sixteenth fall short of a beat."""
     if (len(row) < 2 or any(h.get('hollow') or len(h.get('tails', ())) != 1 for h in row)
@@ -775,6 +815,7 @@ def _unbarred(layers, heads, bars, rests):
             for low, x in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                 line = [h for h in row if low < h['cx'] < x]
                 _handwritten_flags(layers, staff, line)
+                _dot_over_ison(layers['bare'], staff, line)
                 for j in range(len(line) - 5):
                     extra = _inner_sixteenth(layers, staff, line[j:j + 6])
                     if extra is not None:

@@ -23,6 +23,27 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_ison_upright_that_touches_a_duration_dot(self):
+        staff = dict(space=20, rows=[100, 120, 140, 160, 180])
+        for case in ('dot', 'no head', 'no dot', 'no gap', 'quarter', 'no left stroke', 'other pitch'):
+            with self.subTest(case=case):
+                bare = np.zeros((300, 420), np.uint8)
+                notes = [head(100, -1 if case == 'other pitch' else -3, True),
+                         head(240, -4, True, 0 if case == 'quarter' else 1), head(337, -3, True)]
+                if case != 'no head':
+                    cv2.ellipse(bare, (100, 201), (17, 9), 0, 0, 360, 1, 3)
+                if case != 'no left stroke':
+                    bare[188:216, 67:71] = 1
+                bare[184:217, 130:135] = 1
+                if case != 'no dot':
+                    cv2.circle(bare, (133, 173), 5, 1, -1)
+                    bare[174:188, 132:133] = 1
+                if case == 'no gap':
+                    bare[174:188, 130:135] = 1
+                beams._dot_over_ison(bare, staff, notes)
+                self.assertEqual(notes[0]['dot'], case == 'dot')
+                self.assertFalse(notes[1]['dot'])
+
     def test_inner_sixteenth_under_a_dotted_quarter(self):
         staff = dict(space=20, rows=[100, 120, 140, 160, 180])
         for case in ('complete', 'no dot', 'no head', 'no secondary beam', 'broken beam', 'other stem'):
