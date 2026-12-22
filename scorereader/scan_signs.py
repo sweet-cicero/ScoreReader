@@ -1363,9 +1363,43 @@ def _displaced_thirds(bare, row, space):
         low.update(stems=[down], tails={'down': 0})
 
 
+def _split_upper_head(bare, row, note, space):
+    """Check whether a second detector gave the upper head the stem of the lower note."""
+    if (note.get('sign') is None or note.get('tails') != {'down': 0} or note.get('hollow')
+            or note.get('dot') or len(note.get('stems', ())) != 1):
+        return None
+    x, y = note['cx'], note['cy']
+    others = [n for n in row if n is not note and abs(n['cx'] - x) < 0.55 * space]
+    if len(others) != 2 or any(n.get('hollow') or n.get('dot') or n.get('sign') is not None
+                               or len(n.get('stems', ())) != 1 for n in others):
+        return None
+    upper, lower = sorted(others, key=lambda n: n['cy'])
+    if (upper.get('tails') != {'up': 0} or not upper['stems'][0].get('orphan_symnet')
+            or lower.get('tails') != {'down': 0} or abs(upper['cy'] - y) > 0.25 * space
+            or not 0.8 * space < lower['cy'] - y < 1.7 * space):
+        return None
+    down, other = note['stems'][0], lower['stems'][0]
+    if (abs(down['end'] - other['end']) > 0.3 * space or abs(down['x'] - other['x']) > 0.5 * space
+            or not _outer_stem(bare, lower, space, 'down', reach=1.4)):
+        return None
+    # Check the upstem above the head. A small gap can separate the two.
+    stem = upper['stems'][0]
+    if not x < stem['x'] < x + 1.3 * space or y < 2.5 * space:
+        return None
+    strip = bare[round(y - 2.4 * space):round(y - space),
+                 round(stem['x'] - 0.2 * space):round(stem['x'] + 0.2 * space)]
+    if strip.size and np.count_nonzero(strip, axis=0).max() >= 1.2 * space:
+        note.update(stems=upper['stems'], tails=upper['tails'])
+        return upper
+    return None
+
+
 def _signed_overlaps(bare, row, space):
     """Check two detections of a handwritten note with an accidental."""
     for note in row:
+        if duplicate := _split_upper_head(bare, row, note, space):
+            yield duplicate
+            continue
         if (not note.get('from_handdet') or note.get('sign') is None or note['hollow'] or note.get('dot')
                 or note.get('tails') != {'down': 0} or len(note['stems']) != 1
                 or not note['stems'][0].get('handdet_stem')):

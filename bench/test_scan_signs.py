@@ -1215,6 +1215,26 @@ def test_detached_downstem_below_a_displaced_third(hollow):
     assert read(True, -30)[1] == {'up': 0}
 
 
+def test_flat_on_an_upper_chord_note_with_a_detached_stem():
+    from scorereader.scan_signs import _signed_overlaps
+
+    layers = _scene()
+    ink = layers['bare']
+    note = dict(_note(layers, 176, 128, 'down'), sign=-1)
+    upper = _note(layers, 188, 128, 'up')
+    lower = _note(layers, 176, 160, 'down')
+    upper['stems'][0]['orphan_symnet'] = True
+    note['stems'][0]['end'] = lower['stems'][0]['end']
+    ink[176:241, 155:158] = 1
+    row = [note, lower, upper]
+    assert not list(_signed_overlaps(ink, row, 32))
+    ink[49:102, 207:210] = 1
+    assert not list(_signed_overlaps(ink, [note, upper], 32))
+    assert list(_signed_overlaps(ink, row, 32)) == [upper]
+    assert note['tails'] == {'up': 0}
+    assert lower['tails'] == {'down': 0}
+
+
 def test_check_the_ink_before_splitting_a_signed_unison():
     from scorereader.scan_signs import _signed_overlaps
 
