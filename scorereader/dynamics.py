@@ -2860,7 +2860,7 @@ def _sung_level(first: _Anchor, points: list[_Anchor], bars: list[dict], symbol:
 
 
 def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, points: list[_Anchor],
-                          staff: dict, bar: dict, changing: bool = False) -> _Anchor:
+                          staff: dict, bar: dict, changing: bool = False, *, aligned: bool = False) -> _Anchor:
     """Use voice 1 for a shared attack or one line with downward stems."""
     current = [p for p in points if p.bar == first.bar]
     if first.rest or not current:
@@ -2880,6 +2880,12 @@ def _vector_dynamic_voice(first: _Anchor, last: _Anchor | None, side: str, point
         if any(not p.rest and p.onset < first.onset < p.onset + p.length for p in upper) and any(
                 n.get('voice') == 2 and n['onset'] == first.onset and n.get('lyric')
                 and any(c.isalpha() for c in n['lyric']) for n in bar['notes']):
+            return first
+        # The opening must line up with a lower note. The wedge continues into the next measure.
+        if (aligned and last and last.bar == first.bar + 1 and last.onset and last.voice == 2 and not last.rest
+                and any(not p.rest and p.onset < first.onset < p.onset + p.length for p in upper)
+                and {n.get('voice', 1) for n in bar['notes'] if n['onset'] <= first.onset
+                     and any(c.isalpha() for c in n.get('lyric') or '')} == {2}):
             return first
         # A passing eighth can mark the last half of a syllable that both voices release together.
         if (last and last.bar == first.bar and first.length == Fraction(1, 2)
@@ -3092,7 +3098,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                                 for p in anchors.get(i - 1, ())))
                 if not solo:
                     first = _vector_dynamic_voice(first, last, side, anchors[i], staves[i], bars[first.bar],
-                                                  changing=last is not None or mark in WORDS)
+                                                  changing=last is not None or mark in WORDS,
+                                                  aligned=abs(symbol['x'] - first.x) <= 0.5 * space)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
         if 'pass_number' in symbol:

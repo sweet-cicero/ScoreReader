@@ -14,6 +14,21 @@ def _note(x, onset, length, voice=1, **kwargs):
 
 
 class VoiceTests(unittest.TestCase):
+    def test_wedge_on_the_moving_part_across_the_barline(self):
+        for voice, x in ((1, 149), (2, 149), (None, 149), (2, 157)):
+            with self.subTest(lyric=voice, x=x):
+                notes = [_note(70, 0, 4), *[_note(82 + j * 33, j, 1, 2) for j in range(4)]]
+                if voice:
+                    notes[voice - 1]['lyric'] = 'Sing'
+                following = [_note(235 + j * 39, j, 1, part) for j in range(4) for part in (1, 2)]
+                bars = {0: [dict(notes=notes), dict(notes=following)]}
+                mark = dict(mark='diminuendo', x=x, x2=351, y=70)
+                event, = attach([_staff(100, barlines=[10, 211, 490])], bars, [mark])
+                self.assertEqual((event['bar'], event['onset'], event['end_bar'], event['end_onset']), (0, 2, 1, 3))
+                self.assertEqual(event['voice'], 2 if voice == 2 and x == 149 else 1)
+                for bar in bars[0]:
+                    self.assertEqual([m['voice'] for m in bar['dynamics']], [event['voice']])
+
     def test_lyric_under_a_whole_note(self):
         notes = [_note(80, 0, 4), _note(80, 0, 2, 2), _note(160, 2, 1, 2), _note(200, 3, 1, 2)]
         for text, voice in (('rep', 2), ('', 1)):
