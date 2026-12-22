@@ -520,6 +520,37 @@ def _zigzag_quarter(bare, staff, left, right):
                     length=Fraction(1), hand_zig=True)
 
 
+def opening_quarter(bare, staff, first):
+    """Look for a thick handwritten quarter rest between the clef and the accidental."""
+    space, mid = staff['space'], staff['rows'][2]
+    left = max(0, round(staff['x0'] + 4.5 * space))
+    right, top = round(first['cx'] - 2.5 * space), round(mid - 2.8 * space)
+    if top < 0 or not 2 * space < right - left < 12 * space:
+        return
+    patch = bare[top:round(mid + 2.6 * space), left:right]
+    if not patch.size:
+        return
+    _, ids, boxes, _ = cv2.connectedComponentsWithStats(patch)
+    found = []
+    for k, (x, y, w, h, area) in enumerate(boxes[1:].tolist(), 1):
+        if (not x or x + w >= patch.shape[1] or not space < w < 1.55 * space
+                or not 3.1 * space < h < 4.1 * space or not 0.48 < area / (w * h) < 0.78
+                or abs(top + y - staff['rows'][0]) > 0.45 * space):
+            continue
+        # A narrow first stroke turns right. The two lower strokes touch on a thick copy.
+        ink = ids[y:y + h, x:x + w] == k
+        tip, elbow, body, tail = np.array_split(ink, 4)
+        if (not 0.18 < tip.mean() < 0.5 or min(elbow.mean(), body.mean(), tail.mean()) < 0.54
+                or np.nonzero(elbow)[1].mean() - np.nonzero(tip)[1].mean() < 0.06 * space
+                or ink[-1].sum() > 0.65 * w):
+            continue
+        found.append(dict(x=left + x + w / 2, x0=left + x, x1=left + x + w,
+                          top=top + y, bottom=top + y + h, middle=(top + y + h / 2 - mid) / space,
+                          kind='quarter', length=Fraction(1), hand_zig=True))
+    if len(found) == 1:
+        return found[0]
+
+
 def before_accidentals(layers, staff, index, row, rests):
     """Find a rest that separates a note and a printed accidental on an unbarred staff."""
     for a, b in zip(row, row[1:]):

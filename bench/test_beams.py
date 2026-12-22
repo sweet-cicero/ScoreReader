@@ -23,6 +23,39 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_unison_after_handwritten_quarter_rest(self):
+        staff = dict(x0=0, space=20, rows=[100, 120, 140, 160, 180])
+        for case in ('both flags', 'plain stem', 'no rest', 'bar', 'low cue', 'no sharp', 'rest present'):
+            with self.subTest(case=case):
+                bare = np.zeros((245, 460), np.uint8)
+                a, b = head(250, -3, False, 1), head(355, -2, False, 1)
+                cue = head(252, 5 if case == 'low cue' else 8, False)
+                cue['hollow'] = True
+                cue['stems'][0]['end'] = 102
+                if case != 'no sharp':
+                    a['sign'] = 1
+                for note in (a, b):
+                    x = note['cx'] + 12
+                    cv2.line(bare, (x, 100), (x, note['cy']), 1, 5)
+                    if note is a or case != 'plain stem':
+                        cv2.line(bare, (x + 15, 117), (x + 15, 154), 1, 6)
+                if case == 'bar':
+                    bare[100:178, 142:152] = 1
+                elif case != 'no rest':
+                    pts = [(141, 100), (145, 100), (160, 124), (154, 142),
+                           (161, 164), (150, 173), (136, 162), (140, 144), (139, 123)]
+                    cv2.fillPoly(bare, [np.int32(pts)], 1)
+                rests = [dict(staff=0, x=150)] if case == 'rest present' else []
+                found = beams._opening_flags(bare, staff, [cue, a, b], rests)
+                if case == 'both flags':
+                    self.assertIs(found, cue)
+                    self.assertEqual([r['length'] for r in rests], [1])
+                    self.assertEqual([n['tails'] for n in (a, b)], [{'up': 1, 'down': 1}] * 2)
+                else:
+                    self.assertIsNone(found)
+                    self.assertEqual([n['tails'] for n in (a, b)], [{'down': 1}] * 2)
+                    self.assertEqual(len(rests), int(case == 'rest present'))
+
     def test_a_slur_below_a_natural_and_a_beam(self):
         for case in ('beam', 'no beam', 'down stem', 'wide head', 'no natural'):
             with self.subTest(case=case):

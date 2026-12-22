@@ -394,6 +394,46 @@ def _right_stem(bare, note, space):
         return a + pos, top + int(stop[-1]) + 1
 
 
+def _opening_flags(bare, staff, row, rests):
+    """Check a high ison letter above two unison eighths after an opening rest."""
+    from .rests import opening_quarter
+
+    if len(row) < 3:
+        return
+    first, cue = sorted(row[:2], key=lambda h: h.get('place', 0))
+    second = row[2]
+    space = staff['space']
+    if (first.get('sign') != 1 or not cue.get('hollow') or cue.get('sign') is not None
+            or cue.get('tails') != {'down': 0} or len(cue.get('stems', ())) != 1
+            or not 6.5 < cue['place'] < 9.5 or abs(cue['cx'] - first['cx']) > 0.4 * space
+            or abs(cue['stems'][0].get('end', -1) - staff['rows'][0]) > 0.5 * space
+            or not 3 * space < second['cx'] - first['cx'] < 8 * space
+            or any(r['staff'] == first['staff'] and r['x'] < first['cx'] for r in rests)):
+        return
+    stems = []
+    for note in (first, second):
+        if (note.get('hollow') or note.get('dot') or note.get('tails') != {'down': 1}
+                or not -4.5 < note['place'] < -1.5):
+            return
+        stem = _right_stem(bare, note, space)
+        if not stem:
+            return
+        x, y = stem
+        flag = bare[round(y + 0.8 * space):round(y + 2.8 * space),
+                    round(x + 0.4 * space):round(x + 1.4 * space)]
+        if (not flag.size or flag.mean() < 0.27 or flag.mean(axis=0).max() < 0.73
+                or flag[:, -1].mean() > 0.25):
+            return
+        stems.append(dict(direction='up', x=x, end=y, length=note['cy'] - y, marks=[], beam_only=False))
+    rest = opening_quarter(bare, staff, first)
+    if rest:
+        rests.append(dict(rest, staff=first['staff']))
+        for note, stem in zip((first, second), stems):
+            note['stems'].insert(0, stem)
+            note['tails']['up'] = 1
+        return cue
+
+
 def _natural_beam(bare, row, space):
     """Check a natural above a lower quarter note for two beamed melody notes."""
     for i, first in enumerate(row):
@@ -683,6 +723,9 @@ def _unbarred(layers, heads, bars, rests):
             continue
         if layers.get('_handwritten_page'):
             tips = {id(h) for h in _natural_beam(layers['bare'], row, staff['space'])}
+            cue = _opening_flags(layers['bare'], staff, row, rests)
+            if cue:
+                tips.add(id(cue))
             if tips:
                 heads[:] = [h for h in heads if id(h) not in tips]
                 row = [h for h in row if id(h) not in tips]
