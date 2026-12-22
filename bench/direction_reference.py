@@ -946,6 +946,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves = []
+    upper_rests = []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
@@ -1084,6 +1085,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 symbols.append((center, y, sign))
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
+            elif ch == 'Œ' and font in _READABLE and abs(y - top + space) < 0.15 * space:
+                upper_rests.append(center)
             # A dot can change a duration. Other known marks leave the rhythm unchanged.
             elif kind in _NOTE_MARKS and kind != 'staccato':
                 continue
@@ -1156,6 +1159,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if len(pitches) == 2 and abs(pitches[0][1] - pitches[1][1]) > .75 * space:
                     chords.update((a, b, 8) for a, b in pitches)
                     continue
+            # At the opening rest, the breve gives the ison pitch while the melody waits.
+            if (not joined and not split and not pair and notes and 3 * space < notes[0][0] - x < 10 * space
+                    and any(a == x and abs(b - bottom - space) < .2 * space for a, b in full_breves)
+                    and any(start < a < end and d == 1 and abs(a - x) < 2.6 * space for a, d in rests)):
+                continue
             reach = (3 if pair else 2.7) * space
             if joined or split or not any(abs(a - x) < reach and d in (1, 2) for a, _, d in notes):
                 limits.append(max(start, x - 1.4 * space))
@@ -1203,6 +1211,16 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             limits.append(x - 1.4 * space)
         signs = [s for s in symbols if start < s[0] < end]
+        for x in upper_rests:
+            if not start < x < end:
+                continue
+            # The melody can start with a quarter rest above a whole ison on the lower ledger line.
+            if (not joined and not split and len(notes) >= 2 and notes[0][2] == 4
+                    and abs(notes[0][0] - x) < .5 * space and abs(notes[0][1] - bottom - space) < .2 * space
+                    and notes[1][2] == 1 and 2 * space < notes[1][0] - notes[0][0] < 8 * space):
+                pauses.append((x, 1))
+            else:
+                limits.append(x)
         if not joined and any(d == 2 for _, _, d in notes):
             notes = list(_chant_halves(notes, strokes, space, ison_targets))
         if not split and not joined and any(d == 4 for _, _, d in notes):

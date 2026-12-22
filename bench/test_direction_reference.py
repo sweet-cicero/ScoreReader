@@ -942,6 +942,28 @@ class DirectionReferenceTest(unittest.TestCase):
             brackets[0]['size'] *= 1.5
             self.assertEqual(assignments([self.level], self.spans + brackets, self.paths), [])
 
+    def test_quarter_rest_above_a_whole_ison(self):
+        whole = _symbol('ϖ', 52, 95)
+        rest = _symbol('Œ', 51, 65)
+        initial = dict(self.level, x=80)
+        words = self.spans + [rest, whole]
+        result, = assignments([initial], words, self.paths)
+        self.assertEqual(result['onset'], 1)
+        for others in ([rest], [rest, _symbol('ϖ', 52, 85)], [rest, _symbol('ϖ', 62, 95)]):
+            self.assertEqual(assignments([initial], self.spans + others, self.paths), [])
+        connector = _line(20, 70, 20, 135)
+        self.assertEqual(assignments([initial], words, self.paths + [connector]), [])
+
+    def test_quarter_rest_beside_a_breve_ison(self):
+        cue = _symbol('W', 40, 95)
+        cue['chars'] = [(ord('W'), 0, (34, 95), (34, 85, 45.88, 95))]
+        spans = self.spans + [cue]
+        self.assertEqual(assignments([self.level], spans, self.paths), [])
+        for x in (38, 51):
+            result, = assignments([self.level], spans + [_symbol('Œ', x, 80)], self.paths)
+            self.assertEqual(result['onset'], 4)
+        self.assertEqual(assignments([self.level], spans + [_symbol('Œ', 65, 80)], self.paths), [])
+
     def test_paired_ison_cues_beside_the_syllable(self):
         cues = [_symbol('W', 94, 85), _symbol('W', 94.5, 95)]
         self.assertEqual(assignments([self.level], self.spans + cues[:1], self.paths), [])

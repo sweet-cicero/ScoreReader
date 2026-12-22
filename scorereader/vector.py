@@ -3846,7 +3846,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                             and abs(dot['y'] - sign['y']) < 0.7 * staff['gap'] for dot in dots)):
                         dotted_halves.setdefault(index, {})[x] = offset
                     # A whole rest can delay an entry by four quarters or fill a silent bar.
-                    if length < 4 and abs(offset) < 0.55:
+                    # A quarter rest can sit above the staff when an ison is on the lower ledger line.
+                    over_ison = (width == 1 and length == 1 and abs(offset + 3) < .2
+                                 and any(h['staff'] == index and h.get('whole')
+                                         and abs(h['cx'] - x) < .5 * staff['gap']
+                                         and abs(h['cy'] - staff['middle'] - 3 * staff['gap']) < .2 * staff['gap']
+                                         for h in heads))
+                    if length < 4 and (abs(offset) < 0.55 or over_ison):
                         centered.setdefault(index, {})[x] = length
                     elif length == 4 and abs(offset) <= 1.1:
                         whole_rests.setdefault(index, []).append(x)
@@ -4584,14 +4590,20 @@ def _separate_last_sixteenth(bar, gap):
             bar[i:i + 1] = [[first], [second]]
 
 
-def _verse_ison(cue: dict, following: list[dict], gap: float) -> bool:
-    """Keep each verse number with its first syllable when the number sits below an ison."""
-    if len(following) != 1 or following[0]['stem_x'] is None or following[0]['x'] - cue['x'] >= 3 * gap:
+def _verse_ison(cue: dict, following: list[dict], gap: float, rests=()) -> bool:
+    """Keep each verse number or choir label with the first syllable after an ison."""
+    # A rest leaves more space between the label and the first sung note.
+    pause = any(abs(x - cue['x']) < 2.6 * gap for x in rests)
+    if not cue['head'].get('breve') and not pause:
+        return False
+    if (len(following) != 1 or following[0]['stem_x'] is None
+            or following[0]['x'] - cue['x'] >= (10 if pause else 3) * gap):
         return False
     numbers = {i: t for i, t, _ in cue['head'].get('lyrics_all', ())}
     head = following[0]['head']
     words = head.get('lyrics_all', ())
-    if (not numbers or not all(re.fullmatch(r'\d+\.', t) for t in numbers.values())
+    pattern = r'\d+\.|\((?:all|[mw]|men|women)\)' if pause else r'\d+\.'
+    if (not numbers or not all(re.fullmatch(pattern, t, re.I) for t in numbers.values())
             or not numbers.keys() <= {i for i, _, _ in words}):
         return False
     head['lyrics_all'] = [(i, f'{numbers[i]} {t}' if i in numbers else t, kind) for i, t, kind in words]
@@ -4736,11 +4748,12 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 found.append(dict(low, x=anchor['x']))
                 column.remove(low)
                 continue
+            if (not place and len(column) == 1 and low['head'].get('whole')
+                    and _verse_ison(low, following, gap, rests)):
+                found.append(low)
+                column.clear()
+                continue
             if len(column) == 1 and low['head'].get('breve'):
-                if not place and _verse_ison(low, following, gap):
-                    found.append(low)
-                    column.clear()
-                    continue
                 if (place and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
                         and len(bar[place - 1]) == 1):
                     previous = bar[place - 1][0]

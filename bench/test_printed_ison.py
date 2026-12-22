@@ -10,6 +10,28 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_entry_labels_under_an_ison_with_a_rest(self):
+        for breve, labels, x in [(False, ['(All)', '(W)'], 80), (True, ['3.', '4.'], 91)]:
+            cue = _event(80, whole=True, place=-6, lyric=labels[0])
+            cue['head'].update(breve=breve, lyrics_all=[(i, s, 'single') for i, s in enumerate(labels, 1)])
+            first = _event(121, lyric='We')
+            first['head']['lyrics_all'] = [(1, 'We', 'single'), (2, 'When', 'single')]
+            bar = [[cue], [first], [_event(144)]]
+            self.assertEqual(_drones([bar], [], 5), [[]])
+            (mark,), = _drones([bar], [x], 5)
+            self.assertEqual(mark['place'], -6)
+            self.assertEqual(bar[0], [first])
+            self.assertEqual(first['head']['lyrics_all'],
+                             [(1, labels[0] + ' We', 'single'), (2, labels[1] + ' When', 'single')])
+
+    def test_keep_a_sung_syllable_below_a_whole_note(self):
+        for label in ['(Ah)', 'The']:
+            cue = _event(80, whole=True, place=-6, lyric=label)
+            cue['head']['lyrics_all'] = [(1, label, 'single')]
+            first = _event(118, lyric='word')
+            first['head']['lyrics_all'] = [(1, 'word', 'single')]
+            self.assertEqual(_drones([[[cue], [first]]], [80], 5), [[]])
+
     def test_ison_after_a_unison_starts_with_the_syllable(self):
         for count in (1, 2):
             shared = _event(80)
