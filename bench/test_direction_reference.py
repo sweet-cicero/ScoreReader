@@ -186,6 +186,21 @@ class DirectionReferenceTest(unittest.TestCase):
             blocked = self.spans + [_symbol(symbol, 120)]
             self.assertEqual(assignments([breath], blocked, self.paths, notes=True), [])
 
+    def test_paired_commas_before_the_first_chord_on_a_new_system(self):
+        lines = [_line(20, y + i, 410, y + i) for y in (70, 140, 210, 280) for i in range(0, 21, 5)]
+        bars = [_line(20, y, 20, y + 90) for y in (70, 210)]
+        stems = [_line(x - 3, 90, x - 3, 106) for x in (355, 385)]
+        spans = [_symbol('&', 28, y + 15) for y in (70, 140, 210, 280)]
+        spans += [_symbol('w', 355, 75), _symbol('˙', 355, 90), _symbol('˙', 385, 90), _symbol('œ', 80, 220)]
+        marks = [dict(mark='breath-mark', x=x, y=207) for x in (64, 68)]
+        paths = lines + stems + bars
+        found = assignments(marks, spans, paths, notes=True)
+        self.assertEqual([(m['x'], m['staff'], m['voice'], m['onset']) for m in found],
+                         [(64, 0, 2, 2), (68, 0, 2, 2)])
+        self.assertEqual(assignments(marks[:1], spans, paths, notes=True), [])
+        self.assertEqual(assignments(marks, spans, lines + stems, notes=True), [])
+        self.assertEqual(assignments(marks, spans + [_symbol('Œ', 402)], paths, notes=True), [])
+
     def test_pause_inside_a_staff_does_not_change_later_onsets(self):
         spans = self.spans + [_symbol(',', 90, 71)]
         breath = dict(mark='breath-mark', x=90, y=71)

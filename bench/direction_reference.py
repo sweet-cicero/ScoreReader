@@ -1224,6 +1224,40 @@ def _note_positions(spans: list[dict]):
                 yield (x + box[2]) / 2, y, 'head'
 
 
+def _opening_breath(mark, marks, spans, symbols, geometry, short, staff):
+    """Verify a double breath before the first note of a new two-staff system."""
+    if staff < 2 or staff + 1 >= len(geometry):
+        return None
+    for index in (staff - 2, staff):
+        top, left, _, space, lines, _ = geometry[index]
+        bottom = geometry[index + 1][0] + 4 * geometry[index + 1][3]
+        if not any(abs(x - left) < space and abs(start - top) < .3 * space and abs(end - bottom) < .3 * space
+                   for x, start, end in lines):
+            return None
+    x, y = mark['x'], mark['y']
+    if not any(m['mark'] == 'breath-mark' and .45 < abs(x - m['x']) / space < 1.4
+               and abs(y - m['y']) < .25 * space for m in marks):
+        return None
+    entry = min((sx for sx, sy, _ in symbols if top - 3 * space < sy < top + 7 * space), default=None)
+    if entry is None or not .6 * space < entry - x < 5 * space:
+        return None
+    prior = staff - 2
+    top, _, right, space = geometry[prior][:4]
+    lower = {}
+    events = list(_events(spans, geometry[prior], prior, short[prior], lower_targets=lower,
+                          band=_pitch_band(geometry, prior), earlier=geometry[:prior]))
+    if not events:
+        return None
+    last, pitch, bar, time, _, count = events[-1]
+    if (count != 1 or not 0 < right - last < 10 * space
+            or any(sx > last + .25 * space and top - 3 * space < sy < top + 7 * space
+                   for sx, sy, _ in symbols)):
+        return None
+    voice = 2 if (round(last, 2), round(pitch, 2)) in lower else 1
+    return dict(mark='breath-mark', x=x, y=y, staff=prior, bar=bar, onset=time,
+                voice=voice, placement='above', size=mark.get('size', 4 * space))
+
+
 def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short) -> list[dict]:
     symbols = list(_note_positions(spans))
     staves = [(g[:4], list(_events(spans, g, i, short[i], band=_pitch_band(geometry, i), earlier=geometry[:i])))
@@ -1236,6 +1270,14 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
         rows = [(i, g, events) for i, (g, events) in enumerate(staves)
                 if g[1] <= x <= g[2] + g[3] and abs((y - g[0]) / g[3] - 2) < 7
                 and (mark.get('shape') != 'upbow' or y < g[0] + 1.25 * g[3])]
+        if name == 'breath-mark' and not mark.get('shape'):
+            # The two commas can also fall within range of the preceding bass staff.
+            opening = [i for i, (top, _, _, gap), _ in rows if 0 < top - y < 2 * gap]
+            if len(opening) == 1:
+                prior = _opening_breath(mark, marks, spans, symbols, geometry, short, opening[0])
+                if prior:
+                    labels.append(prior)
+                    continue
         if len(rows) != 1:
             continue
         staff, (top, _, _, space), events = rows[0]
