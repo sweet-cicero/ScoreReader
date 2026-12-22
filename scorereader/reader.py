@@ -9486,7 +9486,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _ledger_mod.restore_upper_halves(layers, heads, bars, all_rests)
     _ledger_mod.restore_sharp_half(layers, heads, bars, all_rests)
     from . import scan_half_stems
-    scan_half_stems.recover(layers, heads, bars)
+    scan_half_stems.recover(layers, heads, bars, holds)
     from . import beams as _beams_mod
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs

@@ -8,6 +8,18 @@ from scorereader.fermatas import fermatas
 
 
 class FermataTest(unittest.TestCase):
+    def test_a_melody_and_a_drone_end_together_under_one_dome(self):
+        from scorereader.markings import scan_holds
+
+        staff = dict(system=0, rows=[80, 100, 120, 140, 160])
+        hold = dict(x=212, top=40, bottom=67, dome=True)
+        for onset in (1, 2):
+            melody = dict(x=199, voice=1, length=2, onset=onset)
+            drone = dict(x=213, voice=2, length=4, onset=0, fermata=True)
+            bars = {0: [dict(notes=[melody, drone])]}
+            mark, = scan_holds([staff], bars, [hold], {0: [hold]})
+            self.assertEqual((mark['voice'], mark['onset']), (1, 2) if onset == 2 else (2, 0))
+
     def test_dot_touches_the_arch_above_and_below_a_staff(self):
         ink = np.zeros((255, 420), np.uint8)
         staff = dict(x0=5, x1=410, rows=[80, 100, 120, 140, 160])

@@ -22,6 +22,60 @@ def _chant(down=False, barline=False, filled=False):
     return dict(ink=ink, staves=[staff]), heads, {0: [15, 149 if down else 171, 305]}
 
 
+def _held(cue=False):
+    ink = np.zeros((201, 361), np.uint8)
+    rows = [40, 60, 80, 100, 120]
+    y = 90 if cue else 120
+    for line in rows:
+        cv2.line(ink, (10, line), (350, line), 1, 2)
+    cv2.ellipse(ink, (220, y), (25, 10), -5, 0, 360, 1, 4)
+    cv2.line(ink, (244, y - 54), (244, y + 3), 1, 5)
+    staff = dict(system=0, rows=rows, space=20)
+    stroke = dict(slim=True, x=244, y0=y - 54, y1=y + 3)
+    heads = [dict(staff=0, cx=x, hollow=False, stems=[dict(direction='up')]) for x in (70, 130)]
+    down = dict(direction='down', x=193, end=y + 19, words=(140, 155))
+    wide = dict(staff=0, cx=216, cy=y, x0=191, x1=247, hollow=True, stems=[down], tails={'down': 0})
+    heads.append(wide)
+    if cue:
+        wide.update(stems=[dict(direction='up', x=244, end=y - 54)], tails={'up': 0})
+        heads.append(dict(wide, cx=228, x0=215, x1=239, from_handdet=True, tails={'down': 0},
+                          stems=[dict(direction='down', x=231, end=y + 50)]))
+        heads.append(dict(wide, cx=231, cy=y + 40, stems=[], tails={}))
+    return dict(ink=ink, staves=[staff], strokes=[stroke], _handwritten_page=True), heads, [dict(
+        dome=True, x=224, bottom=30)]
+
+
+class HeldHalfTest(unittest.TestCase):
+    def test_a_short_pencil_line_cannot_replace_the_melody_stem(self):
+        layers, heads, holds = _held()
+        scan_half_stems.recover(layers, heads, {0: []}, holds)
+        self.assertEqual(heads[2]['stems'][0]['x'], 244)
+        self.assertEqual(heads[2]['tails'], {'up': 0})
+
+    def test_one_wide_half_and_a_separate_drone_cue(self):
+        layers, heads, holds = _held(cue=True)
+        scan_half_stems.recover(layers, heads, {0: []}, holds)
+        self.assertEqual(len(heads), 4)
+        self.assertAlmostEqual(heads[2]['cx'], 220, delta=1)
+        self.assertEqual(heads[3]['cx'], 231)
+
+    def test_keep_independent_stems_and_closed_heads(self):
+        for case in ('bar', 'filled', 'no cue', 'left stem', 'mixed voices'):
+            with self.subTest(case=case):
+                layers, heads, holds = _held(cue=True)
+                if case == 'filled':
+                    cv2.ellipse(layers['ink'], (220, 90), (25, 10), -5, 0, 360, 1, -1)
+                if case == 'no cue':
+                    heads.pop()
+                if case == 'left stem':
+                    heads[3]['stems'][0]['x'] = 216
+                if case == 'mixed voices':
+                    heads[1]['stems'][0]['direction'] = 'down'
+                count = len(heads)
+                scan_half_stems.recover(layers, heads, {0: [244] if case == 'bar' else []}, holds)
+                self.assertEqual(len(heads), count)
+
+
 class ScanHalfStemTest(unittest.TestCase):
     def test_a_solo_half_note_can_stop_short_of_the_opposite_line(self):
         for down in (False, True):

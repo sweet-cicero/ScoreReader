@@ -846,6 +846,13 @@ def complete_holds(staves: list[dict], staff_bars: dict, staff_holds: dict) -> N
                 continue
             bar, seed = min(near, key=lambda pair: abs(pair[1]['x'] - x))
             notes = [n for n in bar['notes'] if not n.get('rest')]
+            # A whole note under a wide melody note can lie closer to the center of the dome.
+            if len(system) == 1 and hold['dome'] and seed.get('voice') == 2 and seed['length'] == 4:
+                melody = [n for n in notes if n.get('voice') == 1 and n['length'] == 2
+                          and n['onset'] == seed['onset'] + 2 and abs(n['x'] - x) <= 0.75 * space
+                          and abs(n['x'] - seed['x']) <= 0.75 * space]
+                if len(melody) == 1:
+                    melody[0]['fermata'] = True
             chord = [n for n in notes if n['onset'] == seed['onset'] and abs(n['x'] - x) <= 1.6 * space]
             release = max(n['onset'] + n['length'] for n in chord)
             for n in chord:

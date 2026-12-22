@@ -94,11 +94,73 @@ def _outer_half(ink, staff, head, edge):
     return not stroke[:4].any() and stroke[-3:].all()
 
 
-def recover(layers: dict, heads: list[dict], bars: dict) -> None:
-    """Restore a hollow head only if two adjacent half notes confirm its position."""
+def _held_halves(layers, heads, bars, holds):
+    """Check the right stem of a wide half note in a handwritten melody."""
+    from .scan_chords import _openings
+
+    for note in heads[:]:
+        if (not note['hollow'] or len(note['stems']) != 1 or any(note['tails'].values())
+                or note.get('sign') is not None or note.get('dot') or note.get('accidental')):
+            continue
+        i, x, y = note['staff'], note['cx'], note['cy']
+        staff = layers['staves'][i]
+        gap = staff['space']
+        if (not np.isfinite(gap) or gap < 10 or not 2 * gap < note['x1'] - note['x0'] < 3.5 * gap
+                or not any(m['dome'] and abs(m['x'] - x) < gap
+                           and 0 < staff['rows'][0] - m['bottom'] < 4 * gap for m in holds)):
+            continue
+        # The two preceding notes must have up stems.
+        row = [h for h in heads if h['staff'] == i]
+        prior = sorted((h for h in row if h['cx'] < x - gap), key=lambda h: h['cx'])[-2:]
+        if len(prior) != 2 or any([s['direction'] for s in h['stems']] != ['up'] for h in prior):
+            continue
+        strokes = [s for s in layers['strokes'] if s['slim'] and gap < s['x'] - x < 1.85 * gap
+                   and 2.2 * gap < y - s['y0'] < 3.8 * gap and abs(s['y1'] - y) < 0.5 * gap
+                   and all(abs(edge - s['x']) > 0.5 * gap for edge in bars.get(i, ()))]
+        if len(strokes) != 1:
+            continue
+        right = strokes[0]
+        # A staff line can split the opening into two parts.
+        holes = [(cx, cy) for cx, cy, w, h, fill in _openings(layers['ink'], note, gap)
+                 if abs(cx - x) < 0.45 * gap and abs(cy - y) < 0.4 * gap
+                 and 1.2 < w < 2.5 and 0.15 < h < 0.85 and fill > 0.55]
+        if not holes:
+            continue
+        stem = note['stems'][0]
+        near = [h for h in row if h is not note and abs(h['cx'] - x) < 1.8 * gap and h['stems']]
+        if stem['direction'] == 'down':
+            # A short pencil stroke on the left can touch the lyrics.
+            if (near or not stem.get('words') or stem['end'] - y > 1.2 * gap
+                    or x - stem['x'] < gap or len({cy < y for _, cy in holes}) != 2):
+                continue
+            up = dict(direction='up', x=right['x'], end=right['y0'], length=y - right['y0'],
+                      marks=[], beam_only=False)
+            note.update(stems=[up], tails={'up': 0})
+        elif len(near) == 1 and abs(stem['x'] - right['x']) < 0.15 * gap:
+            # A second detection inside the same opening can point down to a drone cue.
+            other = near[0]
+            if (not other.get('from_handdet') or not other['hollow'] or len(other['stems']) != 1
+                    or other.get('sign') is not None or other.get('accidental') or other.get('dot')
+                    or any(other['tails'].values()) or abs(other['cy'] - y) > 0.2 * gap
+                    or len(holes) != 1 or not x < holes[0][0] < other['cx'] < holes[0][0] + 0.6 * gap):
+                continue
+            down = other['stems'][0]
+            if (down['direction'] == 'down' and down['x'] > other['cx']
+                    and any(h['hollow'] and not h['stems'] and abs(h['cx'] - down['x']) < 0.3 * gap
+                            and 1.5 * gap < h['cy'] - y < 2.5 * gap
+                            and abs(h['cy'] - down['end']) < 0.75 * gap for h in row)):
+                # Use the center of the opening to align the melody with the cue.
+                note['cx'] = holes[0][0]
+                heads.remove(other)
+
+
+def recover(layers: dict, heads: list[dict], bars: dict, holds=()) -> None:
+    """Check handwritten stems and restore half notes between adjacent half notes."""
     staves = layers['staves']
     if len({s['system'] for s in staves}) != len(staves):
         return
+    if holds and layers.get('_handwritten_page'):
+        _held_halves(layers, heads, bars, holds)
     for head in heads:
         i = head['staff']
         for edge in list(bars.get(i, ())):
