@@ -27,6 +27,20 @@ class ReferenceTest(unittest.TestCase):
         page.get_cdrawings.return_value = [dict(type='f', items=strokes)]
         self.assertEqual(list(_printed_carets(page, [head])), [])
 
+    def test_comma_after_a_sung_note(self):
+        clef = _run('FinaleMaestro', '\ue050', x=2, y=100)
+        note = _run('FinaleMaestro', '\ue0a4', x=30, y=100)
+        comma = _run('FinaleMaestro', '\ue096', x=45, y=82, width=3.3)
+        mark, = _page([clef, note, comma])['marks']
+        self.assertEqual((mark['mark'], mark['y']), ('breath-mark', 82.11))
+        self.assertEqual(_page([clef, comma])['marks'], [])
+        digit = _run('FinaleMaestro', '\ue083', x=49, y=82)
+        self.assertEqual(_page([clef, note, comma, digit])['marks'], [])
+        meter = _run('FinaleMaestro', '\ue096', x=45, y=93, width=3.3)
+        self.assertEqual(_page([clef, note, meter])['marks'], [])
+        self.assertIsNone(_glyph('FinaleMaestro', 0xE096, .31))
+        self.assertIsNone(_glyph('Leland', 0xE096, .165))
+
     def test_breath_shape_and_width(self):
         signs = [_run('Maestro', '≤', x=x, width=4.82) for x in (1.04, 1.06, 1.08)]
         mark, = _page(signs)['marks']

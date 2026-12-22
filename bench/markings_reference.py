@@ -158,6 +158,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     if font == 'FinaleMaestro' and 0xF5D5 <= code <= 0xF5D7:
         # These private glyphs include both parentheses.
         return ('flat', 'natural', 'sharp')[code - 0xF5D5]
+    if font == 'FinaleMaestro' and code == 0xE096 and round(width * 1000) == 165:
+        return 'breath-mark'
     if font in _SMUFL_FONTS:
         return _SMUFL.get(code)
     if font in _SUBSET_WIDTHS and code == 0xFFFD:
@@ -272,6 +274,8 @@ def _offset(font: str, code: int, mark: str) -> float:
             return 0.12
         return {'Petrucci': -0.08, 'Maestro': -0.15, 'EngraverFontSet': -0.09}.get(font, -0.12)
     if mark == 'breath-mark':
+        if code == 0xE096:
+            return 0.0055
         if code == 0x2264:
             return {'Maestro': -0.22, 'Anastasia': -0.21, 'EngraverFontSet': -0.18}[font]
         return -0.14 if font in _SMUFL_FONTS else 0.08
@@ -423,6 +427,10 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
 def _above_staff(entry: dict, groups: dict) -> bool:
     """Find the staff under a tempo word, including a staff that starts without a clef."""
     x, y = entry['x'], entry['y']
+    if entry['mark'] == 'breath-mark':
+        return (any(c['x'] < x and .75 < (c['y'] - y) / c['size'] < 1.25 for c in groups['treble'])
+                and any(0 < x - h['x'] < 2 * h['size'] and 0 < h['y'] - y < 2 * h['size']
+                        for h in groups['head']))
     reach = 3.1 if entry['mark'] == 'majestically' else 2.65
     if entry['mark'] in ('chanter', 'tutti'):
         # A bass part can switch between the chanter above the staff and the full choir below.
@@ -1140,6 +1148,12 @@ def _page(spans: list[dict], page=None) -> dict:
             y += size * _offset(font, code, mark)
             target = signs if mark in _ACCIDENTALS else groups.get(mark, marks)
             entry = _entry(mark, x + width / 2, y, size)
+            if code == 0xE096 and mark == 'breath-mark':
+                # Exclude commas between numbers in a time signature.
+                if any(0xE080 <= c <= 0xE089 and abs(lx - x) < size * .65 and abs(ly - y) < size * .4
+                       for s in spans if s['font'] == font for c, _, (lx, ly), _ in s['chars']):
+                    continue
+                entry['_check_staff'] = True
             if mark == 'breath-mark' and code in (0x2264, 0xE4D0):
                 # A typesetter can overprint the same V with small horizontal shifts.
                 if any(m.get('shape') == 'upbow' and abs(m['x'] - entry['x']) < size * 0.04

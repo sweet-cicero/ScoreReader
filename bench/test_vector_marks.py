@@ -28,6 +28,24 @@ class VectorMarksTest(unittest.TestCase):
         head = dict(kind='head black', x=30, y=96, wide=6)
         self.assertEqual(_read([_glyph('≤', .241)], [head]), [])
 
+    def test_meter_comma_above_the_music(self):
+        def read(*chars, signs=()):
+            return detect(SimpleNamespace(chars=list(chars)), {'FinaleMaestro', 'Bravura'}, signs)
+
+        comma = _glyph('\ue096', .165, font='FinaleMaestro')
+        clef = dict(kind='clef G', x=0, y=118, size=20)
+        head = dict(kind='head black', x=13, y=120, wide=6)
+        signs = [clef, head]
+        mark, = read(comma, signs=signs)
+        self.assertEqual(mark['mark'], 'breath-mark')
+        self.assertAlmostEqual(mark['y'], 100.11)
+        self.assertEqual(read(comma, signs=[clef]), [])
+        self.assertEqual(read(comma, signs=[dict(clef, y=110), head]), [])
+        self.assertEqual(read(dict(comma, fontname='Bravura'), signs=signs), [])
+        self.assertEqual(read(dict(comma, x1=38), signs=signs), [])
+        digit = _glyph('\ue083', .3, x=34, font='FinaleMaestro')
+        self.assertEqual(read(comma, digit, signs=signs), [])
+
     def test_v_shaped_breath_mark(self):
         from bench.audit_markings import check_exports
         from bench.check_mark_exports import compare

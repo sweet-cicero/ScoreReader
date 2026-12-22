@@ -251,7 +251,7 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
                 elif .316 <= advance <= .320:
                     fonts[name] = 'Maestro'
         code = ord(char['text']) if len(char['text']) == 1 else 0
-        if 0x30 <= code <= 0x39 or 0xF030 <= code <= 0xF039:
+        if 0x30 <= code <= 0x39 or 0xF030 <= code <= 0xF039 or 0xE080 <= code <= 0xE089:
             digits.append(((char['x0'] + char['x1']) / 2, char['bottom'] - (char['matrix'][5] - char['y0'])))
         if char['fontname'] not in fonts and len(char['text']) == 1 and char['text'] in 'aeiouyAEIOUY':
             vowels.append(((char['x0'] + char['x1']) / 2, char['bottom'] - (char['matrix'][5] - char['y0']),
@@ -266,7 +266,8 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
             continue
         if 0xF000 <= code <= 0xF0FF:
             text = chr(code - 0xF000)
-        if (not symbols and code not in _SMUFL and code not in _COMBINED and font not in _OTHER
+        meter_comma = font == 'FinaleMaestro' and code == 0xE096
+        if (not symbols and not meter_comma and code not in _SMUFL and code not in _COMBINED and font not in _OTHER
                 and text not in _SONATA and text not in ('.', '*', '≤')):
             continue
         y = float(char['bottom'] - (char['matrix'][5] - char['y0']))
@@ -279,6 +280,15 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         sign = symbols.pop((char['x0'], y, width), None)
         if sign:
             add(sign['kind'][7:], x, y, sign.get('symbol_font', font), size)
+        elif meter_comma:
+            # A meter comma above the staff can indicate a breath after a note.
+            if (abs(width / size - .165) < .002
+                    and any(s['kind'] in ('clef G', 'clef G8') and s['x'] < x
+                            and .75 < (s['y'] - y) / size < 1.25 for s in signs or ())
+                    and any(.2 < (x - h['x'] - h['wide'] / 2) / size < 2
+                            and .15 < (h['y'] - y) / size < 1.9 for h in heads)
+                    and not any(abs(cx - x) < .6 * size and abs(cy - y) < .35 * size for cx, cy in digits)):
+                add('breath-mark', x, y + .0055 * size, font, size)
         elif code in _COMBINED:
             for part in _COMBINED[code]:
                 add(part, x, y, font, size)
