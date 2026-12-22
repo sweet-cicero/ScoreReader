@@ -168,6 +168,14 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual({m['mark'] for m in marks}, {'repeat'})
         self.assertEqual([m['x'] for m in marks[:3]], [25, 72.5, 75])
 
+    def test_separate_pass_instructions_for_choir_and_clergy(self):
+        words = _run('Times', 'Choir:   First and third time')
+        words['chars'].extend(_run('Times', 'Clergy: Second and fourth time', y=105)['chars'])
+        row = _page([words, _run('Times', 'Read the second and fourth time', y=146)])
+        self.assertEqual([(m['mark'], m.get('text')) for m in row['marks']], [
+            ('repeat', 'Choir: First and third time'), ('repeat', 'Clergy: Second and fourth time')])
+        self.assertEqual([m['y'] for m in row['marks']], [73.4, 98.4])
+
     def test_repeat_instructions(self):
         row = _page([_run('Times-Bold', 'repeat the final Hymn,'),
                      _run('Arial-Italic', '(Repeat as necessary)', y=160),
