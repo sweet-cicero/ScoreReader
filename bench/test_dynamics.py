@@ -1047,6 +1047,16 @@ class DynamicsTest(unittest.TestCase):
         level, = attach(self.staves, self.bars, marks)
         self.assertEqual(level['staff'], 0)
 
+    def test_full_word_over_two_beats_in_a_scan(self):
+        for mark, text, left, onset in [
+                ('cresc.', 'crescendo', 165, 2), ('dim.', 'diminuendo', 165, 2),
+                ('decresc.', 'Decrescendo', 165, 2), ('cresc.', 'poco cresc.', 165, 3),
+                ('cresc.', 'crescendo', 186, 3)]:
+            notes = [dict(x=80 + 45 * i, length=1, onset=i, voice=1) for i in range(5)]
+            word = dict(mark=mark, text=text, x=left + 45, y=80, box=[left, 72, left + 90, 88])
+            result, = attach(self.staves[:1], {0: [dict(notes=notes)]}, [word])
+            self.assertEqual((result['onset'], result['text']), (onset, text))
+
     def test_two_readings_of_a_long_change_on_the_downbeat(self):
         marks = [dict(mark='decresc.', x=133, y=80),
                  dict(mark='decresc.', x=130, y=80, box=[90, 72, 170, 88], text='decresc.')]

@@ -115,9 +115,15 @@ class EngravedMarkingsTest(unittest.TestCase):
                     self.check(font, group, marks)
 
     def test_words(self):
-        for word in _WORDS:
-            with self.subTest(word=word):
-                self.check('Bravura', 'words', {0: word})
+        from tools.verovio_synth import SMUFL_FONTS
+
+        for font in SMUFL_FONTS:
+            for word in _WORDS:
+                with self.subTest(font=font, word=word):
+                    self.check(font, 'words', {0: word})
+            for word in ('crescendo', 'diminuendo'):
+                with self.subTest(font=font, word=word, onset=3):
+                    self.check(font, 'words', {3: word})
 
 
 if __name__ == '__main__':

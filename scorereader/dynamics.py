@@ -604,11 +604,13 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
 
     if 'rows' in staff and symbol['mark'] in WORDS and 'box' in symbol:
-        # A long word that starts at the downbeat can extend over the next note.
+        # A complete word can start over a note and extend over the next beat.
         left, _, right, _ = symbol['box']
         lead = min(points, key=lambda p: (abs(p.x - left), p.voice))
-        if (right - left >= 6 * space and lead.bar == first.bar and lead.onset == 0
-                and abs(lead.x - left) <= 1.5 * space):
+        full_word = symbol.get('text', '').lower().strip('()[].') in ('crescendo', 'decrescendo', 'diminuendo')
+        aligned = full_word and not lead.rest and abs(lead.x - left) <= space
+        if (right - left >= 6 * space and lead.bar == first.bar
+                and (aligned or (lead.onset == 0 and abs(lead.x - left) <= 1.5 * space))):
             first = lead
         # A word above a held upper note can extend over the second attack of the lower voice.
         if (first.voice == 2 and first.onset > 0 and lead.bar == first.bar and lead.onset == 0
