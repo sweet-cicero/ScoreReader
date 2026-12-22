@@ -15,6 +15,45 @@ def _rise(i, start, stop):
     return dict(mark='crescendo', staff=i, x=start, x2=stop, y=75 + 130 * i)
 
 
+def test_crescendo_before_a_change_of_voice_rhythm():
+    staff, = _staves(1)
+    staff['barlines'] = [10, 160, 299]
+
+    def read(lower=2, tied=False, tip=148, short=False):
+        upper = [(40, 0, 2, 1), (89, 2, 1, 1), (120, 3, 1, 1)]
+        first = _bar(*upper, (40, 0, 3, 2), (120, 3, 0.5 if short else 1, 2))
+        after = _bar((188, 0, 2, 1))
+        if lower:
+            after['notes'].append(dict(x=188, onset=0, length=lower, voice=2, tie_stop=tied))
+        mark = dict(mark='crescendo', x=89, x2=tip, y=76, staff=0)
+        event, = attach([staff], {0: [first, after]}, [mark])
+        return event['end_bar'], event['end_onset']
+
+    assert read(3) == (0, 4)
+    assert read(0) == (0, 4)
+    assert read(tied=True) == (0, 4)
+    assert read() == (1, 0)
+    assert read(0.5) == (1, 0)
+    assert read(3, short=True) == (1, 0)
+    assert read(3, tip=168) == (1, 0)
+
+
+def test_interior_start_on_a_held_chord_is_not_a_voice_change():
+    from fractions import Fraction
+
+    from scorereader.dynamics import _Anchor, _vector_tips
+
+    staves = _staves(2)
+    downbeat = _Anchor(1, Fraction(0), 1, 204, Fraction(1))
+    chord = _Anchor(0, Fraction(0), 1, 59, Fraction(3))
+    first = _Anchor(0, Fraction(1), 1, 109, Fraction(2))
+    release = _Anchor(0, Fraction(3), 1, 184, Fraction(0))
+    marks = [(0, _rise(0, 109, 184), first, release, 'above', 10),
+             (1, _rise(1, 104, 176), first, downbeat, 'above', 10)]
+    _vector_tips(marks, staves, {0: [chord, downbeat], 1: [first, downbeat]})
+    assert marks[0][3] == release
+
+
 def test_diminuendo_after_forte_ends_before_the_barline():
     staff, = _staves(1)
     staff['barlines'] = [10, 128, 292]

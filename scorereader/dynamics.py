@@ -1551,6 +1551,40 @@ def _cadence_levels(events: list, staves: list[dict], anchors: dict[int, list[_A
                     break
 
 
+def _final_chord_release(symbol: dict, first: _Anchor, end: _Anchor, space: float,
+                         levels: list, staff: dict, bars: list[dict]) -> _Anchor:
+    """Keep a crescendo with the final chord before a change in the voice rhythm."""
+    if (first.rest or not first.onset or end.time != (first.bar + 1, 0) or end.bar >= len(bars)
+            or any(start.time == end.time for _, start, _ in levels)):
+        return end
+    tip = symbol['x2']
+    if not any(0 < edge - tip < 2 * space and edge < end.x for edge in staff.get('barlines', ())):
+        return end
+    # The voices must end the bar with a common attack and release.
+    notes = [n for n in bars[first.bar]['notes'] if not n.get('rest') and n.get('length') and 'x' in n]
+    voices = {n.get('voice', 1) for n in notes}
+    if len(voices) < 2:
+        return end
+    onset = max(n['onset'] for n in notes)
+    chord = [n for n in notes if n['onset'] == onset]
+    if ({n.get('voice', 1) for n in chord} != voices or len({n['length'] for n in chord}) != 1
+            or max(n['x'] for n in chord) + space >= tip):
+        return end
+    release = onset + chord[0]['length']
+    if first.onset >= release or any(n['onset'] + n['length'] > release
+                                     for n in [*notes, *bars[first.bar].get('rests', ())]):
+        return end
+    # The next bar can start with a tie, a single voice or different note lengths.
+    after = [n for n in bars[end.bar]['notes'] if not n.get('rest') and not n['onset'] and n.get('length')]
+    if not any(n.get('tie_stop') for n in after):
+        # A run of shorter notes can start at the peak on the next downbeat.
+        if not after or min(n['length'] for n in after) < chord[0]['length']:
+            return end
+        if {n.get('voice', 1) for n in after} == voices and len({n['length'] for n in after}) == 1:
+            return end
+    return replace(first, x=tip, onset=Fraction(release), length=Fraction(0))
+
+
 def _fall_before_barline(symbol: dict, first: _Anchor, end: _Anchor, side: str, space: float,
                          levels: list, staff: dict, points: list[_Anchor]) -> _Anchor:
     """Keep a diminuendo after a printed level in the measure that contains both ends."""
@@ -1993,7 +2027,10 @@ def _vector_tips(events: list, staves: list[dict], anchors: dict[int, list[_Anch
                     continue
             if len(peers) == 1 and downbeat in peers and last.time != downbeat:
                 next_bar = [p for p in anchors[i] if p.time == downbeat]
-                switched = last.bar == first.bar and not any(p.voice in voices for p in next_bar)
+                # A crescendo can start inside a held chord without a new attack.
+                sounding = voices or {p.voice for p in anchors[i] if not p.rest and p.bar == first.bar
+                                     and p.onset < first.onset < p.onset + p.length}
+                switched = last.bar == first.bar and bool(sounding) and not any(p.voice in sounding for p in next_bar)
                 for p in next_bar:
                     held = (last.bar == p.bar and p.voice == 1 and p.voice in voices
                             and last.voice != p.voice and last.onset < p.length)
@@ -3126,6 +3163,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                 if start != first:
                     first = start
                     end = replace(end, voice=first.voice)
+                if symbol['mark'] == 'crescendo':
+                    end = _final_chord_release(symbol, first, end, space, levels, staves[i], staff_bars[i])
             if end.voice != first.voice:
                 first = replace(first, voice=end.voice)
             events.append((i, symbol, first, end, side, space))
