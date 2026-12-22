@@ -63,6 +63,25 @@ def test_eighth_note_requires_a_stem_flat_head_and_beam():
     assert not list(scan_fragments.missing_notes(layers, staff, notes, []))
 
 
+def test_two_offset_strokes_and_a_flat_between_quarters():
+    staff, layers, notes = _measure()
+    notes[0]['tails']['up'] = 0
+    notes[1]['cx'] = 320
+    layers['strokes'] = [dict(x=184, y0=80, y1=188, slim=True)]
+    bare = layers['bare']
+    cv2.line(bare, (196, 120), (196, 188), 1, 4)
+    cv2.ellipse(bare, (207, 120), (12, 9), -28, 0, 360, 1, -1)
+    assert not list(scan_fragments.missing_notes(layers, staff, notes, []))
+    cv2.line(bare, (172, 80), (172, 130), 1, 4)
+    assert not list(scan_fragments.missing_notes(layers, staff, notes, []))
+    cv2.ellipse(bare, (182, 120), (11, 8), -22, 0, 360, 1, -1)
+    note, = scan_fragments.missing_notes(layers, staff, notes, [])
+    assert (note['place'], note['sign'], note['tails']) == (0, -1, {'down': 0})
+    assert not list(scan_fragments.missing_notes(layers, staff, notes, [220]))
+    bare[:, 200:] = 0
+    assert not list(scan_fragments.missing_notes(layers, staff, notes, []))
+
+
 def test_hollow_head_needs_two_aligned_stem_fragments():
     staff, layers, notes = _measure()
     bare = layers['bare']

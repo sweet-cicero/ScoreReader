@@ -104,6 +104,51 @@ def _beamed_flat(layers, staff, left, right):
             return h
 
 
+def _joined_flat_quarter(layers, staff, left, right):
+    """Separate a flat from the down stem of the next higher quarter note."""
+    space = staff['space']
+    distance = right['cx'] - left['cx']
+    place = round(left['place']) + 1
+    if (round(right['place']) != place - 1 or place % 2 or not 0 <= place <= 4
+            or not 8 * space < distance < 19 * space):
+        return
+    ink = layers['bare']
+    y = staff['rows'][2] - 0.5 * place * space
+    if y < 3 * space or y + 4 * space >= ink.shape[0]:
+        return
+    for stroke in layers.get('strokes', ()):
+        x = stroke['x']
+        if (not stroke.get('slim') or abs(x - (left['cx'] + right['cx']) / 2) > 1.5 * space
+                or not 1.7 * space < y - stroke['y0'] < 2.65 * space
+                or not 2.9 * space < stroke['y1'] - y < 4.1 * space):
+            continue
+        # The upper part is the shaft of the flat. The lower part is the note stem.
+        start, end = round(x - 1.4 * space), round(x + 1.4 * space)
+        upper = ink[round(y - 1.55 * space):round(y - 0.75 * space), start:end]
+        lower = ink[round(y + 0.9 * space):round(y + 2.75 * space), start:end]
+        high = np.flatnonzero(upper.mean(axis=0) > 0.85)
+        low = np.flatnonzero(lower.mean(axis=0) > 0.85)
+        if not all(0.1 * space < len(run) < 0.6 * space for run in (high, low)):
+            continue
+        flat, stem = start + high.mean(), start + low.mean()
+        if not 0.85 * space < stem - flat < 1.55 * space:
+            continue
+        # Both the bowl and the solid notehead must cross the staff line.
+        def dark(a, b):
+            area = ink[round(y - 0.38 * space):round(y + 0.38 * space), round(a):round(b)]
+            return area.size and area.mean() > 0.58
+
+        if not dark(flat + 0.2 * space, stem - 0.16 * space) or not dark(stem + 0.2 * space, stem + space):
+            continue
+        cx = stem + 0.54 * space
+        down = dict(direction='down', x=float(stem), end=stroke['y1'], length=stroke['y1'] - y,
+                    marks=[], beam_only=False)
+        return dict(staff=left['staff'], staff_ref=staff, cx=float(cx), cy=y, place=place,
+                    x0=round(stem), x1=round(2 * cx - stem), y0=round(y - 0.5 * space), y1=round(y + 0.5 * space),
+                    hollow=False, hole=0, dot=False, stems=[down], tails={'down': 0}, sign=-1, ledgers=[],
+                    flag_ink=[], from_fragment=True)
+
+
 def _faint_half(bare, staff, left, right):
     """Find a hollow head with a broken stem in a wide gap before an accidental."""
     space = staff['space']
@@ -164,6 +209,8 @@ def missing_notes(layers, staff, row, edges):
         elif (left.get('tails') == {'up': 0} and right.get('sign') is not None
               and 8 * space < right['cx'] - left['cx'] < 16 * space):
             note = _faint_half(layers['bare'], staff, left, right)
+        if note is None and left.get('tails') == {'up': 0}:
+            note = _joined_flat_quarter(layers, staff, left, right)
         if note is not None:
             yield note
 
