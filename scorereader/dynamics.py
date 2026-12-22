@@ -2483,6 +2483,39 @@ def _upper_swells(group: list, points: list[_Anchor]) -> None:
             break
 
 
+def _full_bar_swells(group: list, edges: list[float], points: list[_Anchor]) -> None:
+    """Keep a balanced swell at the center of a bar when the last attack comes later."""
+    for j, (rise, first, last, side, space) in enumerate(group[:-1]):
+        fall, entry, stop, placement, gap = group[j + 1]
+        if (rise['mark'] != 'crescendo' or fall['mark'] != 'diminuendo' or side != placement
+                or first.rest or entry.rest or first.voice != entry.voice or first.onset
+                or first.bar != entry.bar or last.time != entry.time or entry.onset != first.length
+                or first.length <= entry.length or stop.time != (first.bar + 1, 0)
+                or not 0 < fall['x'] - rise['x2'] <= 3 * space or abs(rise['y'] - fall['y']) > space):
+            continue
+        left = max((x for x in edges if x < first.x), default=None)
+        right = min((x for x in edges if x > first.x), default=None)
+        if (left is None or right is None or not left <= rise['x'] < first.x < rise['x2']
+                or not fall['x'] + space < entry.x < fall['x2'] <= right
+                or max(rise['x'] - left, right - fall['x2']) > space):
+            continue
+        middle = (rise['x2'] + fall['x']) / 2
+        if abs(middle - (left + right) / 2) > 0.65 * space:
+            continue
+        # Both voices must hold the opening note through the printed peak.
+        if any(p.bar == first.bar and p.onset not in (0, entry.onset) for p in points):
+            continue
+        duration = first.length + entry.length
+        if any(p.bar == first.bar and p.onset + p.length > duration for p in points):
+            continue
+        beat = duration / 2
+        peak = replace(first, x=middle, onset=beat, length=first.length - beat)
+        group[j] = rise, first, replace(peak, length=Fraction(0)), side, space
+        # The narrow end precedes the barline. Keep it at the release in this bar.
+        release = replace(entry, x=fall['x2'], onset=duration, length=Fraction(0))
+        group[j + 1] = fall, peak, release, placement, gap
+
+
 def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
     """Estimate the common peak of two wedges before a tie crosses a barline."""
     for j, (rise, first, end, side, space) in enumerate(group[:-1]):
@@ -2983,6 +3016,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if 'rows' in staves[i]:
             _upper_swells(group, anchors[i])
         else:
+            _full_bar_swells(group, staves[i].get('barlines', []), anchors[i])
             _tied_swells(group, staff_bars[i], staves[i].get('barlines', []))
         _swells(group, 'rows' in staves[i])
         levels = [(m, a, side) for j, m, a, _, side, _ in events

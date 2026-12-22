@@ -21,6 +21,27 @@ def _peak(peer=True, fall=True, same_system=True, sustain=True):
     return next(m for m in attach(staves, bars, marks) if m['staff'] == 1 and m['mark'] == 'crescendo')
 
 
+def test_full_bar_swell_before_the_final_quarter():
+    staves = _staves(1)
+    staves[0]['barlines'] = [20, 150, 285]
+    bar = _bar((42, 0, 3, 1), (124, 3, 1, 1))
+    bars = {0: [bar, _bar((177, 0, 4, 1))]}
+
+    def peak(left, right, end=145):
+        marks = [dict(mark='crescendo', x=25, x2=left, y=80, staff=0),
+                 dict(mark='diminuendo', x=right, x2=end, y=80, staff=0)]
+        a, b = attach(staves, bars, marks)
+        if (a['end_onset'], b['onset']) == (2, 2):
+            assert (b['end_bar'], b['end_onset']) == (0, 4)
+        return a['end_onset'], b['onset']
+
+    assert peak(80, 94) == (2, 2)
+    assert peak(118, 129) == (3, 3)
+    assert peak(80, 94, 123) != (2, 2)
+    bar['notes'].extend(_bar((42, 0, 1, 2), (78, 1, 3, 2))['notes'])
+    assert peak(80, 94) != (2, 2)
+
+
 def test_parallel_rises_share_the_peak_at_the_next_chord():
     event = _peak()
     assert (event['voice'], event['onset'], event['end_onset']) == (1, 0, 2)
