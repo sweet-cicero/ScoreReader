@@ -18,6 +18,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(compare([cup], [mark]), ([cup], [mark]))
         self.assertEqual(compare([cup], [cup]), ([], []))
 
+    def test_note_and_rest_at_the_same_time(self):
+        mark = dict(mark='fermata', x=32, y=24, placement='above', onset=1)
+        rest = dict(mark, rest=True)
+        self.assertEqual(compare([rest], [mark]), ([rest], [mark]))
+        self.assertEqual(compare([rest], [rest]), ([], []))
+        self.assertEqual(compare([mark], [rest]), ([], []))
+
     def test_missing_extent_of_a_change(self):
         note = dict(mark='cresc.', text='poco a poco cresc.', x=10, y=25)
         full = dict(note, suffix='al fine')

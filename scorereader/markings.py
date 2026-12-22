@@ -775,6 +775,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             bars[bi].setdefault('markings', []).append(direction)
         elif mark == 'fermata':
             event['fermata'] = True
+            if event.get('rest') or any(event is r for r in bars[bi].get('rests', ())):
+                record['rest'] = True
             if symbol.get('fermata_inverted'):
                 event['fermata_inverted'] = record['fermata_inverted'] = True
         else:
@@ -901,6 +903,8 @@ def scan_holds(staves: list[dict], staff_bars: dict, holds: list[dict], staff_ho
             event['fermata'] = True
             records.append(dict(mark='fermata', x=x, y=y, staff=i, bar=bi, voice=int(event.get('voice', 1)),
                                 onset=float(event['onset']), placement=side))
+            if event.get('rest') or any(event is r for r in staff_bars[i][bi].get('rests', ())):
+                records[-1]['rest'] = True
             if not hold['dome']:
                 event['fermata_inverted'] = records[-1]['fermata_inverted'] = True
     return records

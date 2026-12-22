@@ -54,9 +54,10 @@ def _staff_routes(page):
     return routes
 
 
-def _note_marks(note, onset, grace=False):
+def _note_marks(note, onset, grace=False, rest=False):
     if note.get('fermata'):
-        yield dict(mark='fermata', onset=onset, grace=grace, fermata_inverted=bool(note.get('fermata_inverted')))
+        yield dict(mark='fermata', onset=onset, grace=grace, rest=rest,
+                   fermata_inverted=bool(note.get('fermata_inverted')))
     for group in ('articulations', 'ornaments'):
         for mark in note.get(group, ()):
             item = dict(mark=mark, onset=onset, placement=note.get('mark_placement', {}).get(mark))
@@ -74,11 +75,11 @@ def _index(bars, voice=None):
         if voice is None:
             for group in ('notes', 'rests', 'graces'):
                 for note in bar.get(group, ()):
-                    for item in _note_marks(note, note['onset'], group == 'graces'):
+                    for item in _note_marks(note, note['onset'], group == 'graces', group == 'rests'):
                         result[j, note['voice'], item['mark']].append(item)
         else:
             for event in _grace_events(bar['events']):
-                for item in _note_marks(event, event['onset']):
+                for item in _note_marks(event, event['onset'], rest=event.get('rest', False)):
                     result[j, voice, item['mark']].append(item)
                 for grace in event['graces']:
                     for item in _note_marks(grace, event['onset'], True):
@@ -91,7 +92,7 @@ def _matches(item, label, onset, xml):
         return False
     mark = label['mark']
     if mark == 'fermata':
-        return all(key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace'))
+        return all(key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace', 'rest'))
     # ABC decorations and inline tempo fields have no side. Text annotations have a side.
     if (xml or item.get('placement')) and item.get('placement') != label['placement']:
         return False

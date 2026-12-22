@@ -138,6 +138,29 @@ class MarkExports(unittest.TestCase):
                     self.assertEqual(counts['boundary'], int(not repeat and length == 2))
             self.assertNotIn('alternatives', compare([label], page, abc)[1][0])
 
+    def test_fermata_on_the_second_rest(self):
+        from scorereader.markings import attach, scan_holds
+
+        label = dict(mark='fermata', staff=0, bar=0, onset=1, placement='above', voice=1, rest=True)
+        for scan in (True, False):
+            rests = [dict(x=x, onset=i, length=1, voice=1) for i, x in enumerate((100, 120))]
+            bars = [dict(key=0, clef='G', notes=[], rests=rests, system=0)]
+            staff = dict(system=0, number=0, x0=0, x1=300, rows=[80, 100, 120, 140, 160])
+            if scan:
+                hold = dict(x=113, top=46, bottom=63, dome=True)
+                mark, = scan_holds([staff], {0: bars}, [hold], {0: [hold]})
+            else:
+                staff['lines'] = staff.pop('rows')
+                mark, = attach([staff], {0: bars}, [dict(mark='fermata', x=113, y=55)])
+            self.assertTrue(mark['rest'])
+            self.assertEqual(mark['onset'], 1)
+            parts = [bars]
+            page = dict(parts=parts, musicxml=musicxml(parts), vec_staves=[staff])
+            abc = parse_abc(to_abc(parts), strict_meter=False)
+            self.assertEqual(compare([label], page, abc)[0]['both'], 1)
+            for wrong in (dict(label, rest=False), dict(label, onset=0)):
+                self.assertEqual(compare([wrong], page, abc)[1][0]['missing'], ['xml', 'abc'])
+
     def test_silent_staff_and_numbered_pass(self):
         label = dict(_label('repeat', text='4:', pass_number=4), staff=0, placement='above', voice=1)
         bar = dict(key=0, clef='G', notes=[], rests=[dict(onset=0, length=2, voice=1)], markings=[label], system=0)

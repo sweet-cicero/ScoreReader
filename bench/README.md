@@ -78,6 +78,7 @@ Include `staff`, `bar`, `voice`, and `onset` for every marking.
 Include `placement` for each direction, articulation, ornament, hold, or pause.
 Use zero-based staff and bar numbers. Count the bars within each staff. Voice numbers start at one.
 Measure time in quarter notes from the start of the bar. For hairpins, include `end_bar` and `end_onset`.
+For a fermata, set `rest` to `true` for a rest or `false` for a note.
 Use `text` to verify the exact spelling of printed instructions.
 The `located` count checks the mark, printed position, and any reference text. This count ignores event assignments.
 The `assigned_matches` count includes only matches with complete event assignments.
