@@ -508,6 +508,71 @@ def _pickup_half(layers, staff, row, edges, rests):
         return note
 
 
+def _paired_slur(bare, row, below, space):
+    """Use a sustained bass note to check the rhythm of two notes under a slur."""
+    for first, second, last in zip(row, row[1:], row[2:]):
+        if (last.get('sign') is None or first.get('tails') != {'up': 1} or first.get('flag_ink')
+                or second.get('tails') != {'up': 0} or last.get('tails') != {'up': 0}
+                or any(n.get('hollow') or n.get('dot') or len(n.get('stems', ())) != 1
+                       for n in (first, second, last))):
+            continue
+        x = first['cx']
+        if not all(3 * space < b['cx'] - a['cx'] < 6 * space for a, b in ((first, second), (second, last))):
+            continue
+        bass = [n for n in below if x - space < n['cx'] < last['cx'] + space]
+        if (len(bass) != 2 or not bass[0].get('hollow') or bass[0].get('dot')
+                or bass[0].get('tails') != {'down': 0} or abs(bass[0]['cx'] - x) > 0.6 * space
+                or abs(bass[1]['cx'] - last['cx']) > 0.6 * space):
+            continue
+        stem, end = first['stems'][0], second['stems'][0]
+        if (not stem.get('beam_only') or any(m.get('witness') for m in stem.get('marks', ()))
+                or not 0.7 * space < end['end'] - stem['end'] < 1.7 * space):
+            continue
+        # The arc runs above the second stem and does not form a beam between the two tips.
+        y = stem['end']
+        band = bare[max(0, round(y - 0.5 * space)):round(y + 0.6 * space),
+                    round(stem['x'] + 0.25 * space):round(end['x'] - 0.55 * space)]
+        if band.size and band.shape[1] > 2 * space and band.any(axis=0).all():
+            first['tails']['up'] = 0
+            stem.update(marks=[], beam_only=False)
+
+
+def _descending_quarters(layers, staff, row):
+    """Check for a short stem below a slur between two descending quarter notes."""
+    space = staff['space']
+    for before, left, right, after in zip(row, row[1:], row[2:], row[3:]):
+        if (left.get('tails') != {'down': 0} or right.get('tails') != {'up': 0}
+                or any(n.get('hollow') or n.get('dot') or n.get('sign') is not None for n in (left, right))
+                or not 0.7 * space < right['cy'] - left['cy'] < 1.4 * space):
+            continue
+        gap = right['cx'] - left['cx']
+        if (not 6 * space < gap < 9 * space
+                or not all(0.4 * gap < width < 0.7 * gap for width in
+                        (left['cx'] - before['cx'], after['cx'] - right['cx']))):
+            continue
+        y = (left['cy'] + right['cy']) / 2
+        mid = (left['cx'] + right['cx']) / 2
+        stems = [s for s in layers.get('strokes', ()) if abs(s['x'] - mid) < space
+                 and abs(s['y1'] - y) < 0.55 * space and 1.4 * space < y - s['y0'] < 2.5 * space]
+        if len(stems) != 1:
+            continue
+        stem, = stems
+        x = stem['x']
+        if x < space or y < 3.3 * space:
+            continue
+
+        def ink(top, bottom):
+            area = layers['bare'][round(y + top * space):round(y + bottom * space),
+                                  round(x - 0.7 * space):round(x - 0.32 * space)]
+            return area.mean() if area.size else 0
+
+        # The curve above the stem must leave a clear gap above the notehead.
+        if (ink(-3.3, -2.1) > 0.16 and ink(-1, -0.4) < 0.15
+                and ink(-0.23, 0.3) > 0.45 and ink(0.65, 1) < 0.1):
+            place = round(2 * (staff['rows'][2] - y) / space)
+            yield _note(staff, left['staff'], x - 0.4 * space, y, place, x, stem['y0'], 0)
+
+
 def _beam_tips(row, space):
     """Find a beam tip that the detector also read as an eighth note with an upstem."""
     def linked(head, right):
@@ -543,11 +608,21 @@ def measured(layers, heads, bars, rests):
     remove = set()
     for i, staff in enumerate(staves):
         space = staff['space']
-        if (not np.isfinite(space) or space < 10 or staff.get('number', 0)
-                or any(s is not staff and s.get('system') == staff.get('system') for s in staves)):
+        if not np.isfinite(space) or space < 10 or staff.get('number', 0):
             continue
         row = sorted((h for h in heads if h['staff'] == i), key=lambda n: n['cx'])
         if not any(n.get('sign') is not None for n in row):
+            continue
+        if any(s is not staff and s.get('system') == staff.get('system') for s in staves):
+            lower = {j for j, other in enumerate(staves)
+                     if other.get('system') == staff.get('system') and other.get('number') == 1}
+            below = sorted((n for n in heads if n['staff'] in lower), key=lambda n: n['cx'])
+            edges = sorted([*bars.get(i, ()), *(r['x'] for r in rests if r['staff'] == i)])
+            boundaries = [-np.inf, *edges, np.inf]
+            for a, b in zip(boundaries, boundaries[1:]):
+                group = [n for n in row if a < n['cx'] < b]
+                _paired_slur(layers['bare'], group, below, space)
+                heads.extend(_descending_quarters(layers, staff, group))
             continue
         if pickup := _pickup_half(layers, staff, row, bars.get(i), rests):
             heads.append(pickup)

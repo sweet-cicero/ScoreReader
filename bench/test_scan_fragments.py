@@ -246,6 +246,46 @@ def test_faded_quarters_require_two_heads_and_two_stems_without_rests():
     assert [(n['place'], n['tails']) for n in heads[2:]] == [(-3, {'up': 0}), (-2, {'up': 0})]
 
 
+def test_two_notes_above_a_half_note_need_a_continuous_slur():
+    first = dict(cx=60, stems=[dict(x=70, end=40, beam_only=True)], tails={'up': 1})
+    second = dict(cx=150, stems=[dict(x=160, end=60)], tails={'up': 0})
+    last = dict(cx=240, stems=[dict(x=250, end=52)], tails={'up': 0}, sign=1)
+    rows = [first, second, last]
+    bass = [dict(cx=61, hollow=True, tails={'down': 0}), dict(cx=238)]
+    ink = np.zeros((160, 300), np.uint8)
+    ink[39:42, 70:124] = 1
+    scan_fragments._paired_slur(ink, rows, bass, 20)
+    assert first['tails'] == {'up': 1}
+    ink[40:43, 115:154] = 1
+    scan_fragments._paired_slur(ink, rows, [], 20)
+    assert first['tails'] == {'up': 1}
+    scan_fragments._paired_slur(ink, rows, bass, 20)
+    assert first['tails'] == {'up': 0}
+
+
+def test_descending_quarters_under_a_slur_need_a_head_and_a_stem():
+    staff = dict(space=20, rows=[80, 100, 120, 140, 160])
+    row = [dict(cx=x, cy=y, staff=0, tails={direction: 0}) for x, y, direction in
+           [(40, 140, 'up'), (120, 120, 'down'), (280, 140, 'up'), (360, 130, 'up')]]
+    ink = np.zeros((210, 400), np.uint8)
+    layers = dict(bare=ink, strokes=[dict(x=208, y0=94, y1=132)])
+    ink[94:132, 206:211] = 1
+    ink[76:82, 150:234] = 1
+
+    def notes():
+        return list(scan_fragments._descending_quarters(layers, staff, row))
+
+    assert not notes()
+    cv2.line(ink, (196, 136), (208, 123), 1, 7)
+    note, = notes()
+    assert note['place'] == -1 and note['tails'] == {'up': 0}
+    ink[76:82] = 0
+    assert not notes()
+    ink[76:82, 150:234] = 1
+    layers['strokes'].clear()
+    assert not notes()
+
+
 def test_beam_above_half_note_does_not_add_an_eighth():
     held = dict(cx=55, cy=168, hollow=True, tails={'down': 0})
     first = dict(cx=62, cy=90, tails={'down': 1}, stems=[dict(marks=[dict(witness=True, right=True)])])
