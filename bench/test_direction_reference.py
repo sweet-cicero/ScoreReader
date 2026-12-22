@@ -711,6 +711,19 @@ class DirectionReferenceTest(unittest.TestCase):
             self.assertEqual(assignments([mark], spans[:-1], paths), [])
             self.assertEqual(assignments([mark], spans, paths[:-2]), [])
 
+    def test_ritardando_before_a_new_time_signature(self):
+        chars = [(ord(c), 0, (150 + i * 3, y), (150 + i * 3, y - 8, 153 + i * 3, y))
+                 for y in (60, 165) for i, c in enumerate('rit.')]
+        word = dict(font='Times', size=10, chars=chars)
+        mark = dict(mark='ritardando', x=156, y=57)
+        paths = self.paths + [_line(170, 70, 170, 90), _line(213, 62, 213, 80)]
+        spans = self.spans + [_symbol('œ', 210), word, _symbol('2', 180, 75), _symbol('4', 180, 85)]
+        result, = assignments([mark], spans, paths)
+        self.assertEqual((result['bar'], result['onset'], result['text']), (0, 3, 'rit.'))
+        self.assertEqual(assignments([mark], spans[:-1], paths), [])
+        self.assertEqual(assignments([mark], spans, self.paths), [])
+        self.assertEqual(assignments([dict(mark, x=169)], spans, paths), [])
+
     def test_tempo_heading_with_metronome(self):
         words = dict(mark='allegro', x=45, y=48)
         equation = dict(self.tempo, x=110)

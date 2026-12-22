@@ -2,8 +2,8 @@
 
 Supply independent position labels from bench.dynamics_reference or bench.markings_reference.
 The check ignores event fields in the input. It assigns dynamics at clear attacks
-on visible staves. Both ends of a hairpin must align with attacks. It checks tempo
-only in the first bar of the top staff. It skips ambiguous voices and durations.
+on visible staves. Both ends of a hairpin must align with attacks. It checks opening tempo
+marks and tempo changes that have clear printed positions. It skips ambiguous voices and durations.
 It also checks where a sung repeat count starts before a short barline.
 Use --notes for articulations, fermatas, breaths, and caesuras.
 Use bench.compare_markings on the output to compare these partial labels with a reader audit.
@@ -1685,6 +1685,33 @@ def _tempo_phrase(mark, visible):
     return None
 
 
+def _rit_before_meter(mark, visible, geometry, events):
+    """Find the last chord under a ritardando before a new time signature."""
+    top, _, _, space, *_ = geometry
+    x, y = mark['x'], mark['y']
+    # A PDF can store the same word on several staves in one text span.
+    for span in visible:
+        chars = [c for c in span['chars'] if abs(c[2][1] - y) < 0.55 * span['size']]
+        if ''.join(chr(c[0]) for c in chars).lower() != 'rit.':
+            continue
+        start, end = chars[0][2][0], chars[-1][3][2]
+        if abs((start + end) / 2 - x) > 0.2 * space:
+            continue
+        for current, following in zip(events, events[1:]):
+            boundary = following[4]
+            if (following[2] != current[2] + 1 or following[3] != 0
+                    or not current[0] < start < end < boundary or boundary - end > 3 * space
+                    or start - current[0] > 5 * space):
+                continue
+            # Both numbers must stand between the barline and the next attack.
+            digits = [(a, (b - top) / space) for s in visible if s['font'] in _READABLE
+                      for code, _, (a, b), _ in s['chars'] if chr(code).isdigit() and boundary < a < following[0]]
+            if any(abs(a - b) < 0.5 * space for a, high in digits if abs(high - 1) < 0.25
+                   for b, low in digits if abs(low - 3) < 0.25):
+                return current
+    return None
+
+
 def _slurred_return(mark, marks, visible, paths, events, space):
     """Find a return to tempo over the first slurred syllable after a faster passage."""
     if len(events) < 2 or events[0][2:4] != (0, 0) or events[1][2] or not 0 < events[1][3] <= 1:
@@ -1744,14 +1771,19 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 continue
             if name == 'ritardando' or later_return:
                 phrase = _tempo_phrase(mark, visible)
-                if phrase and placement == 'above':
+                if placement == 'above' and (phrase or name == 'ritardando'):
                     # Check both voices when a lower note lasts through the upper entrance.
-                    attacks = _events(spans, geometry, staff, short[staff], lower_targets={},
-                                      band=_pitch_band(staves, staff), earlier=staves[:staff])
-                    start, text = phrase
-                    matches = [e for e in attacks if abs(e[0] - start) < .75 * space]
-                    if len(matches) == 1 and matches[0][3] > 0:
-                        nx, ny, bar, onset, _, _ = matches[0]
+                    attacks = list(_events(spans, geometry, staff, short[staff], lower_targets={},
+                                           band=_pitch_band(staves, staff), earlier=staves[:staff]))
+                    if phrase:
+                        start, text = phrase
+                        matches = [e for e in attacks if abs(e[0] - start) < .75 * space]
+                        target = matches[0] if len(matches) == 1 and matches[0][3] > 0 else None
+                    else:
+                        text = 'rit.'
+                        target = _rit_before_meter(mark, visible, geometry, attacks)
+                    if target:
+                        nx, ny, bar, onset, _, _ = target
                         label = {key: mark[key] for key in ('mark', 'x', 'y', 'size') if key in mark}
                         found.append(dict(label, text=text, staff=index, bar=bar, onset=onset, voice=1,
                                           placement=placement, target_x=round(nx, 2), target_y=round(ny, 2)))
