@@ -53,6 +53,25 @@ class DirectionReferenceTest(unittest.TestCase):
         spans[4] = symbol('a', 45, 90)
         self.assertEqual(beats(), [])
 
+    def test_legacy_symbols_do_not_add_beats(self):
+        from bench.direction_reference import _events, _staves
+
+        def glyph(font, code, x, y, advance):
+            dx = 10 * advance
+            return dict(font=font, size=20, chars=[(code, 0, (x - dx, y), (x - dx, y - 10, x + dx, y))])
+
+        staff, = _staves(self.paths)
+
+        def beats(*extra):
+            return [q for _, _, _, q, _, _ in _events([*self.spans, *extra], staff, 0)]
+
+        self.assertEqual(beats(glyph('Maestro', 0xf063, 52, 80, .422)), [0, 1, 3])
+        self.assertEqual(beats(glyph('Maestro', 40, 75, 80, .129), glyph('Maestro', 41, 85, 80, .163)), [0, 1, 3])
+        self.assertEqual(beats(glyph('Maestro', 40, 75, 80, .35)), [])
+        for font, width in [('Maestro', .3), ('Petrucci', .27)]:
+            self.assertEqual(beats(glyph(font, 0xf04f, 78, 92, width)), [0, 1, 3])
+            self.assertEqual(beats(glyph(font, 0xf04f, 78, 92, .4)), [])
+
     def test_slashes_on_a_pitch_cue_before_the_melody(self):
         from bench.direction_reference import _events, _staves
 

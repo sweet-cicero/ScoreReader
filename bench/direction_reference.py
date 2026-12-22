@@ -873,6 +873,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
                 continue
+            elif font == 'Maestro' and ((ch == '(' and abs(width - .129) < .002)
+                                        or (ch == ')' and abs(width - .163) < .002)):
+                # Parentheses can enclose a pitch cue or a note with two stems.
+                continue
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.
                 continue
@@ -901,7 +905,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif ch in '0123456789' or 0xe080 <= code <= 0xe089 or 0xf030 <= code <= 0xf039:
                 digits.append((center, y))
             elif (kind in ('sharp', 'flat', 'natural', 'flat-up', 'sharp-down') or ch in 'cC '
-                  or code in (0xe08a, 0xe08b, 0xf043)):
+                  or code in (0xe08a, 0xe08b, 0xf043, 0xf063)):
                 continue
             elif _level(font, code, gid, width):
                 continue
@@ -929,8 +933,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             # A dot can change a duration. Other known marks leave the rhythm unchanged.
             elif kind in _NOTE_MARKS and kind != 'staccato':
                 continue
-            elif ch == 'O' and ((font == 'Maestro' and abs(width - 0.300) < 0.002)
-                               or (font == 'Petrucci' and abs(width - 0.270) < 0.002)):
+            elif ch in ('O', '\uf04f') and ((font == 'Maestro' and abs(width - 0.300) < 0.002)
+                                           or (font == 'Petrucci' and abs(width - 0.270) < 0.002)):
                 # A stemless ison diamond belongs to a second part. It adds no beats to the melody.
                 continue
             elif kind == 'head':
