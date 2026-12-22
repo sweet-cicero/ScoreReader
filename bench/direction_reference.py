@@ -937,6 +937,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                   or (font == 'Petrucci' and ch in ('\uf028', '\uf029') and abs(width - .241) < .002)):
                 # Parentheses can surround an accidental or a note on the same staff.
                 continue
+            elif (font == 'Leland' and code in (0xe003, 0xe004) and center <= left + 0.3 * space
+                  and abs(width - 0.491) < 0.002):
+                # The tips of a choir bracket can extend past the start of the staff.
+                continue
+            elif font == 'Anastasia' and ch == '-' and abs(width - 0.300) < 0.002:
+                # A dash over a lyric vowel has no duration.
+                continue
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.
                 continue

@@ -81,6 +81,11 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(glyph('Maestro', 0xf063, 52, 80, .422)), [0, 1, 3])
         self.assertEqual(beats(glyph('Maestro', 40, 75, 80, .129), glyph('Maestro', 41, 85, 80, .163)), [0, 1, 3])
         self.assertEqual(beats(glyph('Maestro', 40, 75, 80, .35)), [])
+        for code, y in [(0xe003, 68), (0xe004, 92)]:
+            self.assertEqual(beats(glyph('Leland', code, 20.5, y, .491)), [0, 1, 3])
+            self.assertEqual(beats(glyph('Leland', code, 62, y, .491)), [])
+        self.assertEqual(beats(glyph('Anastasia', 45, 84, 97, .300)), [0, 1, 3])
+        self.assertEqual(beats(glyph('Anastasia', 45, 84, 97, .275)), [0])
         for font, width in [('Maestro', .3), ('Petrucci', .27)]:
             self.assertEqual(beats(glyph(font, 0xf04f, 78, 92, width)), [0, 1, 3])
             self.assertEqual(beats(glyph(font, 0xf04f, 78, 92, .4)), [])
