@@ -199,8 +199,25 @@ def _thick_bars(ink: np.ndarray, staff: dict) -> list[tuple[float, float]]:
             if u <= 0.45 * space and v > 0.7 * space and 3 * space < b - a < 10 * space]
 
 
+def _following_clef(ink, staff, x):
+    """Check for a tall treble clef after a handwritten double barline."""
+    space = staff['space']
+    top, bottom = staff['rows'][::4]
+    if top < 1.5 * space or bottom + 1.5 * space >= len(ink):
+        return False
+    left, right = round(x + .8 * space), round(x + 4.2 * space)
+    above = ink[round(top - 1.3 * space):round(top - .4 * space), left:right]
+    below = ink[round(bottom + .4 * space):round(bottom + 1.3 * space), left:right]
+    if not above.size or not below.size or not above.any(axis=1).all() or not below.any(axis=1).all():
+        return False
+    # The top loop is to the right of the lower hook. A stem has no such offset.
+    u, v = np.nonzero(above)[1], np.nonzero(below)[1]
+    return (.3 * space < u.mean() - v.mean() < 1.4 * space
+            and np.ptp(u) > .4 * space and np.ptp(v) > .7 * space)
+
+
 def _section_bars(ink, staff, notes, edges):
-    """Find a double barline after a whole note and before the next section."""
+    """Find a double barline after an open note and before the next section."""
     space = staff['space']
     rows = staff['rows']
     left = round(staff['x0'] + 8 * space)
@@ -208,23 +225,41 @@ def _section_bars(ink, staff, notes, edges):
     top, bottom = round(rows[0]), round(rows[4])
     if right <= left or top < space or bottom + space >= len(ink):
         return []
-    full = ink[top:bottom + 1, left:right].mean(axis=0) >= 0.9
-    peaks = []
+    coverage = ink[top:bottom + 1, left:right].mean(axis=0)
     near, far = round(0.33 * space), round(0.79 * space)
-    for lo, hi in np.flatnonzero(np.diff(np.r_[False, full, False])).reshape(-1, 2):
-        if not 0.14 * space <= hi - lo <= 0.34 * space:
-            continue
-        a, b = lo + left, hi + left
-        if max(ink[top-far:top-near, a:b].mean(), ink[bottom+near:bottom+far, a:b].mean()) < 0.05:
-            peaks.append(((a + b - 1) / 2, b - a))
+
+    def pairs(clef):
+        # A sloping stroke can cover different columns at the top and bottom.
+        full = coverage >= (0.68 if clef else 0.9)
+        peaks = []
+        for lo, hi in np.flatnonzero(np.diff(np.r_[False, full, False])).reshape(-1, 2):
+            if not 0.14 * space <= hi - lo <= (0.45 if clef else 0.34) * space:
+                continue
+            a, b = lo + left, hi + left
+            if clef:
+                # A photocopy can have white streaks. Require ink in all four staff spaces.
+                if any(ink[round(y + .2 * space):round(y + .8 * space), a:b].any(axis=1).mean() < .25
+                       for y in rows[:4]):
+                    continue
+            if max(ink[top-far:top-near, a:b].mean(), ink[bottom+near:bottom+far, a:b].mean()) < 0.05:
+                peaks.append(((a + b - 1) / 2, b - a))
+        for (a, w), (b, v) in zip(peaks, peaks[1:]):
+            if 0.4 * space < b - a < 0.85 * space and abs(w - v) <= 0.12 * space:
+                if not clef or _following_clef(ink, staff, (a + b) / 2):
+                    yield a, b, clef
+
     doubles = []
-    for (a, w), (b, v) in zip(peaks, peaks[1:]):
-        if not 0.4 * space < b - a < 0.85 * space or abs(w - v) > 0.12 * space:
-            continue
+    clear = _thick_strokes(ink, staff, paired=True)
+    # Without a clef, require other barlines with matching strokes on this staff.
+    known = len(clear) >= 3 and any(abs(x - e) < 0.5 * space for e in edges for x, _ in clear)
+    for a, b, clef in [*(pairs(False) if known else ()), *pairs(True)]:
         x = (a + b) / 2
+        if any(abs(x - earlier) < .9 * space for earlier in doubles):
+            continue
         if any(min(abs(s['x'] - a), abs(s['x'] - b)) < 0.3 * space for h in notes for s in h['stems']):
             continue
-        if not any(1.6 * space < x - h['cx'] < 5 * space and h['hollow'] and not h['stems'] for h in notes):
+        if not any(1.6 * space < x - h['cx'] < 5 * space and h['hollow']
+                   and (clef or not h['stems']) for h in notes):
             continue
         if any(abs(h['cx'] - x) < 1.5 * space for h in notes):
             continue
@@ -232,10 +267,6 @@ def _section_bars(ink, staff, notes, edges):
             continue
         doubles.append(float(x))
     if not doubles:
-        return []
-    # At least one known barline must have the same height and width as the other strokes.
-    clear = _thick_strokes(ink, staff, paired=True)
-    if len(clear) < 3 or not any(abs(x - e) < 0.5 * space for e in edges for x, _ in clear):
         return []
     known = staff.setdefault('double_barlines', [])
     known.extend(x for x in doubles if all(abs(x - e) > 0.9 * space for e in known))

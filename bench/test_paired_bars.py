@@ -180,6 +180,35 @@ class PairedBarsTest(unittest.TestCase):
         restore_single_bars(self.layers, heads, edges)
         self.assertEqual(edges[0], [130])
 
+    def test_double_barline_before_a_second_clef(self):
+        staff = self.staves[0]
+        staff.update(thick=4)
+        self.layers.update(staves=[staff], _handwritten_page=True)
+        heads = [dict(staff=0, cx=250, stems=[dict(x=262)], hollow=True),
+                 dict(staff=0, cx=460, stems=[], hollow=False)]
+        for x in (201, 321, 333, 511):
+            self.ink[40:121, x:x + 4] = 1
+        self.ink[40:57, 321:323] = 0
+        self.ink[104:120, 323:325] = 0
+        self.ink[10:41, 377:390] = 1
+        self.ink[120:148, 359:381] = 1
+        for case in ('clef', 'no hook', 'no loop', 'stem', 'short'):
+            with self.subTest(case=case):
+                layer = dict(self.layers, ink=self.ink.copy())
+                if case == 'short':
+                    layer['ink'][100:119, 333:337] = 0
+                if case == 'no hook':
+                    layer['ink'][125:, :] = 0
+                if case == 'no loop':
+                    layer['ink'][:35, :] = 0
+                staff['double_barlines'] = []
+                first = dict(heads[0], stems=[dict(x=323)]) if case == 'stem' else heads[0]
+                edges = {0: [202.5, 512.5]}
+                restore_single_bars(layer, [first, heads[1]], edges)
+                expected = [328.5] if case == 'clef' else []
+                self.assertEqual(staff['double_barlines'], expected)
+                self.assertEqual(edges[0], [202.5, *expected, 512.5])
+
     def test_whole_note_before_a_new_section(self):
         staff = self.staves[0]
         staff.update(thick=3.5)
