@@ -496,6 +496,49 @@ def _large_rit(strip, space, left, top, staff):
             break
 
 
+def _small_cap_rit(grey, space, left, top, staff):
+    """Read a large R followed by small capitals and a period above the staff."""
+    if space < 12 or len(grey) < 3.5 * space or grey.shape[1] < 6 * space:
+        return
+    # The baseline can touch the top staff line. Exclude the line before closing gaps in the pencil strokes.
+    band = grey[-round(3.5 * space):-round(0.14 * space)]
+    size = round(0.16 * space) | 1
+    ink = cv2.morphologyEx((band < 249).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
+    rects = cv2.connectedComponentsWithStats(ink)[2][1:]
+    xs, ys, ws, hs, areas = rects.T
+    initials = rects[(hs > 1.8 * space) & (hs < 3.2 * space) & (ws > 0.55 * hs) & (ws < 1.12 * hs)
+                     & (areas > 0.15 * hs * ws) & (areas < 0.42 * hs * ws) & (ys + hs >= len(band) - 0.2 * space)]
+    for x, y, w, h, _ in initials.tolist():
+        # Require an upright, an open center in the bowl, and a separate leg on the right.
+        cap = ink[y:y + h, x:x + w]
+        if (cap[h // 3:, :w // 3].any(axis=1).mean() < 0.85
+                or cap[h // 5:h // 2, 2 * w // 3:].any(axis=1).mean() < 0.65
+                or cap[h // 4:h // 2, 2 * w // 5:3 * w // 5].mean() > 0.25
+                or cap[4 * h // 5:, 2 * w // 3:].any(axis=1).mean() < 0.55
+                or cap[4 * h // 5:, w // 3:w // 2].mean() > 0.18):
+            continue
+        parts = sorted((a, b, u, v) for a, b, u, v, n in rects.tolist()
+                       if x + w < a < x + w + 2.4 * h and y + h / 2 < b and n > 0.025 * h**2)
+        if len(parts) != 3:
+            continue
+        (a, b, u, v), (c, d, tw, th), (p, q, pw, ph) = parts
+        if (not 0.2 * h < a - x - w < 0.8 * h or not 0.24 * h < v < 0.6 * h or not 0.16 * v < u < 0.8 * v
+                or abs(d - b) > 0.15 * h or abs(th - v) > 0.15 * h or not 0.6 * th < tw < 1.9 * th
+                or not a + u < c < a + u + 0.7 * h or not c + tw < p < c + tw + h
+                or not 0.1 * h < ph < 0.27 * h or not 0.6 * ph < pw < 1.8 * ph
+                or abs(q + ph - y - h) > 0.18 * h):
+            continue
+        # A break can separate the right end of the crossbar from the T.
+        cross = ink[d:d + th, c:c + tw]
+        if (cross[:th // 3].any(axis=0).mean() < 0.7 or cross[th // 2:].any(axis=1).mean() < 0.8
+                or cross[th // 2:, :tw // 3].mean() > 0.12):
+            continue
+        x0, x1 = left + x, left + p + pw
+        y0 = top + len(grey) - round(3.5 * space) + y
+        yield dict(mark='ritardando', text='RIT.', staff=staff, target_x=x0, box=[x0, y0, x1, y0 + h],
+                   x=(x0 + x1) / 2, y=y0 + h / 2)
+
+
 def _pencil_rit(grey, space, left, top, staff):
     """Check faint handwriting between a slur and the staff above it."""
     if not grey.size or space < 10:
@@ -615,7 +658,9 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
                     yield tempo
         if grey is not None:
             high = max(0, round(edge - 7 * space))
-            yield from _pencil_rit(grey[high:edge, left:round(staff['x1'])], space, left, high, i)
+            band = grey[high:edge, left:round(staff['x1'])]
+            yield from _pencil_rit(band, space, left, high, i)
+            yield from _small_cap_rit(band, space, left, high, i)
         # The last part can repeat the tempo below its staff.
         if i == len(staves) - 1:
             start = round(rows[4] + 0.12 * space)

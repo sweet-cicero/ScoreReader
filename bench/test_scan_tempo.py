@@ -45,6 +45,34 @@ class TempoTest(unittest.TestCase):
             ink[52:59, 105:112] = 0
             self.assertFalse(list(changes(ink, [staff])))
 
+    def test_pencil_rit_in_small_capitals(self):
+        staff = dict(x0=5, x1=360, rows=[160, 184, 208, 232, 256], thick=4)
+        for case in ('rit', 'no leg', 'no period', 'no bar', 'no I', 'low bar', 'extra letter'):
+            with self.subTest(case=case):
+                grey = np.full((300, 380), 255, np.uint8)
+                cv2.line(grey, (83, 109), (86, 154), 100, 5)
+                shoulder = [(85, 114), (96, 99), (114, 94), (127, 98), (128, 112), (110, 130), (90, 134)]
+                cv2.polylines(grey, [np.int32(shoulder)], False, 130, 5)
+                if case != 'no leg':
+                    cv2.line(grey, (104, 132), (126, 154), 140, 4)
+                if case != 'no I':
+                    cv2.line(grey, (163, 134), (163, 151), 185, 4)
+                if case != 'no bar':
+                    y = 148 if case == 'low bar' else 134
+                    cv2.line(grey, (188, y), (212, y), 222, 3)
+                cv2.line(grey, (201, 134), (201, 153), 237, 3)
+                if case != 'no period':
+                    cv2.circle(grey, (238, 148), 6, 135, -1)
+                if case == 'extra letter':
+                    cv2.line(grey, (177, 134), (177, 152), 185, 5)
+                results = list(changes((grey < 100).astype(np.uint8), [staff], grey=grey))
+                if case == 'rit':
+                    mark, = results
+                    self.assertEqual((mark['mark'], mark['text']), ('ritardando', 'RIT.'))
+                    self.assertAlmostEqual(mark['target_x'], 80, delta=2)
+                else:
+                    self.assertFalse(results)
+
     def test_large_rit_above_an_ison_letter(self):
         staff = dict(x0=5, x1=260, rows=[140, 156, 172, 188, 204], thick=4)
         for case in ('rit', 'no crossbar', 'no period', 'no dot', 'no shoulder', 'low period'):
