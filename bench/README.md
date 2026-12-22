@@ -114,6 +114,56 @@ For each such group, run the audit again with all pages of the score together.
 The audit joins Western and Byzantine parts separately.
 The `empty_reports` count includes scores that the audit could not open.
 
+### Check both exports against independent labels
+
+Use the same reference file as the page list and the source of expected events.
+The next commands check only the pages in `dynamic-times.jsonl`.
+To check all pages and joins, replace the first argument of `audit_markings` with the score directories.
+
+```sh
+python -m bench.check_reference_copies out/dynamic-times.jsonl
+python -m bench.audit_markings out/dynamic-times.jsonl --mark-reference out/dynamic-times.jsonl --out out/dynamic-exports.jsonl
+```
+
+The copy check uses PyMuPDF to compare PDF pages with conflicting labels.
+It reports conflicts for unique marks at identical coordinates on pages with identical rendered images.
+Review each conflict against the printed score. The check keeps both labels unchanged.
+
+For tempo or note marks, use the corresponding reference file in both argument positions.
+Use `--pitch-reference` for accidentals. The audit excludes accidentals from `--mark-reference`.
+
+| Audit count | Meaning |
+|---|---|
+| `mark_labels` | Number of labels on the pages under test |
+| `mark_incomplete` | Labels that lack a complete event assignment |
+| `mark_timed` | Labels with all required event fields |
+| `mark_xml`, `mark_abc` | Exact matches in each format |
+| `mark_both` | Exact matches in both formats |
+| `mark_choice_both` | Incomplete labels with one common match among the specified choices |
+| `mark_boundary`, `mark_repeat_release` | Differences at a barline or repeat that require review |
+
+Compare `mark_both` with `mark_timed`. Report incomplete labels separately.
+For dynamics alone, use the corresponding `mark_dynamic_` counts.
+A successful audit can still have incomplete labels or unlabeled marks.
+
+If two onsets are possible, omit `onset` and supply `"event_choices": [{"onset": 1}, {"onset": 2}]`.
+Each choice must supply all missing event fields. A possible match does not increase `mark_both`.
+For a hairpin release at a barline, add `"end_boundary": {"bar": 0, "quarters": 4}` for a four-quarter first bar.
+The audit still reports a change of bar address as a difference.
+
+### Check generated scores
+
+Install Verovio, `rsvg-convert`, and Tesseract with English data.
+Run the following command from the repository root.
+
+```sh
+python -m bench.engraved_markings
+```
+
+The test renders MusicXML with known markings, reads the images, and checks both exports against the input.
+It includes scores without markings to check for extra symbols.
+Report these results separately from the hymn results.
+
 ### Byzantine tempo signs
 
 Use PyMuPDF to check six EZ Special I signs and eight inline Neanes signs.
