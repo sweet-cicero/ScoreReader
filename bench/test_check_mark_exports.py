@@ -48,6 +48,35 @@ class MarkExports(unittest.TestCase):
         self.assertEqual(errors[0]['missing'], ['xml'])
         self.assertEqual(counts['abc'], 1)
 
+    def test_partial_choices_keep_the_exact_counts_separate(self):
+        label = _label('p')
+        uncertain = dict(label, onset=None, event_choices=[dict(onset=0), dict(onset=1)])
+        page, abc = _page([label, _label('p', 1)])
+        counts, errors = compare([uncertain, label], page, abc)
+        self.assertEqual(errors, [])
+        self.assertEqual((counts['timed'], counts['both'], counts['incomplete']), (1, 1, 1))
+        self.assertEqual(counts['dynamic_choice_both'], 1)
+        counts, errors = compare([uncertain], page, abc)
+        self.assertEqual((counts['choice_ambiguous'], counts['choice_both'], counts['both']), (1, 0, 0))
+        self.assertEqual(errors, [])
+        exact = dict(uncertain, event_choices=[dict(onset=0)])
+        counts, errors = compare([uncertain, exact, exact], page, abc)
+        self.assertEqual((counts['choice_both'], counts['choice_missing'], len(errors)), (2, 1, 1))
+        with self.assertRaises(ValueError):
+            compare([dict(uncertain, event_choices=[dict(onset=0, voice=1)])], page, abc)
+        with self.assertRaises(ValueError):
+            compare([dict(uncertain, event_choices=[dict(bar=0)])], page, abc)
+
+    def test_choices_require_the_same_hairpin_in_both_exports(self):
+        wedge = _label('crescendo', end_bar=0, x2=120, event_choices=[dict(end_onset=1), dict(end_onset=2)])
+        start = _label('crescendo', number=2)
+        page, abc = _page([start, _label('crescendo-stop', 1, number=2)])
+        _, other = _page([start, _label('crescendo-stop', 2, number=2)])
+        counts, errors = compare([wedge], page, abc)
+        self.assertEqual((counts['choice_both'], counts['both'], errors), (1, 0, []))
+        counts, errors = compare([wedge], page, other)
+        self.assertEqual((counts['choice_both'], counts['choice_missing'], len(errors)), (0, 1, 1))
+
     def test_missing_abc_and_duplicate_reference(self):
         label = _label('sfz')
         page, abc = _page([label])

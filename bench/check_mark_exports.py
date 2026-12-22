@@ -5,6 +5,10 @@ Read the actual directions and note symbols only from MusicXML and ABC.
 Use check_accidental_exports for pitch references.
 For a hairpin at a barline, an optional end_boundary gives the preceding bar and its duration in quarters.
 Count an equivalent release separately. Keep the exact comparison strict.
+
+If a printed position permits several events, give the missing fields in an event_choices list.
+For example, use [{"onset": 1}, {"onset": 2}] for two possible attacks in one bar.
+Report a unique match in both exports under choice_both. Leave the reference incomplete.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ import io
 from math import isclose
 import re
 
-from bench.compare_markings import DYNAMICS, _has_assignment
+from bench.compare_markings import DYNAMICS, EVENT_FIELDS, _has_assignment
 from bench.test_abc_roundtrip import _grace_events, musicxml_to_parts
 from scorereader.dynamics import HAIRPINS
 from scorereader.markings import DIRECTIONS
@@ -134,8 +138,8 @@ def _other_end(label, offset, bars):
     return None
 
 
-def _consume(index, label, offset, xml):
-    """Use each start, modifier, and stop at most once in this export."""
+def _find(index, label, offset, xml):
+    """Collect the start, modifier, and stop for one printed marking."""
     bar = offset + label['bar']
     mark, voice = label['mark'], label['voice']
     starts = index[bar, voice, mark]
@@ -157,10 +161,64 @@ def _consume(index, label, offset, xml):
                 if not modifier:
                     continue
                 used.append((modifiers, modifier))
-        for items, item in used:
-            items.remove(item)
-        return True
-    return False
+        return used
+    return []
+
+
+def _consume(index, label, offset, xml):
+    """Use each start, modifier, and stop at most once in this export."""
+    used = _find(index, label, offset, xml)
+    for items, item in used:
+        items.remove(item)
+    return bool(used)
+
+
+def _choice_matches(label, routes, xml, abc):
+    """Find the same candidate in both exports without changing a known reference field."""
+    options = []
+    for fields in label['event_choices']:
+        if not fields or any(key not in EVENT_FIELDS or label.get(key) is not None and label[key] != value
+                             for key, value in fields.items()):
+            raise ValueError('An event choice must preserve the known fields of the reference.')
+        candidate = {**label, **fields}
+        if not _has_assignment(candidate):
+            raise ValueError('Each event choice must supply all missing event fields.')
+        if candidate in options:
+            continue
+        options.append(candidate)
+        targets = routes.get(candidate['staff'], ())
+        if len(targets) != 1:
+            continue
+        part, offset = next(iter(targets))
+        voice = abc.get((part, candidate['voice']))
+        if voice is None:
+            continue
+        left = _find(xml[part], candidate, offset, True)
+        right = _find(voice, candidate, offset, False)
+        if left and right:
+            yield left + right
+
+
+def _check_choices(pending, routes, xml, abc, count, errors):
+    """Reserve exact matches first. A possible event never counts as an exact match."""
+    while pending:
+        ambiguous = []
+        for label in pending:
+            matches = list(_choice_matches(label, routes, xml, abc))
+            if len(matches) == 1:
+                for items, item in matches[0]:
+                    items.remove(item)
+                count('choice_both', label)
+            elif matches:
+                ambiguous.append(label)
+            else:
+                count('choice_missing', label)
+                errors.append(dict(label=label, error='No available event matches the same choice in both exports.'))
+        if len(ambiguous) == len(pending):
+            for label in ambiguous:
+                count('choice_ambiguous', label)
+            return
+        pending = ambiguous
 
 
 def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
@@ -178,6 +236,7 @@ def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
 
     counts = Counter()
     errors = []
+    pending = []
 
     def count(key, label):
         counts[key] += 1
@@ -188,6 +247,8 @@ def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
         count('labels', label)
         if not _has_assignment(label):
             count('incomplete', label)
+            if label.get('event_choices'):
+                pending.append(label)
             continue
         count('timed', label)
         candidates = routes.get(label['staff'], ())
@@ -215,4 +276,5 @@ def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
             errors.append(error)
         else:
             count('both', label)
+    _check_choices(pending, routes, xml, abc, count, errors)
     return counts, errors
