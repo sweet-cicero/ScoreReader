@@ -53,6 +53,19 @@ class DirectionReferenceTest(unittest.TestCase):
         spans[4] = symbol('a', 45, 90)
         self.assertEqual(beats(), [])
 
+    def test_uniform_large_heads_with_a_standard_clef(self):
+        from bench.direction_reference import _events, _staves
+
+        staff, = _staves(self.paths)
+        large = [dict(s, size=23.33) for s in self.spans[1:]]
+
+        def beats(heads):
+            return [q for _, _, _, q, _, _ in _events([self.spans[0], *heads], staff, 0)]
+
+        self.assertEqual(beats(large), [0, 1, 3])
+        self.assertEqual(beats([large[0], *self.spans[2:]]), [])
+        self.assertEqual(beats([dict(s, size=26) for s in large]), [])
+
     def test_legacy_symbols_do_not_add_beats(self):
         from bench.direction_reference import _events, _staves
 

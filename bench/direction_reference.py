@@ -855,11 +855,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves = []
     graces = _grace_symbols(spans, top, space, vertical)
-    # Some scores scale down every notehead. Do not promote small cues next to regular notes.
-    normal = max((s['size'] / space for s in spans if s['font'] in _READABLE
-                  and 3.2 <= s['size'] / space <= 4.15
-                  and any(low < y < high and chr(code) in _NOTES
-                          for code, _, (_, y), _ in s['chars'])), default=4)
+    # A printer can change all notehead sizes without changing the clef or staff.
+    sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
+             and 3.2 <= s['size'] / space <= 4.8
+             and any(low < y < high and chr(code) in _NOTES for code, _, (_, y), _ in s['chars'])]
+    # Prefer the regular notes when a staff also has enlarged heads.
+    normal = max((size for size in sizes if size <= 4.15), default=max(sizes, default=4))
     for span in spans:
         font, size = span['font'], span['size']
         if font not in _FONTS:
