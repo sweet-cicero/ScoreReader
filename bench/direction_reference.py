@@ -4,6 +4,7 @@ Supply independent position labels from bench.dynamics_reference or bench.markin
 The check ignores event fields in the input. It assigns dynamics at clear attacks
 on visible staves. Both ends of a hairpin must align with attacks. It checks tempo
 only in the first bar of the top staff. It skips ambiguous voices and durations.
+It also checks where a sung repeat count starts before a short barline.
 Use --notes for articulations, fermatas, breaths, and caesuras.
 Use bench.compare_markings on the output to compare these partial labels with a reader audit.
 """
@@ -1096,6 +1097,27 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
     return labels
 
 
+def _count_before_division(mark, visible, events, divisions, space):
+    """Find the note under the first word of a count that ends at a short barline."""
+    text = mark.get('text') or ''
+    if not divisions or not re.fullmatch(r'Sing (?:twice|(?:three|four|[2-9]) times)', text, re.I):
+        return None
+    for span in visible:
+        chars = span['chars']
+        if ''.join(chr(c[0]) for c in chars) != text:
+            continue
+        x, y = chars[0][2]
+        right = chars[-1][3][2]
+        if (abs((x + right) / 2 - mark['x']) > 0.5 * space or abs(y - mark['y']) > space
+                or not any(0 < edge - right < space for edge in divisions)):
+            continue
+        # A long instruction can extend over several notes of the same syllable.
+        at_start = [e for e in events if x <= e[0] <= chars[3][3][2]]
+        if len(at_start) == 1 and at_start[0][5] == 1 and at_start[0][3] > 0:
+            return at_start[0]
+    return None
+
+
 def _numbered_level(x, y, visible):
     """Read the number to the left of a level in a repeat instruction."""
     for span in visible:
@@ -1433,7 +1455,8 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
         for mark in marks:
             name, x, y = mark['mark'], mark['x'], mark['y']
             tempo = name in _TEMPO
-            if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0):
+            if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0
+                                                    or name == 'repeat' and short[staff]):
                 continue
             if any(i != staff and abs((y - row[0]) / row[3] - 2) < 6.5 for i, row in enumerate(staves)):
                 continue
@@ -1445,6 +1468,14 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 continue
             if events is None:
                 events = list(_events(spans, geometry, staff, short[staff]))
+            if name == 'repeat':
+                count = _count_before_division(mark, visible, events, short[staff], space)
+                if count and placement == 'above':
+                    nx, ny, bar, onset, _, _ = count
+                    label = {key: mark[key] for key in ('mark', 'x', 'y', 'size', 'text') if key in mark}
+                    found.append(dict(label, staff=index, bar=bar, onset=onset, voice=1, placement=placement,
+                                      target_x=round(nx, 2), target_y=round(ny, 2)))
+                continue
             number = _numbered_level(x, y, visible) if name in _LEVELS else None
             x = _phrase_start(name, x, y, visible, events, space)
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events

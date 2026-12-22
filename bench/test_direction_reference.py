@@ -280,6 +280,25 @@ class DirectionReferenceTest(unittest.TestCase):
         mark, = assignments([self.level], spans + rests, paths)
         self.assertEqual((mark['bar'], mark['onset']), (1, 2))
 
+    def test_first_word_of_a_repeat_count_before_a_dashed_bar(self):
+        text = 'Sing three times'
+
+        def span(left):
+            chars = []
+            for i, c in enumerate(text):
+                x = left + i * 4
+                chars.append((ord(c), 0, (x, 60), (x, 51, x + 4, 60)))
+            return dict(font='Times', size=9, chars=chars)
+
+        count = dict(mark='repeat', text=text, size=9, x=138, y=57, onset=0, staff=9)
+        dash = [_line(173, y, 173, y + 3.75) for y in (70, 77.5, 85)]
+        spans = self.spans + [span(106)]
+        label, = assignments([count], spans, self.paths + dash)
+        self.assertEqual((label['text'], label['staff'], label['bar'], label['onset']), (text, 0, 0, 1))
+        self.assertEqual(assignments([count], spans, self.paths), [])
+        self.assertEqual(assignments([dict(count, text='Sing twice')], spans, self.paths + dash), [])
+        self.assertEqual(assignments([count], self.spans + [span(115)], self.paths + dash), [])
+
     def test_dashed_bar_and_stem_across_all_five_lines(self):
         dash = [_line(97, y, 97, y + 3.75) for y in (70, 77.5, 85)]
         spans = [self.spans[0], _symbol('œ', 80, 90), *self.spans[2:]]
