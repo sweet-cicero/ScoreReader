@@ -616,6 +616,30 @@ def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
     return False
 
 
+def _beamed_neighbors(first, second, onsets, strokes, beams, space):
+    """Confirm two close attacks from their separate stems on the same beam."""
+    if second - first < 0.75 * space or not beams:
+        return False
+    stems = []
+    for x in (first, second):
+        group = onsets[x]
+        if len(group) != 1 or group[0][1] != 1:
+            return False
+        y = group[0][0]
+        options = [s for s in strokes if 0.3 * space < abs(s[0] - x) < 0.9 * space
+                   and 1.25 * space < s[2] - s[1] < 5 * space
+                   and abs(s[2 if s[0] > x else 1] - y) < 0.32 * space]
+        if len(options) != 1 or not _beam_count(options[0], strokes, beams, space):
+            return False
+        stems.append(options[0])
+    left, right = stems
+    if (left[0] > first) != (right[0] > second) or abs(right[0] - left[0] - (second - first)) > 0.18 * space:
+        return False
+    end = 1 if left[0] > first else 2
+    return any(a - 1 <= left[0] < right[0] <= c + 1 and 0.35 * space <= h <= 0.65 * space
+               and all(b - 1 <= s[end] <= d + 1 for s in stems) for a, b, c, d, h in beams)
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
              chords=None):
     """Track both voices. Assign marks only where the two voices start together."""
@@ -667,7 +691,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     unisons = None
     shared_stems = None
     for i, (x, group) in enumerate(onsets.items()):
-        if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space):
+        if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space
+                          and not _beamed_neighbors(x, columns[i + 1], onsets, strokes, beams, space)):
             return
         if x in delays:
             if next_onsets[0] != next_onsets[1]:

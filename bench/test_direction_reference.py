@@ -496,6 +496,23 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(heads, stems + [(107, 75, 92)]), [0])
         self.assertEqual(beats([(80, 75, 2), *heads[1:3], *heads[4:]], stems), [0, 3])
 
+    def test_close_heads_need_two_stems_on_one_beam(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 85, 1), (93, 90, 1), (126, 95, 1)]
+        strokes = [(86, 50, 85), (99, 50, 90), (132, 60, 95)]
+        beam = (85, 48, 100, 53, 5)
+
+        def check(stems, beams):
+            return list(_attacks(heads, stems, beams, [], 10, False, [], []))
+
+        self.assertEqual([p[2] for p in check(strokes, [beam])], [0, 0.5, 1])
+        self.assertEqual(check(strokes, []), [])
+        self.assertEqual(check(strokes[1:], [beam]), [])
+        # Opposing stems can identify a chord with offset heads.
+        self.assertEqual(check(strokes + [(87, 90, 123)], [beam]), [(80, 85, 0, 2)])
+        self.assertEqual(check(strokes, [(85, 48, 100, 53, 1)]), [])
+
     def test_paired_flags_and_dots(self):
         pair = [_symbol('œ', 80, 85), _symbol('j', 86, 67), _symbol('J', 80, 97)]
         paths = self.paths + [_line(77, 85, 77, 102)]
