@@ -760,7 +760,7 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
     cv2.polylines(comma, [np.int32([(10, 6), (10, 11), (9, 14), (6, 17)])], False, 255, 1, cv2.LINE_AA)
     cv2.line(comma, (11, 8), (10, 13), 255, 1, cv2.LINE_AA)
     templates = []
-    for run, gap, weight in ((11, 7, 1), (6, 5, 1), (18, 9, 2)):
+    for run, gap, weight in ((11, 7, 1), (6, 5, 1), (18, 9, 2), (14, 6, 1)):
         slashes = np.zeros((30, run + gap + 8), np.uint8)
         for x in (3, 3 + gap):
             cv2.line(slashes, (x, 26), (x + run, 3), 255, weight, cv2.LINE_AA)

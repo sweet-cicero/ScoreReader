@@ -564,6 +564,15 @@ class ArticulationTest(unittest.TestCase):
             cv2.line(self.bare, (x, y), (x + 12, y), 1, 1)
         self.assertEqual(self.read(), [])
 
+    def test_thin_caesura_with_narrow_spacing(self):
+        for x in range(600, 605):
+            with self.subTest(x=x):
+                self.bare[:100, 590:660] = 0
+                cv2.line(self.bare, (x, 94), (x + 24, 54), 1, 2)
+                self.assertEqual(self.read(), [])
+                cv2.line(self.bare, (x + 10, 94), (x + 34, 54), 1, 2)
+                self.assertEqual(self.read(), [(580, 'caesura')])
+
     def test_caesura_angles(self):
         for x in (375, 384):
             cv2.line(self.bare, (x, 117), (x + 10, 79), 1, 2)
