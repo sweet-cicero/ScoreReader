@@ -293,6 +293,25 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
         note['voice'] = 1
 
 
+def ison_melody(bar: list[dict]) -> None:
+    """Keep a single melody in voice 1 before an ison joins the final note."""
+    if len(bar) < 6 or any(n.get('rest') or _tied(n) for n in bar):
+        return
+    upper, lower = bar[-2:]
+    if (not upper.get('head') or upper['head'] is not lower.get('head')
+            or upper['onset'] != lower['onset'] or upper['length'] != lower['length']
+            or {upper['voice'], lower['voice']} != {1, 2}):
+        return
+    line = bar[:-2]
+    if line[0]['onset'] or {n['voice'] for n in line} != {1, 2}:
+        return
+    for note, following in pairwise(bar[:-1]):
+        if note['onset'] + note['length'] != following['onset'] or len(_stems(note)) > 1:
+            return
+    for note in line:
+        note['voice'] = 1
+
+
 def _melody_to_chord(bar: list[dict]) -> None:
     """Keep a single rhythm together when the stems change before a shared chord."""
     groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]

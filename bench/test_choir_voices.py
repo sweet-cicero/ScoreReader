@@ -4,7 +4,7 @@ from copy import deepcopy
 from fractions import Fraction
 import unittest
 
-from scorereader.choir_voices import normalize
+from scorereader.choir_voices import ison_melody, normalize
 
 
 def note(onset, voice=2, length=1, direction='down', **flags):
@@ -17,6 +17,20 @@ def rest(onset, voice, length):
 
 
 class ChoirVoiceTest(unittest.TestCase):
+    def test_melody_before_the_ison_joins(self):
+        bar = [note(0, 1), note(1, 2, 0.5), note(1.5, 1, 0.5), note(2, 2),
+               note(3, 1, 2, 'up'), note(3, 2, 2)]
+        bar[-2]['head']['stems'].extend(bar[-1]['head']['stems'])
+        bar[-1]['head'] = bar[-2]['head']
+        for i, change in [(1, dict(rest=True)), (1, dict(tie_stop=True)), (2, dict(onset=1)),
+                          (3, dict(length=2)), (4, dict(length=1)), (5, dict(head=deepcopy(bar[5]['head'])))]:
+            other = deepcopy(bar)
+            other[i].update(change)
+            ison_melody(other)
+            self.assertEqual(other[1]['voice'], 2)
+        ison_melody(bar)
+        self.assertEqual([n['voice'] for n in bar], [1, 1, 1, 1, 1, 2])
+
     def test_dotted_half_below_shared_quarters(self):
         bar = []
         for i, onset in enumerate((0, 3, 4, 5)):

@@ -10554,6 +10554,10 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 piano.normalize_chord_voice(built)
             from . import choir_voices
             choir_voices.normalize(built, index, width, piano_pairs)
+            if width == 1 and built and not diamond_cues:
+                for number, (bar, cues) in enumerate(zip(built, marks)):
+                    if cues and number not in _v2_for_drone:
+                        choir_voices.ison_melody(bar)
         if staff_holds.get(index):
             built_notes = [n for bar in built for n in bar if not n.get('rest')]
             for hold in staff_holds[index]:
