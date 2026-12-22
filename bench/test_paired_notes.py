@@ -332,6 +332,20 @@ class HeldNotesTests(unittest.TestCase):
     def read(self, rests=()):
         return paired_notes.held_notes(self.layers, self.heads, self.bars, self.holds, rests)
 
+    def test_displaced_third_over_a_final_unison(self):
+        for case in ('chord', 'stem', 'different pitch', 'rest', 'separate notes'):
+            with self.subTest(case=case):
+                self.heads = self.heads[:2] + [_head(x, p, None) for x, p in ((176, -2), (200, -4), (231, -4))]
+                if case == 'stem':
+                    self.heads[2]['stems'] = [dict(direction='up')]
+                if case == 'different pitch':
+                    self.heads[-1]['place'] = -3
+                if case == 'separate notes':
+                    self.heads[-1]['cx'] += 24
+                self.read([dict(staff=1, x=140)] if case == 'rest' else [])
+                self.assertEqual([n.get('paired_attack') for n in self.heads[2:]],
+                                 [200] * 3 if case == 'chord' else [None] * 3)
+
     def test_tangent_ledger_line(self):
         self.oval(160)
         self.assertEqual(self.read(), [])

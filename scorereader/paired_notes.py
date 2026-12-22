@@ -795,6 +795,25 @@ def _held_halves(layers, heads, bars, holds, i, x):
     return added
 
 
+def _held_unison(heads, i, left, right, x, space):
+    """Group two whole notes in unison with a third note under the same fermata."""
+    row = [n for n in heads if n['staff'] == i and left < n['cx'] < right]
+    if len(row) != 3:
+        return
+    peer = [n for n in heads if n['staff'] == i + 1 and left < n['cx'] < right]
+    if (len(peer) != 2 or any(abs(n['cx'] - x) > 0.65 * space for n in peer)
+            or any(n['stems'] or not n['hollow'] or n.get('dot') or n.get('half_stemless')
+                   or n.get('paired_attack') is not None for n in row + peer)):
+        return
+    first, middle, last = sorted(row, key=lambda n: n['cx'])
+    if (round(last['place']) != round(middle['place']) or abs(round(first['place']) - round(middle['place'])) != 2
+            or abs(middle['cx'] - x) > 0.6 * space or not 0.7 * space < middle['cx'] - first['cx'] < 1.5 * space
+            or not 1.1 * space < last['cx'] - middle['cx'] < 1.9 * space):
+        return
+    for note in row:
+        note['paired_attack'] = middle['cx']
+
+
 def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], rests: list[dict]) -> list[dict]:
     """Check the printed noteheads under a fermata in a gap in the music."""
     if not holds:
@@ -824,6 +843,8 @@ def held_notes(layers: dict, heads: list[dict], bars: dict, holds: list[dict], r
             if limits is None:
                 continue
             left, right = limits
+            if peers == {i + 1} and not any(r['staff'] in (i, i + 1) and left < r['x'] < right for r in rests):
+                _held_unison(heads, i, left, right, x, space)
             if (any(h['staff'] == i and left < h['cx'] < right for h in heads + added)
                     or any(r['staff'] == i and left < r['x'] < right for r in rests)):
                 continue
