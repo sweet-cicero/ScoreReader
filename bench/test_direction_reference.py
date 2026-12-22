@@ -663,6 +663,24 @@ class DirectionReferenceTest(unittest.TestCase):
         labels = assignments([self.tempo, dict(mark='a-tempo', x=127.5, y=50)], spans, self.paths)
         self.assertEqual([(m['mark'], m['onset']) for m in labels], [('metronome', 0), ('a-tempo', 1)])
 
+    def test_return_to_tempo_on_a_later_staff_with_a_slurred_entry(self):
+        chars = [(ord(c), 0, (88 + i * 5, 127), (88 + i * 5, 118, 93 + i * 5, 127))
+                 for i, c in enumerate('(a tempo)')]
+        spans = self.spans + [_symbol('&', 28, 155), _symbol('œ', 80, 150), _symbol('œ', 110, 150),
+                              dict(font='Times', size=9, chars=chars)]
+        paths = self.paths + [_line(20, y, 410, y) for y in range(140, 161, 5)]
+        paths += [_line(x, 132, x, 150) for x in (83, 113)]
+        slur = dict(type='fs', rect=(80, 154, 110, 160), items=[
+            ('c', (80, 154), (90, 160), (100, 160), (110, 154)),
+            ('c', (110, 154), (100, 159), (90, 159), (80, 154))])
+        quicker = dict(mark='quicker', x=80, y=56)
+        normal = dict(mark='a-tempo', x=110.5, y=124)
+        found = assignments([quicker, normal], spans, paths + [slur])
+        self.assertEqual([(m['mark'], m['staff'], m['onset']) for m in found],
+                         [('quicker', 0, 0), ('a-tempo', 1, 0)])
+        self.assertEqual(assignments([normal], spans, paths + [slur]), [])
+        self.assertEqual([m['mark'] for m in assignments([quicker, normal], spans, paths)], ['quicker'])
+
     def test_tempo_heading_with_metronome(self):
         words = dict(mark='allegro', x=45, y=48)
         equation = dict(self.tempo, x=110)

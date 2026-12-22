@@ -1609,6 +1609,30 @@ def _encore_staves(staves, stems, upright, notes, paths):
     return geometry
 
 
+def _slurred_return(mark, marks, visible, paths, events, space):
+    """Find a return to tempo over the first slurred syllable after a faster passage."""
+    if len(events) < 2 or events[0][2:4] != (0, 0) or events[1][2] or not 0 < events[1][3] <= 1:
+        return False
+    x, y = mark['x'], mark['y']
+    if not any(m['mark'] == 'quicker' and 8 < (y - m['y']) / space < 28 for m in marks):
+        return False
+    first, second = events[:2]
+    if first[5] != 1 or second[5] != 1 or abs(x - second[0]) > 2.5 * space:
+        return False
+    left = _phrase_start('a-tempo', x, y, visible, events, space)
+    if not first[0] <= left < second[0]:
+        return False
+    for path in paths:
+        if len(path['items']) != 2 or not all(item[0] == 'c' for item in path['items']):
+            continue
+        x0, top, x1, bottom = path['rect']
+        if (abs(x0 - first[0]) < .3 * space and abs(x1 - second[0]) < .3 * space
+                and max(first[1], second[1]) < top < max(first[1], second[1]) + 2 * space
+                and .3 < (bottom - top) / space < 3):
+            return True
+    return False
+
+
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False,
                 page=None) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
@@ -1629,8 +1653,9 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
         for mark in marks:
             name, x, y = mark['mark'], mark['x'], mark['y']
             tempo = name in _TEMPO
+            later_return = name == 'a-tempo' and index > 0
             if not left - space <= x <= right or not (name in _DYNAMICS or tempo and index == 0
-                                                    or name == 'repeat' and short[staff]):
+                                                    or later_return or name == 'repeat' and short[staff]):
                 continue
             if any(i != staff and abs((y - row[0]) / row[3] - 2) < 6.5 for i, row in enumerate(staves)):
                 continue
@@ -1651,6 +1676,8 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                     found.append(dict(label, staff=index, bar=bar, onset=onset, voice=1, placement=placement,
                                       target_x=round(nx, 2), target_y=round(ny, 2)))
                 continue
+            if later_return and not _slurred_return(mark, marks, visible, paths, events, space):
+                continue
             number = _numbered_level(x, y, visible) if name in _LEVELS else None
             x = _phrase_start(name, x, y, visible, events, space)
             aligned = [(nx, ny, bar, t) for nx, ny, bar, t, start, _ in events
@@ -1666,7 +1693,7 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                        and abs(events[0][0] - x) < 4 * space
                        and any(other['mark'] == 'metronome' and abs(other['y'] - y) < space
                                and left < other['x'] < min(x, events[0][0]) for other in marks))
-            if number or heading:
+            if number or heading or later_return:
                 aligned = [(nx, ny, bar, t) for nx, ny, bar, t, _, _ in events if bar == t == 0]
             if len(aligned) != 1:
                 continue
