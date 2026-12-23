@@ -49,6 +49,32 @@ def test_clipped_lower_stem_on_the_last_third():
     assert read(length=24)[1] == {'up': 0}
 
 
+def test_shared_quarter_below_a_false_half_note():
+    from scorereader.scan_signs import _shared_quarter
+
+    def read(extra=False, strokes=True, other=False, edges=()):
+        ink = np.zeros((240, 260), np.uint8)
+        first = dict(cx=60, place=1, tails={'up': 0, 'down': 0}, hollow=False)
+        note = dict(cx=140, cy=120, place=0, sign=1, hollow=False, tails={'down': 0},
+                    stems=[dict(direction='down', x=132, end=170)])
+        high = dict(cx=131, cy=108, place=1, hollow=True, tails={'up': 0},
+                    stems=[dict(direction='up', x=148, end=64)])
+        cv2.line(ink, (132, 120), (132, 170), 1, 2)
+        if strokes:
+            cv2.line(ink, (148, 64), (148, 120), 1, 2)
+        if other:
+            cv2.ellipse(ink, (131, 108), (12, 7), -15, 0, 360, 1, 3)
+        row = [first, note] + ([high] if extra else [])
+        dropped = _shared_quarter(ink, row, note, 20, edges)
+        return dropped is high, note['tails']
+
+    assert read() == (False, {'up': 0, 'down': 0})
+    assert read(extra=True) == (True, {'up': 0, 'down': 0})
+    assert read(extra=True, other=True) == (False, {'down': 0})
+    assert read(strokes=False) == (False, {'down': 0})
+    assert read(edges=[80]) == (False, {'down': 0})
+
+
 def test_capital_letter_under_an_altered_dotted_half():
     from scorereader.scan_signs import _lyrics_below_half
 

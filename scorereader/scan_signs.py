@@ -1208,6 +1208,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if layers.get('_handwritten_page'):
             _displaced_thirds(bare, row, staff['space'])
             fragments = {id(h) for h in _sign_fragments(row, staff['space'], (bars or {}).get(i, ()))}
+            for note in row:
+                if part := _shared_quarter(bare, row, note, staff['space'], (bars or {}).get(i, ())):
+                    fragments.add(id(part))
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
             if layers.get('strokes'):
                 fragments.update(id(h) for h in _merged_flats(layers['strokes'], staff, row))
@@ -1435,6 +1438,38 @@ def _split_upper_head(bare, row, note, space):
         note.update(stems=upper['stems'], tails=upper['tails'])
         return upper
     return None
+
+
+def _shared_quarter(bare, row, note, space, edges):
+    """Check the two stems of a quarter note with a sharp after a written unison."""
+    if (note.get('sign') != 1 or note['hollow'] or note.get('dot') or note.get('tails') != {'down': 0}
+            or len(note['stems']) != 1 or space < 10):
+        return None
+    x, y = note['cx'], note['cy']
+    previous = max((h for h in row if h['cx'] < x - space), key=lambda h: h['cx'], default=None)
+    if (not previous or previous.get('tails') != {'up': 0, 'down': 0}
+            or previous.get('dot') or previous['hollow'] or not 2 * space < x - previous['cx'] < 6 * space
+            or round(previous['place']) - round(note['place']) != 1
+            or any(previous['cx'] < edge < x for edge in edges)):
+        return None
+    near = [h for h in row if h is not note and abs(h['cx'] - x) < space]
+    if near and (len(near) > 1 or not near[0]['hollow'] or near[0].get('sign') is not None
+                 or near[0].get('tails') != {'up': 0} or near[0].get('dot')
+                 or len(near[0]['stems']) != 1 or near[0]['stems'][0].get('x') is None
+                 or not .25 * space < y - near[0]['cy'] < .85 * space):
+        return None
+    # A staff line can close the gap to the sharp and look like a half note.
+    above = bare[max(0, round(y - 1.1 * space)):round(y - .5 * space),
+                 max(0, round(x - .85 * space)):round(x + .1 * space)]
+    if not above.size or np.count_nonzero(above) > .1 * above.size:
+        return None
+    up = _outer_stem(bare, note, space, 'up', reach=1.8)
+    if not up or not _outer_stem(bare, note, space, 'down', reach=1.4):
+        return None
+    if near and abs(near[0]['stems'][0]['x'] - up['x']) > .22 * space:
+        return None
+    note.update(stems=[up, note['stems'][0]], tails={'up': 0, 'down': 0})
+    return near[0] if near else None
 
 
 def _dotted_sharp(bare, row, low, space):
