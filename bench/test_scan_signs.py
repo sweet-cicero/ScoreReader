@@ -1414,6 +1414,31 @@ def test_cut_edge_removes_the_upstem_after_a_dotted_half_chord():
     assert read(dotted=False)[0] == {'down': 0}
 
 
+def test_filled_flat_with_a_short_left_shaft_before_an_upper_quarter():
+    from scorereader.scan_signs import _flat_strokes
+
+    for case in ('detected', 'floating', 'no bowl', 'long stem', 'no shaft', 'barline'):
+        layers = _scene()
+        ink = layers['bare']
+        upper = _note(layers, 264, 144, 'up')
+        lower = _note(layers, 262, 176, 'down')
+        part = _note(layers, 184, 145, 'up')
+        part['stems'][0].update(x=174, end=56 if case == 'long stem' else 94, floating=True)
+        if case == 'detected':
+            upper['sign'] = -1
+            part['stems'][0].update(handdet_stem=True, floating=False)
+        if case != 'no shaft':
+            cv2.line(ink, (174, 94), (174, 155), 1, 5)
+        if case != 'no bowl':
+            cv2.rectangle(ink, (174, 132), (199, 151), 1, -1)
+        edges = [229] if case == 'barline' else []
+        found = list(_flat_strokes(ink, [upper, lower, part], 32, edges))
+        if case in ('detected', 'floating'):
+            assert found == [part] and upper['sign'] == -1
+        else:
+            assert not found and upper.get('sign') is None
+
+
 def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
     from scorereader.scan_signs import _flat_strokes
 

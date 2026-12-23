@@ -1616,10 +1616,29 @@ def _merged_flats(strokes, staff, row):
                     yield part
 
 
+def _filled_flat(bare, part, space):
+    """Check for a short left shaft and a solid bowl beside a handwritten chord."""
+    stem = part['stems'][0]
+    if not (stem.get('handdet_stem') or stem.get('floating')):
+        return False
+    x, y = stem['x'], part['cy']
+    if (not .15 * space < part['cx'] - x < .6 * space or not 1.2 * space < y - stem['end'] < 2 * space
+            or x < space or y < 2 * space or x + 1.2 * space >= bare.shape[1] or y + space >= bare.shape[0]):
+        return False
+    shaft = bare[round(y - 1.5 * space):round(y - .55 * space)]
+    center = shaft[:, round(x - .2 * space):round(x + .2 * space)]
+    left = shaft[:, round(x - .6 * space):round(x - .2 * space)]
+    right = shaft[:, round(x + .35 * space):round(x + space)]
+    bowl = bare[round(y - .35 * space):round(y + .15 * space),
+                round(x + .15 * space):round(x + .7 * space)]
+    return (center.any(axis=1).mean() >= .8 and left.mean() < .12 and right.mean() < .2
+            and bowl.mean() >= .75)
+
+
 def _flat_strokes(bare, row, space, edges):
     """Find the shaft of a handwritten flat that looks like a separate stem before a chord."""
     for note in row:
-        if (note.get('sign') != -1 or note['hollow'] or note.get('tails') != {'up': 0}
+        if (note.get('sign') not in (None, -1) or note['hollow'] or note.get('tails') != {'up': 0}
                 or not any(abs(n['cx'] - note['cx']) < 0.3 * space and n['place'] < note['place'] - 1.5
                            and n.get('tails') == {'down': 0} for n in row)):
             continue
@@ -1631,7 +1650,13 @@ def _flat_strokes(bare, row, space, edges):
                     or any(x < edge < note['cx'] for edge in edges)):
                 continue
             stem = part['stems'][0]
-            if (not stem.get('handdet_stem') or abs(stem['x'] - x) > 0.2 * space
+            if (space >= 12 and (note.get('sign') == -1 or stem.get('floating'))
+                    and _filled_flat(bare, part, space)
+                    and not any(h is not part and x - .7 * space < h['cx'] < note['cx'] - .6 * space for h in row)):
+                note['sign'] = -1
+                yield part
+                continue
+            if (note.get('sign') != -1 or not stem.get('handdet_stem') or abs(stem['x'] - x) > 0.2 * space
                     or not space < y - stem['end'] < 2.5 * space):
                 continue
             # A separate note needs a stem on the right side of its head.
