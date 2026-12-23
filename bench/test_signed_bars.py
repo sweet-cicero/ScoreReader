@@ -20,6 +20,32 @@ def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     assert edges[0] == [120, 280]
 
 
+def test_curved_barlines_on_a_handwritten_pair():
+    from scorereader.scan_barlines import _curved_pair
+
+    staves = [dict(rows=list(range(y, y + 81, 20)), space=20) for y in (60, 250)]
+    for case in ('pair', 'opposite', 'head', 'flag', 'gap', 'existing'):
+        bare = np.zeros((400, 400), np.uint8)
+        strokes = []
+        notes = [dict(staff=i, cx=x) for i in (0, 1) for x in (90, 310)]
+        for y, x, last in ((60, 200, 192), (250, 190, 196 if case == 'opposite' else 185)):
+            xs = np.linspace(x, last, 81).round().astype(int)
+            strokes.append(dict(x=x, xs=xs, y0=y, y1=y + 80, width=4, slim=True))
+            for row, col in enumerate(xs, y):
+                bare[row, col - 2:col + 2] = 1
+        if case == 'head':
+            notes.append(dict(staff=0, cx=220))
+        if case == 'flag':
+            bare[270:290, 176:192] = 1
+        if case == 'gap':
+            bare[100:103] = 0
+        bars = {0: [198] if case == 'existing' else [], 1: []}
+        _curved_pair(bare, strokes, notes, bars, 0, *staves)
+        assert bars[1] == ([190] if case == 'pair' else [])
+        if case == 'pair':
+            assert bars[0] == [200]
+
+
 def test_tilted_bars_around_a_whole_chord():
     from scorereader.scan_barlines import _whole_chord_bars
 

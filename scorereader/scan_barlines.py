@@ -866,6 +866,43 @@ def _four_quarters(bare, staff, notes, edges):
         _short_bar(bare, staff, edges, left, right, 0.45)
 
 
+def _curved_pair(bare, strokes, heads, bars, i, upper, lower):
+    """Match isolated barlines that curve in the same direction on two handwritten staves."""
+    space = upper['space']
+    if abs(lower['space'] - space) > 0.1 * space:
+        return
+
+    def candidates(staff, index):
+        top, bottom = round(staff['rows'][0]), round(staff['rows'][-1])
+        xs = [n['cx'] for n in heads if n['staff'] == index]
+        if len(xs) < 2:
+            return
+        for stroke in strokes:
+            x = stroke['x']
+            path = stroke.get('xs', ())
+            if (not stroke.get('slim') or len(path) < 3 * space or not 0.12 * space < stroke['width'] < 0.32 * space
+                    or not top - 0.7 * space < stroke['y0'] < top + 0.15 * space
+                    or not bottom - 0.15 * space < stroke['y1'] < bottom + 0.7 * space
+                    or not min(xs) < x < max(xs) or any(abs(cx - x) < 2.5 * space for cx in xs)
+                    or any(abs(edge - x) < 1.5 * space for edge in bars[index])):
+                continue
+            # A notehead or a flag widens the stroke in part of the staff.
+            band = bare[top:bottom + 1, max(0, round(x - 1.1 * space)):round(x + 1.1 * space)]
+            if not band.size or not band.any(axis=1).all() or band.sum(axis=1).max() > 0.38 * space:
+                continue
+            yield x, float(path[0]), float(path[-1])
+
+    for x, start, end in candidates(upper, i):
+        for y, a, b in candidates(lower, i + 1):
+            if (0.25 * space < abs(x - y) < space and abs(end - a) < 0.35 * space
+                    and (end - start) * (b - a) > 0 and (end - start) * (y - x) > 0):
+                bars[i].append(x)
+                bars[i + 1].append(y)
+                break
+    bars[i].sort()
+    bars[i + 1].sort()
+
+
 def _tilted_bars(strokes, heads, bars, i, upper, lower):
     """Use the slope of faded barlines to match their ends on two staves."""
     space = upper['space']
@@ -1033,6 +1070,7 @@ def _connected_bars(layers, heads, bars):
         signed = [n['cx'] for n in heads if n['staff'] == i and n.get('sign') is not None]
         if not signed:
             continue
+        _curved_pair(bare, layers['strokes'], heads, bars, i, upper, lower)
         _tilted_bars(layers['strokes'], heads, bars, i, upper, lower)
         _whole_chord_bars(layers['strokes'], heads, bars, i, upper, lower)
         for stroke in layers['strokes']:
