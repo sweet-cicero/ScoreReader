@@ -190,6 +190,12 @@ class DirectionReferenceTest(unittest.TestCase):
             return [q for _, _, _, q, _, _ in _events(spans, staff, 0)]
 
         self.assertEqual(beats(), [0, 1])
+        spans[4] = _symbol('œ', 92, 85)
+        remote, = _staves(self.lines + [stems[0], _line(95, 68, 95, 85), stems[2]])
+        self.assertFalse(list(_events(spans, remote, 0)))
+        sign = _symbol('b', 86, 85)
+        self.assertEqual([e[3] for e in _events([*spans, sign], remote, 0)], [0, 1])
+        spans[4] = _symbol('œ', 86, 85)
         ison = spans.pop(1)
         self.assertEqual(beats(), [])
         spans.insert(1, ison)

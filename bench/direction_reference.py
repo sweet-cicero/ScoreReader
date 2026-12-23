@@ -1141,7 +1141,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
-    full_breves, small_heads = [], []
+    full_breves, small_heads, accidentals = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1257,6 +1257,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 digits.append((center, y))
             elif (kind in ('sharp', 'flat', 'natural', 'flat-up', 'sharp-down') or ch in 'cC '
                   or code in (0xe08a, 0xe08b, 0xf043, 0xf063)):
+                if kind in ('sharp', 'flat', 'natural'):
+                    accidentals.append((center, y))
                 continue
             elif _level(font, code, gid, width):
                 continue
@@ -1416,16 +1418,22 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
         if chords:
             notes = sorted([*notes, *chords])
         pauses = [r for r in rests if start < r[0] < end]
+        # The sign belongs to the first sung note. Verify its position before extending the search.
+        with_sign = notes and slashes and any(
+            0.6 * space < notes[0][0] - u < 1.8 * space and abs(v - notes[0][1]) < .2 * space
+            for u, v in accidentals)
+        pitch_slash = None
         for x, y in slashes:
             if not start < x < end:
                 continue
             # A slashed pitch cue and a small ison can precede the first syllable of a chant.
-            if (not joined and not split and notes and 1.4 * space < notes[0][0] - x < 3 * space
+            if (not joined and not split and notes and 1.4 * space < notes[0][0] - x < (4 if with_sign else 3) * space
                     and any(ch == 'w' and 0 <= x - a < 3 * space for a, _, ch in cues)
                     and any(ch == '˙' and 0 < x - a < 0.45 * space and 0.7 * space < b - y < 1.3 * space
                             and any(0.3 * space < u - a < 0.55 * space and abs(v - b) < 0.15 * space
                                     and top_y < y < v for u, top_y, v in strokes)
                             for a, b, ch in cues)):
+                pitch_slash = x
                 continue
             limits.append(x)
         for x, y, ch in cues:
@@ -1440,6 +1448,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     limits.append(x - 1.4 * space)
                 continue
             if any(abs(a - x) < 0.5 * space for a, _, _ in notes):
+                continue
+            if ch == '˙' and with_sign and pitch_slash is not None and 0 < pitch_slash - x < 0.45 * space:
                 continue
             # On one chant staff a small half can precede its syllable.
             if (ch == '˙' and not joined and not split

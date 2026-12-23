@@ -35,6 +35,11 @@ def test_slashed_half_before_a_chant():
     assert not list(vector._encore_pitch_cues(notes, [], {0: []}))
     assert not list(vector._encore_pitch_cues(notes[1:], [slashes], {0: []}))
     assert not list(vector._encore_pitch_cues(notes, [slashes], {0: [82]}))
+    later = dict(first, cx=93)
+    assert not list(vector._encore_pitch_cues([drone, cue, later], [slashes], {0: []}))
+    later['local_signs'] = [dict(kind='flat')]
+    assert list(vector._encore_pitch_cues([drone, cue, later], [slashes], {0: []})) == [cue]
+    assert not list(vector._encore_pitch_cues([drone, cue, later], [slashes], {0: [83]}))
     cue['small'] = 20
     assert not list(vector._encore_pitch_cues(notes, [slashes], {0: []}))
 

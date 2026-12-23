@@ -3273,7 +3273,9 @@ def _encore_pitch_cues(heads, signs, bars):
         if not any(s['x'] < stem['x'] < s['x'] + s['wide']
                    and stem['end'] < s['y'] < y - 0.4 * gap for s in strokes):
             continue
-        row = [h for h in heads if h['staff'] == i and h is not cue and abs(h['cx'] - x) < 3.4 * gap]
+        # Leave room for an accidental between the slashes and the first sung note.
+        row = [h for h in heads if h['staff'] == i and h is not cue
+               and abs(h['cx'] - x) < (4.1 if h.get('local_signs') and h['cx'] > x else 3.4) * gap]
         drones = [h for h in row if h['whole'] and not h.get('breve') and h['small'] < 3.2 * gap
                   and h['cx'] <= x + 0.5 * gap]
         melody = [h for h in row if h['stems'] and h['small'] > 3.5 * gap and h['cx'] > x + gap]
