@@ -38,6 +38,23 @@ class BeamTest(unittest.TestCase):
                 beams._detached_beams(ink, notes, 20, above)
                 self.assertEqual([n['tails']['down'] for n in notes], [int(case == 'aligned')] * 4)
 
+    def test_short_secondary_beam_after_a_dotted_eighth(self):
+        for case in ('up', 'down', 'no dot', 'no witness', 'wrong side', 'thin', 'barline', 'rest'):
+            with self.subTest(case=case):
+                up = case != 'down'
+                first = dict(right=True, witness=case != 'no witness', beam=True, far=1.5, row=62)
+                main = dict(first, row=60, right=False)
+                short = dict(right=case == 'wrong side', row=74 if up else 46,
+                             thick=.13 if case == 'thin' else .45, far=.6)
+                left = head(80, 0, up, flags=1, dot=case != 'no dot', marks=[first])
+                left['dot_sure'] = True
+                right = head(172, 1, up, flags=1, marks=[main, short])
+                layers = dict(bare=np.zeros((240, 300), np.uint8), crisp_page=True,
+                              staves=[dict(number=0, space=20, system=0)])
+                rests = [dict(staff=0, x=140)] if case == 'rest' else []
+                beams.restore(layers, [left, right], {0: [140] if case == 'barline' else []}, rests, None)
+                self.assertEqual(next(iter(right['tails'].values())), 2 if case in ('up', 'down') else 1)
+
     def test_detached_beams_require_evidence_in_both_voices(self):
         for case in ('both', 'one', 'thin', 'offset', 'dot', 'bar', 'rest', 'joined', 'clear'):
             with self.subTest(case=case):

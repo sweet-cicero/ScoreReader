@@ -276,6 +276,33 @@ def _pale_beam(grey, staff, left, right):
     return False
 
 
+def _secondary_after_dot(row, space):
+    """Check a short secondary beam after a dotted eighth in a single voice."""
+    for left, right in itertools.pairwise(row):
+        if (not left.get('dot') or not left.get('dot_sure') or right.get('dot')
+                or not 1.5 * space < right['cx'] - left['cx'] < 6 * space
+                or any(n.get('hollow') or len(n.get('stems', ())) != 1 for n in (left, right))):
+            continue
+        a, b = left['stems'][0], right['stems'][0]
+        direction = a['direction']
+        if b['direction'] != direction or any(n.get('tails') != {direction: 1} for n in (left, right)):
+            continue
+
+        def main(stem, side):
+            return [m for m in stem.get('marks', ()) if m.get('right') == side and m.get('witness')
+                    and m.get('beam') and m.get('far', 0) > 1.25 and 'row' in m]
+
+        first, last = main(a, True), main(b, False)
+        if len(first) != 1 or len(last) != 1 or abs(first[0]['row'] - last[0]['row']) > .6 * space:
+            continue
+        side = 1 if direction == 'up' else -1
+        short = [m for m in b.get('marks', ()) if not m.get('right', True) and not m.get('beam')
+                 and .35 < m.get('far', 0) < 1.1 and .28 < m.get('thick', 0) < .68
+                 and 'row' in m and .56 * space < side * (m['row'] - last[0]['row']) < 1.02 * space]
+        if len(short) == 1:
+            right['tails'][direction] = 2
+
+
 def _short_flag(bare, head, space):
     x, y = head['stems'][0]['x'], head['cy']
     strip = bare[max(0, round(y - 1.65 * space)):round(y - 0.5 * space),
@@ -901,17 +928,19 @@ def _unbarred(layers, heads, bars, rests):
                     stem.update(marks=[], beam_only=False)
                     note['crossing_slur'] = True
         paired = staff.get('system') in ensemble
-        if paired or (layers.get('crisp_page') and bars.get(i)):
+        if paired or layers.get('crisp_page'):
             check = _under_whole if paired else _wide_dot
             for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                 cuts = sorted(r['x'] for r in rests if r['staff'] == i and left < r['x'] < right)
                 group = [h for h in row if left < h['cx'] < right]
-                if not cuts:
+                if not cuts and (paired or bars.get(i)):
                     check(layers['bare'], group, staff['space'])
-                if paired:
-                    for a, b in itertools.pairwise([left, *cuts, right]):
-                        _detached_beams(layers['bare'], [h for h in group if a < h['cx'] < b], staff['space'],
-                                        above.setdefault(staff.get('system'), []))
+                for a, b in itertools.pairwise([left, *cuts, right]):
+                    notes = [h for h in group if a < h['cx'] < b]
+                    if paired:
+                        _detached_beams(layers['bare'], notes, staff['space'], above.setdefault(staff.get('system'), []))
+                    else:
+                        _secondary_after_dot(notes, staff['space'])
         if paired:
             continue
         if layers.get('_handwritten_page'):
