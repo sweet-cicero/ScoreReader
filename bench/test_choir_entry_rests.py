@@ -1,4 +1,4 @@
-"""Check the rests before choir entries in vector scores."""
+"""Check the rests before choir entries in vector scores and scans."""
 import unittest
 from fractions import Fraction
 
@@ -7,6 +7,47 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_two_handwritten_rests_before_three_eighths(self):
+        import cv2
+        import numpy as np
+
+        from scorereader import reader, rests
+
+        for case in ('both', 'no second pair', 'one symbol', 'same height', 'other meter', 'short neighbor'):
+            with self.subTest(case=case):
+                bare = np.zeros((400, 460), np.uint8)
+                staves = []
+                plans = {}
+                for i, top in enumerate((40, 240)):
+                    staves.append(dict(rows=list(range(top, top + 81, 20)), space=20, x0=0, x1=440, system=0))
+                    opening = [[dict(x=68, voice=1, length=2 if case == 'short neighbor' else 3)]]
+                    entry = [[dict(x=x, voice=v, length=Fraction(1, 2), head={}) for v in (1, 2)]
+                             for x in (212, 257, 310)]
+                    plans[i] = [opening, entry, [[dict(x=390, voice=1, length=3)]]]
+                    if i and case == 'no second pair':
+                        continue
+                    for x, height in [(132, 29), (168, 29 if case == 'same height' else 21)]:
+                        if x == 168 and case == 'one symbol':
+                            continue
+                        y = top + 25
+                        cv2.polylines(bare, [np.int32([(x, y), (x + 14, y + 5), (x, y + height - 4),
+                                                       (x + 12, y + height)])], False, 1, 4)
+                layers = dict(bare=bare, staves=staves, _handwritten_page=True)
+                bars = {0: [100, 355], 1: [100, 355]}
+                found = []
+                rests.paired_entry_rests(layers, plans, bars, found, 4 if case == 'other meter' else None)
+                if case != 'both':
+                    self.assertFalse(found)
+                    continue
+                self.assertEqual([r['kind'] for r in found], ['quarter', 'eighth'] * 2)
+                for i, staff in enumerate(staves):
+                    local = [r for r in found if r['staff'] == i]
+                    plan, extra = reader._insert_shared_rests(staff, plans[i], bars[i], local, 20)
+                    self.assertFalse(extra)
+                    for voice in (1, 2):
+                        self.assertEqual([n['length'] for col in plan[1] for n in col if n['voice'] == voice],
+                                         [1, 0.5, 0.5, 0.5, 0.5])
+
     def test_alternate_ending_over_a_dotted_rest_and_a_whole_rest(self):
         staves = [dict(x0=30, x1=280, lines=[top + i * 6 for i in range(5)], gap=6)
                   for top in (80, 170)]

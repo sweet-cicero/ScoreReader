@@ -10138,6 +10138,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                 _max_sd = max(_sing_durs)
                 if _sing_durs.count(_max_sd) >= 2:
                     _sys_slot_durs.setdefault(_sys_k, {})[_sl] = _max_sd
+    _rests_mod.paired_entry_rests(layers, plans, bars, all_rests, bar_beats)
     _rests_mod.align_delayed_entries(staves, plans, bars, all_rests, bar_beats)
     _rests_mod.piano_entries(layers, plans, piano_pairs, all_rests)
     _rests_mod.triplet_rests(staves, plans, triplets, all_rests)

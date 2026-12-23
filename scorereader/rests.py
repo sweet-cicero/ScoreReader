@@ -175,6 +175,68 @@ def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests
                         n['voice'] = 2
 
 
+def _entry_symbols(bare, staff, edge, first):
+    """Check two small rests before the first note of a handwritten bar."""
+    space, rows = staff['space'], staff['rows']
+    left, right = round(edge + 0.55 * space), round(first - 0.73 * space)
+    top, bottom = round(rows[0]), round(rows[4])
+    if not 2.4 * space < right - left < 6 * space or top < 0 or left < 0:
+        return []
+    tile = bare[top:bottom, left:right]
+    if not tile.size:
+        return []
+    joined = cv2.morphologyEx(tile, cv2.MORPH_CLOSE, np.ones((round(0.18 * space) | 1, 1), np.uint8))
+    boxes = sorted(tuple(box) for box in cv2.connectedComponentsWithStats(joined)[2][1:]
+                   if box[4] >= 0.12 * space ** 2)
+    if len(boxes) != 2:
+        return []
+    result = []
+    for (a, b, w, h, area), kind, length in zip(boxes, ('quarter', 'eighth'), (Fraction(1), Fraction(1, 2))):
+        middle = (top + b + h / 2 - rows[2]) / space
+        if (abs(middle) > 0.65 or not 0.46 * space < w < 1.3 * space
+                or not space < h < 2 * space or not 0.25 < area / (w * h) < 0.72):
+            return []
+        result.append(dict(kind=kind, length=length, x0=left + a, x1=left + a + w, x=left + a + w / 2,
+                           top=top + b, bottom=top + b + h, middle=middle))
+    if boxes[0][3] < 1.15 * boxes[1][3] or result[1]['x0'] - result[0]['x1'] < 0.28 * space:
+        return []
+    return result
+
+
+def paired_entry_rests(layers, plans, bars, rests, beats):
+    """Restore a quarter rest and an eighth rest when both staves enter halfway through a three-beat bar."""
+    if beats not in (None, 3) or not layers.get('_handwritten_page') or 'bare' not in layers:
+        return
+    entries = {}
+    for i, staff in enumerate(layers['staves']):
+        space = staff['space']
+        if space < 12:
+            continue
+        plan = plans.get(i, ())
+        for slot, bar in enumerate(plan):
+            if len(bar) != 3 or any(len(col) != 2 or {n['voice'] for n in col} != {1, 2} for col in bar):
+                continue
+            if any(n.get('rest') or n['length'] != Fraction(1, 2) for col in bar for n in col):
+                continue
+            # Without a readable meter, require three beats on both sides.
+            if beats is None and (slot == 0 or slot + 1 == len(plan)
+                                  or any(sum(min(n['length'] for n in col) for col in neighbor if col) != 3
+                                         for neighbor in (plan[slot - 1], plan[slot + 1]))):
+                continue
+            first, last = min(n['x'] for n in bar[0]), max(n['x'] for n in bar[-1])
+            edge = max((x for x in bars.get(i, ()) if x < first), default=None)
+            if edge is None or any(r['staff'] == i and edge < r['x'] < last for r in rests):
+                continue
+            pair = _entry_symbols(layers['bare'], staff, edge, first)
+            if pair:
+                entries.setdefault(staff['system'], []).append((i, pair, space))
+    for matches in entries.values():
+        for i, pair, space in matches:
+            if any(j != i and all(abs(r['x'] - s['x']) < 0.9 * space for r, s in zip(pair, other))
+                   for j, other, _ in matches):
+                rests.extend(dict(r, staff=i) for r in pair)
+
+
 def align_delayed_entries(staves: list[dict], plans: dict, bars: dict, rests: list[dict],
                           beats: Fraction | None) -> None:
     """Infer the silent half bar before a tenor entry over a sustained bass chord."""
