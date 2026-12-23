@@ -1025,6 +1025,17 @@ class DirectionReferenceTest(unittest.TestCase):
         for order in (beams, list(reversed(beams))):
             self.assertEqual([_beam_count(s, stems, order, 5) for s in stems], [2, 2])
 
+    def test_large_background_rectangle_can_cross_a_stem_or_a_beam(self):
+        from bench.direction_reference import _beam_count
+
+        stems = [(80, 78, 90), (110, 84, 100)]
+        rectangle = (68, 82, 114, 94, 12)
+        beam = (80, 88.75, 110, 101.25, 2.5)
+        self.assertEqual(_beam_count(stems[0], stems, [rectangle], 5), 0)
+        self.assertEqual(_beam_count(stems[0], stems, [rectangle, beam], 5), 1)
+        self.assertIsNone(_beam_count(stems[0], stems, [(68, 82, 114, 94, 0)], 5))
+        self.assertIsNone(_beam_count(stems[0], stems, [(76, 82, 81, 94, 12)], 5))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

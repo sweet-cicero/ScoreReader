@@ -332,6 +332,8 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
     x, low, high = stem
     hits = [(a, b, c, d, h) for a, b, c, d, h in beams
             if a - 1 <= x <= c + 1 and b - 1 <= high and low <= d + 1
+            # Large rectangular fills can cover text or a slur. Sloped beams keep their thin ends.
+            and not (h > 1.75 * space and c - a > 3 * space and abs(h - (d - b)) < .05)
             # A short thin ledger line can cross the stem of a note outside the staff.
             and not (0 < h < 0.22 * space and 1.4 * space < c - a < 2.2 * space)]
     if not hits:
