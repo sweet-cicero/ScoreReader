@@ -1426,12 +1426,18 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     codecs = {name: _codec(texts) for name, texts in fonts.items()}
     music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata | auto_nwc
     parentheses = []
+    frames = []
     pitch_descents = {}
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
         sign = {'x': float(char['x0']), 'y': float(y), 'wide': float(char['x1'] - char['x0']), 'size': float(char['size']),
                 'text': text}
+        if (name.split('+')[-1] == 'Petrucci' and text == '}' and sign['size'] > 0
+                and abs(sign['wide'] / sign['size'] - 0.597) < .002):
+            # This glyph supplies both parentheses for an accidental in another font.
+            frames.append(sign)
+            continue
         if name in glyph_maps:
             cmap, gcodec = glyph_maps[name]
             rc = _raw_code(text, gcodec)
@@ -1599,12 +1605,16 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
                 sign['encore'] = True
             music.append(dict(sign, kind=kind))
     # Check both sides at the pitch of the accidental.
-    if parentheses:
+    if parentheses or frames:
         for s in music:
             if s['kind'] not in ('sharp', 'flat', 'natural'):
                 continue
             size = s['size']
             left, right = s['x'], s['x'] + s['wide']
+            if s.get('accidental') in ('flat-up', 'sharp-down') and any(
+                    abs(p['y'] - s['y']) < .035 * size and p['x'] < left < right < p['x'] + p['wide']
+                    and abs(p['x'] + p['wide'] / 2 - (left + right) / 2) < .08 * size for p in frames):
+                s['parentheses'] = True
             near = [p for p in parentheses if abs(p['y'] - s['y']) < 0.05 * size]
             if (any(p['text'] == '\ue26a' and 0 < left - p['x'] < 0.25 * size for p in near)
                     and any(p['text'] == '\ue26b' and abs(p['x'] - right) < 0.12 * size for p in near)):

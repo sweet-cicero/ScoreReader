@@ -1321,6 +1321,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves, small_heads, accidentals, diamonds = [], [], [], []
     alternatives = []
+    frames, arrows = [], []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1421,6 +1422,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif (font == 'EngraverFontSet' and ch in '[]' and abs(width - (0.217 if ch == '[' else 0.215)) < .002
                   and top - 2 * space < y < top and abs(size / space - 4) < .15):
                 alternatives.append((center, y, ch))
+            elif font == 'Petrucci' and ch == '}' and abs(width - 0.597) < .002:
+                frames.append((center, y))
             elif font == 'Anastasia' and ch == 'Á':
                 slashes.append((center, y))
             elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
@@ -1448,6 +1451,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                   or code in (0xe08a, 0xe08b, 0xf043, 0xf063)):
                 if kind in ('sharp', 'flat', 'natural'):
                     accidentals.append((center, y))
+                elif kind in ('flat-up', 'sharp-down'):
+                    arrows.append((center, y))
                 continue
             elif _level(font, code, gid, width):
                 continue
@@ -1507,6 +1512,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     blockers.append(center - 1.4 * space)
             elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
                 blockers.append(center)
+    # The Petrucci glyph can surround an arrow accidental or a small alternative note.
+    for x, y in frames:
+        if (not any(abs(a - x) < .35 * space and abs(b - y) < .15 * space for a, b in arrows)
+                and not any(code == 'q' and abs(a - x) < .4 * space and abs(b - y) < .65 * space
+                            for a, b, code in alternatives) and top - 1.5 * space <= y <= bottom + 1.5 * space):
+            blockers.append(x)
     # A missing set of staff lines must not change the staff numbers below it.
     # Encore can use a short staff without a clef for the end of a phrase.
     if (len(previous) != staff and not (len(previous) < staff == len(printed))

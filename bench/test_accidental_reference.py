@@ -35,6 +35,32 @@ class AccidentalTimingTest(unittest.TestCase):
         labels, _ = pitch_labels([label], [*self.spans[:2], symbol('N', 132, 80, 20), self.spans[-1]])
         self.assertTrue(labels[0]['parentheses'])
 
+    def test_arrow_enclosed_by_a_single_pair_of_parentheses(self):
+        def piece(font, ch, x, y, width):
+            return dict(font=font, size=20, chars=[(ord(ch), 0, (x, y), (x, y - 8, x + width, y))])
+
+        arrow = piece('EngraverFontExtras', 'j', 110, 80, 4.76)
+        for x, y, width, expected in [(106, 80, 11.94, True), (106, 85, 11.94, False),
+                                     (106, 80, 10, False), (108.5, 80, 11.94, False)]:
+            frame = piece('Petrucci', '}', x, y, width)
+            spans = [*self.spans[:2], frame, arrow, self.spans[-1]]
+            enclosed = set()
+            _anchors(spans, enclosed=enclosed)
+            self.assertEqual(('flat-up', 112.38, 80) in enclosed, expected)
+            target = dict(self.flat, clef_pitch='G4', clef_y=85)
+            if expected:
+                self.assertEqual(add_timing([target], spans, self.paths), {'timed': 1})
+                self.assertEqual(add_timing([target], [*self.spans, frame], self.paths), {'rhythm': 1})
+
+    def test_petrucci_parentheses_above_a_full_half_note(self):
+        half = symbol('˙', 80, 80, 20)
+        cue = dict(font='Petrucci', size=10, chars=[(113, 0, (78.31, 62.5), (78.31, 55, 81.69, 62.5))])
+        frame = dict(font='Petrucci', size=20, chars=[(125, 0, (74, 62.5), (74, 52, 85.94, 62.5))])
+        spans = [self.spans[0], half, frame, cue, *self.spans[2:]]
+        mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+        self.assertEqual(add_timing([mark], spans, self.paths), {'timed': 1})
+        self.assertEqual(mark['onset'], 2)
+
     def test_ison_letter_centers_over_one_attack(self):
         cue = dict(ison=True, step='B', mark='flat', target_y=55, clef_pitch='G4', clef_y=85)
         labels = [dict(cue, target_x=x) for x in (144, 110)]

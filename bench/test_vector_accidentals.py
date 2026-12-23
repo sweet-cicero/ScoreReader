@@ -254,6 +254,21 @@ class VectorAccidentalsTest(unittest.TestCase):
         ])
         self.assertEqual([(h['cx'], h['place']) for h in result['heads'] if 'sign' in h], [(92, -1), (142, 0)])
 
+    def test_petrucci_parentheses_on_an_arrow_accidental(self):
+        def char(font, text, x, width, y):
+            return dict(text=text, fontname=font, x0=x, x1=x + width, size=20, y0=0,
+                        bottom=y, matrix=(1, 0, 0, 1, 0, 0))
+
+        overlay = char('EngraverFontExtras', 'j', 84, 4.76, 110)
+        for left, y, width, expected in [(80, 110, 11.94, True), (82.5, 110, 11.94, False),
+                                         (80, 114, 11.94, False), (80, 110, 10, False)]:
+            frame = char('Test+Petrucci', '}', left, width, y)
+            signs, _, _ = vector._signs(SimpleNamespace(chars=[overlay, frame]))
+            result = _page([*signs, _sign('head black', 94, 110)])
+            xml = ElementTree.fromstring(result['musicxml'])
+            self.assertEqual([(a.text, a.get('parentheses')) for a in xml.iter('accidental')],
+                             [('flat-up', 'yes' if expected else None)])
+
     def test_arrows_and_overprinted_parentheses(self):
         chars = [dict(text=ch, fontname='EngraverFontExtras', x0=x, x1=x + width, size=20, y0=0,
                       bottom=110, matrix=(1, 0, 0, 1, 0, 0))

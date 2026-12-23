@@ -37,7 +37,7 @@ def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
     """Collect visible signs, heads and the reference line of each clef."""
     aliases = _subset_fonts(spans)
     glyphs, clefs = {}, []
-    sides, prefixes = defaultdict(list), []
+    sides, prefixes, frames = defaultdict(list), [], []
     tenors, octave_marks = [], []
     for run in spans:
         name, size = run['font'], run['size']
@@ -56,6 +56,8 @@ def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
             if enclosed is not None:
                 if font == 'Anastasia' and code in (40, 41) and abs(width - 0.165) < 0.002:
                     sides[font, code == 40].append((box[2] if code == 40 else x, y - size / 4))
+                elif font == 'Petrucci' and code == ord('}') and abs(width - 0.597) < 0.002:
+                    frames.append((x, box[2], y))
                 elif code in (0xE26A, 0xE26B):
                     sides[font, code == 0xE26A].append((box[2] if code == 0xE26A else x, y))
             kind = _glyph(font, code, width)
@@ -86,6 +88,9 @@ def _anchors(spans: list[dict], *, tenor_patterns=None, enclosed=None):
         if sides and all(any(abs(b - y) < 0.04 * size and abs(a - edge) < 0.075 * size
                              for a, b in sides.get((font, start), ()))
                          for start, edge in ((True, left), (False, right))):
+            enclosed.add(key)
+        if key[0] in _ARROWS and any(a < left and right < b and abs(c - y) < .035 * size
+                                     and abs(a + b - left - right) < .16 * size for a, b, c in frames):
             enclosed.add(key)
         # An arrow can cover a second print of the same sign in parentheses.
         if key[0] in _ARROWS and any(kind == _ARROWS[key[0]] and abs(x - key[1]) < 0.06 * size
