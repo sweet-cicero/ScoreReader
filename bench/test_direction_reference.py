@@ -1453,6 +1453,31 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(18.4, 86), [0, 1])
         self.assertEqual(read(16), [0, 1])
 
+    def test_music_font_signs_need_the_correct_width(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(*extras):
+            staff, = _staves(self.paths)
+            return [e[3] for e in _events([*self.spans, *extras], staff, 0)]
+
+        def sign(font, ch, x, y, width):
+            return dict(font=font, size=20, chars=[(ord(ch), 0, (x, y), (x, y - 5, x + 20 * width, y))])
+
+        self.assertEqual(beats(sign('Anastasia', 'm', 83, 65, .606)), [0, 1, 3])
+        self.assertEqual(beats(sign('Anastasia', 'm', 83, 65, .3)), [0])
+        self.assertEqual(beats(sign('Petrucci', '¥', 81, 93, .251)), [0, 1, 3])
+        self.assertEqual(beats(sign('Maestro', '_', 82, 95, .422)), [0, 1, 3])
+        self.assertEqual(beats(sign('Petrucci', "'", 85, 77.5, .124)), [0, 1.5, 3.5])
+        self.assertEqual(beats(sign('Anastasia', 'Î', 51, 80, .257)), [1, 2, 4])
+        rests = [sign('NWC2STDA', 'n', 39, 80, .304), sign('NWC2STDA', 'o', 52, 77.5, .267)]
+        self.assertEqual(beats(*rests, *rests), [1.5, 2.5, 4.5])
+
+    def test_leland_opening_repeat_dots_do_not_delay_the_first_attack(self):
+        dots = [dict(font='Leland', size=20, chars=[(0xe044, 0, (55, y), (55, y - 2, 57.08, y))])
+                for y in (77.5, 82.5)]
+        mark, = assignments([self.level], self.spans + dots, self.paths + [_line(50, 70, 50, 90)])
+        self.assertEqual((mark['bar'], mark['onset']), (0, 3))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

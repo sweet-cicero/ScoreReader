@@ -1718,6 +1718,18 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                            and 1.5 < ((r[2] + u) / 2 - center) * side / space < 2.3
                            for s in spans for o, _, (u, v), r in s['chars']):
                     blockers.append(center)
+            elif font == 'Leland' and code == 0xe044 and abs(width - .104) < .002:
+                # The pair beside the opening barline identifies a repeat.
+                dots.append((center, y))
+                symbols.append((center, y, 0))
+            elif font == 'Anastasia' and ch == 'm' and abs(width - .606) < .002 and y < top:
+                # The inverted mordent has no separate attack.
+                continue
+            elif font == 'Petrucci' and ch == '¥' and abs(width - .251) < .002:
+                diamonds.append((center, y))
+            elif font == 'Maestro' and ch == '_' and abs(width - .422) < .002 and y > bottom:
+                # A ledger line can cross the breve below the staff.
+                continue
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.
                 continue
@@ -1777,7 +1789,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif _level(font, code, gid, width):
                 continue
             elif ch in ('.', '\uf02e', '\ue1e7') or (
-                    font == 'Petrucci' and ch in '$%&' and abs(width - 0.124) < 0.002) or (
+                    font == 'Petrucci' and ch in "$%&'" and abs(width - 0.124) < 0.002) or (
                     font == 'Maestro' and ch == '−' and abs(width - 0.155) < 0.002):
                 dots.append((center, y))
                 symbols.append((center, y, 0))
@@ -1816,6 +1828,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif (ch == '\uf0e4' and font in ('Maestro', 'Petrucci') and abs(width - .304) < .002
                   and abs(size / space - 4) < .12 and abs(y - top - 2 * space) < .2 * space):
                 rests.append((center, .5))
+            elif (font == 'Anastasia' and ch == 'Î' and abs(width - .257) < .002
+                  and abs(y - top - 2 * space) < .15 * space):
+                rests.append((center, 1))
+            elif (font == 'NWC2STDA' and ch in ('n', 'o') and abs(width - (.304 if ch == 'n' else .267)) < .002
+                  and abs(y - top - 2 * space) < .6 * space):
+                rests.append((center, 1 if ch == 'n' else .5))
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
             elif ch == 'Œ' and font in _READABLE and abs(y - top + space) < 0.15 * space:
