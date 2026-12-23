@@ -541,6 +541,43 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertIsNone(read(8.12, True))
         self.assertIsNone(read(5.84))
 
+    def test_parenthesized_alternative_above_the_primary_chant_note(self):
+        from bench.direction_reference import _chant_cue
+
+        self.assertTrue(_chant_cue(81, 58, 'q', [(80, 80, 2)], 5))
+        self.assertFalse(_chant_cue(81, 58, 'q', [(80, 80, 1)], 5))
+        self.assertFalse(_chant_cue(81, 78, 'q', [(80, 80, 2)], 5))
+        self.assertTrue(_chant_cue(86, 60, ']', [(80, 80, 1)], 5))
+        self.assertFalse(_chant_cue(86, 60, ']', [(65, 80, 1)], 5))
+
+    def test_added_half_note_covers_the_melody(self):
+        from bench.direction_reference import _chant_cue
+
+        self.assertTrue(_chant_cue(81, 100, 'H', [(80, 80, 2)], 5))
+        self.assertTrue(_chant_cue(86, 82.5, 'H', [(80, 80, 1), (101, 77.5, 1)], 5))
+        self.assertFalse(_chant_cue(86, 82.5, 'H', [(80, 80, 1)], 5))
+
+    def test_signed_quarter_over_two_breve_pitches(self):
+        def breve(y):
+            return dict(font='Petrucci', size=20, chars=[(87, 0, (73.63, y), (73.63, y - 8, 86.37, y))])
+
+        mark = dict(self.flat, target_x=80, target_y=80, clef_pitch='G4', clef_y=85)
+        spans = self.spans + [breve(87.5), breve(97.5)]
+        self.assertEqual(add_timing([mark], spans, self.paths), {'timed': 1})
+        self.assertEqual((mark['onset'], mark['voice']), (0, 1))
+
+    def test_breve_beside_a_dotted_unison(self):
+        from bench.test_direction_reference import _line
+
+        x, y = 95.5, 80
+        breve = dict(font='Petrucci', size=20, chars=[(87, 0, (x - 6.37, y), (x - 6.37, y - 8, x + 6.37, y))])
+        spans = self.spans + [breve, symbol('.', 86, 80, 20), symbol('œ', 109.5, 80, 20)]
+        paths = self.paths + [_line(112.5, 63, 112.5, 80)]
+        mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+        self.assertEqual(add_timing([mark], spans, paths), {'timed': 1})
+        self.assertEqual(mark['onset'], 2.5)
+        self.assertEqual(add_timing([mark], [*self.spans, breve, spans[-1]], paths), {'rhythm': 1})
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

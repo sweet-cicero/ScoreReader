@@ -542,6 +542,24 @@ def _offset_heads(onsets, strokes, space, split, targets, anchors):
     return pairs
 
 
+def _chant_cue(x, y, code, heads, space):
+    """Check the primary rhythm under an optional note or above an additional half note."""
+    if code in ('q', '[', ']'):
+        # A small quarter or a pair of parentheses can show the alternative duration above the staff.
+        reach = 0.55 if code == 'q' else 1.6
+        return any(abs(a - x) < reach * space and 3.2 * space < b - y < 5.5 * space
+                   and d == (2 if code == 'q' else 1) for a, b, d in heads)
+    if code == 'H':
+        # An additional half can last for one half note or two quarters in the melody.
+        for j, (a, b, d) in enumerate(heads):
+            if d == 2 and abs(x - a) < 0.4 * space and 3.5 * space < y - b < 4.5 * space:
+                return True
+            if (d == 1 and space < x - a < 1.3 * space and 0.4 * space < y - b < 0.6 * space
+                    and j + 1 < len(heads) and heads[j + 1][2] == 1 and 2 * space < heads[j + 1][0] - x < 4 * space):
+                return True
+    return False
+
+
 def _ison_positions(cues, notes, signs, space, targets):
     """Locate a signed diamond or small whole note next to its syllable."""
     for x, y in cues:
@@ -1302,6 +1320,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves, small_heads, accidentals, diamonds = [], [], [], []
+    alternatives = []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1396,6 +1415,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                         or (ch == '*' and abs(width - 0.432) < 0.002)):
                 # The small pointer under a chant letter and the printed asterisk have no duration.
                 continue
+            elif (font == 'Petrucci' and ch in ('q', 'H') and abs(width - 0.338) < .002
+                  and abs(size / space - (2 if ch == 'q' else 4)) < .1):
+                alternatives.append((center, y, ch))
+            elif (font == 'EngraverFontSet' and ch in '[]' and abs(width - (0.217 if ch == '[' else 0.215)) < .002
+                  and top - 2 * space < y < top and abs(size / space - 4) < .15):
+                alternatives.append((center, y, ch))
             elif font == 'Anastasia' and ch == 'Á':
                 slashes.append((center, y))
             elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
@@ -1529,6 +1554,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        for x, y, code in alternatives:
+            if not start < x < end:
+                continue
+            if code in '[]' and not any(
+                    c == (']' if code == '[' else '[') and abs(v - y) < 0.2 * space
+                    and 1.8 * space < (u - x) * (1 if code == '[' else -1) < 2.5 * space for u, v, c in alternatives):
+                limits.append(x)
+            elif joined or split or not _chant_cue(x, y, code, notes, space):
+                limits.append(x)
         if (joined and len(limits) == 1 and chord_targets is not None and not threes
                 and any(x == limits[0] and _above_whole_rest(notes, strokes, x, y, start, end, space)
                         for x, y in whole_rests)):
@@ -1576,7 +1610,19 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     and any(a == x and abs(b - bottom - space) < .2 * space for a, b in full_breves)
                     and any(start < a < end and d == 1 and abs(a - x) < 2.6 * space for a, d in rests)):
                 continue
-            reach = (3 if pair else 2.7) * space
+            if not joined and not split and pair and chord_targets is not None:
+                # Two ison pitches can stand below a single entry in the melody.
+                for a, b, d in notes:
+                    if (d == 1 and abs(a - x) < 0.2 * space
+                            and sum(abs(u - a) < 0.2 * space and v - b > space for u, v in full_breves) == 2):
+                        chord_targets[round(a, 2), round(b, 2)] = 1
+            # The dot of a quarter note can displace a breve on the same pitch.
+            dotted = any(abs(u - x) < .1 * space and abs(v - b) < .15 * space
+                         and 2.7 * space < x - a < 3.3 * space and d == 1
+                         and any(not flag and space < m - a < 1.5 * space and abs(n - b) < .7 * space
+                                 for m, n, flag in symbols)
+                         for u, v in full_breves for a, b, d in notes)
+            reach = (3 if pair or dotted else 2.7) * space
             if joined or split or not any(abs(a - x) < reach and d in (1, 2) for a, _, d in notes):
                 limits.append(max(start, x - 1.4 * space))
         if chords:
