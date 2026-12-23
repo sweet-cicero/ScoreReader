@@ -16,6 +16,31 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_downstem_starts_inside_the_whole_note(self):
+        for case in ('both', 'no stem', 'missing hole', 'no sign', 'wrong pitch', 'no peer'):
+            with self.subTest(case=case):
+                staff = dict(rows=[60, 80, 100, 120, 140], space=20, x0=0, x1=380)
+                bare = np.zeros((260, 400), np.uint8)
+                bare[129:151, 118:144] = 1
+                bare[142:148, 124:134] = 0
+                if case != 'missing hole':
+                    bare[133:139, 131:141] = 0
+                strokes = [dict(x=120, y0=119, y1=210, width=4, slim=True)]
+                layers = dict(bare=bare, strokes=strokes if case != 'no stem' else [])
+                group = [_head(119, -3), _head(290, -6 if case == 'wrong pitch' else -5, 'down',
+                                              sign=None if case == 'no sign' else 0)]
+                group[1]['tails'] = {'down': 0}
+                peer = [dict(_head(x, 0, 'down'), tails={'down': 0}) for x in (120, 290)]
+                note = scan_chords._half_touching_whole(layers, staff, group, peer if case != 'no peer' else [])
+                if case != 'both':
+                    self.assertIsNone(note)
+                    self.assertNotIn('paired_attack', group[0])
+                    continue
+                self.assertEqual(note['place'], -4)
+                plan = staff_columns(staff, [*group, note], [], 20)[0]
+                self.assertEqual([sorted((e['voice'], e['length']) for e in c) for c in plan],
+                                 [[(1, 4), (2, 2)], [(2, 2)]])
+
     def test_dot_touches_both_lines_before_a_signed_eighth(self):
         def read(case):
             bare = np.zeros((410, 550), np.uint8)

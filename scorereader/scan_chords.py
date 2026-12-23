@@ -333,6 +333,49 @@ def _upper_seconds(bare, staff, group):
             yield _split_second(staff, top, upper, up, pair)
 
 
+def _half_touching_whole(layers, staff, group, peer):
+    """Find the first of two lower half notes below a sustained whole note."""
+    if len(group) != 2 or not layers.get('strokes') or layers.get('bare') is None:
+        return
+    whole, signed = sorted(group, key=lambda h: h['cx'])
+    space = staff['space']
+    if (whole['stems'] or whole.get('sign') is not None or whole.get('half_stemless')
+            or signed.get('sign') is None or signed.get('tails') != {'down': 0}
+            or not all(h['hollow'] and not h.get('dot') for h in group)
+            or round(whole['place']) - round(signed['place']) != 2 or round(whole['place']) % 2 == 0
+            or signed['cx'] - whole['cx'] < 3 * space):
+        return
+    if not all(any(n['hollow'] and not n.get('dot') and n.get('tails') == {'down': 0}
+                   and abs(n['cx'] - head['cx']) < .55 * space for n in peer) for head in group):
+        return
+    x = whole['cx']
+    place = round(whole['place']) - 1
+    y = staff['rows'][2] - place * space / 2
+    stems = [s for s in layers['strokes'] if s.get('slim') and s.get('width', space) < .3 * space
+             and abs(s['x'] - x) < .32 * space and .4 * space < y - s['y0'] < 1.4 * space
+             and 2.3 * space < s['y1'] - y < 4.4 * space]
+    if len(stems) != 1:
+        return
+    # The staff line divides the opening of the lower head. The two halves slope up to the right.
+    stem = stems[0]
+    sx = stem['x']
+    holes = [(u, v) for u, v, w, h, fill in _openings(layers['bare'], whole, space)
+             if .22 < w < .86 and .12 < h < .48 and fill > .4
+             and .18 * space < u - sx < 1.15 * space and abs(v - y) < .43 * space]
+    if len(holes) != 2:
+        return
+    (a, b), (c, d) = sorted(holes)
+    if not (b > y > d and .12 * space < c - a < .72 * space and .24 * space < b - d < .72 * space):
+        return
+    cx = (a + c) / 2
+    whole['paired_attack'] = x
+    return dict(staff=whole['staff'], staff_ref=staff, cx=cx, cy=y, place=place,
+                x0=sx, x1=round(2 * cx - sx), y0=round(y - .5 * space), y1=round(y + .5 * space),
+                stems=[dict(direction='down', x=sx, end=stem['y1'], length=stem['y1'] - y, marks=[], beam_only=False)],
+                hollow=True, hole=.2, tails={'down': 0}, sign=None, dot=False, flag_ink=[], ledgers=[],
+                paired_attack=x, from_fragment=True)
+
+
 def _lower_seconds(ink, staff, group):
     """Start a displaced lower chord with the upper voice at the same horizontal position."""
     space = staff['space']
@@ -799,6 +842,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 peer = [h for h in partner if left < h['cx'] < right]
                 if i < peers[0]:
                     _dotted_pairs(layers.get('bare'), space, group, peer)
+                    if half := _half_touching_whole(layers, staff, group, peer):
+                        heads.append(half)
                 heads.extend(_missing_chords(ink, staff, i, group, peer))
             for note in group:
                 if lower := _split_flat_chord(layers, staff, note, group):
