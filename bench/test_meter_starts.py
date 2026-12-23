@@ -8,6 +8,31 @@ from scorereader import meter, starts
 from scorereader.layers import staff_lines
 
 
+def test_wide_handwritten_meter_before_a_change_of_time():
+    ink = np.zeros((160, 480), np.uint8)
+    staff = dict(rows=[30, 50, 70, 90, 110], space=20, thick=3)
+    layers = dict(unfilled=ink)
+    after = [dict(x0=320, x1=358, weak=True)]
+    # Both digits of the first signature touch the long stroke on the right.
+    cv2.line(ink, (105, 30), (105, 110), 1, 4)
+    for y in (30, 50, 70, 90):
+        cv2.line(ink, (58, y), (105, y), 1, 4)
+
+    def check(first, second, bars):
+        with patch.object(meter, 'read_meter', side_effect=[second, first]):
+            return meter._wide_meter_pair(layers, staff, 30, bars, after)
+
+    three = ((3, 4, None), 0.92)
+    four = ((4, 4, None), 0.95)
+    assert check(three, four, [10, 306]) == [dict(x0=56, x1=107), dict(x0=320, x1=358)]
+    assert not check(three, four, [10, 210])
+    assert not check(three, three, [306])
+    assert not check(three, ((4, 4, None), 0.65), [306])
+    assert not check(((3, 8, None), 0.95), four, [306])
+    cv2.line(ink, (105, 10), (105, 30), 1, 4)
+    assert not check(three, four, [306])
+
+
 def test_five_with_a_closed_lower_loop():
     ink = np.zeros((48, 34), np.uint8)
     cv2.rectangle(ink, (1, 0), (27, 9), 1, -1)

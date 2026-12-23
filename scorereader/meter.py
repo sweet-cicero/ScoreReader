@@ -755,6 +755,41 @@ def _flagged_note(ink: np.ndarray, staff: dict, sign: dict) -> bool:
     return head > 0.65 and head - flag > 0.14
 
 
+def _wide_meter_pair(layers: dict, staff: dict, end: float, bars, signs: list[dict]) -> list[dict]:
+    """Check for a short change of time on a single staff with wide handwritten digits."""
+    space = staff['space']
+    bar = min((x for x in bars if x > end), default=None)
+    if bar is None or bar - end < 8 * space:
+        return []
+    # The second pair must follow the first barline. A stem can also look like a weak time signature.
+    after = [s for s in signs if 0 <= s['x0'] - bar <= TIME_AFTER * space
+             and 1.55 * space <= s['x1'] - s['x0'] + 1 <= 2.8 * space]
+    if len(after) != 1:
+        return []
+    second, confidence = read_meter(layers, staff, after[0])
+    if not second or confidence < 0.90:
+        return []
+    # Two digits that touch can exceed the width limit for individual digits.
+    top, bottom = staff['rows'][0], staff['rows'][4]
+    left = max(0, int(end))
+    y0 = max(0, int(top - space))
+    ink = _free(layers)[y0:int(bottom + space), left:int(end + 7 * space)]
+    if not ink.size:
+        return []
+    closed = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((int(staff['thick'] + 3) | 1, 1), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+    for x, y, w, h, _ in stats[1:]:
+        if x > 3 * space or not TIME_WIDE[1] * space < w <= 2.8 * space:
+            continue
+        if max(abs(y0 + y - top), abs(y0 + y + h - 1 - bottom)) > 0.35 * space:
+            continue
+        sign = dict(x0=float(left + x), x1=float(left + x + w - 1))
+        first, confidence = read_meter(layers, staff, sign)
+        if first and confidence >= 0.90 and first[1] == second[1] and first[0] != second[0]:
+            return [sign, {k: v for k, v in after[0].items() if k != 'weak'}]
+    return []
+
+
 def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
     """The time signatures after the start of each staff: {staff index: [{'x0', 'x1'}]}. `ends` says where the notes
     of each staff begin, and `bars` holds the bar lines of each staff. In a system of two or more staves, the
@@ -799,6 +834,11 @@ def mid_signs(layers: dict, ends: list[float], bars: dict) -> dict:
                 )
             if sure:
                 kept[index].append(sign)
+        if not mates:
+            for sign in _wide_meter_pair(layers, staff, ends[index], bars.get(index, ()), found[index]):
+                if _apart(sign, kept[index]):
+                    kept[index].append(sign)
+            kept[index].sort(key=lambda sign: sign['x0'])
     # The bold C of a print, at the start of the notes or after a bar line (COMMON_BOLD, COMMON_AT).
     bold_by_staff = {index: bold_commons(layers, staff, ends[index] - 2 * staff['space'], staff['x1'])
                      for index, staff in enumerate(staves)}
