@@ -528,6 +528,7 @@ def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors):
 
 def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, *, split=True):
     """Check both stem contacts independently for close notes on a divided staff."""
+    crossings = set()
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
         gap = (other - x) / space
@@ -573,7 +574,13 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                 and (gap >= 1.4 or not 0.4 < step < 1.1)):
             continue
         # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
+        crossed = (x == columns[0] and len(columns) >= 4 and 1 < gap < 1.4 and not symbols
+                   and left[1] == 1 and right[1] == 2 and .4 < (left[0] - right[0]) / space < .6
+                   and len(onsets[columns[2]]) == 1 and onsets[columns[2]][0][1] == 1
+                   and onsets[columns[2]][0][0] < right[0] - space and len(onsets[columns[3]]) == 2)
         pair = [(other, *right), (x, *left)] if outward else sorted(((x, *left), (other, *right)), key=lambda n: n[1])
+        if crossed:
+            pair.reverse()
         stems = []
         for i, (a, y, value) in enumerate(pair):
             matches = [(u, t, b) for u, t, b in strokes if 0.3 < abs(u - a) / space < 0.9
@@ -591,6 +598,10 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                 break
         if len(stems) != 2 or stems == [None, None] and not (unison or final):
             continue
+        if crossed:
+            if abs(stems[0][0] - stems[1][0]) > .1 * space:
+                continue
+            crossings.add(x)
         offset[x] = stems
         anchors[x] = [a for a, _, _ in pair]
         if outward:
@@ -601,6 +612,7 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
             targets[round(other, 2), round(right[0], 2)] = x
             for voice, (a, y, _) in enumerate(pair, 1):
                 chords[round(a, 2), round(y, 2)] = voice
+    return crossings
 
 
 def _offset_heads(onsets, strokes, space, split, targets, anchors):
@@ -934,8 +946,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         return
     anchors = {}
     offset = _offset_heads(onsets, strokes, space, split, targets, anchors)
+    crossings = set()
     if targets is not None and chords is not None:
-        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, split=split)
+        crossings = _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, split=split)
         if split:
             _offset_trios(onsets, strokes, space, targets, chords, offset, anchors)
     columns = list(onsets)
@@ -1032,7 +1045,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 if next_onsets[0] != next_onsets[1]:
                     return
                 next_onsets = [time + delays[x] for time in next_onsets]
-        group.sort(key=lambda head: head[0])
+        # A quarter with an upward stem can cross a higher sustained pitch.
+        group.sort(key=lambda head: head[0], reverse=x in crossings)
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 1.25 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space

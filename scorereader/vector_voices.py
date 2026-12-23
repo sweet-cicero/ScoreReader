@@ -42,6 +42,22 @@ def _offset_wholes(bar: list, gap: float) -> None:
         bar[0].extend(bar.pop(1))
 
 
+def _crossing_stems(bar: list, gap: float) -> None:
+    """Restore the two upper quarters when their first pitch crosses a lower half note."""
+    if len(bar) < 3 or [len(col) for col in bar[:3]] != [2, 1, 2]:
+        return
+    if any(n.get('rest') for col in bar[:3] for n in col) or {n['voice'] for n in bar[2]} != {1, 2}:
+        return
+    first, held = bar[0]
+    second = bar[1][0]
+    if (first['length'] == second['length'] == 1 and held['length'] == 2
+            and held['place'] - first['place'] == 1 and second['place'] - held['place'] >= 3
+            and all(n.get('stem_x') is not None for n in (first, held, second))
+            and first['x'] < first['stem_x'] and held['stem_x'] < held['x'] and second['x'] < second['stem_x']
+            and gap < held['x'] - first['x'] < 1.4 * gap and abs(first['stem_x'] - held['stem_x']) < .1 * gap):
+        first['voice'], held['voice'], second['voice'] = 1, 2, 1
+
+
 def _offset_stems(bar: list, gap: float) -> None:
     """Join displaced entries that fill the same time before the next chord."""
     if len(bar) < 4 or len(bar[0]) != 1 or len(bar[1]) != 1:
@@ -385,6 +401,7 @@ def _divided_unison(bar: list, gap: float) -> None:
 def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_wholes(bar, gap)
+        _crossing_stems(bar, gap)
         _offset_stems(bar, gap)
         _dotted_unison(bar, gap)
         _staggered_entries(bar, gap)

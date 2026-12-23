@@ -1414,6 +1414,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(106, 100), [0, 1, 1.5, 2])
         self.assertEqual(beats(106, 100, False), [0])
 
+    def test_first_quarter_crosses_the_lower_half_note(self):
+        from bench.direction_reference import _attacks
+
+        def read(edge):
+            notes = [(80, 85, 1), (86, 82.5, 2), (110, 72.5, 1), (135, 70, 1), (135, 82.5, 1)]
+            strokes = [(83, 68, 84.5), (edge, 83, 96), (113, 56, 72), (138, 53, 69.5), (132, 83, 96)]
+            chords = {}
+            times = [e[2] for e in _attacks(notes, strokes, [], [], 5, True, [], [], targets={}, chords=chords)]
+            return times, chords
+
+        self.assertEqual(read(83), ([0, 1, 2], {(80, 85): 1, (86, 82.5): 2}))
+        self.assertEqual(read(82)[0], [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

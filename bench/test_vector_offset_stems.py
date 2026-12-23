@@ -10,6 +10,17 @@ def note(x, length, voice, place=0):
 
 
 class OffsetStemTest(unittest.TestCase):
+    def test_two_quarters_cross_the_lower_half_at_the_first_attack(self):
+        def read(length, stem=63):
+            start = [dict(note(60, 1, 2), stem_x=63), dict(note(66, 2, 1, 1), stem_x=stem)]
+            bar = [start, [note(88, length, 1, 7)], [note(110, 1, 1, 5), note(110, 1, 2, 1)]]
+            vector_voices.align([bar], 5)
+            return [n['voice'] for n in start]
+
+        self.assertEqual(read(1), [1, 2])
+        self.assertEqual(read(2), [2, 1])
+        self.assertEqual(read(1, 62), [2, 1])
+
     def test_accidental_shifts_the_lower_whole_note_at_the_end(self):
         def read(dx, sign):
             high = dict(note(90, 4, 1, 2), stem_x=None, head={'whole': True})
