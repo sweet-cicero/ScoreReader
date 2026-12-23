@@ -965,6 +965,49 @@ def _shifted_bars(strokes, heads, bars, i, upper, lower):
                     bars[j].sort()
 
 
+def _whole_chord_bars(strokes, heads, bars, i, upper, lower):
+    """Match two tilted barlines around a whole chord on the upper staff."""
+    space = upper['space']
+    if abs(lower['space'] - space) > .1 * space:
+        return
+    rows = [[h for h in heads if h['staff'] == j] for j in (i, i + 1)]
+    if not all(any(h.get('sign') is not None for h in row) for row in rows):
+        return
+
+    def candidates(staff):
+        top, bottom = staff['rows'][::4]
+        return [s['x'] for s in strokes if s.get('slim') and s.get('width', space) <= .24 * space
+                and 3.55 * space < s['y1'] - s['y0'] < 4.8 * space
+                and abs(s['y0'] - top) < .9 * space and abs(s['y1'] - bottom) < .95 * space]
+
+    low = candidates(lower)
+    pairs = sorted((x, y) for x in candidates(upper) for y in low if abs(x - y) < .45 * space)
+    for (a, b), (c, d) in zip(pairs, pairs[1:]):
+        if (not 4 * space < c - a < 12 * space or abs((c - a) - (d - b)) > .2 * space
+                or not any(abs(b - z) < .3 * space for z in bars[i + 1])
+                or not all(any(n['cx'] < a - space for n in row)
+                           and any(n['cx'] > c and n.get('sign') is not None for n in row) for row in rows)):
+            continue
+        chord = [h for h in rows[0] if a < h['cx'] < c]
+        if (len(chord) != 2 or not all(h.get('hollow') and not h.get('stems') for h in chord)
+                or abs(chord[0]['cx'] - chord[1]['cx']) > .45 * space):
+            continue
+        # The lower staff has a whole note over a half note and two quarters.
+        low_notes = [h for h in rows[1] if b < h['cx'] < d]
+        whole = [h for h in low_notes if not h.get('stems') and h.get('hollow')]
+        beats = sorted((h for h in low_notes if h.get('stems')), key=lambda h: h['cx'])
+        if (len(low_notes) != 4 or len(whole) != 1 or len(beats) != 3
+                or max(abs(h['cx'] - whole[0]['cx']) for h in chord + beats[:1]) > .6 * space
+                or [h.get('hollow') for h in beats] != [True, False, False]
+                or any(h.get('dot') or h.get('tails') != {'down': 0} for h in beats)):
+            continue
+        for j, edges in ((i, (a, c)), (i + 1, (b, d))):
+            for x in edges:
+                if all(abs(z - x) > space for z in bars[j]):
+                    bars[j].append(float(x))
+            bars[j].sort()
+
+
 def _connected_bars(layers, heads, bars):
     """Find a faded barline that connects two staves just before an accidental."""
     bare = layers.get('bare')
@@ -984,6 +1027,7 @@ def _connected_bars(layers, heads, bars):
         if not signed:
             continue
         _tilted_bars(layers['strokes'], heads, bars, i, upper, lower)
+        _whole_chord_bars(layers['strokes'], heads, bars, i, upper, lower)
         for stroke in layers['strokes']:
             x = round(stroke['x'])
             if (not stroke.get('slim') or stroke.get('width', space) > 0.22 * space

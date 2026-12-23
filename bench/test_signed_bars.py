@@ -20,6 +20,30 @@ def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     assert edges[0] == [120, 280]
 
 
+def test_tilted_bars_around_a_whole_chord():
+    from scorereader.scan_barlines import _whole_chord_bars
+
+    staves = [dict(space=20, rows=list(range(y, y + 81, 20))) for y in (60, 250)]
+    strokes = [dict(x=x, y0=y, y1=y + 80, slim=True, width=3)
+               for x, y in ((134, 45), (270, 51), (130, 249), (265, 246))]
+    notes = [dict(staff=i, cx=x, sign=-1 if x == 470 else None) for i in (0, 1) for x in (64, 470)]
+    notes.extend(dict(staff=i, cx=180, hollow=True, stems=[]) for i in (0, 0, 1))
+    notes.extend(dict(staff=1, cx=x, hollow=x == 185, stems=[dict(direction='down')], tails={'down': 0})
+                 for x in (185, 221, 251))
+
+    def read(lines, heads=notes):
+        edges = {0: [421], 1: [130, 421]}
+        _whole_chord_bars(lines, heads, edges, 0, *staves)
+        return edges
+
+    unchanged = {0: [421], 1: [130, 421]}
+    assert read(strokes) == {0: [134, 270, 421], 1: [130, 265, 421]}
+    assert read(strokes[:-1]) == unchanged
+    assert read(strokes, notes[:-1]) == unchanged
+    assert read(strokes, notes + [dict(staff=0, cx=200)]) == unchanged
+    assert read(strokes, [dict(n, sign=None) for n in notes]) == unchanged
+
+
 def test_shift_between_two_thick_barlines():
     from scorereader.scan_barlines import _shifted_bars
 
