@@ -1385,6 +1385,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(80, 8), [])
         self.assertEqual(read(104, 11), [])
 
+    def test_overlapping_unisons_require_both_beams(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 80, 1)] * 2 + [(81.4, 82.5, 1)] * 2 + [(105, 85, 1)] * 2
+        stems = [(77, 80.8, 91), (78.4, 83.3, 93), (83, 63, 79.2), (84.4, 65, 81.7),
+                 (102, 85.8, 98), (108, 67, 84.2)]
+        beams = [(76.7, 90, 78.7, 94, 2.5), (82.7, 62, 84.7, 66, 2.5)]
+
+        def beats(lines, shapes):
+            return [e[2] for e in _attacks(notes, lines, shapes, [], 5, True, [], [])]
+
+        self.assertEqual(beats(stems, beams), [0, .5, 1])
+        self.assertEqual(beats(stems[1:], beams), [])
+        self.assertEqual(beats(stems, beams[1:]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

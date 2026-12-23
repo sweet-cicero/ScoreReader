@@ -818,8 +818,34 @@ def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
     return False
 
 
+def _beamed_unisons(first, second, onsets, strokes, beams, space):
+    """Check both beams when two voices sing the same pair of eighth notes."""
+    for side in (1, -1):
+        stems = []
+        for x in (first, second):
+            group = onsets[x]
+            if group[0] != group[1] or group[0][1] != 1:
+                return False
+            y = group[0][0]
+            matches = [s for s in strokes if .4 * space < side * (s[0] - x) < .72 * space
+                       and 1.5 * space < s[2] - s[1] < 5 * space
+                       and abs(s[2 if side > 0 else 1] - y) < .25 * space]
+            if len(matches) != 1 or _beam_count(matches[0], strokes, beams, space) != 1:
+                return False
+            stems.append(matches[0])
+        left, right = stems
+        tip = 1 if side > 0 else 2
+        if (right[0] - left[0] < .2 * space
+                or not any(abs(a - left[0]) < .12 * space and abs(c - right[0]) < .12 * space
+                           and all(b - 1 <= s[tip] <= d + 1 for s in stems) for a, b, c, d, _ in beams)):
+            return False
+    return True
+
+
 def _beamed_neighbors(first, second, onsets, strokes, beams, space):
     """Confirm two close attacks from their separate stems on the same beam."""
+    if len(onsets[first]) == len(onsets[second]) == 2 and beams:
+        return _beamed_unisons(first, second, onsets, strokes, beams, space)
     if second - first < 0.5 * space or not beams:
         return False
     stems = []

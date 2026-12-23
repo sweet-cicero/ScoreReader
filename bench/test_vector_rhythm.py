@@ -60,6 +60,22 @@ def test_overlapping_seconds_with_a_short_beam():
     assert count(130) == 1
 
 
+def test_two_short_beams_restore_both_singers():
+    notes, lines, shapes = [], [], []
+    for x, y, place in [(100, 92, 0), (101.5, 95, -1)]:
+        head = dict(x0=x - 3, x1=x + 3, cy=y, tails={'up': 0, 'down': 0})
+        notes.append(dict(x=x, place=place, length=1, head=head))
+        lines.extend([dict(x=x + 3, top=76, bottom=y), dict(x=x - 3, top=y, bottom=110)])
+    for x, y in [(103, 75), (97, 109)]:
+        shapes.append(dict(points=[(x - .3, y), (x + 1.8, y), (x + 1.8, y + 3), (x - .3, y + 3)]))
+    assert vector._beamed_unisons(notes, lines[:-1], shapes, 6) is None
+    assert vector._beamed_unisons(notes, lines, shapes[:1], 6) is None
+    measure = [notes]
+    vector._split_short_beams(measure, shapes, 6, lines)
+    assert [[n['voice'] for n in col] for col in measure] == [[1, 2], [1, 2]]
+    assert all(n['length'] == Fraction(1, 2) for col in measure for n in col)
+
+
 def test_encore_triplet_with_music_font_number():
     score = _triplet(number='encore')
     assert [n['length'] for n in score['parts'][0][0]['notes']] == [Fraction(1, 3)] * 3 + [1]

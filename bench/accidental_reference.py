@@ -434,6 +434,14 @@ def add_timing(labels, spans, paths, page=None):
         # The pitch letter and its sign form a single cue above a melody attack.
         reach = 0.9 if mark.get('ison') else 0.26
         choices = [event for event in events[k] if abs(event[0] - target) < reach * space]
+        candidates = heads[k]
+        if len(choices) == 2 and target == x and all(e[5] == 2 for e in choices):
+            # Two beamed unisons can overlap. Require an exact pitch and two copies at its attack.
+            pair = [h for h in candidates if abs(h[0] - x) < .08 * space and abs(h[1] - key[1]) < .04 * space]
+            if (len(pair) == 2 and pair[0][2] == pair[1][2] == 1
+                    and abs(choices[0][1] - choices[1][1]) > .4 * space):
+                choices = [e for e in choices if abs(e[0] - x) < .08 * space and abs(e[1] - key[1]) < .04 * space]
+                candidates = pair
         if len(choices) != 1:
             counts['rhythm'] += 1
             continue
@@ -444,7 +452,7 @@ def add_timing(labels, spans, paths, page=None):
             # The ison has a separate part with one voice.
             voice = 1
         else:
-            voice = 2 if key in lower[k] else _voice(mark, heads[k], geometry[k], signs)
+            voice = 2 if key in lower[k] else _voice(mark, candidates, geometry[k], signs)
         if voice is None:
             counts['voice'] += 1
             continue

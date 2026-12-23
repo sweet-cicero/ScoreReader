@@ -4054,7 +4054,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             for measure in plan:
                 if width == 1:
-                    _split_short_beams(measure, shapes, gap)
+                    _split_short_beams(measure, shapes, gap, stems)
                 _recited_halves(measure, gap)
             _shared_dot(plan, dot_sources)
             _displaced_wholes(plan, gap)
@@ -4416,12 +4416,43 @@ def _common_beam(stems, shapes, gap):
     return False
 
 
-def _split_short_beams(measure, shapes, gap):
+def _beamed_unisons(column, lines, shapes, gap):
+    """Recover both voices when narrow beams put two attacks in one column."""
+    first, second = column
+    if (first['length'] != 1 or second['length'] != 1 or abs(first['place'] - second['place']) != 1
+            or not .2 * gap < second['x'] - first['x'] < .5 * gap
+            or any(set(n['head']['tails']) != {'up', 'down'} for n in column)):
+        return
+    parts = [[], []]
+    for voice, up in enumerate((True, False), 1):
+        stems = []
+        for n in column:
+            head = n['head']
+            matches = [s for s in lines if abs(s['x'] - head['x1' if up else 'x0']) < .15 * gap
+                       and abs(s['bottom' if up else 'top'] - head['cy']) < .24 * gap
+                       and 1.5 * gap < s['bottom'] - s['top'] < 5 * gap]
+            if len(matches) != 1:
+                return
+            stem = matches[0]
+            stems.append(dict(x=stem['x'], end=stem['top' if up else 'bottom']))
+        if stems[1]['x'] - stems[0]['x'] < .2 * gap or not _common_beam(stems, shapes, gap):
+            return
+        for i, (n, stem) in enumerate(zip(column, stems)):
+            parts[i].append(dict(n, voice=voice, length=Fraction(1, 2), stem_x=stem['x']))
+    return parts
+
+
+def _split_short_beams(measure, shapes, gap, lines=()):
     """Separate two overlapping eighth notes when a short beam connects their stems."""
     for i in range(len(measure) - 1, -1, -1):
         column = measure[i]
-        if len(column) != 2 or any(n.get('rest') or n['length'] != Fraction(1, 2)
-                                   or len(n['head']['stems']) != 1 for n in column):
+        if len(column) != 2 or any(n.get('rest') for n in column):
+            continue
+        unisons = _beamed_unisons(column, lines, shapes, gap)
+        if unisons:
+            measure[i:i + 1] = unisons
+            continue
+        if any(n['length'] != Fraction(1, 2) or len(n['head']['stems']) != 1 for n in column):
             continue
         first, second = column
         if abs(first['place'] - second['place']) != 1 or not .5 * gap <= second['x'] - first['x'] < .9 * gap:
