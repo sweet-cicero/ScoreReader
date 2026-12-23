@@ -707,7 +707,9 @@ def _half_below_eighths(strokes, row, space):
         return
     # The first quarter can take the downstem of the half note below it.
     if start.get('tails') == {'down': 0}:
-        if start['stems'][0].get('x') != first['stems'][0].get('x'):
+        # A slanted stroke can meet the two heads in slightly different columns.
+        upper_x, lower_x = start['stems'][0].get('x'), first['stems'][0].get('x')
+        if upper_x is None or lower_x is None or abs(upper_x - lower_x) > .1 * space:
             return
         tips = [s for s in strokes if s.get('slim') and .2 * space < s['x'] - start['cx'] < space
                 and 1.6 * space < start['cy'] - s['y0'] < 4 * space

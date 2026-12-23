@@ -48,7 +48,7 @@ class ScanChordTest(unittest.TestCase):
             self.assertFalse(read(case)[-2]['dot'], case)
 
     def test_displaced_half_under_the_first_eighth(self):
-        for case in ('beam', 'no stem', 'no beam', 'closer to next note'):
+        for case in ('beam', 'slanted', 'separate stems', 'no stem', 'no beam', 'closer to next note'):
             with self.subTest(case=case):
                 staff = dict(space=20, x0=10, x1=650)
                 melody = [_head(x, -1 if x == 90 else -3, 'up') for x in (90, 210, 320, 400, 480, 560)]
@@ -59,14 +59,17 @@ class ScanChordTest(unittest.TestCase):
                     note.update(tails={'down': 0})
                 melody[0].update(stems=bass[0]['stems'], tails={'down': 0})
                 strokes = [dict(x=101, y0=55, y1=90, slim=True)]
-                if case == 'no stem':
+                if case in ('slanted', 'separate stems'):
+                    shift = 1 if case == 'slanted' else 8
+                    melody[0]['stems'] = [dict(bass[0]['stems'][0], x=79 + shift)]
+                elif case == 'no stem':
                     strokes[0]['slim'] = False
                 elif case == 'no beam':
                     melody[3]['tails']['up'] = 0
                 elif case == 'closer to next note':
                     bass[1]['cx'] = 391
                 scan_chords._half_below_eighths(strokes, bass + melody, 20)
-                if case == 'beam':
+                if case in ('beam', 'slanted'):
                     self.assertEqual(melody[0]['tails'], {'up': 0})
                     bar, = staff_columns(staff, bass + melody, [], 20)
                     self.assertEqual([len(col) for col in bar], [2, 1, 2, 1, 1, 1])
