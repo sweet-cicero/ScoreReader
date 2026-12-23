@@ -739,7 +739,7 @@ def _printed_sharp_quarters(layers, heads):
                 break
 
 
-def _lower_stem(bare, lower, space):
+def _lower_stem(bare, lower, space, *, width=.36):
     """Locate the short down stem when the scan followed the accidental instead."""
     x, y = lower['cx'], lower['cy']
     left, top = max(0, round(x - space)), max(0, round(y + 0.34 * space))
@@ -749,7 +749,7 @@ def _lower_stem(bare, lower, space):
     for a, b, w, h, count in cv2.connectedComponentsWithStats(area)[2][1:].tolist():
         cx = left + a + w / 2
         if (0.2 * space <= x - cx <= 0.8 * space and b <= 0.15 * space
-                and 0.5 * space < h and w < 0.36 * space and count >= 0.5 * w * h):
+                and 0.5 * space < h and w < width * space and count >= 0.5 * w * h):
             return round(cx), top + b + h
     return None
 
@@ -1019,6 +1019,10 @@ def _signed_thirds(bare, staff, row):
         if (not down and not upper['hollow'] and first['direction'] == 'up'
                 and all(n.get('sign') is not None for n in pair) and _outer_stem(bare, upper, space, 'up')):
             down = _outer_stem(bare, lower, space, 'down', reach=1.8)
+        if (not down and first.get('orphan_symnet') and lower.get('sign') is not None
+                and not upper['hollow'] and _outer_stem(bare, upper, space, 'up', reach=1.8)):
+            if segment := _lower_stem(bare, lower, space, width=.42):
+                down = dict(direction='down', x=segment[0], end=segment[1], marks=[], beam_only=False)
         # A cut edge can shorten both stems in the final third.
         edge = staff.get('x1')
         if (not down and edge and not staff.get('end_bar') and not upper['hollow']
@@ -2045,6 +2049,15 @@ def _opposite_stem(layers, upper, lower, staff):
     target = lower if misplaced else upper
     place = _flat_place(layers, target, staff)
     if place != round(target['place']) + int(misplaced):
+        # A merged flat can pull the upper head onto the downstem of the lower note.
+        if (shifted and lower['stems'][0].get('orphan_symnet')
+                and abs(upper['cx'] - lower['stems'][0]['x']) < .22 * space
+                and _outer_stem(layers['bare'], lower, space, 'down', reach=1.05)):
+            stem = _outer_stem(layers['bare'], dict(upper, cx=lower['cx']), space, 'up', reach=1.8)
+            if stem:
+                delta = round(lower['cx'] - upper['cx'])
+                upper.update(cx=lower['cx'], x0=upper.get('x0', upper['cx'] - .55 * space) + delta,
+                             x1=upper.get('x1', upper['cx'] + .55 * space) + delta, stems=[stem], tails={'up': 0})
         return
     x = upper['cx']
     y = staff['rows'][2] - (place + (2 if misplaced else 0)) * space / 2

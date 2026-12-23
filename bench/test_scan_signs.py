@@ -1337,6 +1337,42 @@ def test_separate_stems_and_different_durations_keep_their_voices():
         assert [len(n['stems']) for n in row] == [2, 1]
 
 
+def test_two_stems_on_a_third_when_the_lower_stem_is_short():
+    from scorereader.scan_signs import _signed_thirds
+
+    for case in ('both', 'no upper ink', 'no lower ink', 'shared'):
+        layers = _scene()
+        bare = layers['bare']
+        upper = _note(layers, 210, 128, 'up')
+        lower = dict(_note(layers, 210, 160, 'up'), sign=1)
+        upper['stems'][0]['orphan_symnet'] = case != 'shared'
+        lower['stems'] = upper['stems']
+        if case != 'no upper ink':
+            cv2.line(bare, (230, 128), (230, 36), 1, 5)
+        if case != 'no lower ink':
+            cv2.line(bare, (199, 160), (199, 204), 1, 9)
+        _signed_thirds(bare, layers['staves'][0], [upper, lower])
+        assert lower['tails'] == ({'down': 0} if case == 'both' else {'up': 0})
+
+
+def test_opposite_stem_at_the_right_of_a_flat_third():
+    from scorereader.scan_signs import _opposite_stem
+
+    for case in ('both', 'no upper ink', 'no lower ink', 'no sign'):
+        layers = _scene()
+        bare = layers['bare']
+        upper = dict(_note(layers, 220, 128, 'down'), from_handdet=True, sign=None if case == 'no sign' else -1)
+        lower = _note(layers, 240, 160, 'down')
+        lower['stems'][0].update(orphan_symnet=True)
+        upper['stems'] = lower['stems']
+        if case != 'no upper ink':
+            cv2.line(bare, (252, 128), (252, 44), 1, 5)
+        if case != 'no lower ink':
+            cv2.line(bare, (220, 160), (220, 215), 1, 4)
+        _opposite_stem(layers, upper, lower, layers['staves'][0])
+        assert upper['tails'] == ({'up': 0} if case == 'both' else {'down': 0})
+
+
 def test_shared_stem_needs_ink_on_the_opposite_side():
     from scorereader.scan_signs import _signed_thirds
 
