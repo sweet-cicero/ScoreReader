@@ -1085,6 +1085,43 @@ def _flat_enclosures(bare, row, space):
                 break
 
 
+def _cue_arrows(bare, row, space):
+    """Exclude an arrow that points from a letter above the staff to a written cue."""
+    for tip in row:
+        if (not tip.get('crisp_page') or tip['hollow'] or tip.get('sign') is not None
+                or tip.get('tails') != {'up': 0} or len(tip.get('stems', ())) != 1
+                or tip.get('x1', 0) - tip.get('x0', 0) > 0.85 * space):
+            continue
+        x, y = tip['cx'], tip['cy']
+        stem, = tip['stems']
+        if 'end' not in stem or not 0.5 * space < y - stem['end'] < 1.8 * space:
+            continue
+        # The cue has no stem. It sits directly below the printed melody.
+        nearby = [n for n in row if 0.9 * space < x - n['cx'] < 2 * space]
+        if not (any(n['hollow'] and not n.get('stems') and 0.6 * space < n['cy'] - y < 1.8 * space
+                    for n in nearby)
+                and any(not n['hollow'] and abs(n['cy'] - y) < 0.3 * space and n.get('tails') == {'up': 0}
+                        for n in nearby)):
+            continue
+        left, top = max(0, round(x - space)), max(0, round(y - 7 * space))
+        patch = bare[top:round(y + 1.6 * space), left:round(x + 2.4 * space)]
+        if not patch.size:
+            continue
+        _, labels, boxes, _ = cv2.connectedComponentsWithStats(patch)
+        for j, (a, b, w, h, area) in enumerate(boxes[1:], 1):
+            if (not 4.5 * space < h < 7 * space or not 1.1 * space < w < 2.3 * space
+                    or not 0.3 * space < top + b + h - y < 1.1 * space
+                    or not 0.12 < area / (w * h) < 0.32 or not left + a < x < left + a + w):
+                continue
+            # The shaft curves to the right. Both ends lie to the left of the arc.
+            curve = labels[b:b + h, a:a + w] == j
+            xs = np.nonzero(curve[h // 3:2 * h // 3])[1]
+            if (len(xs) and xs.mean() > 0.70 * w and curve[:h // 6, :w // 3].any()
+                    and curve[-h // 6:, :w // 3].any()):
+                yield tip
+                break
+
+
 def _slur_over_natural(bare, row, space):
     """Find a slur that meets a staff line above a natural."""
     for note in row:
@@ -1250,6 +1287,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if staff['space'] >= 10 and np.isfinite(staff['space']):
             enclosures = {id(n) for n in _flat_enclosures(bare, row, staff['space'])}
             enclosures.update(id(n) for n in _slur_over_natural(bare, row, staff['space']))
+            enclosures.update(id(n) for n in _cue_arrows(bare, row, staff['space']))
             if enclosures:
                 heads[:] = [h for h in heads if id(h) not in enclosures]
                 row = [h for h in row if id(h) not in enclosures]

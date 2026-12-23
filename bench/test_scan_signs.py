@@ -29,6 +29,25 @@ def test_dotted_half_with_a_sharp_and_a_separate_stem_above():
     assert not separate(next_chord)
 
 
+def test_arrow_points_to_an_open_cue_below_the_melody():
+    from scorereader.scan_signs import _cue_arrows
+
+    for case in ('arrow', 'no cue', 'no melody', 'short arc', 'real stem', 'filled cue'):
+        bare = np.zeros((250, 280), np.uint8)
+        points = [(106, 60), (124, 68), (137, 94), (137, 126), (127, 154), (108, 180)]
+        cv2.polylines(bare, [np.int32(points[3:] if case == 'short arc' else points)], False, 1, 3)
+        cv2.polylines(bare, [np.int32([(112, 152), (108, 180), (130, 171)])], False, 1, 3)
+        end = 100 if case == 'real stem' else 140
+        tip = dict(cx=115, cy=165, x0=109, x1=121, tails={'up': 0}, hollow=False,
+                   stems=[dict(direction='up', end=end)], crisp_page=True)
+        row = [tip]
+        if case != 'no melody':
+            row.append(dict(cx=87, cy=165, hollow=False, tails={'up': 0}))
+        if case != 'no cue':
+            row.append(dict(cx=88, cy=185, hollow=case != 'filled cue', stems=[]))
+        assert list(_cue_arrows(bare, row, 20)) == ([tip] if case == 'arrow' else [])
+
+
 def test_tilted_sharp_at_a_half_note_below_the_staff():
     from scorereader.scan_signs import _tilted_ledger_sharp
 
