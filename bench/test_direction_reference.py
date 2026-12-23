@@ -1205,6 +1205,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(2), [0])
         self.assertEqual(times(1), [0])
 
+    def test_lower_whole_starts_with_an_upper_half_rest(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 74, 4), (125, 66, 1), (154, 66, 1)]
+        stems = [(128, 50, 66), (157, 50, 66)]
+
+        def times(rest):
+            lower = {}
+            events = list(_attacks(heads, stems, [], [], 5, True, [], [], targets=lower, chords={},
+                                   top=70, positioned=[rest]))
+            return [n[2] for n in events], lower
+
+        self.assertEqual(times((80, 65, 2)), ([0, 2, 3], {(80, 74): 80}))
+        self.assertEqual(times((80, 65, 1)), ([], {}))
+        self.assertEqual(times((80, 95, 2)), ([], {}))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

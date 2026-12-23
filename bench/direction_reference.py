@@ -1018,7 +1018,14 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                         chords[round(head_x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
             middle_y = group[1][0]
             group = [group[0], group[2]]
-        if x in concurrent:
+        held_below_rest = (top is not None and x in concurrent and concurrent[x][0] == 2
+                           and concurrent[x][1] < top
+                           and not i and not stems and len(group) == 1 and group[0][1] == 4
+                           and len(columns) == 3 and columns[1] - x > 5 * space
+                           and all(len(onsets[u]) == 1 and onsets[u][0][1] == 1 for u in columns[1:]))
+        if held_below_rest:
+            next_onsets[0] += 2
+        elif x in concurrent:
             if (len(stems) != 1 or group[0][1] not in (1, 2) or x in offset
                     or next_onsets[0] != next_onsets[1]):
                 return
@@ -1030,7 +1037,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             next_onsets[1 if above else 0] += duration
         together = next_onsets[0] == next_onsets[1]
         common = False
-        if x in offset:
+        if held_below_rest:
+            voice = 1
+            stems = [None]
+        elif x in offset:
             if not together:
                 return
             stems = offset[x]
@@ -1753,6 +1763,18 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif joined or split or not _chant_cue(x, y, code, notes, space):
                 limits.append(x)
         lower_solo = False
+        if joined and len(limits) == 2 and chord_targets is not None and notes:
+            # An opening half rest on a ledger line can precede two quarters under a whole rest.
+            for x, y in whole_rests:
+                if (x not in limits or y >= top or len(notes) != 2 or any(v != 1 for _, _, v in notes)
+                        or not _solo_with_rest(notes, strokes, x, y, start, end, space, lower=True)):
+                    continue
+                for a, b, duration in side_rests:
+                    if (a in limits and duration == 2 and b > bottom + space and a + 3 * space < x
+                            and x < notes[0][0] and abs(notes[0][1] - b) < .3 * space):
+                        limits.remove(a)
+                        rests.append((a, duration))
+                        break
         # A measure number before the first note cannot mark a triplet in the melody.
         if (joined and len(limits) == 1 and chord_targets is not None and notes
                 and not any(notes[0][0] <= a <= notes[-1][0] for a, _ in threes)):
@@ -1946,7 +1968,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 # A rest above the first half note can sit to the right of the stem.
                 shifted = (duration == 1 and value == 2 and a == notes[0][0]
                            and y < top and .3 * space <= x - a < 1.4 * space)
-                if value in (1, 2) and abs(y - b) > 1.25 * space and (abs(a - x) < .3 * space or shifted):
+                if value in (1, 2, 4) and abs(y - b) > 1.25 * space and (abs(a - x) < .3 * space or shifted):
                     limits.remove(x)
                     positioned.append((a, y, duration))
         for x, y, onset, count in _attacks(

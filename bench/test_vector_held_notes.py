@@ -32,6 +32,17 @@ def test_two_rests_complete_the_two_parts_at_different_positions():
     assert read(141) == []
 
 
+def test_lower_half_rest_has_an_upper_whole_rest_in_the_same_measure():
+    assert vector._below_whole_rest(70, 6, [50, 132], [(105, 1)])
+    assert not vector._below_whole_rest(70, 6, [88], [(105, 1)])
+    assert not vector._below_whole_rest(70, 6, [], [(105, 2)])
+    assert not vector._below_whole_rest(70, 6, [], [(175, 1)])
+    bar = {'notes': [dict(x=x, voice=2, onset=q, length=1) for x, q in [(113, 0), (129, 1)]]}
+    assert not vector._leading_rest(bar, 2, {70: 2}, [], 6, [87])
+    assert vector._leading_rest(bar, 2, {70: 2}, [], 6, [71])
+    assert [n['onset'] for n in bar['notes']] == [2, 3]
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)

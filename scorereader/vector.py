@@ -2943,6 +2943,12 @@ def _dotted_half_rest(bar: dict, staff: dict, dotted: dict) -> None:
             return
 
 
+def _below_whole_rest(x, space, edges, wholes):
+    """Check for a silent upper part above an opening half rest on a ledger line."""
+    return any(voice == 1 and 3 * space < rx - x < 10 * space
+               and not any(x < edge < rx for edge in edges) for rx, voice in wholes)
+
+
 def _leading_rest(bar: dict, missing: Fraction, centered: dict, edges: list[float],
                   space: float, starts: list[float]) -> bool:
     """Use a rest before the first note if the rest fills the missing beats."""
@@ -3905,6 +3911,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     printed_rests = {}
     whole_rests = {}
     voice_wholes = {}
+    low_halves = []
     whole_entries = []
     dotted_halves = {}
     dotted_bars = []
@@ -3920,6 +3927,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 outer = (width >= 2 and length == 2 and 3.1 < abs(offset) <= 4.1
                          and any(h['staff'] == staff['index'] and h.get('whole')
                                  and abs(h['cx'] - x) < 0.75 * staff['gap'] for h in heads))
+                if width >= 2 and length == 2 and 3.1 < offset < 3.8 and staff['x0'] <= x <= staff['x1']:
+                    low_halves.append((staff['index'], x, staff['gap']))
                 if width >= 2 and length <= 1 and 3.1 < abs(offset) <= 4.6:
                     outer = any(h['staff'] == staff['index'] and (h['hollow'] or h.get('dot'))
                                 and abs(h['cx'] - x) < 1.5 * staff['gap'] for h in heads)
@@ -3957,6 +3966,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
             centered.setdefault(index, {})[x] = Fraction(4)
     # A whole rest in the silent voice leaves the shorter rest for the singers.
     voice_leading = {}
+    for index, x, gap in low_halves:
+        if _below_whole_rest(x, gap, bars[index], voice_wholes.get(index, ())):
+            voice_leading.setdefault(index, {})[x] = Fraction(2)
     for system in offsets.values():
         for index, columns in system.items():
             for rx, voice in voice_wholes.get(index, ()):
