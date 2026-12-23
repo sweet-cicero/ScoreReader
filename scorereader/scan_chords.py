@@ -10,6 +10,66 @@ from . import ledger
 from .paired_notes import _columns, _whole
 
 
+def _opening_whole(ink, staff, index, left, right):
+    """Find an upright opening with thick rims at both sides before the first note."""
+    space, mid = staff['space'], staff['rows'][2]
+    top = max(0, round(mid - 2.8 * space))
+    x0 = max(0, round(left))
+    paper = ink[top:round(mid + 2.8 * space), x0:round(right)] == 0
+    if not paper.size:
+        return None
+    _, _, boxes, centers = cv2.connectedComponentsWithStats(paper.astype(np.uint8))
+    holes = [(x0 + x, top + y, h / space, a / space ** 2)
+             for (u, v, w, h, a), (x, y) in zip(boxes[1:], centers[1:])
+             if u and v and u + w < paper.shape[1] and v + h < paper.shape[0]
+             and 0.34 * space < w < 0.65 * space and a > 0.55 * w * h]
+    for x, y, height, area in holes:
+        place = round(2 * (mid - y) / space)
+        center = mid - place * space / 2
+        if (abs(place) > 4 or not left + space < x < right - 2 * space
+                or center < space or center + space >= ink.shape[0]):
+            continue
+        if place % 2:
+            if abs(y - center) > 0.14 * space or not 0.7 < height < 1:
+                continue
+        else:
+            # A staff line divides the opening into two parts.
+            if not 0.12 * space < center - y < 0.35 * space or not 0.22 < height < 0.48:
+                continue
+            mate = next((a for cx, cy, h, a in holes if abs(cx - x) < 0.12 * space
+                         and 0.12 * space < cy - center < 0.35 * space and 0.22 < h < 0.48), None)
+            if mate is None:
+                continue
+            area += mate
+        band = ink[round(center - 0.21 * space):round(center + 0.21 * space)]
+        if any(np.mean(band[:, round(x + a * space):round(x + b * space)] != 0) < 0.8
+               for a, b in ((-0.48, -0.3), (0.3, 0.48))):
+            continue
+        return _whole(staff, index, x, center, place, area)
+
+
+def example_wholes(layers, heads, bars, ends):
+    """Restore whole notes that start separate examples in the same column."""
+    staves = layers['staves']
+    if (len(staves) < 3 or not all(s.get('end_bar') and s['space'] >= 12 for s in staves)
+            or any(b['rows'][0] - a['rows'][-1] < 12 * a['space'] for a, b in pairwise(staves))):
+        return []
+    candidates = []
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        lines = sorted(x for x in bars.get(i, ()) if x > ends[i] + space)
+        row = [n for n in heads if n['staff'] == i]
+        for left, right in pairwise([ends[i], *lines]):
+            first = min((n['cx'] for n in row if left < n['cx'] < right), default=None)
+            if first is not None and first - left > 4 * space:
+                note = _opening_whole(layers['ink'], staff, i, left, first)
+                if note:
+                    candidates.append(note)
+    # Require the same opening on two other staves.
+    return [h for h in candidates if len({n['staff'] for n in candidates
+            if abs(n['cx'] - h['cx']) < 0.35 * h['staff_ref']['space']}) >= 3]
+
+
 def _openings(ink: np.ndarray, note: dict, space: float, *, threshold: int | None = None):
     """Measure enclosed areas in staff spaces."""
     x, y = note['cx'], note['cy']

@@ -177,6 +177,34 @@ class ScanChordTest(unittest.TestCase):
                        dict(cx=245), dict(tails={'down': 1})):
             self.assertTrue(read(**change)[4], change)
 
+    def test_whole_notes_that_open_separate_examples(self):
+        staves = [dict(space=20, rows=[60 + 420 * i + j * 20 for j in range(5)], end_bar=True)
+                  for i in range(4)]
+        ink = np.zeros((1500, 460), np.uint8)
+        heads = []
+        for i, staff in enumerate(staves):
+            y = staff['rows'][2] + (20 if i % 2 else 30)
+            for line in staff['rows']:
+                ink[line - 1:line + 1] = 1
+            for x in (90, 310 if i != 3 else 325):
+                cv2.ellipse(ink, (x, y), (12, 10), 0, 0, 360, 1, -1)
+                cv2.ellipse(ink, (x, y), (4, 8), 0, 0, 360, 0, -1)
+                if y in staff['rows']:
+                    ink[y - 1:y + 1] = 1
+            heads.extend(dict(staff=i, cx=x) for x in (180, 410))
+        bars = {i: [20, 230, 452] for i in range(4)}
+        layers = dict(ink=ink, staves=staves)
+        heads.append(dict(staff=0, cx=90))
+        result = scan_chords.example_wholes(layers, heads, bars, [44] * 4)
+        self.assertEqual([(h['staff'], h['place']) for h in result],
+                         [(0, -3), (1, -2), (1, -2), (2, -3), (2, -3), (3, -2)])
+        self.assertTrue(all(h['hollow'] and not h['stems'] for h in result))
+        ink[529:551, 304:316] = 1
+        result = scan_chords.example_wholes(layers, heads, bars, [44] * 4)
+        self.assertEqual(len(result), 3)
+        staves[-1]['end_bar'] = False
+        self.assertFalse(scan_chords.example_wholes(layers, heads, bars, [44] * 4))
+
     def test_repeated_printed_triads_with_a_sharp_on_the_middle_note(self):
         for case in ('connected', 'gap above', 'joined below', 'different chord', 'mixed durations'):
             with self.subTest(case=case):

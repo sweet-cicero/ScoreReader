@@ -9488,6 +9488,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         ending_rows = [dict(staff, barlines=bars.get(i, ())) for i, staff in enumerate(staves)]
         layers['ending_captions'] = list(scan_navigation.endings(grey, ending_rows))
         heads = scan_navigation.without_numbers(heads, layers['ending_captions'])
+    if width == 1 and not prelim_beats:
+        heads.extend(scan_chords.example_wholes(layers, heads, bars, ends))
     scan_chords.recover(layers, heads, bars)
     _ledger_mod.restore_quarters(layers, heads, bars, all_rests, nn_w)
     _ledger_mod.restore_upper_halves(layers, heads, bars, all_rests)
