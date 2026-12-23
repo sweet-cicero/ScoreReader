@@ -1390,7 +1390,7 @@ def _grace_symbols(spans, top, space, vertical):
                     up = code % 2 == 0
                 else:
                     up = chr(code) == 'r' or _FLAGS[chr(code)] > 0
-                on_head = s['font'] == 'Vivo' and abs(x - box[2]) < 0.01
+                on_head = s['font'] in ('Vivo', 'Sonata') and abs(x - box[2]) < 0.01
                 flags.append(((x + box[2]) / 2, y, size, code, up, on_head))
     for (x, y, size), parts in encore.items():
         if (len(parts) == 3 and {chr(c) for _, _, c in parts} == {'œ', 'j', '¯'}
@@ -1399,7 +1399,7 @@ def _grace_symbols(spans, top, space, vertical):
             found.update(parts)
     for x, y, size, code in heads:
         for a, b, height, flag, up, on_head in flags:
-            # Vivo prints a flag at the left edge of the small notehead.
+            # Vivo and Sonata can print the flag at the left edge of a small notehead.
             shift = -0.15 if on_head else (0.3 if up else 0)
             if abs(height - size) > 0.1 or abs(a - x - shift * size) > 0.08 * size:
                 continue
@@ -1686,6 +1686,12 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                         courtesy.add(center)
             elif (font in ('Leland', 'Bravura', 'FinaleMaestro') and code in (0xe26a, 0xe26b)):
                 # Parentheses can enclose a courtesy accidental.
+                continue
+            elif (font == 'Leland' and code in (0xe0f5, 0xe0f6) and abs(width - .098) < .002
+                  and any(c == 0xe0a4 and abs(v - y) < .1 * space
+                          and .55 * space < (a - center) * (1 if code == 0xe0f5 else -1) < .9 * space
+                          for a, v, c in graces)):
+                # Parentheses around a confirmed grace note have no separate duration.
                 continue
             elif font == 'Maestro' and ((ch == '(' and abs(width - .129) < .002)
                                         or (ch == ')' and abs(width - .163) < .002)):

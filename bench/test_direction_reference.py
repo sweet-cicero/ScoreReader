@@ -1478,6 +1478,31 @@ class DirectionReferenceTest(unittest.TestCase):
         mark, = assignments([self.level], self.spans + dots, self.paths + [_line(50, 70, 50, 90)])
         self.assertEqual((mark['bar'], mark['onset']), (0, 3))
 
+    def test_parentheses_around_a_leland_grace_note(self):
+        from bench.direction_reference import _events, _staves
+
+        chars = [(0xe0a4, 0, (96, 80), (96, 78, 100.55, 80)),
+                 (0xe241, 0, (96, 92), (96, 90, 100, 92)),
+                 (0xe0f5, 0, (94, 80), (94, 78, 95.372, 80)),
+                 (0xe0f6, 0, (101, 80), (101, 78, 102.372, 80))]
+        spans = [*self.spans, dict(font='Leland', size=14, chars=chars)]
+
+        def beats(paths):
+            staff, = _staves(paths)
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(self.paths + [_line(96.2, 80.5, 96.2, 92)]), [0, 1, 3])
+        self.assertEqual(beats(self.paths), [0])
+
+    def test_zero_width_sonata_grace_flag_requires_an_upward_stem(self):
+        from bench.direction_reference import _grace_symbols
+
+        chars = [(ord('œ'), 0, (100, 80), (100, 76, 103.6, 80)),
+                 (ord('j'), 0, (100, 80), (100, 78, 100, 80))]
+        spans = [dict(font='Sonata', size=12, chars=chars)]
+        self.assertEqual(len(_grace_symbols(spans, 70, 5, [(103.5, 70, 79.8)])), 2)
+        self.assertFalse(_grace_symbols(spans, 70, 5, [(100, 80, 90)]))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
