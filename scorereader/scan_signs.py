@@ -1512,6 +1512,26 @@ def _split_upper_head(bare, row, note, space):
             or note.get('dot') or len(note.get('stems', ())) != 1):
         return None
     x, y = note['cx'], note['cy']
+    if note.get('sign') == -1 and not note.get('from_handdet') and space >= 10:
+        # A long handwritten head can touch the lower stem. Look for an independent stem at its right end.
+        nearby = [h for h in row if h is not note and abs(h['cx'] - x) < 1.35 * space]
+        down = note['stems'][0]
+        pair = [h for h in nearby if not h.get('hollow') and not h.get('dot') and h.get('sign') is None
+                and h.get('tails') == {'down': 0} and len(h.get('stems', ())) == 1
+                and h['stems'][0].get('x') == down.get('x') and h['stems'][0].get('end') == down.get('end')
+                and 0 < h['cx'] - x < 0.75 * space and 0.8 * space < h['cy'] - y < 1.25 * space]
+        if len(pair) == 1 and len(nearby) <= 2:
+            low = pair[0]
+            up = _outer_stem(bare, dict(note, cx=x + 0.25 * space), space, 'up', reach=1.75)
+            if (up and up['x'] > low['cx'] + 0.2 * space
+                    and _outer_stem(bare, low, space, 'down', reach=0.75)):
+                other = next((n for n in nearby if n is not low), None)
+                if other is None or (other.get('from_handdet') and other.get('tails') == {'up': 0}
+                                     and other.get('sign') is None and not other.get('hollow')
+                                     and abs(other['cy'] - y) < 0.2 * space
+                                     and abs(other['cx'] - up['x']) < 0.4 * space):
+                    note.update(stems=[up], tails={'up': 0})
+                    return other
     others = [n for n in row if n is not note and abs(n['cx'] - x) < 0.55 * space]
     if len(others) != 2 or any(n.get('hollow') or n.get('dot') or n.get('sign') is not None
                                or len(n.get('stems', ())) != 1 for n in others):

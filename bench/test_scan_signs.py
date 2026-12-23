@@ -7,6 +7,29 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_long_upper_head_with_a_flat_over_a_lower_quarter_note():
+    from scorereader.scan_signs import _split_upper_head
+
+    for case in ('separate', 'duplicate', 'extra note', 'no stem', 'no lower note'):
+        bare = np.zeros((230, 220), np.uint8)
+        bare[37:101, 122:126] = 1
+        bare[121:163, 92:96] = 1
+        down = dict(x=94, direction='down', end=162)
+        top = dict(cx=100, cy=100, sign=-1, tails={'down': 0}, stems=[down], hollow=False)
+        low = dict(cx=106, cy=124, tails={'down': 0}, stems=[down], hollow=False)
+        row = [top, low]
+        if case in ('duplicate', 'extra note'):
+            row.append(dict(cx=126, cy=101, tails={'up': 0}, from_handdet=case == 'duplicate'))
+        if case == 'no stem':
+            bare[:101] = 0
+        if case == 'no lower note':
+            row.pop()
+        duplicate = _split_upper_head(bare, row, top, 24)
+        assert duplicate is (row[-1] if case == 'duplicate' else None)
+        assert top['sign'] == -1 and low['stems'] == [down]
+        assert top['tails'] == ({'up': 0} if case in ('separate', 'duplicate') else {'down': 0})
+
+
 def test_dotted_half_with_a_sharp_and_a_separate_stem_above():
     from scorereader.scan_signs import _separate_ledger_half
 
