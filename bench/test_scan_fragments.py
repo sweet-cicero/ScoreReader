@@ -6,6 +6,27 @@ import numpy as np
 from scorereader import scan_fragments
 
 
+def test_opening_group_with_two_sloping_beams():
+    for case in ('two', 'single', 'broken', 'no sign', 'two quarters'):
+        ink = np.zeros((240, 560), np.uint8)
+        row = []
+        for j in range(6):
+            x, y = 64 + 80 * j, 42 + 8 * j
+            stem = dict(x=x, end=y if j else 69, direction='up')
+            row.append(dict(cx=x - 12, hollow=j == 4, stems=[stem], tails={'up': int(j < 4)}))
+            cv2.line(ink, (x, y), (x, y + 60), 1, 3)
+        cv2.line(ink, (64, 42), (304, 66), 1, 4)
+        if case != 'single':
+            end = (224, 68) if case == 'broken' else (304, 76)
+            cv2.line(ink, (64, 52), end, 1, 4)
+        if case != 'no sign':
+            row[2]['sign'] = -1
+        if case == 'two quarters':
+            row[4]['hollow'] = False
+        scan_fragments._opening_sixteenths(ink, row, 20)
+        assert [n['tails']['up'] for n in row[:4]] == [2 if case == 'two' else 1] * 4
+
+
 def test_open_half_before_a_sharp_needs_a_dot_and_a_matching_rhythm():
     staff = dict(space=20, x0=10, rows=[40, 60, 80, 100, 120], number=1)
     for test in ('half', 'filled', 'no dot', 'quarter', 'extra', 'other beat'):

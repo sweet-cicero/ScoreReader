@@ -661,6 +661,48 @@ def _beam_tips(row, space):
             yield tip
 
 
+def _opening_sixteenths(bare, row, space):
+    """Check the beam count when four opening eighths would add an extra beat in common time."""
+    if (len(row) != 6 or any(len(n['stems']) != 1 or n.get('dot') for n in row)
+            or not any(n.get('sign') is not None for n in row[:4])
+            or any(n.get('hollow') or n.get('tails') != {'up': 1} for n in row[:4])
+            or sum(bool(n.get('hollow')) for n in row[4:]) != 1
+            or any(any(n.get('tails', {}).values()) for n in row[4:])
+            or any(b['cx'] - a['cx'] < 2 * space for a, b in zip(row, row[1:]))):
+        return
+    stems = [n['stems'][0] for n in row[:4]]
+    if any(s.get('x') is None or s.get('end') is None for s in stems):
+        return
+    # The first stem can stop at the staff line in the binary image. Fit the slope to the remaining stems.
+    _, second, third, last = stems
+    dx = last['x'] - second['x']
+    if dx < 4 * space or abs(last['end'] - second['end']) > .25 * dx:
+        return
+    slope = (last['end'] - second['end']) / dx
+    if abs(third['end'] - second['end'] - slope * (third['x'] - second['x'])) > .25 * space:
+        return
+    for left, right in zip(stems, stems[1:]):
+        start, end = round(left['x'] + .5 * space), round(right['x'] - .5 * space)
+        if end - start < space or start < 0 or end > bare.shape[1]:
+            return
+        xs = np.arange(start, end)
+        ys = second['end'] + slope * (xs - second['x'])
+        offsets = np.arange(round(-.3 * space), round(.95 * space))
+        rows = np.rint(ys + offsets[:, None]).astype(int)
+        if rows.min() < 0 or rows.max() >= bare.shape[0]:
+            return
+        support = bare[rows, xs].mean(axis=1)
+        bands = np.flatnonzero(np.diff(np.r_[False, support >= .75, False])).reshape(-1, 2)
+        if len(bands) != 2:
+            return
+        (a, b), (c, d) = bands
+        if (min(b - a, d - c) < .12 * space or c - b < .08 * space
+                or not .3 * space <= c - a <= .75 * space or support[b:c].min() > .5):
+            return
+    for note in row[:4]:
+        note['tails']['up'] = 2
+
+
 def measured(layers, heads, bars, rests):
     """Check handwritten notes where the meter and the ink both support a repair."""
     if 'bare' not in layers:
@@ -696,6 +738,8 @@ def measured(layers, heads, bars, rests):
         boundaries = [-np.inf, *sorted(edges + [r['x'] for r in rests if r['staff'] == i]), np.inf]
         for a, b in zip(boundaries, boundaries[1:]):
             group = [n for n in row if a < n['cx'] < b]
+            if not any(r['staff'] == i and r['x'] in (a, b) for r in rests):
+                _opening_sixteenths(layers['bare'], group, space)
             remove.update(id(tip) for tip in _beam_tips(group, space))
             remove.update(id(tip) for tip in _dotted_entry(layers['bare'], staff, group))
     if remove:
