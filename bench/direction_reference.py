@@ -1000,6 +1000,23 @@ def _melody_with_breves(notes, held, rests, signs, strokes, beams, space):
         return events
 
 
+def _above_whole_rest(notes, strokes, x, y, start, end, space):
+    """Confirm one melody above the whole rest of a silent lower voice."""
+    if not 0.32 < (x - start) / (end - start) < 0.68 or len(notes) < 2:
+        return False
+    previous = None
+    for u, v, duration in notes:
+        if (duration not in (1, 2) or v > y - space
+                or previous is not None and u - previous < 1.5 * space):
+            return False
+        stems = [a for a, b, c in strokes if 0.3 * space < abs(a - u) < 0.9 * space
+                 and 2 * space < c - b < 5 * space and abs((c if a > u else b) - v) < 0.32 * space]
+        if len(stems) != 1 or stems[0] < u:
+            return False
+        previous = u
+    return True
+
+
 def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
             chord_targets=None, *, band=None, earlier=()):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
@@ -1012,7 +1029,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves = []
-    upper_rests, outer_rests = [], []
+    upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
@@ -1050,13 +1067,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                 for a, b, c in vertical)):
                     symbols.append(((x + box[2]) / 2, y, 2 if up else -2))
                     continue
-            # A downward eighth flag can reach the bottom edge of the pitch band.
-            if (font == 'Maestro' and code == ord('J') and y >= high and abs(size / space - 4) < .15
-                    and abs((box[2] - x) / size - .330) < .002
-                    and any(abs(a - x) < .15 * space and low < b < high
-                            and abs(c - y - space) < .15 * space for a, b, c in vertical)):
-                symbols.append(((x + box[2]) / 2, y, -1))
-                continue
+            # An eighth flag can extend past either edge of the pitch band.
+            if (font in ('Maestro', 'Petrucci') and abs(size / space - 4) < .15
+                    and ((code == ord('J') and y >= high) or (code == ord('j') and y <= low))
+                    and abs((box[2] - x) / size - .330) < .002):
+                up = code == ord('j')
+                if any(abs(a - x) < .15 * space and low < (c if up else b) < high
+                       and abs((b - y + space) if up else (c - y - space)) < .15 * space for a, b, c in vertical):
+                    symbols.append(((x + box[2]) / 2, y, 1 if up else -1))
+                    continue
             if y >= high:
                 continue
             center = (x + box[2]) / 2
@@ -1156,6 +1175,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     center = edge + 0.6 * space
                     y = (start if sign > 0 else end) + sign * space
                 symbols.append((center, y, sign))
+            elif (ch == '∑' and font in ('Maestro', 'Petrucci') and abs(size / space - 4) < 0.12
+                  and abs(width - (0.319 if font == 'Maestro' else 0.296)) < 0.002
+                  and top - space <= y <= bottom + 1.5 * space):
+                whole_rests.append((center, y))
+                blockers.append(center)
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
             elif ch == 'Œ' and font in _READABLE and abs(y - top + space) < 0.15 * space:
@@ -1221,6 +1245,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        if (joined and len(limits) == 1 and chord_targets is not None and not threes
+                and any(x == limits[0] and _above_whole_rest(notes, strokes, x, y, start, end, space)
+                        for x, y in whole_rests)):
+            limits.clear()
         if joined and not split and chord_targets is not None and not limits and not threes:
             held = [(x, y) for x, y in full_breves if start < x < end]
             if (held and len(held) == sum(start < x < end for x in breves)

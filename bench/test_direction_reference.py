@@ -81,6 +81,24 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertFalse(beats(81, 7, True))
         self.assertFalse(beats(83, 7, False))
 
+    def test_silent_lower_voice_below_a_melody(self):
+        from bench.direction_reference import _above_whole_rest
+
+        notes = [(80, 65, 2), (110, 70, 1)]
+        strokes = [(83, 49, 65), (113, 54, 70)]
+
+        def solo(x=95, y=80):
+            return _above_whole_rest(notes, strokes, x, y, 60, 130, 5)
+
+        self.assertTrue(solo())
+        self.assertFalse(solo(x=65))
+        self.assertFalse(solo(y=73))
+        strokes.append((107, 70, 86))
+        self.assertFalse(solo())
+        strokes.pop()
+        notes.insert(1, (80, 78, 2))
+        self.assertFalse(solo())
+
     def test_short_stem_with_an_offset_flag_in_encore(self):
         from bench.direction_reference import _events, _staves
 
@@ -1059,6 +1077,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(breve(85))[0], [0])
         self.assertEqual(beats(breve(85), breve(85))[0], [0])
         self.assertEqual(beats(breve(85), breve(75, 6))[0], [0])
+
+    def test_upward_eighth_flag_above_the_pitch_band(self):
+        from bench.direction_reference import _events, _staves
+
+        spans = [self.spans[0], _symbol('œ', 80, 60), _symbol('œ', 115, 65)]
+        paths = self.lines + [_line(83, 43, 83, 59.5), _line(118, 48, 118, 65)]
+        staff, = _staves(paths)
+        for font, width in (('Maestro', 6.6), ('Petrucci', 6.62)):
+            def beats(x):
+                flag = dict(font=font, size=20, chars=[(ord('j'), 0, (x, 48), (x, 43, x + width, 58))])
+                return [a[3] for a in _events([*spans, flag], staff, 0)]
+
+            self.assertEqual(beats(83), [0, .5])
+            self.assertEqual(beats(86), [0, 1])
 
     def test_downward_eighth_flag_at_the_pitch_band_edge(self):
         from bench.direction_reference import _events, _staves
