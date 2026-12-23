@@ -1452,6 +1452,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     alternatives = []
     frames, arrows, extra_flags = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
+    eighth_rests = []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
@@ -1622,6 +1623,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                   and top - space <= y <= bottom + 1.5 * space):
                 whole_rests.append((center, y))
                 blockers.append(center)
+            elif (ch in ('‰', '\uf0e4') and font in ('Maestro', 'Petrucci')
+                  and abs(width - .304) < .002 and abs(size / space - 4) < .12
+                  and (abs(y - top + space) < .12 * space or abs(y - bottom - space) < .12 * space)):
+                eighth_rests.append((center, y))
+            elif (ch == '\uf0e4' and font in ('Maestro', 'Petrucci') and abs(width - .304) < .002
+                  and abs(size / space - 4) < .12 and abs(y - top - 2 * space) < .2 * space):
+                rests.append((center, .5))
             elif ch in _RESTS and font in _READABLE and abs(y - top - 2 * space) < 0.6 * space:
                 rests.append((center, _RESTS[ch]))
             elif ch == 'Œ' and font in _READABLE and abs(y - top + space) < 0.15 * space:
@@ -1645,6 +1653,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     blockers.append(center - 1.4 * space)
             elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
                 blockers.append(center)
+    # A pair of rests above and below the staff ends both parts for half a beat.
+    for x, y in eighth_rests:
+        if any(abs(a - x) < .1 * space and abs(b - y) > 5.5 * space for a, b in eighth_rests):
+            if y < top:
+                rests.append((x, .5))
+        else:
+            blockers.append(x)
     # Petrucci can print the two flags of a sixteenth separately on one stem.
     for x, y in extra_flags:
         lower = [s for s in symbols if s[2] == 1 and abs(s[0] - x) < .06 * space

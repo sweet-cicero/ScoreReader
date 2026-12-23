@@ -1140,6 +1140,21 @@ class DirectionReferenceTest(unittest.TestCase):
         heads[1] = (80, 80, 2)
         self.assertEqual(list(_attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords={})), [])
 
+    def test_maestro_and_petrucci_eighth_rest_encodings(self):
+        def rest(x, y, code='‰', font='Maestro', width=6.08):
+            return dict(font=font, size=20,
+                        chars=[(ord(code), 0, (x - 3, y), (x - 3, y - 10, x - 3 + width, y))])
+
+        def times(*rests):
+            return [m['onset'] for m in assignments([self.level], self.spans + list(rests), self.paths)]
+
+        for font in ('Maestro', 'Petrucci'):
+            self.assertEqual(times(rest(51, 80, '\uf0e4', font)), [3.5])
+            self.assertEqual(times(rest(51, 80, '\uf0e4', font, 8)), [])
+        self.assertEqual(times(rest(95, 65), rest(95, 95)), [3.5])
+        self.assertEqual(times(rest(95, 65)), [])
+        self.assertEqual(times(rest(95, 65), rest(98, 95)), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
