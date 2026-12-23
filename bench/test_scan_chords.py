@@ -16,6 +16,37 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_dot_touches_both_lines_before_a_signed_eighth(self):
+        def read(case):
+            bare = np.zeros((410, 550), np.uint8)
+            notes = []
+            for j in range(4):
+                direction = 'up' if j % 2 == 0 else 'down'
+                for i, x in enumerate((90, 235, 392)):
+                    n = _head(x, 0, direction)
+                    n.update(cy=60 + 88 * j, hollow=(i == 0 and j < 2) or (i == 2 and j == 3),
+                             dot=i == 1 and j == 2, tails={direction: int(i == 2 and j < 3)})
+                    notes.append(n)
+            for y in (60, 324):
+                if case != 'dot' or y == 60:
+                    bare[y - 21:y + 1, 255:262] = 1
+            if case != 'head':
+                cv2.rectangle(bare, (384, 332), (400, 344), 1, 3)
+            if case != 'sign':
+                notes[-1]['sign'] = 0
+            if case == 'flag':
+                notes[5]['tails'] = {'down': 0}
+            scan_chords._dotted_pairs(bare, 20, notes[:6], notes[6:])
+            return notes
+
+        notes = read('full')
+        self.assertTrue(all(n['hollow'] for n in notes[::3]))
+        self.assertTrue(all(n['dot'] for n in notes[1::3]))
+        self.assertEqual(notes[-1]['tails'], {'down': 1})
+        self.assertFalse(notes[-1]['hollow'])
+        for case in ('dot', 'head', 'sign', 'flag'):
+            self.assertFalse(read(case)[-2]['dot'], case)
+
     def test_displaced_half_under_the_first_eighth(self):
         for case in ('beam', 'no stem', 'no beam', 'closer to next note'):
             with self.subTest(case=case):

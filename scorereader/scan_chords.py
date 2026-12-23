@@ -644,6 +644,49 @@ def _paired_breves(layers, heads, bars):
                 previous = x
 
 
+def _dotted_pairs(bare, space, top, bottom):
+    """Read the common dotted rhythm of two pairs when the last flag touches the head."""
+    if (bare is None or len(top) != 6 or len(bottom) != 6
+            or any(len(n['stems']) != 1 for n in top + bottom)):
+        return
+    group = _columns(top + bottom, space)
+    if [len(col) for col in group] != [4, 4, 4]:
+        return
+    first, middle, last = (sorted(col, key=lambda n: n['cy']) for col in group)
+    if (not all(n['hollow'] for n in first[:2]) or any(n.get('dot') for n in first + last)
+            or any(n['hollow'] for n in middle + last[:3])
+            or any(n.get('tails') not in ({'up': 0}, {'down': 0}) for n in first + middle)
+            or [n.get('tails') for n in last] != [{'up': 1}, {'down': 1}, {'up': 1}, {'down': 0}]
+            or last[-1].get('sign') is None or not last[-1]['hollow']):
+        return
+    # The opening between the flag and the head is below the pitch line.
+    low = last[-1]
+    if not any(abs(x - low['cx']) < .25 * space and .45 * space < y - low['cy'] < space
+               and .35 < w < .86 and .15 < h < .5 and fill > .5
+               for x, y, w, h, fill in _openings(bare, low, space)):
+        return
+
+    def tall_dot(note):
+        # A thick copy joins the dot to both staff lines.
+        x, y = note['cx'], note['cy']
+        a, b = round(x + .7 * space), round(y - 1.4 * space)
+        tile = bare[max(0, b):round(y + .4 * space), a:round(x + 2 * space)]
+        if not tile.size:
+            return False
+        return any(u and v and u + w < tile.shape[1] and v + h < tile.shape[0]
+                   and .18 * space < w < .55 * space and .72 * space < h < 1.5 * space
+                   and abs(b + v + h / 2 - y + .5 * space) < .2 * space and area > .55 * w * h
+                   for u, v, w, h, area in cv2.connectedComponentsWithStats(tile)[2][1:].tolist())
+
+    if not (any(n.get('dot') for n in middle) and tall_dot(middle[0]) and tall_dot(middle[-1])):
+        return
+    for n in first:
+        n['hollow'] = True
+    for n in middle:
+        n.update(dot=True, dot_sure=True)
+    low.update(hollow=False, tails={'down': 1})
+
+
 def _half_below_eighths(strokes, row, space):
     """Align a displaced half note with the start of a four-note beam."""
     if (not strokes or len(row) != 8 or any(h.get('dot') or len(h['stems']) != 1 for h in row)):
@@ -727,6 +770,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 _divisi(ink, space, group, rejected)
             if partner:
                 peer = [h for h in partner if left < h['cx'] < right]
+                if i < peers[0]:
+                    _dotted_pairs(layers.get('bare'), space, group, peer)
                 heads.extend(_missing_chords(ink, staff, i, group, peer))
             for note in group:
                 if lower := _split_flat_chord(layers, staff, note, group):
