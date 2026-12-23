@@ -570,6 +570,43 @@ def _close_beams(bare, left, right, space):
             and rows[v:w].min() < 0.18)
 
 
+def _broken_eighth_pair(bare, row, space):
+    """Check a broken beam when five upper notes fit over four quarters."""
+    from .paired_notes import _columns
+
+    if (len(row) != 9 or not any(n.get('sign') is not None for n in row)
+            or any(n['hollow'] or n.get('dot') or len(n['stems']) != 1 or any(n['tails'].values()) for n in row)):
+        return
+    groups = _columns(row, space)
+    if sorted(map(len, groups)) != [1, 2, 2, 2, 2]:
+        return
+    split = next(i for i, group in enumerate(groups) if len(group) == 1)
+    if (not split or groups[split][0]['tails'] != {'up': 0}
+            or any({n['stems'][0]['direction'] for n in pair} != {'up', 'down'}
+                   for pair in groups if len(pair) == 2)):
+        return
+    left = next(h for h in groups[split - 1] if h['stems'][0]['direction'] == 'up')
+    right = groups[split][0]
+    a, b = left['stems'][0], right['stems'][0]
+    if any(stem.get(key) is None for stem in (a, b) for key in ('x', 'end')):
+        return
+    dx = b['x'] - a['x']
+    dy = b['end'] - a['end']
+    if (not 1.5 * space < dx < 4 * space or abs(dy) > space
+            or abs(left['cy'] - right['cy'] + dy) > .4 * space):
+        return
+    # A broken beam still meets both stem tips. A slur usually rises above the connecting line.
+    xs = np.arange(round(a['x'] + .15 * space), round(b['x'] - .15 * space))
+    ys = np.rint(a['end'] + (xs - a['x']) * dy / dx).astype(int)
+    reach = round(.1 * space)
+    if xs[0] < 0 or xs[-1] >= bare.shape[1] or min(ys) < reach or max(ys) + reach >= len(bare):
+        return
+    ink = bare[ys + np.arange(-reach, reach + 1)[:, None], xs].any(axis=0)
+    ends = round(.25 * space)
+    if ink.mean() >= .75 and min(ink[:ends].mean(), ink[-ends:].mean()) >= .75:
+        left['tails']['up'] = right['tails']['up'] = 1
+
+
 def _divided_beats(bare, row, space):
     """Read a secondary beam above a quarter and a dotted eighth in the next lower group."""
     from .paired_notes import _columns
@@ -850,7 +887,9 @@ def restore(layers: dict, heads: list[dict], bars: dict, rests: list[dict], beat
             row = [h for h in heads if h['staff'] == i]
             for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                 if not any(r['staff'] == i and left < r['x'] < right for r in rests):
-                    _divided_beats(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
+                    group = [h for h in row if left < h['cx'] < right]
+                    _divided_beats(layers['bare'], group, staff['space'])
+                    _broken_eighth_pair(layers['bare'], group, staff['space'])
     if not rests:
         return
     for i, staff in enumerate(layers['staves']):

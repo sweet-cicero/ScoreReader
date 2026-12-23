@@ -23,6 +23,31 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_thin_beam_between_two_upper_notes_before_a_sharp(self):
+        for case in ('beam', 'gap', 'one end', 'no lower note', 'dotted note'):
+            with self.subTest(case=case):
+                ink = np.zeros((280, 480), np.uint8)
+                notes = [head(x, 0, False) for x in (50, 140, 240, 340)]
+                notes[-1]['sign'] = 1
+                upper = [head(x, 5, True) for x in (50, 140, 200, 240, 340)]
+                upper[1]['stems'][0].update(x=150, end=35)
+                upper[2]['stems'][0].update(x=210, end=43)
+                upper[2]['cy'] += 10
+                cv2.line(ink, (150, 35), (210, 43), 1, 1)
+                ink[:, 170:178] = 0
+                if case == 'gap':
+                    ink[:, 160:195] = 0
+                elif case == 'one end':
+                    ink[:, 150:159] = 0
+                elif case == 'no lower note':
+                    notes.pop(1)
+                elif case == 'dotted note':
+                    upper[0]['dot'] = True
+                beams._broken_eighth_pair(ink, notes + upper, 20)
+                expected = [0, 1, 1, 0, 0] if case == 'beam' else [0] * 5
+                self.assertEqual([n['tails']['up'] for n in upper], expected)
+                self.assertTrue(all(n['tails'] == {'down': 0} for n in notes))
+
     def test_ison_upright_that_touches_a_duration_dot(self):
         staff = dict(space=20, rows=[100, 120, 140, 160, 180])
         for case in ('dot', 'no head', 'no dot', 'no gap', 'quarter', 'no left stroke', 'other pitch'):
