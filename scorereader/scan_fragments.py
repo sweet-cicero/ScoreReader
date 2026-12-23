@@ -339,10 +339,71 @@ def _lower_beam(bare, staff, row, low, high, following):
                 sign=0, ledgers=[], flag_ink=[], from_fragment=True)
 
 
-def missing_notes(layers, staff, row, edges):
-    """Use two adjacent notes to bound a search in a single unbarred melody."""
+def _opening_hold(layers, staff, row, edges, heads):
+    """Check for an open half note before a quarter note with an accidental."""
     space = staff['space']
-    if edges or space < 10 or not np.isfinite(space) or staff.get('number', 0):
+    end = min(edges)
+    start = staff.get('x0')
+    first = [n for n in row if n['cx'] < end]
+    if (start is None or len(first) != 1 or first[0].get('sign') is None or not layers.get('strokes')
+            or first[0].get('tails') != {'down': 0} or first[0]['hollow'] or first[0].get('dot')
+            or first[0]['cx'] - start < 10 * space or end - first[0]['cx'] > 3 * space):
+        return
+    final = first[0]
+    # The adjacent singer starts on a dotted quarter and reaches the same last beat.
+    if staff.get('number', 0) < 1:
+        return
+    upper = sorted((n for n in heads if n['staff'] == final['staff'] - 1 and n['cx'] < end),
+                   key=lambda n: n['cx'])
+    if (len(upper) != 4 or not upper[0].get('dot') or any(n.get('dot') for n in upper[1:])
+            or any(n['hollow'] for n in upper) or abs(upper[-1]['cx'] - final['cx']) > space
+            or [n.get('tails') for n in upper] != [{'up': 0}, {'up': 1}, {'up': 0}, {'up': 0}]):
+        return
+    stems = [s for s in layers['strokes'] if abs(s['x'] - upper[0]['cx']) < space
+             and s.get('slim') and 2.1 * space < s['y1'] - s['y0'] < 3.6 * space
+             and staff['rows'][0] - .25 * space <= s['y0'] <= staff['rows'][2] + .25 * space]
+    if len(stems) != 1:
+        return
+    stem, = stems
+    sx = stem['x']
+    line = min(range(3), key=lambda j: abs(staff['rows'][j] - stem['y0']))
+    y = staff['rows'][line]
+    x = sx + .5 * space
+    if abs(y - stem['y0']) > .25 * space or abs(y - final['cy']) > 1.5 * space:
+        return
+    # A broken rim leaves a gap between the stem and the lower curve of the head.
+    left, top = round(sx - .25 * space), round(y + .15 * space)
+    rim = layers['bare'][top:round(y + .45 * space), left:round(sx + 1.1 * space)]
+    if min(left, top) < 0 or not rim.size:
+        return
+    runs = [np.flatnonzero(line) for line in rim]
+    if sum(len(r) > .42 * space and np.diff(r).max() > .13 * space for r in runs) < .16 * space:
+        return
+    left, top = round(x + .65 * space), round(y - space)
+    patch = layers['bare'][top:round(y), left:round(x + 1.9 * space)]
+    if top < 0 or not patch.size:
+        return
+    for a, b, w, h, area in cv2.connectedComponentsWithStats(patch)[2][1:].tolist():
+        if (a and b and a + w < patch.shape[1] and b + h < patch.shape[0]
+                and .22 * space < min(w, h) <= max(w, h) < .5 * space
+                and abs(top + b + h / 2 - y + space / 2) < .17 * space and area > .54 * w * h):
+            down = dict(direction='down', x=sx, end=stem['y1'], length=stem['y1'] - y, marks=[], beam_only=False)
+            return dict(staff=final['staff'], staff_ref=staff, cx=x, cy=y, place=4 - line * 2,
+                        x0=round(sx), x1=round(x + .6 * space), y0=round(y - .5 * space), y1=round(y + .5 * space),
+                        hollow=True, hole=.2, dot=True, dot_sure=True, stems=[down], tails={'down': 0},
+                        ledgers=[], flag_ink=[], from_fragment=True)
+
+
+def missing_notes(layers, staff, row, edges, heads=()):
+    """Check the other voice or two adjacent notes for the location of a missing note."""
+    space = staff['space']
+    if space < 10 or not np.isfinite(space):
+        return
+    if edges:
+        if hold := _opening_hold(layers, staff, row, edges, heads):
+            yield hold
+        return
+    if staff.get('number', 0):
         return
     notes = sorted(row, key=lambda n: n['cx'])
     if any(h.get('sign') == 0 for h in row):

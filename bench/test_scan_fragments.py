@@ -6,6 +6,31 @@ import numpy as np
 from scorereader import scan_fragments
 
 
+def test_open_half_before_a_sharp_needs_a_dot_and_a_matching_rhythm():
+    staff = dict(space=20, x0=10, rows=[40, 60, 80, 100, 120], number=1)
+    for test in ('half', 'filled', 'no dot', 'quarter', 'extra', 'other beat'):
+        ink = np.zeros((200, 420), np.uint8)
+        cv2.line(ink, (96, 60), (96, 112), 1, 3)
+        cv2.ellipse(ink, (106, 60), (11, 9), 0, 0, 360, 1, -1 if test == 'filled' else 3)
+        if test != 'no dot':
+            cv2.circle(ink, (130, 50), 3, 1, -1)
+        layers = dict(bare=ink, strokes=[dict(x=96, y0=60, y1=112, slim=True)])
+        final = dict(cx=280, cy=70, sign=1, staff=1, tails={'down': 0}, hollow=False)
+        row = [final] if test != 'extra' else [dict(final, cx=130), final]
+        upper = [dict(staff=0, cx=x, tails={'up': int(j == 1)}, hollow=False, dot=j == 0)
+                 for j, x in enumerate((96, 156, 220, 280))]
+        if test == 'quarter':
+            upper[1]['tails']['up'] = 0
+        if test == 'other beat':
+            upper[-1]['cx'] -= 30
+        notes = list(scan_fragments.missing_notes(layers, staff, row, [310], upper))
+        if test == 'half':
+            note, = notes
+            assert note['hollow'] and note['dot'] and note['place'] == 2 and note['tails'] == {'down': 0}
+        else:
+            assert not notes, test
+
+
 def test_wide_half_pickup_needs_a_stem_and_a_short_barline():
     staff = dict(x0=10, rows=[40, 60, 80, 100, 120], space=20, system=0)
     for case in ('half', 'no stem', 'no opening', 'no barline', 'rest', 'short bar'):

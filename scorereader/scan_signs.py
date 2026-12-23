@@ -1226,7 +1226,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 if melody is not None:
                     heads.append(melody)
             heads.extend(_ledger_thirds(bare, staff, row, edges))
-            heads.extend(scan_fragments.missing_notes(layers, staff, row, edges))
+            heads.extend(scan_fragments.missing_notes(layers, staff, row, edges, heads))
 
 
 def _ledger_thirds(bare, staff, row, edges):
