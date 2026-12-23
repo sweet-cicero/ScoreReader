@@ -1477,6 +1477,25 @@ def test_filled_flat_with_a_short_left_shaft_before_an_upper_quarter():
             assert not found and upper.get('sign') is None
 
 
+def test_short_flat_before_two_offset_heads():
+    from scorereader.scan_signs import _flat_strokes
+
+    layers = _scene()
+    ink = layers['bare']
+    upper = dict(_note(layers, 264, 144, 'up'), sign=-1)
+    lower = _note(layers, 278, 176, 'down')
+    part = _note(layers, 184, 144, 'up')
+    part['stems'][0].update(x=181, end=93, handdet_stem=True)
+    row = [part, upper, lower]
+    cv2.line(ink, (181, 93), (181, 155), 1, 5)
+    assert not list(_flat_strokes(ink, row, 32, []))
+    cv2.rectangle(ink, (181, 132), (205, 151), 1, -1)
+    assert list(_flat_strokes(ink, row, 32, [])) == [part]
+    assert not list(_flat_strokes(ink, row, 32, [217]))
+    upper['sign'] = None
+    assert not list(_flat_strokes(ink, row, 32, []))
+
+
 def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
     from scorereader.scan_signs import _flat_strokes
 

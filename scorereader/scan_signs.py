@@ -1617,13 +1617,14 @@ def _merged_flats(strokes, staff, row):
                     yield part
 
 
-def _filled_flat(bare, part, space):
+def _filled_flat(bare, part, space, *, confirmed=False):
     """Check for a short left shaft and a solid bowl beside a handwritten chord."""
     stem = part['stems'][0]
     if not (stem.get('handdet_stem') or stem.get('floating')):
         return False
     x, y = stem['x'], part['cy']
-    if (not .15 * space < part['cx'] - x < .6 * space or not 1.2 * space < y - stem['end'] < 2 * space
+    offset = .05 if confirmed else .15
+    if (not offset * space < part['cx'] - x < .6 * space or not 1.2 * space < y - stem['end'] < 2 * space
             or x < space or y < 2 * space or x + 1.2 * space >= bare.shape[1] or y + space >= bare.shape[0]):
         return False
     shaft = bare[round(y - 1.5 * space):round(y - .55 * space)]
@@ -1639,8 +1640,10 @@ def _filled_flat(bare, part, space):
 def _flat_strokes(bare, row, space, edges):
     """Find the shaft of a handwritten flat that looks like a separate stem before a chord."""
     for note in row:
+        confirmed = note.get('sign') == -1
+        gap = .5 if confirmed else .3
         if (note.get('sign') not in (None, -1) or note['hollow'] or note.get('tails') != {'up': 0}
-                or not any(abs(n['cx'] - note['cx']) < 0.3 * space and n['place'] < note['place'] - 1.5
+                or not any(abs(n['cx'] - note['cx']) < gap * space and n['place'] < note['place'] - 1.5
                            and n.get('tails') == {'down': 0} for n in row)):
             continue
         for part in row:
@@ -1652,7 +1655,7 @@ def _flat_strokes(bare, row, space, edges):
                 continue
             stem = part['stems'][0]
             if (space >= 12 and (note.get('sign') == -1 or stem.get('floating'))
-                    and _filled_flat(bare, part, space)
+                    and _filled_flat(bare, part, space, confirmed=confirmed)
                     and not any(h is not part and x - .7 * space < h['cx'] < note['cx'] - .6 * space for h in row)):
                 note['sign'] = -1
                 yield part
