@@ -326,6 +326,46 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read(68, bass=False), ([], {}))
         self.assertEqual(read(71), ([], {}))
 
+    def test_divided_parts_with_one_stem_per_head(self):
+        from bench.direction_reference import _attacks
+
+        def read(a, b, c, middle=2, flags=()):
+            heads = [(80, 80, 2), (80.01, 85, middle), (80.01, 100, 2), (120, 80, 4), (120, 90, 4)]
+            stems = [(83, 67, 80), (77, 100.5, 114), (a, b, c)]
+            chords = {}
+            events = _attacks(heads, stems, [], [], 5, True, [], flags, targets={}, chords=chords)
+            return [e[2] for e in events], chords
+
+        self.assertEqual(read(83, 72, 85), ([0, 2], {(80, 80): 1, (80.01, 85): 1, (80.01, 100): 2}))
+        self.assertEqual(read(77, 85.5, 100), ([0, 2], {(80, 80): 1, (80.01, 85): 2, (80.01, 100): 2}))
+        self.assertEqual(read(77, 85.5, 97), ([], {}))
+        self.assertEqual(read(83, 72, 85, middle=1), ([], {}))
+        self.assertEqual(read(83, 72, 85, flags=[(86, 77, 1)])[0], [0])
+
+    def test_separate_flags_on_a_divided_part(self):
+        from bench.direction_reference import _attacks
+
+        def read(y):
+            heads = [(80, 80, 1), (80, 85, 1), (80, 100, 1), (120, 80, 4), (120, 90, 4)]
+            stems = [(83, 67, 80), (77, 100, 114), (83, 72, 85)]
+            flags = [(86, 72, 1), (86, y, 1), (80, 109, -1)]
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], flags, targets={}, chords={})]
+
+        self.assertEqual(read(77), [0, 0.5])
+        self.assertEqual(read(74), [0])
+
+    def test_overlapping_stems_above_a_sustained_bass(self):
+        from bench.direction_reference import _attacks
+
+        def read(tip):
+            heads = [(80, 80, 1), (80, 85, 1), (80, 100, 2), (98, 80, 1), (98, 85, 1),
+                     (120, 80, 4), (120, 90, 4)]
+            stems = [(83, 67, 80), (77, 100, 114), (83, 72, 85), (101, tip, 80), (101, 69, 85)]
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords={})]
+
+        self.assertEqual(read(64), [0, 1, 2])
+        self.assertEqual(read(67), [0])
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

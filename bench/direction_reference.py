@@ -601,6 +601,24 @@ def _one_stem(x, group, strokes, space, split, *, top=None):
         return stems[0]
 
 
+def _third_stem(x, group, stems, strokes, space):
+    """Check a middle stem that touches or overlaps one of the two outer stems."""
+    (_, high), (y, value), (_, low) = group
+    if (value not in (1, 2) or y - group[0][0] < 0.75 * space or group[2][0] - y < 0.75 * space
+            or not min(s[0] for s in stems) < x < max(s[0] for s in stems)):
+        return
+    matches = []
+    for a, b, c in strokes:
+        if not 2 * space < c - b < 5 * space or abs((c if a > x else b) - y) > 0.22 * space:
+            continue
+        for edge, top, bottom in stems:
+            if (abs(edge - a) < 0.08 * space and max(top, b) < min(bottom, c) + 0.25 * space
+                    and value == (high if edge > x else low)):
+                matches.append((a, b, c))
+    if len(matches) == 1:
+        return matches[0]
+
+
 def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
     """Check whether the upper voice fills a dotted half or whole note in the lower voice."""
     if len(group) != 2 or group[1][1] not in (2, 4) or group[0][1] not in (1, 2, 4):
@@ -732,6 +750,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 1:
             group = group[:1]
         octave = _lower_octave(x, group, strokes, space)
+        separate = None
         divided = None
         whole_chord = False
         if octave:
@@ -747,20 +766,29 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 chords[round(x, 2), round(y, 2)] = voice
         elif len(group) > 2:
             # Two voices can print three heads. The longer stem touches the middle head.
-            if not split or len(group) != 3 or len(stems) != 1:
+            if not split or len(group) != 3 or len(stems) not in (1, 2):
                 return
-            upper = stems[0][0] < x
-            pair = group[:2] if upper else group[1:]
-            divided = _one_stem(x, pair, strokes, space, True, top=top)
-            if not divided or (divided[0] > x) != upper:
-                return
+            if len(stems) == 2:
+                divided = _third_stem(x, group, stems, strokes, space)
+                if not divided:
+                    return
+                separate = divided
+                upper = divided[0] > x
+            else:
+                upper = stems[0][0] < x
+                pair = group[:2] if upper else group[1:]
+                divided = _one_stem(x, pair, strokes, space, True, top=top)
+                if not divided or (divided[0] > x) != upper:
+                    return
+                stems.append(divided)
             if chords is not None:
                 for j, (y, _) in enumerate(group):
                     # Leave the voice of a shared pitch open.
                     if sum(abs(other - y) < 0.25 * space for other, _ in group) == 1:
-                        chords[round(x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
+                        # PDF text runs can put the heads a fraction of a point apart.
+                        head_x = next((a for a, b, _ in heads if b == y and x <= a <= x + 0.25 * space), x)
+                        chords[round(head_x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
             middle_y = group[1][0]
-            stems.append(divided)
             group = [group[0], group[2]]
         together = next_onsets[0] == next_onsets[1]
         common = False
@@ -793,9 +821,17 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if not together:
                 # One voice can play a chord while the other holds a note.
                 voice = int(next_onsets[1] < next_onsets[0])
-                if (not split or targets is None or chords is None or (shared_stems[x][0] < x) != voice
-                        or any(stem != shared_stems[x] for stem in stems)):
+                if not split or targets is None or chords is None or (shared_stems[x][0] < x) != voice:
                     return
+                for a, b, c in stems:
+                    edge, low, high = shared_stems[x]
+                    if (a, b, c) == shared_stems[x]:
+                        continue
+                    # A moving pair can have one printed stem per head.
+                    if (len(stems) != 1 or abs(edge - a) > 0.08 * space or min(c, high) <= max(b, low)
+                            or abs((c - b) - (high - low)) > 0.12 * space
+                            or _beam_count((a, b, c), strokes, beams, space) != 0):
+                        return
             common = True
             stems = [shared_stems[x]] * 2
             if chords is not None:
@@ -866,6 +902,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
         if whole_chord and signs:
             return
+        if separate:
+            # The engraver can print a flag for each singer on overlapping stems.
+            flags = [s for s in signs if s[2] and (s[2] > 0) == upper]
+            if len(flags) == 2 and flags[0][2] == flags[1][2] in (1, -1):
+                edge, start, stop = separate
+                if _beam_count(separate, strokes, beams, space):
+                    return
+                middle_flag = [s for s in flags if abs(s[0] - edge - 0.6 * space) < 0.25 * space
+                               and abs(s[1] - (start if upper else stop) - s[2] * space) < 0.25 * space]
+                if len(middle_flag) != 1:
+                    return
+                signs.remove(middle_flag[0])
         if divided:
             dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
             if len(dots) == 3:
