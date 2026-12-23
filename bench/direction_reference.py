@@ -1301,7 +1301,8 @@ def _grace_symbols(spans, top, space, vertical):
             if _NOTES.get(chr(code)) == 1:
                 heads.append(((x + box[2]) / 2, y, size, code))
             elif (chr(code) in _FLAGS or 0xe240 <= code <= 0xe245
-                  or (s['font'] == 'Petrucci' and chr(code) == 'r' and abs((box[2] - x) / size - 0.331) < 0.002)):
+                  or (s['font'] in ('Petrucci', 'Maestro') and chr(code) == 'r'
+                      and abs((box[2] - x) / size - (.331 if s['font'] == 'Petrucci' else .296)) < .002)):
                 if 0xe240 <= code <= 0xe245:
                     up = code % 2 == 0
                 else:

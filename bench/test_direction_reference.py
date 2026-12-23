@@ -1359,6 +1359,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(end=87), [])
         self.assertEqual(read(second=83), [])
 
+    def test_maestro_sixteenth_grace_needs_the_correct_flag_and_stem(self):
+        from bench.direction_reference import _grace_symbols
+
+        def grace(width, edge=103):
+            chars = [(ord('œ'), 0, (100, 80), (100, 76, 103, 80)),
+                     (ord('r'), 0, (103, 73.4), (103, 71, 103 + width, 80))]
+            spans = [dict(font='Maestro', size=10, chars=chars)]
+            return _grace_symbols(spans, 70, 5, [(edge, 71.4, 79.6)])
+
+        self.assertEqual({chr(code) for _, _, code in grace(2.96)}, {'œ', 'r'})
+        self.assertFalse(grace(3.31))
+        self.assertFalse(grace(2.96, 104))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
