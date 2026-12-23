@@ -1608,6 +1608,11 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     ink, space = layers['ink'], layers['space']
     seeds = list(_parenthesized(ink, space, staves))
     found = _repeat_parentheses(ink, space, staves, seeds)
+    for item in found:
+        if item['mark'] in LEVELS:
+            item['parentheses'] = True
+        else:
+            item['text'] = f"({item['mark']})"
     printed = []
     boxes = list(_boxes(ink, space, staves))
     if boxes:

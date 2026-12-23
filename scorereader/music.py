@@ -2588,7 +2588,11 @@ def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:
     elif mark in DIRECTIONS:
         symbol = f'<words>{escape(_clean_xml_text(direction_text(item)))}</words>'
     elif mark in LEVELS:
-        symbol = f'<dynamics><{mark}/></dynamics>'
+        level = f'<{mark}/>'
+        if item.get('parentheses'):
+            # Keep the native level between two literal symbols in the same direction.
+            level = f'<other-dynamics>(</other-dynamics>{level}<other-dynamics>)</other-dynamics>'
+        symbol = f'<dynamics>{level}</dynamics>'
     elif mark in WORDS:
         symbol = f'<words>{escape(word_text(item))}</words>'
     elif mark.removesuffix('-stop') in HAIRPINS:

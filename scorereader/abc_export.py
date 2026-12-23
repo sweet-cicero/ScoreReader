@@ -422,7 +422,10 @@ def _dynamic_abc(item: dict) -> str:
         return f'!{mark[:-5]})!'
     if mark in LEVELS or mark in WORDS:
         side = '^' if item.get('placement') == 'above' else '_'
-        return f'"{side}{word_text(item) if mark in WORDS else mark}"'
+        text = word_text(item) if mark in WORDS else mark
+        if mark in LEVELS and item.get('parentheses'):
+            text = f'({mark})'
+        return f'"{side}{text}"'
     raise ValueError(f'Unknown dynamic mark {mark!r}.')
 
 
@@ -640,9 +643,12 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     # Keep each numbered instruction beside its level when all passes start on the same note.
     items = [(item, render) for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc))
              for item in bar.get(group, ())]
+    levels = []
     for item, render in sorted(items, key=lambda pair: pair[0].get('pass_number', 0)):
         if int(item.get('voice', 1)) == voice:
             onset = _frac(item['onset'])
+            if item['mark'] in _ABC_LEVELS:
+                levels.append(item)
             if item['mark'] == 'metronome':
                 # An inline Q field must precede note annotations, slurs, and grace notes.
                 directions.setdefault(onset, '')
@@ -692,6 +698,10 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         for ev in timeline:
             ev['directions'] = directions.pop(ev['onset'], '')
 
+    # Keep the playable level. Index native decorations in print order within this bar and voice.
+    for i, item in enumerate(sorted(levels, key=lambda d: _frac(d['onset'])), 1):
+        if item.get('parentheses'):
+            prefix_fields.append(f'[r:dyn(){i}]')
     # A visible annotation would print the sign twice. Use one inline remark per parenthesized accidental.
     # Number the pitches from one in each voice and bar. Include grace notes in their written order.
     pitches = (note for ev in timeline if not ev['rest'] for group in ('graces', 'notes', 'after_graces')

@@ -3308,6 +3308,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                                                   aligned=abs(symbol['x'] - first.x) <= 0.5 * space)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
+        if mark in LEVELS and symbol.get('parentheses'):
+            direction['parentheses'] = record['parentheses'] = True
         if 'pass_number' in symbol:
             direction['pass_number'] = record['pass_number'] = symbol['pass_number']
         if mark in WORDS:

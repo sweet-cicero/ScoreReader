@@ -516,6 +516,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 arrows = Counter()
                 parentheses = set()
                 upbows = set()
+                enclosed_levels = set()
+                level_count = 0
                 editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
@@ -538,6 +540,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         quote_positions = list(map(int, remark[1].split()))
                         i += remark.end()
                         ch = b_content[i]
+                    if b_content.startswith('[r:dyn', i):
+                        remark = re.match(r'\[r:dyn\(\)([1-9]\d*)\]', b_content[i:])
+                        assert remark and not events and not dynamics, f'Invalid dynamic remark in {b_content!r}.'
+                        index = int(remark[1])
+                        assert index not in enclosed_levels, f'Duplicate dynamic remark in {b_content!r}.'
+                        enclosed_levels.add(index)
+                        i += remark.end()
+                        continue
                     if b_content.startswith('[r:upbow', i):
                         remark = re.match(r'\[r:upbow([1-9]\d*)\]', b_content[i:])
                         assert remark and not events, f'Invalid breath remark in {b_content!r}.'
@@ -641,6 +651,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif word_mark(text):
                             dynamics.append({'onset': pos, 'mark': word_mark(text), 'text': text,
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
+                        elif (text.startswith('(') and text.endswith(')') and text[1:-1] in _DYNAMIC_TEXT
+                              and not word_mark(text[1:-1])):
+                            dynamics.append({'onset': pos, 'mark': text[1:-1], 'parentheses': True,
+                                             'placement': 'above' if annotation[1] == '^' else 'below'})
                         elif text in _DYNAMIC_TEXT:
                             dynamics.append({'onset': pos, 'mark': text,
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
@@ -668,6 +682,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             markings.append({'onset': pos, 'mark': _DIRECTIONS[deco]})
                         elif deco in {'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'}:
                             level = {'onset': pos, 'mark': deco}
+                            level_count += 1
+                            if level_count in enclosed_levels:
+                                level['parentheses'] = True
+                                enclosed_levels.remove(level_count)
                             # The pass instruction must immediately precede the printed level.
                             if markings and markings[-1]['onset'] == pos and markings[-1]['mark'] == 'repeat':
                                 ordinal = re.search(r'"[\^_](\d+)(?:st|nd|rd|th) time:"$', b_content[:i], re.I)
@@ -947,6 +965,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
+                assert not enclosed_levels, f'Unmatched dynamic remark in {b_content!r}.'
                 for index in upbows:
                     assert index <= len(events), f'Unmatched breath remark in {b_content!r}.'
                     marks = events[index - 1]['articulations']
@@ -1109,11 +1128,11 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     assert parsed['key_accidentals'] == bar.get('key_accidentals', {}), f'{label} key accidentals changed.'
     expected_marks = sorted(
         (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '',
-         d.get('text', d['mark']))
+         d.get('text', d['mark']), bool(d.get('parentheses')))
         for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
     )
-    actual_marks = sorted((d['onset'], d['mark'], d.get('placement', ''), d.get('text', d['mark']))
-                          for d in parsed['dynamics'])
+    actual_marks = sorted((d['onset'], d['mark'], d.get('placement', ''), d.get('text', d['mark']),
+                           bool(d.get('parentheses'))) for d in parsed['dynamics'])
     assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
 
     passes = sorted((_frac(d['onset']), d['pass_number'], d['mark']) for d in bar.get('dynamics', ())
@@ -1297,7 +1316,7 @@ def _xml_marks(bar: dict) -> Counter:
             if field == 'dynamics' and word_mark(mark):
                 text = item.get('text', mark)
             marks[(mark, int(item.get('voice', 1)), _frac(item['onset']), side, text,
-                   item.get('number', 1), item.get('pass_number'))] += 1
+                   item.get('number', 1), item.get('pass_number'), bool(item.get('parentheses')))] += 1
     for field in ('notes', 'rests', 'graces'):
         for n in bar.get(field, ()):
             time = int(n.get('voice', 1)), _frac(n['onset'])
@@ -1950,7 +1969,11 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                                 markings.append(dict(item, mark='metronome', text=text))
                             continue
                         elif symbol.tag == 'dynamics' and len(symbol):
-                            item['mark'] = symbol[0].tag
+                            if (len(symbol) == 3 and symbol[0].tag == symbol[2].tag == 'other-dynamics'
+                                    and symbol[0].text == '(' and symbol[2].text == ')'):
+                                item.update(mark=symbol[1].tag, parentheses=True)
+                            else:
+                                item['mark'] = symbol[0].tag
                         elif symbol.tag == 'words' and word_mark(symbol.text or ''):
                             item.update(mark=word_mark(symbol.text), text=symbol.text)
                         elif symbol.tag in ('segno', 'coda'):

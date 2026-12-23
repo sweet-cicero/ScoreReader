@@ -96,6 +96,8 @@ def _matches(item, label, onset, xml):
     # ABC decorations and inline tempo fields have no side. Text annotations have a side.
     if (xml or item.get('placement')) and item.get('placement') != label['placement']:
         return False
+    if 'parentheses' in label and bool(item.get('parentheses')) != label['parentheses']:
+        return False
     if 'shape' in label and item.get('shape') != label['shape']:
         return False
     if 'text' in label:

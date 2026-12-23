@@ -48,6 +48,16 @@ class MarkExports(unittest.TestCase):
         self.assertEqual(errors[0]['missing'], ['xml'])
         self.assertEqual(counts['abc'], 1)
 
+    def test_parentheses_on_a_dynamic_level(self):
+        label = _label('mf', parentheses=True)
+        page, abc = _page([label])
+        counts, errors = compare([label], page, abc)
+        self.assertEqual((counts['both'], errors), (1, []))
+        plain, plain_abc = _page([_label('mf')])
+        for xml, score, missing in [(page, plain_abc, 'abc'), (plain, abc, 'xml')]:
+            counts, errors = compare([label], xml, score)
+            self.assertEqual((counts['both'], errors[0]['missing']), (0, [missing]))
+
     def test_partial_choices_keep_the_exact_counts_separate(self):
         label = _label('p')
         uncertain = dict(label, onset=None, event_choices=[dict(onset=0), dict(onset=1)])

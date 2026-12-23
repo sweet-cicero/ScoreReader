@@ -503,6 +503,11 @@ def test_parentheses() -> None:
         found = detect({'ink': ink, 'space': 20}, [staff])
         expected = [] if mark in ('s', 'rit.', 'Rit', 'A', 'B', 'C', '7') else [mark]
         assert [m['mark'] for m in found] == expected, (mark, found)
+        if expected:
+            if mark.endswith('.'):
+                assert found[0]['text'] == f'({mark})'
+            else:
+                assert found[0]['parentheses']
 
 
 if __name__ == '__main__':

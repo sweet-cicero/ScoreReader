@@ -109,6 +109,30 @@ class DynamicsExport(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, ET.fromstring(xml)
 
+    def test_parenthesized_levels(self):
+        from scorereader.dynamics import attach
+        from scorereader.vector_dynamics import text_marks
+
+        staff = dict(x0=40, x1=400, lines=[100, 105, 110, 115, 120], system=0, number=0)
+        words = [dict(x0=x, x1=x + 16, top=81, bottom=91, text=text, fontname='Italic')
+                 for x, text in [(60, 'f'), (100, '(p)'), (140, '(sf)'), (180, '(cresc.)'), (220, '(mf)')]]
+        marks, other = text_marks(words)
+        self.assertFalse(other)
+        bar = dict(key=0, clef='G', notes=[dict(_note(i, 1, 1, 'C', 4), x=w['x0'] + 8) for i, w in enumerate(words)])
+        found = attach([staff], {0: [bar]}, marks)
+        self.assertEqual([m['mark'] for m in found if m.get('parentheses')], ['p', 'sf', 'mf'])
+        bar['dynamics'].reverse()
+        abc, root = self.check_score([[bar]])
+        self.assertIn('[r:dyn()2] [r:dyn()3]', abc)
+        self.assertIn('!f!C !p!C "^(sf)"C "^(cresc.)"C !mf!C', abc)
+        levels = root.findall('.//dynamics')
+        self.assertEqual([(el.tag, el.text) for el in levels[1]],
+                         [('other-dynamics', '('), ('p', None), ('other-dynamics', ')')])
+        with self.assertRaises(AssertionError):
+            parse_abc(abc.replace('dyn()3', 'dyn()4'))
+        with self.assertRaises(AssertionError):
+            assert_roundtrip([[bar]], parse_abc(abc.replace('[r:dyn()2]', '')))
+
     def test_all_levels_and_words(self):
         names = sorted(LEVELS | WORDS)
         bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'C', 4) for i in range(len(names))],

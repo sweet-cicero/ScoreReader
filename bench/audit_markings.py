@@ -120,7 +120,7 @@ def _checked_join(pages: list) -> tuple:
 def _directions(parts: list) -> Counter:
     # A split can change the part and voice. Each direction must keep its bar and onset.
     return Counter((index, group, item['mark'], item['onset'], item.get('text'), item.get('placement'),
-                    item.get('number', 1), item.get('pass_number'))
+                    item.get('number', 1), item.get('pass_number'), bool(item.get('parentheses')))
                    for part in parts for index, bar in enumerate(part)
                    for group in ('dynamics', 'markings') for item in bar.get(group, ()))
 

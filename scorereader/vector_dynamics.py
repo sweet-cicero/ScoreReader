@@ -72,6 +72,8 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
                     mark = None
         if mark:
             item = dict(mark=mark, x=(w['x0'] + w['x1']) / 2, y=(w['top'] + w['bottom']) / 2)
+            if mark in LEVELS and w['text'] == f'({mark})':
+                item['parentheses'] = True
             if mark in WORDS:
                 left = w['x0']
                 height = w['bottom'] - w['top']
