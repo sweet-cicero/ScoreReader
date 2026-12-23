@@ -1299,6 +1299,18 @@ def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dic
                     for idx in range(split_i, len(rows)):
                         keys[idx] = 0
                     break
+    # Separate examples can have different keys. A flat on the middle line sets the key for that example.
+    if (key == 0 and staves and len(rows) == len(staves) == len(set(systems)) and len(rows) >= 2
+            and not any(keys) and all(s.get('end_bar') for s in staves)
+            and all(b['rows'][0] - a['rows'][-1] > 12 * a['space'] for a, b in zip(staves, staves[1:]))):
+        for i, (row, staff) in enumerate(zip(rows, staves)):
+            if (row['key'] != -1 or row.get('weak') or row.get('miss', 1) > KEY_SYSTEM
+                    or row.get('clef') != 'G' or row.get('key_clef') != 'G'):
+                continue
+            signs, _ = row.get('chains', {}).get(('G', 'flat'), ([], None))
+            if (len(signs) == 1 and abs(signs[0].get('bowl_place', 1)) < 0.25
+                    and 0 < signs[0]['x0'] - row['x1'] < 2 * staff['space']):
+                keys[i] = -1
     return keys
 
 

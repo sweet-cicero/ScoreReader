@@ -15,6 +15,25 @@ def _sections(width=570, gap=135, last_key=0, signs=False, weak=False, key=-2):
     return system_keys(rows, list(range(len(rows))), key, staves)
 
 
+def test_separate_examples_can_have_a_single_flat_signature():
+    flat = dict(kind='flat', x0=105, bowl_place=-0.1)
+    first = dict(clef='G', key_clef='G', key=-1, x1=80, miss=0.38, chains={('G', 'flat'): ([flat], 0.38)})
+    plain = dict(clef='G', key=0, miss=0)
+    rows = [first, plain, plain]
+
+    def keys(gap=320, closed=True):
+        staves = [dict(rows=[i * gap + j * 20 for j in range(5)], space=20, end_bar=closed) for i in range(3)]
+        return system_keys(rows, [0, 1, 2], 0, staves)
+
+    assert keys(gap=400) == [-1, 0, 0]
+    assert keys(gap=400, closed=False) == [0, 0, 0]
+    assert keys(gap=260) == [0, 0, 0]
+    flat['bowl_place'] = -1
+    assert keys(gap=400) == [0, 0, 0]
+    flat.update(bowl_place=0, x0=145)
+    assert keys(gap=400) == [0, 0, 0]
+
+
 def test_short_final_staff_precedes_a_hymn_without_a_signature():
     assert _sections() == [-2, -2, 0, 0, 0, 0]
     assert _sections(key=1) == [1, 1, 0, 0, 0, 0]
