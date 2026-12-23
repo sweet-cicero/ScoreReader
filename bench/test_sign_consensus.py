@@ -10,6 +10,35 @@ def _note(x, place, sign=None, length=64):
                 stems=[dict(x=x + 12, direction='up', length=length)], tails={'up': 1})
 
 
+def test_repeated_ledger_sharp():
+    import cv2
+
+    def read(case):
+        ink = np.zeros((260, 480), np.uint8)
+        notes = [_note(180, -6), _note(420, -6, 1)]
+        for note in notes:
+            note.update(ledgers=[160], tails={'down': 0})
+            x = note['cx'] - 70
+            if case == 'empty' and note is notes[0]:
+                continue
+            for shift in (-6, 6):
+                cv2.line(ink, (x + shift - 6, 177), (x + shift + 6, 143), 1, 3)
+                cv2.line(ink, (x - 17, 163 + shift), (x + 17, 157 + shift), 1, 3)
+            if case == 'closed' and note is notes[0]:
+                ink[153:168, x - 8:x + 8] = 1
+        if case == 'flat':
+            notes[0]['sign'] = -1
+        if case == 'other pitch':
+            notes[1]['place'] = -8
+        sign_consensus._ledger_pairs(ink, dict(space=20), notes)
+        return notes[0]['sign']
+
+    assert read('sharp') == 1
+    assert read('flat') == -1
+    for case in ('empty', 'closed', 'other pitch'):
+        assert read(case) is None, case
+
+
 def _scene():
     bare = np.zeros((216, 360), np.uint8)
     bare[89:146, 235:241] = 1

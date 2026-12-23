@@ -553,6 +553,52 @@ def _detached_third(layers, staff, row, counts, heads):
         heads.append(added)
 
 
+def _ledger_glyph(bare, note, space):
+    """Find a detached handwritten sign to the left of the ledger line."""
+    x, y = note['cx'], note['cy']
+    left, top = round(x - 5.4 * space), round(y - 1.7 * space)
+    if min(left, top) < 0:
+        return
+    area = bare[top:round(y + 1.7 * space), left:round(x - 1.25 * space)]
+    if not area.size:
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(area)
+    for j, (a, b, w, h, mass) in enumerate(stats[1:].tolist(), 1):
+        if (not a or not b or a + w == area.shape[1] or b + h == area.shape[0]
+                or not 1.1 * space < w < 2.4 * space or not 1.2 * space < h < 2.2 * space
+                or abs(top + b + .5 * h - y) > .45 * space or not .28 < mass / (w * h) < .62):
+            continue
+        tile = (labels[b:b + h, a:a + w] == j).astype(np.uint8)
+        holes = cv2.connectedComponentsWithStats(1 - tile, connectivity=4)[2][1:]
+        if any(.32 * w < u + dx / 2 < .68 * w and .3 * h < v + dy / 2 < .7 * h
+               and .1 * space < min(dx, dy) <= max(dx, dy) < .46 * space and size > .01 * space ** 2
+               for u, v, dx, dy, size in holes.tolist()):
+            return cv2.resize(tile, (36, 36), interpolation=cv2.INTER_NEAREST)
+
+
+def _ledger_pairs(bare, staff, row):
+    """Compare a possible sharp with another sharp at the same pitch on this staff."""
+    space = staff['space']
+    if not np.isfinite(space) or space < 12:
+        return
+    candidates = defaultdict(list)
+    for n in row:
+        if (abs(round(n['place'])) < 6 or not n.get('ledgers') or n['hollow']
+                or n.get('tails') != {'down': 0} or n.get('sign') not in (1, None)):
+            continue
+        candidates[round(n['place'])].append(n)
+    for group in candidates.values():
+        if not any(n.get('sign') == 1 for n in group) or all(n.get('sign') == 1 for n in group):
+            continue
+        signs = [(n, _ledger_glyph(bare, n, space)) for n in group]
+        known = [np.pad(g, 4) for n, g in signs if n.get('sign') == 1 and g is not None]
+        for n, glyph in signs:
+            if n.get('sign') is not None or glyph is None:
+                continue
+            if any(cv2.matchTemplate(s, glyph, cv2.TM_CCOEFF_NORMED).max() >= .58 for s in known):
+                n['sign'] = 1
+
+
 def _small_sharp(layers, staff, note):
     """Center the three classifiers on a small handwritten sharp."""
     space, x = staff['space'], round(note['cx'])
@@ -618,6 +664,8 @@ def repeated(layers, heads):
         staff = layers['staves'][index]
         if staff['space'] < 10 or not np.isfinite(staff['space']):
             continue
+        if layers.get('_handwritten_page'):
+            _ledger_pairs(layers['bare'], staff, row)
         counts = Counter((h['sign'], round(h['place'])) for h in row if h.get('sign') is not None)
         if counts and max(counts.values()) >= 2:
             first = min(row, key=lambda h: h['cx'])
