@@ -1111,6 +1111,36 @@ def _low_isons(staves, heads, bars, letters):
     return [cue for _, cue, _ in cues + stops]
 
 
+def bracketed_isons(layers, heads, bars, letters):
+    """Read an ison breve before a quarter note of the same pitch."""
+    breves = layers.get('ocr_breves', [])
+    if len(breves) < 3:
+        return []
+    lifted = []
+    for i, staff in enumerate(layers['staves']):
+        space = staff['space']
+        row = sorted((n for n in heads if n['staff'] == i), key=lambda n: n['cx'])
+        for cue, note in zip(row, row[1:]):
+            if (not cue['hollow'] or cue.get('dot') or cue.get('sign') is not None
+                    or note['hollow'] or note.get('sign') != 0 or note.get('tails') != {'up': 0}
+                    or not 1.65 * space < note['cx'] - cue['cx'] < 2.25 * space
+                    or abs(cue['cy'] - note['cy']) > 0.2 * space
+                    or any(cue['cx'] < x < note['cx'] for x in bars.get(i, ()))
+                    or any(abs(m['x'] - cue['cx']) < 2.5 * space for m in letters.get(i, ()))):
+                continue
+            # The right stroke can look like a natural. Require both strokes and a separate example of this ison.
+            place = round(cue['place'])
+            if not is_bare_breve(layers, cue) or not any(
+                    b['staff'] != i and round(b['place']) == place and is_bare_breve(layers, b) for b in breves):
+                continue
+            note['sign'] = None
+            letters.setdefault(i, []).append(dict(x=note['cx'], place=place, length=Fraction(4), voice=1,
+                                                   stem_x=None, head=dict(cue, stems=[], tails={})))
+            letters[i].sort(key=lambda m: m['x'])
+            lifted.append(cue)
+    return lifted
+
+
 def opening_isons(staves, heads, bars, letters):
     """Separate repeated low ison cues from a chant melody."""
     if len(staves) < 4:

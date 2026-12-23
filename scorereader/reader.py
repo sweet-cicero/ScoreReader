@@ -9505,8 +9505,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     scan_barlines.restore_signed_bars(layers, heads, bars)
     _symbols_mod.restore_solo_bars(layers, heads, bars)
     if width == 1 and not diamond_cues and layers.get('_handwritten_page'):
-        from .drone import opening_isons
+        from .drone import bracketed_isons, opening_isons
         lifted = opening_isons(staves, heads, bars, letters)
+        lifted.extend(bracketed_isons(layers, heads, bars, letters))
         if lifted:
             removed = {id(h) for h in lifted}
             heads = [h for h in heads if id(h) not in removed]

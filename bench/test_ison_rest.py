@@ -97,6 +97,37 @@ def test_repeated_opening_cues_with_one_displaced_sharp():
     assert heads[9]['sign'] == 1
 
 
+def test_brackets_around_an_ison_do_not_make_a_natural():
+    import numpy as np
+    from scorereader.drone import bracketed_isons
+
+    ink = np.zeros((180, 180), dtype=np.uint8)
+    holes = np.zeros_like(ink)
+    for y in (40, 130):
+        holes[y - 4:y + 5, 53:68] = 1
+        ink[y - 16:y + 17, 36:39] = 1
+        ink[y - 16:y + 17, 80:83] = 1
+    cue = dict(staff=1, cx=60, cy=130, x0=45, x1=75, y0=120, y1=140, hollow=True, place=-3,
+               stems=[dict(direction='down')], tails={'down': 1})
+    note = dict(staff=1, cx=100, cy=130, place=-3, hollow=False, tails={'up': 0}, sign=0)
+    first = dict(cue, staff=0, cy=40, y0=30, y1=50)
+    breves = [first, dict(first, place=-4), dict(first, place=-6)]
+    layers = dict(bare=ink, holes=holes, space=20, staves=[dict(space=20)] * 2, ocr_breves=breves)
+    letters = {0: [dict(x=60, place=-3)]}
+    assert not bracketed_isons(layers, [cue, note], {1: [87]}, letters)
+    ink[114:147, 36:39] = 0
+    assert not bracketed_isons(layers, [cue, note], {}, letters)
+    ink[114:147, 36:39] = 1
+    first['place'] = -5
+    assert not bracketed_isons(layers, [cue, note], {}, letters)
+    assert note['sign'] == 0 and 1 not in letters
+    first['place'] = -3
+    assert bracketed_isons(layers, [cue, note], {}, letters) == [cue]
+    assert note['sign'] is None
+    assert letters[1][0]['place'] == -3 and letters[1][0]['x'] == 100
+    assert not letters[1][0]['head']['stems']
+
+
 def test_an_ison_letter_can_contain_a_false_open_head():
     from scorereader.drone import without_letter_heads
 
