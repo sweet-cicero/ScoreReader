@@ -295,6 +295,22 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(beats(small), [0, 1, 2])
         self.assertEqual(beats(small[1:]), [0, 1])
 
+    def test_three_whole_notes_share_one_beat_on_a_divided_staff(self):
+        from bench.direction_reference import _attacks
+
+        def read(middle=87.5, split=True, dots=(), stems=(), length=4):
+            heads = [(80, 80, 4), (80, middle, length), (80, 95, 4), (122, 80, 4), (122, 90, 4)]
+            chords = {}
+            events = list(_attacks(heads, stems, [], [], 5, split, [], dots, targets={}, chords=chords))
+            return [e[2] for e in events], chords
+
+        self.assertEqual(read(), ([0, 4], {(80, 80): 1, (80, 95): 2}))
+        self.assertEqual(read(95), read())
+        self.assertEqual(read(split=False), ([], {}))
+        self.assertEqual(read(length=2), ([], {}))
+        self.assertEqual(read(stems=[(83, 65, 80)]), ([], {}))
+        self.assertEqual(read(dots=[(87, 87.5, 0)])[0], [0])
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

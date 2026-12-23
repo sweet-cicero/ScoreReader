@@ -730,10 +730,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             group = group[:1]
         octave = _lower_octave(x, group, strokes, space)
         divided = None
+        whole_chord = False
         if octave:
             stems.append(octave)
             lower_y = group[-1][0]
             group = group[:2]
+        elif (split and len(group) == 3 and chords is not None and not stems
+              and group[-1][0] - group[0][0] > 0.75 * space and all(d == 4 for _, d in group)):
+            # All three singers hold a whole note. Only the outer pitches identify the voice.
+            whole_chord = True
+            group = [group[0], group[-1]]
+            for voice, (y, _) in enumerate(group, 1):
+                chords[round(x, 2), round(y, 2)] = voice
         elif len(group) > 2:
             # Two voices can print three heads. The longer stem touches the middle head.
             if not split or len(group) != 3 or len(stems) != 1:
@@ -853,6 +861,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if i + 1 == len(columns):
             return
         signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
+        if whole_chord and signs:
+            return
         if divided:
             dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
             if len(dots) == 3:
