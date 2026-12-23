@@ -575,7 +575,7 @@ def _before_chant(heads, rests, space, targets):
         yield x, y, duration
 
 
-def _one_stem(x, group, strokes, space, split):
+def _one_stem(x, group, strokes, space, split, *, top=None):
     """Check the stem of a two-note chord. A third can have two touching heads."""
     if len(group) != 2 or group[0][1] != group[1][1] or group[0][1] not in (1, 2):
         return
@@ -590,7 +590,10 @@ def _one_stem(x, group, strokes, space, split):
         tip, contact = (lower, upper) if a < x else (upper, lower)
         reach = (c - tip if a < x else tip - b) / space
         edge = b if a < x else c
-        if 2 < reach < 5 and abs(edge - contact) < 0.32 * space:
+        # The upper part can have a short stem when both heads sit on ledger lines.
+        ledger = (top is not None and a > x and lower < top - 0.9 * space
+                  and 1.25 < reach <= 2 and c - b > 2.25 * space)
+        if (2 < reach < 5 or ledger) and abs(edge - contact) < 0.32 * space:
             stems.append((a, b, c))
         elif not split and gap < 1.1 and abs(edge - tip) < 0.32 * space and 2 < (c - b) / space < 5:
             stems.append((a, b, c))
@@ -748,7 +751,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 return
             upper = stems[0][0] < x
             pair = group[:2] if upper else group[1:]
-            divided = _one_stem(x, pair, strokes, space, True)
+            divided = _one_stem(x, pair, strokes, space, True, top=top)
             if not divided or (divided[0] > x) != upper:
                 return
             if chords is not None:
