@@ -267,6 +267,30 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
         self.assertNotIn('grace', lower)
 
+    def test_small_part_that_matches_every_note_of_the_melody(self):
+        from bench.direction_reference import _cue_duet
+
+        notes = [(80, 80, 2), (110, 75, 1)]
+        cues = [(79, 90, 2), (109, 85, 1)]
+        stems = [(83, 65, 79), (77, 91, 100), (113, 60, 74), (107, 86, 95)]
+        dots = [(87, 80, 0), (84, 90, 0)]
+        events = _cue_duet(notes, cues, stems, [], dots, 5)
+        self.assertEqual([e[1] for e in events], [0, 3])
+        self.assertEqual(events[0][2], [((80, 80), 1), ((79, 90), 2)])
+        self.assertFalse(_cue_duet(notes, cues, stems, [], dots[:1], 5))
+        self.assertFalse(_cue_duet(notes, cues, stems[1:], [], [], 5))
+        self.assertFalse(_cue_duet(notes, [(79, 90, 1), cues[1]], stems, [], [], 5))
+
+    def test_octaves_share_a_single_down_stem(self):
+        from bench.direction_reference import _cue_duet
+
+        notes = [(80, 90, 1), (110, 85, 1)]
+        cues = [(79, 72.5, 1), (109, 67.5, 1)]
+        stems = [(77.5, 73, 105), (107.5, 68, 102)]
+        events = _cue_duet(notes, cues, stems, [], [], 5)
+        self.assertEqual(events[0][2], [((79, 72.5), 1), ((80, 90), 1)])
+        self.assertFalse(_cue_duet(notes, cues, stems[1:], [], [], 5))
+
     def test_small_upper_part_above_two_full_notes(self):
         from bench.direction_reference import _upper_cue
 

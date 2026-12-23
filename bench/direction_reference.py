@@ -1015,6 +1015,45 @@ def _melody_with_breves(notes, held, rests, signs, strokes, beams, space):
         return events
 
 
+def _cue_duet(notes, cues, strokes, beams, symbols, space):
+    """Read the two sizes of notes when the smaller part doubles each rhythm."""
+    if len(notes) < 2 or len(cues) != len(notes) or any(flag for _, _, flag in symbols):
+        return
+    events, onset = [], 0
+    for j, ((x, y, value), (a, b, other)) in enumerate(zip(notes, sorted(cues))):
+        end = notes[j + 1][0] - 0.5 * space if j + 1 < len(notes) else float('inf')
+        if (abs(a - x) > 0.35 * space or value != other or end - x < 1.8 * space
+                or value not in (1, 2)):
+            return
+        pair = sorted(((x, y), (a, b)), key=lambda p: p[1])
+        stems = []
+        for voice, (u, v) in enumerate(pair, 1):
+            matches = [(s, top, bottom) for s, top, bottom in strokes
+                       if 0.28 * space < (s - u if voice == 1 else u - s) < 0.78 * space
+                       and 1.3 * space < bottom - top < 4.5 * space
+                       and abs((bottom if voice == 1 else top) - v) < 0.25 * space]
+            if len(matches) != 1:
+                break
+            stems.extend(matches)
+        if len(stems) == 2 and not any(_beam_count(s, strokes, beams, space) != 0 for s in stems):
+            voices = [1, 2]
+        elif (not stems and abs(abs(b - y) - 3.5 * space) < 0.1 * space
+              and len([s for s, top, bottom in strokes if 0.15 * space < x - s < 0.75 * space
+                       and abs(top - min(b, y)) < 0.25 * space and bottom - max(b, y) > 2 * space]) == 1):
+            # The octave on a common stem belongs to one voice.
+            voices = [1, 1]
+        else:
+            return
+        dots = sorted((v, u) for u, v, _ in symbols if x - .5 * space <= u < end)
+        if dots and (len(dots) != 2 or any(
+                abs(v - r) > .7 * space or not .65 * space < u - p < 1.6 * space
+                for (p, r), (v, u) in zip(pair, dots))):
+            return
+        events.append((x, onset, list(zip(pair, voices))))
+        onset += value * (1.5 if dots else 1)
+    return events
+
+
 def _upper_cue(note, full, strokes, space, chords):
     """Check a small upper part above two full-size notes with the same rhythm."""
     x, y, length = note
@@ -1239,7 +1278,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 cue = True
                 if font == 'Anastasia' and ch in ('w', '˙', 'œ') and size < 3.2 * space:
                     cues.append((center, y, ch))
-                elif font in ('Maestro', 'Petrucci') and ch in ('œ', '˙') and 2.85 * space < size < 3.35 * space:
+                elif font in ('Maestro', 'Petrucci') and ch in ('œ', '˙') and 1.95 * space < size < 3.35 * space:
                     small_heads.append((center, y, _NOTES[ch]))
                 else:
                     blockers.append(center - 1.4 * space)
@@ -1396,6 +1435,19 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 pauses.append((x, 1))
             else:
                 limits.append(x)
+        if (joined and chord_targets is not None and lower_targets is not None
+                and len(limits) == len(notes) and not pauses and not threes):
+            small = [(a, b, d) for a, b, d in small_heads if start < a < end and a - 1.4 * space in limits]
+            if sorted(limits) == sorted(a - 1.4 * space for a, _, _ in small):
+                events = _cue_duet(notes, small, strokes, beams, signs, space)
+                if events:
+                    for x, onset, parts in events:
+                        for (a, b), voice in parts:
+                            key = round(a, 2), round(b, 2)
+                            lower_targets[key] = x
+                            chord_targets[key] = voice
+                        yield x, parts[0][0][1], bar, onset, start, len(parts)
+                    continue
         if not joined and any(d == 2 for _, _, d in notes):
             notes = list(_chant_halves(notes, strokes, space, ison_targets))
         if not split and not joined and any(d == 4 for _, _, d in notes):
