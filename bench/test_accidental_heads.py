@@ -48,6 +48,26 @@ class AccidentalHeadTest(unittest.TestCase):
             self.check(self.heads)
             self.heads.pop()
 
+    def test_slanted_sharp_with_a_false_half_note(self):
+        self.note['cy'] = 102
+        self.extra.update(sign=1, hollow=True, cy=102, notenet=dict(acc=[.9, .1, 0, 0]))
+        stem = self.extra['stems'][0]
+        stem.update(length=33, direction='up')
+        ink = np.zeros((180, 240), np.uint8)
+        self.layers['ink'] = ink
+        for y in (91, 109):
+            cv2.line(ink, (58, y), (102, y), 1, 4)
+        cv2.line(ink, (61, 123), (89, 77), 1, 4)
+        self.check(self.heads)
+        cv2.line(ink, (71, 123), (99, 77), 1, 4)
+        self.check([self.note])
+        self.check(self.heads, bars=[106])
+        stem['length'] = 44
+        self.check(self.heads)
+        stem['length'] = 33
+        self.extra['notenet'] = dict(acc=[.05, .95, 0, 0])
+        self.check(self.heads)
+
     def test_slanted_sharp_with_a_long_lower_stroke(self):
         self.note['cy'] = 100
         self.extra['stems'][0].update(length=43, direction='down')

@@ -2532,9 +2532,8 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
         staff = note['staff']
         space = layers['staves'][staff]['space']
         for head in heads:
-            if (head['staff'] != staff or head.get('sign') is not None or head.get('dot')
-                    or len(head['stems']) != 1 or head['stems'][0]['length'] > 2.5 * space
-                    or head.get('flag_ink')):
+            if (head is note or head['staff'] != staff or head.get('dot') or len(head.get('stems', ())) != 1
+                    or head['stems'][0]['length'] > 2.5 * space or head.get('flag_ink')):
                 continue
             # A crossbar can look like a flag. Require a second match at the original head position.
             if any(head.get('tails', {}).values()):
@@ -2550,8 +2549,18 @@ def without_accidental_heads(layers: dict, heads: list[dict], bars: dict[int, li
             if any(h is not head and h['staff'] == staff and x - 0.65 * space <= h['cx'] < note['cx'] - 0.65 * space
                    for h in heads):
                 continue
-            # A long stroke can run from one crossbar to the staff line below the sharp.
             stem = head['stems'][0]
+            if head.get('sign') is not None:
+                # A hole between the strokes of a sharp can look like a second, signed half note.
+                if (sign == head['sign'] == 1 and head.get('hollow') and head.get('notenet') is not None
+                        and head['notenet']['acc'][0] >= .85 and stem.get('direction') == 'up'
+                        and stem['length'] <= 2 * space and not any(head.get('tails', {}).values())
+                        and abs(head['cy'] - note['cy']) <= .25 * space and 'ink' in layers
+                        and any(_slanted_sharp(layers['ink'], x, note['cy'] + offset * space, space)
+                                for offset in (0, -.125, .125))):
+                    rejected.add(id(head))
+                continue
+            # A long stroke can run from one crossbar to the staff line below the sharp.
             if (sign == 1 and stem.get('direction') == 'down' and not head.get('hollow')
                     and not any(head.get('tails', {}).values()) and 'ink' in layers
                     and _slanted_sharp(layers['ink'], x, note['cy'], space)):
