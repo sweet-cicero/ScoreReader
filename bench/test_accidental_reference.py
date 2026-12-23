@@ -267,6 +267,20 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
         self.assertNotIn('grace', lower)
 
+    def test_small_upper_part_above_two_full_notes(self):
+        from bench.direction_reference import _upper_cue
+
+        heads = [(80, 75, 2), (80, 85, 2)]
+        stems = [(82.8, 59, 74.4), (77.2, 85.6, 101)]
+        for mode in ('shared', 'separate'):
+            marks = {}
+            x, y = (80.5, 67.5) if mode == 'shared' else (79.2, 62.5)
+            strokes = stems if mode == 'shared' else stems + [(81.2, 51, 62)]
+            self.assertTrue(_upper_cue((x, y, 2), heads, strokes, 5, marks))
+            self.assertEqual(marks, {(x, y): 1, (80, 75): 1, (80, 85): 2})
+        for cue in [(79.2, 62.5, 2), (80.5, 67.5, 1), (89, 67.5, 2)]:
+            self.assertFalse(_upper_cue(cue, heads, stems, 5, {}))
+
     def test_inner_dot_uses_the_position_of_the_displaced_head(self):
         from bench.direction_reference import _attacks
 

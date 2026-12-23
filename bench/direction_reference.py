@@ -1015,6 +1015,33 @@ def _melody_with_breves(notes, held, rests, signs, strokes, beams, space):
         return events
 
 
+def _upper_cue(note, full, strokes, space, chords):
+    """Check a small upper part above two full-size notes with the same rhythm."""
+    x, y, length = note
+    pair = sorted((v, u, d) for u, v, d in full if abs(u - x) < 0.24 * space)
+    if len(pair) != 2 or any(d != length for _, _, d in pair):
+        return False
+    (upper, a, _), (lower, b, _) = pair
+    if (abs(a - b) > 0.1 * space or lower - upper < 0.4 * space
+            or not 0.75 * space < upper - y < 4 * space):
+        return False
+    # The cue can have its own stem or share the upper stem.
+    high = [(u, v, w) for u, v, w in strokes if 0.3 * space < u - a < 0.85 * space
+            and abs(w - upper) < 0.3 * space and 2 * space < w - v < 5 * space]
+    low = [u for u, v, w in strokes if 0.3 * space < b - u < 0.85 * space
+           and abs(v - lower) < 0.3 * space and 2 * space < w - v < 5 * space]
+    if len(high) != 1 or len(low) != 1:
+        return False
+    if not any(0.25 * space < u - x < 0.6 * space and v < y - space
+               and (abs(w - y) < 0.25 * space or ((u, v, w) == high[0] and y < w))
+               for u, v, w in strokes):
+        return False
+    chords[round(x, 2), round(y, 2)] = 1
+    chords[round(a, 2), round(upper, 2)] = 1
+    chords[round(b, 2), round(lower, 2)] = 2
+    return True
+
+
 def _above_whole_rest(notes, strokes, x, y, start, end, space):
     """Confirm one melody above the whole rest of a silent lower voice."""
     if not 0.32 < (x - start) / (end - start) < 0.68 or len(notes) < 2:
@@ -1043,7 +1070,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
-    full_breves = []
+    full_breves, small_heads = [], []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1212,6 +1239,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 cue = True
                 if font == 'Anastasia' and ch in ('w', '˙', 'œ') and size < 3.2 * space:
                     cues.append((center, y, ch))
+                elif font in ('Maestro', 'Petrucci') and ch in ('œ', '˙') and 2.85 * space < size < 3.35 * space:
+                    small_heads.append((center, y, _NOTES[ch]))
                 else:
                     blockers.append(center - 1.4 * space)
             elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
@@ -1250,6 +1279,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                  and any(0.3 * space < a - x < space and abs(v - min(y, b)) < 0.32 * space
                          for a, _, v in strokes) for x, y, d, b, e in pairs)
     split = (cue or bool(pairs)) and (joined or shared)
+    for note in small_heads:
+        if not (joined and chord_targets is not None and _upper_cue(note, heads, strokes, space, chord_targets)):
+            blockers.append(note[0] - 1.4 * space)
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
         if grace_targets is not None:
