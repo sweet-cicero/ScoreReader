@@ -292,6 +292,41 @@ def _barlines(strokes, top, bottom, space, left, right, dots, digits, short):
     return edges, repeats
 
 
+def _parallel_beams(stem, strokes, first, second, space):
+    """Use the stem tips to find the slope and the outer beam of two full beams."""
+    for outer, inner in ((first, second), (second, first)):
+        a, b, c, d, h = outer
+        left, top, right, bottom, height = inner
+        if (c <= a or right - left < 1.5 * space or left < a - .2 * space or right > c + .2 * space
+                or abs(h - height) > .1 * space):
+            continue
+        # A bounding box gives the rise. The stems identify which end is higher.
+        rise, inner_rise = d - b - h, bottom - top - height
+        slope = rise / (c - a)
+        if abs(slope * (right - left) - inner_rise) > .15 * space:
+            continue
+        for sign in (1, -1):
+            def line(x):
+                return (b + d) / 2 + sign * slope * (x - (a + c) / 2)
+
+            distance = (top + bottom) / 2 - line((left + right) / 2)
+            if not .55 * space < abs(distance) < 1.05 * space:
+                continue
+            # The inner beam must cross both stems on the notehead side of the outer beam.
+            tip = 1 if distance > 0 else 2
+
+            def attached(candidate, x):
+                return abs(candidate[0] - x) < .2 * space and abs(candidate[tip] - line(x)) < .32 * space
+
+            if not attached(stem, stem[0]):
+                continue
+            if (all(any(attached(s, x) for s in strokes) for x in (a, c))
+                    and all(any(attached(s, x) and s[1] < line(x) + distance < s[2]
+                                for s in strokes) for x in (left, right))):
+                return True
+    return False
+
+
 def _beam_count(stem, strokes, beams, space) -> int | None:
     """Check for a main beam and an optional short beam for a sixteenth note."""
     x, low, high = stem
@@ -303,6 +338,8 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
         return 0
     if len(hits) > 2 or any(not 0.35 <= h / space <= 0.65 for _, _, _, _, h in hits):
         return
+    if len(hits) == 2 and all(c - a >= 1.5 * space for a, _, c, _, _ in hits):
+        return 2 if _parallel_beams(stem, strokes, hits[0], hits[1], space) else None
     hits.sort(key=lambda hit: hit[2] - hit[0], reverse=True)
     a, b, c, d, _ = hits[0]
     if not any(b - 1 <= y <= d + 1 for y in (low, high)):
@@ -313,17 +350,6 @@ def _beam_count(stem, strokes, beams, space) -> int | None:
     if len(hits) == 1:
         return 1
     left, top, right, bottom, _ = hits[1]
-    if (right - left) / space >= 1.5:
-        # A full second beam connects at least two stems inside the main beam.
-        if left < a - 0.2 * space or right > c + 0.2 * space:
-            return
-        for edge in (left, right):
-            if not any(abs(s - edge) < 0.2 * space and u < bottom and v > top
-                       and any(b - 1 <= y <= d + 1 for y in (u, v)) for s, u, v in strokes):
-                return
-        if 0.55 < abs(top + bottom - b - d) / (2 * space) < 1.05 and low < (top + bottom) / 2 < high:
-            return 2
-        return
     if not 0.5 < (right - left) / space or min(abs(x - left), abs(x - right)) > 0.2 * space:
         return
     middle = (top + bottom) / 2

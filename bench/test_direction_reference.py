@@ -1007,6 +1007,24 @@ class DirectionReferenceTest(unittest.TestCase):
         mark, = assignments([dict(self.level, x=240)], spans + [dict(_symbol('3', 138, 59), size=8, font='Times')], paths)
         self.assertEqual(mark['onset'], 1)
 
+    def test_inner_beam_can_start_midway_along_a_sloped_outer_beam(self):
+        from bench.direction_reference import _beam_count
+
+        outer = (80, 90, 120, 97.5, 2.5)
+        inner = (100, 88.75, 120, 93.75, 2.5)
+        stems = [(80, 76, 91.25), (100, 80, 93.75), (120, 82, 96.25)]
+        self.assertEqual([_beam_count(s, stems, [outer, inner], 5) for s in stems], [1, 2, 2])
+        self.assertIsNone(_beam_count(stems[1], stems, [outer, (100, 85, 120, 93.75, 2.5)], 5))
+        self.assertIsNone(_beam_count(stems[1], stems[:-1], [outer, inner], 5))
+
+    def test_beam_order_cannot_change_two_equal_sixteenth_notes(self):
+        from bench.direction_reference import _beam_count
+
+        beams = [(80, 90, 100, 92.5, 2.5), (80, 94, 100, 96.5, 2.5)]
+        stems = [(80, 80, 95), (100, 80, 95)]
+        for order in (beams, list(reversed(beams))):
+            self.assertEqual([_beam_count(s, stems, order, 5) for s in stems], [2, 2])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
