@@ -473,7 +473,7 @@ def _shared_half_notes(onsets, strokes, space):
     return result
 
 
-def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top):
+def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, *, split=True):
     """Check both stem contacts independently for close notes on a divided staff."""
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
@@ -482,11 +482,19 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
             continue
         left, right = onsets[x][0], onsets[other][0]
         step = abs(left[0] - right[0]) / space
+        # A chant can have a single divided third. Require the lower half note and both stems.
+        if not split and not (gap < .85 and left[1] == 2 and right[1] == 1
+                              and .9 < (left[0] - right[0]) / space < 1.1):
+            continue
         # Aligned thirds can have a small offset between the two text runs.
         close = gap <= 0.85
         if close and not (left[1] in (1, 2) and right[1] in (1, 2) and 0.4 < step < 2.1):
             continue
         unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap < 1.8
+        # A sign can shift the lower whole note at the end of a divided phrase.
+        final = (left[1] == right[1] == 4 and .9 < gap < 1.35
+                 and .9 < (right[0] - left[0]) / space < 1.1 and other == columns[-1]
+                 and len(columns) >= 3 and len(onsets.get(columns[-3], ())) == 2)
         # A wide whole note can displace a unison or a second in the moving voice.
         held = (left[1] in (1, 2) and right[1] == 4 and step < .1 and gap > 1.4
                 or step < .04 and 1.2 < gap < 1.5 and 4 in (left[1], right[1]) and left[1] != right[1])
@@ -503,7 +511,13 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                      and (0.4 < step or step < .05 and (left[1] != right[1] or any(
                          not sign and min(abs(u - a - 1.25 * space) for a in (x, other)) < .25 * space
                          for u, _, sign in symbols))))
-        if not (close or unison or held or second or separated or outward) and (gap >= 1.4 or not 0.4 < step < 1.1):
+        # An upper half note and two quarters can fill the entire lower whole note.
+        sustained = (x == columns[0] and len(columns) == 4 and .9 < gap < 1.35
+                     and left[1] == 2 and right[1] == 4 and right[0] - left[0] > 2 * space
+                     and all(len(onsets[a]) == 1 and onsets[a][0][1] == 1 for a in columns[2:])
+                     and not symbols)
+        if (not (close or unison or final or sustained or held or second or separated or outward)
+                and (gap >= 1.4 or not 0.4 < step < 1.1)):
             continue
         # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
         pair = [(other, *right), (x, *left)] if outward else sorted(((x, *left), (other, *right)), key=lambda n: n[1])
@@ -522,7 +536,7 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                 stems.append(matches[0])
             else:
                 break
-        if len(stems) != 2 or stems == [None, None] and not unison:
+        if len(stems) != 2 or stems == [None, None] and not (unison or final):
             continue
         offset[x] = stems
         anchors[x] = [a for a, _, _ in pair]
@@ -789,8 +803,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         return
     anchors = {}
     offset = _offset_heads(onsets, strokes, space, split, targets, anchors)
-    if split and targets is not None and chords is not None:
-        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top)
+    if targets is not None and chords is not None:
+        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, split=split)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):

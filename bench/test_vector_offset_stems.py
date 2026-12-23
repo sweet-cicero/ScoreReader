@@ -10,6 +10,28 @@ def note(x, length, voice, place=0):
 
 
 class OffsetStemTest(unittest.TestCase):
+    def test_accidental_shifts_the_lower_whole_note_at_the_end(self):
+        def read(dx, sign):
+            high = dict(note(90, 4, 1, 2), stem_x=None, head={'whole': True})
+            low = dict(note(90 + dx, 4, 1), stem_x=None, head={'whole': True, 'sign': sign})
+            bar = [[note(60, 1, 1, 2), note(60, 1, 2)], [high], [low]]
+            vector_voices.align([bar], 6)
+            return len(bar), low['voice']
+
+        self.assertEqual(read(7, 1), (2, 2))
+        self.assertEqual(read(7, None), (3, 1))
+        self.assertEqual(read(13, 1), (3, 1))
+
+    def test_offset_whole_fills_the_upper_half_and_two_quarters(self):
+        def read(length):
+            low = dict(note(67, 4, 1), stem_x=None, head={'whole': True})
+            bar = [[note(60, 2, 1, 6)], [low], [note(89, 1, 1, 7)], [note(115, length, 1, 6)]]
+            vector_voices.align([bar], 6)
+            return len(bar), low['voice']
+
+        self.assertEqual(read(1), (3, 2))
+        self.assertEqual(read(2), (4, 1))
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

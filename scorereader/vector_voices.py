@@ -17,6 +17,31 @@ def add_stem(head: dict, direction: str, x: float, end: float, tails: int) -> No
     head['tails'][direction] = tails
 
 
+def _offset_wholes(bar: list, gap: float) -> None:
+    """Check a displaced whole note against the rhythm of the other voice."""
+    if len(bar) < 3:
+        return
+    if (len(bar[-3]) == 2 and len(bar[-2]) == len(bar[-1]) == 1
+            and not any(n.get('rest') for n in bar[-3]) and {n['voice'] for n in bar[-3]} == {1, 2}):
+        upper, lower = bar[-2][0], bar[-1][0]
+        if (all(not n.get('rest') and n.get('stem_x') is None and n['length'] == 4 and n['head'].get('whole')
+                for n in (upper, lower)) and lower['head'].get('sign') is not None
+                and not lower['head'].get('lyric') and upper['place'] - lower['place'] == 2
+                and .9 * gap < lower['x'] - upper['x'] < 1.35 * gap):
+            upper['voice'], lower['voice'] = 1, 2
+            bar[-2].extend(bar.pop())
+    if len(bar) != 4 or any(len(column) != 1 or column[0].get('rest') for column in bar):
+        return
+    upper, lower, third, last = (column[0] for column in bar)
+    if (upper['length'] == 2 and lower['length'] == 4 and lower['head'].get('whole')
+            and not lower['head'].get('lyric') and lower.get('stem_x') is None
+            and .9 * gap < lower['x'] - upper['x'] < 1.35 * gap and third['length'] == last['length'] == 1
+            and all(n['voice'] == 1 and n.get('stem_x') is not None and n['stem_x'] > n['x']
+                    and n['place'] - lower['place'] >= 5 for n in (upper, third, last))):
+        lower['voice'] = 2
+        bar[0].extend(bar.pop(1))
+
+
 def _offset_stems(bar: list, gap: float) -> None:
     """Join displaced entries that fill the same time before the next chord."""
     if len(bar) < 4 or len(bar[0]) != 1 or len(bar[1]) != 1:
@@ -328,6 +353,7 @@ def _divided_unison(bar: list, gap: float) -> None:
 
 def align(plan: list, gap: float) -> None:
     for bar in plan:
+        _offset_wholes(bar, gap)
         _offset_stems(bar, gap)
         _dotted_unison(bar, gap)
         _staggered_entries(bar, gap)

@@ -1094,6 +1094,28 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times((81, 2), dot), [])
         self.assertEqual(times((80, 2), dot, True), [])
 
+    def test_chant_can_divide_a_third_on_opposing_stems(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 95, 2), (84, 90, 1), (110, 85, 1)]
+        stems = [(77, 95, 109), (87, 73, 90), (113, 68, 85)]
+        voices = {}
+        events = list(_attacks(heads, stems, [], [], 5, False, [], [], targets={}, chords=voices))
+        self.assertEqual(voices, {(80, 95): 2, (84, 90): 1})
+        self.assertEqual([n[2] for n in events], [0, 1])
+        self.assertEqual(list(_attacks(heads, stems[1:], [], [], 5, False, [], [], targets={}, chords={})), [])
+
+    def test_final_whole_third_follows_a_divided_chord(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 88, 1), (80, 96, 1), (116, 90, 4), (122, 95, 4)]
+        stems = [(83, 72, 88), (77, 96, 112)]
+        voices = {}
+        events = list(_attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords=voices))
+        self.assertEqual([e[2] for e in events], [0, 1])
+        self.assertEqual(voices[122, 95], 2)
+        self.assertEqual(list(_attacks(heads[2:], [], [], [], 5, True, [], [], targets={}, chords={})), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
