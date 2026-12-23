@@ -1,6 +1,7 @@
 """Check repeated accidentals with the local symbol classifiers."""
 
 from collections import Counter, defaultdict
+from functools import lru_cache
 from typing import NamedTuple
 
 import cv2
@@ -553,6 +554,49 @@ def _detached_third(layers, staff, row, counts, heads):
         heads.append(added)
 
 
+@lru_cache(maxsize=1)
+def _natural_shapes():
+    """Draw naturals with narrow and wide crossbars and two pen angles."""
+    shapes = []
+    for width in (16, 22):
+        for lean in (0, 6):
+            for gap in (14, 19):
+                tile = np.zeros((88, 56), np.uint8)
+                x, y = 28 - width // 2, 44 - gap // 2
+                cv2.line(tile, (x + lean, y - 23), (x - lean // 2, y + gap + 6), 1, 5)
+                cv2.line(tile, (x + width + lean // 2, y - 6), (x + width - lean, y + gap + 21), 1, 5)
+                for row in (y, y + gap):
+                    cv2.line(tile, (x, row + 4), (x + width, row - 4), 1, 5)
+                shapes.append(tile)
+    return shapes
+
+
+def _pencil_natural(grey, note, space):
+    """Check the light strokes before a low ledger note in the grayscale scan."""
+    if (space < 14 or note.get('sign') is not None or round(note['place']) != -6
+            or note['hollow'] or not note.get('ledgers') or note.get('tails') != {'down': 0}):
+        return False
+    # Normalize the image to 32 pixels per space. A natural can touch the left end of the ledger line.
+    step = space / 32
+    transform = np.float32([[step, 0, note['cx'] - 166 * step], [0, step, note['cy'] - 58 * step]])
+    image = cv2.warpAffine(grey, transform, (122, 148), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                           borderValue=255)
+    ink = (image < 228).astype(np.uint8)
+    for shape in _natural_shapes():
+        _, score, _, (left, top) = cv2.minMaxLoc(cv2.matchTemplate(ink, shape, cv2.TM_CCOEFF_NORMED))
+        if score < .56 or abs(top + 44 - 58) > 23:
+            continue
+        region = ink[top:top + shape.shape[0], left:left + shape.shape[1]]
+        # Require both crossbars. A sharp also extends at the upper right and lower left.
+        if (region[10:25, 33:].any(axis=1).sum() > 8 or region[63:78, :24].any(axis=1).sum() > 8
+                or region[32:39, 24:33].sum() < 16 or region[49:57, 24:33].sum() < 16):
+            continue
+        strokes = image[top:top + shape.shape[0], left:left + shape.shape[1]][shape != 0]
+        if np.mean((strokes > 90) & (strokes < 228)) >= .22:
+            return True
+    return False
+
+
 def _ledger_glyph(bare, note, space):
     """Find a detached handwritten sign to the left of the ledger line."""
     x, y = note['cx'], note['cy']
@@ -666,6 +710,9 @@ def repeated(layers, heads):
             continue
         if layers.get('_handwritten_page'):
             _ledger_pairs(layers['bare'], staff, row)
+            for note in row:
+                if _pencil_natural(layers['grey'], note, staff['space']):
+                    note['sign'] = 0
         counts = Counter((h['sign'], round(h['place'])) for h in row if h.get('sign') is not None)
         if counts and max(counts.values()) >= 2:
             first = min(row, key=lambda h: h['cx'])

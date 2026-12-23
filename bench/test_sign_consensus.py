@@ -39,6 +39,34 @@ def test_repeated_ledger_sharp():
         assert read(case) is None, case
 
 
+def test_pencil_natural_before_the_ledger_line():
+    import cv2
+
+    note = dict(_note(230, -6), ledgers=[160], tails={'down': 0})
+
+    def read(kind):
+        grey = np.full((300, 350), 255, np.uint8)
+        cv2.line(grey, (186, 160), (265, 160), 0, 7)
+        color = 12 if kind == 'ink' else 175
+        cv2.line(grey, (140, 148), (135, 195), color, 4)
+        cv2.line(grey, (160, 159), (155, 209), color, 4)
+        for y in (174, 189):
+            cv2.line(grey, (138, y), (158, y - 7), color, 5)
+        if kind == 'sharp':
+            cv2.line(grey, (160, 140), (155, 209), color, 5)
+            cv2.line(grey, (140, 148), (135, 220), color, 5)
+        if kind == 'gap':
+            grey[167:177, 142:155] = 255
+        return sign_consensus._pencil_natural(grey, note, 32)
+
+    assert read('natural')
+    assert not read('ink')
+    assert not read('sharp')
+    assert not read('gap')
+    note['sign'] = 1
+    assert not read('natural')
+
+
 def _scene():
     bare = np.zeros((216, 360), np.uint8)
     bare[89:146, 235:241] = 1
