@@ -902,12 +902,21 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
 def _grace_symbols(spans, top, space, vertical):
     """Verify a small notehead, its stem, and the flag on that stem."""
     heads, flags, found = [], [], set()
+    encore = {}
     for s in spans:
         size = s['size']
         if s['font'] not in _READABLE or not 1.7 * space < size < 3.15 * space:
             continue
         for code, _, (x, y), box in s['chars']:
             if not top - 5 * space < y < top + 9 * space:
+                continue
+            if s['font'] == 'Anastasia' and chr(code) in ('œ', 'j', '¯'):
+                # Encore puts the flag and the slash at the origin of the small head.
+                width = {'œ': .300, 'j': .544, '¯': .546}[chr(code)]
+                if abs((box[2] - x) / size - width) < .002:
+                    key = next((k for k in encore if abs(x - k[0]) < .01 * size and abs(y - k[1]) < .01 * size
+                                and abs(size - k[2]) < .01 * size), (x, y, size))
+                    encore.setdefault(key, []).append(((x + box[2]) / 2, y, code))
                 continue
             if _NOTES.get(chr(code)) == 1:
                 heads.append(((x + box[2]) / 2, y, size, code))
@@ -919,6 +928,11 @@ def _grace_symbols(spans, top, space, vertical):
                     up = chr(code) == 'r' or _FLAGS[chr(code)] > 0
                 on_head = s['font'] == 'Vivo' and abs(x - box[2]) < 0.01
                 flags.append(((x + box[2]) / 2, y, size, code, up, on_head))
+    for (x, y, size), parts in encore.items():
+        if (len(parts) == 3 and {chr(c) for _, _, c in parts} == {'œ', 'j', '¯'}
+                and any(abs(a - x - .30 * size) < .03 * size and abs(end - y) < .04 * size
+                        and .65 * size < end - start < size for a, start, end in vertical)):
+            found.update(parts)
     for x, y, size, code in heads:
         for a, b, height, flag, up, on_head in flags:
             # Vivo prints a flag at the left edge of the small notehead.

@@ -367,6 +367,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(level['onset'], 3)
         self.assertFalse(assignments([self.level], self.spans + [ledger(10)], self.paths))
 
+    def test_encore_grace_note_needs_its_slash_and_stem(self):
+        from bench.direction_reference import _grace_symbols
+
+        chars = [(ord(c), 0, (100, 80 + width / 100), (100, 71, 100 + width, 80))
+                 for c, width in [('œ', 3), ('j', 5.44), ('¯', 5.46)]]
+        stems = [(103, 71, 80)]
+
+        def read(parts, lines):
+            return _grace_symbols([dict(font='Anastasia', size=10, chars=parts)], 70, 5, lines)
+
+        self.assertEqual(len(read(chars, stems)), 3)
+        self.assertFalse(read(chars, []))
+        self.assertFalse(read(chars[:2], stems))
+        self.assertFalse(read(chars, [(100, 71, 80)]))
+
     def test_vivo_grace_flag_and_head_share_an_origin(self):
         from bench.direction_reference import _grace_symbols
 
