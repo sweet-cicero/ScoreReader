@@ -21,6 +21,21 @@ class VectorVoices(unittest.TestCase):
         add_stem(head, 'up', 111, 28, 1)
         self.assertEqual([s['x'] for s in head['stems']], [98])
 
+    def test_lower_whole_between_an_upper_hold_and_the_next_chord(self):
+        def read(long, short, half, stem=133, pitch=-2):
+            whole = _note(100, 1, pitch, 4, whole=True)
+            bar = [[_note(80, 1, 4, long), _note(80, 2, 1, short)], [whole],
+                   [dict(_note(130, 1, 3, half), stem_x=stem)], [_note(160, 1, 4), _note(160, 2, 0)]]
+            align([bar], 6)
+            return whole['voice']
+
+        self.assertEqual(read(6, 4, 2), 2)
+        self.assertEqual(read(3, 1, 2), 2)
+        self.assertEqual(read(3, 2, 2), 1)
+        self.assertEqual(read(3, 1, 1), 1)
+        self.assertEqual(read(3, 1, 2, stem=127), 1)
+        self.assertEqual(read(3, 1, 2, pitch=4), 1)
+
     def test_adjacent_whole_notes(self):
         for x, lyric, count in [(118, '', 1), (121, '', 2), (118, 'Lord', 2)]:
             with self.subTest(x=x, lyric=lyric):

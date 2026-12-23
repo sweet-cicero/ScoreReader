@@ -213,6 +213,23 @@ def _whole_duration(bar: list, gap: float) -> None:
             elapsed += min(n['length'] for n in following)
 
 
+def _lower_whole(bar: list) -> None:
+    """Keep the whole note in the lower part when an upper half note ends with it."""
+    for first, second, third, last in zip(bar, bar[1:], bar[2:], bar[3:]):
+        if (len(first) != 2 or len(second) != 1 or len(third) != 1 or len(last) != 2
+                or any(e.get('rest') for e in first + second + third + last)
+                or {n['voice'] for n in first} != {1, 2} or {n['voice'] for n in last} != {1, 2}):
+            continue
+        upper, lower = sorted(first, key=lambda n: n['voice'])
+        whole, half = second[0], third[0]
+        if (upper['length'] - lower['length'] == 2
+                and whole['voice'] == 1 and whole['length'] == 4 and whole['head'].get('whole')
+                and half['voice'] == 1 and half['length'] == 2
+                and half.get('stem_x') is not None and half['stem_x'] > half['x']
+                and whole['place'] < min(upper['place'], half['place'])):
+            whole['voice'] = 2
+
+
 def _single_line(bar: list) -> None:
     """Keep a stepwise unison between two shared downstem chords in one voice."""
     start = None
@@ -318,6 +335,7 @@ def align(plan: list, gap: float) -> None:
         _after_held_note(bar, gap)
         _close_chords(bar, gap)
         _whole_duration(bar, gap)
+        _lower_whole(bar)
         _single_line(bar)
         _divided_unison(bar, gap)
     _ties(plan)

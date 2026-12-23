@@ -459,6 +459,23 @@ class AccidentalTimingTest(unittest.TestCase):
             self.assertEqual(add_timing([mark], spans, self.paths), {'timed': 1})
             self.assertEqual((mark['voice'], mark['onset']), (1, 0))
 
+    def test_whole_note_starts_two_beats_before_a_moving_half(self):
+        from bench.direction_reference import _attacks
+
+        def read(lower, stem=True, length=2):
+            y, b = (95, 85) if lower else (85, 95)
+            heads = [(80, 80, 4), (80, 100, 4), (122, y, 4), (150, b, length), (180, 85, 4), (180, 95, 4)]
+            stems = [(153, 68, 85) if lower else (147, 95, 112)] if stem else []
+            signs = [(87, 80 if lower else 100, 0)]
+            targets = {}
+            events = _attacks(heads, stems, [], [], 5, True, [], signs, targets=targets, chords={})
+            return [e[2] for e in events], targets
+
+        self.assertEqual(read(False), ([0, 4, 6, 8], {(150, 95): 150}))
+        self.assertEqual(read(True), ([0, 4, 6, 8], {(122, 95): 122}))
+        self.assertEqual(read(True, stem=False), ([0], {}))
+        self.assertEqual(read(False, length=1), ([0], {}))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

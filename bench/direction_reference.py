@@ -896,8 +896,26 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             stems = [next((s for s in stems if (s[0] < x) == voice), None) for voice in (0, 1)]
             if any((d == 4) != (stem is None) for (_, d), stem in zip(group, stems)):
                 return
+        elif group[0][1] == 4 and not together:
+            # A moving whole note and the next half note can end together at a chord.
+            if (not split or stems or targets is None or i + 2 >= len(columns)
+                    or abs(next_onsets[1] - next_onsets[0]) != 2):
+                return
+            half, chord = columns[i + 1:i + 3]
+            if (half - x < 3 * space or chord - half < 3 * space or len(onsets[half]) != 1
+                    or len(onsets[chord]) != 2 or any(x < a < chord for a, _, _ in symbols)):
+                return
+            voice = int(next_onsets[1] < next_onsets[0])
+            y, length = onsets[half][0]
+            if length != 2 or (y - group[0][0]) * (1 - 2 * voice) < 0.75 * space:
+                return
+            contacts = [a for a, b, c in strokes if 0.3 < abs(a - half) / space < 0.9
+                        and 2 < (c - b) / space < 5 and abs((c if a > half else b) - y) < 0.32 * space]
+            if len(contacts) != 1 or (contacts[0] > half) != voice:
+                return
+            stems = [None]
         elif group[0][1] == 4:
-            if stems or not together:
+            if stems:
                 return
             # A choir can hold one whole note before both voices enter on separate pitches.
             if split and (i or targets is None or chords is None or rests or blockers
