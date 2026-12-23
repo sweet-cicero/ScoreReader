@@ -364,6 +364,21 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict], page=None):
     if span['font'].startswith(('Type3', 'EZ', 'BZX', 'BZByz', 'Neanes')):
         # EZOmega can print a complete repeat instruction beside the lyrics.
         text = ''.join(chr(c[0]) for c in span['chars']).strip()
+        if span['font'].startswith('EZOmega') and re.fullmatch(r'for the ending:|\*?finale:', text, re.I):
+            from bench.byz_tempo_targets import melody_rows
+
+            # An ending can start to the right of its title or on the next melody line.
+            chars = [c for c in span['chars'] if not chr(c[0]).isspace()]
+            size = span['size']
+            left, baseline = chars[0][2]
+            right = chars[-1][3][2]
+            for row in melody_rows(spans, 1.5 * size):
+                x, y, _, _ = row[0]
+                if (-size / 2 <= y - baseline <= size / 2 and x >= right
+                        or size / 2 < y - baseline <= 3.5 * size):
+                    yield dict(_entry('repeat', (left + right) / 2, baseline - .33 * size, size), text=text)
+                    break
+            return
         if not (_REPEAT_COUNT.fullmatch(text)
                 or (span['font'].startswith('EZOmega') and (_REPEAT.fullmatch(text) or _REPEAT_FACTOR.fullmatch(text)))):
             return

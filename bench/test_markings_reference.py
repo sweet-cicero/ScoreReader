@@ -336,6 +336,24 @@ class ReferenceTest(unittest.TestCase):
                      _run('EZOmega', '(thrice)', y=135), _run('EZOmega', '(twice)', y=168)])
         self.assertEqual([m['y'] for m in row['marks']], [43.4, 128.4])
 
+    def test_ending_before_chant(self):
+        def neume(x, y):
+            row = _run('EZPsaltica', '0', x=x, y=y)
+            code, _, point, box = row['chars'][0]
+            row['chars'][0] = code, 76, point, box
+            return row
+
+        title = _run('EZOmega', 'For the ending:           ')
+        finale = _run('EZOmega', ' *Finale:  ', x=-5, y=200)
+        row = _page([title, neume(90, 100), finale, neume(0, 268)])
+        self.assertEqual(row['marks'], [
+            dict(mark='repeat', text='For the ending:', x=37.5, y=73.4, size=20),
+            dict(mark='repeat', text='*Finale:', x=20, y=193.4, size=20),
+        ])
+        for spans in ([title], [title, neume(10, 100)], [finale, neume(20, 150)],
+                      [title, neume(90, 220)], [_run('EZOmega', 'For the ending: sing'), neume(120, 100)]):
+            self.assertEqual(_page(spans)['marks'], [])
+
     def test_byzantine_repeat_instructions(self):
         cue = '(Repeat the preceding sticheron: "We sing . . ."'
         row = _page([_run('Arial-ItalicMT', cue + '  '), _run('EZOmega', '(Repeat the one above)', y=120),
