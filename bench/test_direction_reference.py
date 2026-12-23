@@ -1266,6 +1266,26 @@ class DirectionReferenceTest(unittest.TestCase):
         heads.pop()
         self.assertEqual(times(True), [])
 
+    def test_legacy_asterisk_and_coda_do_not_change_the_attack(self):
+        for code, width in [('\uf02a', .432), ('\uf0de', .482)]:
+            label = dict(font='Maestro', size=20, chars=[(ord(code), 0, (50, 65), (50, 55, 50 + width * 20, 65))])
+            mark, = assignments([self.level], [*self.spans, label], self.paths)
+            self.assertEqual(mark['onset'], 3)
+            label['chars'] = [(ord(code), 0, (50, 65), (50, 55, 55, 65))]
+            self.assertEqual(assignments([self.level], [*self.spans, label], self.paths), [])
+
+    def test_two_separate_symbols_give_the_metronome_unit(self):
+        def unit(code, x, width, size=14):
+            return dict(font='Maestro', size=size, chars=[(ord(code), 0, (x, 62.5), (x, 50, x + size * width, 62.5))])
+
+        half = unit('h', 46, .333)
+        equals = unit('»', 54, .501)
+        for glyph in (equals, unit('»', 52, .501, 24)):
+            mark, = assignments([self.level], [*self.spans, half, glyph], self.paths)
+            self.assertEqual(mark['onset'], 3)
+        for one in (half, equals):
+            self.assertEqual(assignments([self.level], [*self.spans, one], self.paths), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

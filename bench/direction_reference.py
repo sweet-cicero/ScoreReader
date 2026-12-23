@@ -1609,6 +1609,20 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif font == 'Anastasia' and ch == '-' and abs(width - 0.300) < 0.002:
                 # A dash over a lyric vowel has no duration.
                 continue
+            elif kind == 'coda' and font == 'Maestro' and abs(width - .482) < .002:
+                continue
+            elif font == 'Maestro' and ch == 'ι' and abs(width - .330) < .002:
+                # The flag still needs a matching stem at its left edge.
+                symbols.append((center, y, 1))
+            elif (font == 'Maestro' and ch in ('h', '»') and top - 1.5 * space <= y < top - space
+                  and 2.5 < size / space < (3 if ch == 'h' else 4.9) and abs(width - (.333 if ch == 'h' else .501)) < .002):
+                # The half note and equals sign in a tempo indication can occupy separate runs.
+                other, advance, side = ('»', .501, 1) if ch == 'h' else ('h', .333, -1)
+                if not any(s['font'] == font and 2.5 < s['size'] / space < (3 if other == 'h' else 4.9)
+                           and o == ord(other) and abs(v - y) < .15 and abs((r[2] - u) / s['size'] - advance) < .002
+                           and 1.5 < ((r[2] + u) / 2 - center) * side / space < 2.3
+                           for s in spans for o, _, (u, v), r in s['chars']):
+                    blockers.append(center)
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.
                 continue
@@ -1617,7 +1631,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 # A ledger line or a connector on the left edge has no duration.
                 continue
             elif font == 'Maestro' and ((ch in ('´', '\uf0ab') and abs(width - 0.127) < 0.002)
-                                        or (ch == '*' and abs(width - 0.432) < 0.002)):
+                                        or (ch in ('*', '\uf02a') and abs(width - 0.432) < 0.002)):
                 # The small pointer under a chant letter and the printed asterisk have no duration.
                 continue
             elif (font == 'Petrucci' and ch in ('q', 'H') and abs(width - 0.338) < .002
@@ -1661,7 +1675,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif _level(font, code, gid, width):
                 continue
             elif ch in ('.', '\uf02e', '\ue1e7') or (
-                    font == 'Petrucci' and ch in '$%' and abs(width - 0.124) < 0.002) or (
+                    font == 'Petrucci' and ch in '$%&' and abs(width - 0.124) < 0.002) or (
                     font == 'Maestro' and ch == '−' and abs(width - 0.155) < 0.002):
                 dots.append((center, y))
                 symbols.append((center, y, 0))
