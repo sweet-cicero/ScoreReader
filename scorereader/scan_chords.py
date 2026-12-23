@@ -687,6 +687,28 @@ def _dotted_pairs(bare, space, top, bottom):
     low.update(hollow=False, tails={'down': 1})
 
 
+def _halves_above_quarters(row, space):
+    """Align a displaced half note over the first of four lower quarters."""
+    if (len(row) != 6 or any(h.get('dot') or h.get('paired_attack') is not None
+                             or len(h['stems']) != 1 for h in row)):
+        return
+    halves = sorted((h for h in row if h.get('hollow')), key=lambda h: h['cx'])
+    quarters = sorted((h for h in row if not h.get('hollow')), key=lambda h: h['cx'])
+    if (len(halves) != 2 or not any(n.get('sign') is not None for n in quarters)
+            or not all(h.get('tails') == {'up': 0} for h in halves)
+            or not all(h.get('tails') == {'down': 0} for h in quarters)
+            or any(b['cx'] - a['cx'] < 2.5 * space for a, b in zip(quarters, quarters[1:]))):
+        return
+    first, second = halves
+    if (not .5 * space < first['cx'] - quarters[0]['cx'] < 2.5 * space
+            or quarters[1]['cx'] - first['cx'] < space
+            or abs(second['cx'] - quarters[2]['cx']) > .65 * space
+            or any(h['cy'] + space >= q['cy'] for h, q in zip(halves, quarters[::2]))):
+        return
+    for half, quarter in zip(halves, quarters[::2]):
+        half['paired_attack'] = quarter['paired_attack'] = quarter['cx']
+
+
 def _half_below_eighths(strokes, row, space):
     """Align a displaced half note with the start of a four-note beam."""
     if (not strokes or len(row) != 8 or any(h.get('dot') or len(h['stems']) != 1 for h in row)):
@@ -738,6 +760,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             size = sum(s.get('system') == staff.get('system') for s in layers['staves'])
             row = [n for n in heads if n['staff'] == i]
             _repeated_thirds(layers['ink'], staff['space'], row)
+            if size == 2 and staff.get('number') == 1:
+                for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                    _halves_above_quarters([h for h in row if left < h['cx'] < right], staff['space'])
             if size == 2 and staff.get('number') == 0:
                 peer = [n for n in heads if n['staff'] == i + 1]
                 heads.extend(_reciting_chord(layers['ink'], staff, i, row, peer, bars.get(i, ())))

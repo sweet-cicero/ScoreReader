@@ -47,6 +47,32 @@ class ScanChordTest(unittest.TestCase):
         for case in ('dot', 'head', 'sign', 'flag'):
             self.assertFalse(read(case)[-2]['dot'], case)
 
+    def test_two_halves_above_four_quarters(self):
+        for case in ('displaced', 'dot', 'flag', 'separate beat', 'no sign'):
+            with self.subTest(case=case):
+                upper = [_head(x, 5, 'up') for x in (130, 271)]
+                lower = [_head(x, -1, 'down') for x in (90, 165, 260, 330)]
+                for n in upper:
+                    n['tails'] = {'up': 0}
+                for n in lower:
+                    n.update(hollow=False, tails={'down': 0})
+                lower[-1]['sign'] = 0
+                if case == 'dot':
+                    upper[0]['dot'] = True
+                elif case == 'flag':
+                    lower[0]['tails']['down'] = 1
+                elif case == 'separate beat':
+                    upper[1]['cx'] = 300
+                elif case == 'no sign':
+                    lower[-1]['sign'] = None
+                scan_chords._halves_above_quarters(upper + lower, 20)
+                if case == 'displaced':
+                    staff = dict(space=20, x0=10, x1=410)
+                    bar, = staff_columns(staff, upper + lower, [], 20)
+                    self.assertEqual([len(col) for col in bar], [2, 1, 2, 1])
+                else:
+                    self.assertFalse(any('paired_attack' in h for h in upper + lower))
+
     def test_displaced_half_under_the_first_eighth(self):
         for case in ('beam', 'slanted', 'separate stems', 'no stem', 'no beam', 'closer to next note'):
             with self.subTest(case=case):
