@@ -13,6 +13,23 @@ def score():
     return dict(ink=ink, staves=[staff]), notes, {0: [280.]}
 
 
+def test_barline_that_extends_below_a_handwritten_chord():
+    from scorereader.scan_barlines import _bars_between_quarters
+
+    staff = dict(rows=list(range(40, 121, 20)), space=20)
+    notes = [dict(cx=x, tails={d: 0}, stems=[dict(x=x + dx)])
+             for x, d, dx in [(68, 'up', 10), (72, 'down', -10), (161, 'up', 10), (165, 'down', -10)]]
+    notes[-1]['sign'] = -1
+    stroke = dict(slim=True, width=4, y0=37, y1=136, x=117)
+    edges = [10, 285]
+    _bars_between_quarters([stroke], staff, notes, edges)
+    assert sorted(edges) == [10, 117, 285]
+    for changes in [dict(y1=154), dict(y0=62), dict(x=135), dict(width=16)]:
+        edges = [10, 285]
+        _bars_between_quarters([dict(stroke, **changes)], staff, notes, edges)
+        assert edges == [10, 285]
+
+
 def test_wide_bars_between_complete_handwritten_measures():
     from scorereader.scan_barlines import restore_thick_bars
 

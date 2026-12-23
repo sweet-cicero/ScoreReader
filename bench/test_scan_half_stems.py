@@ -46,6 +46,25 @@ def _held(cue=False):
 
 
 class HeldHalfTest(unittest.TestCase):
+    def test_shared_stem_on_a_staff_line_between_two_open_heads(self):
+        for hole in (0, 0.2):
+            with self.subTest(hole=hole):
+                high = dict(staff=0, cx=121, cy=90, hollow=True, hole=0.13, sign=-1, tails={'down': 1},
+                            stems=[dict(direction='down', x=110, end=145)])
+                low = dict(staff=0, cx=124, cy=110, hollow=True, hole=0.1, from_handdet=True,
+                           tails={'up': 0}, stems=[dict(direction='up', x=138, end=40)])
+                middle = dict(low, cx=130, cy=100, from_handdet=False, hole=hole, stems=[dict(low['stems'][0])])
+                heads = [high, low, middle]
+                layers = dict(staves=[dict(space=20, rows=[40, 60, 80, 100, 120])])
+                scan_half_stems._crossed_halves(layers, heads)
+                if hole:
+                    self.assertEqual(len(heads), 3)
+                else:
+                    self.assertEqual(heads, [high, low])
+                    self.assertEqual(high['tails'], {'up': 0})
+                    self.assertEqual(low['tails'], {'down': 0})
+                    self.assertEqual(low['stems'][0]['length'], 35)
+
     def test_a_short_pencil_line_cannot_replace_the_melody_stem(self):
         layers, heads, holds = _held()
         scan_half_stems.recover(layers, heads, {0: []}, holds)

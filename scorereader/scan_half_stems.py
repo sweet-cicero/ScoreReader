@@ -154,6 +154,41 @@ def _held_halves(layers, heads, bars, holds):
                 heads.remove(other)
 
 
+def _crossed_halves(layers, heads):
+    """Match two open heads to their outer stems across a black staff line."""
+    remove = set()
+    for high in heads:
+        if (not high.get('hollow') or high.get('sign') is None or high.get('hole', 0) <= 0
+                or len(high['stems']) != 1 or high['stems'][0]['direction'] != 'down'):
+            continue
+        i, x, y = high['staff'], high['cx'], high['cy']
+        space = layers['staves'][i]['space']
+        nearby = [h for h in heads if h is not high and h['staff'] == i and abs(h['cx'] - x) < space]
+        if len(nearby) != 2 or any(
+                not h.get('hollow') or h.get('sign') is not None or h.get('tails') != {'up': 0}
+                or len(h['stems']) != 1 for h in nearby):
+            continue
+        middle, low = sorted(nearby, key=lambda h: h['cy'])
+        if (not low.get('from_handdet') or low.get('hole', 0) <= 0 or middle.get('hole') != 0
+                or not 0.35 * space < middle['cy'] - y < 0.65 * space
+                or not 0.8 * space < low['cy'] - y < 1.2 * space
+                or abs(low['cx'] - x) > 0.4 * space
+                or not any(abs(middle['cy'] - r) < 0.18 * space for r in layers['staves'][i]['rows'])):
+            continue
+        down, up, shared = (h['stems'][0] for h in (high, low, middle))
+        if (abs(up['x'] - shared['x']) > 0.2 * space or abs(up['end'] - shared['end']) > 0.25 * space
+                or not 0.35 * space < low['cx'] - down['x'] < space
+                or not 0.35 * space < up['x'] - x < 1.1 * space
+                or down['end'] - low['cy'] < space or y - up['end'] < 1.5 * space):
+            continue
+        for note, stem in ((high, up), (low, down)):
+            stem.update(length=abs(note['cy'] - stem['end']), marks=[], beam_only=False)
+            note.update(stems=[stem], tails={stem['direction']: 0})
+        remove.add(id(middle))
+    if remove:
+        heads[:] = [h for h in heads if id(h) not in remove]
+
+
 def _ledger_halves(layers, heads):
     """Distinguish a low half note from the ledger line above it and the lyric below it."""
     remove = set()
@@ -203,6 +238,7 @@ def recover(layers: dict, heads: list[dict], bars: dict, holds=()) -> None:
         return
     if layers.get('_handwritten_page'):
         _ledger_halves(layers, heads)
+        _crossed_halves(layers, heads)
         if holds:
             _held_halves(layers, heads, bars, holds)
     for head in heads:

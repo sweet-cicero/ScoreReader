@@ -818,6 +818,30 @@ def _short_bar(bare, staff, edges, left, right, max_width):
         return mid
 
 
+def _bars_between_quarters(strokes, staff, notes, edges):
+    """Check for an extended barline between two quarter-note chords."""
+    space = staff['space']
+    top, bottom = staff['rows'][::4]
+    for j in range(len(notes) - 3):
+        a, b, c, d = notes[j:j + 4]
+        if (a['cx'] + space < b['cx'] or c['cx'] + space < d['cx']
+                or not 3.5 * space < c['cx'] - b['cx'] < 7 * space
+                or d.get('sign') is None or d.get('tails') != {'down': 0}
+                or c.get('tails') != {'up': 0} or a.get('tails') != {'up': 0}
+                or b.get('tails') != {'down': 0}
+                or any(n.get('hollow') or n.get('dot') for n in (a, b, c, d))
+                or any(a['cx'] < x < d['cx'] for x in edges)):
+            continue
+        # The extra stroke must stand clear of the stems and the accidental.
+        matches = [s['x'] for s in strokes if s.get('slim')
+                   and b['cx'] + 1.4 * space < s['x'] < c['cx'] - 1.7 * space
+                   and 0.1 * space < s['width'] < 0.35 * space
+                   and abs(top - s['y0']) < 0.35 * space and abs(bottom - s['y1']) < 0.9 * space
+                   and all(abs(s['x'] - t['x']) > space for n in (a, b, c, d) for t in n['stems'])]
+        if len(matches) == 1:
+            edges.append(matches[0])
+
+
 def _short_before_chord(bare, staff, notes, edges):
     """Check for an isolated short barline before a chord with an accidental."""
     space = staff['space']
@@ -1150,6 +1174,7 @@ def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[fl
         edges = bars[i]
         solo = sum(s['system'] == staff['system'] for s in staves) == 1
         if solo and layers.get('_handwritten_page') and 'bare' in layers:
+            _bars_between_quarters(layers.get('strokes', ()), staff, notes, edges)
             _short_before_chord(layers['bare'], staff, notes, edges)
             _four_quarters(layers['bare'], staff, notes, edges)
         stems = [s['x'] for n in notes for s in n.get('stems', ())]
