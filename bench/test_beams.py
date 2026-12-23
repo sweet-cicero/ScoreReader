@@ -152,6 +152,25 @@ class BeamTest(unittest.TestCase):
                 self.assertEqual(notes[0]['dot'], case == 'dot')
                 self.assertFalse(notes[1]['dot'])
 
+    def test_two_dots_to_the_right_of_a_handwritten_third(self):
+        for lower_head, downstem, expected in ((True, True, 80), (True, False, 108), (False, True, 108)):
+            with self.subTest(head=lower_head, stem=downstem):
+                ink = np.zeros((260, 240), np.uint8)
+                high = head(80, -3, True, dot=True)
+                low = head(108, -5, True, dot=True)
+                low.update(from_handdet=True, x0=96, x1=120)
+                for x, y in [(80, 170)] + ([(80, 190)] if lower_head else []):
+                    cv2.ellipse(ink, (x, y), (14, 9), 0, 0, 360, 1, -1)
+                for x, y in [(114, 170), (108, 190)]:
+                    cv2.circle(ink, (x, y), 4, 1, -1)
+                if downstem:
+                    ink[190:216, 67:71] = 1
+                beams._dotted_third(ink, high, low, head(182, -4, True, 1), 20)
+                self.assertEqual(low['cx'], expected)
+                self.assertEqual(low['x0'], expected - 12)
+                self.assertEqual(low['tails'], {'down': 0} if expected == 80 else {'up': 0})
+                self.assertTrue(low['dot'])
+
     def test_inner_sixteenth_under_a_dotted_quarter(self):
         staff = dict(space=20, rows=[100, 120, 140, 160, 180])
         for case in ('complete', 'no dot', 'no head', 'no secondary beam', 'broken beam', 'other stem'):

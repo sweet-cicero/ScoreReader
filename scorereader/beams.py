@@ -942,6 +942,39 @@ def _detached_beams(bare, row, space, above):
                 upper['tails']['up'] = lower['tails']['down'] = 1
 
 
+def _dotted_third(bare, high, low, following, space):
+    """Check for a lower head to the left of two handwritten dots."""
+    if (not low.get('from_handdet') or not low.get('dot') or not high.get('dot')
+            or low.get('tails') != {'up': 0} or high.get('tails') != {'up': 0}
+            or following.get('tails') != {'up': 1}
+            or any(h.get('hollow') for h in (high, low, following))
+            or round(high['place']) - round(low['place']) != 2
+            or round(high['place']) - round(following['place']) != 1
+            or not space < low['cx'] - high['cx'] < 1.9 * space
+            or not 3 * space < following['cx'] - high['cx'] < 7 * space):
+        return
+    # A stroke between the two dots can look like a short upstem.
+    x, y = high['cx'], low['cy']
+    if x < space or y < space or y + 1.1 * space >= len(bare):
+        return
+    top, bottom = round(y - 0.22 * space), round(y + 0.22 * space)
+    radius = round(0.33 * space)
+    head = bare[top:bottom, round(x) - radius:round(x) + radius]
+    dot = bare[top:bottom, round(low['cx']) - radius:round(low['cx']) + radius]
+    if not head.size or not dot.size or head.mean() < 0.85 or dot.mean() > 0.7:
+        return
+    left = round(x - 0.8 * space)
+    stem = bare[round(y + 0.35 * space):round(y + 1.1 * space), left:round(x - 0.3 * space)]
+    columns = np.flatnonzero(stem.mean(axis=0) > 0.9)
+    if not 0.08 * space <= len(columns) <= 0.4 * space:
+        return
+    sx = left + round(float(columns.mean()))
+    dx = round(x - low['cx'])
+    low.update(cx=x, x0=low['x0'] + dx, x1=low['x1'] + dx, tails={'down': 0},
+               stems=[dict(direction='down', x=sx, end=round(y + 1.1 * space),
+                           length=1.1 * space, marks=[], beam_only=False)])
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
@@ -995,6 +1028,8 @@ def _unbarred(layers, heads, bars, rests):
         if bars.get(i):
             continue
         if layers.get('_handwritten_page'):
+            for a, b, c in zip(row, row[1:], row[2:]):
+                _dotted_third(layers['bare'], a, b, c, staff['space'])
             tips = {id(h) for h in _natural_beam(layers['bare'], row, staff['space'])}
             cue = _opening_flags(layers['bare'], staff, row, rests)
             if cue:
