@@ -542,6 +542,19 @@ def _offset_heads(onsets, strokes, space, split, targets, anchors):
     return pairs
 
 
+def _ison_positions(cues, notes, signs, space, targets):
+    """Locate a signed diamond or small whole note next to its syllable."""
+    for x, y in cues:
+        if not any(0.8 * space < x - a < 2.9 * space and abs(y - b) < 0.12 * space for a, b in signs):
+            continue
+        adjacent = [a for a, b, d in notes if d in (1, 2) and (
+            abs(y - b) < 0.1 * space and (0.95 * space < abs(a - x) < 1.95 * space
+                                         or a == notes[0][0] and 1.95 * space <= a - x < 3.25 * space)
+            or 0.8 * space < y - b < 1.2 * space and 0.3 * space < a - x < 1.4 * space)]
+        if len(adjacent) == 1:
+            targets[round(x, 2), round(y, 2)] = adjacent[0]
+
+
 def _chant_halves(notes, strokes, space, targets):
     """Find open ison heads below the melody or just before it on a single staff."""
     def stems(x, y):
@@ -554,6 +567,10 @@ def _chant_halves(notes, strokes, space, targets):
             melody = [a for a, b, value in notes if value in (1, 2) and -0.25 * space < a - x < 3 * space
                       and y >= b - 0.1 * space and (y - b > 0.7 * space or a - x > 1.3 * space)
                       and any(u > a for u in stems(a, b))]
+            if not melody:
+                # A stemless half can sit on either side of a unison with a quarter note.
+                melody = [a for a, b, value in notes if value == 1 and abs(b - y) < 0.1 * space
+                          and space < abs(a - x) <= 1.3 * space and any(u > a for u in stems(a, b))]
             if len(melody) == 1:
                 if targets is not None:
                     targets[round(x, 2), round(y, 2)] = melody[0]
@@ -1244,7 +1261,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     rests, symbols, digits, threes = [], [], [], []
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
-    full_breves, small_heads, accidentals = [], [], []
+    full_breves, small_heads, accidentals, diamonds = [], [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1410,7 +1427,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             elif ch in ('O', '\uf04f') and ((font == 'Maestro' and abs(width - 0.300) < 0.002)
                                            or (font == 'Petrucci' and abs(width - 0.270) < 0.002)):
                 # A stemless ison diamond belongs to a second part. It adds no beats to the melody.
-                continue
+                diamonds.append((center, y))
             elif kind == 'head':
                 cue = True
                 if font == 'Anastasia' and ch in ('w', '˙', 'œ') and size < 3.2 * space:
@@ -1610,6 +1627,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             notes = list(_chant_halves(notes, strokes, space, ison_targets))
         if not split and not joined and any(d == 4 for _, _, d in notes):
             notes = list(_before_chant(notes, pauses, space, ison_targets))
+        if not joined and not split and ison_targets is not None and accidentals and (diamonds or cues):
+            held = [(a, b) for a, b in diamonds if start < a < end]
+            held.extend((a, b) for a, b, ch in cues if start < a < end and ch == 'w')
+            _ison_positions(held, notes, accidentals, space, ison_targets)
         # On a chant staff the two voices can share a single note near the ison cue.
         ison_cue = not joined and (any(start < x < end for x in breves)
                                    or any(start < x < end and ch == 'œ' and any(

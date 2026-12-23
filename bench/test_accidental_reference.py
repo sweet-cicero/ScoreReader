@@ -431,6 +431,34 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read(97.5, 85.2, 9, top=80), ([], {}))
         self.assertEqual(read(95, 81.6, 14), ([], {}))
 
+    def test_diamond_and_small_whole_note_at_a_chant_entry(self):
+        from bench.test_direction_reference import _line
+
+        for char, size, x, y, font in [('O', 20, 74, 80, 'Maestro'), ('O', 20, 77, 85, 'Maestro'),
+                                       ('w', 14, 65, 80, 'Anastasia')]:
+            cue = dict(symbol(char, x, y, size), font=font)
+            spans = self.spans + [symbol('#', x - 7, y, 20), cue]
+            mark = dict(self.flat, mark='sharp', x=x - 7, y=y, target_x=x, target_y=y, clef_pitch='G4', clef_y=85)
+            self.assertEqual(add_timing([mark], spans, self.paths), {'timed': 1})
+            self.assertEqual((mark['voice'], mark['onset']), (1, 0))
+            joined = self.paths + [_line(20, 70, 20, 145)]
+            self.assertEqual(add_timing([mark], spans, joined), {'rhythm': 1})
+
+    def test_signed_ison_between_two_possible_syllables(self):
+        from bench.direction_reference import _ison_positions
+
+        for signs, notes in [([], [(80, 80, 1)]), ([(67, 80)], [(68, 80, 1), (80, 80, 1)])]:
+            targets = {}
+            _ison_positions([(74, 80)], notes, signs, 5, targets)
+            self.assertFalse(targets)
+
+    def test_stemless_half_beside_a_quarter_at_the_same_pitch(self):
+        for x in (74, 86):
+            mark = dict(self.flat, x=67, y=80, target_x=x, target_y=80, clef_pitch='G4', clef_y=85)
+            spans = self.spans + [symbol('˙', x, 80, 20)]
+            self.assertEqual(add_timing([mark], spans, self.paths), {'timed': 1})
+            self.assertEqual((mark['voice'], mark['onset']), (1, 0))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
